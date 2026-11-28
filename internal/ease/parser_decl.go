@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 )
 
 func (p *Parser) collectSignatures(seen map[string]bool, activeStack []string, extraArities map[string]int) (map[string]int, error) {
@@ -358,8 +359,9 @@ func (p *Parser) parseFuncDecl() (*FuncDecl, error) {
 	var returnType, returnElemType string
 	var returnTypeLine, returnTypeCol int
 	if p.match(TOK_AS) {
-		if p.match(TOK_SEQUENCE_KW) {
-			seqTok := p.tokens[p.pos-1]
+		if p.check(TOK_SEQUENCE_KW) || p.check(TOK_SET_KW) || p.check(TOK_BAG_KW) {
+			cTok := p.advance()
+			cKind := cTok.Lexeme
 			if !p.match(TOK_OF) {
 				tok := p.current()
 				return nil, newError(
@@ -367,13 +369,13 @@ func (p *Parser) parseFuncDecl() (*FuncDecl, error) {
 					tok.Line,
 					tok.Col,
 					p.source,
-					"Expected 'of <type>' after 'as sequence' in function return type",
-					fmt.Sprintf("Write: to %s ... as sequence of <type> (e.g. as sequence of number or as sequence of block)", nameTok.Lexeme),
+					fmt.Sprintf("Expected 'of <type>' after 'as %s' in function return type", cKind),
+					fmt.Sprintf("Write: to %s ... as %s of <type> (e.g. as %s of number)", nameTok.Lexeme, cKind, cKind),
 				)
 			}
 			elemName, elemLine, elemCol, err := p.parseTypeTarget(
-				"Expected element type ('number', 'text', or a 'def' type) after 'as sequence of'",
-				fmt.Sprintf("Example: to %s ... as sequence of number", nameTok.Lexeme),
+				fmt.Sprintf("Expected element type ('number', 'text', or a 'def' type) after 'as %s of'", cKind),
+				fmt.Sprintf("Example: to %s ... as %s of number", nameTok.Lexeme, cKind),
 			)
 			if err != nil {
 				return nil, err
@@ -384,16 +386,16 @@ func (p *Parser) parseFuncDecl() (*FuncDecl, error) {
 					elemLine,
 					elemCol,
 					p.source,
-					fmt.Sprintf("%q is a conversion/I/O format, not a valid sequence element return type", elemName),
-					"Return a 'sequence of <def>' record, 'sequence of text', or 'sequence of number' instead.",
+					fmt.Sprintf("%q is a conversion/I/O format, not a valid %s element return type", elemName, cKind),
+					fmt.Sprintf("Return a '%s of <def>' record, '%s of text', or '%s of number' instead.", cKind, cKind, cKind),
 				)
 			}
-			returnType = "sequence<" + elemName + ">"
+			returnType = cKind + "<" + elemName + ">"
 			returnElemType = elemName
-			returnTypeLine, returnTypeCol = seqTok.Line, seqTok.Col
+			returnTypeLine, returnTypeCol = cTok.Line, cTok.Col
 		} else {
 			tName, tLine, tCol, err := p.parseTypeTarget(
-				"Expected return type ('number', 'text', 'sequence of <type>', or a 'def' type) after 'as'",
+				"Expected return type ('number', 'text', 'sequence/set/bag of <type>', or a 'def' type) after 'as'",
 				fmt.Sprintf("Example: to %s ... as number", nameTok.Lexeme),
 			)
 			if err != nil {
@@ -406,7 +408,7 @@ func (p *Parser) parseFuncDecl() (*FuncDecl, error) {
 					tCol,
 					p.source,
 					fmt.Sprintf("%q is a conversion/I/O format, not a valid function return type", tName),
-					"Return a 'def' record, 'text', 'number', or 'sequence of <type>' instead.",
+					"Return a 'def' record, 'text', 'number', or 'sequence/set/bag of <type>' instead.",
 				)
 			}
 			returnType = tName
@@ -497,6 +499,11 @@ func (p *Parser) parseFuncDecl() (*FuncDecl, error) {
 
 func formatReturnTypeDisplay(retType, elemType string) string {
 	if elemType != "" {
+		for _, kind := range []string{"set", "bag", "sequence"} {
+			if strings.HasPrefix(retType, kind+"<") {
+				return kind + " of " + elemType
+			}
+		}
 		return "sequence of " + elemType
 	}
 	return retType
@@ -876,8 +883,8 @@ func (p *Parser) parseExpectStmt() (Stmt, error) {
 				Negated:    negated,
 			}, nil
 		}
-		isBareSeqType := p.check(TOK_SEQUENCE_KW) && p.isTypeAssertionEnd(p.peekNext().Type)
-		if p.check(TOK_TEXT) || p.check(TOK_NUMBER_KW) || isBareSeqType {
+		isBareContainerType := (p.check(TOK_SEQUENCE_KW) || p.check(TOK_SET_KW) || p.check(TOK_BAG_KW)) && p.isTypeAssertionEnd(p.peekNext().Type)
+		if p.check(TOK_TEXT) || p.check(TOK_NUMBER_KW) || isBareContainerType {
 			typeTok := p.advance()
 			if err := p.expectStmtEnd("'is' type assertion"); err != nil {
 				return nil, err

@@ -351,22 +351,47 @@ func (*IdentExpr) exprNode() {}
 
 type SequenceExpr struct {
 	posInfo
+	Kind        string // "", "sequence", "set", "bag"
 	Elements    []Expr
 	Homogeneous bool
 }
 
+func (s *SequenceExpr) ContainerKind() string {
+	if s != nil && s.Kind != "" {
+		return s.Kind
+	}
+	return "sequence"
+}
+
 func (*SequenceExpr) exprNode() {}
 
-// TypedSequenceExpr represents `sequence as <type>` or `sequence as <def> with ... end`.
+// TypedSequenceExpr represents `sequence|set|bag as <type>` or `sequence|set|bag as <def> with ... end`.
 type TypedSequenceExpr struct {
 	posInfo
+	Kind     string // "", "sequence", "set", "bag"
 	ElemType string
 	TypeLine int
 	TypeCol  int
 	Rows     [][]WithFieldUpdate
 }
 
+func (s *TypedSequenceExpr) ContainerKind() string {
+	if s != nil && s.Kind != "" {
+		return s.Kind
+	}
+	return "sequence"
+}
+
 func (*TypedSequenceExpr) exprNode() {}
+
+// CountInExpr represents `count <item> in <bag>`.
+type CountInExpr struct {
+	posInfo
+	Item   Expr
+	Target Expr
+}
+
+func (*CountInExpr) exprNode() {}
 
 type UnaryExpr struct {
 	posInfo

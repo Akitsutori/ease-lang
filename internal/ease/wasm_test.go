@@ -902,3 +902,30 @@ end
 		t.Fatalf("expected %v, got: %+v", want, res.Prints)
 	}
 }
+
+func TestWasmRejectsSetAndBagWithCompileError(t *testing.T) {
+	cases := []struct {
+		name string
+		src  string
+	}{
+		{
+			name: "set",
+			src:  "s = set 1, 2, 3\nsay count s\n",
+		},
+		{
+			name: "bag",
+			src:  "b = bag \"a\", \"b\"\nsay count b\n",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := CompileProgramToWasm(tc.src, "")
+			if err == nil {
+				t.Fatalf("expected CompileError for %s in WASM, got nil", tc.name)
+			}
+			if !strings.Contains(err.Error(), "CompileError") {
+				t.Fatalf("expected CompileError for %s, got: %v", tc.name, err)
+			}
+		})
+	}
+}

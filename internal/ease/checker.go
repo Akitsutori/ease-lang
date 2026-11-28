@@ -219,19 +219,29 @@ func (r *testRunner) runStmts(items []Stmt, env *Env) bool {
 				r.recordFail(c.Line, errMessage(err), fmt.Sprintf("Loop iterable error: %v", err))
 				return false
 			}
-			lv, ok := iterVal.(*SequenceValue)
-			if !ok {
-				r.recordFail(c.Line, fmt.Sprintf("iterable = %s", FormatValue(iterVal)), fmt.Sprintf("'for each in' requires a sequence, got %s", TypeName(iterVal)))
+			var iterItems []Value
+			var isSeq bool
+			switch cVal := iterVal.(type) {
+			case *SequenceValue:
+				isSeq = true
+				iterItems = cVal.ToSlice()
+			case *SetValue:
+				iterItems = cVal.ToSortedSlice()
+			case *BagValue:
+				iterItems = cVal.ToSortedSlice()
+			default:
+				r.recordFail(c.Line, fmt.Sprintf("iterable = %s", FormatValue(iterVal)), fmt.Sprintf("'for each in' requires a sequence, set, or bag, got %s", TypeName(iterVal)))
 				return false
 			}
 			r.contextLines = append(r.contextLines, c.Line)
-			lv.ForEach(func(idx int, el Value) bool {
+			for idx, el := range iterItems {
 				loopEnv := NewEnv(env)
 				loopEnv.Define("it", el, false)
-				loopEnv.SetLoopIndex(float64(idx + 1))
+				if isSeq {
+					loopEnv.SetLoopIndex(float64(idx + 1))
+				}
 				r.runStmts(c.Body, loopEnv)
-				return true
-			})
+			}
 			r.contextLines = r.contextLines[:len(r.contextLines)-1]
 
 		case *CheckGuardStmt:

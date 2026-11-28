@@ -46,6 +46,8 @@ const (
 	TOK_TEXT        TokenType = "text"
 	TOK_NUMBER_KW   TokenType = "number"
 	TOK_SEQUENCE_KW TokenType = "sequence"
+	TOK_SET_KW      TokenType = "set"
+	TOK_BAG_KW      TokenType = "bag"
 
 	// Punctuation & Operators
 	TOK_ARROW  TokenType = "->"
@@ -102,6 +104,8 @@ var keywords = map[string]TokenType{
 	"text":     TOK_TEXT,
 	"number":   TOK_NUMBER_KW,
 	"sequence": TOK_SEQUENCE_KW,
+	"set":      TOK_SET_KW,
+	"bag":      TOK_BAG_KW,
 }
 
 // StringSegment represents either literal text or an embedded `{expr}` slice inside an interpolated string.

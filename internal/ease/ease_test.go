@@ -1370,14 +1370,14 @@ req = network.http_request with url = %q, timeout = 0.03
 def pt
     x = 0
 end
-def bag
+def pouch
     items = sequence 1, 2
     pts = sequence pt
 end
-b1 = bag with items = bag.items
-b2 = bag with items = bag.items
+b1 = pouch with items = pouch.items
+b2 = pouch with items = pouch.items
 items1 = append b1.items 3
-say "{count items1}-{count b2.items}-{count bag.items}"
+say "{count items1}-{count b2.items}-{count pouch.items}"
 `
 	var listOut bytes.Buffer
 	if _, err := EvalProgram(listDefaultSrc, &listOut); err != nil {
@@ -1388,7 +1388,7 @@ say "{count items1}-{count b2.items}-{count bag.items}"
 	}
 
 	// Also verify nested record inside default list is instantiated (IsPrototype == false).
-	prog, err := ParseProgram("def pt\n    x = 0\nend\ndef bag\n    pts = sequence pt\nend\nb = bag with pts = bag.pts\n")
+	prog, err := ParseProgram("def pt\n    x = 0\nend\ndef pouch\n    pts = sequence pt\nend\nb = pouch with pts = pouch.pts\n")
 	if err != nil {
 		t.Fatalf("parse failed: %v", err)
 	}

@@ -61,28 +61,53 @@ func (ev *Evaluator) execRandRoll(args []Value, line, col int) (Value, error) {
 }
 
 func (ev *Evaluator) execRandPick(args []Value, line, col int) (Value, error) {
-	lv, ok := args[0].(*SequenceValue)
-	if !ok {
+	switch c := args[0].(type) {
+	case *SequenceValue:
+		if c.Len() == 0 {
+			return nil, newError(
+				"RuntimeError",
+				line,
+				col,
+				ev.source,
+				"random:pick requires a non-empty sequence",
+				"Check 'count items > 0' before calling 'random:pick items'.",
+			)
+		}
+		return c.At(rand.IntN(c.Len())), nil
+	case *SetValue:
+		if c.Len() == 0 {
+			return nil, newError(
+				"RuntimeError",
+				line,
+				col,
+				ev.source,
+				"random:pick requires a non-empty set",
+				"Check 'count items > 0' before calling 'random:pick items'.",
+			)
+		}
+		return c.Pick(rand.IntN(c.Len())), nil
+	case *BagValue:
+		if c.Len() == 0 {
+			return nil, newError(
+				"RuntimeError",
+				line,
+				col,
+				ev.source,
+				"random:pick requires a non-empty bag",
+				"Check 'count items > 0' before calling 'random:pick items'.",
+			)
+		}
+		return c.Pick(rand.IntN(c.Len())), nil
+	default:
 		return nil, newError(
 			"RuntimeError",
 			line,
 			col,
 			ev.source,
-			fmt.Sprintf("random:pick requires a sequence, got %s", TypeName(args[0])),
-			"Pass a non-empty sequence to 'random:pick items'.",
+			fmt.Sprintf("random:pick requires a sequence, set, or bag, got %s", TypeName(args[0])),
+			"Pass a non-empty sequence, set, or bag to 'random:pick items'.",
 		)
 	}
-	if lv.Len() == 0 {
-		return nil, newError(
-			"RuntimeError",
-			line,
-			col,
-			ev.source,
-			"random:pick requires a non-empty sequence",
-			"Check 'count items > 0' before calling 'random:pick items'.",
-		)
-	}
-	return lv.At(rand.IntN(lv.Len())), nil
 }
 
 func (ev *Evaluator) execRandShuffle(args []Value, line, col int) (Value, error) {

@@ -348,6 +348,14 @@ func (dc *DebugController) allocVarRefLocked(val Value) int {
 		if v == nil || v.Len() == 0 {
 			return 0
 		}
+	case *SetValue:
+		if v == nil || v.Len() == 0 {
+			return 0
+		}
+	case *BagValue:
+		if v == nil || v.Len() == 0 {
+			return 0
+		}
 	case *MapValue:
 		if v == nil || len(v.Fields) == 0 {
 			return 0
@@ -417,6 +425,24 @@ func (dc *DebugController) Variables(varRef int) []DebugVariable {
 			out = append(out, dc.toDebugVarLocked(strconv.Itoa(i+1), el))
 			return true
 		})
+		return out
+	case *SetValue:
+		sorted := t.ToSortedSlice()
+		out := make([]DebugVariable, 0, len(sorted))
+		for i, el := range sorted {
+			out = append(out, dc.toDebugVarLocked(strconv.Itoa(i+1), el))
+		}
+		return out
+	case *BagValue:
+		entries := t.ToSortedEntries()
+		out := make([]DebugVariable, 0, len(entries))
+		for i, ent := range entries {
+			dv := dc.toDebugVarLocked(strconv.Itoa(i+1), ent.Value)
+			if ent.Count > 1 {
+				dv.Value = fmt.Sprintf("%s (x%d)", dv.Value, ent.Count)
+			}
+			out = append(out, dv)
+		}
 		return out
 	case *MapValue:
 		keys := t.Order

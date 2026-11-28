@@ -1,0 +1,4 @@
+# expect: TypeError:
+s = set 1, 2
+n = count 1 in s
+say n

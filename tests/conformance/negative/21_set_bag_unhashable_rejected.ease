@@ -1,0 +1,6 @@
+# expect: TypeError:
+def Box
+    ch = inbox as number
+end
+s = set (Box with ch = inbox as number)
+say count s

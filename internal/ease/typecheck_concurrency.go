@@ -112,6 +112,8 @@ func (v *typeValidator) exprContainsSpawn(e Expr, visited map[string]bool) bool 
 		return v.exprContainsSpawn(ex.Target, visited)
 	case *LookupExpr:
 		return v.exprContainsSpawn(ex.Target, visited) || v.exprContainsSpawn(ex.Index, visited) || v.exprContainsSpawn(ex.Fallback, visited)
+	case *CountInExpr:
+		return v.exprContainsSpawn(ex.Item, visited) || v.exprContainsSpawn(ex.Target, visited)
 	case *SequenceExpr:
 		for _, el := range ex.Elements {
 			if v.exprContainsSpawn(el, visited) {
@@ -249,6 +251,7 @@ func (v *typeValidator) checkSwarmLoopExpr(ex *SwarmLoopExpr) error {
 	workerScope.vars["it"] = v.inferIterableElemState(ex.Iterable)
 
 	prevLoopDepth := v.loopDepth
+	prevUnordered := v.unorderedIterDepth
 	prevSwarmDepth := v.swarmDepth
 	prevDirectInSwarm := v.directInSwarm
 	prevWorkerAssigned := v.workerAssigned
@@ -256,6 +259,11 @@ func (v *typeValidator) checkSwarmLoopExpr(ex *SwarmLoopExpr) error {
 	prevReturnFunc := v.currentReturnFunc
 
 	v.loopDepth++
+	if v.inferExprTypeState(ex.Iterable).isSetOrBag() {
+		v.unorderedIterDepth++
+	} else {
+		v.unorderedIterDepth = 0
+	}
 	v.swarmDepth++
 	v.directInSwarm = true
 	v.workerAssigned = collectAssignedNames(ex.Body)
@@ -264,6 +272,7 @@ func (v *typeValidator) checkSwarmLoopExpr(ex *SwarmLoopExpr) error {
 
 	defer func() {
 		v.loopDepth = prevLoopDepth
+		v.unorderedIterDepth = prevUnordered
 		v.swarmDepth = prevSwarmDepth
 		v.directInSwarm = prevDirectInSwarm
 		v.workerAssigned = prevWorkerAssigned
@@ -376,19 +385,23 @@ func (v *typeValidator) inferSwarmLoopTypeState(ex *SwarmLoopExpr) varTypeState 
 	_ = outerScope
 	walkBody(ex.Body, workerScope)
 
+	outKind := "sequence"
+	if v.inferExprTypeState(ex.Iterable).isSetOrBag() {
+		outKind = "bag"
+	}
 	if len(states) == 0 {
-		return varTypeState{listElemType: "any"}
+		return varTypeState{containerKind: outKind, listElemType: "any"}
 	}
 	unified := v.unifyScalarTypeStates(states)
 	switch {
 	case unified.exactRecord != "":
-		return varTypeState{listElemType: unified.exactRecord}
+		return varTypeState{containerKind: outKind, listElemType: unified.exactRecord}
 	case unified.unionName != "":
-		return varTypeState{listElemType: unified.unionName}
+		return varTypeState{containerKind: outKind, listElemType: unified.unionName}
 	case unified.exactBaseType != "":
-		return varTypeState{listElemType: unified.exactBaseType, listElemVariants: unified.knownVariants}
+		return varTypeState{containerKind: outKind, listElemType: unified.exactBaseType, listElemVariants: unified.knownVariants}
 	default:
-		return varTypeState{listElemType: "any"}
+		return varTypeState{containerKind: outKind, listElemType: "any"}
 	}
 }
 

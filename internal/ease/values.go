@@ -75,6 +75,34 @@ func FormatValue(v Value) string {
 			return true
 		})
 		return "[" + strings.Join(parts, ", ") + "]"
+	case *SetValue:
+		sorted := val.ToSortedSlice()
+		parts := make([]string, 0, len(sorted))
+		for _, el := range sorted {
+			if s, ok := el.(string); ok {
+				parts = append(parts, strconv.Quote(s))
+			} else {
+				parts = append(parts, FormatValue(el))
+			}
+		}
+		return "set(" + strings.Join(parts, ", ") + ")"
+	case *BagValue:
+		entries := val.ToSortedEntries()
+		parts := make([]string, 0, len(entries))
+		for _, ent := range entries {
+			var vStr string
+			if s, ok := ent.Value.(string); ok {
+				vStr = strconv.Quote(s)
+			} else {
+				vStr = FormatValue(ent.Value)
+			}
+			if ent.Count > 1 {
+				parts = append(parts, fmt.Sprintf("%s x%d", vStr, ent.Count))
+			} else {
+				parts = append(parts, vStr)
+			}
+		}
+		return "bag(" + strings.Join(parts, ", ") + ")"
 	case *InboxValue:
 		return fmt.Sprintf("<inbox as %s>", val.ElemType)
 	case *RecordValue:
@@ -147,6 +175,10 @@ func TypeName(v Value) string {
 		return "text"
 	case *SequenceValue:
 		return "sequence"
+	case *SetValue:
+		return "set"
+	case *BagValue:
+		return "bag"
 	case *InboxValue:
 		return "inbox"
 	case *RecordValue:
@@ -183,6 +215,12 @@ func matchesEaseType(v Value, typeName string) bool {
 		return ok
 	case "sequence":
 		_, ok := v.(*SequenceValue)
+		return ok
+	case "set":
+		_, ok := v.(*SetValue)
+		return ok
+	case "bag":
+		_, ok := v.(*BagValue)
 		return ok
 	default:
 		if rec, ok := v.(*RecordValue); ok {
@@ -221,6 +259,12 @@ func ValuesEqual(a, b Value) bool {
 			return true
 		})
 		return eq
+	case *SetValue:
+		vb, ok := b.(*SetValue)
+		return ok && va.Equals(vb)
+	case *BagValue:
+		vb, ok := b.(*BagValue)
+		return ok && va.Equals(vb)
 	case *RecordValue:
 		vb, ok := b.(*RecordValue)
 		if !ok || va.IsPrototype || vb.IsPrototype || va.TypeName != vb.TypeName {

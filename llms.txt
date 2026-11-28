@@ -10,7 +10,8 @@ Ease is a bracket-free, immutable-by-default language. Every construct has one c
 | **`for each in` vs `loop`** | `loop xs ... end`, `for x in xs` | Iteration: `for each in xs ... end` / `for each in xs -> expr` \| Infinite loop: `loop ... end` (exit via `-> stop` / `-> val`) |
 | **Plain-English Lookups** | `xs.1`, `xs.(i)`, `xs with .1 = v` | Read: `first in xs`, `last in xs`, `at pos in xs [or fb]` \| Update: `xs with 2 = v`, `xs with i + 1 = v` (NO dot!) |
 | **Single Rec vs Sequence** | `sequence as Rec with a = 1 end` for 1 rec | 1 rec: `Rec with a = 1, b = 2` \| seq: `sequence as Rec with ... end` \| `update xs [where c] with f = v` |
-| **`append` vs `concat`** | `append seq1 seq2` to join two sequences | Single item: `append xs item` \| Two sequences: `concat xs ys` |
+| **`append` vs `include`** | `append s x` on `set`/`bag`; `include xs x` on `sequence` | `sequence`: `append xs item`, `concat xs ys` \| `set`/`bag`: `include c x`, `exclude c x`, `merge c1 c2` |
+| **Unordered `set` / `bag`** | `first in s`, `at 1 in s`, `s as sequence`, `it.index` on `set`/`bag` | Convert/order via `sort s` (returns `sequence`), or iterate with `for each in s -> expr` (returns `bag`) |
 | **Void Iterations** | `for each in items -> put ch it`, `-> say x`, `to f x -> y` | Multi-line `for each in items` + newline `put ch it` + `end`; `def`/`to`/`test` close with `end` |
 | **Exhaustive Return** | Value `to` ending with `if ... end` and no final `->` | Always end `to` with an unconditional `-> fallback` (or bind `res` before `if` and `-> res`) |
 | **No `else if`** | `else if cond` on one line; multi-line `if cond ->` | Sequential `if` blocks, or `else` + newline + indented `if` + `end` |
@@ -20,7 +21,7 @@ Ease is a bracket-free, immutable-by-default language. Every construct has one c
 | **Short-Circuit Predicates** | Storing `any`/`none` in a var or evaluating all items eagerly | `any`/`none` live ONLY in conditions (`if`/`expect`), never in vars (`x = any ...` is `TypeError`); `any` stops on the **first match** (later items never run!). |
 | **Union `sort by` Order** | Sorting closed literal unions alphabetically | Closed literal unions (`def P = "urgent" \| "routine" \| "low"`) ALWAYS sort in **declaration order** (`"urgent"` first!) |
 
-Reserved names (FORBIDDEN as vars/params/`to` names): `ask`, `count`, `type`, `fields`, `abs`, `floor`, `round`, `min`, `max`, `range`, `append`, `concat`, `slice`, `split`, `join`, `trim`, `upper`, `lower`, `replace`, `contains`, `sum`, `avg`, `sort`, `load`, `save`, `put`, `close`, `of`, `it`, `for`, `in`, `at` (`def` fields cannot be `index`). Unused locals or discarded non-void returns are static TypeErrors.
+Reserved names (FORBIDDEN as vars/params/`to` names): `ask`, `count`, `type`, `fields`, `abs`, `floor`, `round`, `min`, `max`, `range`, `append`, `concat`, `include`, `exclude`, `merge`, `slice`, `split`, `join`, `trim`, `upper`, `lower`, `replace`, `contains`, `sum`, `avg`, `sort`, `load`, `save`, `put`, `close`, `of`, `it`, `for`, `in`, `at` (`def` fields cannot be `index`). Unused locals or discarded non-void returns are static TypeErrors.
 
 ## 2. VERIFIED EXAMPLE
 
@@ -117,7 +118,16 @@ raw_json = '{"id": 9, "label": "ok"}'
 m = raw_json as json
 parsed_summary = m as Summary
 
+tags = include (set "b", "a", "a") "c"
+unique_nums = (sequence 3, 1, 3) as set
+counts = merge (bag "a", "b") (bag "a")
+
 test "sandwich_reference"
+    expect tags is set "a", "b", "c"
+    expect sort unique_nums is sequence 1, 3
+    expect count "a" in counts is 2
+    expect exclude counts "a" is bag "a", "b"
+    expect (counts as bag) is bag "a", "a", "b"
     expect bumped is sequence 0, 1, 0, 0
     expect joined is sequence 1, 2, 3, 4
     expect (first in ordered).name is "Aria"
@@ -141,11 +151,12 @@ end
 
 ## 3. Grammar, Precedence & Built-ins
 
-- **Contracts & narrowing**: `to fn p as <type>` (`number`, `text`, `<Def>`, `<mod>.<Def>`, `sequence of <type>`). `def U = A | B` (2+ unique variants; union records differ in mandatory field/type/disjoint union). `if x is Variant` narrows `x`; `<val> is <type>` checks membership (`text`, `number`, `sequence`; no type on left of `is`). `any xs where cond` / `none xs where cond` are short-circuit conditions only (never storable). Inside `test ... end`, prefix assertions with `expect` (`expect x is 5`, `expect f 1 is error`, `expect f 1 -> ... end`).
+- **Contracts & narrowing**: `to fn p as <type>` (`number`, `text`, `<Def>`, `<mod>.<Def>`, `sequence|set|bag of <type>`). `def U = A | B` (2+ unique variants; union records differ in mandatory field/type/disjoint union). `if x is Variant` narrows `x`; `<val> is <type>` checks membership (`text`, `number`, `sequence`, `set`, `bag`; no type on left of `is`). `any xs where cond` / `none xs where cond` are short-circuit conditions only (never storable). Inside `test ... end`, prefix assertions with `expect` (`expect x is 5`, `expect f 1 is error`, `expect f 1 -> ... end`).
+- **Containers (`sequence`, `set`, `bag`)**: `set` (unique hashable items: `number`, `text`, scalar unions, transitive hashable `def` records without `inbox`/`module`) and `bag` (multiset) use `set a, b`, `set as T`, `set as Rec with ... end`, `include`, `exclude`, `merge`, `count item in bag`, `as set`, `as bag`. No indexing (`first`/`last`/`at`/`slice`), `append`/`concat`, `as sequence`, or `it.index` on `set`/`bag`; `for each`/`swarm` over `set`/`bag` yields `bag`; `sort` yields `sequence`.
 - **Lookups & updates**: `first in target [or fb]`, `last in target [or fb]`, `at pos_or_key in target [or fb]` work on `sequence` (1-based int), `text` (1-based rune), and JSON/CSV `map` (`at "Key" in row` / `at 1 in row`). `or fb` handles out-of-bounds/empty/missing key lazily; invalid index types stay errors. Immutable update: `rec with field = v` or `seq with pos = v` (e.g. `nums with i + 1 = 99`).
 - **Casts & `match`**: Two-step JSON cast: `m = raw as json` then `m as User`. `<expr> as <type> or <fallback>` works on `number`, `text`, scalar unions (without `or`, invalid casts yield `error`). `match <txt_or_seq> ... end` supports `{...}`, `{name}`, `{name: N}`, `{name as number|Union}`, `'raw'`; text expression `match` requires `else`.
 - **Concurrency & Precedence**: `swarm for each in xs ... end` runs parallel workers (outer read-only; yield via `-> val`; `-> stop` halts `loop`/`for`/`take`; `-> end` exits void `to`). `loop ... end` is strictly for infinite loops. `inbox` cap 64; `put`/`close` are void. Precedence (high->low): `1: () . : with first/last/at..in[or]` | `2: prefix fn (a + b) c` | `3: where, as[or], -x` | `4: * / %` | `5: + -` (strict `num+num`, `txt+txt`, numeric sequence; mix via `"{a}{b}"`) | `6: < <= > >= is is not` | `7: not, and, or`. `"..."` escapes: `\n \r \t \" \\ \{ \}`; `'...'` is raw.
-- **Built-ins**: `say val` (void), `ask prompt`, `type val`, `fields rec_or_map`, `abs n`, `floor n`, `round n`, `min a b`, `max a b`, `count`, `range low high` (int sequence `low..high`, NOT random!), `append seq item` (single item), `concat seq1 seq2`, `slice`, `split`, `join`, `trim`, `upper`, `lower`, `replace`, `contains` (cond), `sum`, `avg`, `sort [by k1, -k2]` (stable asc, `-it.x` desc, union declaration order), vector `+ - * / %`, `load`/`save path [as text | json | csv | bytes]`.
+- **Built-ins**: `say val` (void), `ask prompt`, `type val`, `fields rec_or_map`, `abs n`, `floor n`, `round n`, `min a b`, `max a b`, `count` (`count xs` / `count item in bag`), `range low high` (int sequence `low..high`, NOT random!), `append seq item`, `concat seq1 seq2`, `include c item`, `exclude c item`, `merge c1 c2`, `slice`, `split`, `join`, `trim`, `upper`, `lower`, `replace`, `contains` (cond), `sum`, `avg`, `sort [by k1, -k2]` (stable asc, `-it.x` desc, union declaration order), vector `+ - * / %`, `load`/`save path [as text | json | csv | bytes]`.
 - **Modules (`import mod; mod:verb; mod.type`)**:
   - `random`: `random:roll low high`, `random:pick non_empty_seq`, `random:shuffle seq`.
   - `screen`: `screen.screen` (`width`, `height`, `title`, `fps`), `screen.box`, `screen.circle`, `screen.line`, `screen.triangle`, `screen.label`, `screen.scene`, `screen.event`, `screen.frame_state`; `screen:clear`, `screen:draw`, `screen:show`, `screen:open`, `screen:present`.

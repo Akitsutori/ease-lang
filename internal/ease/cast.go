@@ -68,7 +68,25 @@ func matchesListElemType(v Value, elemType string, env *Env) bool {
 	case "sequence":
 		_, ok := v.(*SequenceValue)
 		return ok
+	case "set":
+		_, ok := v.(*SetValue)
+		return ok
+	case "bag":
+		_, ok := v.(*BagValue)
+		return ok
 	default:
+		if strings.HasPrefix(elemType, "sequence<") && strings.HasSuffix(elemType, ">") {
+			_, ok := v.(*SequenceValue)
+			return ok
+		}
+		if strings.HasPrefix(elemType, "set<") && strings.HasSuffix(elemType, ">") {
+			_, ok := v.(*SetValue)
+			return ok
+		}
+		if strings.HasPrefix(elemType, "bag<") && strings.HasSuffix(elemType, ">") {
+			_, ok := v.(*BagValue)
+			return ok
+		}
 		if union, ok := lookupUnion(env, elemType); ok {
 			return valueInUnion(v, union)
 		}
@@ -607,6 +625,34 @@ func (ev *Evaluator) castValue(e *CastExpr, targetVal Value, env *Env) (Value, e
 			return ev.parseCSVText(s, "CSV text", line, col)
 		}
 		return ev.formatCSVValue(targetVal, env, line, col)
+	case "set":
+		switch c := targetVal.(type) {
+		case *SetValue:
+			return c, nil
+		case *SequenceValue:
+			return NewSet(c.ElemType, c.ToSlice()...), nil
+		case *BagValue:
+			res := NewSet(c.ElemType)
+			for _, ent := range c.ToSortedEntries() {
+				res = res.Include(ent.Value)
+			}
+			return res, nil
+		default:
+			return nil, newError("TypeError", line, col, ev.source, fmt.Sprintf("Cannot convert %s with 'as set'", TypeName(targetVal)), "'as set' requires a sequence, set, or bag.")
+		}
+	case "bag":
+		switch c := targetVal.(type) {
+		case *BagValue:
+			return c, nil
+		case *SequenceValue:
+			return NewBag(c.ElemType, c.ToSlice()...), nil
+		case *SetValue:
+			return NewBag(c.ElemType, c.ToSortedSlice()...), nil
+		default:
+			return nil, newError("TypeError", line, col, ev.source, fmt.Sprintf("Cannot convert %s with 'as bag'", TypeName(targetVal)), "'as bag' requires a sequence, set, or bag.")
+		}
+	case "sequence":
+		return nil, newError("TypeError", line, col, ev.source, "Cannot convert container to 'sequence' with 'as sequence'", "Use 'sort <c>' to convert a set or bag into an ordered sequence.")
 	}
 
 	if lv, isList := targetVal.(*SequenceValue); isList {
@@ -924,7 +970,7 @@ func (ev *Evaluator) parseJSONValue(rawStr string, line, col int) (Value, error)
 
 func (ev *Evaluator) formatJSONValue(val Value, line, col int) (string, error) {
 	switch v := val.(type) {
-	case *RecordValue, *SequenceValue, *MapValue:
+	case *RecordValue, *SequenceValue, *SetValue, *BagValue, *MapValue:
 		if err := validateJSONEncodable(v); err != nil {
 			return "", newError("TypeError", line, col, ev.source, err.Error(), "Conditions and union definitions cannot be serialized as JSON.")
 		}
@@ -1023,6 +1069,26 @@ func (ev *Evaluator) formatCSVValue(val Value, env *Env, line, col int) (string,
 					"Flatten nested records/sequences into atomic text or number fields before converting to CSV.",
 				)
 			}
+			if _, isSet := fVal.(*SetValue); isSet {
+				return "", newError(
+					"TypeError",
+					line,
+					col,
+					ev.source,
+					fmt.Sprintf("Cannot format record %q as csv: field '%s.%s' is set (CSV fields must be text or number)", proto.TypeName, proto.TypeName, fieldName),
+					"Flatten nested records/sets into atomic text or number fields before converting to CSV.",
+				)
+			}
+			if _, isBag := fVal.(*BagValue); isBag {
+				return "", newError(
+					"TypeError",
+					line,
+					col,
+					ev.source,
+					fmt.Sprintf("Cannot format record %q as csv: field '%s.%s' is bag (CSV fields must be text or number)", proto.TypeName, proto.TypeName, fieldName),
+					"Flatten nested records/bags into atomic text or number fields before converting to CSV.",
+				)
+			}
 			if _, isSubRec := fVal.(*RecordValue); isSubRec {
 				return "", newError(
 					"TypeError",
@@ -1048,6 +1114,12 @@ func (ev *Evaluator) formatCSVValue(val Value, env *Env, line, col int) (string,
 				fv := rec.Fields[h]
 				if _, isList := fv.(*SequenceValue); isList {
 					return "", newError("TypeError", line, col, ev.source, fmt.Sprintf("Cannot format record %q as csv: field '%s.%s' is sequence (CSV fields must be text or number)", rec.TypeName, rec.TypeName, h), "")
+				}
+				if _, isSet := fv.(*SetValue); isSet {
+					return "", newError("TypeError", line, col, ev.source, fmt.Sprintf("Cannot format record %q as csv: field '%s.%s' is set (CSV fields must be text or number)", rec.TypeName, rec.TypeName, h), "")
+				}
+				if _, isBag := fv.(*BagValue); isBag {
+					return "", newError("TypeError", line, col, ev.source, fmt.Sprintf("Cannot format record %q as csv: field '%s.%s' is bag (CSV fields must be text or number)", rec.TypeName, rec.TypeName, h), "")
 				}
 				if _, isSubRec := fv.(*RecordValue); isSubRec {
 					return "", newError("TypeError", line, col, ev.source, fmt.Sprintf("Cannot format record %q as csv: field '%s.%s' is %s (CSV fields must be text or number)", rec.TypeName, rec.TypeName, h, TypeName(fv)), "")

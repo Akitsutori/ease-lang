@@ -441,6 +441,16 @@ func valueToTypedStub(val Value) string {
 			}
 		}
 		return `'[]' as json`
+	case *SetValue:
+		if v.ElemType != "" && v.ElemType != "any" {
+			return "set as " + v.ElemType
+		}
+		return "set as text"
+	case *BagValue:
+		if v.ElemType != "" && v.ElemType != "any" {
+			return "bag as " + v.ElemType
+		}
+		return "bag as text"
 	case *MapValue:
 		return `'{}' as json`
 	case *RecordValue:

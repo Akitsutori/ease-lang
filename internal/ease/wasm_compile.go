@@ -189,20 +189,86 @@ func validateWasmTargetSupported(prog *Program, source string) error {
 			}
 		}
 	}
+	for _, fn := range prog.Functions {
+		if strings.HasPrefix(fn.ReturnType, "set<") || strings.HasPrefix(fn.ReturnType, "bag<") {
+			return newError(
+				"CompileError",
+				fn.ReturnTypeLine,
+				fn.ReturnTypeCol,
+				source,
+				fmt.Sprintf("'%s' return type is not supported for '--target wasm'", formatReturnTypeDisplay(fn.ReturnType, fn.ReturnElemType)),
+				"Use 'sequence of <type>' when targeting browser WASM.",
+			)
+		}
+	}
 	var unsupportedErr error
 	walkAllExprs(prog, func(e Expr) {
 		if unsupportedErr != nil {
 			return
 		}
-		if ce, ok := e.(*CallExpr); ok && ce.Module == "" && (ce.Callee == "load" || ce.Callee == "save") {
+		switch ex := e.(type) {
+		case *CallExpr:
+			if ex.Module == "" && (ex.Callee == "load" || ex.Callee == "save") {
+				unsupportedErr = newError(
+					"CompileError",
+					ex.Line,
+					ex.Col,
+					source,
+					fmt.Sprintf("'%s' file I/O is not supported for '--target wasm'", ex.Callee),
+					"Remove local filesystem 'load'/'save' calls when targeting browser WASM.",
+				)
+			} else if ex.Module == "" && (ex.Callee == "include" || ex.Callee == "exclude" || ex.Callee == "merge") {
+				unsupportedErr = newError(
+					"CompileError",
+					ex.Line,
+					ex.Col,
+					source,
+					fmt.Sprintf("'%s' (set/bag) is not supported for '--target wasm'", ex.Callee),
+					"Use 'sequence' operations when targeting browser WASM.",
+				)
+			}
+		case *SequenceExpr:
+			if ex.ContainerKind() == "set" || ex.ContainerKind() == "bag" {
+				unsupportedErr = newError(
+					"CompileError",
+					ex.Line,
+					ex.Col,
+					source,
+					fmt.Sprintf("'%s' container is not supported for '--target wasm'", ex.ContainerKind()),
+					"Use 'sequence' when targeting browser WASM.",
+				)
+			}
+		case *TypedSequenceExpr:
+			if ex.ContainerKind() == "set" || ex.ContainerKind() == "bag" {
+				unsupportedErr = newError(
+					"CompileError",
+					ex.Line,
+					ex.Col,
+					source,
+					fmt.Sprintf("'%s' container is not supported for '--target wasm'", ex.ContainerKind()),
+					"Use 'sequence' when targeting browser WASM.",
+				)
+			}
+		case *CountInExpr:
 			unsupportedErr = newError(
 				"CompileError",
-				ce.Line,
-				ce.Col,
+				ex.Line,
+				ex.Col,
 				source,
-				fmt.Sprintf("'%s' file I/O is not supported for '--target wasm'", ce.Callee),
-				"Remove local filesystem 'load'/'save' calls when targeting browser WASM.",
+				"'count ... in' (bag) is not supported for '--target wasm'",
+				"Use 'sequence' when targeting browser WASM.",
 			)
+		case *CastExpr:
+			if ex.TypeName == "set" || ex.TypeName == "bag" {
+				unsupportedErr = newError(
+					"CompileError",
+					ex.TypeLine,
+					ex.TypeCol,
+					source,
+					fmt.Sprintf("'as %s' is not supported for '--target wasm'", ex.TypeName),
+					"Use 'sequence' when targeting browser WASM.",
+				)
+			}
 		}
 	})
 	return unsupportedErr

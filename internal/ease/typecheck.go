@@ -40,6 +40,7 @@ type varTypeState struct {
 	exactRecord          string
 	exactNonRecord       bool
 	exactBaseType        string
+	containerKind        string // "", "sequence", "set", "bag"
 	listElemType         string
 	listElemVariants     []resolvedUnionVariant
 	inboxElemType        string
@@ -51,6 +52,21 @@ type varTypeState struct {
 	hasRemainingTracking bool
 	remainingVariants    []resolvedUnionVariant
 	knownVariants        []resolvedUnionVariant
+}
+
+func (s varTypeState) effectiveContainerKind() string {
+	if s.listElemType == "" {
+		return ""
+	}
+	if s.containerKind != "" {
+		return s.containerKind
+	}
+	return "sequence"
+}
+
+func (s varTypeState) isSetOrBag() bool {
+	k := s.effectiveContainerKind()
+	return k == "set" || k == "bag"
 }
 
 func (s varTypeState) clone() varTypeState {
@@ -859,10 +875,16 @@ func (v *typeValidator) exprToPatternVariants(e Expr) ([]resolvedUnionVariant, b
 
 func (v *typeValidator) typeStateFromName(name string) varTypeState {
 	if strings.HasPrefix(name, "sequence<") && strings.HasSuffix(name, ">") {
-		return varTypeState{listElemType: name[9 : len(name)-1]}
+		return varTypeState{containerKind: "sequence", listElemType: name[9 : len(name)-1]}
+	}
+	if strings.HasPrefix(name, "set<") && strings.HasSuffix(name, ">") {
+		return varTypeState{containerKind: "set", listElemType: name[4 : len(name)-1]}
+	}
+	if strings.HasPrefix(name, "bag<") && strings.HasSuffix(name, ">") {
+		return varTypeState{containerKind: "bag", listElemType: name[4 : len(name)-1]}
 	}
 	if strings.HasPrefix(name, "list<") && strings.HasSuffix(name, ">") {
-		return varTypeState{listElemType: name[5 : len(name)-1]}
+		return varTypeState{containerKind: "sequence", listElemType: name[5 : len(name)-1]}
 	}
 	if v.unions[name] != nil {
 		return varTypeState{unionName: name}
@@ -888,7 +910,7 @@ func (v *typeValidator) staticTypeKind(st varTypeState, genericRecordLabel bool)
 		return st.exactRecord
 	}
 	if st.listElemType != "" {
-		return "sequence"
+		return st.effectiveContainerKind()
 	}
 	if st.inboxElemType != "" {
 		return "inbox"
@@ -958,30 +980,53 @@ func (v *typeValidator) inferExprTypeState(e Expr) varTypeState {
 				return varTypeState{exactNonRecord: true, exactBaseType: "text"}
 			}
 			return varTypeState{}
+		case "set", "bag":
+			targetSt := v.inferExprTypeState(ex.Target)
+			if targetSt.listElemType != "" {
+				return varTypeState{
+					containerKind:    ex.TypeName,
+					listElemType:     targetSt.listElemType,
+					listElemVariants: targetSt.listElemVariants,
+				}
+			}
+			return varTypeState{containerKind: ex.TypeName, listElemType: "any"}
+		case "sequence":
+			targetSt := v.inferExprTypeState(ex.Target)
+			if targetSt.listElemType != "" {
+				return varTypeState{
+					containerKind:    "sequence",
+					listElemType:     targetSt.listElemType,
+					listElemVariants: targetSt.listElemVariants,
+				}
+			}
+			return varTypeState{containerKind: "sequence", listElemType: "any"}
 		default:
 			targetSt := v.inferExprTypeState(ex.Target)
 			if targetSt.listElemType != "" {
-				return varTypeState{listElemType: ex.TypeName}
+				return varTypeState{containerKind: targetSt.effectiveContainerKind(), listElemType: ex.TypeName}
 			}
 			return v.typeStateFromName(ex.TypeName)
 		}
 	case *TypedSequenceExpr:
-		return varTypeState{listElemType: ex.ElemType}
+		return varTypeState{containerKind: ex.ContainerKind(), listElemType: ex.ElemType}
 	case *SequenceExpr:
+		cKind := ex.ContainerKind()
 		if len(ex.Elements) == 0 {
-			return varTypeState{listElemType: "any"}
+			return varTypeState{containerKind: cKind, listElemType: "any"}
 		}
 		firstSt := v.inferExprTypeState(ex.Elements[0])
 		if firstSt.exactBaseType != "" {
-			return varTypeState{listElemType: firstSt.exactBaseType}
+			return varTypeState{containerKind: cKind, listElemType: firstSt.exactBaseType}
 		}
 		if firstSt.exactRecord != "" {
-			return varTypeState{listElemType: firstSt.exactRecord}
+			return varTypeState{containerKind: cKind, listElemType: firstSt.exactRecord}
 		}
 		if firstSt.listElemType != "" {
-			return varTypeState{listElemType: "sequence<" + firstSt.listElemType + ">"}
+			return varTypeState{containerKind: cKind, listElemType: firstSt.effectiveContainerKind() + "<" + firstSt.listElemType + ">"}
 		}
-		return varTypeState{listElemType: "any"}
+		return varTypeState{containerKind: cKind, listElemType: "any"}
+	case *CountInExpr:
+		return varTypeState{exactNonRecord: true, exactBaseType: "number"}
 	case *IdentExpr:
 		if v.defs[ex.Name] != nil {
 			return varTypeState{exactRecord: ex.Name}
@@ -995,11 +1040,16 @@ func (v *typeValidator) inferExprTypeState(e Expr) varTypeState {
 			return varTypeState{exactRecord: baseSt.exactRecord}
 		}
 		if baseSt.listElemType != "" {
-			return varTypeState{listElemType: baseSt.listElemType}
+			return varTypeState{containerKind: baseSt.effectiveContainerKind(), listElemType: baseSt.listElemType}
 		}
 	case *WhereExpr:
 		return v.inferExprTypeState(ex.Target)
 	case *ProjectExpr:
+		srcSt := v.inferExprTypeState(ex.Source)
+		outKind := "sequence"
+		if srcSt.isSetOrBag() {
+			outKind = "bag"
+		}
 		projScope := v.pushScope()
 		projScope.vars["it"] = v.inferIterableElemState(ex.Source)
 		v.loopDepth++
@@ -1007,25 +1057,29 @@ func (v *typeValidator) inferExprTypeState(e Expr) varTypeState {
 		v.loopDepth--
 		v.popScope()
 		if bodySt.exactRecord != "" {
-			return varTypeState{listElemType: bodySt.exactRecord}
+			return varTypeState{containerKind: outKind, listElemType: bodySt.exactRecord}
 		}
 		if bodySt.unionName != "" {
-			return varTypeState{listElemType: bodySt.unionName}
+			return varTypeState{containerKind: outKind, listElemType: bodySt.unionName}
 		}
 		if bodySt.exactBaseType != "" {
-			return varTypeState{listElemType: bodySt.exactBaseType}
+			return varTypeState{containerKind: outKind, listElemType: bodySt.exactBaseType}
 		}
 		if bodySt.listElemType != "" {
-			return varTypeState{listElemType: "sequence<" + bodySt.listElemType + ">"}
+			return varTypeState{containerKind: outKind, listElemType: bodySt.effectiveContainerKind() + "<" + bodySt.listElemType + ">"}
 		}
 		if kind := v.staticTypeKind(bodySt, false); kind != "" {
-			return varTypeState{listElemType: kind}
+			return varTypeState{containerKind: outKind, listElemType: kind}
 		}
-		return varTypeState{listElemType: "any"}
+		return varTypeState{containerKind: outKind, listElemType: "any"}
 	case *UpdateExpr:
 		return v.inferExprTypeState(ex.Target)
 	case *SortByExpr:
-		return v.inferExprTypeState(ex.Target)
+		tSt := v.inferExprTypeState(ex.Target)
+		if tSt.listElemType != "" {
+			return varTypeState{containerKind: "sequence", listElemType: tSt.listElemType, listElemVariants: tSt.listElemVariants}
+		}
+		return tSt
 	case *MatchExpr:
 		return v.inferMatchExprTypeState(ex)
 	case *SwarmLoopExpr:
@@ -1203,9 +1257,55 @@ func (v *typeValidator) inferExprTypeState(e Expr) varTypeState {
 				}
 				return argSt
 			}
+		case "include", "exclude":
+			if len(ex.Args) >= 1 {
+				argSt := v.inferExprTypeState(ex.Args[0])
+				if argSt.listElemType != "" && argSt.listElemType != "any" {
+					return varTypeState{containerKind: argSt.effectiveContainerKind(), listElemType: argSt.listElemType, listElemVariants: argSt.listElemVariants}
+				}
+				if len(ex.Args) >= 2 && argSt.isSetOrBag() {
+					arg2St := v.inferExprTypeState(ex.Args[1])
+					k := argSt.effectiveContainerKind()
+					if arg2St.listElemType != "" {
+						return varTypeState{containerKind: k, listElemType: arg2St.effectiveContainerKind() + "<" + arg2St.listElemType + ">"}
+					}
+					if arg2St.unionName != "" {
+						return varTypeState{containerKind: k, listElemType: arg2St.unionName}
+					}
+					if arg2St.exactRecord != "" {
+						return varTypeState{containerKind: k, listElemType: arg2St.exactRecord}
+					}
+					if arg2St.exactBaseType != "" {
+						return varTypeState{containerKind: k, listElemType: arg2St.exactBaseType}
+					}
+				}
+				return argSt
+			}
+		case "merge":
+			if len(ex.Args) >= 1 {
+				argSt := v.inferExprTypeState(ex.Args[0])
+				if argSt.listElemType != "" && argSt.listElemType != "any" {
+					return varTypeState{containerKind: argSt.effectiveContainerKind(), listElemType: argSt.listElemType, listElemVariants: argSt.listElemVariants}
+				}
+				if len(ex.Args) >= 2 {
+					arg2St := v.inferExprTypeState(ex.Args[1])
+					if arg2St.listElemType != "" {
+						return varTypeState{containerKind: arg2St.effectiveContainerKind(), listElemType: arg2St.listElemType, listElemVariants: arg2St.listElemVariants}
+					}
+				}
+				return argSt
+			}
 		case "floor", "round", "sum", "avg":
 			return varTypeState{exactNonRecord: true, exactBaseType: "number"}
-		case "sort", "slice":
+		case "sort":
+			if len(ex.Args) >= 1 {
+				argSt := v.inferExprTypeState(ex.Args[0])
+				if argSt.listElemType != "" {
+					return varTypeState{containerKind: "sequence", listElemType: argSt.listElemType, listElemVariants: argSt.listElemVariants}
+				}
+				return argSt
+			}
+		case "slice":
 			if len(ex.Args) >= 1 {
 				return v.inferExprTypeState(ex.Args[0])
 			}
@@ -1314,7 +1414,8 @@ func (v *typeValidator) checkContainsCall(ex *CallExpr) error {
 	}
 
 	if cSt.listElemType != "" {
-		if !v.isAtomicElemType(cSt.listElemType) {
+		cKind := cSt.effectiveContainerKind()
+		if !cSt.isSetOrBag() && !v.isAtomicElemType(cSt.listElemType) {
 			return newError(
 				"TypeError",
 				ex.Line,
@@ -1330,11 +1431,14 @@ func (v *typeValidator) checkContainsCall(ex *CallExpr) error {
 				ex.Line,
 				ex.Col,
 				v.source,
-				fmt.Sprintf("Cannot check 'contains' for %s in list of %s", iSt.exactBaseType, cSt.listElemType),
+				fmt.Sprintf("Cannot check 'contains' for %s in %s of %s", iSt.exactBaseType, cKind, cSt.listElemType),
 				fmt.Sprintf("Provide a value of type %q.", cSt.listElemType),
 			)
 		}
-		return v.checkTypedElementValue(cSt.listElemType, ex.Args[1], "check 'contains'", "list")
+		if cSt.listElemType == "any" {
+			return nil
+		}
+		return v.checkTypedElementValue(cSt.listElemType, ex.Args[1], "check 'contains'", cKind)
 	}
 
 	// Empty untyped list (e.g. '[]' as json) or unknown list: still reject known non-atomic items.
@@ -1425,6 +1529,49 @@ func (v *typeValidator) checkExpr(e Expr) error {
 		}
 		if err := v.checkNotVoidValue(ex.Target); err != nil {
 			return err
+		}
+		if !v.inErrorTestExpr && (ex.TypeName == "set" || ex.TypeName == "bag" || ex.TypeName == "sequence") {
+			if ex.Fallback != nil {
+				return newError(
+					"TypeError",
+					ex.OrLine,
+					ex.OrCol,
+					v.source,
+					fmt.Sprintf("'or' fallback cannot be used with 'as %s'", ex.TypeName),
+					fmt.Sprintf("Convert directly with '<expr> as %s'.", ex.TypeName),
+				)
+			}
+			targetSt := v.inferExprTypeState(ex.Target)
+			if ex.TypeName == "sequence" {
+				return newError(
+					"TypeError",
+					ex.TypeLine,
+					ex.TypeCol,
+					v.source,
+					"Cannot convert container to 'sequence' with 'as sequence'",
+					"Use 'sort <c>' to convert a set or bag into an ordered sequence.",
+				)
+			}
+			if targetSt.listElemType == "" {
+				got := v.staticConcreteType(targetSt)
+				if got == "" {
+					got = "non-container"
+				}
+				return newError(
+					"TypeError",
+					ex.TypeLine,
+					ex.TypeCol,
+					v.source,
+					fmt.Sprintf("Cannot convert %s with 'as %s'", got, ex.TypeName),
+					fmt.Sprintf("'as %s' requires a sequence, set, or bag.", ex.TypeName),
+				)
+			}
+			if targetSt.listElemType != "any" {
+				if err := v.checkHashableElemType(targetSt.listElemType, ex.TypeLine, ex.TypeCol, "as "+ex.TypeName, make(map[string]bool)); err != nil {
+					return err
+				}
+			}
+			return nil
 		}
 		isLoadCall := false
 		if call, isCall := ex.Target.(*CallExpr); isCall && call.Module == "" && call.Callee == "load" {
@@ -1534,9 +1681,15 @@ func (v *typeValidator) checkExpr(e Expr) error {
 				}
 			}
 		}
+		cKind := ex.ContainerKind()
 		requireRecord := len(ex.Rows) > 0
-		if err := v.validateTypeTarget(ex.ElemType, ex.TypeLine, ex.TypeCol, "sequence as", requireRecord); err != nil {
+		if err := v.validateTypeTarget(ex.ElemType, ex.TypeLine, ex.TypeCol, cKind+" as", requireRecord); err != nil {
 			return err
+		}
+		if !v.inErrorTestExpr && (cKind == "set" || cKind == "bag") {
+			if err := v.checkHashableElemType(ex.ElemType, ex.TypeLine, ex.TypeCol, cKind+" as", make(map[string]bool)); err != nil {
+				return err
+			}
 		}
 		if !v.inErrorTestExpr && len(ex.Rows) > 0 && v.defs[ex.ElemType] != nil {
 			for _, row := range ex.Rows {
@@ -1548,6 +1701,7 @@ func (v *typeValidator) checkExpr(e Expr) error {
 		return nil
 
 	case *SequenceExpr:
+		cKind := ex.ContainerKind()
 		for _, el := range ex.Elements {
 			if err := v.checkExpr(el); err != nil {
 				return err
@@ -1558,7 +1712,65 @@ func (v *typeValidator) checkExpr(e Expr) error {
 			if err := v.checkNotVoidValue(el); err != nil {
 				return err
 			}
+			if !v.inErrorTestExpr && (cKind == "set" || cKind == "bag") {
+				elSt := v.inferExprTypeState(el)
+				if err := v.checkHashableTypeState(elSt, el, cKind); err != nil {
+					return err
+				}
+			}
 		}
+
+	case *CountInExpr:
+		if err := v.checkExpr(ex.Item); err != nil {
+			return err
+		}
+		if err := v.checkNotCondition(ex.Item); err != nil {
+			return err
+		}
+		if err := v.checkNotVoidValue(ex.Item); err != nil {
+			return err
+		}
+		if err := v.checkExpr(ex.Target); err != nil {
+			return err
+		}
+		if err := v.checkNotCondition(ex.Target); err != nil {
+			return err
+		}
+		if err := v.checkNotVoidValue(ex.Target); err != nil {
+			return err
+		}
+		if !v.inErrorTestExpr {
+			tSt := v.inferExprTypeState(ex.Target)
+			tKind := tSt.effectiveContainerKind()
+			if tKind == "set" {
+				return newError(
+					"TypeError",
+					ex.Line,
+					ex.Col,
+					v.source,
+					"'count <item> in <bag>' requires a bag, got set",
+					"Use 'contains <s> <item>' to check membership in a set.",
+				)
+			}
+			if tKind == "sequence" || (tKind == "" && (tSt.exactRecord != "" || tSt.exactNonRecord || tSt.unionName != "" || tSt.inboxElemType != "")) {
+				got := tKind
+				if got == "" {
+					got = v.staticConcreteType(tSt)
+				}
+				return newError(
+					"TypeError",
+					ex.Line,
+					ex.Col,
+					v.source,
+					fmt.Sprintf("'count <item> in <bag>' requires a bag, got %s", got),
+					"Pass a bag to 'count <item> in <bag>', or use 'count <seq>' for total length.",
+				)
+			}
+			if tSt.listElemType != "" && tSt.listElemType != "any" {
+				return v.checkTypedElementValue(tSt.listElemType, ex.Item, "count in", "bag")
+			}
+		}
+		return nil
 
 	case *InterpStringExpr:
 		for _, p := range ex.Parts {
@@ -1632,6 +1844,20 @@ func (v *typeValidator) checkExpr(e Expr) error {
 		if !v.inErrorTestExpr && (ex.Op == "+" || ex.Op == "-" || ex.Op == "*" || ex.Op == "/" || ex.Op == "%") {
 			leftSt := v.inferExprTypeState(ex.Left)
 			rightSt := v.inferExprTypeState(ex.Right)
+			if leftSt.isSetOrBag() || rightSt.isSetOrBag() {
+				kind := leftSt.effectiveContainerKind()
+				if !leftSt.isSetOrBag() {
+					kind = rightSt.effectiveContainerKind()
+				}
+				return newError(
+					"TypeError",
+					ex.Line,
+					ex.Col,
+					v.source,
+					fmt.Sprintf("Operator %q is not supported on %s", ex.Op, kind),
+					"Use 'include', 'exclude', or 'merge' for set and bag operations.",
+				)
+			}
 			if (leftSt.listElemType != "" && leftSt.listElemType != "number") || (rightSt.listElemType != "" && rightSt.listElemType != "number") {
 				if ex.Op == "+" {
 					return newError(
@@ -1711,6 +1937,16 @@ func (v *typeValidator) checkExpr(e Expr) error {
 				return nil
 			}
 			if id.Name == "it" && ex.Field == "index" && v.loopDepth > 0 {
+				if v.unorderedIterDepth > 0 {
+					return newError(
+						"TypeError",
+						ex.Line,
+						ex.Col,
+						v.source,
+						"'it.index' is not available on unordered 'set' or 'bag' collections",
+						"Convert to an ordered sequence with 'sort <c>' first if you need positional indices.",
+					)
+				}
 				return nil
 			}
 			if mod, isMod := v.modules[id.Name]; isMod {
@@ -1758,6 +1994,19 @@ func (v *typeValidator) checkExpr(e Expr) error {
 		}
 		if err := v.checkNotVoidValue(ex.Target); err != nil {
 			return err
+		}
+		if !v.inErrorTestExpr {
+			tSt := v.inferExprTypeState(ex.Target)
+			if tSt.isSetOrBag() {
+				return newError(
+					"TypeError",
+					ex.Line,
+					ex.Col,
+					v.source,
+					fmt.Sprintf("Cannot index unordered %s with '%s in'", tSt.effectiveContainerKind(), ex.Kind),
+					"Use 'contains <c> <item>' or convert to a sequence with 'sort <c>' first.",
+				)
+			}
 		}
 		if ex.Index != nil {
 			if err := v.checkExpr(ex.Index); err != nil {
@@ -1816,6 +2065,16 @@ func (v *typeValidator) checkExpr(e Expr) error {
 			}
 		}
 		baseSt := v.inferExprTypeState(ex.Base)
+		if !v.inErrorTestExpr && baseSt.isSetOrBag() {
+			return newError(
+				"TypeError",
+				ex.Line,
+				ex.Col,
+				v.source,
+				fmt.Sprintf("Cannot use positional 'with' on unordered %s", baseSt.effectiveContainerKind()),
+				"Use 'include' or 'exclude' to modify a set or bag, or 'update <c> [where ...] with ...' for record fields.",
+			)
+		}
 		if baseSt.listElemType != "" {
 			for _, ent := range ex.Entries {
 				if err := v.checkExpr(ent.Key); err != nil {
@@ -1951,6 +2210,12 @@ func (v *typeValidator) checkExpr(e Expr) error {
 			}
 		}
 		updateScope := v.pushScope()
+		prevUnordered := v.unorderedIterDepth
+		if targetSt.isSetOrBag() {
+			v.unorderedIterDepth++
+		} else {
+			v.unorderedIterDepth = 0
+		}
 		if targetSt.listElemType != "" {
 			updateScope.vars["it"] = v.typeStateFromName(targetSt.listElemType)
 		} else {
@@ -1987,6 +2252,7 @@ func (v *typeValidator) checkExpr(e Expr) error {
 			updErr = v.checkRecordWithUpdates(targetSt.listElemType, ex.Updates, ex.Line, ex.Col)
 		}
 		v.loopDepth--
+		v.unorderedIterDepth = prevUnordered
 		v.popScope()
 		return updErr
 
@@ -2024,6 +2290,12 @@ func (v *typeValidator) checkExpr(e Expr) error {
 			}
 		}
 		sortScope := v.pushScope()
+		prevUnordered := v.unorderedIterDepth
+		if targetSt.isSetOrBag() {
+			v.unorderedIterDepth++
+		} else {
+			v.unorderedIterDepth = 0
+		}
 		if targetSt.listElemType != "" {
 			sortScope.vars["it"] = v.typeStateFromName(targetSt.listElemType)
 		} else {
@@ -2047,6 +2319,9 @@ func (v *typeValidator) checkExpr(e Expr) error {
 			if !v.inErrorTestExpr {
 				kSt := v.inferExprTypeState(k)
 				kLine, kCol := k.Pos()
+				_ = kSt
+				_ = kLine
+				_ = kCol
 				if kSt.exactRecord != "" || kSt.listElemType != "" || kSt.inboxElemType != "" {
 					sortErr = newError(
 						"TypeError",
@@ -2097,6 +2372,7 @@ func (v *typeValidator) checkExpr(e Expr) error {
 			}
 		}
 		v.loopDepth--
+		v.unorderedIterDepth = prevUnordered
 		v.popScope()
 		return sortErr
 
@@ -2116,6 +2392,12 @@ func (v *typeValidator) checkExpr(e Expr) error {
 			)
 		}
 		whereScope := v.pushScope()
+		prevUnordered := v.unorderedIterDepth
+		if targetSt.isSetOrBag() {
+			v.unorderedIterDepth++
+		} else {
+			v.unorderedIterDepth = 0
+		}
 		whereScope.vars["it"] = v.inferIterableElemState(ex.Target)
 		v.loopDepth++
 		var condErr error
@@ -2131,6 +2413,7 @@ func (v *typeValidator) checkExpr(e Expr) error {
 			v.applyCondNarrowing(whereScope, cond, true)
 		}
 		v.loopDepth--
+		v.unorderedIterDepth = prevUnordered
 		v.popScope()
 		return condErr
 
@@ -2150,6 +2433,12 @@ func (v *typeValidator) checkExpr(e Expr) error {
 			)
 		}
 		projScope := v.pushScope()
+		prevUnordered := v.unorderedIterDepth
+		if sourceSt.isSetOrBag() {
+			v.unorderedIterDepth++
+		} else {
+			v.unorderedIterDepth = 0
+		}
 		projScope.vars["it"] = v.inferIterableElemState(ex.Source)
 		v.loopDepth++
 		var bodyErr error
@@ -2161,6 +2450,7 @@ func (v *typeValidator) checkExpr(e Expr) error {
 			bodyErr = err
 		}
 		v.loopDepth--
+		v.unorderedIterDepth = prevUnordered
 		v.popScope()
 		return bodyErr
 
@@ -2180,6 +2470,12 @@ func (v *typeValidator) checkExpr(e Expr) error {
 			)
 		}
 		qScope := v.pushScope()
+		prevUnordered := v.unorderedIterDepth
+		if sourceSt.isSetOrBag() {
+			v.unorderedIterDepth++
+		} else {
+			v.unorderedIterDepth = 0
+		}
 		qScope.vars["it"] = v.inferIterableElemState(ex.Source)
 		v.loopDepth++
 		var condErr error
@@ -2189,6 +2485,7 @@ func (v *typeValidator) checkExpr(e Expr) error {
 			condErr = err
 		}
 		v.loopDepth--
+		v.unorderedIterDepth = prevUnordered
 		v.popScope()
 		return condErr
 
@@ -2483,6 +2780,142 @@ func (v *typeValidator) checkExpr(e Expr) error {
 		if !v.inErrorTestExpr && ex.Module == "" && ex.Callee == "contains" && len(ex.Args) == 2 {
 			if err := v.checkContainsCall(ex); err != nil {
 				return err
+			}
+		}
+		if !v.inErrorTestExpr && ex.Module == "" && (ex.Callee == "include" || ex.Callee == "exclude") && len(ex.Args) == 2 {
+			cSt := v.inferExprTypeState(ex.Args[0])
+			if cSt.effectiveContainerKind() == "sequence" {
+				return newError(
+					"TypeError",
+					ex.Line,
+					ex.Col,
+					v.source,
+					fmt.Sprintf("Cannot use '%s' on a sequence", ex.Callee),
+					"Use 'append <seq> <item>' for sequences; 'include'/'exclude' are for sets and bags.",
+				)
+			}
+			if !cSt.isSetOrBag() && (cSt.exactRecord != "" || cSt.exactNonRecord || cSt.unionName != "" || cSt.inboxElemType != "") {
+				return newError(
+					"TypeError",
+					ex.Line,
+					ex.Col,
+					v.source,
+					fmt.Sprintf("'%s' requires a set or bag as first argument", ex.Callee),
+					fmt.Sprintf("Example: %s (set 1, 2) 3", ex.Callee),
+				)
+			}
+			if cSt.listElemType != "" && cSt.listElemType != "any" {
+				if err := v.checkTypedElementValue(cSt.listElemType, ex.Args[1], ex.Callee, cSt.effectiveContainerKind()); err != nil {
+					return err
+				}
+			}
+			if err := v.checkHashableTypeState(v.inferExprTypeState(ex.Args[1]), ex.Args[1], cSt.effectiveContainerKind()); err != nil {
+				return err
+			}
+		}
+		if !v.inErrorTestExpr && ex.Module == "" && ex.Callee == "merge" && len(ex.Args) == 2 {
+			s0 := v.inferExprTypeState(ex.Args[0])
+			s1 := v.inferExprTypeState(ex.Args[1])
+			k0 := s0.effectiveContainerKind()
+			k1 := s1.effectiveContainerKind()
+			if k0 == "sequence" || k1 == "sequence" {
+				return newError(
+					"TypeError",
+					ex.Line,
+					ex.Col,
+					v.source,
+					"Cannot use 'merge' on a sequence",
+					"Use 'concat <seq1> <seq2>' to combine two sequences; 'merge' is for sets and bags.",
+				)
+			}
+			if (!s0.isSetOrBag() && (s0.exactRecord != "" || s0.exactNonRecord || s0.unionName != "" || s0.inboxElemType != "")) ||
+				(!s1.isSetOrBag() && (s1.exactRecord != "" || s1.exactNonRecord || s1.unionName != "" || s1.inboxElemType != "")) {
+				return newError(
+					"TypeError",
+					ex.Line,
+					ex.Col,
+					v.source,
+					"'merge' requires two sets or two bags",
+					"Example: merge (set 1, 2) (set 2, 3)",
+				)
+			}
+			if k0 != "" && k1 != "" && k0 != k1 {
+				return newError(
+					"TypeError",
+					ex.Line,
+					ex.Col,
+					v.source,
+					fmt.Sprintf("Cannot merge %s with %s", k0, k1),
+					"Both arguments to 'merge' must have the same container kind (both set or both bag).",
+				)
+			}
+			if s0.listElemType != "" && s0.listElemType != "any" && s1.listElemType != "" && s1.listElemType != "any" && s0.listElemType != s1.listElemType {
+				return newError(
+					"TypeError",
+					ex.Line,
+					ex.Col,
+					v.source,
+					fmt.Sprintf("Cannot merge %s of %s with %s of %s", k0, s0.listElemType, k1, s1.listElemType),
+					"Both containers in 'merge' must have compatible element types.",
+				)
+			}
+		}
+		if !v.inErrorTestExpr && ex.Module == "" && ex.Callee == "append" && len(ex.Args) >= 1 {
+			if cSt := v.inferExprTypeState(ex.Args[0]); cSt.isSetOrBag() {
+				return newError(
+					"TypeError",
+					ex.Line,
+					ex.Col,
+					v.source,
+					fmt.Sprintf("Cannot use 'append' on %s", cSt.effectiveContainerKind()),
+					"Use 'include <c> <item>' to add an element to a set or bag.",
+				)
+			}
+		}
+		if !v.inErrorTestExpr && ex.Module == "" && ex.Callee == "concat" && len(ex.Args) == 2 {
+			if s0 := v.inferExprTypeState(ex.Args[0]); s0.isSetOrBag() {
+				return newError(
+					"TypeError",
+					ex.Line,
+					ex.Col,
+					v.source,
+					fmt.Sprintf("Cannot use 'concat' on %s", s0.effectiveContainerKind()),
+					"Use 'merge <c1> <c2>' to combine two sets or two bags.",
+				)
+			}
+			if s1 := v.inferExprTypeState(ex.Args[1]); s1.isSetOrBag() {
+				return newError(
+					"TypeError",
+					ex.Line,
+					ex.Col,
+					v.source,
+					fmt.Sprintf("Cannot use 'concat' on %s", s1.effectiveContainerKind()),
+					"Use 'merge <c1> <c2>' to combine two sets or two bags.",
+				)
+			}
+		}
+		if !v.inErrorTestExpr && ex.Module == "" && (ex.Callee == "slice" || ex.Callee == "join") && len(ex.Args) >= 1 {
+			if cSt := v.inferExprTypeState(ex.Args[0]); cSt.isSetOrBag() {
+				return newError(
+					"TypeError",
+					ex.Line,
+					ex.Col,
+					v.source,
+					fmt.Sprintf("Cannot use '%s' on unordered %s", ex.Callee, cSt.effectiveContainerKind()),
+					fmt.Sprintf("Convert to an ordered sequence with 'sort <c>' before calling '%s'.", ex.Callee),
+				)
+			}
+		}
+		if !v.inErrorTestExpr && ((ex.Module == "" && ex.Callee == "rand_shuffle") || (ex.Module != "" && v.modules[ex.Module].origName == "random" && ex.Callee == "shuffle")) && len(ex.Args) >= 1 {
+			if cSt := v.inferExprTypeState(ex.Args[0]); cSt.isSetOrBag() {
+				return newError(
+					"TypeError",
+					ex.Line,
+					ex.Col,
+					v.source,
+					fmt.Sprintf("Cannot use 'random:shuffle' on unordered %s", cSt.effectiveContainerKind()),
+					"Sets and bags are unordered; call 'sort <c>' first if you need a shuffled sequence.",
+				)
 			}
 		}
 		if !v.inErrorTestExpr && ex.Module == "" && ex.Callee == "put" && len(ex.Args) == 2 {
@@ -3327,14 +3760,25 @@ func (v *typeValidator) checkRecordWithUpdates(recName string, updates []WithFie
 				)
 			}
 		case *TypedSequenceExpr, *SequenceExpr:
-			if valSt.exactBaseType != "" || valSt.exactRecord != "" || valSt.inboxElemType != "" {
+			wantKind := "sequence"
+			if ts, ok := f.Default.(*TypedSequenceExpr); ok {
+				wantKind = ts.ContainerKind()
+			} else if sq, ok := f.Default.(*SequenceExpr); ok {
+				wantKind = sq.ContainerKind()
+			}
+			gotKind := valSt.effectiveContainerKind()
+			if valSt.exactBaseType != "" || valSt.exactRecord != "" || valSt.inboxElemType != "" || (gotKind != "" && gotKind != wantKind) {
+				got := v.staticConcreteType(valSt)
+				if got == "" {
+					got = gotKind
+				}
 				return newError(
 					"TypeError",
 					line,
 					col,
 					v.source,
-					fmt.Sprintf("Field '%s.%s' expected sequence, got %s", recName, f.Name, v.staticConcreteType(valSt)),
-					fmt.Sprintf("Assign a sequence to field %q.", f.Name),
+					fmt.Sprintf("Field '%s.%s' expected %s, got %s", recName, f.Name, wantKind, got),
+					fmt.Sprintf("Assign a %s to field %q.", wantKind, f.Name),
 				)
 			}
 		}
@@ -3498,22 +3942,152 @@ func (v *typeValidator) exprDependsOnUnspecializedParam(e Expr) bool {
 	return false
 }
 
+func (v *typeValidator) checkHashableTypeState(st varTypeState, expr Expr, containerKind string) error {
+	line, col := expr.Pos()
+	if st.inboxElemType != "" {
+		return newError(
+			"TypeError",
+			line,
+			col,
+			v.source,
+			fmt.Sprintf("Cannot store inbox in %s; elements must be hashable", containerKind),
+			"Only text, number, unions, sequences/sets/bags of hashables, and immutable def-records without inbox/map fields are allowed.",
+		)
+	}
+	if st.listElemType == "map" {
+		return newError(
+			"TypeError",
+			line,
+			col,
+			v.source,
+			fmt.Sprintf("Cannot store map in %s; elements must be hashable", containerKind),
+			"Convert JSON/CSV maps into typed 'def' records before storing in a set or bag.",
+		)
+	}
+	if st.exactRecord != "" {
+		return v.checkHashableElemType(st.exactRecord, line, col, containerKind, make(map[string]bool))
+	}
+	if st.unionName != "" {
+		return v.checkHashableElemType(st.unionName, line, col, containerKind, make(map[string]bool))
+	}
+	if st.listElemType != "" && st.listElemType != "any" {
+		return v.checkHashableElemType(st.listElemType, line, col, containerKind, make(map[string]bool))
+	}
+	return nil
+}
+
+func (v *typeValidator) checkHashableElemType(elemType string, line, col int, ctx string, visited map[string]bool) error {
+	if elemType == "" || elemType == "any" || elemType == "text" || elemType == "number" {
+		return nil
+	}
+	for _, prefix := range []string{"sequence<", "set<", "bag<"} {
+		if strings.HasPrefix(elemType, prefix) && strings.HasSuffix(elemType, ">") {
+			inner := elemType[len(prefix) : len(elemType)-1]
+			return v.checkHashableElemType(inner, line, col, ctx, visited)
+		}
+	}
+	if elemType == "map" || elemType == "inbox" || elemType == "module" {
+		return newError(
+			"TypeError",
+			line,
+			col,
+			v.source,
+			fmt.Sprintf("Type %q is not hashable and cannot be used in %s", elemType, ctx),
+			"Only text, number, unions, sequences/sets/bags of hashables, and immutable def-records without inbox/map fields are allowed.",
+		)
+	}
+	if visited[elemType] {
+		return nil
+	}
+	visited[elemType] = true
+
+	if uVars, isUnion := v.resolvedUnions[elemType]; isUnion {
+		for _, vr := range uVars {
+			if vr.kind == variantRecord {
+				if err := v.checkHashableElemType(vr.recordName, line, col, ctx, visited); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	}
+	if defDecl := v.defs[elemType]; defDecl != nil {
+		for _, f := range defDecl.Fields {
+			if f.Default != nil {
+				fSt := v.inferExprTypeState(f.Default)
+				if fSt.inboxElemType != "" {
+					return newError(
+						"TypeError",
+						line,
+						col,
+						v.source,
+						fmt.Sprintf("Record %q contains non-hashable inbox field %q and cannot be stored in a set or bag", elemType, f.Name),
+						"Remove 'inbox' fields from records used as set or bag elements.",
+					)
+				}
+				if fSt.listElemType == "map" {
+					return newError(
+						"TypeError",
+						line,
+						col,
+						v.source,
+						fmt.Sprintf("Record %q contains non-hashable map field %q and cannot be stored in a set or bag", elemType, f.Name),
+						"Use typed def-records instead of raw maps in set or bag elements.",
+					)
+				}
+				if fSt.exactRecord != "" {
+					if err := v.checkHashableElemType(fSt.exactRecord, line, col, ctx, visited); err != nil {
+						return err
+					}
+				} else if fSt.unionName != "" {
+					if err := v.checkHashableElemType(fSt.unionName, line, col, ctx, visited); err != nil {
+						return err
+					}
+				} else if fSt.listElemType != "" && fSt.listElemType != "any" {
+					if err := v.checkHashableElemType(fSt.listElemType, line, col, ctx, visited); err != nil {
+						return err
+					}
+				}
+			}
+		}
+	}
+	return nil
+}
+
 func (v *typeValidator) checkReturnValueConforms(fn *FuncDecl, valExpr Expr, line, col int) error {
 	valSt := v.inferExprTypeState(valExpr)
 	retDisplay := formatReturnTypeDisplay(fn.ReturnType, fn.ReturnElemType)
 
 	if fn.ReturnElemType != "" {
+		wantKind := "sequence"
+		for _, k := range []string{"set", "bag", "sequence"} {
+			if strings.HasPrefix(fn.ReturnType, k+"<") {
+				wantKind = k
+				break
+			}
+		}
 		if le, isList := valExpr.(*SequenceExpr); isList && len(le.Elements) == 0 || valSt.listElemType == "any" {
 			return newError(
 				"TypeError",
 				line,
 				col,
 				v.source,
-				fmt.Sprintf("Function '%s' declares return type '%s', but returned an untyped empty sequence", fn.Name, retDisplay),
-				fmt.Sprintf("Write 'sequence as %s' for an empty typed sequence.", fn.ReturnElemType),
+				fmt.Sprintf("Function '%s' declares return type '%s', but returned an untyped empty %s", fn.Name, retDisplay, wantKind),
+				fmt.Sprintf("Write '%s as %s' for an empty typed %s.", wantKind, fn.ReturnElemType, wantKind),
 			)
 		}
 		if valSt.listElemType != "" && valSt.listElemType != "any" {
+			gotKind := valSt.effectiveContainerKind()
+			if gotKind != wantKind {
+				return newError(
+					"TypeError",
+					line,
+					col,
+					v.source,
+					fmt.Sprintf("Function '%s' declares return type '%s', got '%s of %s'", fn.Name, retDisplay, gotKind, valSt.listElemType),
+					fmt.Sprintf("Return a %s.", retDisplay),
+				)
+			}
 			if valSt.listElemType == fn.ReturnElemType {
 				return nil
 			}
@@ -3841,6 +4415,9 @@ func toposortConsts(stmts []Stmt, source string) ([]*ConstDeclStmt, error) {
 			collectDeps(ex.Target, deps)
 			collectDeps(ex.Index, deps)
 			collectDeps(ex.Fallback, deps)
+		case *CountInExpr:
+			collectDeps(ex.Item, deps)
+			collectDeps(ex.Target, deps)
 		case *FieldExpr:
 			collectDeps(ex.Target, deps)
 		case *InterpStringExpr:

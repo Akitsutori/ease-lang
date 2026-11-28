@@ -1,6 +1,8 @@
 package ease
 
 import (
+	"fmt"
+	"math"
 	"sync"
 	"testing"
 )
@@ -193,4 +195,146 @@ end
 	if rep.Failed != 0 || rep.Passed == 0 {
 		t.Fatalf("expected all Milestone 1 assertions to pass, got passed=%d failed=%d:\n%+v", rep.Passed, rep.Failed, rep.Results)
 	}
+}
+
+func TestHAMTSetAndBagBasicsHashDeltaAndCollisions(t *testing.T) {
+	// 1. Set deduplication, Include/Exclude, Merge, O(1) equality
+	s0 := NewSet("text", "go", "ease", "go")
+	if s0.Len() != 2 || !s0.Contains("go") || !s0.Contains("ease") {
+		t.Fatalf("unexpected set state: len=%d", s0.Len())
+	}
+	s1 := s0.Include("go")
+	if s1 != s0 {
+		t.Fatalf("idempotent Include should return same SetValue pointer")
+	}
+	s2, ok := s0.Exclude("ease")
+	if !ok || s2.Len() != 1 || s0.Len() != 2 {
+		t.Fatalf("Exclude mutated original or failed: ok=%v s2.Len=%d s0.Len=%d", ok, s2.Len(), s0.Len())
+	}
+	if _, ok := s0.Exclude("missing"); ok {
+		t.Fatalf("Exclude on missing element should return ok=false")
+	}
+	sA := NewSet("text", "a", "b")
+	sB := NewSet("text", "b", "a")
+	if !ValuesEqual(sA, sB) || sA.hashSum != sB.hashSum {
+		t.Fatalf("order-independent set equality/hashSum failed: %x vs %x", sA.hashSum, sB.hashSum)
+	}
+
+	// 2. Bag multiplicity, hashSum delta invariance, Merge
+	b1 := NewBag("text", "a", "a", "b")
+	b2 := NewBag("text", "a", "a", "a", "b")
+	b2Dec, ok := b2.Exclude("a")
+	if !ok || !ValuesEqual(b1, b2Dec) || b1.hashSum != b2Dec.hashSum {
+		t.Fatalf("bag hashSum delta invariance failed: b1=%x b2Dec=%x", b1.hashSum, b2Dec.hashSum)
+	}
+	bMerged := NewBag("text", "a").Merge(NewBag("text", "a", "b"), "text")
+	if !ValuesEqual(b1, bMerged) || b1.hashSum != bMerged.hashSum {
+		t.Fatalf("bag Merge hashSum invariance failed: b1=%x bMerged=%x", b1.hashSum, bMerged.hashSum)
+	}
+	if bMerged.CountOf("a") != 2 || bMerged.CountOf("b") != 1 || bMerged.CountOf("z") != 0 {
+		t.Fatalf("unexpected bag counts: a=%d b=%d z=%d", bMerged.CountOf("a"), bMerged.CountOf("b"), bMerged.CountOf("z"))
+	}
+
+	// 3. Normalized -0.0 == +0.0 hashing & equality
+	negZero := math.Copysign(0, -1)
+	sn := NewSet("number", negZero).Include(0.0)
+	if sn.Len() != 1 || HashValue(negZero) != HashValue(0.0) {
+		t.Fatalf("-0.0 and +0.0 must hash and deduplicate identically")
+	}
+
+	// 4. Forced 64-bit hash collision node handling (hamtMaxShift)
+	var colRoot *hamtNode
+	colRoot, _, _ = hamtAssoc(colRoot, 0, 0xdeadbeefcafebabe, "k1", 1, bagWeightFn)
+	colRoot, _, _ = hamtAssoc(colRoot, 0, 0xdeadbeefcafebabe, "k2", 2, bagWeightFn)
+	colRoot, _, _ = hamtAssoc(colRoot, 0, 0xdeadbeefcafebabe, "k3", 3, bagWeightFn)
+	if v, ok := hamtGet(colRoot, 0, 0xdeadbeefcafebabe, "k2"); !ok || v.(int) != 2 {
+		t.Fatalf("collision node lookup failed: ok=%v v=%v", ok, v)
+	}
+	colRoot2, ov, rem := hamtDissoc(colRoot, 0, 0xdeadbeefcafebabe, "k2", bagWeightFn)
+	if !rem || ov.(int) != 2 || colRoot2.weight != 4 {
+		t.Fatalf("collision node dissoc failed: rem=%v ov=%v w=%d", rem, ov, colRoot2.weight)
+	}
+	if _, ok := hamtGet(colRoot2, 0, 0xdeadbeefcafebabe, "k2"); ok {
+		t.Fatalf("removed key still present in collision node")
+	}
+	if v, ok := hamtGet(colRoot, 0, 0xdeadbeefcafebabe, "k2"); !ok || v.(int) != 2 {
+		t.Fatalf("original collision node was mutated")
+	}
+}
+
+func TestHAMT100kStructuralSharingAllocsAndRace(t *testing.T) {
+	const N = 100_000
+	s := NewSet("number")
+	b := NewBag("number")
+	for i := 0; i < N; i++ {
+		v := float64(i)
+		s = s.Include(v)
+		b = b.Include(v)
+	}
+	if s.Len() != N || b.Len() != N {
+		t.Fatalf("unexpected 100k sizes: set=%d bag=%d", s.Len(), b.Len())
+	}
+
+	// Verify O(log32 n) structural sharing (< 20 allocations per Include / Exclude).
+	probeInc := float64(N + 42)
+	probeExc := float64(N / 2)
+
+	allocSetInc := testing.AllocsPerRun(20, func() {
+		s2 := s.Include(probeInc)
+		if s2.Len() != N+1 {
+			t.Fatal("bad len")
+		}
+	})
+	allocSetExc := testing.AllocsPerRun(20, func() {
+		s2, ok := s.Exclude(probeExc)
+		if !ok || s2.Len() != N-1 {
+			t.Fatal("bad exclude")
+		}
+	})
+	allocBagInc := testing.AllocsPerRun(20, func() {
+		b2 := b.Include(probeExc)
+		if b2.Len() != N+1 {
+			t.Fatal("bad len")
+		}
+	})
+	allocBagExc := testing.AllocsPerRun(20, func() {
+		b2, ok := b.Exclude(probeExc)
+		if !ok || b2.Len() != N-1 {
+			t.Fatal("bad exclude")
+		}
+	})
+	allocPick := testing.AllocsPerRun(50, func() {
+		_ = s.Pick(N / 3)
+		_ = b.Pick(N / 2)
+	})
+
+	if allocSetInc >= 20 || allocSetExc >= 20 || allocBagInc >= 20 || allocBagExc >= 20 {
+		t.Fatalf("expected < 20 allocs (structural sharing), got setInc=%.1f setExc=%.1f bagInc=%.1f bagExc=%.1f",
+			allocSetInc, allocSetExc, allocBagInc, allocBagExc)
+	}
+	if allocPick != 0 {
+		t.Fatalf("expected 0 allocs for O(log32 n) Pick, got %.1f", allocPick)
+	}
+
+	// Concurrent lock-free reads & derived updates under -race.
+	var wg sync.WaitGroup
+	for w := 0; w < 8; w++ {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			key := float64(id * 1000)
+			sMod, ok := s.Exclude(key)
+			if !ok || sMod.Contains(key) || !s.Contains(key) {
+				t.Errorf("worker %d: set isolation failed", id)
+			}
+			bMod := b.Include(float64(N + id)).Include(key)
+			if bMod.CountOf(key) != 2 || b.CountOf(key) != 1 {
+				t.Errorf("worker %d: bag isolation failed", id)
+			}
+			if got := fmt.Sprintf("%v", sMod.Pick(id)); got == "" {
+				t.Errorf("worker %d: empty pick", id)
+			}
+		}(w)
+	}
+	wg.Wait()
 }

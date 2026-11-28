@@ -1,0 +1,89 @@
+# Conformance 10: sets and bags (persistent HAMT, include, exclude, merge, count in, casts, sort, swarm)
+
+import random
+
+def Tag
+    name  = ""
+    score = 0
+end
+
+s1 = set 10, 20, 10, 30
+s2 = set 30, 10, 20
+s_empty = set as number
+s_inc = include s1 40
+s_idem = include s1 20
+s_exc = exclude s_inc 10
+s_merged = merge (set 1, 2) (set 2, 3)
+
+b1 = bag "a", "b", "a"
+b2 = bag "b", "a", "a"
+b_empty = bag as text
+b_inc = include b1 "a"
+b_exc = exclude b_inc "a"
+b_drop = exclude b1 "b"
+b_merged = merge (bag 2, 4) (bag 4, 6)
+
+tags_set = set as Tag with
+    name = "alpha", score = 1
+    name = "beta",  score = 2
+end
+tags_bag = bag as Tag with
+    name = "x", score = 5
+    name = "x", score = 5
+end
+
+bumped_tags = update tags_set where it.name is "alpha" with score = 10
+filtered_bag = b_merged where it >= 4
+projected_from_set = for each in s1 -> it * 2
+swarm_from_bag = swarm for each in (bag 1, 2, 2) -> it + 10
+as_set_val = (sequence 5, 5, 6) as set
+as_bag_val = (sequence 5, 5, 6) as bag
+sorted_set = sort s1
+picked_s = random:pick s1
+picked_b = random:pick b1
+json_s = s_empty as json
+json_b = b_empty as json
+
+test "sets_and_bags"
+    expect s1 is set
+    expect s1 is not bag
+    expect s1 is not sequence
+    expect b1 is bag
+    expect b1 is not set
+    expect s1 is s2
+    expect b1 is b2
+    expect count s1 is 3
+    expect count s_empty is 0
+    expect count b1 is 3
+    expect count b_empty is 0
+    expect count s_inc is 4
+    expect count s_idem is 3
+    expect count s_exc is 3
+    expect s_merged is set 1, 2, 3
+    expect count "a" in b1 is 2
+    expect count "b" in b1 is 1
+    expect count "missing" in b1 is 0
+    expect count "a" in b_inc is 3
+    expect count "a" in b_exc is 2
+    expect count "b" in b_drop is 0
+    expect count 4 in b_merged is 2
+    expect sum b_merged is 16
+    expect avg (bag 2, 2, 8) is 4
+    expect sum s1 is 60
+    expect contains tags_set (Tag with name = "alpha", score = 1)
+    expect count (Tag with name = "x", score = 5) in tags_bag is 2
+    expect contains bumped_tags (Tag with name = "alpha", score = 10)
+    expect filtered_bag is bag 4, 4, 6
+    expect projected_from_set is bag
+    expect projected_from_set is bag 20, 40, 60
+    expect swarm_from_bag is bag 11, 12, 12
+    expect as_set_val is set 5, 6
+    expect as_bag_val is bag 5, 5, 6
+    expect sorted_set is sequence 10, 20, 30
+    expect contains s1 picked_s
+    expect contains b1 picked_b
+    expect json_s is "[]"
+    expect json_b is "[]"
+end
+
+say "{count s1}|{count "a" in b_inc}|{sum b_merged}"

@@ -767,8 +767,17 @@ func (ev *Evaluator) execStmt(stmt Stmt, env *Env) (Value, *reportSignal, error)
 		if err != nil {
 			return nil, nil, err
 		}
-		lv, ok := iterVal.(*SequenceValue)
-		if !ok {
+		var iterItems []Value
+		var isSeq bool
+		switch c := iterVal.(type) {
+		case *SequenceValue:
+			isSeq = true
+			iterItems = c.ToSlice()
+		case *SetValue:
+			iterItems = c.ToSortedSlice()
+		case *BagValue:
+			iterItems = c.ToSortedSlice()
+		default:
 			line, col := s.Iterable.Pos()
 			if nFloat, isNum := iterVal.(float64); isNum {
 				return nil, nil, newError(
@@ -785,34 +794,35 @@ func (ev *Evaluator) execStmt(stmt Stmt, env *Env) (Value, *reportSignal, error)
 				line,
 				col,
 				ev.source,
-				fmt.Sprintf("'for each in' requires a sequence or range, got %s", TypeName(iterVal)),
-				"Iterate over a sequence like 'for each in xs ... end' or a range like 'for each in range 1 5 ... end'.",
+				fmt.Sprintf("'for each in' requires a sequence, set, bag, or range, got %s", TypeName(iterVal)),
+				"Iterate over a container like 'for each in xs ... end' or a range like 'for each in range 1 5 ... end'.",
 			)
 		}
 		var last Value
 		var loopSig *reportSignal
 		var loopErr error
-		lv.ForEach(func(idx int, item Value) bool {
+		for idx, item := range iterItems {
 			loopEnv := NewEnv(env)
 			loopEnv.Define("it", item, false)
-			loopEnv.SetLoopIndex(float64(idx + 1))
+			if isSeq {
+				loopEnv.SetLoopIndex(float64(idx + 1))
+			}
 			val, sig, err := ev.execBlock(s.Body, loopEnv)
 			if err != nil {
 				last = val
 				loopErr = err
-				return false
+				break
 			}
 			if sig != nil {
 				if sig.loopStop {
-					return false
+					break
 				}
 				last = val
 				loopSig = sig
-				return false
+				break
 			}
 			last = val
-			return true
-		})
+		}
 		if loopErr != nil {
 			return last, nil, loopErr
 		}
@@ -1042,6 +1052,7 @@ func (ev *Evaluator) EvalExpr(expr Expr, env *Env) (Value, error) {
 		return val, nil
 
 	case *SequenceExpr:
+		cKind := e.ContainerKind()
 		items := make([]Value, len(e.Elements))
 		for i, el := range e.Elements {
 			v, err := ev.EvalExpr(el, env)
@@ -1050,48 +1061,63 @@ func (ev *Evaluator) EvalExpr(expr Expr, env *Env) (Value, error) {
 			}
 			items[i] = v
 		}
-		if len(items) == 0 {
-			return NewSequence(""), nil
-		}
-		firstType := structuredTypeName(items[0])
-		for i := 1; i < len(items); i++ {
-			gotType := structuredTypeName(items[i])
-			if gotType != firstType {
-				line, col := e.Elements[i].Pos()
-				return nil, newError(
-					"TypeError",
-					line,
-					col,
-					ev.source,
-					fmt.Sprintf("Mixed types in 'sequence': expected %s, got %s", firstType, gotType),
-					"All elements in a 'sequence' must have the same type. Use 'def' records for structured data.",
-				)
+		firstType := ""
+		if len(items) > 0 {
+			firstType = structuredTypeName(items[0])
+			for i := 1; i < len(items); i++ {
+				gotType := structuredTypeName(items[i])
+				if gotType != firstType {
+					line, col := e.Elements[i].Pos()
+					return nil, newError(
+						"TypeError",
+						line,
+						col,
+						ev.source,
+						fmt.Sprintf("Mixed types in '%s': expected %s, got %s", cKind, firstType, gotType),
+						fmt.Sprintf("All elements in a '%s' must have the same type. Use 'def' records for structured data.", cKind),
+					)
+				}
 			}
 		}
-		return NewSequence(firstType, items...), nil
+		switch cKind {
+		case "set":
+			return NewSet(firstType, items...), nil
+		case "bag":
+			return NewBag(firstType, items...), nil
+		default:
+			return NewSequence(firstType, items...), nil
+		}
 
 	case *TypedSequenceExpr:
+		cKind := e.ContainerKind()
 		if len(e.Rows) == 0 {
 			if e.ElemType != "number" && e.ElemType != "text" {
 				protoVal, ok := lookupTypeInEnv(ev.global, e.ElemType)
 				if !ok {
-					return nil, newError("TypeError", e.Line, e.Col, ev.source, fmt.Sprintf("Unknown type %q in 'sequence as %s'", e.ElemType, e.ElemType), "Define a record with 'def', a union, or use 'number' / 'text'.")
+					return nil, newError("TypeError", e.Line, e.Col, ev.source, fmt.Sprintf("Unknown type %q in '%s as %s'", e.ElemType, cKind, e.ElemType), "Define a record with 'def', a union, or use 'number' / 'text'.")
 				}
 				_, isRec := protoVal.(*RecordValue)
 				_, isUnion := protoVal.(*UnionValue)
 				if !isRec && !isUnion {
-					return nil, newError("TypeError", e.Line, e.Col, ev.source, fmt.Sprintf("%q is not a 'def' record or union type", e.ElemType), "Use 'sequence as <def_name>' or 'sequence as number' / 'sequence as text'.")
+					return nil, newError("TypeError", e.Line, e.Col, ev.source, fmt.Sprintf("%q is not a 'def' record or union type", e.ElemType), fmt.Sprintf("Use '%s as <def_name>' or '%s as number' / '%s as text'.", cKind, cKind, cKind))
 				}
 			}
-			return NewSequence(e.ElemType), nil
+			switch cKind {
+			case "set":
+				return NewSet(e.ElemType), nil
+			case "bag":
+				return NewBag(e.ElemType), nil
+			default:
+				return NewSequence(e.ElemType), nil
+			}
 		}
 		protoVal, ok := lookupTypeInEnv(ev.global, e.ElemType)
 		if !ok {
-			return nil, newError("RuntimeError", e.Line, e.Col, ev.source, fmt.Sprintf("Unknown record type %q in 'sequence as %s with'", e.ElemType, e.ElemType), "Define it first with 'def "+e.ElemType+" ... end'.")
+			return nil, newError("RuntimeError", e.Line, e.Col, ev.source, fmt.Sprintf("Unknown record type %q in '%s as %s with'", e.ElemType, cKind, e.ElemType), "Define it first with 'def "+e.ElemType+" ... end'.")
 		}
 		rec, isRec := protoVal.(*RecordValue)
 		if !isRec {
-			return nil, newError("RuntimeError", e.Line, e.Col, ev.source, fmt.Sprintf("%q is not a 'def' record", e.ElemType), "Only 'def' records can be used with 'sequence as ... with'.")
+			return nil, newError("RuntimeError", e.Line, e.Col, ev.source, fmt.Sprintf("%q is not a 'def' record", e.ElemType), fmt.Sprintf("Only 'def' records can be used with '%s as ... with'.", cKind))
 		}
 		out := make([]Value, 0, len(e.Rows))
 		for _, row := range e.Rows {
@@ -1101,7 +1127,36 @@ func (ev *Evaluator) EvalExpr(expr Expr, env *Env) (Value, error) {
 			}
 			out = append(out, inst)
 		}
-		return NewSequence(e.ElemType, out...), nil
+		switch cKind {
+		case "set":
+			return NewSet(e.ElemType, out...), nil
+		case "bag":
+			return NewBag(e.ElemType, out...), nil
+		default:
+			return NewSequence(e.ElemType, out...), nil
+		}
+
+	case *CountInExpr:
+		itemVal, err := ev.EvalExpr(e.Item, env)
+		if err != nil {
+			return nil, err
+		}
+		targetVal, err := ev.EvalExpr(e.Target, env)
+		if err != nil {
+			return nil, err
+		}
+		bv, ok := targetVal.(*BagValue)
+		if !ok {
+			return nil, newError(
+				"TypeError",
+				e.Line,
+				e.Col,
+				ev.source,
+				fmt.Sprintf("'count <item> in <bag>' requires a bag, got %s", TypeName(targetVal)),
+				"Pass a bag to 'count <item> in <bag>', or use 'contains <s> <item>' on a set.",
+			)
+		}
+		return float64(bv.CountOf(itemVal)), nil
 
 	case *UnaryExpr:
 		right, err := ev.EvalExpr(e.Right, env)
@@ -1523,70 +1578,107 @@ func (ev *Evaluator) EvalExpr(expr Expr, env *Env) (Value, error) {
 		if err != nil {
 			return nil, err
 		}
-		lv, ok := targetVal.(*SequenceValue)
-		if !ok {
+		switch c := targetVal.(type) {
+		case *SequenceValue:
+			return ev.evalUpdateRecordList(c, e.Where, e.Updates, env, e.Line, e.Col)
+		case *SetValue:
+			seq := NewSequence(c.ElemType, c.ToSortedSlice()...)
+			updSeq, err := ev.evalUpdateRecordList(seq, e.Where, e.Updates, env, e.Line, e.Col)
+			if err != nil {
+				return nil, err
+			}
+			return NewSet(updSeq.ElemType, updSeq.ToSlice()...), nil
+		case *BagValue:
+			seq := NewSequence(c.ElemType, c.ToSortedSlice()...)
+			updSeq, err := ev.evalUpdateRecordList(seq, e.Where, e.Updates, env, e.Line, e.Col)
+			if err != nil {
+				return nil, err
+			}
+			return NewBag(updSeq.ElemType, updSeq.ToSlice()...), nil
+		default:
 			return nil, newError(
 				"TypeError",
 				e.Line,
 				e.Col,
 				ev.source,
 				fmt.Sprintf("Cannot use 'update' on %s", TypeName(targetVal)),
-				"'update' requires a sequence of 'def' records, e.g.: update users where it.role is \"guest\" with role = \"member\".",
+				"'update' requires a sequence, set, or bag of 'def' records.",
 			)
 		}
-		return ev.evalUpdateRecordList(lv, e.Where, e.Updates, env, e.Line, e.Col)
 
 	case *SortByExpr:
 		targetVal, err := ev.EvalExpr(e.Target, env)
 		if err != nil {
 			return nil, err
 		}
-		lv, ok := targetVal.(*SequenceValue)
-		if !ok {
+		switch c := targetVal.(type) {
+		case *SequenceValue:
+			return ev.evalSortByList(c, e.Keys, env, e.Line, e.Col)
+		case *SetValue:
+			return ev.evalSortByList(NewSequence(c.ElemType, c.ToSortedSlice()...), e.Keys, env, e.Line, e.Col)
+		case *BagValue:
+			return ev.evalSortByList(NewSequence(c.ElemType, c.ToSortedSlice()...), e.Keys, env, e.Line, e.Col)
+		default:
 			return nil, newError(
 				"TypeError",
 				e.Line,
 				e.Col,
 				ev.source,
-				fmt.Sprintf("'sort ... by' requires a sequence, got %s", TypeName(targetVal)),
-				"Write: sort <sequence> by <key1> [, <key2> ...]",
+				fmt.Sprintf("'sort ... by' requires a sequence, set, or bag, got %s", TypeName(targetVal)),
+				"Write: sort <container> by <key1> [, <key2> ...]",
 			)
 		}
-		return ev.evalSortByList(lv, e.Keys, env, e.Line, e.Col)
 
 	case *WhereExpr:
 		targetVal, err := ev.EvalExpr(e.Target, env)
 		if err != nil {
 			return nil, err
 		}
-		lv, ok := targetVal.(*SequenceValue)
-		if !ok {
+		var iterItems []Value
+		var elemType string
+		var cKind string
+		var isSeq bool
+		switch c := targetVal.(type) {
+		case *SequenceValue:
+			isSeq = true
+			cKind = "sequence"
+			elemType = c.ElemType
+			iterItems = c.ToSlice()
+		case *SetValue:
+			cKind = "set"
+			elemType = c.ElemType
+			iterItems = c.ToSortedSlice()
+		case *BagValue:
+			cKind = "bag"
+			elemType = c.ElemType
+			iterItems = c.ToSortedSlice()
+		default:
 			return nil, newError(
 				"TypeError",
 				e.Line,
 				e.Col,
 				ev.source,
 				fmt.Sprintf("Cannot use 'where' on %s", TypeName(targetVal)),
-				"'where' filters a sequence, e.g.: orders where it.amount > 50.",
+				"'where' filters a sequence, set, or bag, e.g.: orders where it.amount > 50.",
 			)
 		}
 		out := make([]Value, 0)
-		var whereErr error
-		lv.ForEach(func(idx int, el Value) bool {
+		for idx, el := range iterItems {
 			iterEnv := NewEnv(env)
 			iterEnv.Define("it", el, false)
-			iterEnv.SetLoopIndex(float64(idx + 1))
+			if isSeq {
+				iterEnv.SetLoopIndex(float64(idx + 1))
+			}
 			keep := true
 			for _, cond := range e.Conditions {
 				condVal, err := ev.EvalExpr(cond, iterEnv)
 				if err != nil {
-					whereErr = err
-					return false
+					return nil, err
 				}
 				b, isBool := condVal.(bool)
 				if !isBool {
 					cLine, cCol := cond.Pos()
-					whereErr = newError(
+					return nil, newError(
 						"TypeError",
 						cLine,
 						cCol,
@@ -1594,7 +1686,6 @@ func (ev *Evaluator) EvalExpr(expr Expr, env *Env) (Value, error) {
 						fmt.Sprintf("'where' condition must evaluate to a condition, got %s", TypeName(condVal)),
 						"Write a comparison like 'it.amount > 50' or 'it.status is \"paid\"'.",
 					)
-					return false
 				}
 				if !b {
 					keep = false
@@ -1604,62 +1695,69 @@ func (ev *Evaluator) EvalExpr(expr Expr, env *Env) (Value, error) {
 			if keep {
 				out = append(out, el)
 			}
-			return true
-		})
-		if whereErr != nil {
-			return nil, whereErr
 		}
-		return NewSequence(lv.ElemType, out...), nil
+		switch cKind {
+		case "set":
+			return NewSet(elemType, out...), nil
+		case "bag":
+			return NewBag(elemType, out...), nil
+		default:
+			return NewSequence(elemType, out...), nil
+		}
 
 	case *ProjectExpr:
 		srcVal, err := ev.EvalExpr(e.Source, env)
 		if err != nil {
 			return nil, err
 		}
-		lv, ok := srcVal.(*SequenceValue)
-		if !ok {
+		var iterItems []Value
+		var isSeq bool
+		var isUnordered bool
+		switch c := srcVal.(type) {
+		case *SequenceValue:
+			isSeq = true
+			iterItems = c.ToSlice()
+		case *SetValue:
+			isUnordered = true
+			iterItems = c.ToSortedSlice()
+		case *BagValue:
+			isUnordered = true
+			iterItems = c.ToSortedSlice()
+		default:
 			return nil, newError(
 				"TypeError",
 				e.Line,
 				e.Col,
 				ev.source,
 				fmt.Sprintf("Cannot project %s with '->'", TypeName(srcVal)),
-				"Sequence projection 'for each in <seq> -> <expr>' requires a sequence.",
+				"Projection 'for each in <c> -> <expr>' requires a sequence, set, or bag.",
 			)
 		}
-		out := make([]Value, 0, lv.Len())
+		out := make([]Value, 0, len(iterItems))
 		elemType := ""
-		var projErr error
-		lv.ForEach(func(idx int, el Value) bool {
+		for idx, el := range iterItems {
 			iterEnv := NewEnv(env)
 			iterEnv.Define("it", el, false)
-			iterEnv.SetLoopIndex(float64(idx + 1))
+			if isSeq {
+				iterEnv.SetLoopIndex(float64(idx + 1))
+			}
 			projVal, err := ev.EvalExpr(e.Body, iterEnv)
 			if err != nil {
-				projErr = err
-				return false
+				return nil, err
 			}
 			if err := ev.checkNotConditionValue(projVal, e.Line, e.Col); err != nil {
-				projErr = err
-				return false
+				return nil, err
 			}
 			if elemType == "" {
-				switch pv := projVal.(type) {
-				case float64:
-					elemType = "number"
-				case string:
-					elemType = "text"
-				case *RecordValue:
-					elemType = pv.TypeName
-				case *SequenceValue:
-					elemType = "sequence"
+				elemType = structuredTypeName(projVal)
+				if elemType == "none" {
+					elemType = ""
 				}
 			}
 			out = append(out, projVal)
-			return true
-		})
-		if projErr != nil {
-			return nil, projErr
+		}
+		if isUnordered {
+			return NewBag(elemType, out...), nil
 		}
 		return NewSequence(elemType, out...), nil
 
@@ -1668,32 +1766,41 @@ func (ev *Evaluator) EvalExpr(expr Expr, env *Env) (Value, error) {
 		if err != nil {
 			return nil, err
 		}
-		lv, ok := srcVal.(*SequenceValue)
-		if !ok {
+		var iterItems []Value
+		var isSeq bool
+		switch c := srcVal.(type) {
+		case *SequenceValue:
+			isSeq = true
+			iterItems = c.ToSlice()
+		case *SetValue:
+			iterItems = c.ToSortedSlice()
+		case *BagValue:
+			iterItems = c.ToSortedSlice()
+		default:
 			return nil, newError(
 				"TypeError",
 				e.Line,
 				e.Col,
 				ev.source,
 				fmt.Sprintf("Cannot use '%s' on %s", e.Kind, TypeName(srcVal)),
-				fmt.Sprintf("'%s <sequence> where <cond>' requires a sequence.", e.Kind),
+				fmt.Sprintf("'%s <container> where <cond>' requires a sequence, set, or bag.", e.Kind),
 			)
 		}
 		found := false
-		var qErr error
-		lv.ForEach(func(idx int, el Value) bool {
+		for idx, el := range iterItems {
 			iterEnv := NewEnv(env)
 			iterEnv.Define("it", el, false)
-			iterEnv.SetLoopIndex(float64(idx + 1))
+			if isSeq {
+				iterEnv.SetLoopIndex(float64(idx + 1))
+			}
 			condVal, err := ev.EvalExpr(e.Cond, iterEnv)
 			if err != nil {
-				qErr = err
-				return false
+				return nil, err
 			}
 			b, isBool := condVal.(bool)
 			if !isBool {
 				cLine, cCol := e.Cond.Pos()
-				qErr = newError(
+				return nil, newError(
 					"TypeError",
 					cLine,
 					cCol,
@@ -1701,21 +1808,16 @@ func (ev *Evaluator) EvalExpr(expr Expr, env *Env) (Value, error) {
 					fmt.Sprintf("'%s' condition must evaluate to a condition, got %s", e.Kind, TypeName(condVal)),
 					"Write a comparison like 'it.status is \"done\"' or 'it > 0'.",
 				)
-				return false
 			}
 			if b {
 				found = true
-				return false
+				break
 			}
-			return true
-		})
-		if qErr != nil {
-			return nil, qErr
 		}
-		if found {
-			return e.Kind == "any", nil
+		if e.Kind == "none" {
+			return !found, nil
 		}
-		return e.Kind == "none", nil
+		return found, nil
 
 	case *CallExpr:
 		args := make([]Value, len(e.Args))
@@ -1948,21 +2050,58 @@ func (ev *Evaluator) checkReturnContractRuntime(fn *FuncDecl, val Value, line, c
 	}
 	retDisplay := formatReturnTypeDisplay(fn.ReturnType, fn.ReturnElemType)
 	if fn.ReturnElemType != "" {
-		lv, ok := val.(*SequenceValue)
-		if !ok {
-			return newError(
-				"TypeError",
-				line,
-				col,
-				ev.source,
-				fmt.Sprintf("Function '%s' declares return type '%s', got %s", fn.Name, retDisplay, TypeName(val)),
-				fmt.Sprintf("Return a sequence of %s.", fn.ReturnElemType),
-			)
+		wantKind := "sequence"
+		for _, k := range []string{"set", "bag", "sequence"} {
+			if strings.HasPrefix(fn.ReturnType, k+"<") {
+				wantKind = k
+				break
+			}
 		}
-		var elemErr error
-		lv.ForEach(func(idx int, el Value) bool {
+		var elems []Value
+		switch wantKind {
+		case "set":
+			sv, ok := val.(*SetValue)
+			if !ok {
+				return newError(
+					"TypeError",
+					line,
+					col,
+					ev.source,
+					fmt.Sprintf("Function '%s' declares return type '%s', got %s", fn.Name, retDisplay, TypeName(val)),
+					fmt.Sprintf("Return a set of %s.", fn.ReturnElemType),
+				)
+			}
+			elems = sv.ToSortedSlice()
+		case "bag":
+			bv, ok := val.(*BagValue)
+			if !ok {
+				return newError(
+					"TypeError",
+					line,
+					col,
+					ev.source,
+					fmt.Sprintf("Function '%s' declares return type '%s', got %s", fn.Name, retDisplay, TypeName(val)),
+					fmt.Sprintf("Return a bag of %s.", fn.ReturnElemType),
+				)
+			}
+			elems = bv.ToSortedSlice()
+		default:
+			lv, ok := val.(*SequenceValue)
+			if !ok {
+				return newError(
+					"TypeError",
+					line,
+					col,
+					ev.source,
+					fmt.Sprintf("Function '%s' declares return type '%s', got %s", fn.Name, retDisplay, TypeName(val)),
+					fmt.Sprintf("Return a sequence of %s.", fn.ReturnElemType),
+				)
+			}
+			elems = lv.ToSlice()
+		}
+		for idx, el := range elems {
 			if !matchesListElemType(el, fn.ReturnElemType, ev.global) {
-				elemErr = newError(
+				return newError(
 					"TypeError",
 					line,
 					col,
@@ -1970,11 +2109,9 @@ func (ev *Evaluator) checkReturnContractRuntime(fn *FuncDecl, val Value, line, c
 					fmt.Sprintf("Function '%s' declares return type '%s', but element %d has %s", fn.Name, retDisplay, idx+1, TypeName(el)),
 					fmt.Sprintf("Ensure all elements match '%s'.", fn.ReturnElemType),
 				)
-				return false
 			}
-			return true
-		})
-		return elemErr
+		}
+		return nil
 	}
 	if matchesListElemType(val, fn.ReturnType, ev.global) {
 		return nil

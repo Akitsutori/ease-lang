@@ -222,6 +222,7 @@ type typeValidator struct {
 	inErrorBlock           bool
 	inTestBlock            bool
 	loopDepth              int
+	unorderedIterDepth     int
 	swarmDepth             int
 	directInSwarm          bool
 	workerAssigned         map[string]bool
@@ -545,14 +546,24 @@ func (v *typeValidator) checkStmt(s Stmt, inFunction bool) error {
 			)
 		}
 		loopScope := v.pushScope()
+		prevUnordered := v.unorderedIterDepth
 		if st.Iterable != nil {
+			iterSt := v.inferExprTypeState(st.Iterable)
 			loopScope.vars["it"] = v.inferIterableElemState(st.Iterable)
+			if iterSt.isSetOrBag() {
+				v.unorderedIterDepth++
+			} else {
+				v.unorderedIterDepth = 0
+			}
+		} else {
+			v.unorderedIterDepth = 0
 		}
 		prevDirectInSwarm := v.directInSwarm
 		v.directInSwarm = false
 		v.loopDepth++
 		err := v.checkStmts(st.Body, inFunction)
 		v.loopDepth--
+		v.unorderedIterDepth = prevUnordered
 		v.directInSwarm = prevDirectInSwarm
 		v.popScope()
 		return err
@@ -1105,6 +1116,9 @@ func (v *typeValidator) checkUnusedLocals(stmts []Stmt, params []string) error {
 			for _, arg := range ex.Args {
 				collectReadsExpr(arg)
 			}
+		case *CountInExpr:
+			collectReadsExpr(ex.Item)
+			collectReadsExpr(ex.Target)
 		case *SequenceExpr:
 			for _, el := range ex.Elements {
 				collectReadsExpr(el)

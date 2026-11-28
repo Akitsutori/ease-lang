@@ -166,8 +166,8 @@ func (p *Parser) parseComparison() (Expr, error) {
 		if !p.disallowTopIs && !(hasComparison && p.stopChainedIs) && p.check(TOK_IS) {
 			opTok := p.advance()
 			negated := p.match(TOK_NOT)
-			isBareSeqType := p.check(TOK_SEQUENCE_KW) && p.isTypeAssertionEnd(p.peekNext().Type)
-			if p.check(TOK_TEXT) || p.check(TOK_NUMBER_KW) || isBareSeqType {
+			isBareContainerType := (p.check(TOK_SEQUENCE_KW) || p.check(TOK_SET_KW) || p.check(TOK_BAG_KW)) && p.isTypeAssertionEnd(p.peekNext().Type)
+			if p.check(TOK_TEXT) || p.check(TOK_NUMBER_KW) || isBareContainerType {
 				typeTok := p.advance()
 				left = &TypeCheckExpr{
 					posInfo:  posInfo{Line: opTok.Line, Col: opTok.Col},
@@ -412,12 +412,20 @@ func (p *Parser) parsePostfix() (Expr, error) {
 		}
 
 		if !p.disallowAs && p.match(TOK_AS) {
-			typeName, typeLine, typeCol, err := p.parseTypeTarget(
-				"Expected target type ('number', 'text', or a 'def' type) after 'as'",
-				"Example: ask \"Age?\" as number or raw as billing.invoice",
-			)
-			if err != nil {
-				return nil, err
+			var typeName string
+			var typeLine, typeCol int
+			var err error
+			if p.check(TOK_SEQUENCE_KW) || p.check(TOK_SET_KW) || p.check(TOK_BAG_KW) {
+				tTok := p.advance()
+				typeName, typeLine, typeCol = tTok.Lexeme, tTok.Line, tTok.Col
+			} else {
+				typeName, typeLine, typeCol, err = p.parseTypeTarget(
+					"Expected target type ('number', 'text', 'set', 'bag', or a 'def' type) after 'as'",
+					"Example: ask \"Age?\" as number or xs as set",
+				)
+				if err != nil {
+					return nil, err
+				}
 			}
 			var fallback Expr
 			var orLine, orCol int
@@ -496,6 +504,23 @@ func (p *Parser) parsePostfix() (Expr, error) {
 					return nil, err
 				}
 				line, col := id.Pos()
+				if id.Name == "count" && !p.disallowIn && p.match(TOK_IN) {
+					prevDisallowWhere := p.disallowWhere
+					prevDisallowWith := p.disallowWith
+					prevDisallowAs := p.disallowAs
+					p.disallowWhere = true
+					p.disallowWith = true
+					p.disallowAs = true
+					targetExpr, tErr := p.parsePostfix()
+					p.disallowWhere = prevDisallowWhere
+					p.disallowWith = prevDisallowWith
+					p.disallowAs = prevDisallowAs
+					if tErr != nil {
+						return nil, tErr
+					}
+					expr = &CountInExpr{posInfo: posInfo{Line: line, Col: col}, Item: args[0], Target: targetExpr}
+					continue
+				}
 				if id.Name == "sort" && p.check(TOK_IDENT) && p.current().Lexeme == "by" {
 					p.advance() // consume `by`
 					var keys []Expr
@@ -893,17 +918,20 @@ func (p *Parser) parsePrimary() (Expr, error) {
 		prevDisallowAs := p.disallowAs
 		prevDisallowWhere := p.disallowWhere
 		prevDisallowWith := p.disallowWith
+		prevDisallowIn := p.disallowIn
 		prevDisallowTopIs := p.disallowTopIs
 		prevInCallArg := p.inCallArg
 		p.disallowAs = false
 		p.disallowWhere = false
 		p.disallowWith = false
+		p.disallowIn = false
 		p.disallowTopIs = false
 		p.inCallArg = false
 		inner, err := p.parseExpr()
 		p.disallowAs = prevDisallowAs
 		p.disallowWhere = prevDisallowWhere
 		p.disallowWith = prevDisallowWith
+		p.disallowIn = prevDisallowIn
 		p.disallowTopIs = prevDisallowTopIs
 		p.inCallArg = prevInCallArg
 		if err != nil {
@@ -914,7 +942,7 @@ func (p *Parser) parsePrimary() (Expr, error) {
 			return nil, newError("SyntaxError", cur.Line, cur.Col, p.source, "Missing closing ')'", minusSpaceHint(cur, "Match every '(' with a closing ')'."))
 		}
 		return inner, nil
-	case TOK_SEQUENCE_KW:
+	case TOK_SEQUENCE_KW, TOK_SET_KW, TOK_BAG_KW:
 		return p.parseTypedOrInlineSequence()
 	case TOK_UPDATE:
 		return p.parseUpdateExpr()
@@ -1065,16 +1093,19 @@ func (p *Parser) parseLookupExpr() (Expr, error) {
 		prevWhere := p.disallowWhere
 		prevWith := p.disallowWith
 		prevAs := p.disallowAs
+		prevIn := p.disallowIn
 		prevTopIs := p.disallowTopIs
 		p.disallowWhere = true
 		p.disallowWith = true
 		p.disallowAs = true
+		p.disallowIn = true
 		p.disallowTopIs = true
 		var err error
 		idxExpr, err = p.parseExpr()
 		p.disallowWhere = prevWhere
 		p.disallowWith = prevWith
 		p.disallowAs = prevAs
+		p.disallowIn = prevIn
 		p.disallowTopIs = prevTopIs
 		if err != nil {
 			return nil, err
@@ -1131,18 +1162,20 @@ func (p *Parser) parseLookupExpr() (Expr, error) {
 }
 
 func (p *Parser) parseTypedOrInlineSequence() (Expr, error) {
-	seqTok := p.advance() // consume `sequence`
+	cTok := p.advance() // consume `sequence`, `set`, or `bag`
+	cKind := cTok.Lexeme
 	if p.match(TOK_AS) {
 		typeName, typeLine, typeCol, err := p.parseTypeTarget(
-			"Expected element type ('number', 'text', or a 'def' record) after 'sequence as'",
-			"Example: sequence as number, or sequence as billing.invoice",
+			fmt.Sprintf("Expected element type ('number', 'text', or a 'def' record) after '%s as'", cKind),
+			fmt.Sprintf("Example: %s as number, or %s as billing.invoice", cKind, cKind),
 		)
 		if err != nil {
 			return nil, err
 		}
 		if !p.match(TOK_WITH) {
 			return &TypedSequenceExpr{
-				posInfo:  posInfo{Line: seqTok.Line, Col: seqTok.Col},
+				posInfo:  posInfo{Line: cTok.Line, Col: cTok.Col},
+				Kind:     cKind,
 				ElemType: typeName,
 				TypeLine: typeLine,
 				TypeCol:  typeCol,
@@ -1154,8 +1187,8 @@ func (p *Parser) parseTypedOrInlineSequence() (Expr, error) {
 				typeLine,
 				typeCol,
 				p.source,
-				fmt.Sprintf("Built-in type %q cannot be used with 'sequence as ... with'", typeName),
-				"Only a 'def <name> ... end' record blueprint can be used with 'sequence as <name> with'. To create a populated sequence of numbers/text, use 'sequence 1, 2, 3' or 'sequence as number'.",
+				fmt.Sprintf("Built-in type %q cannot be used with '%s as ... with'", typeName, cKind),
+				fmt.Sprintf("Only a 'def <name> ... end' record blueprint can be used with '%s as <name> with'. To create a populated %s of numbers/text, use '%s 1, 2, 3' or '%s as number'.", cKind, cKind, cKind, cKind),
 			)
 		}
 		if !p.match(TOK_NEWLINE) {
@@ -1165,7 +1198,7 @@ func (p *Parser) parseTypedOrInlineSequence() (Expr, error) {
 				tok.Line,
 				tok.Col,
 				p.source,
-				"Expected newline after 'sequence as ... with'",
+				fmt.Sprintf("Expected newline after '%s as ... with'", cKind),
 				"Put each record item on its own line and close with 'end'.",
 			)
 		}
@@ -1175,11 +1208,11 @@ func (p *Parser) parseTypedOrInlineSequence() (Expr, error) {
 			if p.check(TOK_EOF) {
 				return nil, newError(
 					"SyntaxError",
-					seqTok.Line,
-					seqTok.Col,
+					cTok.Line,
+					cTok.Col,
 					p.source,
-					"Record sequence 'sequence as ... with' is missing 'end'",
-					"Close the sequence block with 'end'.",
+					fmt.Sprintf("Record %s '%s as ... with' is missing 'end'", cKind, cKind),
+					fmt.Sprintf("Close the %s block with 'end'.", cKind),
 				)
 			}
 			var row []WithFieldUpdate
@@ -1196,7 +1229,7 @@ func (p *Parser) parseTypedOrInlineSequence() (Expr, error) {
 			if err := p.checkMissingWithComma(); err != nil {
 				return nil, err
 			}
-			if err := p.expectStmtEnd("sequence record row"); err != nil {
+			if err := p.expectStmtEnd(cKind + " record row"); err != nil {
 				return nil, err
 			}
 			rows = append(rows, row)
@@ -1204,7 +1237,8 @@ func (p *Parser) parseTypedOrInlineSequence() (Expr, error) {
 		}
 		p.advance() // consume `end`
 		return &TypedSequenceExpr{
-			posInfo:  posInfo{Line: seqTok.Line, Col: seqTok.Col},
+			posInfo:  posInfo{Line: cTok.Line, Col: cTok.Col},
+			Kind:     cKind,
 			ElemType: typeName,
 			TypeLine: typeLine,
 			TypeCol:  typeCol,
@@ -1224,7 +1258,8 @@ func (p *Parser) parseTypedOrInlineSequence() (Expr, error) {
 		}
 	}
 	return &SequenceExpr{
-		posInfo:     posInfo{Line: seqTok.Line, Col: seqTok.Col},
+		posInfo:     posInfo{Line: cTok.Line, Col: cTok.Col},
+		Kind:        cKind,
 		Elements:    elems,
 		Homogeneous: true,
 	}, nil

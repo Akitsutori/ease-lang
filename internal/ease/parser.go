@@ -27,6 +27,7 @@ type Parser struct {
 	disallowAs         bool
 	disallowWhere      bool
 	disallowWith       bool
+	disallowIn         bool
 	arrowLine          int
 	inCallArg          bool
 	inTestBlock        bool
@@ -207,7 +208,7 @@ func parseProgramWithContext(source, sourcePath string, seen map[string]bool, ac
 
 func isFieldIdentToken(t TokenType) bool {
 	switch t {
-	case TOK_IDENT, TOK_NUMBER_KW, TOK_TEXT, TOK_SEQUENCE_KW:
+	case TOK_IDENT, TOK_NUMBER_KW, TOK_TEXT, TOK_SEQUENCE_KW, TOK_SET_KW, TOK_BAG_KW:
 		return true
 	default:
 		return false
@@ -443,6 +444,16 @@ func (p *Parser) parseStmt() (Stmt, error) {
 					"Write: loop range 1 N ... end",
 				)
 			}
+		}
+		if tok.Type == TOK_SET_KW && p.peekNext().Type == TOK_IDENT && p.pos+2 < len(p.tokens) && p.tokens[p.pos+2].Type == TOK_ASSIGN {
+			return nil, newError(
+				"SyntaxError",
+				tok.Line,
+				tok.Col,
+				p.source,
+				"'set' is not an assignment keyword in Ease",
+				"Assign variables directly without 'set' (e.g. 'x = 1'), or build a set collection with 's = set 1, 2, 3'.",
+			)
 		}
 		if tok.Type == TOK_IDENT && p.peekNext().Type == TOK_ASSIGN {
 			return p.parseBareAssignStmt()

@@ -678,6 +678,9 @@ func scoreProgramAST(prog *ease.Program, rb rubric) (int, int, []string) {
 			walkExpr(ex.Target)
 			walkExpr(ex.Index)
 			walkExpr(ex.Fallback)
+		case *ease.CountInExpr:
+			walkExpr(ex.Item)
+			walkExpr(ex.Target)
 		}
 	}
 

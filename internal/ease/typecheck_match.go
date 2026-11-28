@@ -6,11 +6,14 @@ import (
 
 func (v *typeValidator) classifyMatchTarget(target Expr) (isList bool, isText bool, badType string) {
 	st := v.inferExprTypeState(target)
+	if st.isSetOrBag() {
+		return false, false, st.effectiveContainerKind()
+	}
 	if st.listElemType != "" {
 		if st.listElemType == "text" || st.listElemType == "any" {
 			return true, false, ""
 		}
-		return false, false, "list of " + st.listElemType
+		return false, false, "sequence of " + st.listElemType
 	}
 	if st.exactRecord != "" {
 		return false, false, st.exactRecord

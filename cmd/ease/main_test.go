@@ -178,6 +178,11 @@ func TestReplParityAndTestBlocks(t *testing.T) {
 		"if contains xs 32",
 		"  say \"no\"",
 		"end",
+		"s_repl = set \"go\", \"ease\", \"go\"",
+		"s_repl = include s_repl \"rust\"",
+		"count s_repl",
+		"b_repl = bag \"coin\", \"coin\"",
+		"count \"coin\" in b_repl",
 		"if 1 is 1",
 		":reset",
 		"40 + 2",
@@ -205,10 +210,13 @@ func TestReplParityAndTestBlocks(t *testing.T) {
 	if !strings.Contains(outStr, "42") {
 		t.Fatalf("expected :reset + 40 + 2 to print 42, got out:\n%s", outStr)
 	}
+	if !strings.Contains(outStr, "3") || !strings.Contains(outStr, "2") {
+		t.Fatalf("expected REPL set/bag counts (3 and 2), got out:\n%s", outStr)
+	}
 	if strings.Count(errStr, "Standalone condition has no effect") != 2 {
 		t.Fatalf("expected 2 standalone condition errors (10 > 5 and contains k 13), got errOut:\n%s", errStr)
 	}
-	if !strings.Contains(errStr, "Cannot check 'contains' for number in list of text") {
+	if !strings.Contains(errStr, "Cannot check 'contains' for number in sequence of text") {
 		t.Fatalf("expected cross-line static TypeError for contains xs 32, got errOut:\n%s", errStr)
 	}
 }

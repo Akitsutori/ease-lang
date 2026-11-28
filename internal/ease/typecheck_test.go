@@ -958,7 +958,7 @@ res = match nums
   "{v}" -> v
 end
 `,
-			wantSub: "'match' requires text or a list of text, got list of number",
+			wantSub: "'match' requires text or a list of text, got sequence of number",
 		},
 		{
 			name: "unknown type string suggests text",
@@ -2059,12 +2059,12 @@ end
 		{
 			name: "number_in_text_list",
 			src:  "xs = sequence \"a\", \"b\"\nif contains xs 32\n  say \"ok\"\nend\n",
-			want: "Cannot check 'contains' for number in list of text",
+			want: "Cannot check 'contains' for number in sequence of text",
 		},
 		{
 			name: "union_typo_literal",
 			src:  "def Role = \"admin\" | \"guest\"\nroles = (sequence \"admin\", \"guest\") as Role\nif contains roles \"admn\"\n  say \"ok\"\nend\n",
-			want: `Value "admn" is not valid for list union "Role"`,
+			want: `Value "admn" is not valid for sequence union "Role"`,
 		},
 		{
 			name: "record_list_rejected_with_where_hint",
@@ -2074,7 +2074,7 @@ end
 		{
 			name: "record_in_mixed_scalar_union_rejected",
 			src:  "def User\n  name = \"\"\nend\ndef Scalar = number | text\nxs = sequence as Scalar\nu = User with name = \"Aria\"\nif contains xs u\n  say \"ok\"\nend\n",
-			want: `Record "User" is not a member of list union "Scalar"`,
+			want: `Record "User" is not a member of sequence union "Scalar"`,
 		},
 		{
 			name: "record_in_empty_json_rejected",
@@ -2608,11 +2608,11 @@ func TestErgonomicDiagnosticsImprovements1To7(t *testing.T) {
 	//    - `rec with items = append rec.items 4`
 	//    - `(xs with 1 = 99).1` postfix chaining
 	happySrc := `
-def bag
+def pouch
     items = sequence 1, 2
 end
 
-b = bag with items = append bag.items 4
+b = pouch with items = append pouch.items 4
 xs = sequence 10, 20
 
 test "append in with value and postfix chaining on with"
@@ -3892,6 +3892,49 @@ end
 				if !strings.Contains(full, sub) {
 					t.Fatalf("expected error to contain %q, got:\n%s", sub, full)
 				}
+			}
+		})
+	}
+}
+
+func TestSetAndBagCSVFlatnessRejected(t *testing.T) {
+	cases := []struct {
+		name string
+		src  string
+	}{
+		{
+			name: "set_field_in_csv_record",
+			src: `def Row
+  tags = set as text
+end
+rows = sequence as Row with
+  tags = set "a", "b"
+end
+out = rows as csv
+say out
+`,
+		},
+		{
+			name: "bag_field_in_csv_record",
+			src: `def Row
+  counts = bag as number
+end
+rows = sequence as Row with
+  counts = bag 1, 2
+end
+out = rows as csv
+say out
+`,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := ParseProgram(tc.src)
+			if err == nil {
+				t.Fatalf("expected TypeError for non-flat %s, got nil", tc.name)
+			}
+			if !strings.Contains(err.Error(), "TypeError") {
+				t.Fatalf("expected TypeError, got: %v", err)
 			}
 		})
 	}

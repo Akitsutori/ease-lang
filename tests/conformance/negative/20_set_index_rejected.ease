@@ -1,0 +1,4 @@
+# expect: TypeError: Cannot index unordered set with 'first in'
+s = set 1, 2
+x = first in s
+say x

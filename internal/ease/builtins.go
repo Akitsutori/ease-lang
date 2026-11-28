@@ -38,6 +38,9 @@ var builtinArities = map[string]int{
 	"range":          2,
 	"append":         2,
 	"concat":         2,
+	"include":        2,
+	"exclude":        2,
+	"merge":          2,
 	"split":          2,
 	"join":           2,
 	"contains":       2,
@@ -129,10 +132,14 @@ func (ev *Evaluator) callBuiltin(name string, args []Value, line, col int) (Valu
 		switch v := args[0].(type) {
 		case *SequenceValue:
 			return float64(v.Len()), true, nil
+		case *SetValue:
+			return float64(v.Len()), true, nil
+		case *BagValue:
+			return float64(v.Len()), true, nil
 		case string:
 			return float64(len([]rune(v))), true, nil
 		default:
-			return nil, true, newError("RuntimeError", line, col, ev.source, fmt.Sprintf("count requires a sequence or text, got %s", TypeName(args[0])), "")
+			return nil, true, newError("RuntimeError", line, col, ev.source, fmt.Sprintf("count requires a sequence, set, bag, or text, got %s", TypeName(args[0])), "")
 		}
 
 	case "type":
@@ -217,6 +224,148 @@ func (ev *Evaluator) callBuiltin(name string, args []Value, line, col int) (Valu
 			elemType = gotType
 		}
 		return seqVal.AppendWithType(args[1], elemType), true, nil
+
+	case "include":
+		if len(args) != 2 {
+			return nil, true, newError("RuntimeError", line, col, ev.source, "include takes 2 arguments", "")
+		}
+		switch c := args[0].(type) {
+		case *SetValue:
+			elemType := c.ElemType
+			if elemType != "" {
+				if !matchesListElemType(args[1], elemType, ev.global) {
+					return nil, true, newError(
+						"TypeError",
+						line,
+						col,
+						ev.source,
+						fmt.Sprintf("Cannot include %s into set of %s", structuredTypeName(args[1]), elemType),
+						fmt.Sprintf("This set only accepts elements of type %q.", elemType),
+					)
+				}
+			} else {
+				elemType = structuredTypeName(args[1])
+			}
+			res := c.Include(args[1])
+			if res.ElemType == "" && elemType != "" {
+				res = &SetValue{ElemType: elemType, count: res.count, hashSum: res.hashSum, root: res.root}
+			}
+			return res, true, nil
+		case *BagValue:
+			elemType := c.ElemType
+			if elemType != "" {
+				if !matchesListElemType(args[1], elemType, ev.global) {
+					return nil, true, newError(
+						"TypeError",
+						line,
+						col,
+						ev.source,
+						fmt.Sprintf("Cannot include %s into bag of %s", structuredTypeName(args[1]), elemType),
+						fmt.Sprintf("This bag only accepts elements of type %q.", elemType),
+					)
+				}
+			} else {
+				elemType = structuredTypeName(args[1])
+			}
+			res := c.Include(args[1])
+			if res.ElemType == "" && elemType != "" {
+				res = &BagValue{ElemType: elemType, count: res.count, hashSum: res.hashSum, root: res.root}
+			}
+			return res, true, nil
+		default:
+			return nil, true, newError(
+				"TypeError",
+				line,
+				col,
+				ev.source,
+				fmt.Sprintf("include requires a set or bag as first argument, got %s", TypeName(args[0])),
+				"Use 'append <seq> <item>' for sequences.",
+			)
+		}
+
+	case "exclude":
+		if len(args) != 2 {
+			return nil, true, newError("RuntimeError", line, col, ev.source, "exclude takes 2 arguments", "")
+		}
+		switch c := args[0].(type) {
+		case *SetValue:
+			res, removed := c.Exclude(args[1])
+			if !removed {
+				return nil, true, newError(
+					"RuntimeError",
+					line,
+					col,
+					ev.source,
+					fmt.Sprintf("Cannot 'exclude' %s from set: element is not present", FormatValue(args[1])),
+					"Check 'if contains <c> <val>' first, or use '<c> where it is not <val>' to filter safely.",
+				)
+			}
+			return res, true, nil
+		case *BagValue:
+			res, removed := c.Exclude(args[1])
+			if !removed {
+				return nil, true, newError(
+					"RuntimeError",
+					line,
+					col,
+					ev.source,
+					fmt.Sprintf("Cannot 'exclude' %s from bag: element is not present", FormatValue(args[1])),
+					"Check 'if contains <c> <val>' first, or use '<c> where it is not <val>' to filter safely.",
+				)
+			}
+			return res, true, nil
+		default:
+			return nil, true, newError(
+				"TypeError",
+				line,
+				col,
+				ev.source,
+				fmt.Sprintf("exclude requires a set or bag as first argument, got %s", TypeName(args[0])),
+				"Pass a set or bag to 'exclude'.",
+			)
+		}
+
+	case "merge":
+		if len(args) != 2 {
+			return nil, true, newError("RuntimeError", line, col, ev.source, "merge takes 2 arguments", "")
+		}
+		switch c0 := args[0].(type) {
+		case *SetValue:
+			c1, ok := args[1].(*SetValue)
+			if !ok {
+				return nil, true, newError("TypeError", line, col, ev.source, fmt.Sprintf("Cannot merge set with %s", TypeName(args[1])), "Both arguments to 'merge' must be sets.")
+			}
+			if c0.ElemType != "" && c1.ElemType != "" && c0.ElemType != c1.ElemType {
+				return nil, true, newError("TypeError", line, col, ev.source, fmt.Sprintf("Cannot merge set of %s with set of %s", c0.ElemType, c1.ElemType), "Both sets in 'merge' must have compatible element types.")
+			}
+			elemType := c0.ElemType
+			if elemType == "" {
+				elemType = c1.ElemType
+			}
+			return c0.Merge(c1, elemType), true, nil
+		case *BagValue:
+			c1, ok := args[1].(*BagValue)
+			if !ok {
+				return nil, true, newError("TypeError", line, col, ev.source, fmt.Sprintf("Cannot merge bag with %s", TypeName(args[1])), "Both arguments to 'merge' must be bags.")
+			}
+			if c0.ElemType != "" && c1.ElemType != "" && c0.ElemType != c1.ElemType {
+				return nil, true, newError("TypeError", line, col, ev.source, fmt.Sprintf("Cannot merge bag of %s with bag of %s", c0.ElemType, c1.ElemType), "Both bags in 'merge' must have compatible element types.")
+			}
+			elemType := c0.ElemType
+			if elemType == "" {
+				elemType = c1.ElemType
+			}
+			return c0.Merge(c1, elemType), true, nil
+		default:
+			return nil, true, newError(
+				"TypeError",
+				line,
+				col,
+				ev.source,
+				fmt.Sprintf("merge requires two sets or two bags, got %s and %s", TypeName(args[0]), TypeName(args[1])),
+				"Use 'concat <seq1> <seq2>' for sequences.",
+			)
+		}
 
 	case "concat":
 		if len(args) != 2 {
@@ -319,59 +468,124 @@ func (ev *Evaluator) callBuiltin(name string, args []Value, line, col int) (Valu
 		if len(args) != 1 {
 			return nil, true, newError("RuntimeError", line, col, ev.source, "sum takes 1 argument", "")
 		}
-		lv, ok := args[0].(*SequenceValue)
-		if !ok || !isNumericList(lv) {
+		switch c := args[0].(type) {
+		case *SequenceValue:
+			if !isNumericList(c) {
+				return nil, true, newError("TypeError", line, col, ev.source, fmt.Sprintf("sum requires a numeric container, got %s", describeListOrType(args[0])), "Pass a numeric sequence, set, or bag to 'sum'.")
+			}
+			total := 0.0
+			c.ForEach(func(_ int, el Value) bool {
+				total += el.(float64)
+				return true
+			})
+			return total, true, nil
+		case *SetValue:
+			if c.ElemType != "" && c.ElemType != "number" {
+				return nil, true, newError("TypeError", line, col, ev.source, fmt.Sprintf("sum requires a set of numbers, got set of %s", c.ElemType), "Pass a numeric set to 'sum'.")
+			}
+			total := 0.0
+			for _, el := range c.ToSortedSlice() {
+				n, ok := el.(float64)
+				if !ok {
+					return nil, true, newError("TypeError", line, col, ev.source, fmt.Sprintf("sum requires a set of numbers, got %s", TypeName(el)), "Pass a numeric set to 'sum'.")
+				}
+				total += n
+			}
+			return total, true, nil
+		case *BagValue:
+			if c.ElemType != "" && c.ElemType != "number" {
+				return nil, true, newError("TypeError", line, col, ev.source, fmt.Sprintf("sum requires a bag of numbers, got bag of %s", c.ElemType), "Pass a numeric bag to 'sum'.")
+			}
+			total := 0.0
+			for _, ent := range c.ToSortedEntries() {
+				n, ok := ent.Value.(float64)
+				if !ok {
+					return nil, true, newError("TypeError", line, col, ev.source, fmt.Sprintf("sum requires a bag of numbers, got %s", TypeName(ent.Value)), "Pass a numeric bag to 'sum'.")
+				}
+				total += n * float64(ent.Count)
+			}
+			return total, true, nil
+		default:
 			return nil, true, newError(
 				"TypeError",
 				line,
 				col,
 				ev.source,
-				fmt.Sprintf("sum requires a sequence of numbers, got %s", describeListOrType(args[0])),
-				"Pass a numeric sequence, e.g. sum (sequence 1, 2, 3).",
+				fmt.Sprintf("sum requires a sequence, set, or bag of numbers, got %s", TypeName(args[0])),
+				"Pass a numeric sequence, set, or bag, e.g. sum (sequence 1, 2, 3).",
 			)
 		}
-		total := 0.0
-		lv.ForEach(func(_ int, el Value) bool {
-			total += el.(float64)
-			return true
-		})
-		return total, true, nil
 
 	case "avg":
 		if len(args) != 1 {
 			return nil, true, newError("RuntimeError", line, col, ev.source, "avg takes 1 argument", "")
 		}
-		lv, ok := args[0].(*SequenceValue)
-		if !ok || !isNumericList(lv) {
+		switch c := args[0].(type) {
+		case *SequenceValue:
+			if !isNumericList(c) {
+				return nil, true, newError("TypeError", line, col, ev.source, fmt.Sprintf("avg requires a sequence of numbers, got %s", describeListOrType(args[0])), "Pass a non-empty numeric sequence, e.g. avg (sequence 10, 20).")
+			}
+			if c.Len() == 0 {
+				return nil, true, newError("RuntimeError", line, col, ev.source, "Cannot compute average of an empty sequence", "Check 'count xs > 0' before calling 'avg'.")
+			}
+			total := 0.0
+			c.ForEach(func(_ int, el Value) bool {
+				total += el.(float64)
+				return true
+			})
+			return total / float64(c.Len()), true, nil
+		case *SetValue:
+			if c.ElemType != "" && c.ElemType != "number" {
+				return nil, true, newError("TypeError", line, col, ev.source, fmt.Sprintf("avg requires a set of numbers, got set of %s", c.ElemType), "Pass a non-empty numeric set to 'avg'.")
+			}
+			if c.Len() == 0 {
+				return nil, true, newError("RuntimeError", line, col, ev.source, "Cannot compute average of an empty set", "Check 'count xs > 0' before calling 'avg'.")
+			}
+			total := 0.0
+			for _, el := range c.ToSortedSlice() {
+				n, ok := el.(float64)
+				if !ok {
+					return nil, true, newError("TypeError", line, col, ev.source, fmt.Sprintf("avg requires a set of numbers, got %s", TypeName(el)), "")
+				}
+				total += n
+			}
+			return total / float64(c.Len()), true, nil
+		case *BagValue:
+			if c.ElemType != "" && c.ElemType != "number" {
+				return nil, true, newError("TypeError", line, col, ev.source, fmt.Sprintf("avg requires a bag of numbers, got bag of %s", c.ElemType), "Pass a non-empty numeric bag to 'avg'.")
+			}
+			if c.Len() == 0 {
+				return nil, true, newError("RuntimeError", line, col, ev.source, "Cannot compute average of an empty bag", "Check 'count xs > 0' before calling 'avg'.")
+			}
+			total := 0.0
+			for _, ent := range c.ToSortedEntries() {
+				n, ok := ent.Value.(float64)
+				if !ok {
+					return nil, true, newError("TypeError", line, col, ev.source, fmt.Sprintf("avg requires a bag of numbers, got %s", TypeName(ent.Value)), "")
+				}
+				total += n * float64(ent.Count)
+			}
+			return total / float64(c.Len()), true, nil
+		default:
 			return nil, true, newError(
 				"TypeError",
 				line,
 				col,
 				ev.source,
-				fmt.Sprintf("avg requires a sequence of numbers, got %s", describeListOrType(args[0])),
-				"Pass a non-empty numeric sequence, e.g. avg (sequence 10, 20).",
+				fmt.Sprintf("avg requires a sequence, set, or bag of numbers, got %s", TypeName(args[0])),
+				"Pass a non-empty numeric sequence, set, or bag, e.g. avg (sequence 10, 20).",
 			)
 		}
-		if lv.Len() == 0 {
-			return nil, true, newError(
-				"RuntimeError",
-				line,
-				col,
-				ev.source,
-				"Cannot compute average of an empty sequence",
-				"Check 'count xs > 0' before calling 'avg'.",
-			)
-		}
-		total := 0.0
-		lv.ForEach(func(_ int, el Value) bool {
-			total += el.(float64)
-			return true
-		})
-		return total / float64(lv.Len()), true, nil
 
 	case "sort":
 		if len(args) != 1 {
 			return nil, true, newError("RuntimeError", line, col, ev.source, "sort takes 1 argument", "")
+		}
+		if sv, ok := args[0].(*SetValue); ok {
+			return NewSequence(sv.ElemType, sv.ToSortedSlice()...), true, nil
+		}
+		if bv, ok := args[0].(*BagValue); ok {
+			return NewSequence(bv.ElemType, bv.ToSortedSlice()...), true, nil
 		}
 		lv, ok := args[0].(*SequenceValue)
 		if !ok {
@@ -380,8 +594,8 @@ func (ev *Evaluator) callBuiltin(name string, args []Value, line, col int) (Valu
 				line,
 				col,
 				ev.source,
-				fmt.Sprintf("sort requires a sequence of numbers or text, got %s", TypeName(args[0])),
-				"Pass a sequence of numbers or text, e.g. sort (sequence 3, 1, 2).",
+				fmt.Sprintf("sort requires a sequence, set, or bag, got %s", TypeName(args[0])),
+				"Pass a sequence, set, or bag, e.g. sort (sequence 3, 1, 2).",
 			)
 		}
 		if lv.Len() == 0 {
@@ -663,6 +877,10 @@ func (ev *Evaluator) callBuiltin(name string, args []Value, line, col int) (Valu
 				return true
 			})
 			return found, true, nil
+		case *SetValue:
+			return container.Contains(args[1]), true, nil
+		case *BagValue:
+			return container.Contains(args[1]), true, nil
 		default:
 			return nil, true, newError("TypeError", line, col, ev.source, fmt.Sprintf("contains requires text or a list of atomic values, got %s", TypeName(args[0])), "Example: check contains roles \"admin\" -> ...")
 		}
@@ -1060,6 +1278,18 @@ func validateJSONEncodable(v Value) error {
 		if encErr != nil {
 			return encErr
 		}
+	case *SetValue:
+		for _, el := range x.ToSortedSlice() {
+			if err := validateJSONEncodable(el); err != nil {
+				return err
+			}
+		}
+	case *BagValue:
+		for _, ent := range x.ToSortedEntries() {
+			if err := validateJSONEncodable(ent.Value); err != nil {
+				return err
+			}
+		}
 	}
 	return nil
 }
@@ -1096,6 +1326,20 @@ func easeValueToJSON(v Value) any {
 			out[i] = easeValueToJSON(el)
 			return true
 		})
+		return out
+	case *SetValue:
+		sorted := x.ToSortedSlice()
+		out := make([]any, len(sorted))
+		for i, el := range sorted {
+			out[i] = easeValueToJSON(el)
+		}
+		return out
+	case *BagValue:
+		sorted := x.ToSortedSlice()
+		out := make([]any, len(sorted))
+		for i, el := range sorted {
+			out[i] = easeValueToJSON(el)
+		}
 		return out
 	default:
 		return x

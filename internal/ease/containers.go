@@ -1,5 +1,14 @@
 package ease
 
+import (
+	"encoding/binary"
+	"hash/fnv"
+	"math"
+	"math/bits"
+	"sort"
+	"strings"
+)
+
 // Persistent 32-way bit-partitioned vector trie with tail optimization.
 // All nodes and tail slices are strictly immutable once published, making
 // SequenceValue 100% lock-free and safe for concurrent reads across `swarm`
@@ -328,4 +337,899 @@ func (b *seqBuilder) append(v Value) {
 
 func (b *seqBuilder) build() *SequenceValue {
 	return b.seq
+}
+
+// ============================================================================
+// Persistent 32-way HAMT (Hash Array Mapped Trie) for SetValue, BagValue, MapValue
+// ============================================================================
+
+const (
+	hamtBits     = 5
+	hamtWidth    = 1 << hamtBits // 32
+	hamtMask     = hamtWidth - 1
+	hamtMaxShift = 65 // 13 levels * 5 bits = 65 >= 64-bit hash
+)
+
+type hamtLeaf struct {
+	hash uint64
+	key  Value
+	val  any
+}
+
+type hamtCollision struct {
+	hash    uint64
+	entries []hamtLeaf
+	weight  int
+}
+
+type hamtEntry struct {
+	child     *hamtNode
+	collision *hamtCollision
+	leaf      hamtLeaf
+}
+
+func (e hamtEntry) entryWeight() int {
+	if e.child != nil {
+		return e.child.weight
+	}
+	if e.collision != nil {
+		return e.collision.weight
+	}
+	if mult, ok := e.leaf.val.(int); ok {
+		return mult
+	}
+	return 1
+}
+
+type hamtNode struct {
+	bitmap  uint32
+	weight  int
+	entries []hamtEntry
+}
+
+func mix64(z uint64) uint64 {
+	z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9
+	z = (z ^ (z >> 27)) * 0x94d049bb133111eb
+	return z ^ (z >> 31)
+}
+
+func bagEntrySig(h uint64, mult int) uint64 {
+	return mix64(h ^ (uint64(mult) * 0x9e3779b97f4a7c15))
+}
+
+// HashValue computes a deterministic, canonical 64-bit hash for any hashable Ease value.
+func HashValue(v Value) uint64 {
+	switch val := v.(type) {
+	case float64:
+		if val == 0 {
+			val = 0 // normalize -0.0 to +0.0
+		}
+		return mix64(math.Float64bits(val) ^ 0x1111111111111111)
+	case string:
+		h := fnv.New64a()
+		_, _ = h.Write([]byte(val))
+		return mix64(h.Sum64() ^ 0x2222222222222222)
+	case *RecordValue:
+		h := fnv.New64a()
+		_, _ = h.Write([]byte(val.TypeName))
+		var buf [8]byte
+		for _, k := range val.Order {
+			_, _ = h.Write([]byte{0xff})
+			_, _ = h.Write([]byte(k))
+			binary.LittleEndian.PutUint64(buf[:], HashValue(val.Fields[k]))
+			_, _ = h.Write(buf[:])
+		}
+		return mix64(h.Sum64() ^ 0x3333333333333333)
+	case *SequenceValue:
+		h := fnv.New64a()
+		_, _ = h.Write([]byte(val.ElemType))
+		var buf [8]byte
+		binary.LittleEndian.PutUint64(buf[:], uint64(val.Len()))
+		_, _ = h.Write(buf[:])
+		val.ForEach(func(_ int, el Value) bool {
+			binary.LittleEndian.PutUint64(buf[:], HashValue(el))
+			_, _ = h.Write(buf[:])
+			return true
+		})
+		return mix64(h.Sum64() ^ 0x4444444444444444)
+	case *SetValue:
+		return mix64(val.hashSum ^ uint64(val.count)*0x5555555555555555)
+	case *BagValue:
+		return mix64(val.hashSum ^ uint64(val.count)*0x6666666666666666)
+	default:
+		return 0
+	}
+}
+
+func valueSortRank(v Value) int {
+	switch v.(type) {
+	case float64:
+		return 1
+	case string:
+		return 2
+	case *RecordValue:
+		return 3
+	case *SequenceValue:
+		return 4
+	case *SetValue:
+		return 5
+	case *BagValue:
+		return 6
+	default:
+		return 7
+	}
+}
+
+// CompareValues defines a total, deterministic, cross-platform ordering over Ease values.
+func CompareValues(a, b Value) int {
+	ra, rb := valueSortRank(a), valueSortRank(b)
+	if ra != rb {
+		if ra < rb {
+			return -1
+		}
+		return 1
+	}
+	switch va := a.(type) {
+	case float64:
+		vb := b.(float64)
+		if va == 0 && vb == 0 {
+			return 0
+		}
+		if va < vb {
+			return -1
+		}
+		if va > vb {
+			return 1
+		}
+		return 0
+	case string:
+		return strings.Compare(va, b.(string))
+	case *RecordValue:
+		vb := b.(*RecordValue)
+		if va.TypeName != vb.TypeName {
+			return strings.Compare(va.TypeName, vb.TypeName)
+		}
+		n := min(len(va.Order), len(vb.Order))
+		for i := 0; i < n; i++ {
+			if va.Order[i] != vb.Order[i] {
+				return strings.Compare(va.Order[i], vb.Order[i])
+			}
+			if c := CompareValues(va.Fields[va.Order[i]], vb.Fields[vb.Order[i]]); c != 0 {
+				return c
+			}
+		}
+		if len(va.Order) < len(vb.Order) {
+			return -1
+		}
+		if len(va.Order) > len(vb.Order) {
+			return 1
+		}
+		return 0
+	case *SequenceValue:
+		vb := b.(*SequenceValue)
+		n := min(va.Len(), vb.Len())
+		for i := 0; i < n; i++ {
+			if c := CompareValues(va.At(i), vb.At(i)); c != 0 {
+				return c
+			}
+		}
+		if va.Len() < vb.Len() {
+			return -1
+		}
+		if va.Len() > vb.Len() {
+			return 1
+		}
+		return 0
+	case *SetValue:
+		vb := b.(*SetValue)
+		sa := va.ToSortedSlice()
+		sb := vb.ToSortedSlice()
+		n := min(len(sa), len(sb))
+		for i := 0; i < n; i++ {
+			if c := CompareValues(sa[i], sb[i]); c != 0 {
+				return c
+			}
+		}
+		if len(sa) < len(sb) {
+			return -1
+		}
+		if len(sa) > len(sb) {
+			return 1
+		}
+		return 0
+	case *BagValue:
+		vb := b.(*BagValue)
+		ea := va.ToSortedEntries()
+		eb := vb.ToSortedEntries()
+		n := min(len(ea), len(eb))
+		for i := 0; i < n; i++ {
+			if c := CompareValues(ea[i].Value, eb[i].Value); c != 0 {
+				return c
+			}
+			if ea[i].Count < eb[i].Count {
+				return -1
+			}
+			if ea[i].Count > eb[i].Count {
+				return 1
+			}
+		}
+		if len(ea) < len(eb) {
+			return -1
+		}
+		if len(ea) > len(eb) {
+			return 1
+		}
+		return 0
+	default:
+		return 0
+	}
+}
+
+func hamtGet(node *hamtNode, shift uint, hash uint64, key Value) (any, bool) {
+	if node == nil {
+		return nil, false
+	}
+	bit := uint32(1) << ((hash >> shift) & hamtMask)
+	if node.bitmap&bit == 0 {
+		return nil, false
+	}
+	idx := bits.OnesCount32(node.bitmap & (bit - 1))
+	entry := node.entries[idx]
+	if entry.child != nil {
+		return hamtGet(entry.child, shift+hamtBits, hash, key)
+	}
+	if entry.collision != nil {
+		for _, lf := range entry.collision.entries {
+			if ValuesEqual(lf.key, key) {
+				return lf.val, true
+			}
+		}
+		return nil, false
+	}
+	if entry.leaf.hash == hash && ValuesEqual(entry.leaf.key, key) {
+		return entry.leaf.val, true
+	}
+	return nil, false
+}
+
+func hamtAssoc(node *hamtNode, shift uint, hash uint64, key Value, val any, weightFn func(any) int) (newNode *hamtNode, oldVal any, existed bool) {
+	w := weightFn(val)
+	if node == nil {
+		bit := uint32(1) << ((hash >> shift) & hamtMask)
+		return &hamtNode{
+			bitmap:  bit,
+			weight:  w,
+			entries: []hamtEntry{{leaf: hamtLeaf{hash: hash, key: key, val: val}}},
+		}, nil, false
+	}
+
+	bit := uint32(1) << ((hash >> shift) & hamtMask)
+	idx := bits.OnesCount32(node.bitmap & (bit - 1))
+
+	if node.bitmap&bit == 0 {
+		newEntries := make([]hamtEntry, len(node.entries)+1)
+		copy(newEntries[:idx], node.entries[:idx])
+		newEntries[idx] = hamtEntry{leaf: hamtLeaf{hash: hash, key: key, val: val}}
+		copy(newEntries[idx+1:], node.entries[idx:])
+		return &hamtNode{
+			bitmap:  node.bitmap | bit,
+			weight:  node.weight + w,
+			entries: newEntries,
+		}, nil, false
+	}
+
+	entry := node.entries[idx]
+	var updated hamtEntry
+	var deltaWeight int
+
+	if entry.child != nil {
+		newChild, ov, ex := hamtAssoc(entry.child, shift+hamtBits, hash, key, val, weightFn)
+		if newChild == entry.child {
+			return node, ov, ex
+		}
+		updated = hamtEntry{child: newChild}
+		oldVal, existed = ov, ex
+		deltaWeight = newChild.weight - entry.child.weight
+	} else if entry.collision != nil {
+		newCol, ov, ex := hamtCollisionAssoc(entry.collision, hash, key, val, weightFn)
+		if newCol == entry.collision {
+			return node, ov, ex
+		}
+		updated = hamtEntry{collision: newCol}
+		oldVal, existed = ov, ex
+		deltaWeight = newCol.weight - entry.collision.weight
+	} else if entry.leaf.hash == hash && ValuesEqual(entry.leaf.key, key) {
+		oldVal = entry.leaf.val
+		existed = true
+		updated = hamtEntry{leaf: hamtLeaf{hash: hash, key: key, val: val}}
+		deltaWeight = w - weightFn(oldVal)
+	} else {
+		newEntry, dw := hamtSplitLeaf(shift+hamtBits, entry.leaf, hamtLeaf{hash: hash, key: key, val: val}, weightFn)
+		updated = newEntry
+		deltaWeight = dw
+	}
+
+	newEntries := make([]hamtEntry, len(node.entries))
+	copy(newEntries, node.entries)
+	newEntries[idx] = updated
+	return &hamtNode{
+		bitmap:  node.bitmap,
+		weight:  node.weight + deltaWeight,
+		entries: newEntries,
+	}, oldVal, existed
+}
+
+func hamtSplitLeaf(shift uint, a, b hamtLeaf, weightFn func(any) int) (hamtEntry, int) {
+	if shift >= hamtMaxShift {
+		col := &hamtCollision{
+			hash:    a.hash,
+			entries: []hamtLeaf{a, b},
+			weight:  weightFn(a.val) + weightFn(b.val),
+		}
+		return hamtEntry{collision: col}, weightFn(b.val)
+	}
+	ia := (a.hash >> shift) & hamtMask
+	ib := (b.hash >> shift) & hamtMask
+	if ia == ib {
+		sub, dw := hamtSplitLeaf(shift+hamtBits, a, b, weightFn)
+		bit := uint32(1) << ia
+		return hamtEntry{
+			child: &hamtNode{
+				bitmap:  bit,
+				weight:  sub.entryWeight(),
+				entries: []hamtEntry{sub},
+			},
+		}, dw
+	}
+	bitA := uint32(1) << ia
+	bitB := uint32(1) << ib
+	var entries []hamtEntry
+	if ia < ib {
+		entries = []hamtEntry{{leaf: a}, {leaf: b}}
+	} else {
+		entries = []hamtEntry{{leaf: b}, {leaf: a}}
+	}
+	wa, wb := weightFn(a.val), weightFn(b.val)
+	return hamtEntry{
+		child: &hamtNode{
+			bitmap:  bitA | bitB,
+			weight:  wa + wb,
+			entries: entries,
+		},
+	}, wb
+}
+
+func hamtCollisionAssoc(col *hamtCollision, hash uint64, key Value, val any, weightFn func(any) int) (*hamtCollision, any, bool) {
+	w := weightFn(val)
+	for i, lf := range col.entries {
+		if ValuesEqual(lf.key, key) {
+			newEntries := make([]hamtLeaf, len(col.entries))
+			copy(newEntries, col.entries)
+			newEntries[i].val = val
+			return &hamtCollision{
+				hash:    col.hash,
+				entries: newEntries,
+				weight:  col.weight + (w - weightFn(lf.val)),
+			}, lf.val, true
+		}
+	}
+	newEntries := make([]hamtLeaf, len(col.entries)+1)
+	copy(newEntries, col.entries)
+	newEntries[len(col.entries)] = hamtLeaf{hash: hash, key: key, val: val}
+	return &hamtCollision{
+		hash:    col.hash,
+		entries: newEntries,
+		weight:  col.weight + w,
+	}, nil, false
+}
+
+func hamtDissoc(node *hamtNode, shift uint, hash uint64, key Value, weightFn func(any) int) (newNode *hamtNode, oldVal any, removed bool) {
+	if node == nil {
+		return nil, nil, false
+	}
+	bit := uint32(1) << ((hash >> shift) & hamtMask)
+	if node.bitmap&bit == 0 {
+		return node, nil, false
+	}
+	idx := bits.OnesCount32(node.bitmap & (bit - 1))
+	entry := node.entries[idx]
+
+	if entry.child != nil {
+		newChild, ov, rem := hamtDissoc(entry.child, shift+hamtBits, hash, key, weightFn)
+		if !rem {
+			return node, nil, false
+		}
+		if newChild == nil {
+			return hamtRemoveAt(node, bit, idx, weightFn(ov)), ov, true
+		}
+		// Collapse single-leaf child back to a leaf entry to keep canonical trie shape.
+		var repl hamtEntry
+		if len(newChild.entries) == 1 && newChild.entries[0].child == nil && newChild.entries[0].collision == nil {
+			repl = newChild.entries[0]
+		} else {
+			repl = hamtEntry{child: newChild}
+		}
+		newEntries := make([]hamtEntry, len(node.entries))
+		copy(newEntries, node.entries)
+		newEntries[idx] = repl
+		return &hamtNode{
+			bitmap:  node.bitmap,
+			weight:  node.weight - weightFn(ov),
+			entries: newEntries,
+		}, ov, true
+	}
+
+	if entry.collision != nil {
+		newCol, singleLeaf, ov, rem := hamtCollisionDissoc(entry.collision, key, weightFn)
+		if !rem {
+			return node, nil, false
+		}
+		newEntries := make([]hamtEntry, len(node.entries))
+		copy(newEntries, node.entries)
+		if singleLeaf != nil {
+			newEntries[idx] = hamtEntry{leaf: *singleLeaf}
+		} else {
+			newEntries[idx] = hamtEntry{collision: newCol}
+		}
+		return &hamtNode{
+			bitmap:  node.bitmap,
+			weight:  node.weight - weightFn(ov),
+			entries: newEntries,
+		}, ov, true
+	}
+
+	if entry.leaf.hash == hash && ValuesEqual(entry.leaf.key, key) {
+		ov := entry.leaf.val
+		return hamtRemoveAt(node, bit, idx, weightFn(ov)), ov, true
+	}
+	return node, nil, false
+}
+
+func hamtRemoveAt(node *hamtNode, bit uint32, idx int, removedWeight int) *hamtNode {
+	if len(node.entries) == 1 {
+		return nil
+	}
+	newEntries := make([]hamtEntry, len(node.entries)-1)
+	copy(newEntries[:idx], node.entries[:idx])
+	copy(newEntries[idx:], node.entries[idx+1:])
+	return &hamtNode{
+		bitmap:  node.bitmap &^ bit,
+		weight:  node.weight - removedWeight,
+		entries: newEntries,
+	}
+}
+
+func hamtCollisionDissoc(col *hamtCollision, key Value, weightFn func(any) int) (*hamtCollision, *hamtLeaf, any, bool) {
+	for i, lf := range col.entries {
+		if ValuesEqual(lf.key, key) {
+			if len(col.entries) == 2 {
+				other := col.entries[1-i]
+				return nil, &other, lf.val, true
+			}
+			newEntries := make([]hamtLeaf, len(col.entries)-1)
+			copy(newEntries[:i], col.entries[:i])
+			copy(newEntries[i:], col.entries[i+1:])
+			return &hamtCollision{
+				hash:    col.hash,
+				entries: newEntries,
+				weight:  col.weight - weightFn(lf.val),
+			}, nil, lf.val, true
+		}
+	}
+	return col, nil, nil, false
+}
+
+func hamtForEach(node *hamtNode, fn func(hash uint64, key Value, val any) bool) bool {
+	if node == nil {
+		return true
+	}
+	for _, e := range node.entries {
+		if e.child != nil {
+			if !hamtForEach(e.child, fn) {
+				return false
+			}
+		} else if e.collision != nil {
+			for _, lf := range e.collision.entries {
+				if !fn(lf.hash, lf.key, lf.val) {
+					return false
+				}
+			}
+		} else {
+			if !fn(e.leaf.hash, e.leaf.key, e.leaf.val) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func hamtPick(node *hamtNode, target int) Value {
+	for {
+		for _, e := range node.entries {
+			w := e.entryWeight()
+			if target < w {
+				if e.child != nil {
+					node = e.child
+					break
+				}
+				if e.collision != nil {
+					for _, lf := range e.collision.entries {
+						lw := 1
+						if m, ok := lf.val.(int); ok {
+							lw = m
+						}
+						if target < lw {
+							return lf.key
+						}
+						target -= lw
+					}
+				}
+				return e.leaf.key
+			}
+			target -= w
+		}
+	}
+}
+
+func setWeightFn(any) int { return 1 }
+
+func bagWeightFn(v any) int {
+	if m, ok := v.(int); ok {
+		return m
+	}
+	return 1
+}
+
+// ============================================================================
+// SetValue: immutable, unordered, unique uniform collection
+// ============================================================================
+
+type SetValue struct {
+	ElemType string
+	count    int
+	hashSum  uint64
+	root     *hamtNode
+}
+
+func NewSet(elemType string, elems ...Value) *SetValue {
+	s := &SetValue{ElemType: elemType}
+	for _, el := range elems {
+		s = s.Include(el)
+	}
+	return s
+}
+
+func (s *SetValue) Len() int {
+	if s == nil {
+		return 0
+	}
+	return s.count
+}
+
+func (s *SetValue) Contains(item Value) bool {
+	if s == nil || s.count == 0 {
+		return false
+	}
+	_, ok := hamtGet(s.root, 0, HashValue(item), item)
+	return ok
+}
+
+func (s *SetValue) Include(item Value) *SetValue {
+	if s == nil {
+		s = &SetValue{}
+	}
+	h := HashValue(item)
+	newRoot, _, existed := hamtAssoc(s.root, 0, h, item, struct{}{}, setWeightFn)
+	if existed {
+		return s
+	}
+	return &SetValue{
+		ElemType: s.ElemType,
+		count:    s.count + 1,
+		hashSum:  s.hashSum + bagEntrySig(h, 1),
+		root:     newRoot,
+	}
+}
+
+func (s *SetValue) Exclude(item Value) (*SetValue, bool) {
+	if s == nil || s.count == 0 {
+		return s, false
+	}
+	h := HashValue(item)
+	newRoot, _, removed := hamtDissoc(s.root, 0, h, item, setWeightFn)
+	if !removed {
+		return s, false
+	}
+	return &SetValue{
+		ElemType: s.ElemType,
+		count:    s.count - 1,
+		hashSum:  s.hashSum - bagEntrySig(h, 1),
+		root:     newRoot,
+	}, true
+}
+
+func (s *SetValue) Merge(other *SetValue, elemType string) *SetValue {
+	if s == nil || s.count == 0 {
+		if other == nil {
+			return &SetValue{ElemType: elemType}
+		}
+		if other.ElemType == elemType {
+			return other
+		}
+		return &SetValue{ElemType: elemType, count: other.count, hashSum: other.hashSum, root: other.root}
+	}
+	if other == nil || other.count == 0 {
+		if s.ElemType == elemType {
+			return s
+		}
+		return &SetValue{ElemType: elemType, count: s.count, hashSum: s.hashSum, root: s.root}
+	}
+	// Iterate smaller set into larger set for speed.
+	base, add := s, other
+	if other.count > s.count {
+		base, add = other, s
+	}
+	res := &SetValue{ElemType: elemType, count: base.count, hashSum: base.hashSum, root: base.root}
+	hamtForEach(add.root, func(_ uint64, key Value, _ any) bool {
+		res = res.Include(key)
+		return true
+	})
+	return res
+}
+
+func (s *SetValue) Pick(idx int) Value {
+	if s == nil || idx < 0 || idx >= s.count {
+		panic("SetValue.Pick: index out of range")
+	}
+	return hamtPick(s.root, idx)
+}
+
+func (s *SetValue) ToSortedSlice() []Value {
+	if s == nil || s.count == 0 {
+		return nil
+	}
+	out := make([]Value, 0, s.count)
+	hamtForEach(s.root, func(_ uint64, key Value, _ any) bool {
+		out = append(out, key)
+		return true
+	})
+	sort.Slice(out, func(i, j int) bool {
+		return CompareValues(out[i], out[j]) < 0
+	})
+	return out
+}
+
+func (s *SetValue) ForEachSorted(fn func(v Value) bool) {
+	for _, el := range s.ToSortedSlice() {
+		if !fn(el) {
+			return
+		}
+	}
+}
+
+func (s *SetValue) Equals(other *SetValue) bool {
+	if s == other {
+		return true
+	}
+	if s == nil || other == nil {
+		return s.Len() == 0 && other.Len() == 0
+	}
+	if s.root == other.root {
+		return true
+	}
+	if s.count != other.count || s.hashSum != other.hashSum {
+		return false
+	}
+	eq := true
+	hamtForEach(s.root, func(h uint64, key Value, _ any) bool {
+		if _, ok := hamtGet(other.root, 0, h, key); !ok {
+			eq = false
+			return false
+		}
+		return true
+	})
+	return eq
+}
+
+// ============================================================================
+// BagValue: immutable, unordered, multiplicity-tracked multiset
+// ============================================================================
+
+type BagEntry struct {
+	Value Value
+	Count int
+}
+
+type BagValue struct {
+	ElemType string
+	count    int // sum of all multiplicities
+	hashSum  uint64
+	root     *hamtNode
+}
+
+func NewBag(elemType string, elems ...Value) *BagValue {
+	b := &BagValue{ElemType: elemType}
+	for _, el := range elems {
+		b = b.Include(el)
+	}
+	return b
+}
+
+func (b *BagValue) Len() int {
+	if b == nil {
+		return 0
+	}
+	return b.count
+}
+
+func (b *BagValue) CountOf(item Value) int {
+	if b == nil || b.count == 0 {
+		return 0
+	}
+	v, ok := hamtGet(b.root, 0, HashValue(item), item)
+	if !ok {
+		return 0
+	}
+	return v.(int)
+}
+
+func (b *BagValue) Contains(item Value) bool {
+	return b.CountOf(item) > 0
+}
+
+func (b *BagValue) IncludeN(item Value, n int) *BagValue {
+	if n <= 0 {
+		if b == nil {
+			return &BagValue{}
+		}
+		return b
+	}
+	if b == nil {
+		b = &BagValue{}
+	}
+	h := HashValue(item)
+	oldMult := b.CountOf(item)
+	newMult := oldMult + n
+	newRoot, _, _ := hamtAssoc(b.root, 0, h, item, newMult, bagWeightFn)
+	newSum := b.hashSum
+	if oldMult > 0 {
+		newSum -= bagEntrySig(h, oldMult)
+	}
+	newSum += bagEntrySig(h, newMult)
+	return &BagValue{
+		ElemType: b.ElemType,
+		count:    b.count + n,
+		hashSum:  newSum,
+		root:     newRoot,
+	}
+}
+
+func (b *BagValue) Include(item Value) *BagValue {
+	return b.IncludeN(item, 1)
+}
+
+func (b *BagValue) Exclude(item Value) (*BagValue, bool) {
+	if b == nil || b.count == 0 {
+		return b, false
+	}
+	h := HashValue(item)
+	oldMult := b.CountOf(item)
+	if oldMult == 0 {
+		return b, false
+	}
+	newMult := oldMult - 1
+	var newRoot *hamtNode
+	if newMult == 0 {
+		newRoot, _, _ = hamtDissoc(b.root, 0, h, item, bagWeightFn)
+	} else {
+		newRoot, _, _ = hamtAssoc(b.root, 0, h, item, newMult, bagWeightFn)
+	}
+	newSum := b.hashSum - bagEntrySig(h, oldMult)
+	if newMult > 0 {
+		newSum += bagEntrySig(h, newMult)
+	}
+	return &BagValue{
+		ElemType: b.ElemType,
+		count:    b.count - 1,
+		hashSum:  newSum,
+		root:     newRoot,
+	}, true
+}
+
+func (b *BagValue) Merge(other *BagValue, elemType string) *BagValue {
+	if b == nil || b.count == 0 {
+		if other == nil {
+			return &BagValue{ElemType: elemType}
+		}
+		if other.ElemType == elemType {
+			return other
+		}
+		return &BagValue{ElemType: elemType, count: other.count, hashSum: other.hashSum, root: other.root}
+	}
+	if other == nil || other.count == 0 {
+		if b.ElemType == elemType {
+			return b
+		}
+		return &BagValue{ElemType: elemType, count: b.count, hashSum: b.hashSum, root: b.root}
+	}
+	base, add := b, other
+	if other.count > b.count {
+		base, add = other, b
+	}
+	res := &BagValue{ElemType: elemType, count: base.count, hashSum: base.hashSum, root: base.root}
+	hamtForEach(add.root, func(_ uint64, key Value, val any) bool {
+		res = res.IncludeN(key, val.(int))
+		return true
+	})
+	return res
+}
+
+func (b *BagValue) Pick(idx int) Value {
+	if b == nil || idx < 0 || idx >= b.count {
+		panic("BagValue.Pick: index out of range")
+	}
+	return hamtPick(b.root, idx)
+}
+
+func (b *BagValue) ToSortedEntries() []BagEntry {
+	if b == nil || b.count == 0 {
+		return nil
+	}
+	out := make([]BagEntry, 0, 16)
+	hamtForEach(b.root, func(_ uint64, key Value, val any) bool {
+		out = append(out, BagEntry{Value: key, Count: val.(int)})
+		return true
+	})
+	sort.Slice(out, func(i, j int) bool {
+		return CompareValues(out[i].Value, out[j].Value) < 0
+	})
+	return out
+}
+
+func (b *BagValue) ToSortedSlice() []Value {
+	if b == nil || b.count == 0 {
+		return nil
+	}
+	out := make([]Value, 0, b.count)
+	for _, ent := range b.ToSortedEntries() {
+		for i := 0; i < ent.Count; i++ {
+			out = append(out, ent.Value)
+		}
+	}
+	return out
+}
+
+func (b *BagValue) ForEachSorted(fn func(v Value) bool) {
+	for _, ent := range b.ToSortedEntries() {
+		for i := 0; i < ent.Count; i++ {
+			if !fn(ent.Value) {
+				return
+			}
+		}
+	}
+}
+
+func (b *BagValue) Equals(other *BagValue) bool {
+	if b == other {
+		return true
+	}
+	if b == nil || other == nil {
+		return b.Len() == 0 && other.Len() == 0
+	}
+	if b.root == other.root {
+		return true
+	}
+	if b.count != other.count || b.hashSum != other.hashSum {
+		return false
+	}
+	eq := true
+	hamtForEach(b.root, func(h uint64, key Value, val any) bool {
+		ov, ok := hamtGet(other.root, 0, h, key)
+		if !ok || ov.(int) != val.(int) {
+			eq = false
+			return false
+		}
+		return true
+	})
+	return eq
 }

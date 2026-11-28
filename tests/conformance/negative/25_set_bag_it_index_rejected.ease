@@ -1,0 +1,4 @@
+# expect: TypeError:
+s = set 1, 2
+b = for each in s -> it.index
+say count b

@@ -500,7 +500,7 @@ func lspInferExprType(e Expr, sc *lspScopeInfo) string {
 		}
 		return ex.TypeName
 	case *TypedSequenceExpr:
-		return "sequence<" + ex.ElemType + ">"
+		return ex.ContainerKind() + "<" + ex.ElemType + ">"
 	case *InboxExpr:
 		return "inbox<" + ex.ElemType + ">"
 	case *FieldExpr:
@@ -1233,6 +1233,9 @@ func walkExprTree(e Expr, onExpr func(Expr)) {
 		walkExprTree(ex.Target, onExpr)
 		walkExprTree(ex.Index, onExpr)
 		walkExprTree(ex.Fallback, onExpr)
+	case *CountInExpr:
+		walkExprTree(ex.Item, onExpr)
+		walkExprTree(ex.Target, onExpr)
 	case *SequenceExpr:
 		for _, el := range ex.Elements {
 			walkExprTree(el, onExpr)

@@ -95,26 +95,41 @@ func (ev *Evaluator) evalSwarmLoop(e *SwarmLoopExpr, env *Env) (Value, error) {
 	if err := ev.checkNotConditionValue(iterVal, e.Line, e.Col); err != nil {
 		return nil, err
 	}
-	lv, ok := iterVal.(*SequenceValue)
-	if !ok {
+	var iterItems []Value
+	var isSeq bool
+	var isUnordered bool
+	switch c := iterVal.(type) {
+	case *SequenceValue:
+		isSeq = true
+		iterItems = c.ToSlice()
+	case *SetValue:
+		isUnordered = true
+		iterItems = c.ToSortedSlice()
+	case *BagValue:
+		isUnordered = true
+		iterItems = c.ToSortedSlice()
+	default:
 		return nil, newError(
 			"RuntimeError",
 			e.Line,
 			e.Col,
 			ev.source,
-			fmt.Sprintf("'swarm for each in' requires a sequence or range, got %s", TypeName(iterVal)),
-			"Iterate over a sequence like 'swarm for each in xs ... end' or a range like 'swarm for each in range 1 5 ... end'.",
+			fmt.Sprintf("'swarm for each in' requires a sequence, set, bag, or range, got %s", TypeName(iterVal)),
+			"Iterate over a container like 'swarm for each in xs ... end' or a range like 'swarm for each in range 1 5 ... end'.",
 		)
 	}
 
-	n := lv.Len()
+	n := len(iterItems)
 	if n == 0 {
+		if isUnordered {
+			return NewBag(""), nil
+		}
 		return NewSequence(""), nil
 	}
 
 	// Freeze outer/shared values before launching workers.
 	seen := make(map[any]bool)
-	freezeValueForParallel(lv, seen)
+	freezeValueForParallel(iterVal, seen)
 	freezeEnvForParallel(env, seen)
 
 	assigned := collectAssignedNames(e.Body)
@@ -125,8 +140,10 @@ func (ev *Evaluator) evalSwarmLoop(e *SwarmLoopExpr, env *Env) (Value, error) {
 	runItem := func(idx int) error {
 		worker := ev.forkWorker(&outs[idx])
 		workerEnv := NewWorkerEnv(env, assigned)
-		workerEnv.Define("it", lv.At(idx), false)
-		workerEnv.SetLoopIndex(float64(idx + 1))
+		workerEnv.Define("it", iterItems[idx], false)
+		if isSeq {
+			workerEnv.SetLoopIndex(float64(idx + 1))
+		}
 
 		_, sig, execErr := worker.execBlock(e.Body, workerEnv)
 		if execErr != nil {
@@ -240,6 +257,9 @@ func (ev *Evaluator) evalSwarmLoop(e *SwarmLoopExpr, env *Env) (Value, error) {
 	elemType := firstType
 	if elemType == "none" {
 		elemType = ""
+	}
+	if isUnordered {
+		return NewBag(elemType, results...), nil
 	}
 	return NewSequence(elemType, results...), nil
 }

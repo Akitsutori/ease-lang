@@ -574,15 +574,15 @@ func (v *typeValidator) checkCSVFormatArg(target Expr, line, col int) error {
 }
 
 func (v *typeValidator) nonFlatCSVFieldType(f DefField) (string, bool) {
-	if _, isList := f.Default.(*TypedSequenceExpr); isList {
-		return "sequence", true
+	if ts, isList := f.Default.(*TypedSequenceExpr); isList {
+		return ts.ContainerKind(), true
 	}
-	if _, isList := f.Default.(*SequenceExpr); isList {
-		return "sequence", true
+	if s, isList := f.Default.(*SequenceExpr); isList {
+		return s.ContainerKind(), true
 	}
 	st := v.inferExprTypeState(f.Default)
 	if st.listElemType != "" {
-		return "sequence", true
+		return st.effectiveContainerKind(), true
 	}
 	if st.exactRecord != "" {
 		return st.exactRecord, true
