@@ -20,6 +20,7 @@ Ease is a bracket-free, immutable-by-default language. Every construct has one c
 | **`where` Re-Indexing** | Assuming `it.index` keeps original positions after `where` | `where` creates a NEW `1..M` sequence FIRST! In `for each in ((sequence 10, 30, 5) where it > 10) -> it.index`, `it.index` is **`1`**, NOT `2`! |
 | **Short-Circuit Predicates** | Storing `any`/`none` in a var or evaluating all items eagerly | `any`/`none` live ONLY in conditions (`if`/`expect`), never in vars (`x = any ...` is `TypeError`); `any` stops on the **first match** (later items never run!). |
 | **Union `sort by` Order** | Sorting closed literal unions alphabetically | Closed literal unions (`def P = "urgent" \| "routine" \| "low"`) ALWAYS sort in **declaration order** (`"urgent"` first!) |
+| **`` `to` `` Action Naming** | Nouns or `-er` agents (`ticket_summary`, `validator`, `total_price`) | Verb-first domain actions (`summarize_ticket`, `validate_entry`, `calculate_total`) |
 
 Reserved names (FORBIDDEN as vars/params/`to` names): `ask`, `count`, `type`, `fields`, `abs`, `floor`, `round`, `min`, `max`, `range`, `append`, `concat`, `include`, `exclude`, `merge`, `slice`, `split`, `join`, `trim`, `upper`, `lower`, `replace`, `contains`, `sum`, `avg`, `sort`, `load`, `save`, `put`, `close`, `of`, `it`, `for`, `in`, `at` (`def` fields cannot be `index`). Unused locals or discarded non-void returns are static TypeErrors.
 
@@ -61,7 +62,7 @@ to summarize_urgent items as sequence of Summary
     -> res
 end
 
-to relay_worker src dst
+to relay_items src dst
     take src
         if it < 0
             close dst
@@ -78,7 +79,7 @@ end
 to run_relay nums as sequence of number
     src = inbox as number
     dst = inbox as number
-    spawn relay_worker src dst
+    spawn relay_items src dst
     for each in nums
         put src it
     end
