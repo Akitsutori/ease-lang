@@ -313,7 +313,7 @@ w = "sine" as synth.wave_kind or "sawtooth"
 	}
 
 	voidAssignSrc := `import synth
-m = synth.melody with notes = list "C4/4"
+m = synth.melody with notes = sequence "C4/4"
 x = synth:play m
 `
 	diags := DiagnoseSource(voidAssignSrc)
@@ -576,19 +576,19 @@ say b.x
 
 func TestLSPOrderIndependentDefConstant(t *testing.T) {
 	src := `to get_val as number
-    -> catalog.1.x
+    -> (first in catalog).x
 end
 
 def item
     x = 0
 end
 
-def catalog = list as item with
+def catalog = sequence as item with
     x = 42
 end
 `
 	uri := "file:///const.ease"
-	locs := DefinitionForURI(uri, src, LSPPosition{Line: 1, Character: 7})
+	locs := DefinitionForURI(uri, src, LSPPosition{Line: 1, Character: 17})
 	if len(locs) != 1 || locs[0].Range.Start.Line != 8 {
 		t.Fatalf("expected definition jump to def catalog at line 8, got: %+v", locs)
 	}
@@ -599,13 +599,13 @@ func TestLSPListProjectionItFieldDefinition(t *testing.T) {
     name = ""
 end
 
-users = list as user
-names = loop users -> it.name
+users = sequence as user
+names = for each in users -> it.name
 say count names
 `
 	uri := "file:///proj.ease"
-	// Cursor on `name` in `loop users -> it.name` (line 5, col 26)
-	locs := DefinitionForURI(uri, src, LSPPosition{Line: 5, Character: 26})
+	// Cursor on `name` in `for each in users -> it.name` (line 5, col 33)
+	locs := DefinitionForURI(uri, src, LSPPosition{Line: 5, Character: 33})
 	if len(locs) != 1 || locs[0].Range.Start.Line != 1 {
 		t.Fatalf("expected definition jump to user.name at line 1, got: %+v", locs)
 	}
@@ -616,7 +616,7 @@ func TestLSPQuantifierItFieldDefinition(t *testing.T) {
     name = ""
 end
 
-users = list as user
+users = sequence as user
 check any users where it.name is "Ada"
     say 1
 end

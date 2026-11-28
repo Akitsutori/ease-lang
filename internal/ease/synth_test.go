@@ -128,7 +128,7 @@ empty = synth.melody
 	tooLong := &RecordValue{
 		TypeName: "melody",
 		Fields: map[string]Value{
-			"notes": &ListValue{ElemType: "text", Elements: []Value{"A4/0.01"}},
+			"notes": NewSequence("text", "A4/0.01"),
 			"bpm":   float64(1),
 			"wave":  "sine",
 		},
@@ -221,8 +221,8 @@ say "done"
 test "headless synth checks"
     synth:play (synth.melody)
     (synth:play mel) is not error
-    (synth:play (synth.melody with notes = list "H99/4")) is error
-    (synth:play (synth.melody with bpm = 0, notes = list "C4/4")) is error
+    (synth:play (synth.melody with notes = sequence "H99/4")) is error
+    (synth:play (synth.melody with bpm = 0, notes = sequence "C4/4")) is error
 end
 `
 	var out bytes.Buffer
@@ -237,7 +237,7 @@ end
 		t.Fatalf("expected output 'done\\n', got %q", out.String())
 	}
 
-	nilResSrc := "import synth\nmel = synth.melody with bpm = 160, notes = list \"E4/8\"\nsynth:play mel\n"
+	nilResSrc := "import synth\nmel = synth.melody with bpm = 160, notes = sequence \"E4/8\"\nsynth:play mel\n"
 	nilRes, err := EvalProgramHeadlessWithTrace(nilResSrc, strings.NewReader(""), &bytes.Buffer{}, nil)
 	if err != nil {
 		t.Fatalf("headless standalone synth:play failed: %v", err)
@@ -256,11 +256,11 @@ end
 
 	// Standalone call inside a helper returning nil, plus compile-time rejection of value usage.
 	voidCases := []string{
-		"import synth\nm = synth.melody with notes = list \"C4/4\"\nx = synth:play m\n",
-		"import synth\nm = synth.melody with notes = list \"C4/4\"\nsay synth:play m\n",
-		"import synth\nm = synth.melody with notes = list \"C4/4\"\nsay (synth:play m)\n",
-		"import synth\nm = synth.melody with notes = list \"C4/4\"\nxs = list (synth:play m)\n",
-		"import synth\nm = synth.melody with notes = list \"C4/4\"\ny = (synth:play m) + 1\n",
+		"import synth\nm = synth.melody with notes = sequence \"C4/4\"\nx = synth:play m\n",
+		"import synth\nm = synth.melody with notes = sequence \"C4/4\"\nsay synth:play m\n",
+		"import synth\nm = synth.melody with notes = sequence \"C4/4\"\nsay (synth:play m)\n",
+		"import synth\nm = synth.melody with notes = sequence \"C4/4\"\nxs = sequence (synth:play m)\n",
+		"import synth\nm = synth.melody with notes = sequence \"C4/4\"\ny = (synth:play m) + 1\n",
 	}
 	for _, bad := range voidCases {
 		if _, err := ParseProgram(bad); err == nil || !strings.Contains(err.Error(), "does not return a value") {
@@ -271,7 +271,7 @@ end
 	// Calling synth:play as final statement in a user `to` procedure is allowed cleanly.
 	procSrc := `import synth
 to chime
-    m = synth.melody with notes = list "C5/8", "E5/8"
+    m = synth.melody with notes = sequence "C5/8", "E5/8"
     synth:play m
 end
 chime
@@ -331,7 +331,7 @@ func TestSynthSyncPlaybackAndAbortCancellation(t *testing.T) {
 	}()
 
 	src := `import synth
-m = synth.melody with bpm = 120, wave = "sine", notes = list "A4/8"
+m = synth.melody with bpm = 120, wave = "sine", notes = sequence "A4/8"
 synth:play m
 `
 	prog, err := ParseProgram(src)
@@ -475,7 +475,7 @@ func TestSynthVolumeRepeatAndStop(t *testing.T) {
 
 	bgmSrc := `import synth
 bgm = synth.melody with
-    notes  = list "E4/8", "B3/8"
+    notes  = sequence "E4/8", "B3/8"
     bpm    = 140
     wave   = "square"
     volume = 20

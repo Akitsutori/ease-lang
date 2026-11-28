@@ -27,13 +27,13 @@ func TestStaticInvariantsAcrossAllContexts(t *testing.T) {
 		{
 			name: "inside_loop",
 			wrap: func(setup, stmt string) string {
-				return setup + "\nloop range 1 2\n" + indentBlock(stmt, "  ") + "\nend\n"
+				return setup + "\nfor each in range 1 2\n" + indentBlock(stmt, "  ") + "\nend\n"
 			},
 		},
 		{
 			name: "inside_swarm_loop",
 			wrap: func(setup, stmt string) string {
-				return setup + "\nout = swarm loop range 1 2\n" + indentBlock(stmt, "  ") + "\n  -> it\nend\n"
+				return setup + "\nout = swarm for each in range 1 2\n" + indentBlock(stmt, "  ") + "\n  -> it\nend\n"
 			},
 		},
 	}
@@ -51,7 +51,7 @@ func TestStaticInvariantsAcrossAllContexts(t *testing.T) {
 		},
 		{
 			name:    "standalone_contains",
-			stmt:    `contains (list 1, 2) 1`,
+			stmt:    `contains (sequence 1, 2) 1`,
 			wantSub: "Standalone condition has no effect",
 		},
 		{
@@ -87,12 +87,12 @@ func TestStaticInvariantsAcrossAllContexts(t *testing.T) {
 		},
 		{
 			name:    "invalid_contains_elem_type",
-			stmt:    "check contains (list \"a\", \"b\") 32\n  say \"x\"\nend",
+			stmt:    "check contains (sequence \"a\", \"b\") 32\n  say \"x\"\nend",
 			wantSub: "Cannot check 'contains' for number in list of text",
 		},
 		{
 			name:    "call_site_param_mismatch",
-			setup:   "to sum_it xs\n  -> sum xs\nend\nps = list \"a\", \"b\"",
+			setup:   "to sum_it xs\n  -> sum xs\nend\nps = sequence \"a\", \"b\"",
 			stmt:    `res = sum_it ps`,
 			wantSub: "In call to 'sum_it'",
 		},

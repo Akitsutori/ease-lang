@@ -1,0 +1,3 @@
+# expect: SyntaxError: Dot-index access like '.1' or '.(i)' was removed from Ease
+xs = sequence 10, 20
+say xs.1

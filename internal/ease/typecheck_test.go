@@ -55,13 +55,13 @@ func TestStrictAsRejectsUnknownTypes(t *testing.T) {
 		},
 		{
 			name:     "unknown type in list as",
-			src:      "xs = list as unknown_item\n",
-			wantSub:  `Unknown type "unknown_item" after 'list as'`,
+			src:      "xs = sequence as unknown_item\n",
+			wantSub:  `Unknown type "unknown_item" after 'sequence as'`,
 			wantLine: 1,
 		},
 		{
 			name:     "bool not allowed in list as",
-			src:      "xs = list as bool\n",
+			src:      "xs = sequence as bool\n",
 			wantSub:  `Boolean ("bool") is not a built-in type in Ease`,
 			wantLine: 1,
 		},
@@ -103,7 +103,7 @@ m1 = '{"name": "Ada"}' as json
 e = m1 as custom_user
 m2 = '{"status": 200, "body": "ok", "error": ""}' as json
 f = m2 as network.http_response
-g = list as number
+g = sequence as number
 `
 	if _, err := ParseProgram(validSrc); err != nil {
 		t.Fatalf("expected valid strict 'as' usages to parse cleanly, got: %v", err)
@@ -202,16 +202,16 @@ test "orthogonal union building blocks, flattening, JSON as, narrowing, and else
     inspect_check "OK" is "other"
 
     # Heterogeneous union list + JSON array coercion
-    items = list as outcome
+    items = sequence as outcome
     items = append items "OK"
     items = append items err_rec
     count items is 2
-    items.2 is ErrorMessage
+    at 2 in items is ErrorMessage
 
     json_items_raw = '["OK", {"code": 404, "message": "Missing"}]' as json
     json_items = json_items_raw as outcome
-    json_items.1 is "OK"
-    json_items.2 is ErrorMessage
+    first in json_items is "OK"
+    at 2 in json_items is ErrorMessage
 
     # Early-exit guard narrowing & compound 'and' narrowing
     unwrap_err_guard err_rec is "guard:404"
@@ -629,7 +629,7 @@ func TestIssue7NoBoolConditionJsonBoolAndStrictUnionLiteral(t *testing.T) {
 	}{
 		{"store comparison", "ok = 3 > 2\n"},
 		{"print comparison", "say 3 > 2\n"},
-		{"list element", "xs = list 3 > 2\n"},
+		{"list element", "xs = sequence 3 > 2\n"},
 		{"record field", "def box\n    v = 0\nend\nb = box with v = 3 > 2\n"},
 		{"function return", "to f\n    -> 3 > 2\nend\n"},
 	}
@@ -760,7 +760,7 @@ say inspect_gate g
 		},
 		{
 			name: "where non-condition",
-			src:  "xs = (list 1, 2) where it + 1\n",
+			src:  "xs = (sequence 1, 2) where it + 1\n",
 			want: "'where' requires a condition (e.g. 'x > 0' or 'x is ...'), got number",
 		},
 	}
@@ -780,7 +780,7 @@ end
 
 def outcome = "OK" | ErrorMessage
 
-items = list as outcome
+items = sequence as outcome
 items = append items "OK"
 items = append items ErrorMessage
 
@@ -803,7 +803,7 @@ end
 
 def outcome = "OK" | ErrorMessage
 
-items = list as outcome
+items = sequence as outcome
 bad = items where it.code >= 500
 `
 	if _, err := ParseProgram(unnarrowed); err == nil || !strings.Contains(err.Error(), "Cannot read field '.code' on union variable \"it\"") {
@@ -919,7 +919,7 @@ end
 		{
 			name: "top level list match statement without assignment rejected",
 			src: `
-xs = list "a", "b"
+xs = sequence "a", "b"
 match xs
   "{v}" -> v
 end
@@ -930,7 +930,7 @@ end
 			name: "list match statement with non-expression action rejected",
 			src: `
 to f
-  xs = list "a", "b"
+  xs = sequence "a", "b"
   match xs
     "{v}"
       say v
@@ -953,7 +953,7 @@ end
 		{
 			name: "list of number target rejected statically",
 			src: `
-nums = list 1, 2
+nums = sequence 1, 2
 res = match nums
   "{v}" -> v
 end
@@ -1064,7 +1064,7 @@ end
 		{
 			name: "statically mixed list branch types rejected",
 			src: `
-xs = list "1", "a"
+xs = sequence "1", "a"
 res = match xs
   "{n as number}" -> n
   "{t}" -> t
@@ -1078,7 +1078,7 @@ end
 def Entry
   name = ""
 end
-lines = list "NAME:ada"
+lines = sequence "NAME:ada"
 entries = match lines
   "NAME:{n}" -> Entry with name = n
 end
@@ -1089,7 +1089,7 @@ bad = entries where it.missing is "x"
 		{
 			name: "statically inferred list of text fails sum",
 			src: `
-lines = list "a", "b"
+lines = sequence "a", "b"
 texts = match lines
   "{m}" -> m
 end
@@ -1122,7 +1122,7 @@ to loop_with_match_exit cmds
   i = 1
   loop
     check i > count cmds -> stop
-    match cmds.(i)
+    match at i in cmds
       "quit" -> stop
       else
         i = i + 1
@@ -1131,7 +1131,7 @@ to loop_with_match_exit cmds
   -> i - 1
 end
 
-lines = list "INFO: ok", "10"
+lines = sequence "INFO: ok", "10"
 nums = match lines
   "{n as number}" -> n
 end
@@ -1143,7 +1143,7 @@ entries = match lines
 end
 filtered = entries where it.lvl is "INFO"
 
-strict_entries = match (list "INFO: ok")
+strict_entries = match (sequence "INFO: ok")
   "{l as Level}: {m}" -> Entry with lvl = l, msg = m
   else -> Entry with lvl = "WARN", msg = "fallback"
 end
@@ -1153,7 +1153,7 @@ labels = match lines
   else -> "UNKNOWN"
 end
 
-args_loop = loop_with_match_exit (list "go", "quit")
+args_loop = loop_with_match_exit (sequence "go", "quit")
 say "{total}|{count filtered}|{count strict_entries}|{count labels}|{args_loop}"
 `
 	if _, err := ParseProgram(validSrc); err != nil {
@@ -1181,12 +1181,12 @@ func TestCastFallbackStaticTypecheckAndInference(t *testing.T) {
 		},
 		{
 			name:    "number fallback given list",
-			src:     "lines = list \"1\", \"2\"\nx = lines as number or (list 0)\n",
+			src:     "lines = sequence \"1\", \"2\"\nx = lines as number or (sequence 0)\n",
 			wantSub: "Fallback for 'as number' must be number, got list of number",
 		},
 		{
 			name:    "scalar number fallback given list",
-			src:     "raw = \"1\"\nx = raw as number or (list 0)\n",
+			src:     "raw = \"1\"\nx = raw as number or (sequence 0)\n",
 			wantSub: "Fallback for 'as number' must be number, got list of number",
 		},
 		{
@@ -1324,7 +1324,7 @@ n = it_rec as number or 0
 			name: "downstream union list inferred from list cast fallback rejects sum",
 			src: `
 def Level = "INFO" | "WARN"
-lines = list "INFO", "bad"
+lines = sequence "INFO", "bad"
 lvls = lines as Level or "INFO"
 total = sum lvls
 `,
@@ -1334,7 +1334,7 @@ total = sum lvls
 			name: "downstream where on inferred union list rejects invalid literal",
 			src: `
 def Level = "INFO" | "WARN"
-lines = list "INFO", "bad"
+lines = sequence "INFO", "bad"
 lvls = lines as Level or "INFO"
 bad = lvls where it is "TYPO"
 `,
@@ -1359,7 +1359,7 @@ def Level = "INFO" | "WARN" | "ERROR"
 def DefaultLevel = "INFO"
 def Flex = number | text
 
-lines = list "10", "bad", "20"
+lines = sequence "10", "bad", "20"
 nums = lines as number or 0
 total = sum nums
 filtered = (lines as number or 0) where it > 5
@@ -1390,7 +1390,7 @@ func TestAuditConsistencyGuardrails(t *testing.T) {
 to worker n
     say n
 end
-res = swarm loop range 1 2
+res = swarm for each in range 1 2
     spawn worker it
     it
 end
@@ -1410,7 +1410,7 @@ end
 to step_a n
     step_b n
 end
-res = swarm loop range 1 2
+res = swarm for each in range 1 2
     step_a it
 end
 `
@@ -1480,15 +1480,14 @@ end
 }
 
 func TestOneBasedIndexingAndListWithUpdates(t *testing.T) {
-	// 1. Static SyntaxError on literal `.0` in index access and `with .0 = ...`, plus mixed `with` and `list as ... with .1`
+	// 1. Static SyntaxError on literal `.0` in index access and `with 0 = ...`, plus mixed `with` and `sequence as ... with .1`
 	badSyntax := []struct {
 		src     string
 		wantSub string
 	}{
-		{"xs = list 10, 20\nsay xs.0\n", "List indices in Ease are 1-based; use '.1' for the first element"},
-		{"xs = list 10, 20\nys = xs with .0 = 99\n", "List indices in Ease are 1-based; use '.1' for the first element"},
-		{"xs = list 10, 20\nys = xs with .1 = 99, x = 2\n", "Cannot mix record field updates and list index updates"},
-		{"def p\n  x = 0\nend\nxs = list as p with\n  .1 = 5\nend\n", "Expected field name after 'with'"},
+		{"xs = sequence 10, 20\nsay xs.0\n", "Dot-index access like '.1' or '.(i)' was removed from Ease"},
+		{"xs = sequence 10, 20\nys = xs with .0 = 99\n", "Dot-index updates like '.1 = val' were removed from Ease"},
+		{"def p\n  x = 0\nend\nxs = sequence as p with\n  .1 = 5\nend\n", "Expected field name after 'with'"},
 	}
 	for _, tc := range badSyntax {
 		if _, err := ParseProgram(tc.src); err == nil || !strings.Contains(err.Error(), tc.wantSub) {
@@ -1496,15 +1495,15 @@ func TestOneBasedIndexingAndListWithUpdates(t *testing.T) {
 		}
 	}
 
-	// 2. Static TypeError checks for `with .<index> = <val>`
+	// 2. Static TypeError checks for `with <index> = <val>`
 	badTypes := []struct {
 		src     string
 		wantSub string
 	}{
-		{"x = 42\ny = x with .1 = 5\n", "'with .<index> = <val>' requires a list"},
-		{"xs = list 10, 20\npos = \"1\"\ny = xs with .pos = 99\n", "List index in 'with' must be a number"},
-		{"xs = list 10, 20\ny = xs with .1 = \"bad\"\n", "Cannot assign text into list of number"},
-		{"def Seat = \"free\" | \"taken\"\nseats = list as Seat\ny = seats with .1 = \"typo\"\n", "Value \"typo\" is not valid for list union \"Seat\""},
+		{"x = 42\ny = x with 1 = 5\n", "'with <pos> = <val>' requires a sequence"},
+		{"xs = sequence 10, 20\npos = \"1\"\ny = xs with pos = 99\n", "Sequence index in 'with' must be a number"},
+		{"xs = sequence 10, 20\ny = xs with 1 = \"bad\"\n", "Cannot assign text into sequence of number"},
+		{"def Seat = \"free\" | \"taken\"\nseats = sequence as Seat\ny = seats with 1 = \"typo\"\n", "Value \"typo\" is not valid for sequence union \"Seat\""},
 	}
 	for _, tc := range badTypes {
 		if _, err := ParseProgram(tc.src); err == nil || !strings.Contains(err.Error(), tc.wantSub) {
@@ -1515,60 +1514,60 @@ func TestOneBasedIndexingAndListWithUpdates(t *testing.T) {
 	// 3. Runtime checks: 1-based indexing, out-of-range hints, immutable `with .<pos>`, computed expr, vector arithmetic
 	src := `def Seat = "free" | "taken"
 
-seats = list "free", "free", "free", "free"
+seats = sequence "free", "free", "free", "free"
 pos = 2
 row = 0
 seat = 4
-updated = seats with .1 = "taken", .pos = "taken"
-computed = updated with .(row * 8 + seat) = "taken"
+updated = seats with 1 = "taken", pos = "taken"
+computed = updated with (row * 8 + seat) = "taken"
 
 typed_seats = seats as Seat
-typed_next = typed_seats with .3 = "taken"
+typed_next = typed_seats with 3 = "taken"
 
 multi = seats with
-    .1 = "taken"
-    .4 = "taken"
+    1 = "taken"
+    4 = "taken"
 end
 
-listA = list 1, 2, 3
-listB = list 4, 0, 6
-avg_vec = (listA + listB with .2 = 8) / 2
+listA = sequence 1, 2, 3
+listB = sequence 4, 0, 6
+avg_vec = (listA + listB with 2 = 8) / 2
 
-empty_nums = list as number
+empty_nums = sequence as number
 zero_idx = 0
 
 test "1-based indexing and immutable list with updates"
-    seats.1 is "free"
-    updated.1 is "taken"
-    updated.2 is "taken"
-    updated.3 is "free"
-    computed.4 is "taken"
-    typed_next.3 is "taken"
-    multi.1 is "taken"
-    multi.4 is "taken"
-    avg_vec is list 2.5, 5, 4.5
+    first in seats is "free"
+    first in updated is "taken"
+    at 2 in updated is "taken"
+    at 3 in updated is "free"
+    at 4 in computed is "taken"
+    at 3 in typed_next is "taken"
+    first in multi is "taken"
+    at 4 in multi is "taken"
+    avg_vec is sequence 2.5, 5, 4.5
 
-    "äöü".1 is "ä"
-    "äöü".3 is "ü"
+    first in "äöü" is "ä"
+    at 3 in "äöü" is "ü"
 
-    seats.(zero_idx) ->
+    at zero_idx in seats ->
         error.type is "RuntimeError"
-        error.message is "List index 0 out of range (1..4)"
+        error.message is "Sequence index 0 out of range (1..4)"
     end
-    empty_nums.1 ->
+    first in empty_nums ->
         error.type is "RuntimeError"
-        error.message is "List index 1 out of range (list is empty)"
+        error.message is "Cannot read 'first in' from an empty sequence"
     end
-    "ä".(zero_idx) ->
+    at zero_idx in "ä" ->
         error.type is "RuntimeError"
         error.message is "String index 0 out of range (1..1)"
     end
-    (seats with .(zero_idx) = "taken") ->
+    (seats with (zero_idx) = "taken") ->
         error.type is "RuntimeError"
-        error.message is "List index 0 out of range (1..4)"
+        error.message is "Sequence index 0 out of range (1..4)"
     end
-    (seats with .5 = "taken") is error
-    (empty_nums with .1 = 10) is error
+    (seats with 5 = "taken") is error
+    (empty_nums with 1 = 10) is error
 end
 `
 	report, err := RunChecks(src)
@@ -1621,11 +1620,11 @@ to dispatch cmd
     -> out
 end
 
-doubled = swarm loop range 1 3
+doubled = swarm for each in range 1 3
     -> it * 2
 end
 
-swarm loop (list "a", "b")
+swarm for each in (sequence "a", "b")
     say "item:{it}"
 end
 
@@ -1639,7 +1638,7 @@ test "arrow law and effect blocks"
     dispatch "PING" is "pong"
     dispatch "STOP" is "stopped"
     dispatch "GO" is "other:GO"
-    doubled is list 2, 4, 6
+    doubled is sequence 2, 4, 6
 end
 `
 	report, err := RunChecks(happySrc)
@@ -1708,7 +1707,7 @@ end
 		},
 		{
 			name:    "swarm loop without -> cannot be assigned",
-			src:     "xs = swarm loop range 1 3\n  say it\nend\n",
+			src:     "xs = swarm for each in range 1 3\n  say it\nend\n",
 			wantSub: "'swarm loop' without '-> <value>' does not return a value",
 		},
 	}
@@ -1761,14 +1760,14 @@ test "as json, in-memory as csv, and void save"
     rows = csv_raw as csv
     count rows is 2
     sales = rows as sale
-    sales.1.item is "Tea"
-    sales.2.price is 6
+    (first in sales).item is "Tea"
+    (at 2 in sales).price is 6
 
     csv_back = sales as csv
     contains csv_back "item,price"
     contains csv_back "Tea,4.5"
 
-    empty_sales = list as sale
+    empty_sales = sequence as sale
     (empty_sales as csv) is "item,price\n"
 
     map_csv = rows as csv
@@ -1786,8 +1785,8 @@ test "as json, in-memory as csv, and void save"
     save %q "hi" as text
     (load %q) is "hi"
 
-    save %q (list 0, 255) as bytes
-    (load %q as bytes) is list 0, 255
+    save %q (sequence 0, 255) as bytes
+    (load %q as bytes) is sequence 0, 255
 end
 `, jsonPath, jsonPath, csvPath, csvPath, emptyCSVPath, emptyCSVPath, txtPath, txtPath, binPath, binPath)
 
@@ -1834,12 +1833,12 @@ end
 			src: `
 def order
   id = 0
-  tags = list as text
+  tags = sequence as text
 end
-rows = list as order
+rows = sequence as order
 x = rows as csv
 `,
-			wantSub: "Cannot format record \"order\" as csv: field 'order.tags' is list",
+			wantSub: "Cannot format record \"order\" as csv: field 'order.tags' is sequence",
 		},
 		{
 			name: "nested record field in record rejected by as csv",
@@ -1851,7 +1850,7 @@ def person
   name = ""
   home = addr
 end
-rows = list as person
+rows = sequence as person
 x = rows as csv
 `,
 			wantSub: "Cannot format record \"person\" as csv: field 'person.home' is addr",
@@ -1863,7 +1862,7 @@ x = rows as csv
 		},
 		{
 			name:    "scalar list rejected by as csv",
-			src:     "xs = list 1, 2\nx = xs as csv\n",
+			src:     "xs = sequence 1, 2\nx = xs as csv\n",
 			wantSub: "Cannot format list of number as csv",
 		},
 		{
@@ -1883,7 +1882,7 @@ x = rows as csv
 		},
 		{
 			name:    "bare save on list without as format rejected",
-			src:     "xs = list 1, 2\nsave \"./raw.bin\" xs\n",
+			src:     "xs = sequence 1, 2\nsave \"./raw.bin\" xs\n",
 			wantSub: "Cannot save list of number without an explicit format",
 		},
 		{
@@ -1923,11 +1922,11 @@ func TestTopDownOrderIndependentDefsAndUnions(t *testing.T) {
 def BookingOutcome = Hall | BookingRejected
 
 def Hall
-    rows = list as Row
+    rows = sequence as Row
 end
 
 def Row
-    chairs = list as Chair
+    chairs = sequence as Chair
 end
 
 def Chair
@@ -1950,13 +1949,13 @@ to book_hall
     c1 = Chair with state = "free"
     c2 = Chair with state = "occupied"
     c3 = Chair with state = "reserved"
-    r1 = Row with chairs = list c1, c2
-    r2 = Row with chairs = list c1, c2, c3
-    -> Hall with rows = list r1, r2
+    r1 = Row with chairs = sequence c1, c2
+    r2 = Row with chairs = sequence c1, c2, c3
+    -> Hall with rows = sequence r1, r2
 end
 
 to describe_outcome out
-    check out is Hall            -> out.rows.2.chairs.3.state
+    check out is Hall            -> (at 3 in (at 2 in out.rows).chairs).state
     check out is BookingRejected -> out.reason
 end
 
@@ -1968,7 +1967,7 @@ say describe_outcome h
 test "top-down defs and unions work in any declaration order"
     p.child.label is "nested"
     h is Hall
-    h.rows.2.chairs.3.state is "reserved"
+    (at 3 in (at 2 in h.rows).chairs).state is "reserved"
     describe_outcome h is "reserved"
     describe_outcome (BookingRejected with reason = "out_of_bounds") is "out_of_bounds"
 end
@@ -2021,10 +2020,10 @@ func TestContainsOnAtomicListsStaticAndRuntime(t *testing.T) {
 def Role = "admin" | "guest"
 def Scalar = number | text
 
-nums = list 13, 16
-words = list "alpha", "beta"
-roles = (list "admin", "guest") as Role
-mixed = list as Scalar
+nums = sequence 13, 16
+words = sequence "alpha", "beta"
+roles = (sequence "admin", "guest") as Role
+mixed = sequence as Scalar
 mixed = append mixed 13
 mixed = append mixed "b"
 empty_json = '[]' as json
@@ -2059,22 +2058,22 @@ end
 	}{
 		{
 			name: "number_in_text_list",
-			src:  "xs = list \"a\", \"b\"\ncheck contains xs 32\n  say \"ok\"\nend\n",
+			src:  "xs = sequence \"a\", \"b\"\ncheck contains xs 32\n  say \"ok\"\nend\n",
 			want: "Cannot check 'contains' for number in list of text",
 		},
 		{
 			name: "union_typo_literal",
-			src:  "def Role = \"admin\" | \"guest\"\nroles = (list \"admin\", \"guest\") as Role\ncheck contains roles \"admn\"\n  say \"ok\"\nend\n",
+			src:  "def Role = \"admin\" | \"guest\"\nroles = (sequence \"admin\", \"guest\") as Role\ncheck contains roles \"admn\"\n  say \"ok\"\nend\n",
 			want: `Value "admn" is not valid for list union "Role"`,
 		},
 		{
 			name: "record_list_rejected_with_where_hint",
-			src:  "def User\n  name = \"\"\nend\nusers = list as User\nu = User with name = \"Aria\"\ncheck contains users u\n  say \"ok\"\nend\n",
+			src:  "def User\n  name = \"\"\nend\nusers = sequence as User\nu = User with name = \"Aria\"\ncheck contains users u\n  say \"ok\"\nend\n",
 			want: "Use 'count (xs where it is ...) > 0' to query record lists",
 		},
 		{
 			name: "record_in_mixed_scalar_union_rejected",
-			src:  "def User\n  name = \"\"\nend\ndef Scalar = number | text\nxs = list as Scalar\nu = User with name = \"Aria\"\ncheck contains xs u\n  say \"ok\"\nend\n",
+			src:  "def User\n  name = \"\"\nend\ndef Scalar = number | text\nxs = sequence as Scalar\nu = User with name = \"Aria\"\ncheck contains xs u\n  say \"ok\"\nend\n",
 			want: `Record "User" is not a member of list union "Scalar"`,
 		},
 		{
@@ -2084,7 +2083,7 @@ end
 		},
 		{
 			name: "condition_cannot_be_stored",
-			src:  "xs = list 1, 2\nflag = contains xs 1\n",
+			src:  "xs = sequence 1, 2\nflag = contains xs 1\n",
 			want: "Conditions cannot be stored or printed",
 		},
 	}
@@ -2105,7 +2104,7 @@ func TestCallSiteParameterTypecheckAndReturnInference(t *testing.T) {
 to total prices
   -> sum prices
 end
-bad = list "a", "b"
+bad = sequence "a", "b"
 say total bad
 `
 	if _, err := ParseProgram(badSumList); err == nil || !strings.Contains(err.Error(), "In call to 'total'") || !strings.Contains(err.Error(), "sum requires a list of numbers") {
@@ -2121,7 +2120,7 @@ to sum_orders orders
   matched = orders where it.amount > 0
   -> count matched
 end
-users = list as User
+users = sequence as User
 say sum_orders users
 `
 	if _, err := ParseProgram(badFieldInFn); err == nil || !strings.Contains(err.Error(), "In call to 'sum_orders'") || !strings.Contains(err.Error(), `has no field "amount"`) {
@@ -2145,12 +2144,12 @@ def Order
   amount = 0
 end
 to make_orders n
-  xs = list as Order
+  xs = sequence as Order
   xs = append xs (Order with amount = n)
   -> xs
 end
 orders = make_orders 42
-say orders.1.amnt
+say (first in orders).amnt
 `
 	if _, err := ParseProgram(badReturnField); err == nil || !strings.Contains(err.Error(), `Order has no field "amnt"`) {
 		t.Fatalf("expected downstream field typo TypeError via return inference, got: %v", err)
@@ -2302,7 +2301,7 @@ end
 		},
 		{
 			name:    "unused local variable inside swarm loop",
-			src:     "xs = swarm loop range 1 3\n  dead = it * 2\n  -> it\nend\nsay count xs\n",
+			src:     "xs = swarm for each in range 1 3\n  dead = it * 2\n  -> it\nend\nsay count xs\n",
 			wantSub: `Local variable "dead" is assigned but never used`,
 		},
 		{
@@ -2454,19 +2453,19 @@ end
 	}
 	mainPath := filepath.Join(dir, "main.ease")
 
-	// 1. Valid qualified stdlib & module `with` and `list as ... with` pass cleanly.
+	// 1. Valid qualified stdlib & module `with` and `sequence as ... with` pass cleanly.
 	happySrc := `
 import screen
 import "./mod.ease" as sol
 
 lbl = screen.label with x = 10, y = 20, content = "SCORE", size = 18, color = "white"
 lbl2 = lbl with content = "SCORE: 10"
-labels = list as screen.label with
+labels = sequence as screen.label with
     x = 0, y = 0, content = "HUD"
 end
 labels2 = update labels with content = "HUD2"
 cfg = sol.Config with port = 443, mode = "prod"
-say "{lbl2.content}:{labels2.1.content}:{cfg.port}"
+say "{lbl2.content}:{(first in labels2).content}:{cfg.port}"
 `
 	if _, err := ParseProgramFromFile(happySrc, mainPath); err != nil {
 		t.Fatalf("expected valid qualified with/list-with to pass, got: %v", err)
@@ -2490,18 +2489,18 @@ say "{lbl2.content}:{labels2.1.content}:{cfg.port}"
 		},
 		{
 			name:    "list as screen.label with unknown field text",
-			src:     "import screen\nxs = list as screen.label with\n    text = \"SCORE\"\nend\n",
+			src:     "import screen\nxs = sequence as screen.label with\n    text = \"SCORE\"\nend\n",
 			wantSub: `screen.label has no field "text"`,
 		},
 		{
 			name:    "update on list of screen.label unknown field text",
-			src:     "import screen\nxs = list as screen.label\nys = update xs with text = \"SCORE\"\n",
+			src:     "import screen\nxs = sequence as screen.label\nys = update xs with text = \"SCORE\"\n",
 			wantSub: `screen.label has no field "text"`,
 		},
 		{
 			name:    "bare with on list of screen.label rejected",
-			src:     "import screen\nxs = list as screen.label\nys = xs with content = \"SCORE\"\n",
-			wantSub: `Cannot use bare 'with' on a list of records`,
+			src:     "import screen\nxs = sequence as screen.label\nys = xs with content = \"SCORE\"\n",
+			wantSub: `Cannot assign text into sequence of screen.label`,
 		},
 		{
 			name:    "screen.label wrong field value type",
@@ -2566,11 +2565,11 @@ func TestUnclosedCheckInsideFunctionDiagnosticHint(t *testing.T) {
 		},
 		{
 			name: "unclosed loop directly enclosing nested to",
-			src:  "to f x\n  loop range 1 3\n    say it\n  to g y\n    -> y\n  end\nend\n",
+			src:  "to f x\n  for each in range 1 3\n    say it\n  to g y\n    -> y\n  end\nend\n",
 			wantSubs: []string{
 				"SyntaxError",
 				"Nested 'to' function definitions are not allowed",
-				"Unclosed 'loop' block started at line 2",
+				"Unclosed 'for each' block started at line 2",
 			},
 		},
 	}
@@ -2607,19 +2606,19 @@ func TestUnclosedCheckInsideFunctionDiagnosticHint(t *testing.T) {
 func TestErgonomicDiagnosticsImprovements1To7(t *testing.T) {
 	// 1. Positive edge cases that MUST continue to work cleanly:
 	//    - `rec with items = append rec.items 4`
-	//    - `(xs with .1 = 99).1` postfix chaining
+	//    - `(xs with 1 = 99).1` postfix chaining
 	happySrc := `
 def bag
-    items = list 1, 2
+    items = sequence 1, 2
 end
 
 b = bag with items = append bag.items 4
-xs = list 10, 20
+xs = sequence 10, 20
 
 test "append in with value and postfix chaining on with"
-    b.items is list 1, 2, 4
-    (xs with .1 = 99).1 is 99
-    (b with items = list 7, 8).items.2 is 8
+    b.items is sequence 1, 2, 4
+    first in (xs with 1 = 99) is 99
+    at 2 in (b with items = sequence 7, 8).items is 8
 end
 `
 	report, err := RunChecks(happySrc)
@@ -2643,8 +2642,8 @@ end
 		},
 		{
 			name:     "item1 direct list index mutation",
-			src:      "xs = list 1, 2\nxs.1 = 9\n",
-			wantSubs: []string{"SyntaxError", "Cannot mutate list element in place; lists in Ease are immutable", "xs with .<index> = <value>"},
+			src:      "xs = sequence 1, 2\nat 1 in xs = 9\n",
+			wantSubs: []string{"SyntaxError", "Cannot mutate sequence element in place; sequences in Ease are immutable", "xs with <pos> = <value>"},
 		},
 		{
 			name:     "item1 direct field mutation inside test block",
@@ -2653,7 +2652,7 @@ end
 		},
 		{
 			name:     "item1 module member reassignment",
-			src:      "import system\nsystem.arguments = list \"x\"\n",
+			src:      "import system\nsystem.arguments = sequence \"x\"\n",
 			wantSubs: []string{"SyntaxError", "Cannot reassign module member 'system.arguments'", "read-only"},
 		},
 		{
@@ -2668,42 +2667,42 @@ end
 		},
 		{
 			name:     "item3 with append confusion",
-			src:      "xs = list 1, 2\nys = xs with append 3\n",
+			src:      "xs = sequence 1, 2\nys = xs with append 3\n",
 			wantSubs: []string{"SyntaxError", "'append' cannot be used after 'with'", "xs = append xs <item>"},
 		},
 		{
 			name:     "item4 list as number with .1 = 0",
-			src:      "xs = list as number with\n  .1 = 0\nend\n",
-			wantSubs: []string{"TypeError", `Built-in type "number" cannot be used with 'list as ... with'`},
+			src:      "xs = sequence as number with\n  1 = 0\nend\n",
+			wantSubs: []string{"TypeError", `Built-in type "number" cannot be used with 'sequence as ... with'`},
 		},
 		{
 			name:     "item4 list as text with",
-			src:      "xs = list as text with\n  .1 = \"a\"\nend\n",
-			wantSubs: []string{"TypeError", `Built-in type "text" cannot be used with 'list as ... with'`},
+			src:      "xs = sequence as text with\n  1 = \"a\"\nend\n",
+			wantSubs: []string{"TypeError", `Built-in type "text" cannot be used with 'sequence as ... with'`},
 		},
 		{
 			name:     "item5 list field access with numeric var in scope",
-			src:      "slots = list 10, 20\nslot_idx = 1\nsay slots.slot_idx\n",
-			wantSubs: []string{"TypeError", "Cannot access field '.slot_idx' on a list", ".(slot_idx)"},
+			src:      "slots = sequence 10, 20\nslot_idx = 1\nsay slots.slot_idx\n",
+			wantSubs: []string{"TypeError", "Cannot access field '.slot_idx' on a list"},
 		},
 		{
 			name:     "item5 list field access on chained field target",
-			src:      "def box\n  slots = list 10, 20\nend\nslot_idx = 1\nsay box.slots.slot_idx\n",
-			wantSubs: []string{"TypeError", "Cannot access field '.slot_idx' on a list", ".(slot_idx)"},
+			src:      "def box\n  slots = sequence 10, 20\nend\nslot_idx = 1\nsay box.slots.slot_idx\n",
+			wantSubs: []string{"TypeError", "Cannot access field '.slot_idx' on a list"},
 		},
 		{
 			name:     "item5 list field access with untyped function param",
-			src:      "to bump slots slot_idx\n  -> slots.slot_idx\nend\nxs = list 10, 20\nsay bump xs 1\n",
-			wantSubs: []string{"TypeError", "Cannot access field '.slot_idx' on a list", ".(slot_idx)"},
+			src:      "to bump slots slot_idx\n  -> slots.slot_idx\nend\nxs = sequence 10, 20\nsay bump xs 1\n",
+			wantSubs: []string{"TypeError", "Cannot access field '.slot_idx' on a list"},
 		},
 		{
 			name:     "item5 list .index inside loop",
-			src:      "xs = list 10, 20\nloop xs\n  say xs.index\nend\n",
+			src:      "xs = sequence 10, 20\nfor each in xs\n  say xs.index\nend\n",
 			wantSubs: []string{"TypeError", "Cannot access field '.index' on a list", "it.index"},
 		},
 		{
 			name:     "item5 copied loop variable .index",
-			src:      "def cust\n  name = \"a\"\nend\ncs = list as cust\nloop cs\n  c = it\n  say c.index\nend\n",
+			src:      "def cust\n  name = \"a\"\nend\ncs = sequence as cust\nfor each in cs\n  c = it\n  say c.index\nend\n",
 			wantSubs: []string{"TypeError", `cust has no field "index"`, "it.index"},
 		},
 		{
@@ -2713,12 +2712,12 @@ end
 		},
 		{
 			name:     "item6 missing comma in single-line list index with",
-			src:      "xs = list 1, 2\nys = xs with .1 = 10 .2 = 20\n",
-			wantSubs: []string{"SyntaxError", "Missing ',' before '.2 =' in single-line 'with'"},
+			src:      "xs = sequence 1, 2\nys = xs with 1 = 10 2 = 20\n",
+			wantSubs: []string{"SyntaxError", "Missing ',' before '2 =' in single-line 'with'"},
 		},
 		{
 			name:     "item6 missing comma in list as record with row",
-			src:      "def p\n  x = 0\n  y = 0\nend\nxs = list as p with\n  x = 1 y = 2\nend\n",
+			src:      "def p\n  x = 0\n  y = 0\nend\nxs = sequence as p with\n  x = 1 y = 2\nend\n",
 			wantSubs: []string{"SyntaxError", "Missing ',' before 'y =' in single-line 'with'"},
 		},
 		{
@@ -2778,7 +2777,7 @@ def item
 end
 
 to make_items
-    -> list as item with
+    -> sequence as item with
         name = "Ada", score = 10, role = "guest"
         name = "Bob", score = 20, role = "admin"
     end
@@ -2795,18 +2794,18 @@ end
 test "update record list happy paths"
     base = make_items
     all_bumped = update base with score = it.score + 5
-    all_bumped.1.score is 15
-    all_bumped.2.score is 25
-    base.1.score is 10
+    (first in all_bumped).score is 15
+    (at 2 in all_bumped).score is 25
+    (first in base).score is 10
 
     res = bump_guests (make_items) 100
-    res.1.score is 111
-    res.1.role is "member"
-    res.1.badge.label is "promoted"
-    res.2.score is 20
-    res.2.role is "admin"
+    (first in res).score is 111
+    (first in res).role is "member"
+    (first in res).badge.label is "promoted"
+    (at 2 in res).score is 20
+    (at 2 in res).role is "admin"
 
-    empty = list as item
+    empty = sequence as item
     empty2 = update empty with score = 1
     count empty2 is 0
 end
@@ -2827,12 +2826,12 @@ end
 	}{
 		{
 			name:     "bare record list with rejected",
-			src:      "def p\n  x = 0\nend\nxs = list as p\nys = xs with x = 1\n",
-			wantSubs: []string{"TypeError", "Cannot use bare 'with' on a list of records", "update <list> with"},
+			src:      "def p\n  x = 0\nend\nxs = sequence as p\nys = xs with x = 1\n",
+			wantSubs: []string{"TypeError", "Cannot assign number"},
 		},
 		{
 			name:     "positional .1 rejected inside update",
-			src:      "def p\n  x = 0\nend\nxs = list as p\nys = update xs with .1 = p\n",
+			src:      "def p\n  x = 0\nend\nxs = sequence as p\nys = update xs with .1 = p\n",
 			wantSubs: []string{"SyntaxError", "'update' only updates named record fields"},
 		},
 		{
@@ -2842,22 +2841,22 @@ end
 		},
 		{
 			name:     "update on scalar list rejected",
-			src:      "xs = list 1, 2\nys = update xs with x = 1\n",
+			src:      "xs = sequence 1, 2\nys = update xs with x = 1\n",
 			wantSubs: []string{"TypeError", "'update' requires a list of 'def' records, got list of number"},
 		},
 		{
 			name:     "update unknown field rejected statically",
-			src:      "def p\n  x = 0\nend\nxs = list as p\nys = update xs with typo = 1\n",
+			src:      "def p\n  x = 0\nend\nxs = sequence as p\nys = update xs with typo = 1\n",
 			wantSubs: []string{"TypeError", `p has no field "typo"`},
 		},
 		{
 			name:     "update invalid union literal rejected statically",
-			src:      "def p\n  role = \"a\" | \"b\"\nend\nxs = list as p\nys = update xs with role = \"c\"\n",
+			src:      "def p\n  role = \"a\" | \"b\"\nend\nxs = sequence as p\nys = update xs with role = \"c\"\n",
 			wantSubs: []string{"TypeError", `Invalid value "c" for p.role`},
 		},
 		{
 			name:     "update missing with keyword",
-			src:      "def p\n  x = 0\nend\nxs = list as p\nys = update xs where it.x is 0\n",
+			src:      "def p\n  x = 0\nend\nxs = sequence as p\nys = update xs where it.x is 0\n",
 			wantSubs: []string{"SyntaxError", "Expected 'with' after 'update' target/condition"},
 		},
 	}
@@ -2894,7 +2893,7 @@ to order_queue items
 end
 
 test "sort by multi-key, stability, union declaration order, and CSV map"
-    q = list as patient with
+    q = sequence as patient with
         name = "Zoe", priority = "low", hat = "blue", age = 30
         name = "Bob", priority = "urgent", hat = "orange", age = 40
         name = "Ada", priority = "urgent", hat = "blue", age = 40
@@ -2903,38 +2902,38 @@ test "sort by multi-key, stability, union declaration order, and CSV map"
 
     # 1. Union declaration order (urgent < routine < low), then -age, then name
     ordered = order_queue q
-    ordered.1.name is "Ada"
-    ordered.2.name is "Bob"
-    ordered.3.name is "Max"
-    ordered.4.name is "Zoe"
+    (first in ordered).name is "Ada"
+    (at 2 in ordered).name is "Bob"
+    (at 3 in ordered).name is "Max"
+    (at 4 in ordered).name is "Zoe"
     # Input list remains unmodified
-    q.1.name is "Zoe"
+    (first in q).name is "Zoe"
 
     # 2. Inline union declaration order ("orange" before "blue") vs explicit 'as text' (lexicographical "blue" before "orange")
     by_hat = sort q by it.hat
-    by_hat.1.hat is "orange"
-    by_hat.3.hat is "blue"
+    (first in by_hat).hat is "orange"
+    (at 3 in by_hat).hat is "blue"
     by_hat_az = sort q by (it.hat as text)
-    by_hat_az.1.hat is "blue"
+    (first in by_hat_az).hat is "blue"
 
     # 3. Stability on full tie (preserves original relative order)
-    ties = list as patient with
+    ties = sequence as patient with
         name = "First", priority = "urgent", age = 50
         name = "Second", priority = "urgent", age = 50
     end
     stable = sort ties by it.priority
-    stable.1.name is "First"
-    stable.2.name is "Second"
+    (first in stable).name is "First"
+    (at 2 in stable).name is "Second"
 
     # 4. Works on list<map> (CSV) and with it.index / plain variable named 'by'
     rows = "item,price\npen,3\nbook,12\npad,1\n" as csv
-    cheap = sort rows by (it.("price") as number)
-    cheap.1.item is "pad"
-    cheap.3.item is "book"
+    cheap = sort rows by ((at "price" in it) as number)
+    (first in cheap).item is "pad"
+    (at 3 in cheap).item is "book"
 
     by = 10
     by is 10
-    (sort (q where it.priority is "urgent") by it.name).1.name is "Ada"
+    (first in (sort (q where it.priority is "urgent") by it.name)).name is "Ada"
 end
 `
 	report, err := RunChecks(src)
@@ -2957,22 +2956,22 @@ end
 		},
 		{
 			name:     "sort by condition key rejected",
-			src:      "def p\n  x = 0\nend\nxs = list as p\ny = sort xs by it.x > 0\n",
+			src:      "def p\n  x = 0\nend\nxs = sequence as p\ny = sort xs by it.x > 0\n",
 			wantSubs: []string{"TypeError", "Conditions cannot be stored or printed"},
 		},
 		{
 			name:     "sort by record key rejected",
-			src:      "def p\n  x = 0\nend\nxs = list as p\ny = sort xs by it\n",
+			src:      "def p\n  x = 0\nend\nxs = sequence as p\ny = sort xs by it\n",
 			wantSubs: []string{"TypeError", "'sort ... by' key must be number, text, or a scalar union"},
 		},
 		{
 			name:     "sort by mixed number|text union rejected",
-			src:      "def M = number | text\ndef p\n  v = M\nend\nxs = list as p\ny = sort xs by it.v\n",
+			src:      "def M = number | text\ndef p\n  v = M\nend\nxs = sequence as p\ny = sort xs by it.v\n",
 			wantSubs: []string{"TypeError", "Cannot sort by mixed or record-containing union key"},
 		},
 		{
 			name:     "sort by missing key expression",
-			src:      "xs = list 1, 2\ny = sort xs by\n",
+			src:      "xs = sequence 1, 2\ny = sort xs by\n",
 			wantSubs: []string{"SyntaxError", "Expected sort key expression after 'by'"},
 		},
 		{
@@ -3055,11 +3054,11 @@ to inspect_move n as move_check
     check n > 0 -> "clear"
     -> "blocked"
 end
-to move_blocks bs dx as list of block
+to move_blocks bs dx as sequence of block
     -> update bs with x = it.x + dx
 end
-to empty_blocks as list of block
-    -> list as block
+to empty_blocks as sequence of block
+    -> sequence as block
 end
 to fact n as number
     check n <= 1 -> 1
@@ -3071,11 +3070,11 @@ say greet "ada"
 b = make_block 1 2
 say b.x
 say inspect_move 1
-bs_in = list as block with
+bs_in = sequence as block with
     x = 1, y = 2
 end
 moved = move_blocks bs_in 3
-say moved.1.x
+say (first in moved).x
 say count empty_blocks
 say fact 4
 `,
@@ -3102,15 +3101,15 @@ say bx.width
 		})
 	}
 
-	// Cross-module `as list of Item` test using a temp module file.
+	// Cross-module `as sequence of Item` test using a temp module file.
 	tmpDir := t.TempDir()
 	modPath := filepath.Join(tmpDir, "items.ease")
 	modSrc := `
 def Item
     name = "x"
 end
-to get_items as list of Item
-    -> list as Item with
+to get_items as sequence of Item
+    -> sequence as Item with
         name = "sword"
     end
 end
@@ -3120,7 +3119,7 @@ end
 	}
 	mainSrc := `import "./items.ease" as items
 xs = items:get_items
-say xs.1.name
+say (first in xs).name
 `
 	if _, err := ParseProgramFromFile(mainSrc, filepath.Join(tmpDir, "main.ease")); err != nil {
 		t.Fatalf("cross-module as list of Item failed: %v", err)
@@ -3148,18 +3147,18 @@ say xs.1.name
 		},
 		{
 			name:     "uncast dynamic json field returned as number",
-			src:      "to get_age raw as number\n    m = raw as json\n    -> m.(\"age\")\nend\n",
+			src:      "to get_age raw as number\n    m = raw as json\n    -> at \"age\" in m\nend\n",
 			wantSubs: []string{"TypeError", "Cannot verify return value matches declared type 'number'"},
 		},
 		{
 			name:     "wrong typed list returned as list of block",
-			src:      "def block\n    x = 0\nend\nto empty_b as list of block\n    -> list as number\nend\n",
-			wantSubs: []string{"TypeError", "declares return type 'list of block', got 'list of number'"},
+			src:      "def block\n    x = 0\nend\nto empty_b as sequence of block\n    -> sequence as number\nend\n",
+			wantSubs: []string{"TypeError", "declares return type 'sequence of block'"},
 		},
 		{
 			name:     "bare as list without of",
-			src:      "to xs as list\n    -> list 1, 2\nend\n",
-			wantSubs: []string{"SyntaxError", "Expected 'of <type>' after 'as list'"},
+			src:      "to xs as sequence\n    -> sequence 1, 2\nend\n",
+			wantSubs: []string{"SyntaxError", "Expected 'of <type>' after 'as sequence'"},
 		},
 		{
 			name:     "format pseudo-type as json rejected",
@@ -3219,7 +3218,7 @@ to set_status w s
 end
 
 j = set_status (job) "closed"
-say read_a + j.status.1?0
+say read_a + first in j.status?0
 `,
 		},
 	}
@@ -3306,7 +3305,7 @@ say j.status
 		},
 		{
 			name:     "arrow end rejected with migration hint",
-			src:      "loop range 1 3\n    check it is 2 -> end\nend\n",
+			src:      "for each in range 1 3\n    check it is 2 -> end\nend\n",
 			wantSubs: []string{"SyntaxError", "Use '-> stop' to exit a loop, or '-> return' to exit a void 'to' procedure"},
 		},
 		{
@@ -3331,7 +3330,7 @@ say j.status
 		},
 		{
 			name:     "arrow stop directly inside swarm loop rejected",
-			src:      "xs = swarm loop range 1 3\n    check it is 2 -> stop\n    -> it\nend\n",
+			src:      "xs = swarm for each in range 1 3\n    check it is 2 -> stop\n    -> it\nend\n",
 			wantSubs: []string{"TypeError", "'-> stop' cannot be used inside 'swarm loop'"},
 		},
 		{
@@ -3346,17 +3345,17 @@ say j.status
 		},
 		{
 			name:     "project non-list rejected",
-			src:      "x = loop 42 -> it + 1\n",
+			src:      "x = for each in 42 -> it + 1\n",
 			wantSubs: []string{"TypeError", "Cannot project non-list value"},
 		},
 		{
 			name:     "project condition body rejected",
-			src:      "xs = loop range 1 3 -> it > 1\n",
+			src:      "xs = for each in range 1 3 -> it > 1\n",
 			wantSubs: []string{"TypeError", "Conditions cannot be"},
 		},
 		{
 			name:     "project void body rejected",
-			src:      "xs = loop range 1 3 -> say it\n",
+			src:      "xs = for each in range 1 3 -> say it\n",
 			wantSubs: []string{"SyntaxError"},
 		},
 		{
@@ -3371,12 +3370,12 @@ say j.status
 		},
 		{
 			name:     "two arrows on same line rejected",
-			src:      "to f xs\n  -> loop xs -> it * 2\nend\n",
+			src:      "to f xs\n  -> for each in xs -> it * 2\nend\n",
 			wantSubs: []string{"SyntaxError"},
 		},
 		{
 			name:     "two arrows in check and swarm loop rejected",
-			src:      "check 1 is 1 -> swarm loop range 1 3 -> it * 2\n",
+			src:      "check 1 is 1 -> swarm for each in range 1 3 -> it * 2\n",
 			wantSubs: []string{"SyntaxError", "Only one '->' is allowed per line"},
 		},
 	}
@@ -3410,28 +3409,28 @@ to make_box b as screen.box
     -> screen.box with x = b.col, y = b.row, width = 10, height = 10
 end
 to first_x xs as number
-    check count (loop xs -> it.col) > 0 -> xs.1.col
+    check count (for each in xs -> it.col) > 0 -> (first in xs).col
     -> 0
 end
 
-bs = list as block with
+bs = sequence as block with
     col = 2, row = 3
 end
-cols = loop bs -> it.col
-doubled = loop range 1 5 -> it * 2
-swarmed = swarm loop range 1 4 -> it * 3
-filtered_boxes = loop bs where it.row >= 1 -> screen.box with
+cols = for each in bs -> it.col
+doubled = for each in range 1 5 -> it * 2
+swarmed = swarm for each in range 1 4 -> it * 3
+filtered_boxes = for each in bs where it.row >= 1 -> screen.box with
     x = it.col
     y = it.row
     width = 10
     height = 10
 end
-helper_boxes = loop bs -> make_box it
-empty_boxes = loop (list as block) -> make_box it
-cols_only = loop bs -> it.col
-chained = loop cols_only -> it + 1
+helper_boxes = for each in bs -> make_box it
+empty_boxes = for each in (sequence as block) -> make_box it
+cols_only = for each in bs -> it.col
+chained = for each in cols_only -> it + 1
 
-say cols.1 + doubled.1 + swarmed.1 + filtered_boxes.1.x + helper_boxes.1.x + (count empty_boxes) + chained.1 + (first_x bs)
+say first in cols + first in doubled + first in swarmed + (first in filtered_boxes).x + (first in helper_boxes).x + (count empty_boxes) + first in chained + (first_x bs)
 `
 	if _, err := ParseProgram(src); err != nil {
 		t.Fatalf("expected valid projection program, got error:\n%v", err)
@@ -3445,7 +3444,7 @@ def task
     status = "open" | "done"
 end
 
-tasks = list as task with
+tasks = sequence as task with
     id = 1, status = "done"
     id = 2, status = "open"
 end
@@ -3461,8 +3460,8 @@ say check_done tasks
 test "quantifier assertions"
     any tasks where it.status is "open"
     none tasks where it.id > 10
-    not (any (list as task) where it.id > 0)
-    none (list as task) where it.id > 0
+    not (any (sequence as task) where it.id > 0)
+    none (sequence as task) where it.id > 0
 end
 `
 	if _, err := ParseProgram(posSrc); err != nil {
@@ -3627,20 +3626,20 @@ func TestSwarmLoopInsideTypedReturnFunction(t *testing.T) {
 	}{
 		{
 			name: "inline swarm loop inside list of number return function",
-			src: `to double_all nums as list of number
-    res = swarm loop nums -> it * 2
+			src: `to double_all nums as sequence of number
+    res = swarm for each in nums -> it * 2
     -> res
 end
 
 test "inline swarm return contract"
-    (double_all (list 1, 2, 3)) is list 2, 4, 6
+    (double_all (sequence 1, 2, 3)) is sequence 2, 4, 6
 end
 `,
 		},
 		{
 			name: "multiline swarm loop inside list of text return function",
-			src: `to tag_all nums as list of text
-    res = swarm loop nums
+			src: `to tag_all nums as sequence of text
+    res = swarm for each in nums
         check it > 1
             -> "hi:{it}"
         end
@@ -3650,7 +3649,7 @@ end
 end
 
 test "multiline swarm return contract"
-    (tag_all (list 1, 2)) is list "lo:1", "hi:2"
+    (tag_all (sequence 1, 2)) is sequence "lo:1", "hi:2"
 end
 `,
 		},
@@ -3660,15 +3659,15 @@ end
     val = 0
 end
 
-to make_items nums as list of Item
-    res = swarm loop nums -> Item with val = it * 10
+to make_items nums as sequence of Item
+    res = swarm for each in nums -> Item with val = it * 10
     -> res
 end
 
 test "list of Record return contract"
-    got = make_items (list 1, 2)
-    got.1.val is 10
-    got.2.val is 20
+    got = make_items (sequence 1, 2)
+    (first in got).val is 10
+    (at 2 in got).val is 20
 end
 `,
 		},
@@ -3676,8 +3675,8 @@ end
 			name: "multiline swarm loop inside list of Union return function",
 			src: `def Status = "high" | "low"
 
-to classify_all nums as list of Status
-    res = swarm loop nums
+to classify_all nums as sequence of Status
+    res = swarm for each in nums
         check it >= 10
             -> "high"
         end
@@ -3687,31 +3686,31 @@ to classify_all nums as list of Status
 end
 
 test "list of Union return contract"
-    (classify_all (list 5, 12)) is list "low", "high"
+    (classify_all (sequence 5, 12)) is sequence "low", "high"
 end
 `,
 		},
 		{
 			name: "swarm loop yielding numbers inside scalar number return function",
 			src: `to sum_doubled nums as number
-    vals = swarm loop nums -> it * 2
+    vals = swarm for each in nums -> it * 2
     -> sum vals
 end
 
 test "scalar number return contract"
-    (sum_doubled (list 4, 5, 6)) is 30
+    (sum_doubled (sequence 4, 5, 6)) is 30
 end
 `,
 		},
 		{
 			name: "swarm loop yielding text inside scalar text return function",
 			src: `to join_tags nums as text
-    labels = swarm loop nums -> "v{it}"
+    labels = swarm for each in nums -> "v{it}"
     -> join labels ","
 end
 
 test "scalar text return contract"
-    (join_tags (list 1, 2)) is "v1,v2"
+    (join_tags (sequence 1, 2)) is "v1,v2"
 end
 `,
 		},
@@ -3722,12 +3721,12 @@ end
 end
 
 to build_report nums as Report
-    vals = swarm loop nums -> it * 3
+    vals = swarm for each in nums -> it * 3
     -> Report with total = sum vals
 end
 
 test "Record return contract"
-    r = build_report (list 1, 2, 3)
+    r = build_report (sequence 1, 2, 3)
     r.total is 18
 end
 `,
@@ -3737,7 +3736,7 @@ end
 			src: `def Status = "high" | "low"
 
 to overall_status nums as Status
-    vals = swarm loop nums -> it * 2
+    vals = swarm for each in nums -> it * 2
     check (sum vals) >= 10
         -> "high"
     end
@@ -3745,8 +3744,8 @@ to overall_status nums as Status
 end
 
 test "Union return contract"
-    (overall_status (list 2, 4)) is "high"
-    (overall_status (list 1, 2)) is "low"
+    (overall_status (sequence 2, 4)) is "high"
+    (overall_status (sequence 1, 2)) is "low"
 end
 `,
 		},
@@ -3771,12 +3770,12 @@ end
 	}{
 		{
 			name: "swarm loop returning numbers fails list of text return contract",
-			src: `to bad_tags nums as list of text
-    res = swarm loop nums -> it * 2
+			src: `to bad_tags nums as sequence of text
+    res = swarm for each in nums -> it * 2
     -> res
 end
 `,
-			wantSubs: []string{"TypeError", "declares return type 'list of text'"},
+			wantSubs: []string{"TypeError", "declares return type 'sequence of text'"},
 		},
 		{
 			name: "swarm loop returning wrong record fails list of Item return contract",
@@ -3788,19 +3787,19 @@ def Other
     val = 0
 end
 
-to bad_items nums as list of Item
-    res = swarm loop nums -> Other with val = it
+to bad_items nums as sequence of Item
+    res = swarm for each in nums -> Other with val = it
     -> res
 end
 `,
-			wantSubs: []string{"TypeError", "declares return type 'list of Item'"},
+			wantSubs: []string{"TypeError", "declares return type 'sequence of Item'"},
 		},
 		{
 			name: "swarm loop with invalid union literal fails list of Status return contract",
 			src: `def Status = "high" | "low"
 
-to bad_statuses nums as list of Status
-    res = swarm loop nums
+to bad_statuses nums as sequence of Status
+    res = swarm for each in nums
         check it > 5
             -> "high"
         end
@@ -3814,7 +3813,7 @@ end
 		{
 			name: "returning swarm loop list directly fails scalar number return contract",
 			src: `to bad_num nums as number
-    res = swarm loop nums -> it * 2
+    res = swarm for each in nums -> it * 2
     -> res
 end
 `,
@@ -3823,7 +3822,7 @@ end
 		{
 			name: "returning swarm loop list directly fails scalar text return contract",
 			src: `to bad_text nums as text
-    res = swarm loop nums -> "x:{it}"
+    res = swarm for each in nums -> "x:{it}"
     -> res
 end
 `,
@@ -3836,7 +3835,7 @@ end
 end
 
 to bad_report nums as Report
-    res = swarm loop nums -> Report with total = it
+    res = swarm for each in nums -> Report with total = it
     -> res
 end
 `,
@@ -3847,7 +3846,7 @@ end
 			src: `def Status = "high" | "low"
 
 to bad_status nums as Status
-    res = swarm loop nums -> "high"
+    res = swarm for each in nums -> "high"
     -> res
 end
 `,
@@ -3856,7 +3855,7 @@ end
 		{
 			name: "outer return contract still enforced after swarm loop completes",
 			src: `to bad_after_swarm nums as number
-    vals = swarm loop nums -> it * 2
+    vals = swarm for each in nums -> it * 2
     total = sum vals
     check total < 0
         -> total
@@ -3869,7 +3868,7 @@ end
 		{
 			name: "void return inside swarm loop rejected",
 			src: `to walk_bad nums
-    out = swarm loop nums
+    out = swarm for each in nums
         check it < 0
             -> return
         end

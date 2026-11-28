@@ -81,7 +81,7 @@ end
 # 5. Loops, 1-Based Lists, `where`, `contains` & Immutable Parameters
 to sum_squares nums
     total = 0
-    loop nums
+    for each in nums
         total = total + (it * it)
     end
     -> total
@@ -89,7 +89,7 @@ end
 
 to first_over limit nums
     found = 0
-    loop nums
+    for each in nums
         check it > limit
             found = it
             -> stop
@@ -134,32 +134,32 @@ test "Pattern Matching, Lists, where, contains & Loops"
     parse_port "PORT=9000" is 9000
     parse_port "HOST=localhost" is 8080
 
-    log_lines = list "admin:Ada", "guest:Bob", "admin:Lin"
+    log_lines = sequence "admin:Ada", "guest:Bob", "admin:Lin"
     admins = extract_admin_names log_lines
-    admins is list "Ada", "Lin"
+    admins is sequence "Ada", "Lin"
     contains admins "Ada"
     not contains admins "Bob"
 
     nums = range 1 5
     count nums is 5
-    nums.1 is 1
-    (nums with .1 = 99).1 is 99
+    first in nums is 1
+    first in (nums with 1 = 99) is 99
     sum_squares nums is 55
     first_over 3 nums is 4
 
-    roster = list as account with
+    roster = sequence as account with
         name = "Ada", role = "admin", points = 10
         name = "Bob", role = "member", points = 25
     end
     boosted = update roster with points = it.points + 5
-    boosted.1.points is 15
-    boosted.2.points is 30
+    (first in boosted).points is 15
+    (at 2 in boosted).points is 30
     high = boosted where it.points >= 20
     count high is 1
-    high.1.name is "Bob"
+    (first in high).name is "Bob"
     admins = update roster where it.role is "admin" with points = it.points + 100
-    admins.1.points is 110
-    admins.2.points is 25
+    (first in admins).points is 110
+    (at 2 in admins).points is 25
 end
 
 test "JSON Boundaries, Fallbacks & Concurrency"
@@ -173,10 +173,10 @@ test "JSON Boundaries, Fallbacks & Concurrency"
     ("INVALID" as status or "OK") is "OK"
     with_tax 100 is 119
 
-    doubled = swarm loop range 1 4
+    doubled = swarm for each in range 1 4
         -> it * 2
     end
-    doubled is list 2, 4, 6, 8
+    doubled is sequence 2, 4, 6, 8
 
     ch = inbox as number
     put ch 10

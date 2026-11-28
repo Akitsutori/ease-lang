@@ -472,19 +472,23 @@ func (v *typeValidator) fieldDirectRecordDeps(f DefField) []string {
 			}
 		case *WithExpr:
 			walkExpr(ex.Base)
-			for _, u := range ex.Updates {
-				walkExpr(u.Value)
+			for _, ent := range ex.Entries {
+				if ent.Field == "" {
+					walkExpr(ent.Key)
+				}
+				walkExpr(ent.Value)
 			}
-			for _, iu := range ex.IndexUpdates {
-				walkExpr(iu.Value)
-			}
-		case *ListExpr:
+		case *LookupExpr:
+			walkExpr(ex.Target)
+			walkExpr(ex.Index)
+			walkExpr(ex.Fallback)
+		case *SequenceExpr:
 			for _, el := range ex.Elements {
 				walkExpr(el)
 			}
-		case *TypedListExpr:
-			// An empty `list as <def>` has zero element instances and safely breaks cycles;
-			// only `list as <def> with ... end` with explicit rows embeds record defaults.
+		case *TypedSequenceExpr:
+			// An empty `sequence as <def>` has zero element instances and safely breaks cycles;
+			// only `sequence as <def> with ... end` with explicit rows embeds record defaults.
 			if len(ex.Rows) > 0 {
 				addDep(ex.ElemType)
 				for _, row := range ex.Rows {
@@ -598,7 +602,7 @@ func (v *typeValidator) mergeExprIntoSchema(s *fieldSchema, expr Expr, defaultWi
 			}
 		}
 		s.isDynamic = true
-	case *ListExpr:
+	case *SequenceExpr:
 		s.isList = true
 		if len(e.Elements) == 0 {
 			s.listElem = "any"
@@ -618,7 +622,7 @@ func (v *typeValidator) mergeExprIntoSchema(s *fieldSchema, expr Expr, defaultWi
 				s.listElem = "any"
 			}
 		}
-	case *TypedListExpr:
+	case *TypedSequenceExpr:
 		s.isList = true
 		s.listElem = e.ElemType
 	case *CallExpr:

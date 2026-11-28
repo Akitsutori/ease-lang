@@ -16,7 +16,7 @@ to grade score vip as text
     -> res
 end
 
-words = list "alpha", "beta", "gamma"
+words = sequence "alpha", "beta", "gamma"
 phrase = "ease language rocks"
 has_beta = "no"
 check contains words "beta" and contains phrase "rocks"

@@ -16,9 +16,9 @@ to worker in_ch out_ch
     close out_ch
 end
 
-inline_swarm = swarm loop range 1 4 -> it * 3
+inline_swarm = swarm for each in range 1 4 -> it * 3
 
-block_swarm = swarm loop range 1 4
+block_swarm = swarm for each in range 1 4
     check it is 2 -> 20
     -> it
 end
@@ -32,17 +32,17 @@ put jobs (work_item with val = 0)
 put jobs (work_item with val = 99)
 close jobs
 
-collected = list as work_item
+collected = sequence as work_item
 take results
     collected = append collected it
 end
 
 test "swarm loop inline/block and inbox/spawn/take/stop"
-    inline_swarm is list 3, 6, 9, 12
-    block_swarm is list 1, 20, 3, 4
+    inline_swarm is sequence 3, 6, 9, 12
+    block_swarm is sequence 1, 20, 3, 4
     count collected is 2
-    collected.1.val is 20
-    collected.2.val is 30
+    (first in collected).val is 20
+    (at 2 in collected).val is 30
 end
 
-say "{sum inline_swarm}|{sum block_swarm}|{collected.2.val}"
+say "{sum inline_swarm}|{sum block_swarm}|{(at 2 in collected).val}"

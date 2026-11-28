@@ -349,16 +349,16 @@ type IdentExpr struct {
 
 func (*IdentExpr) exprNode() {}
 
-type ListExpr struct {
+type SequenceExpr struct {
 	posInfo
 	Elements    []Expr
 	Homogeneous bool
 }
 
-func (*ListExpr) exprNode() {}
+func (*SequenceExpr) exprNode() {}
 
-// TypedListExpr represents `list as <type>` or `list as <def> with ... end`.
-type TypedListExpr struct {
+// TypedSequenceExpr represents `sequence as <type>` or `sequence as <def> with ... end`.
+type TypedSequenceExpr struct {
 	posInfo
 	ElemType string
 	TypeLine int
@@ -366,7 +366,7 @@ type TypedListExpr struct {
 	Rows     [][]WithFieldUpdate
 }
 
-func (*TypedListExpr) exprNode() {}
+func (*TypedSequenceExpr) exprNode() {}
 
 type UnaryExpr struct {
 	posInfo
@@ -418,7 +418,7 @@ type FieldExpr struct {
 
 func (*FieldExpr) exprNode() {}
 
-// WithFieldUpdate represents one `field = value` override inside a `with` expression.
+// WithFieldUpdate represents one `field = value` override inside `update` or `sequence as <def> with`.
 type WithFieldUpdate struct {
 	Line  int
 	Col   int
@@ -426,20 +426,21 @@ type WithFieldUpdate struct {
 	Value Expr
 }
 
-// WithIndexUpdate represents one `.<index> = value` element override inside a list `with` expression.
-type WithIndexUpdate struct {
+// WithEntry represents one `<lhs> = <rhs>` override inside a `with` expression.
+// For records, Field is non-empty and names the field; for sequences, Key is evaluated as a 1-based index.
+type WithEntry struct {
 	Line  int
 	Col   int
-	Index Expr
+	Key   Expr
+	Field string
 	Value Expr
 }
 
-// WithExpr clones a record/prototype or list and overrides fields or indexed elements.
+// WithExpr clones a record/prototype or sequence and overrides fields or indexed elements.
 type WithExpr struct {
 	posInfo
-	Base         Expr
-	Updates      []WithFieldUpdate
-	IndexUpdates []WithIndexUpdate
+	Base    Expr
+	Entries []WithEntry
 }
 
 func (*WithExpr) exprNode() {}
@@ -501,13 +502,19 @@ type CallExpr struct {
 
 func (*CallExpr) exprNode() {}
 
-type IndexExpr struct {
+// LookupExpr represents `first in <target> [or <fb>]`, `last in <target> [or <fb>]`,
+// or `at <pos_or_key> in <target> [or <fb>]`.
+type LookupExpr struct {
 	posInfo
-	Target Expr
-	Index  Expr
+	Kind     string // "first", "last", "at"
+	Index    Expr   // nil for "first"/"last"
+	Target   Expr
+	Fallback Expr
+	OrLine   int
+	OrCol    int
 }
 
-func (*IndexExpr) exprNode() {}
+func (*LookupExpr) exprNode() {}
 
 // MatchArmExpr represents one `<pattern> -> <expr>` branch in a `match` expression.
 type MatchArmExpr struct {

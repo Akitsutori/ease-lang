@@ -53,18 +53,18 @@ test "match statements and text expressions"
 end
 
 test "list extraction, sieve semantics, rune widths, and backreferences"
-  lines = list "[INFO] server started (0ms)", "skip debug line", "[ERROR] disk full (99ms)", "[WARN] high load (12ms)"
+  lines = sequence "[INFO] server started (0ms)", "skip debug line", "[ERROR] disk full (99ms)", "[WARN] high load (12ms)"
   records = parse_logs lines
   count records is 3
-  records.1.line_no is 1
-  records.1.level is "INFO"
-  records.2.line_no is 3
-  records.2.level is "ERROR"
-  records.2.message is "disk full"
+  (first in records).line_no is 1
+  (first in records).level is "INFO"
+  (at 2 in records).line_no is 3
+  (at 2 in records).level is "ERROR"
+  (at 2 in records).message is "disk full"
 
   urgent = records where it.level is "ERROR"
   count urgent is 1
-  urgent.1.message is "disk full"
+  (first in urgent).message is "disk full"
 
   # Fixed rune width (UTF-8 runes) and 0+ minimum capture length
   (match "2026-11-19"
@@ -107,7 +107,7 @@ to count_until_quit cmds
   idx = 1
   loop
     check idx > count cmds -> stop
-    match cmds.(idx)
+    match at idx in cmds
       "quit" -> stop
       "step"
         steps = steps + 1
@@ -118,7 +118,7 @@ to count_until_quit cmds
 end
 
 test "match inside infinite loop exit and runtime error handling"
-  count_until_quit (list "step", "step", "quit", "step") is 2
+  count_until_quit (sequence "step", "step", "quit", "step") is 2
 
   require_id "ID=42" is 42
   require_id "ID=abc" is error

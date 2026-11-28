@@ -233,21 +233,22 @@ func parseMelodyRecord(val Value, line, col int, src string) (*synthMelody, erro
 		repeatVal = r
 	}
 
-	notesList, ok := rec.Fields["notes"].(*ListValue)
+	notesList, ok := rec.Fields["notes"].(*SequenceValue)
 	if !ok {
 		return nil, newError(
 			"RuntimeError",
 			line,
 			col,
 			src,
-			fmt.Sprintf("synth:play requires melody.notes to be a list as text, got %s", TypeName(rec.Fields["notes"])),
+			fmt.Sprintf("synth:play requires melody.notes to be a sequence as text, got %s", TypeName(rec.Fields["notes"])),
 			"Provide 'notes = split \"C4/4 E4/4 G4/4\" \" \"' on synth.melody.",
 		)
 	}
 
-	notes := make([]synthNote, len(notesList.Elements))
+	notes := make([]synthNote, notesList.Len())
 	var totalSec float64
-	for i, elem := range notesList.Elements {
+	for i := 0; i < notesList.Len(); i++ {
+		elem := notesList.At(i)
 		tok, ok := elem.(string)
 		if !ok {
 			return nil, newError(

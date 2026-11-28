@@ -6,23 +6,23 @@ def item
     val = 0
 end
 
-nums = list 10, 20, 30
+nums = sequence 10, 20, 30
 idx = 2
-bumped = nums with .1 = 99
-dyn_bumped = bumped with .(idx) = bumped.(idx) + 5
+bumped = nums with 1 = 99
+dyn_bumped = bumped with (idx) = at idx in bumped + 5
 zeros = (range 1 3) * 0
 vec = (range 1 3) + 10
 sliced = slice vec 2 3
-appended = append (list 1, 2) 3
+appended = append (sequence 1, 2) 3
 
-items = list as item with
+items = sequence as item with
     id = 1, val = 5
     id = 2, val = 8
 end
-empty_items = list as item
+empty_items = sequence as item
 
 sum_idx = 0
-loop items
+for each in items
     sum_idx = sum_idx + it.index + it.val
 end
 
@@ -33,11 +33,11 @@ loop
 end
 
 test "lists, 1-based indexing, vectors, and loops"
-    dyn_bumped is list 99, 25, 30
-    zeros is list 0, 0, 0
-    vec is list 11, 12, 13
-    sliced is list 12, 13
-    appended is list 1, 2, 3
+    dyn_bumped is sequence 99, 25, 30
+    zeros is sequence 0, 0, 0
+    vec is sequence 11, 12, 13
+    sliced is sequence 12, 13
+    appended is sequence 1, 2, 3
     sum vec is 36
     avg vec is 12
     count empty_items is 0
@@ -45,4 +45,4 @@ test "lists, 1-based indexing, vectors, and loops"
     counter is 4
 end
 
-say "{dyn_bumped.2}|{sum vec}|{avg vec}|{sum_idx}|{counter}"
+say "{at 2 in dyn_bumped}|{sum vec}|{avg vec}|{sum_idx}|{counter}"

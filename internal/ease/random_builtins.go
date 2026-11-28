@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"math"
 	"math/rand/v2"
-	"slices"
 )
 
 const maxSafeEaseInt = 9007199254740992 // 2^53 (exact IEEE-754 integer range)
@@ -62,48 +61,45 @@ func (ev *Evaluator) execRandRoll(args []Value, line, col int) (Value, error) {
 }
 
 func (ev *Evaluator) execRandPick(args []Value, line, col int) (Value, error) {
-	lv, ok := args[0].(*ListValue)
+	lv, ok := args[0].(*SequenceValue)
 	if !ok {
 		return nil, newError(
 			"RuntimeError",
 			line,
 			col,
 			ev.source,
-			fmt.Sprintf("random:pick requires a list, got %s", TypeName(args[0])),
-			"Pass a non-empty list to 'random:pick items'.",
+			fmt.Sprintf("random:pick requires a sequence, got %s", TypeName(args[0])),
+			"Pass a non-empty sequence to 'random:pick items'.",
 		)
 	}
-	if len(lv.Elements) == 0 {
+	if lv.Len() == 0 {
 		return nil, newError(
 			"RuntimeError",
 			line,
 			col,
 			ev.source,
-			"random:pick requires a non-empty list",
+			"random:pick requires a non-empty sequence",
 			"Check 'count items > 0' before calling 'random:pick items'.",
 		)
 	}
-	return lv.Elements[rand.IntN(len(lv.Elements))], nil
+	return lv.At(rand.IntN(lv.Len())), nil
 }
 
 func (ev *Evaluator) execRandShuffle(args []Value, line, col int) (Value, error) {
-	lv, ok := args[0].(*ListValue)
+	lv, ok := args[0].(*SequenceValue)
 	if !ok {
 		return nil, newError(
 			"RuntimeError",
 			line,
 			col,
 			ev.source,
-			fmt.Sprintf("random:shuffle requires a list, got %s", TypeName(args[0])),
-			"Pass a list to 'random:shuffle items'.",
+			fmt.Sprintf("random:shuffle requires a sequence, got %s", TypeName(args[0])),
+			"Pass a sequence to 'random:shuffle items'.",
 		)
 	}
-	copied := slices.Clone(lv.Elements)
+	copied := lv.ToSlice()
 	rand.Shuffle(len(copied), func(i, j int) {
 		copied[i], copied[j] = copied[j], copied[i]
 	})
-	return &ListValue{
-		ElemType: lv.ElemType,
-		Elements: copied,
-	}, nil
+	return NewSequence(lv.ElemType, copied...), nil
 }

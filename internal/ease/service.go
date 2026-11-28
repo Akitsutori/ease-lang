@@ -424,19 +424,19 @@ func valueToTypedStub(val Value) string {
 		return strconv.Quote(v)
 	case *InboxValue:
 		return "inbox as " + v.ElemType
-	case *ListValue:
+	case *SequenceValue:
 		if v.ElemType != "" && v.ElemType != "any" {
-			return "list as " + v.ElemType
+			return "sequence as " + v.ElemType
 		}
-		if len(v.Elements) > 0 {
-			switch el := v.Elements[0].(type) {
+		if v.Len() > 0 {
+			switch el := v.At(0).(type) {
 			case float64:
-				return "list as number"
+				return "sequence as number"
 			case string:
-				return "list as text"
+				return "sequence as text"
 			case *RecordValue:
 				if el.TypeName != "" {
-					return "list as " + el.TypeName
+					return "sequence as " + el.TypeName
 				}
 			}
 		}

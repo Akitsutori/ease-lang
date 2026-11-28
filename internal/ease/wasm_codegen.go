@@ -1175,15 +1175,15 @@ func (wc *wasmCompiler) emitExpr(c *wasmCodeBuf, e Expr, targetType wasmTypeInfo
 
 	case *WithExpr:
 		baseT := wc.inferExprTypeWithEnv(ex.Base, wc.curEnvTypes(), "")
-		if len(ex.IndexUpdates) > 0 {
+		if baseT.kind == wkList {
 			if err := wc.emitExpr(c, ex.Base, baseT); err != nil {
 				return err
 			}
-			for _, iu := range ex.IndexUpdates {
-				if err := wc.emitExpr(c, iu.Index, wasmTypeInfo{kind: wkNum}); err != nil {
+			for _, ent := range ex.Entries {
+				if err := wc.emitExpr(c, ent.Key, wasmTypeInfo{kind: wkNum}); err != nil {
 					return err
 				}
-				if err := wc.emitExprAsI64(c, iu.Value, wasmTypeInfo{kind: baseT.elemKind, name: baseT.name}); err != nil {
+				if err := wc.emitExprAsI64(c, ent.Value, wasmTypeInfo{kind: baseT.elemKind, name: baseT.name}); err != nil {
 					return err
 				}
 				c.call(wc.rt.fnListSet)
@@ -1206,14 +1206,14 @@ func (wc *wasmCompiler) emitExpr(c *wasmCodeBuf, e Expr, targetType wasmTypeInfo
 		c.localGet(srcTmp)
 		c.i32Const(int32(lay.size))
 		c.call(wc.rt.fnMemcpy)
-		for _, u := range ex.Updates {
-			rf, ok := lay.byName[u.Name]
+		for _, ent := range ex.Entries {
+			rf, ok := lay.byName[ent.Field]
 			if !ok {
 				continue
 			}
 			c.localGet(dstTmp)
-			vt := wc.inferExprTypeWithEnv(u.Value, wc.curEnvTypes(), "")
-			if err := wc.emitExpr(c, u.Value, rf.typ); err != nil {
+			vt := wc.inferExprTypeWithEnv(ent.Value, wc.curEnvTypes(), "")
+			if err := wc.emitExpr(c, ent.Value, rf.typ); err != nil {
 				return err
 			}
 			if rf.typ.wasmStorageType() == wasmI64 && vt.kind == wkNum {
@@ -1231,7 +1231,7 @@ func (wc *wasmCompiler) emitExpr(c *wasmCodeBuf, e Expr, targetType wasmTypeInfo
 		c.localGet(dstTmp)
 		return nil
 
-	case *ListExpr:
+	case *SequenceExpr:
 		capN := max(4, len(ex.Elements))
 		c.i32Const(int32(capN))
 		c.call(wc.rt.fnListNew)
@@ -1252,7 +1252,7 @@ func (wc *wasmCompiler) emitExpr(c *wasmCodeBuf, e Expr, targetType wasmTypeInfo
 		c.localGet(listTmp)
 		return nil
 
-	case *TypedListExpr:
+	case *TypedSequenceExpr:
 		capN := max(4, len(ex.Rows))
 		c.i32Const(int32(capN))
 		c.call(wc.rt.fnListNew)
@@ -1298,16 +1298,127 @@ func (wc *wasmCompiler) emitExpr(c *wasmCodeBuf, e Expr, targetType wasmTypeInfo
 		c.localGet(listTmp)
 		return nil
 
-	case *IndexExpr:
+	case *LookupExpr:
 		lt := wc.inferExprTypeWithEnv(ex.Target, wc.curEnvTypes(), "")
+		if lt.kind == wkText {
+			strLocal := wc.allocLocal(wasmI64)
+			if err := wc.emitExpr(c, ex.Target, lt); err != nil {
+				return err
+			}
+			c.localSet(strLocal)
+			lenLocal := wc.allocLocal(wasmF64)
+			c.localGet(strLocal)
+			emitUnpackLen(c)
+			c.op(opF64ConvertI32U)
+			c.localSet(lenLocal)
+
+			idxLocal := wc.allocLocal(wasmF64)
+			switch ex.Kind {
+			case "first":
+				c.f64Const(1)
+			case "last":
+				c.localGet(lenLocal)
+			default:
+				if err := wc.emitExpr(c, ex.Index, wasmTypeInfo{kind: wkNum}); err != nil {
+					return err
+				}
+			}
+			c.localSet(idxLocal)
+			if ex.Fallback != nil {
+				// Out of bounds if len == 0 || idx < 1 || idx > len
+				c.localGet(lenLocal)
+				c.f64Const(0)
+				c.op(opF64Le)
+				c.localGet(idxLocal)
+				c.f64Const(1)
+				c.op(opF64Lt)
+				c.op(opI32Or)
+				c.localGet(idxLocal)
+				c.localGet(lenLocal)
+				c.op(opF64Gt)
+				c.op(opI32Or)
+				c.ifOp(wasmI64)
+				if err := wc.emitExpr(c, ex.Fallback, wasmTypeInfo{kind: wkText}); err != nil {
+					return err
+				}
+				c.op(opElse)
+				c.localGet(strLocal)
+				c.localGet(idxLocal)
+				c.localGet(idxLocal)
+				c.call(wc.rt.fnStrSlice)
+				c.op(opEnd)
+				return nil
+			}
+			c.localGet(strLocal)
+			c.localGet(idxLocal)
+			c.localGet(idxLocal)
+			c.call(wc.rt.fnStrSlice)
+			return nil
+		}
+
+		// Sequence lookup
+		seqLocal := wc.allocLocal(wasmI32)
 		if err := wc.emitExpr(c, ex.Target, lt); err != nil {
 			return err
 		}
-		if err := wc.emitExpr(c, ex.Index, wasmTypeInfo{kind: wkNum}); err != nil {
-			return err
+		c.localSet(seqLocal)
+		lenLocal := wc.allocLocal(wasmI32)
+		c.localGet(seqLocal)
+		c.memOp(opI32Load, 2, 4)
+		c.localSet(lenLocal)
+
+		idxLocal := wc.allocLocal(wasmF64)
+		switch ex.Kind {
+		case "first":
+			c.f64Const(1)
+		case "last":
+			c.localGet(lenLocal)
+			c.op(opF64ConvertI32S)
+		default:
+			if err := wc.emitExpr(c, ex.Index, wasmTypeInfo{kind: wkNum}); err != nil {
+				return err
+			}
 		}
+		c.localSet(idxLocal)
+
+		resWasmType := targetType.wasmStorageType()
+		if resWasmType == 0 {
+			resWasmType = wasmTypeInfo{kind: lt.elemKind, name: lt.name}.wasmStorageType()
+		}
+		if ex.Fallback != nil {
+			c.localGet(lenLocal)
+			c.i32Const(0)
+			c.op(opI32LeS)
+			c.localGet(idxLocal)
+			c.f64Const(1)
+			c.op(opF64Lt)
+			c.op(opI32Or)
+			c.localGet(idxLocal)
+			c.localGet(lenLocal)
+			c.op(opF64ConvertI32S)
+			c.op(opF64Gt)
+			c.op(opI32Or)
+			c.ifOp(resWasmType)
+			if err := wc.emitExpr(c, ex.Fallback, targetType); err != nil {
+				return err
+			}
+			c.op(opElse)
+			c.localGet(seqLocal)
+			c.localGet(idxLocal)
+			c.call(wc.rt.fnListGet)
+			switch resWasmType {
+			case wasmF64:
+				c.op(opF64ReinterpretI64)
+			case wasmI32:
+				c.op(opI32WrapI64)
+			}
+			c.op(opEnd)
+			return nil
+		}
+		c.localGet(seqLocal)
+		c.localGet(idxLocal)
 		c.call(wc.rt.fnListGet)
-		switch targetType.wasmStorageType() {
+		switch resWasmType {
 		case wasmF64:
 			c.op(opF64ReinterpretI64)
 		case wasmI32:
@@ -3050,56 +3161,60 @@ func (wc *wasmCompiler) emitCallExpr(c *wasmCodeBuf, ex *CallExpr) error {
 			}
 			c.call(wc.rt.fnListRange)
 			return nil
+		case "concat":
+			lt := wc.inferExprTypeWithEnv(ex.Args[0], wc.curEnvTypes(), "")
+			if err := wc.emitExpr(c, ex.Args[0], lt); err != nil {
+				return err
+			}
+			argT := wc.inferExprTypeWithEnv(ex.Args[1], wc.curEnvTypes(), "")
+			outL := wc.allocLocal(wasmI32)
+			srcL := wc.allocLocal(wasmI32)
+			nL := wc.allocLocal(wasmI32)
+			dL := wc.allocLocal(wasmI32)
+			iL := wc.allocLocal(wasmI32)
+			c.localSet(outL)
+			if err := wc.emitExpr(c, ex.Args[1], argT); err != nil {
+				return err
+			}
+			c.localTee(srcL)
+			c.memOp(opI32Load, 2, 4)
+			c.localSet(nL)
+			c.localGet(srcL)
+			c.memOp(opI32Load, 2, 0)
+			c.localSet(dL)
+			c.i32Const(0)
+			c.localSet(iL)
+			c.block(wasmBlockVoid)
+			c.loop(wasmBlockVoid)
+			c.localGet(iL)
+			c.localGet(nL)
+			c.op(opI32GeS)
+			c.brIf(1)
+			c.localGet(outL)
+			c.localGet(dL)
+			c.localGet(iL)
+			c.i32Const(8)
+			c.op(opI32Mul)
+			c.op(opI32Add)
+			c.memOp(opI64Load, 3, 0)
+			c.call(wc.rt.fnListPush)
+			c.localSet(outL)
+			c.localGet(iL)
+			c.i32Const(1)
+			c.op(opI32Add)
+			c.localSet(iL)
+			c.br(0)
+			c.op(opEnd)
+			c.op(opEnd)
+			c.localGet(outL)
+			return nil
 		case "append":
 			lt := wc.inferExprTypeWithEnv(ex.Args[0], wc.curEnvTypes(), "")
 			if err := wc.emitExpr(c, ex.Args[0], lt); err != nil {
 				return err
 			}
 			argT := wc.inferExprTypeWithEnv(ex.Args[1], wc.curEnvTypes(), "")
-			if lt.kind == wkList && argT.kind == wkList {
-				outL := wc.allocLocal(wasmI32)
-				srcL := wc.allocLocal(wasmI32)
-				nL := wc.allocLocal(wasmI32)
-				dL := wc.allocLocal(wasmI32)
-				iL := wc.allocLocal(wasmI32)
-				c.localSet(outL)
-				if err := wc.emitExpr(c, ex.Args[1], argT); err != nil {
-					return err
-				}
-				c.localTee(srcL)
-				c.memOp(opI32Load, 2, 4)
-				c.localSet(nL)
-				c.localGet(srcL)
-				c.memOp(opI32Load, 2, 0)
-				c.localSet(dL)
-				c.i32Const(0)
-				c.localSet(iL)
-				c.block(wasmBlockVoid)
-				c.loop(wasmBlockVoid)
-				c.localGet(iL)
-				c.localGet(nL)
-				c.op(opI32GeS)
-				c.brIf(1)
-				c.localGet(outL)
-				c.localGet(dL)
-				c.localGet(iL)
-				c.i32Const(8)
-				c.op(opI32Mul)
-				c.op(opI32Add)
-				c.memOp(opI64Load, 3, 0)
-				c.call(wc.rt.fnListPush)
-				c.localSet(outL)
-				c.localGet(iL)
-				c.i32Const(1)
-				c.op(opI32Add)
-				c.localSet(iL)
-				c.br(0)
-				c.op(opEnd)
-				c.op(opEnd)
-				c.localGet(outL)
-				return nil
-			}
-			// Handle union element wrapping when appending a concrete shape record into list<screen.shape>
+			// Handle union element wrapping when appending a concrete shape record into sequence<screen.shape>
 			if lt.name == "screen.shape" && argT.kind == wkRec {
 				if ul := wc.unions["screen.shape"]; ul != nil {
 					var tag int32 = 1

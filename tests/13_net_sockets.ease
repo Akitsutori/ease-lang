@@ -29,14 +29,14 @@ test "concurrent HTTP server via inbox handles multiple routes"
     spawn http_worker requests
 
     api = network.network with url = "http://127.0.0.1:{port}"
-    paths = list "/health", "/hello", "/missing"
-    responses = swarm loop paths
+    paths = sequence "/health", "/hello", "/missing"
+    responses = swarm for each in paths
         -> network:fetch api it
     end
 
-    responses.1 is (ping_reply as json)
-    responses.2 is "Hello Ease"
-    responses.3 is ""
+    first in responses is (ping_reply as json)
+    at 2 in responses is "Hello Ease"
+    at 3 in responses is ""
 
     close requests
 end

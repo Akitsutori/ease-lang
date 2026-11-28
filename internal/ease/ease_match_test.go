@@ -31,7 +31,7 @@ end
 to run_side_effects items
   hits = 0
   log = ""
-  loop items
+  for each in items
     match it
       "quit" -> stop
       "add:{n as number}"
@@ -47,7 +47,7 @@ say route_cmd "PING"
 say route_cmd "ECHO: hi:there"
 say route_cmd "NOOP"
 say route_with_else "Z"
-say run_side_effects (list "a", "add:4", "add:6", "quit", "add:99")
+say run_side_effects (sequence "a", "add:4", "add:6", "quit", "add:99")
 
 line = "PING"
 match line
@@ -140,7 +140,7 @@ to extract_errors lines
   end
 end
 
-raw_lines = list "INFO: booted", "noise line", "ERR: disk full", "WARN: low mem"
+raw_lines = sequence "INFO: booted", "noise line", "ERR: disk full", "WARN: low mem"
 entries = extract_errors raw_lines
 errs = entries where it.level is "ERR"
 bumped = update errs with idx = it.idx + 100
@@ -156,15 +156,15 @@ end
 
 test "list extraction and transformations"
   count entries is 3
-  entries.1.idx is 1
-  entries.2.idx is 3
-  entries.2.level is "ERR"
-  entries.2.msg is "disk full"
-  bumped.1.idx is 103
+  (first in entries).idx is 1
+  (at 2 in entries).idx is 3
+  (at 2 in entries).level is "ERR"
+  (at 2 in entries).msg is "disk full"
+  (first in bumped).idx is 103
   count errs is 1
   count labeled is 4
-  labeled.2 is "skip:2"
-  labeled.3 is "3:ERR: disk full=>disk full"
+  at 2 in labeled is "skip:2"
+  at 3 in labeled is "3:ERR: disk full=>disk full"
   count only_missing is 0
 end
 `
@@ -350,7 +350,7 @@ run_match 123
 to id x
   -> x
 end
-lines = list "N=1", "T=hi"
+lines = sequence "N=1", "T=hi"
 res = match lines
   "N={n as number}" -> id n
   "T={t}" -> id t

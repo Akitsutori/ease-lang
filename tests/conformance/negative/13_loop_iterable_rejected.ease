@@ -1,0 +1,5 @@
+# expect: SyntaxError: 'loop' is exclusively for infinite loops
+xs = sequence 1, 2, 3
+loop xs
+    say it
+end

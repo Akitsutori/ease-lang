@@ -83,7 +83,7 @@
       "patterns": [
         {
           "name": "keyword.control.ease",
-          "match": "\\b(to|end|else|loop|swarm|spawn|inbox|take|match|test|check|import)\\b"
+          "match": "\\b(to|end|else|loop|for|each|in|at|first|last|swarm|spawn|inbox|take|match|test|check|import)\\b"
         },
         {
           "name": "keyword.other.ease",
@@ -99,7 +99,7 @@
       "patterns": [
         {
           "name": "support.type.primitive.ease",
-          "match": "\\b(text|number|list)\\b"
+          "match": "\\b(text|number|sequence)\\b"
         }
       ]
     },

@@ -3,7 +3,6 @@ package ease
 import (
 	"fmt"
 	"strconv"
-	"strings"
 )
 
 func (p *Parser) parseLogicTail(left Expr) (Expr, error) {
@@ -167,8 +166,8 @@ func (p *Parser) parseComparison() (Expr, error) {
 		if !p.disallowTopIs && !(hasComparison && p.stopChainedIs) && p.check(TOK_IS) {
 			opTok := p.advance()
 			negated := p.match(TOK_NOT)
-			isBareListType := p.check(TOK_LIST_KW) && p.isTypeAssertionEnd(p.peekNext().Type)
-			if p.check(TOK_TEXT) || p.check(TOK_NUMBER_KW) || isBareListType {
+			isBareSeqType := p.check(TOK_SEQUENCE_KW) && p.isTypeAssertionEnd(p.peekNext().Type)
+			if p.check(TOK_TEXT) || p.check(TOK_NUMBER_KW) || isBareSeqType {
 				typeTok := p.advance()
 				left = &TypeCheckExpr{
 					posInfo:  posInfo{Line: opTok.Line, Col: opTok.Col},
@@ -247,9 +246,6 @@ func (p *Parser) parsePostfix() (Expr, error) {
 	}
 
 	for {
-		if p.inSingleLineWith && p.check(TOK_DOT) && p.pos+2 < len(p.tokens) && p.tokens[p.pos+2].Type == TOK_ASSIGN {
-			break
-		}
 		if p.match(TOK_DOT) {
 			if fieldTok, ok := p.matchFieldIdent(); ok {
 				if id, ok := expr.(*IdentExpr); ok {
@@ -270,63 +266,16 @@ func (p *Parser) parsePostfix() (Expr, error) {
 				expr = &FieldExpr{posInfo: posInfo{Line: line, Col: col}, Target: expr, Field: fieldTok.Lexeme}
 				continue
 			}
-			if p.check(TOK_NUMBER) {
-				numTok := p.advance()
-				parts := strings.Split(numTok.Lexeme, ".")
-				for _, part := range parts {
-					idx, err := strconv.Atoi(part)
-					if err != nil || idx < 1 {
-						if err == nil && idx == 0 {
-							return nil, newError(
-								"SyntaxError",
-								numTok.Line,
-								numTok.Col,
-								p.source,
-								"List indices in Ease are 1-based; use '.1' for the first element",
-								"Replace '.0' with '.1' (or use '.(expr)' for computed indices).",
-							)
-						}
-						return nil, newError(
-							"SyntaxError",
-							numTok.Line,
-							numTok.Col,
-							p.source,
-							fmt.Sprintf("Invalid list index %q after '.'", numTok.Lexeme),
-							"Use 1-based integer indices after '.', e.g. cloud.1.vx",
-						)
-					}
-					line, col := expr.Pos()
-					expr = &IndexExpr{
-						posInfo: posInfo{Line: line, Col: col},
-						Target:  expr,
-						Index:   &NumberExpr{posInfo: posInfo{Line: numTok.Line, Col: numTok.Col}, Value: float64(idx), Raw: part},
-					}
-				}
-				continue
-			}
-			if p.match(TOK_LPAREN) {
-				idxExpr, err := p.parseExpr()
-				if err != nil {
-					return nil, err
-				}
-				if !p.match(TOK_RPAREN) {
-					tok := p.current()
-					return nil, newError(
-						"SyntaxError",
-						tok.Line,
-						tok.Col,
-						p.source,
-						"Expected ')' after index expression",
-						"Example: xs.(it.index)",
-					)
-				}
-				line, col := expr.Pos()
-				expr = &IndexExpr{
-					posInfo: posInfo{Line: line, Col: col},
-					Target:  expr,
-					Index:   idxExpr,
-				}
-				continue
+			if p.check(TOK_NUMBER) || p.check(TOK_LPAREN) {
+				tok := p.current()
+				return nil, newError(
+					"SyntaxError",
+					tok.Line,
+					tok.Col,
+					p.source,
+					"Dot-index access like '.1' or '.(i)' was removed from Ease",
+					"Use 'first in <seq>', 'last in <seq>', or 'at <pos> in <seq>' instead.",
+				)
 			}
 			tok := p.current()
 			return nil, newError(
@@ -334,45 +283,20 @@ func (p *Parser) parsePostfix() (Expr, error) {
 				tok.Line,
 				tok.Col,
 				p.source,
-				fmt.Sprintf("Expected field name or list index after '.', got %q", tok.Lexeme),
-				"Example: player.x or cloud.1.vx",
+				fmt.Sprintf("Expected field name after '.', got %q", tok.Lexeme),
+				"Use '.' only for named record fields (e.g. player.x) or module types.",
 			)
 		}
 
 		if !p.disallowWith && p.match(TOK_WITH) {
-			var updates []WithFieldUpdate
-			var indexUpdates []WithIndexUpdate
+			var entries []WithEntry
 			line, col := expr.Pos()
 			appendWithEntry := func() error {
-				isIdx, fUpd, iUpd, err := p.parseWithEntry()
+				entry, err := p.parseWithEntry()
 				if err != nil {
 					return err
 				}
-				if isIdx {
-					if len(updates) > 0 {
-						return newError(
-							"SyntaxError",
-							iUpd.Line,
-							iUpd.Col,
-							p.source,
-							"Cannot mix record field updates and list index updates in the same 'with' expression",
-							"Use either 'rec with field = val' or 'list with .index = val'.",
-						)
-					}
-					indexUpdates = append(indexUpdates, iUpd)
-				} else {
-					if len(indexUpdates) > 0 {
-						return newError(
-							"SyntaxError",
-							fUpd.Line,
-							fUpd.Col,
-							p.source,
-							"Cannot mix record field updates and list index updates in the same 'with' expression",
-							"Use either 'rec with field = val' or 'list with .index = val'.",
-						)
-					}
-					updates = append(updates, fUpd)
-				}
+				entries = append(entries, entry)
 				return nil
 			}
 			if p.match(TOK_NEWLINE) {
@@ -391,7 +315,7 @@ func (p *Parser) parsePostfix() (Expr, error) {
 					if err := appendWithEntry(); err != nil {
 						return nil, err
 					}
-					if err := p.expectStmtEnd("'with' field"); err != nil {
+					if err := p.expectStmtEnd("'with' entry"); err != nil {
 						return nil, err
 					}
 					p.skipNewlines()
@@ -414,7 +338,7 @@ func (p *Parser) parsePostfix() (Expr, error) {
 					return nil, err
 				}
 			}
-			expr = &WithExpr{posInfo: posInfo{Line: line, Col: col}, Base: expr, Updates: updates, IndexUpdates: indexUpdates}
+			expr = &WithExpr{posInfo: posInfo{Line: line, Col: col}, Base: expr, Entries: entries}
 			continue
 		}
 
@@ -629,125 +553,99 @@ func (p *Parser) isCallArgBoundary() bool {
 	switch p.current().Type {
 	case TOK_NEWLINE, TOK_EOF, TOK_END, TOK_ELSE, TOK_ARROW, TOK_RPAREN, TOK_COMMA,
 		TOK_IS, TOK_AND, TOK_OR, TOK_LT, TOK_LTE, TOK_GT, TOK_GTE,
-		TOK_PLUS, TOK_STAR, TOK_SLASH, TOK_MOD, TOK_ASSIGN, TOK_AS, TOK_WITH:
+		TOK_PLUS, TOK_STAR, TOK_SLASH, TOK_MOD, TOK_ASSIGN, TOK_AS, TOK_WITH, TOK_IN:
 		return true
 	default:
 		return false
 	}
 }
 
-func (p *Parser) parseWithEntry() (bool, WithFieldUpdate, WithIndexUpdate, error) {
-	if !p.match(TOK_DOT) {
-		upd, err := p.parseWithFieldUpdate()
-		return false, upd, WithIndexUpdate{}, err
+func (p *Parser) parseWithEntry() (WithEntry, error) {
+	if p.check(TOK_DOT) {
+		dotTok := p.current()
+		return WithEntry{}, newError(
+			"SyntaxError",
+			dotTok.Line,
+			dotTok.Col,
+			p.source,
+			"Dot-index updates like '.1 = val' were removed from Ease",
+			"Write '<seq> with 1 = <val>' or '<seq> with i + 1 = <val>' instead.",
+		)
 	}
-	dotTok := p.tokens[p.pos-1]
-	var idxExpr Expr
-	switch {
-	case p.check(TOK_NUMBER):
-		numTok := p.advance()
-		if strings.Contains(numTok.Lexeme, ".") {
-			return false, WithFieldUpdate{}, WithIndexUpdate{}, newError(
-				"SyntaxError",
-				numTok.Line,
-				numTok.Col,
-				p.source,
-				fmt.Sprintf("Invalid list index %q after '.' in 'with'", numTok.Lexeme),
-				"Use 1-based positive whole-number indices, e.g. xs with .1 = val.",
-			)
-		}
-		idx, err := strconv.Atoi(numTok.Lexeme)
-		if err != nil || idx < 1 {
-			if err == nil && idx == 0 {
-				return false, WithFieldUpdate{}, WithIndexUpdate{}, newError(
-					"SyntaxError",
-					numTok.Line,
-					numTok.Col,
-					p.source,
-					"List indices in Ease are 1-based; use '.1' for the first element",
-					"Replace '.0' with '.1' (or use '.(expr)' for computed indices).",
-				)
-			}
-			return false, WithFieldUpdate{}, WithIndexUpdate{}, newError(
-				"SyntaxError",
-				numTok.Line,
-				numTok.Col,
-				p.source,
-				fmt.Sprintf("Invalid list index %q after '.' in 'with'", numTok.Lexeme),
-				"Use 1-based integer indices, e.g. xs with .1 = val.",
-			)
-		}
-		idxExpr = &NumberExpr{posInfo: posInfo{Line: numTok.Line, Col: numTok.Col}, Value: float64(idx), Raw: numTok.Lexeme}
-	case p.check(TOK_IDENT):
-		idTok := p.advance()
-		idxExpr = &IdentExpr{posInfo: posInfo{Line: idTok.Line, Col: idTok.Col}, Name: idTok.Lexeme}
-	case p.match(TOK_LPAREN):
-		var err error
-		idxExpr, err = p.parseExpr()
+	if isFieldIdentToken(p.current().Type) && p.peekNext().Type == TOK_ASSIGN {
+		fieldTok := p.advance()
+		p.advance() // consume `=`
+		valExpr, err := p.parseExpr()
 		if err != nil {
-			return false, WithFieldUpdate{}, WithIndexUpdate{}, err
+			return WithEntry{}, err
 		}
-		if !p.match(TOK_RPAREN) {
-			tok := p.current()
-			return false, WithFieldUpdate{}, WithIndexUpdate{}, newError(
-				"SyntaxError",
-				tok.Line,
-				tok.Col,
-				p.source,
-				"Expected ')' after index expression in 'with'",
-				"Example: xs with .(row * 8 + seat) = \"taken\"",
-			)
-		}
-	default:
+		return WithEntry{
+			Line:  fieldTok.Line,
+			Col:   fieldTok.Col,
+			Key:   &IdentExpr{posInfo: posInfo{Line: fieldTok.Line, Col: fieldTok.Col}, Name: fieldTok.Lexeme},
+			Field: fieldTok.Lexeme,
+			Value: valExpr,
+		}, nil
+	}
+	if p.check(TOK_IDENT) && p.current().Lexeme == "append" {
 		tok := p.current()
-		return false, WithFieldUpdate{}, WithIndexUpdate{}, newError(
+		return WithEntry{}, newError(
 			"SyntaxError",
 			tok.Line,
 			tok.Col,
 			p.source,
-			fmt.Sprintf("Expected list index after '.' in 'with', got %q", tok.Lexeme),
-			"Example: xs with .1 = val, xs with .pos = val, or xs with .(i + 1) = val.",
+			"'append' cannot be used after 'with'",
+			"Use 'xs = append xs <item>' to append to a sequence ('with' updates record fields or 1-based sequence positions like 'xs with 1 = val').",
 		)
+	}
+	prevDisallowWith := p.disallowWith
+	prevDisallowWhere := p.disallowWhere
+	prevDisallowAs := p.disallowAs
+	p.disallowWith = true
+	p.disallowWhere = true
+	p.disallowAs = true
+	lhs, err := p.parseTerm()
+	p.disallowWith = prevDisallowWith
+	p.disallowWhere = prevDisallowWhere
+	p.disallowAs = prevDisallowAs
+	if err != nil {
+		return WithEntry{}, err
 	}
 	if !p.match(TOK_ASSIGN) {
 		tok := p.current()
-		return false, WithFieldUpdate{}, WithIndexUpdate{}, newError(
+		return WithEntry{}, newError(
 			"SyntaxError",
 			tok.Line,
 			tok.Col,
 			p.source,
-			"Expected '=' after list index in 'with'",
-			"Example: xs with .1 = <value>",
+			fmt.Sprintf("Expected '=' after target in 'with', got %q", tok.Lexeme),
+			"Example: player with hp = 80, or nums with 2 = 99, or nums with i + 1 = 99",
 		)
 	}
 	valExpr, err := p.parseExpr()
 	if err != nil {
-		return false, WithFieldUpdate{}, WithIndexUpdate{}, err
+		return WithEntry{}, err
 	}
-	return true, WithFieldUpdate{}, WithIndexUpdate{Line: dotTok.Line, Col: dotTok.Col, Index: idxExpr, Value: valExpr}, nil
+	line, col := lhs.Pos()
+	return WithEntry{
+		Line:  line,
+		Col:   col,
+		Key:   lhs,
+		Field: "",
+		Value: valExpr,
+	}, nil
 }
 
 func (p *Parser) checkMissingWithComma() error {
 	cur := p.current()
-	if isFieldIdentToken(cur.Type) && p.peekNext().Type == TOK_ASSIGN {
+	if (isFieldIdentToken(cur.Type) || cur.Type == TOK_NUMBER) && p.peekNext().Type == TOK_ASSIGN {
 		return newError(
 			"SyntaxError",
 			cur.Line,
 			cur.Col,
 			p.source,
 			fmt.Sprintf("Missing ',' before '%s =' in single-line 'with'", cur.Lexeme),
-			"Separate multiple fields on one line with commas (e.g. 'with a = 1, b = 2'), or use a multi-line 'with\\n  ...\\nend' block.",
-		)
-	}
-	if cur.Type == TOK_DOT && p.pos+2 < len(p.tokens) && p.tokens[p.pos+2].Type == TOK_ASSIGN {
-		idxTok := p.tokens[p.pos+1]
-		return newError(
-			"SyntaxError",
-			cur.Line,
-			cur.Col,
-			p.source,
-			fmt.Sprintf("Missing ',' before '.%s =' in single-line 'with'", idxTok.Lexeme),
-			"Separate multiple index updates on one line with commas (e.g. 'with .1 = 10, .2 = 20'), or use a multi-line 'with\\n  ...\\nend' block.",
+			"Separate multiple entries on one line with commas (e.g. 'with a = 1, b = 2' or 'with 1 = 10, 2 = 20'), or use a multi-line 'with\\n  ...\\nend' block.",
 		)
 	}
 	return nil
@@ -983,8 +881,13 @@ func (p *Parser) parsePrimary() (Expr, error) {
 				"Use '<value> as json' or 'save <path> <value> as json' instead.",
 			)
 		}
+		if (tok.Lexeme == "first" || tok.Lexeme == "last") && p.peekNext().Type == TOK_IN {
+			return p.parseLookupExpr()
+		}
 		p.advance()
 		return &IdentExpr{posInfo: posInfo{Line: tok.Line, Col: tok.Col}, Name: tok.Lexeme}, nil
+	case TOK_AT:
+		return p.parseLookupExpr()
 	case TOK_LPAREN:
 		p.advance()
 		prevDisallowAs := p.disallowAs
@@ -1011,8 +914,8 @@ func (p *Parser) parsePrimary() (Expr, error) {
 			return nil, newError("SyntaxError", cur.Line, cur.Col, p.source, "Missing closing ')'", minusSpaceHint(cur, "Match every '(' with a closing ')'."))
 		}
 		return inner, nil
-	case TOK_LIST_KW:
-		return p.parseTypedOrInlineList()
+	case TOK_SEQUENCE_KW:
+		return p.parseTypedOrInlineSequence()
 	case TOK_UPDATE:
 		return p.parseUpdateExpr()
 	case TOK_ANY, TOK_NONE:
@@ -1040,17 +943,26 @@ func (p *Parser) parsePrimary() (Expr, error) {
 	case TOK_MATCH:
 		return p.parseMatchExpr()
 	case TOK_LOOP:
+		return nil, newError(
+			"SyntaxError",
+			tok.Line,
+			tok.Col,
+			p.source,
+			"'loop' is exclusively an infinite loop statement, not an expression",
+			"Use 'for each in <sequence> -> <expr>' for inline projections.",
+		)
+	case TOK_FOR:
 		if p.inCallArg {
 			return nil, newError(
 				"SyntaxError",
 				tok.Line,
 				tok.Col,
 				p.source,
-				"Wrap 'loop <list> -> <expr>' in parentheses or assign it to a variable first",
-				"Write e.g. 'sum (loop xs -> it * 2)' or 'ys = loop xs -> it * 2'.",
+				"Wrap 'for each in <seq> -> <expr>' in parentheses or assign it to a variable first",
+				"Write e.g. 'sum (for each in xs -> it * 2)' or 'ys = for each in xs -> it * 2'.",
 			)
 		}
-		return p.parseLoopProjectExpr()
+		return p.parseForProjectExpr()
 	case TOK_SWARM:
 		if p.inCallArg {
 			return nil, newError(
@@ -1058,8 +970,8 @@ func (p *Parser) parsePrimary() (Expr, error) {
 				tok.Line,
 				tok.Col,
 				p.source,
-				"Wrap 'swarm loop ... end' in parentheses or assign it to a variable first",
-				"Write e.g. 'sum (swarm loop ... end)' or 'items = swarm loop ... end'.",
+				"Wrap 'swarm for each in ... end' in parentheses or assign it to a variable first",
+				"Write e.g. 'sum (swarm for each in ... end)' or 'items = swarm for each in ... end'.",
 			)
 		}
 		return p.parseSwarmLoopExpr()
@@ -1140,19 +1052,97 @@ func (p *Parser) parseInterpString(tok Token) (Expr, error) {
 	return &InterpStringExpr{posInfo: posInfo{Line: tok.Line, Col: tok.Col}, Parts: parts}, nil
 }
 
-func (p *Parser) parseTypedOrInlineList() (Expr, error) {
-	listTok := p.advance() // consume `list`
+func (p *Parser) parseLookupExpr() (Expr, error) {
+	if err := p.enterDepth(); err != nil {
+		return nil, err
+	}
+	defer p.exitDepth()
+
+	startTok := p.advance() // consume `at`, `first`, or `last`
+	kind := startTok.Lexeme
+	var idxExpr Expr
+	if kind == "at" {
+		prevWhere := p.disallowWhere
+		prevWith := p.disallowWith
+		prevAs := p.disallowAs
+		prevTopIs := p.disallowTopIs
+		p.disallowWhere = true
+		p.disallowWith = true
+		p.disallowAs = true
+		p.disallowTopIs = true
+		var err error
+		idxExpr, err = p.parseExpr()
+		p.disallowWhere = prevWhere
+		p.disallowWith = prevWith
+		p.disallowAs = prevAs
+		p.disallowTopIs = prevTopIs
+		if err != nil {
+			return nil, err
+		}
+	}
+	if !p.match(TOK_IN) {
+		cur := p.current()
+		return nil, newError(
+			"SyntaxError",
+			cur.Line,
+			cur.Col,
+			p.source,
+			fmt.Sprintf("Expected 'in' in '%s' lookup, got %q", kind, cur.Lexeme),
+			fmt.Sprintf("Write: %s", map[string]string{"at": "at <pos> in <sequence>", "first": "first in <sequence>", "last": "last in <sequence>"}[kind]),
+		)
+	}
+	prevWhere := p.disallowWhere
+	prevWith := p.disallowWith
+	prevAs := p.disallowAs
+	p.disallowWhere = true
+	p.disallowWith = true
+	p.disallowAs = true
+	target, err := p.parsePostfix()
+	p.disallowWhere = prevWhere
+	p.disallowWith = prevWith
+	p.disallowAs = prevAs
+	if err != nil {
+		return nil, err
+	}
+
+	var fallback Expr
+	var orLine, orCol int
+	if !p.inCallArg && p.match(TOK_OR) {
+		orTok := p.tokens[p.pos-1]
+		orLine, orCol = orTok.Line, orTok.Col
+		prevDisallowWhere := p.disallowWhere
+		p.disallowWhere = true
+		fallback, err = p.parseUnary()
+		p.disallowWhere = prevDisallowWhere
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	return &LookupExpr{
+		posInfo:  posInfo{Line: startTok.Line, Col: startTok.Col},
+		Kind:     kind,
+		Index:    idxExpr,
+		Target:   target,
+		Fallback: fallback,
+		OrLine:   orLine,
+		OrCol:    orCol,
+	}, nil
+}
+
+func (p *Parser) parseTypedOrInlineSequence() (Expr, error) {
+	seqTok := p.advance() // consume `sequence`
 	if p.match(TOK_AS) {
 		typeName, typeLine, typeCol, err := p.parseTypeTarget(
-			"Expected element type ('number', 'text', or a 'def' record) after 'list as'",
-			"Example: list as number, or list as billing.invoice",
+			"Expected element type ('number', 'text', or a 'def' record) after 'sequence as'",
+			"Example: sequence as number, or sequence as billing.invoice",
 		)
 		if err != nil {
 			return nil, err
 		}
 		if !p.match(TOK_WITH) {
-			return &TypedListExpr{
-				posInfo:  posInfo{Line: listTok.Line, Col: listTok.Col},
+			return &TypedSequenceExpr{
+				posInfo:  posInfo{Line: seqTok.Line, Col: seqTok.Col},
 				ElemType: typeName,
 				TypeLine: typeLine,
 				TypeCol:  typeCol,
@@ -1164,8 +1154,8 @@ func (p *Parser) parseTypedOrInlineList() (Expr, error) {
 				typeLine,
 				typeCol,
 				p.source,
-				fmt.Sprintf("Built-in type %q cannot be used with 'list as ... with'", typeName),
-				"Only a 'def <name> ... end' record blueprint can be used with 'list as <name> with'. To create a populated list of numbers/text, use 'list 1, 2, 3' or 'list as number'.",
+				fmt.Sprintf("Built-in type %q cannot be used with 'sequence as ... with'", typeName),
+				"Only a 'def <name> ... end' record blueprint can be used with 'sequence as <name> with'. To create a populated sequence of numbers/text, use 'sequence 1, 2, 3' or 'sequence as number'.",
 			)
 		}
 		if !p.match(TOK_NEWLINE) {
@@ -1175,7 +1165,7 @@ func (p *Parser) parseTypedOrInlineList() (Expr, error) {
 				tok.Line,
 				tok.Col,
 				p.source,
-				"Expected newline after 'list as ... with'",
+				"Expected newline after 'sequence as ... with'",
 				"Put each record item on its own line and close with 'end'.",
 			)
 		}
@@ -1185,11 +1175,11 @@ func (p *Parser) parseTypedOrInlineList() (Expr, error) {
 			if p.check(TOK_EOF) {
 				return nil, newError(
 					"SyntaxError",
-					listTok.Line,
-					listTok.Col,
+					seqTok.Line,
+					seqTok.Col,
 					p.source,
-					"Record list 'list as ... with' is missing 'end'",
-					"Close the list block with 'end'.",
+					"Record sequence 'sequence as ... with' is missing 'end'",
+					"Close the sequence block with 'end'.",
 				)
 			}
 			var row []WithFieldUpdate
@@ -1206,15 +1196,15 @@ func (p *Parser) parseTypedOrInlineList() (Expr, error) {
 			if err := p.checkMissingWithComma(); err != nil {
 				return nil, err
 			}
-			if err := p.expectStmtEnd("list record row"); err != nil {
+			if err := p.expectStmtEnd("sequence record row"); err != nil {
 				return nil, err
 			}
 			rows = append(rows, row)
 			p.skipNewlines()
 		}
 		p.advance() // consume `end`
-		return &TypedListExpr{
-			posInfo:  posInfo{Line: listTok.Line, Col: listTok.Col},
+		return &TypedSequenceExpr{
+			posInfo:  posInfo{Line: seqTok.Line, Col: seqTok.Col},
 			ElemType: typeName,
 			TypeLine: typeLine,
 			TypeCol:  typeCol,
@@ -1233,8 +1223,8 @@ func (p *Parser) parseTypedOrInlineList() (Expr, error) {
 			break
 		}
 	}
-	return &ListExpr{
-		posInfo:     posInfo{Line: listTok.Line, Col: listTok.Col},
+	return &SequenceExpr{
+		posInfo:     posInfo{Line: seqTok.Line, Col: seqTok.Col},
 		Elements:    elems,
 		Homogeneous: true,
 	}, nil
@@ -1311,56 +1301,16 @@ func (p *Parser) parseCallArgs(callee string, arity int) ([]Expr, error) {
 	return args, nil
 }
 
-func (p *Parser) parseLoopProjectExpr() (Expr, error) {
+func (p *Parser) parseForProjectExpr() (Expr, error) {
 	if err := p.enterDepth(); err != nil {
 		return nil, err
 	}
 	defer p.exitDepth()
 
-	loopTok := p.advance() // consume `loop`
-	if p.check(TOK_IDENT) && p.peekNext().Type == TOK_IDENT && p.peekNext().Lexeme == "in" {
-		return nil, newError(
-			"SyntaxError",
-			p.current().Line,
-			p.current().Col,
-			p.source,
-			fmt.Sprintf("Named loop variables like 'loop %s in ...' are not supported", p.current().Lexeme),
-			"Write 'loop <list> -> <expr>' and access the current element via 'it' (or 'it.index').",
-		)
-	}
-	if p.check(TOK_NEWLINE) || p.check(TOK_EOF) {
-		return nil, newError(
-			"SyntaxError",
-			loopTok.Line,
-			loopTok.Col,
-			p.source,
-			"Inline 'loop' expression requires a list or 'range start end'",
-			"Write: loop items -> <expr> or loop range 1 10 -> <expr>",
-		)
-	}
-
-	var iterExpr Expr
-	var err error
-	if p.check(TOK_IDENT) && p.current().Lexeme == "range" {
-		rangeTok := p.advance()
-		var startExpr, endExpr Expr
-		startExpr, err = p.parseUnary()
-		if err == nil {
-			endExpr, err = p.parseUnary()
-		}
-		if err != nil {
-			return nil, err
-		}
-		iterExpr = &CallExpr{
-			posInfo: posInfo{Line: rangeTok.Line, Col: rangeTok.Col},
-			Callee:  "range",
-			Args:    []Expr{startExpr, endExpr},
-		}
-	} else {
-		iterExpr, err = p.parseExpr()
-		if err != nil {
-			return nil, err
-		}
+	forTok := p.advance() // consume `for`
+	iterExpr, err := p.parseForEachHeader("for", forTok)
+	if err != nil {
+		return nil, err
 	}
 
 	arrowTok := p.current()
@@ -1371,8 +1321,8 @@ func (p *Parser) parseLoopProjectExpr() (Expr, error) {
 			tok.Line,
 			tok.Col,
 			p.source,
-			"Expected '-> <expr>' after 'loop' iterable in expression",
-			"Inline map syntax: loop <list_or_range> -> <expr> (no 'end'). Use 'loop <list> ... end' on its own line for multi-line loops.",
+			"Expected '-> <expr>' after 'for each in' iterable in expression",
+			"Inline projection syntax: for each in <seq_or_range> -> <expr> (no 'end'). Use 'for each in <seq> ... end' on its own line for multi-line iterations.",
 		)
 	}
 	prevArrowLine, err := p.enterArrowLine(arrowTok)
@@ -1387,8 +1337,8 @@ func (p *Parser) parseLoopProjectExpr() (Expr, error) {
 			tok.Line,
 			tok.Col,
 			p.source,
-			"Expected expression after '->' in 'loop' expression",
-			"Write: loop <list_or_range> -> <expr> (with no 'end').",
+			"Expected expression after '->' in 'for each in' expression",
+			"Write: for each in <seq_or_range> -> <expr> (with no 'end').",
 		)
 	}
 	if err := p.validateArrowExprStart(); err != nil {

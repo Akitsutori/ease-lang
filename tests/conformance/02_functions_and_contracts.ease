@@ -29,8 +29,8 @@ to route_alert a as act_kind
     -> res
 end
 
-to make_alerts n as list of alert
-    items = loop range 1 n -> alert with id = it, sev = "low", retries = 0
+to make_alerts n as sequence of alert
+    items = for each in range 1 n -> alert with id = it, sev = "low", retries = 0
     -> items
 end
 
@@ -40,7 +40,7 @@ to fact n as number
 end
 
 to emit_positive xs
-    loop xs
+    for each in xs
         check it < 0 -> return
         say "emit:{it}"
     end
@@ -56,7 +56,7 @@ a3 = alert with id = 3, sev = "high", retries = 3
 a4 = alert with id = 4, sev = "low", retries = 0
 built = make_alerts 2
 
-emit_positive (list 7, -1, 9)
+emit_positive (sequence 7, -1, 9)
 
 test "functions, return contracts, void early return, and recursion"
     zero_arg is 42
@@ -65,7 +65,7 @@ test "functions, return contracts, void early return, and recursion"
     route_alert a3 is "page"
     route_alert a4 is "log"
     count built is 2
-    built.2.id is 2
+    (at 2 in built).id is 2
     fact 5 is 120
     label_ok a2 is "#2:high"
 end

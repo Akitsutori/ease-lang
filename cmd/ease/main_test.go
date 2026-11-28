@@ -26,7 +26,7 @@ func TestCLISystemArgumentsAndExitCodes(t *testing.T) {
 	argsScript := filepath.Join(tmpDir, "args.ease")
 	argsSrc := `import system
 say count system.arguments
-loop system.arguments
+for each in system.arguments
     say "{it.index}:{it}"
 end
 `
@@ -149,7 +149,7 @@ say "hi:{name}"
 		t.Fatalf("write child_exit2.ease: %v", err)
 	}
 	parentScript := filepath.Join(tmpDir, "parent_run.ease")
-	parentSrc := "import system\ncmd = system.command with\n    program = '" + bin + "'\n    args    = list 'run', '" + childScript + "'\nend\nrep = system:run cmd\nsay \"code={rep.code}|out={trim rep.stdout}\"\n"
+	parentSrc := "import system\ncmd = system.command with\n    program = '" + bin + "'\n    args    = sequence 'run', '" + childScript + "'\nend\nrep = system:run cmd\nsay \"code={rep.code}|out={trim rep.stdout}\"\n"
 	if err := os.WriteFile(parentScript, []byte(parentSrc), 0o644); err != nil {
 		t.Fatalf("write parent_run.ease: %v", err)
 	}
@@ -164,7 +164,7 @@ say "hi:{name}"
 
 func TestReplParityAndTestBlocks(t *testing.T) {
 	input := strings.Join([]string{
-		"k = list 12, 13, 14",
+		"k = sequence 12, 13, 14",
 		"k",
 		"test \"t\"",
 		"  contains k 13",
@@ -174,7 +174,7 @@ func TestReplParityAndTestBlocks(t *testing.T) {
 		"end",
 		"10 > 5",
 		"contains k 13",
-		"xs = list \"a\", \"b\"",
+		"xs = sequence \"a\", \"b\"",
 		"check contains xs 32",
 		"  say \"no\"",
 		"end",

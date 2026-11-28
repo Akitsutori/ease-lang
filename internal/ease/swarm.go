@@ -15,15 +15,15 @@ func maxSwarmWorkers() int {
 
 func freezeValueForParallel(v Value, seen map[any]bool) {
 	switch val := v.(type) {
-	case *ListValue:
+	case *SequenceValue:
 		if val == nil || seen[val] {
 			return
 		}
 		seen[val] = true
-		val.pushed = true
-		for _, el := range val.Elements {
+		val.ForEach(func(_ int, el Value) bool {
 			freezeValueForParallel(el, seen)
-		}
+			return true
+		})
 	case *RecordValue:
 		if val == nil || seen[val] {
 			return
@@ -95,24 +95,24 @@ func (ev *Evaluator) evalSwarmLoop(e *SwarmLoopExpr, env *Env) (Value, error) {
 	if err := ev.checkNotConditionValue(iterVal, e.Line, e.Col); err != nil {
 		return nil, err
 	}
-	lv, ok := iterVal.(*ListValue)
+	lv, ok := iterVal.(*SequenceValue)
 	if !ok {
 		return nil, newError(
 			"RuntimeError",
 			e.Line,
 			e.Col,
 			ev.source,
-			fmt.Sprintf("'swarm loop' requires a list or range, got %s", TypeName(iterVal)),
-			"Iterate over a list like 'swarm loop xs ... end' or a range like 'swarm loop range 1 5 ... end'.",
+			fmt.Sprintf("'swarm for each in' requires a sequence or range, got %s", TypeName(iterVal)),
+			"Iterate over a sequence like 'swarm for each in xs ... end' or a range like 'swarm for each in range 1 5 ... end'.",
 		)
 	}
 
-	n := len(lv.Elements)
+	n := lv.Len()
 	if n == 0 {
-		return &ListValue{ElemType: "", Elements: []Value{}}, nil
+		return NewSequence(""), nil
 	}
 
-	// Freeze outer/shared lists before launching workers so `append` never mutates shared backing arrays.
+	// Freeze outer/shared values before launching workers.
 	seen := make(map[any]bool)
 	freezeValueForParallel(lv, seen)
 	freezeEnvForParallel(env, seen)
@@ -125,7 +125,7 @@ func (ev *Evaluator) evalSwarmLoop(e *SwarmLoopExpr, env *Env) (Value, error) {
 	runItem := func(idx int) error {
 		worker := ev.forkWorker(&outs[idx])
 		workerEnv := NewWorkerEnv(env, assigned)
-		workerEnv.Define("it", lv.Elements[idx], false)
+		workerEnv.Define("it", lv.At(idx), false)
 		workerEnv.SetLoopIndex(float64(idx + 1))
 
 		_, sig, execErr := worker.execBlock(e.Body, workerEnv)
@@ -241,5 +241,5 @@ func (ev *Evaluator) evalSwarmLoop(e *SwarmLoopExpr, env *Env) (Value, error) {
 	if elemType == "none" {
 		elemType = ""
 	}
-	return &ListValue{ElemType: elemType, Elements: results}, nil
+	return NewSequence(elemType, results...), nil
 }

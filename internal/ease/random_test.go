@@ -13,14 +13,14 @@ test "random:roll covers inclusive integer bounds including negatives and equali
     random:roll 5 5 is 5
     random:roll -3 -3 is -3
 
-    loop range 1 50
+    for each in range 1 50
         v = random:roll 1 6
         v >= 1
         v <= 6
         (floor v) is v
     end
 
-    loop range 1 30
+    for each in range 1 30
         n = random:roll -5 2
         n >= -5
         n <= 2
@@ -54,7 +54,7 @@ func TestRandomPickAndShuffleImmutabilityAndErrors(t *testing.T) {
 	src := `import random
 
 test "random:pick and immutable random:shuffle"
-    items = list "alpha", "beta", "gamma", "delta"
+    items = sequence "alpha", "beta", "gamma", "delta"
     picked = random:pick items
     picked is text
 
@@ -65,7 +65,7 @@ test "random:pick and immutable random:shuffle"
     count shuffled is 4
     ((sort shuffled) as json) is ((sort items) as json)
 
-    empty = list as number
+    empty = sequence as number
     count (random:shuffle empty) is 0
     (random:pick empty) is error
     (random:pick 42) is error
@@ -89,7 +89,7 @@ def card
     value = 0
 end
 
-deck = list as card with
+deck = sequence as card with
     suit = "hearts", value = 10
     suit = "spades", value = 11
 end
@@ -98,9 +98,9 @@ chosen = r:pick deck
 say chosen.suit
 
 mixed = r:shuffle deck
-say mixed.1.value
+say (first in mixed).value
 
-nums = r:shuffle (list 1, 2, 3)
+nums = r:shuffle (sequence 1, 2, 3)
 rolled = r:roll 1 10
 say "{sum nums}|{rolled + chosen.value}"
 `
@@ -120,7 +120,7 @@ say "{sum nums}|{rolled + chosen.value}"
 def card
     value = 0
 end
-deck = list (card with value = 1)
+deck = sequence (card with value = 1)
 c = random:pick deck
 say c.missing
 `,
@@ -132,9 +132,9 @@ say c.missing
 def card
     value = 0
 end
-deck = list (card with value = 1)
+deck = sequence (card with value = 1)
 mixed = r:shuffle deck
-say mixed.1.missing
+say (first in mixed).missing
 `,
 			wantSub: `card has no field "missing"`,
 		},
@@ -144,7 +144,7 @@ say mixed.1.missing
 def card
     value = 0
 end
-deck = list (card with value = 1)
+deck = sequence (card with value = 1)
 mixed = random:shuffle deck
 say sum mixed
 `,

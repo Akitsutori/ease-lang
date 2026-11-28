@@ -737,21 +737,24 @@ func (wc *wasmCompiler) inferExprTypeWithEnv(e Expr, env map[string]wasmTypeInfo
 		}
 	case *WithExpr:
 		return wc.inferExprTypeWithEnv(ex.Base, env, modPrefix)
-	case *TypedListExpr:
+	case *TypedSequenceExpr:
 		return wasmTypeInfo{kind: wkList, name: ex.ElemType, elemKind: wc.typeKindForName(ex.ElemType)}
-	case *ListExpr:
+	case *SequenceExpr:
 		if len(ex.Elements) > 0 {
 			et := wc.inferExprTypeWithEnv(ex.Elements[0], env, modPrefix)
 			return wasmTypeInfo{kind: wkList, name: et.name, elemKind: et.kind}
 		}
 		return wasmTypeInfo{kind: wkList, elemKind: wkNum}
-	case *IndexExpr:
+	case *LookupExpr:
 		lt := wc.inferExprTypeWithEnv(ex.Target, env, modPrefix)
 		if lt.kind == wkList {
 			return wasmTypeInfo{kind: lt.elemKind, name: lt.name}
 		}
 		if lt.kind == wkText {
 			return wasmTypeInfo{kind: wkText}
+		}
+		if ex.Fallback != nil {
+			return wc.inferExprTypeWithEnv(ex.Fallback, env, modPrefix)
 		}
 	case *CastExpr:
 		if ex.TypeName == "number" {
@@ -868,7 +871,7 @@ func (wc *wasmCompiler) inferExprTypeWithEnv(e Expr, env map[string]wasmTypeInfo
 			return wasmTypeInfo{kind: wkList, name: "text", elemKind: wkText}
 		case "range":
 			return wasmTypeInfo{kind: wkList, name: "number", elemKind: wkNum}
-		case "append", "sort":
+		case "append", "concat", "sort":
 			if len(ex.Args) >= 1 {
 				if t := wc.inferExprTypeWithEnv(ex.Args[0], env, modPrefix); t.kind != wkVoid {
 					return t

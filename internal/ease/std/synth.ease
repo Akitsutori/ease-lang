@@ -5,7 +5,7 @@ def wave_kind = "triangle" | "square" | "sine"
 def repeat_mode = "once" | "forever"
 
 def melody
-    notes  = list as text
+    notes  = sequence as text
     bpm    = 120
     wave   = wave_kind
     volume = 50

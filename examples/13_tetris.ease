@@ -16,7 +16,7 @@ def piece_spec
     color  = "#06b6d4"
     cx     = 5
     cy     = 2
-    coords = list as number
+    coords = sequence as number
 end
 
 def block
@@ -26,8 +26,8 @@ def block
 end
 
 def tetris_world
-    active     = list as block
-    board      = list as block
+    active     = sequence as block
+    board      = sequence as block
     spec       = piece_spec
     next_spec  = piece_spec
     cx         = 5
@@ -42,27 +42,27 @@ def tetris_world
     last_event = sound_event
 end
 
-def piece_catalog = list as piece_spec with
-    kind = "I", color = "#06b6d4", cx = 5.5, cy = 1.5, coords = (list 4, 1, 5, 1, 6, 1, 7, 1)
-    kind = "O", color = "#eab308", cx = 5.5, cy = 1.5, coords = (list 5, 1, 6, 1, 5, 2, 6, 2)
-    kind = "T", color = "#a855f7", cx = 5,   cy = 2,   coords = (list 5, 1, 4, 2, 5, 2, 6, 2)
-    kind = "S", color = "#22c55e", cx = 5,   cy = 2,   coords = (list 5, 1, 6, 1, 4, 2, 5, 2)
-    kind = "Z", color = "#ef4444", cx = 5,   cy = 2,   coords = (list 4, 1, 5, 1, 5, 2, 6, 2)
-    kind = "J", color = "#3b82f6", cx = 5,   cy = 2,   coords = (list 4, 1, 4, 2, 5, 2, 6, 2)
-    kind = "L", color = "#f97316", cx = 5,   cy = 2,   coords = (list 6, 1, 4, 2, 5, 2, 6, 2)
+def piece_catalog = sequence as piece_spec with
+    kind = "I", color = "#06b6d4", cx = 5.5, cy = 1.5, coords = (sequence 4, 1, 5, 1, 6, 1, 7, 1)
+    kind = "O", color = "#eab308", cx = 5.5, cy = 1.5, coords = (sequence 5, 1, 6, 1, 5, 2, 6, 2)
+    kind = "T", color = "#a855f7", cx = 5,   cy = 2,   coords = (sequence 5, 1, 4, 2, 5, 2, 6, 2)
+    kind = "S", color = "#22c55e", cx = 5,   cy = 2,   coords = (sequence 5, 1, 6, 1, 4, 2, 5, 2)
+    kind = "Z", color = "#ef4444", cx = 5,   cy = 2,   coords = (sequence 4, 1, 5, 1, 5, 2, 6, 2)
+    kind = "J", color = "#3b82f6", cx = 5,   cy = 2,   coords = (sequence 4, 1, 4, 2, 5, 2, 6, 2)
+    kind = "L", color = "#f97316", cx = 5,   cy = 2,   coords = (sequence 6, 1, 4, 2, 5, 2, 6, 2)
 end
 
 def korobeiniki_part_a = "E5/4 B4/8 C5/8 D5/4 C5/8 B4/8 A4/4 A4/8 C5/8 E5/4 D5/8 C5/8 B4/4 B4/8 C5/8 D5/4 E5/4 C5/4 A4/4 A4/2 REST/8 D5/4 F5/8 A5/4 G5/8 F5/8 E5/4 REST/8 C5/8 E5/4 D5/8 C5/8 B4/4 B4/8 C5/8 D5/4 E5/4 C5/4 A4/4 A4/2"
 def korobeiniki_bgm = synth.melody with notes = split "{korobeiniki_part_a} {korobeiniki_part_a} E4/2 C4/2 D4/2 B3/2 C4/2 A3/2 G#3/2 B3/4 REST/4 E4/2 C4/2 D4/2 B3/2 C4/4 E4/4 A4/2 G#4/2 REST/2" " ", bpm = 148, wave = "square", volume = 18, repeat = "forever"
-def sfx_rot = synth.melody with notes = (list "E5/32"), bpm = 240, wave = "triangle", volume = 45
-def sfx_lock = synth.melody with notes = (list "G3/32"), bpm = 240, wave = "triangle", volume = 60
-def sfx_line = synth.melody with notes = (list "C5/16", "E5/16", "G5/16"), bpm = 200, wave = "triangle", volume = 65
-def sfx_tet = synth.melody with notes = (list "C5/16", "E5/16", "G5/16", "C6/8"), bpm = 200, wave = "triangle", volume = 70
-def sfx_over = synth.melody with notes = (list "G4/8", "E4/8", "C4/4"), bpm = 160, wave = "triangle", volume = 65
+def sfx_rot = synth.melody with notes = (sequence "E5/32"), bpm = 240, wave = "triangle", volume = 45
+def sfx_lock = synth.melody with notes = (sequence "G3/32"), bpm = 240, wave = "triangle", volume = 60
+def sfx_line = synth.melody with notes = (sequence "C5/16", "E5/16", "G5/16"), bpm = 200, wave = "triangle", volume = 65
+def sfx_tet = synth.melody with notes = (sequence "C5/16", "E5/16", "G5/16", "C6/8"), bpm = 200, wave = "triangle", volume = 70
+def sfx_over = synth.melody with notes = (sequence "G4/8", "E4/8", "C4/4"), bpm = 160, wave = "triangle", volume = 65
 
-to spawn_blocks sp as list of block
+to spawn_blocks sp as sequence of block
     c = sp.coords
-    out = loop (list 1, 3, 5, 7) -> block with col = c.(it), row = c.(it + 1), color = sp.color
+    out = for each in (sequence 1, 3, 5, 7) -> block with col = at it in c, row = at it + 1 in c, color = sp.color
     -> out
 end
 
@@ -82,7 +82,7 @@ to toggle_audio a as audio_mode
 end
 
 to valid_pos cand board as pos_status
-    loop cand
+    for each in cand
         c = it.col
         r = it.row
         check c < 1 or c > 10 or r < -1 or r > 20 or any board where it.col is c and it.row is r -> "blocked"
@@ -90,9 +90,9 @@ to valid_pos cand board as pos_status
     -> "valid"
 end
 
-to ghost_blocks w as list of block
+to ghost_blocks w as sequence of block
     cur = w.active
-    loop range 1 22
+    for each in range 1 22
         nxt = update cur with row = it.row + 1
         check valid_pos nxt w.board is "blocked" -> stop
         cur = nxt
@@ -100,9 +100,9 @@ to ghost_blocks w as list of block
     -> cur
 end
 
-to clear_full_lines board as list of block
+to clear_full_lines board as sequence of block
     cur = board
-    loop range 1 20
+    for each in range 1 20
         r = it
         check (count (cur where it.row is r)) is 10
             cur = update (cur where it.row is not r) where it.row < r with row = it.row + 1
@@ -116,7 +116,7 @@ to init_world audio as tetris_world
     s2 = random:pick piece_catalog
     -> tetris_world with
         active = spawn_blocks s1
-        board = list as block
+        board = sequence as block
         spec = s1
         next_spec = s2
         cx = s1.cx
@@ -159,11 +159,11 @@ to rotate_piece w as tetris_world
         col = w.cx - (it.row - w.cy)
         row = w.cy + (it.col - w.cx)
     end
-    kx = list 0, -1, 1, -2, 2, 0
-    ky = list 0, 0, 0, 0, 0, -1
-    loop range 1 6
-        dx_k = kx.(it)
-        dy_k = ky.(it)
+    kx = sequence 0, -1, 1, -2, 2, 0
+    ky = sequence 0, 0, 0, 0, 0, -1
+    for each in range 1 6
+        dx_k = at it in kx
+        dy_k = at it in ky
         cand = update rot with col = it.col + dx_k, row = it.row + dy_k
         check valid_pos cand w.board is "valid"
             -> w with
@@ -178,12 +178,12 @@ to rotate_piece w as tetris_world
 end
 
 to lock_and_spawn w piece bonus as tetris_world
-    merged = append w.board piece
+    merged = concat w.board piece
     after = clear_full_lines merged
     cleared = floor (((count merged) - (count after)) / 10)
     nl = w.lines + cleared
-    pts = bonus + ((list 0, 100, 300, 500, 800).(cleared + 1) * w.level)
-    evt = (list "locked", "line", "line", "line", "tetris").(cleared + 1) as sound_event
+    pts = bonus + ((at cleared + 1 in (sequence 0, 100, 300, 500, 800)) * w.level)
+    evt = (at cleared + 1 in (sequence "locked", "line", "line", "line", "tetris")) as sound_event
     nxt = spawn_blocks w.next_spec
     lvl = 1 + (floor (nl / 10))
     check valid_pos nxt after is "blocked"
@@ -214,7 +214,7 @@ end
 
 to hard_drop w as tetris_world
     dropped = ghost_blocks w
-    bonus = (dropped.1.row - w.active.1.row) * 2
+    bonus = ((first in dropped).row - (first in w.active).row) * 2
     -> lock_and_spawn w dropped bonus
 end
 
@@ -282,7 +282,7 @@ end
 
 to draw_game win w
     screen:clear win "#0f172a"
-    screen:draw win (list as screen.box with
+    screen:draw win (sequence as screen.box with
         x = 24, y = 52, width = 280, height = 560, color = "#020617"
         x = 332, y = 52, width = 164, height = 132, color = "#1e293b"
         x = 332, y = 52, width = 164, height = 132, color = "#334155", style = "outline", stroke = 2
@@ -290,21 +290,21 @@ to draw_game win w
         x = 332, y = 200, width = 164, height = 176, color = "#334155", style = "outline", stroke = 2
         x = 22, y = 50, width = 284, height = 564, color = "#334155", style = "outline", stroke = 2
     end)
-    screen:draw win (loop range 1 19 -> screen.line with x1 = 24, y1 = 52 + (it * 28), x2 = 304, y2 = 52 + (it * 28), width = 1, color = "#1e293b")
-    screen:draw win (loop range 1 9 -> screen.line with x1 = 24 + (it * 28), y1 = 52, x2 = 24 + (it * 28), y2 = 612, width = 1, color = "#1e293b")
+    screen:draw win (for each in range 1 19 -> screen.line with x1 = 24, y1 = 52 + (it * 28), x2 = 304, y2 = 52 + (it * 28), width = 1, color = "#1e293b")
+    screen:draw win (for each in range 1 9 -> screen.line with x1 = 24 + (it * 28), y1 = 52, x2 = 24 + (it * 28), y2 = 612, width = 1, color = "#1e293b")
     check w.status is "playing"
-        screen:draw win (loop (ghost_blocks w) where it.row >= 1 -> (cell_box it 2) with style = "outline", stroke = 2)
+        screen:draw win (for each in (ghost_blocks w) where it.row >= 1 -> (cell_box it 2) with style = "outline", stroke = 2)
     end
-    screen:draw win (loop w.board where it.row >= 1 -> cell_box it 1)
-    screen:draw win (loop w.active where it.row >= 1 -> cell_box it 1)
-    screen:draw win (loop spawn_blocks w.next_spec -> screen.box with
+    screen:draw win (for each in w.board where it.row >= 1 -> cell_box it 1)
+    screen:draw win (for each in w.active where it.row >= 1 -> cell_box it 1)
+    screen:draw win (for each in spawn_blocks w.next_spec -> screen.box with
         x = 372 + ((it.col - 4) * 22)
         y = 98 + ((it.row - 1) * 22)
         width = 20
         height = 20
         color = it.color
     end)
-    screen:draw win (list as screen.label with
+    screen:draw win (sequence as screen.label with
         x = 24, y = 16, content = "EASE TETRIS   60 FPS", size = 22, color = "#06b6d4"
         x = 346, y = 64, content = "NEXT", size = 16, color = "#cbd5e1"
         x = 346, y = 218, content = "SCORE  {w.score}", size = 18, color = "#facc15"
@@ -329,7 +329,7 @@ end
 to run_tetris
     win = screen.screen with width = 520, height = 660, title = "Ease Tetris", fps = 60
     w = init_world ("on" as audio_mode)
-    prev_keys = list as text
+    prev_keys = sequence as text
     synth:play korobeiniki_bgm
     loop
         draw_game win w
@@ -348,10 +348,10 @@ to run_tetris
 end
 
 test "tetris pure intent/action: rotation wall-kick and multi-line clear"
-    t = piece_catalog.3
+    t = at 3 in piece_catalog
     w0 = tetris_world with
         active = (update (spawn_blocks t) with col = it.col - 3, row = it.row + 2)
-        board = list as block
+        board = sequence as block
         spec = t
         next_spec = t
         cx = 2
@@ -361,13 +361,13 @@ test "tetris pure intent/action: rotation wall-kick and multi-line clear"
     count w1.active is 4
     w1.cx >= 2
     w1.last_event is "rotated"
-    b19 = loop range 1 10 -> block with col = it, row = 19, color = "#06b6d4"
-    b20 = loop range 1 10 -> block with col = it, row = 20, color = "#eab308"
-    board = append (append b19 b20) (block with col = 5, row = 18, color = "#a855f7")
+    b19 = for each in range 1 10 -> block with col = it, row = 19, color = "#06b6d4"
+    b20 = for each in range 1 10 -> block with col = it, row = 20, color = "#eab308"
+    board = append (concat b19 b20) (block with col = 5, row = 18, color = "#a855f7")
     after = clear_full_lines board
     count after is 1
-    after.1.col is 5
-    after.1.row is 20
+    (first in after).col is 5
+    (first in after).row is 20
     count (ghost_blocks (w1 with board = after)) is 4
 end
 

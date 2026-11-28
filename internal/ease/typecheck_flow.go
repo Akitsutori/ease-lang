@@ -1080,9 +1080,10 @@ func (v *typeValidator) checkUnusedLocals(stmts []Stmt, params []string) error {
 			}
 		case *FieldExpr:
 			collectReadsExpr(ex.Target)
-		case *IndexExpr:
+		case *LookupExpr:
 			collectReadsExpr(ex.Target)
 			collectReadsExpr(ex.Index)
+			collectReadsExpr(ex.Fallback)
 		case *UnaryExpr:
 			collectReadsExpr(ex.Right)
 		case *BinaryExpr:
@@ -1097,11 +1098,11 @@ func (v *typeValidator) checkUnusedLocals(stmts []Stmt, params []string) error {
 			for _, arg := range ex.Args {
 				collectReadsExpr(arg)
 			}
-		case *ListExpr:
+		case *SequenceExpr:
 			for _, el := range ex.Elements {
 				collectReadsExpr(el)
 			}
-		case *TypedListExpr:
+		case *TypedSequenceExpr:
 			for _, row := range ex.Rows {
 				for _, u := range row {
 					collectReadsExpr(u.Value)
@@ -1109,12 +1110,14 @@ func (v *typeValidator) checkUnusedLocals(stmts []Stmt, params []string) error {
 			}
 		case *WithExpr:
 			collectReadsExpr(ex.Base)
-			for _, u := range ex.Updates {
-				collectReadsExpr(u.Value)
-			}
-			for _, iu := range ex.IndexUpdates {
-				collectReadsExpr(iu.Index)
-				collectReadsExpr(iu.Value)
+			for _, ent := range ex.Entries {
+				if ent.Field == "" {
+					collectReadsExpr(ent.Key)
+				} else if id, ok := ent.Key.(*IdentExpr); ok {
+					// If Base is a sequence, ent.Key may be a variable index; marking reads is conservative for unused-var analysis.
+					reads[id.Name] = true
+				}
+				collectReadsExpr(ent.Value)
 			}
 		case *WhereExpr:
 			collectReadsExpr(ex.Target)

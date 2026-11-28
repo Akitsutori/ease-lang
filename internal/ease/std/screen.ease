@@ -71,18 +71,18 @@ def drawable = circle | box | line | triangle | label
 
 def scene
     background = "black"
-    circles    = list as circle
-    boxes      = list as box
-    lines      = list as line
-    triangles  = list as triangle
-    labels     = list as label
-    shapes     = list as shape
+    circles    = sequence as circle
+    boxes      = sequence as box
+    lines      = sequence as line
+    triangles  = sequence as triangle
+    labels     = sequence as label
+    shapes     = sequence as shape
 end
 
 def frame_state
     status  = "open" | "closed"
     key     = ""
-    keys    = list as text
+    keys    = sequence as text
     mouse_x = 0
     mouse_y = 0
 end

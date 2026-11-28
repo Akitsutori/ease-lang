@@ -117,7 +117,7 @@ func TestDAPBreakpointContinueAndArgs(t *testing.T) {
 	progPath := filepath.Join(dir, "app.ease")
 	src := `import system
 count_args = count system.arguments
-first = system.arguments.1
+first = first in system.arguments
 say "args={count_args}:{first}"
 `
 	if err := os.WriteFile(progPath, []byte(src), 0o644); err != nil {
@@ -255,7 +255,7 @@ to inspect u nums
 end
 
 u = User with name = "Grace"
-xs = list 10, 20
+xs = sequence 10, 20
 say inspect u xs
 `
 	if err := os.WriteFile(progPath, []byte(src), 0o644); err != nil {

@@ -344,8 +344,8 @@ func (dc *DebugController) allocVarRefLocked(val Value) int {
 		if v == nil || len(v.Fields) == 0 {
 			return 0
 		}
-	case *ListValue:
-		if v == nil || len(v.Elements) == 0 {
+	case *SequenceValue:
+		if v == nil || v.Len() == 0 {
 			return 0
 		}
 	case *MapValue:
@@ -411,11 +411,12 @@ func (dc *DebugController) Variables(varRef int) []DebugVariable {
 			out = append(out, dc.toDebugVarLocked(k, t.Fields[k]))
 		}
 		return out
-	case *ListValue:
-		out := make([]DebugVariable, 0, len(t.Elements))
-		for i, el := range t.Elements {
+	case *SequenceValue:
+		out := make([]DebugVariable, 0, t.Len())
+		t.ForEach(func(i int, el Value) bool {
 			out = append(out, dc.toDebugVarLocked(strconv.Itoa(i+1), el))
-		}
+			return true
+		})
 		return out
 	case *MapValue:
 		keys := t.Order

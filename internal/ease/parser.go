@@ -207,7 +207,7 @@ func parseProgramWithContext(source, sourcePath string, seen map[string]bool, ac
 
 func isFieldIdentToken(t TokenType) bool {
 	switch t {
-	case TOK_IDENT, TOK_NUMBER_KW, TOK_TEXT, TOK_LIST_KW:
+	case TOK_IDENT, TOK_NUMBER_KW, TOK_TEXT, TOK_SEQUENCE_KW:
 		return true
 	default:
 		return false
@@ -311,6 +311,8 @@ func (p *Parser) parseStmt() (Stmt, error) {
 		return &SayStmt{posInfo: posInfo{Line: tok.Line, Col: tok.Col}, Value: val}, nil
 	case TOK_LOOP:
 		return p.parseLoopStmt()
+	case TOK_FOR:
+		return p.parseForEachStmt()
 	case TOK_CHECK:
 		return p.parseCheckGuardStmt()
 	case TOK_MATCH:
@@ -465,14 +467,14 @@ func (p *Parser) checkNoFieldOrIndexAssign(expr Expr) error {
 			fmt.Sprintf("Cannot mutate field '.%s' in place; values in Ease are immutable", target.Field),
 			fmt.Sprintf("Create an updated copy with 'with': '<var> = <record> with %s = <value>'.", target.Field),
 		)
-	case *IndexExpr:
+	case *LookupExpr:
 		return newError(
 			"SyntaxError",
 			eqTok.Line,
 			eqTok.Col,
 			p.source,
-			"Cannot mutate list element in place; lists in Ease are immutable",
-			"Create an updated copy with 'with': 'xs = xs with .<index> = <value>'.",
+			"Cannot mutate sequence element in place; sequences in Ease are immutable",
+			"Create an updated copy with 'with': 'xs = xs with <pos> = <value>'.",
 		)
 	}
 	return nil
@@ -503,41 +505,16 @@ func (p *Parser) parseBareAssignStmt() (Stmt, error) {
 
 func (p *Parser) parseLoopStmt() (Stmt, error) {
 	loopTok := p.advance()
-	if p.check(TOK_IDENT) && p.peekNext().Type == TOK_IDENT && p.peekNext().Lexeme == "in" {
+	if !p.check(TOK_NEWLINE) && !p.check(TOK_EOF) {
+		tok := p.current()
 		return nil, newError(
 			"SyntaxError",
-			p.current().Line,
-			p.current().Col,
+			tok.Line,
+			tok.Col,
 			p.source,
-			fmt.Sprintf("Named loop variables like 'loop %s in ...' are not supported", p.current().Lexeme),
-			"Write 'loop <list> ... end' and access the current element via 'it' (or 'it.<field>').",
+			"'loop' is exclusively for infinite loops and takes no iterable",
+			"Use 'for each in <sequence> ... end' (or 'for each in range 1 5 ... end') to iterate over items, and 'loop ... end' only for infinite loops with '-> stop' or '-> <value>'.",
 		)
-	}
-
-	var iterExpr Expr
-	var err error
-	if !p.check(TOK_NEWLINE) && !p.check(TOK_EOF) {
-		if p.check(TOK_IDENT) && p.current().Lexeme == "range" {
-			rangeTok := p.advance()
-			var startExpr, endExpr Expr
-			startExpr, err = p.parseUnary()
-			if err == nil {
-				endExpr, err = p.parseUnary()
-			}
-			if err != nil {
-				return nil, err
-			}
-			iterExpr = &CallExpr{
-				posInfo: posInfo{Line: rangeTok.Line, Col: rangeTok.Col},
-				Callee:  "range",
-				Args:    []Expr{startExpr, endExpr},
-			}
-		} else {
-			iterExpr, err = p.parseExpr()
-			if err != nil {
-				return nil, err
-			}
-		}
 	}
 
 	p.skipNewlines()
@@ -576,6 +553,130 @@ func (p *Parser) parseLoopStmt() (Stmt, error) {
 
 	return &LoopStmt{
 		posInfo:  posInfo{Line: loopTok.Line, Col: loopTok.Col},
+		Iterable: nil,
+		Body:     body,
+	}, nil
+}
+
+// parseForEachHeader parses `each in <iterable>` after `TOK_FOR` has been consumed.
+func (p *Parser) parseForEachHeader(prefix string, startTok Token) (Expr, error) {
+	if p.check(TOK_IDENT) && p.current().Lexeme != "each" && p.peekNext().Type == TOK_IN {
+		return nil, newError(
+			"SyntaxError",
+			p.current().Line,
+			p.current().Col,
+			p.source,
+			fmt.Sprintf("Named loop variables like '%s %s in ...' are not supported", prefix, p.current().Lexeme),
+			fmt.Sprintf("Write '%s each in <sequence>' and access the current element via 'it' (and 'it.index').", prefix),
+		)
+	}
+	if !p.check(TOK_IDENT) || p.current().Lexeme != "each" {
+		cur := p.current()
+		return nil, newError(
+			"SyntaxError",
+			cur.Line,
+			cur.Col,
+			p.source,
+			fmt.Sprintf("Expected 'each' after '%s', got %q", prefix, cur.Lexeme),
+			fmt.Sprintf("Write: %s each in <sequence>", prefix),
+		)
+	}
+	p.advance() // consume `each`
+
+	if p.check(TOK_IDENT) && p.peekNext().Type == TOK_IN {
+		return nil, newError(
+			"SyntaxError",
+			p.current().Line,
+			p.current().Col,
+			p.source,
+			fmt.Sprintf("Named loop variables like '%s each %s in ...' are not supported", prefix, p.current().Lexeme),
+			fmt.Sprintf("Write '%s each in <sequence>' and access the current element via 'it' (and 'it.index').", prefix),
+		)
+	}
+	if !p.match(TOK_IN) {
+		cur := p.current()
+		return nil, newError(
+			"SyntaxError",
+			cur.Line,
+			cur.Col,
+			p.source,
+			fmt.Sprintf("Expected 'in' after '%s each', got %q", prefix, cur.Lexeme),
+			fmt.Sprintf("Write: %s each in <sequence>", prefix),
+		)
+	}
+	if p.check(TOK_NEWLINE) || p.check(TOK_EOF) {
+		return nil, newError(
+			"SyntaxError",
+			startTok.Line,
+			startTok.Col,
+			p.source,
+			fmt.Sprintf("'%s each in' requires a sequence or 'range start end'", prefix),
+			fmt.Sprintf("Write: %s each in items ... end or %s each in range 1 10 ... end", prefix, prefix),
+		)
+	}
+
+	if p.check(TOK_IDENT) && p.current().Lexeme == "range" {
+		rangeTok := p.advance()
+		startExpr, err := p.parseUnary()
+		if err != nil {
+			return nil, err
+		}
+		endExpr, err := p.parseUnary()
+		if err != nil {
+			return nil, err
+		}
+		return &CallExpr{
+			posInfo: posInfo{Line: rangeTok.Line, Col: rangeTok.Col},
+			Callee:  "range",
+			Args:    []Expr{startExpr, endExpr},
+		}, nil
+	}
+	return p.parseExpr()
+}
+
+func (p *Parser) parseForEachStmt() (Stmt, error) {
+	forTok := p.advance() // consume `for`
+	iterExpr, err := p.parseForEachHeader("for", forTok)
+	if err != nil {
+		return nil, err
+	}
+
+	p.skipNewlines()
+	p.pushBlock("for each", "", forTok.Line)
+	defer p.popBlock()
+
+	var body []Stmt
+	for !p.check(TOK_END) {
+		if p.check(TOK_EOF) {
+			return nil, newError(
+				"SyntaxError",
+				forTok.Line,
+				forTok.Col,
+				p.source,
+				"'for each in' is missing 'end'",
+				p.eofBlockHint("Close every 'for each in' block with 'end'."),
+			)
+		}
+		var s Stmt
+		var err error
+		if p.inTestBlock {
+			s, err = p.parseTestItem()
+		} else {
+			s, err = p.parseStmt()
+		}
+		if err != nil {
+			return nil, err
+		}
+		body = append(body, s)
+		p.skipNewlines()
+	}
+	p.advance() // consume `end`
+	if err := p.expectStmtEnd("'for each in' block"); err != nil {
+		return nil, err
+	}
+
+	return &LoopStmt{
+		posInfo:  posInfo{Line: forTok.Line, Col: forTok.Col},
 		Iterable: iterExpr,
 		Body:     body,
 	}, nil
@@ -586,7 +687,7 @@ func (p *Parser) parseSwarmLoopStmt() (Stmt, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := p.expectStmtEnd("'swarm loop' block"); err != nil {
+	if err := p.expectStmtEnd("'swarm for each in' block"); err != nil {
 		return nil, err
 	}
 	line, col := ex.Pos()
@@ -600,62 +701,21 @@ func (p *Parser) parseSwarmLoopExpr() (Expr, error) {
 	defer p.exitDepth()
 
 	swarmTok := p.advance() // consume `swarm`
-	if !p.match(TOK_LOOP) {
+	if !p.match(TOK_FOR) {
 		cur := p.current()
 		return nil, newError(
 			"SyntaxError",
 			cur.Line,
 			cur.Col,
 			p.source,
-			fmt.Sprintf("Expected 'loop' after 'swarm', got %q", cur.Lexeme),
-			"Write: swarm loop <list_or_range> ... end",
+			fmt.Sprintf("Expected 'for each in' after 'swarm', got %q", cur.Lexeme),
+			"Write: swarm for each in <sequence_or_range> ... end",
 		)
 	}
 
-	if p.check(TOK_IDENT) && p.peekNext().Type == TOK_IDENT && p.peekNext().Lexeme == "in" {
-		return nil, newError(
-			"SyntaxError",
-			p.current().Line,
-			p.current().Col,
-			p.source,
-			fmt.Sprintf("Named loop variables like 'swarm loop %s in ...' are not supported", p.current().Lexeme),
-			"Write 'swarm loop <list> ... end' and access the current element via 'it' (or 'it.index').",
-		)
-	}
-
-	if p.check(TOK_NEWLINE) || p.check(TOK_EOF) {
-		return nil, newError(
-			"SyntaxError",
-			swarmTok.Line,
-			swarmTok.Col,
-			p.source,
-			"'swarm loop' requires a list or 'range start end'",
-			"Unbounded 'swarm loop' is not allowed. Write: swarm loop items ... end or swarm loop range 1 10 ... end.",
-		)
-	}
-
-	var iterExpr Expr
-	var err error
-	if p.check(TOK_IDENT) && p.current().Lexeme == "range" {
-		rangeTok := p.advance()
-		var startExpr, endExpr Expr
-		startExpr, err = p.parseUnary()
-		if err == nil {
-			endExpr, err = p.parseUnary()
-		}
-		if err != nil {
-			return nil, err
-		}
-		iterExpr = &CallExpr{
-			posInfo: posInfo{Line: rangeTok.Line, Col: rangeTok.Col},
-			Callee:  "range",
-			Args:    []Expr{startExpr, endExpr},
-		}
-	} else {
-		iterExpr, err = p.parseExpr()
-		if err != nil {
-			return nil, err
-		}
+	iterExpr, err := p.parseForEachHeader("swarm for", swarmTok)
+	if err != nil {
+		return nil, err
 	}
 
 	if arrowTok := p.current(); p.match(TOK_ARROW) {
@@ -1050,15 +1110,15 @@ func (p *Parser) validateArrowExprStart() error {
 		)
 	}
 	switch tok.Type {
-	case TOK_SAY, TOK_LOOP, TOK_CHECK, TOK_SPAWN, TOK_TAKE, TOK_TO, TOK_DEF, TOK_TEST, TOK_END:
-		if tok.Type == TOK_LOOP {
+	case TOK_SAY, TOK_LOOP, TOK_FOR, TOK_CHECK, TOK_SPAWN, TOK_TAKE, TOK_TO, TOK_DEF, TOK_TEST, TOK_END:
+		if tok.Type == TOK_LOOP || tok.Type == TOK_FOR {
 			return newError(
 				"SyntaxError",
 				tok.Line,
 				tok.Col,
 				p.source,
-				"Statements and nested '->' loops are not allowed after '->'",
-				"Bind 'loop <list> -> <expr>' to a variable on the previous line, or use a multi-line block.",
+				"Statements and nested '->' iterations are not allowed after '->'",
+				"Bind 'for each in <seq> -> <expr>' to a variable on the previous line, or use a multi-line block.",
 			)
 		}
 		return newError(

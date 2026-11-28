@@ -360,11 +360,11 @@ end
 to main
   p = point with x = 10, y = 20
   p2 = p with x = 42
-  nums = list 1, 2, 3, 4, 5
+  nums = sequence 1, 2, 3, 4, 5
   evens = nums where it % 2 is 0
   r = random:roll 1 10
   v = 5
-  words = list "alpha", "beta"
+  words = sequence "alpha", "beta"
   has_num = "no"
   check contains nums 4
     has_num = "yes"
@@ -571,7 +571,7 @@ def particle
     state = "active" | "dead"
 end
 
-cloud = list as particle with
+cloud = sequence as particle with
     x = 10, vx = 5, state = "active"
     x = 20, vx = 3, state = "dead"
 end
@@ -582,7 +582,7 @@ active_only = update cloud where it.state is "active" with
     state = "dead"
 end
 
-say "{cloud.1.x}:{all_shifted.1.x}:{all_shifted.2.x}:{active_only.1.x}:{active_only.1.state}:{active_only.2.x}:{active_only.2.state}"
+say "{(first in cloud).x}:{(first in all_shifted).x}:{(at 2 in all_shifted).x}:{(first in active_only).x}:{(first in active_only).state}:{(at 2 in active_only).x}:{(at 2 in active_only).state}"
 `
 	wasmBytes, err := CompileProgramToWasm(src, "")
 	if err != nil {
@@ -605,10 +605,10 @@ def task
 end
 
 # 1. Lexicographical text sort (not length sort)
-words = sort (list "b", "aa", "a")
+words = sort (sequence "b", "aa", "a")
 
 # 2. Multi-key sort with named union declaration order, negative numeric tie-breaker, and stability
-tasks = list as task with
+tasks = sequence as task with
     name = "Zoe", priority = "low", score = 10
     name = "Bob", priority = "urgent", score = 50
     name = "Ada", priority = "urgent", score = 50
@@ -616,7 +616,7 @@ tasks = list as task with
 end
 
 ordered = sort tasks by it.priority, -it.score
-say "{words.1},{words.2},{words.3}|{ordered.1.name},{ordered.2.name},{ordered.3.name},{ordered.4.name}"
+say "{first in words},{at 2 in words},{at 3 in words}|{(first in ordered).name},{(at 2 in ordered).name},{(at 3 in ordered).name},{(at 4 in ordered).name}"
 `
 	wasmBytes, err := CompileProgramToWasm(src, "")
 	if err != nil {
@@ -645,7 +645,7 @@ func TestWasmSynthPlayStopAndScreenFrameStateKeys(t *testing.T) {
 import synth
 
 bgm = synth.melody with
-    notes  = list "E4/8", "B3/8"
+    notes  = sequence "E4/8", "B3/8"
     bpm    = 140
     wave   = "square"
     volume = 20
@@ -653,7 +653,7 @@ bgm = synth.melody with
 end
 
 sfx = synth.melody with
-    notes  = list "C5/16"
+    notes  = sequence "C5/16"
     bpm    = 180
     wave   = "triangle"
     volume = 75
@@ -721,7 +721,7 @@ to draw_helper win items
 end
 
 win = screen.screen with width = 320, height = 240, title = "Immediate", fps = 60
-boxes = list as screen.box with
+boxes = sequence as screen.box with
     x = 10, y = 10, width = 20, height = 20, color = "#06b6d4"
     x = 40, y = 10, width = 20, height = 20, color = "#eab308"
 end
@@ -758,8 +758,8 @@ end
 to make_item n as item
     -> item with val = n
 end
-to make_items a b as list of item
-    -> list as item with
+to make_items a b as sequence of item
+    -> sequence as item with
         val = a
         val = b
     end
@@ -767,7 +767,7 @@ end
 
 one = make_item 7
 xs = make_items 10 20
-say one.val + xs.2.val
+say one.val + (at 2 in xs).val
 `
 	wasmBytes, err := CompileProgramToWasm(src, "")
 	if err != nil {
@@ -785,13 +785,13 @@ def item
     val = 0
 end
 
-def catalog = list as item with
+def catalog = sequence as item with
     val = 11
     val = 31
 end
 
 to total as number
-    -> catalog.1.val + catalog.2.val
+    -> (first in catalog).val + (at 2 in catalog).val
 end
 
 say total
@@ -814,7 +814,7 @@ to print_nonzero x
 end
 
 to find_first limit
-    loop range 1 5
+    for each in range 1 5
         check it > limit
             say it
             -> return
@@ -823,7 +823,7 @@ to find_first limit
     say 99
 end
 
-loop range 1 4
+for each in range 1 4
     check it is 2
         print_nonzero 0
     else
@@ -853,15 +853,15 @@ to bump x as item
     -> item with val = x.val + 10
 end
 
-xs = list as item with
+xs = sequence as item with
     val = 1
     val = 5
     val = 2
 end
 
-doubled = loop range 1 3 -> it * 2
-bumped = loop xs where it.val >= 2 -> bump it
-say (sum doubled) + bumped.1.val + bumped.2.val
+doubled = for each in range 1 3 -> it * 2
+bumped = for each in xs where it.val >= 2 -> bump it
+say (sum doubled) + (first in bumped).val + (at 2 in bumped).val
 `
 	wasmBytes, err := CompileProgramToWasm(src, "")
 	if err != nil {
@@ -875,8 +875,8 @@ say (sum doubled) + bumped.1.val + bumped.2.val
 
 func TestWasmQuantifiersAnyAndNone(t *testing.T) {
 	src := `
-nums = list 3, 7, 11
-empty = list as number
+nums = sequence 3, 7, 11
+empty = sequence as number
 check any nums where it is 7
     say "any_hit"
 end

@@ -256,7 +256,7 @@ func TestStrictAsRuntimeErrors(t *testing.T) {
 			name:      "json array rejected for record def",
 			src:       "def user\n    id = 0\nend\narr = '[1, 2]' as json\nx = arr as user\n",
 			wantStage: "TypeError",
-			wantSub:   `Cannot validate list as user: expected structured map or user record`,
+			wantSub:   `Cannot validate sequence as user: expected structured map or user record`,
 		},
 		{
 			name:      "missing required field rejected for record def",
@@ -302,50 +302,50 @@ func TestStrictAsRuntimeErrors(t *testing.T) {
 }
 
 func TestUnifiedHomogeneousListValueSemantics(t *testing.T) {
-	// Rule 1: Every runtime list is *ListValue with inferred or explicit ElemType.
+	// Rule 1: Every runtime sequence is *SequenceValue with inferred or explicit ElemType.
 	val, err := EvalProgram("xs = range 1 3\n", &bytes.Buffer{})
 	if err != nil {
 		t.Fatalf("range eval failed: %v", err)
 	}
-	rangeLV, ok := val.(*ListValue)
-	if !ok || rangeLV.ElemType != "number" || len(rangeLV.Elements) != 3 {
-		t.Fatalf("expected *ListValue{ElemType: number, len: 3}, got %T %+v", val, val)
+	rangeLV, ok := val.(*SequenceValue)
+	if !ok || rangeLV.ElemType != "number" || rangeLV.Len() != 3 {
+		t.Fatalf("expected *SequenceValue{ElemType: number, len: 3}, got %T %+v", val, val)
 	}
 
-	val, err = EvalProgram("xs = list 10, 20\n", &bytes.Buffer{})
+	val, err = EvalProgram("xs = sequence 10, 20\n", &bytes.Buffer{})
 	if err != nil {
-		t.Fatalf("list literal eval failed: %v", err)
+		t.Fatalf("sequence literal eval failed: %v", err)
 	}
-	litLV, ok := val.(*ListValue)
-	if !ok || litLV.ElemType != "number" || len(litLV.Elements) != 2 {
-		t.Fatalf("expected *ListValue{ElemType: number, len: 2}, got %T %+v", val, val)
+	litLV, ok := val.(*SequenceValue)
+	if !ok || litLV.ElemType != "number" || litLV.Len() != 2 {
+		t.Fatalf("expected *SequenceValue{ElemType: number, len: 2}, got %T %+v", val, val)
 	}
 
 	val, err = EvalProgram("def p\n  x = 1\nend\ninst = p with x = 2\nfs = fields inst\n", &bytes.Buffer{})
 	if err != nil {
 		t.Fatalf("fields eval failed: %v", err)
 	}
-	fieldsLV, ok := val.(*ListValue)
-	if !ok || fieldsLV.ElemType != "text" || len(fieldsLV.Elements) != 1 {
-		t.Fatalf("expected *ListValue{ElemType: text, len: 1}, got %T %+v", val, val)
+	fieldsLV, ok := val.(*SequenceValue)
+	if !ok || fieldsLV.ElemType != "text" || fieldsLV.Len() != 1 {
+		t.Fatalf("expected *SequenceValue{ElemType: text, len: 1}, got %T %+v", val, val)
 	}
 
 	val, err = EvalProgram(`arr = '[1, 2]' as json`+"\n", &bytes.Buffer{})
 	if err != nil {
 		t.Fatalf("as json array failed: %v", err)
 	}
-	jsonLV, ok := val.(*ListValue)
-	if !ok || jsonLV.ElemType != "number" || len(jsonLV.Elements) != 2 {
-		t.Fatalf("expected *ListValue{ElemType: number, len: 2} from as json, got %T %+v", val, val)
+	jsonLV, ok := val.(*SequenceValue)
+	if !ok || jsonLV.ElemType != "number" || jsonLV.Len() != 2 {
+		t.Fatalf("expected *SequenceValue{ElemType: number, len: 2} from as json, got %T %+v", val, val)
 	}
 
 	val, err = EvalProgram(`arr = '[]' as json`+"\n", &bytes.Buffer{})
 	if err != nil {
 		t.Fatalf("as json empty array failed: %v", err)
 	}
-	emptyJSONLV, ok := val.(*ListValue)
-	if !ok || emptyJSONLV.ElemType != "" || len(emptyJSONLV.Elements) != 0 {
-		t.Fatalf("expected *ListValue{ElemType: \"\", len: 0} from empty as json, got %T %+v", val, val)
+	emptyJSONLV, ok := val.(*SequenceValue)
+	if !ok || emptyJSONLV.ElemType != "" || emptyJSONLV.Len() != 0 {
+		t.Fatalf("expected *SequenceValue{ElemType: \"\", len: 0} from empty as json, got %T %+v", val, val)
 	}
 
 	// Rule 1 & Rule 2 & Rule 3 & Rule 4 & Rule 5 via Ease source + checks.
@@ -357,7 +357,7 @@ end
 
 def team
     title  = ""
-    scores = list as number
+    scores = sequence as number
 end
 
 def particle
@@ -370,27 +370,27 @@ end
 def ticket = "vip" | "standard"
 
 test "Rule 1 & 2: strict list types and 'as' validation"
-    (list 1, 2) as number is list 1, 2
-    (list "vip", "standard") as ticket is list "vip", "standard"
+    (sequence 1, 2) as number is sequence 1, 2
+    (sequence "vip", "standard") as ticket is sequence "vip", "standard"
     raw_nums = '[1, 2, 3]' as json
-    raw_nums as number is list 1, 2, 3
+    raw_nums as number is sequence 1, 2, 3
     raw_words = '["a", "b"]' as json
-    raw_words as text is list "a", "b"
+    raw_words as text is sequence "a", "b"
     raw_users = '[{"id": 1, "name": "Ada"}, {"id": 2, "name": "Bob"}]' as json
     users = raw_users as user
     count users is 2
-    users.1 is user
-    users.1.name is "Ada"
-    users.2.id is 2
+    first in users is user
+    (first in users).name is "Ada"
+    (at 2 in users).id is 2
 
     raw_team = '{"title": "Red", "scores": [10, 20]}' as json
     t = raw_team as team
     t is team
-    t.scores is list 10, 20
+    t.scores is sequence 10, 20
 
-    (list "a", "b") as number is error
-    (list 1, 2) as text is error
-    (list "vip", "gold") as ticket is error
+    (sequence "a", "b") as number is error
+    (sequence 1, 2) as text is error
+    (sequence "vip", "gold") as ticket is error
     bad_nums = '[1, "bad"]' as json
     bad_nums as number is error
     bad_users = '[{"id": 1, "name": "Ada"}, {"id": 2}]' as json
@@ -400,39 +400,39 @@ test "Rule 1 & 2: strict list types and 'as' validation"
 end
 
 test "Rule 3: homogeneous list concatenation with append and vector +"
-    combined = append (list 1, 2) (list 3, 4)
-    combined is list 1, 2, 3, 4
-    combined2 = append (list as number) (list 5, 6)
-    combined2 is list 5, 6
+    combined = concat (sequence 1, 2) (sequence 3, 4)
+    combined is sequence 1, 2, 3, 4
+    combined2 = concat (sequence as number) (sequence 5, 6)
+    combined2 is sequence 5, 6
     empty_json = '[]' as json
-    combined3 = append (list 7, 8) empty_json
-    combined3 is list 7, 8
-    ((list 1, 2) + (list 3, 4)) is list 4, 6
-    append (list 1, 2) (list "a", "b") is error
-    append (list as number) (list as text) is error
-    ((list 1, 2) + (list "a", "b")) is error
+    combined3 = concat (sequence 7, 8) empty_json
+    combined3 is sequence 7, 8
+    ((sequence 1, 2) + (sequence 3, 4)) is sequence 4, 6
+    concat (sequence 1, 2) (sequence "a", "b") is error
+    concat (sequence as number) (sequence as text) is error
+    ((sequence 1, 2) + (sequence "a", "b")) is error
 end
 
 test "Rule 4: batch-with on record lists"
-    cloud = list as particle with
+    cloud = sequence as particle with
         x = 0, vx = 5, life = 20
         x = 10, vx = 2, life = 5
     end
     moved = update cloud with x = it.x + it.vx
     count moved is 2
-    moved.1 is particle
-    moved.1.x is 5
-    moved.2.x is 12
-    cloud.1.x is 0
+    first in moved is particle
+    (first in moved).x is 5
+    (at 2 in moved).x is 12
+    (first in cloud).x is 0
 
     p1 = particle with x = 1, vx = 3
     p2 = particle with x = 4, vx = 6
-    moved2 = update (list p1, p2) with x = it.x + it.vx
-    moved2.1.x is 4
-    moved2.2.x is 10
-    (append moved2 (list p1)).3.x is 1
+    moved2 = update (sequence p1, p2) with x = it.x + it.vx
+    (first in moved2).x is 4
+    (at 2 in moved2).x is 10
+    (at 3 in (concat moved2 (sequence p1))).x is 1
 
-    ((list 1, 2) with x = 1) is error
+    ((sequence 1, 2) with x = 1) is error
 end
 
 test "Rule 5: append type lock and value semantics under aliasing"
@@ -440,16 +440,16 @@ test "Rule 5: append type lock and value semantics under aliasing"
     a = append r 2
     b = append a 3
     c = append a 4
-    a is list 1, 2
-    b is list 1, 2, 3
-    c is list 1, 2, 4
+    a is sequence 1, 2
+    b is sequence 1, 2, 3
+    c is sequence 1, 2, 4
 
     dyn = '[]' as json
     dyn_num = append dyn 42
-    dyn_num is list 42
+    dyn_num is sequence 42
     count dyn is 0
     append dyn_num "bad" is error
-    bad_empty = list as number
+    bad_empty = sequence as number
     append bad_empty "bad" is error
 end
 `
@@ -466,11 +466,11 @@ end
 		name string
 		src  string
 	}{
-		{"cast list mismatch", `x = (list "a", "b") as number`},
+		{"cast list mismatch", `x = (sequence "a", "b") as number`},
 		{"cast mixed json array", "raw = '[1, \"bad\"]' as json\nx = raw as number\n"},
-		{"non-numeric list +", `x = (list 1, 2) + (list "a", "b")`},
-		{"append list mismatch", `x = append (list 1, 2) (list "a", "b")`},
-		{"append mismatch", "xs = list 1, 2\nys = append xs \"x\""},
+		{"non-numeric list +", `x = (sequence 1, 2) + (sequence "a", "b")`},
+		{"append list mismatch", `x = append (sequence 1, 2) (sequence "a", "b")`},
+		{"append mismatch", "xs = sequence 1, 2\nys = append xs \"x\""},
 	}
 	for _, tc := range typeErrCases {
 		_, err := EvalProgram(tc.src+"\n", &bytes.Buffer{})
@@ -486,7 +486,7 @@ def particle
     x = 0
     vx = 10
 end
-cloud = list as particle with
+cloud = sequence as particle with
     x = 1, vx = 2
 end
 moved = update cloud with x = it.x + it.vx
@@ -500,34 +500,25 @@ moved = update cloud with x = it.x + it.vx
 		t.Fatalf("ExecStatements failed: %v", err)
 	}
 	movedVal, ok := ev.global.Lookup("moved")
-	movedLV, isLV := movedVal.(*ListValue)
+	movedLV, isLV := movedVal.(*SequenceValue)
 	if !ok || !isLV || movedLV.ElemType != "particle" {
-		t.Fatalf("expected moved to be *ListValue{ElemType: particle}, got %#v", movedVal)
+		t.Fatalf("expected moved to be *SequenceValue{ElemType: particle}, got %#v", movedVal)
 	}
 
-	// Verify amortized O(1) append: linear chain reuses spare capacity; branching copies without aliasing corruption.
-	prealloc := make([]Value, 2, 8)
-	prealloc[0] = 1.0
-	prealloc[1] = 2.0
-	base := &ListValue{ElemType: "number", Elements: prealloc}
+	// Verify persistent immutability: branching appends never alias or corrupt each other.
+	base := NewSequence("number", 1.0, 2.0)
 	b1Val, handled, err := ev.callBuiltin("append", []Value{base, 3.0}, 1, 1)
 	if !handled || err != nil {
 		t.Fatalf("first append failed: handled=%v err=%v", handled, err)
 	}
-	b1 := b1Val.(*ListValue)
-	if &b1.Elements[0] != &base.Elements[0] {
-		t.Fatalf("expected linear first append to reuse spare slice capacity in O(1)")
-	}
+	b1 := b1Val.(*SequenceValue)
 	b2Val, handled, err := ev.callBuiltin("append", []Value{base, 4.0}, 1, 1)
 	if !handled || err != nil {
 		t.Fatalf("second branched append failed: handled=%v err=%v", handled, err)
 	}
-	b2 := b2Val.(*ListValue)
-	if &b2.Elements[0] == &b1.Elements[0] {
-		t.Fatalf("expected branched append on already-appended list to allocate a fresh backing array")
-	}
-	if b1.Elements[2] != 3.0 || b2.Elements[2] != 4.0 {
-		t.Fatalf("value semantics corrupted: b1=%v b2=%v", b1.Elements, b2.Elements)
+	b2 := b2Val.(*SequenceValue)
+	if base.Len() != 2 || b1.At(2) != 3.0 || b2.At(2) != 4.0 {
+		t.Fatalf("value semantics corrupted: base=%v b1=%v b2=%v", base.ToSlice(), b1.ToSlice(), b2.ToSlice())
 	}
 }
 
@@ -607,29 +598,29 @@ test "cast fallback comprehensive behavior"
   test_logical_or 9 9 is "no"
 
   # Batch lists + downstream where / sum + empty list
-  nums = (list "10", "bad", " -5.5 ", "1_000") as number or 0
-  nums is list 10, 0, -5.5, 0
+  nums = (sequence "10", "bad", " -5.5 ", "1_000") as number or 0
+  nums is sequence 10, 0, -5.5, 0
   sum nums is 4.5
   positives = nums where it > 0
   count positives is 1
-  count ((list " -2 ", "5", "nope", "12") as number or 0 where it > 0) is 2
+  count ((sequence " -2 ", "5", "nope", "12") as number or 0 where it > 0) is 2
 
-  lvls = (list "INFO", "TRACE", "ERROR") as Level or "WARN"
-  lvls is list "INFO", "WARN", "ERROR"
+  lvls = (sequence "INFO", "TRACE", "ERROR") as Level or "WARN"
+  lvls is sequence "INFO", "WARN", "ERROR"
 
-  codes = (list "200", "bad", "500") as HttpCode or 404
-  codes is list 200, 404, 500
+  codes = (sequence "200", "bad", "500") as HttpCode or 404
+  codes is sequence 200, 404, 500
 
-  empty_out = (list as text) as number or 99
+  empty_out = (sequence as text) as number or 99
   count empty_out is 0
 
   raw_json_list = '[1, "bad", null, "4"]' as json
   json_nums = raw_json_list as number or -1
-  json_nums is list 1, -1, -1, 4
+  json_nums is sequence 1, -1, -1, 4
 
   # Errors that must NOT be masked by 'or'
   "abc" as number is error
-  (list "a", "b") as number is error
+  (sequence "a", "b") as number is error
   (1 / 0) as number or 0 is error
 end
 `
@@ -651,10 +642,10 @@ end
 
 a = "42" as number or make_default "scalar_ok"
 b = "bad" as number or make_default "scalar_bad"
-c = (list "1", "2", "3") as number or make_default "list_ok"
-d = (list "1", "x", "y", "z") as number or make_default "list_bad"
+c = (sequence "1", "2", "3") as number or make_default "list_ok"
+d = (sequence "1", "x", "y", "z") as number or make_default "list_bad"
 
-say "{a}|{b}|{count c}|{d.1},{d.2},{d.3},{d.4}"
+say "{a}|{b}|{count c}|{first in d},{at 2 in d},{at 3 in d},{at 4 in d}"
 `
 		var out bytes.Buffer
 		if _, err := EvalProgram(src, &out); err != nil {

@@ -28,6 +28,9 @@ const (
 	TOK_OF     TokenType = "of"
 	TOK_ELSE   TokenType = "else"
 	TOK_LOOP   TokenType = "loop"
+	TOK_FOR    TokenType = "for"
+	TOK_IN     TokenType = "in"
+	TOK_AT     TokenType = "at"
 	TOK_SWARM  TokenType = "swarm"
 	TOK_SPAWN  TokenType = "spawn"
 	TOK_INBOX  TokenType = "inbox"
@@ -39,9 +42,9 @@ const (
 	TOK_ANY    TokenType = "any"
 	TOK_NONE   TokenType = "none"
 
-	TOK_TEXT      TokenType = "text"
-	TOK_NUMBER_KW TokenType = "number"
-	TOK_LIST_KW   TokenType = "list"
+	TOK_TEXT        TokenType = "text"
+	TOK_NUMBER_KW   TokenType = "number"
+	TOK_SEQUENCE_KW TokenType = "sequence"
 
 	// Punctuation & Operators
 	TOK_ARROW  TokenType = "->"
@@ -66,34 +69,37 @@ const (
 )
 
 var keywords = map[string]TokenType{
-	"to":     TOK_TO,
-	"import": TOK_IMPORT,
-	"def":    TOK_DEF,
-	"with":   TOK_WITH,
-	"where":  TOK_WHERE,
-	"update": TOK_UPDATE,
-	"end":    TOK_END,
-	"test":   TOK_TEST,
-	"check":  TOK_CHECK,
-	"is":     TOK_IS,
-	"say":    TOK_SAY,
-	"as":     TOK_AS,
-	"of":     TOK_OF,
-	"else":   TOK_ELSE,
-	"loop":   TOK_LOOP,
-	"swarm":  TOK_SWARM,
-	"spawn":  TOK_SPAWN,
-	"inbox":  TOK_INBOX,
-	"take":   TOK_TAKE,
-	"match":  TOK_MATCH,
-	"and":    TOK_AND,
-	"or":     TOK_OR,
-	"not":    TOK_NOT,
-	"any":    TOK_ANY,
-	"none":   TOK_NONE,
-	"text":   TOK_TEXT,
-	"number": TOK_NUMBER_KW,
-	"list":   TOK_LIST_KW,
+	"to":       TOK_TO,
+	"import":   TOK_IMPORT,
+	"def":      TOK_DEF,
+	"with":     TOK_WITH,
+	"where":    TOK_WHERE,
+	"update":   TOK_UPDATE,
+	"end":      TOK_END,
+	"test":     TOK_TEST,
+	"check":    TOK_CHECK,
+	"is":       TOK_IS,
+	"say":      TOK_SAY,
+	"as":       TOK_AS,
+	"of":       TOK_OF,
+	"else":     TOK_ELSE,
+	"loop":     TOK_LOOP,
+	"for":      TOK_FOR,
+	"in":       TOK_IN,
+	"at":       TOK_AT,
+	"swarm":    TOK_SWARM,
+	"spawn":    TOK_SPAWN,
+	"inbox":    TOK_INBOX,
+	"take":     TOK_TAKE,
+	"match":    TOK_MATCH,
+	"and":      TOK_AND,
+	"or":       TOK_OR,
+	"not":      TOK_NOT,
+	"any":      TOK_ANY,
+	"none":     TOK_NONE,
+	"text":     TOK_TEXT,
+	"number":   TOK_NUMBER_KW,
+	"sequence": TOK_SEQUENCE_KW,
 }
 
 // StringSegment represents either literal text or an embedded `{expr}` slice inside an interpolated string.

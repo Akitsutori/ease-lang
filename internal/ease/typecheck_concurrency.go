@@ -110,9 +110,9 @@ func (v *typeValidator) exprContainsSpawn(e Expr, visited map[string]bool) bool 
 		return v.exprContainsSpawn(ex.Target, visited) || v.exprContainsSpawn(ex.Fallback, visited)
 	case *FieldExpr:
 		return v.exprContainsSpawn(ex.Target, visited)
-	case *IndexExpr:
-		return v.exprContainsSpawn(ex.Target, visited) || v.exprContainsSpawn(ex.Index, visited)
-	case *ListExpr:
+	case *LookupExpr:
+		return v.exprContainsSpawn(ex.Target, visited) || v.exprContainsSpawn(ex.Index, visited) || v.exprContainsSpawn(ex.Fallback, visited)
+	case *SequenceExpr:
 		for _, el := range ex.Elements {
 			if v.exprContainsSpawn(el, visited) {
 				return true
@@ -122,13 +122,11 @@ func (v *typeValidator) exprContainsSpawn(e Expr, visited map[string]bool) bool 
 		if v.exprContainsSpawn(ex.Base, visited) {
 			return true
 		}
-		for _, u := range ex.Updates {
-			if v.exprContainsSpawn(u.Value, visited) {
+		for _, ent := range ex.Entries {
+			if ent.Field == "" && v.exprContainsSpawn(ent.Key, visited) {
 				return true
 			}
-		}
-		for _, u := range ex.IndexUpdates {
-			if v.exprContainsSpawn(u.Index, visited) || v.exprContainsSpawn(u.Value, visited) {
+			if v.exprContainsSpawn(ent.Value, visited) {
 				return true
 			}
 		}
@@ -404,8 +402,8 @@ func (v *typeValidator) checkTypedElementValue(elemType string, valExpr Expr, ac
 	if valSt.inboxElemType != "" {
 		return newError("TypeError", vLine, vCol, v.source, fmt.Sprintf("Cannot %s inbox into %s of %s", actionLabel, containerLabel, elemType), fmt.Sprintf("Provide a value of type %q.", elemType))
 	}
-	if valSt.listElemType != "" && elemType != "list" {
-		return newError("TypeError", vLine, vCol, v.source, fmt.Sprintf("Cannot %s list of %s into %s of %s", actionLabel, valSt.listElemType, containerLabel, elemType), fmt.Sprintf("Provide a value of type %q.", elemType))
+	if valSt.listElemType != "" && elemType != "sequence" {
+		return newError("TypeError", vLine, vCol, v.source, fmt.Sprintf("Cannot %s sequence of %s into %s of %s", actionLabel, valSt.listElemType, containerLabel, elemType), fmt.Sprintf("Provide a value of type %q.", elemType))
 	}
 	if elemType == "number" || elemType == "text" {
 		if valSt.exactRecord != "" {

@@ -58,7 +58,7 @@ end
 # 6. Schleifen-Hilfsfunktionen für Negativtests
 to bad_loop x
     seen = 0
-    loop x
+    for each in x
         seen = seen + it
     end
     -> seen
@@ -66,7 +66,7 @@ end
 
 to bad_loop_range a b
     seen = 0
-    loop range a b
+    for each in range a b
         seen = seen + it
     end
     -> seen
@@ -99,12 +99,12 @@ test "Happy Paths gemäß README"
     user_map as api_user is api_user
     '{"id": 7, "msg": "hi\n{raw}"}' as json is not text
 
-    scores = list 10, 25, 40
-    scores.1 is 10
+    scores = sequence 10, 25, 40
+    first in scores is 10
     5 % 0.5 is 0
-    empty_nums = list as number
+    empty_nums = sequence as number
     count empty_nums is 0
-    range 1 3 is list 1, 2, 3
+    range 1 3 is sequence 1, 2, 3
 end
 
 # ============================================================================
@@ -119,15 +119,15 @@ test "Funktionen & Aufrufe: 10 Negativtests"
     add hero 1 is error
     ((1 > 0) + 1) is error
     ((1 > 0) + (1 < 0)) is error
-    ((list 1, 2) + (list 3, 4, 5)) is error
-    ((list "a") + (list "b")) is error
+    ((sequence 1, 2) + (sequence 3, 4, 5)) is error
+    ((sequence "a") + (sequence "b")) is error
 end
 
 test "Records, with & Unions: 10 Negativtests"
     (42 with x = 1) is error
     ("hi" with x = 1) is error
     ((1 > 0) with x = 1) is error
-    ((list 1) with x = 1) is error
+    ((sequence 1) with x = 1) is error
     (hero with mana = 50) is error
     (hero with state = "flying") is error
     (hero with state = 123) is error
@@ -150,7 +150,7 @@ end
 test "Striktes as Casting & as json (Ausgang B): 10 Negativtests"
     "abc" as number is error
     "" as number is error
-    (list "a", "b") as number is error
+    (sequence "a", "b") as number is error
     "pending" as ticket is error
     123 as ticket is error
     '{"id": 7, "name": "Gast", "role": "admin"}' as api_user is error
@@ -169,16 +169,16 @@ test "Striktes as Casting & as json (Ausgang B): 10 Negativtests"
 end
 
 test "Listen, Schleifen & Built-ins: 10 Negativtests"
-    xs = list 10, 20
-    typed = list as number
-    xs.99 is error
-    (42).1 is error
-    (list 10, "hi") is error
+    xs = sequence 10, 20
+    typed = sequence as number
+    at 99 in xs is error
+    first in 42 is error
+    (sequence 10, "hi") is error
     append typed "bad" is error
     bad_loop 42 is error
     bad_loop "3" is error
     bad_loop_range 1 "x" is error
-    xs.(1.5) is error
+    at 1.5 in xs is error
     10 / 0 is error
     5 % 0 is error
     ("abc" as number) is error

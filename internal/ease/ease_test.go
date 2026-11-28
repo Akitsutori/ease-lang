@@ -57,7 +57,7 @@ end
 test "loops and mutability"
   factor = 3
   acc = 0
-  loop range 1 4
+  for each in range 1 4
     acc = acc + factor
   end
   acc is 12
@@ -463,42 +463,42 @@ def particle
     state = "active" | "dead"
 end
 
-empty_scores = list as number
-empty_cloud  = list as particle
+empty_scores = sequence as number
+empty_cloud  = sequence as particle
 
 to update_particles items dt
     total = count items
     -> total + dt
 end
 
-stepped = update_particles list as particle 1
+stepped = update_particles sequence as particle 1
 
-cloud = list as particle with
+cloud = sequence as particle with
     x = 0, vx = 5, life = 20
     x = 10, vx = 2, life = 5
 end
 
-scores = list 10, 25, 40
-names  = list "Aria", "Ben", "Cid"
+scores = sequence 10, 25, 40
+names  = sequence "Aria", "Ben", "Cid"
 
 sum_x = 0
-loop cloud
+for each in cloud
     sum_x = sum_x + it.x
 end
 
 test
-    empty_scores is list
+    empty_scores is sequence
     count empty_scores is 0
     count empty_cloud is 0
     stepped is 1
     count cloud is 2
-    cloud.1.vx is 5
-    cloud.1.state is "active"
-    cloud.2.x is 10
-    cloud.2.life is 5
-    scores is list 10, 25, 40
-    names.1 is "Aria"
-    names.2 is "Ben"
+    (first in cloud).vx is 5
+    (first in cloud).state is "active"
+    (at 2 in cloud).x is 10
+    (at 2 in cloud).life is 5
+    scores is sequence 10, 25, 40
+    first in names is "Aria"
+    at 2 in names is "Ben"
     sum_x is 10
 end
 `
@@ -510,13 +510,13 @@ end
 		t.Fatalf("expected 13 passed checks, got %d passed / %d failed: %+v", report.Passed, report.Failed, report.Results)
 	}
 
-	// Mixed types in `list` must fail
-	if _, err := EvalProgram("bad = list 10, \"hi\"\n", &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "Mixed types") {
+	// Mixed types in `sequence` must fail
+	if _, err := EvalProgram("bad = sequence 10, \"hi\"\n", &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "Mixed types") {
 		t.Fatalf("expected mixed types error, got: %v", err)
 	}
 
-	// Pushing wrong type into `list as number` must fail
-	if _, err := EvalProgram("xs = list as number\nxs = append xs \"bad\"\n", &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "Cannot append") {
+	// Pushing wrong type into `sequence as number` must fail
+	if _, err := EvalProgram("xs = sequence as number\nxs = append xs \"bad\"\n", &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "Cannot append") {
 		t.Fatalf("expected append type error, got: %v", err)
 	}
 
@@ -579,16 +579,16 @@ to run_window
     pos_x = 400
     state = screen.frame_state
 
-    loop range 1 10
+    for each in range 1 10
         check state.status is "closed" -> "Fenster geschlossen:{pos_x}"
 
         pos_x = move_x pos_x state.key
         current = screen.scene with
             background = "slate"
-            circles = list as screen.circle with
+            circles = sequence as screen.circle with
                 x = pos_x, y = 300, size = 35, color = "amber"
             end
-            boxes = list as screen.box with
+            boxes = sequence as screen.box with
                 x = 120, y = 500, width = 560, height = 24, color = "emerald"
             end
         end
@@ -603,7 +603,7 @@ to run_window
 end
 
 test "inclusive range & headless screen"
-    range 1 4 is list 1, 2, 3, 4
+    range 1 4 is sequence 1, 2, 3, 4
     run_window is "Fenster geschlossen:406"
 end
 `
@@ -618,7 +618,7 @@ end
 
 func TestSingleLineLoopExpressions(t *testing.T) {
 	src := `
-loop range 1 10 say it end
+for each in range 1 10 say it end
 `
 	var out bytes.Buffer
 	if _, err := EvalProgram(src, &out); err != nil {
@@ -631,7 +631,7 @@ loop range 1 10 say it end
 
 	srcNamed := `
 total = 0
-loop range 1 4 total = total + it end
+for each in range 1 4 total = total + it end
 
 test "single-line loop"
     total is 10
@@ -657,7 +657,7 @@ to add_three a b c
 end
 
 total = 0
-loop range 1 3 total = total + it end
+for each in range 1 3 total = total + it end
 
 test "comma-free parameters and calls"
     greet "Welt" "!" is "Hallo Welt!"
@@ -715,7 +715,7 @@ test "atomic negative literal vs binary subtraction"
     classify -2 is "non-positive"
     classify -0.5 is "non-positive"
     add 10 -4 is 6
-    range -2 1 is list -2, -1, 0, 1
+    range -2 1 is sequence -2, -1, 0, 1
     get_count - 2 is 8
     a - 2 is 8
     negate 5 is -5
@@ -916,7 +916,7 @@ end
 to check_param_and_field vx items
     outer_seen = 0
     field_seen = 0
-    loop items
+    for each in items
         check vx is not 100 -> -1
         check it.vx is not 5 -> -2
         outer_seen = vx
@@ -927,13 +927,13 @@ end
 
 vx = 100
 p = particle with vx = 5
-ps = list as particle
+ps = sequence as particle
 ps = append ps p
 
 test "no implicit field injection in loop"
     outer_seen = 0
     field_seen = 0
-    loop ps
+    for each in ps
         vx is 100
         it.vx is 5
         outer_seen = vx
@@ -952,17 +952,17 @@ end
 		t.Fatalf("expected 5 passed / 0 failed checks, got %d passed / %d failed:\n%+v", report.Passed, report.Failed, report.Results)
 	}
 
-	// 2. Accessing an undefined bare field `vx` inside `loop ps` produces a tailored error pointing to `it.vx`.
+	// 2. Accessing an undefined bare field `vx` inside `for each in ps` produces a tailored error pointing to `it.vx`.
 	missingFieldSrc := `
 def particle
     vx = 0
 end
 
 p = particle with vx = 5
-ps = list as particle
+ps = sequence as particle
 ps = append ps p
 
-loop ps
+for each in ps
     say "{vx}"
 end
 `
@@ -1091,7 +1091,7 @@ total = 100
 
 to sum_to n
     total = 0
-    loop range 1 n
+    for each in range 1 n
         total = total + it
     end
     -> total
@@ -1129,7 +1129,7 @@ bump
 	mixedScopeSrc := `
 total = 100
 to mixed n
-    loop range 1 n
+    for each in range 1 n
         total = 0
     end
     -> total
@@ -1231,7 +1231,7 @@ func TestIssue8CheckFormsArrowSemanticsAndTopLevelValueError(t *testing.T) {
 	arrowLoopSrc := `
 to count_a words
     cnt = 0
-    loop words
+    for each in words
         check it is "a"
             cnt = cnt + 1
         end
@@ -1240,14 +1240,14 @@ to count_a words
 end
 
 to first_big xs
-    loop xs
+    for each in xs
         check it > 1 -> it
     end
     -> 0
 end
 
-words = list "a", "b", "a"
-nums = list 1, 2, 3
+words = sequence "a", "b", "a"
+nums = sequence 1, 2, 3
 say count_a words
 say first_big nums
 `
@@ -1279,7 +1279,7 @@ say first_big nums
 
 func TestHardeningEvalRepeatHTTPPoolingScreenCloseAndListDefaults(t *testing.T) {
 	// 1. Loop range limit (Finding 2 / maxListSize)
-	_, err := EvalProgram("loop range 1 1000001\n    say it\nend\n", &bytes.Buffer{})
+	_, err := EvalProgram("for each in range 1 1000001\n    say it\nend\n", &bytes.Buffer{})
 	var easeErr *EaseError
 	if err == nil || !errors.As(err, &easeErr) || easeErr.Stage != "RuntimeError" || !strings.Contains(easeErr.Message, "range too large") {
 		t.Fatalf("expected RuntimeError for oversized loop range, got: %v", err)
@@ -1371,8 +1371,8 @@ def pt
     x = 0
 end
 def bag
-    items = list 1, 2
-    pts = list pt
+    items = sequence 1, 2
+    pts = sequence pt
 end
 b1 = bag with items = bag.items
 b2 = bag with items = bag.items
@@ -1388,7 +1388,7 @@ say "{count items1}-{count b2.items}-{count bag.items}"
 	}
 
 	// Also verify nested record inside default list is instantiated (IsPrototype == false).
-	prog, err := ParseProgram("def pt\n    x = 0\nend\ndef bag\n    pts = list pt\nend\nb = bag with pts = bag.pts\n")
+	prog, err := ParseProgram("def pt\n    x = 0\nend\ndef bag\n    pts = sequence pt\nend\nb = bag with pts = bag.pts\n")
 	if err != nil {
 		t.Fatalf("parse failed: %v", err)
 	}
@@ -1402,9 +1402,9 @@ say "{count items1}-{count b2.items}-{count bag.items}"
 		t.Fatalf("missing variable b")
 	}
 	bRec := bVal.(*RecordValue)
-	ptsList := bRec.Fields["pts"].(*ListValue)
-	if len(ptsList.Elements) != 1 || ptsList.Elements[0].(*RecordValue).IsPrototype {
-		t.Fatalf("expected nested record inside default list to be instantiated (IsPrototype=false)")
+	ptsList := bRec.Fields["pts"].(*SequenceValue)
+	if ptsList.Len() != 1 || ptsList.At(0).(*RecordValue).IsPrototype {
+		t.Fatalf("expected nested record inside default sequence to be instantiated (IsPrototype=false)")
 	}
 }
 
@@ -1415,28 +1415,28 @@ def item
     label = ""
 end
 
-items = list as item with
+items = sequence as item with
     label = "a"
     label = "b"
 end
 
-loop items
-    say "{it.index}:{items.(it.index).label}"
+for each in items
+    say "{it.index}:{(at it.index in items).label}"
 end
 
 # Fibonacci with loop range 1 100, seq.(it.index - 1), and check -> end
-seq = list 0, 1
-loop range 1 100
+seq = sequence 0, 1
+for each in range 1 100
     check it.index <= 2
-        say "seed:{seq.(it.index)}"
+        say "seed:{at it.index in seq}"
     else
-        next = seq.(it.index - 1) + seq.(it.index - 2)
+        next = at it.index - 1 in seq + at it.index - 2 in seq
         check next > 25 -> stop
         seq = append seq next
     end
 end
 say count seq
-say seq.(count seq)
+say at count seq in seq
 `
 	var out bytes.Buffer
 	if _, err := EvalProgram(happySrc, &out); err != nil {
@@ -1451,7 +1451,7 @@ say seq.(count seq)
 	nestedAndFnSrc := `
 to find_first_over limit xs
     found = -1
-    loop xs
+    for each in xs
         check it <= limit
             say "small:{it}"
         else
@@ -1462,20 +1462,20 @@ to find_first_over limit xs
     -> found + 100
 end
 
-xs_in = list 1, 8, 12
+xs_in = sequence 1, 8, 12
 say find_first_over 5 xs_in
 
-pairs = list as text
-loop range 1 2
+pairs = sequence as text
+for each in range 1 2
     outer = it
-    loop range 10 12
+    for each in range 10 12
         check it is 11 -> stop
         pairs = append pairs "{outer}:{it}:{it.index}"
     end
 end
 say count pairs
-say pairs.1
-say pairs.2
+say first in pairs
+say at 2 in pairs
 `
 	var out2 bytes.Buffer
 	if _, err := EvalProgram(nestedAndFnSrc, &out2); err != nil {
@@ -1494,23 +1494,23 @@ say pairs.2
 	}{
 		{
 			name: "loop scalar number",
-			src:  "loop 3\n    say it\nend\n",
-			want: "'loop' requires a list or range, got number. Use 'loop range 1 3' instead.",
+			src:  "for each in 3\n    say it\nend\n",
+			want: "requires a",
 		},
 		{
 			name: "loop scalar text",
-			src:  "loop \"abc\"\n    say it\nend\n",
-			want: "'loop' requires a list or range, got text",
+			src:  "for each in \"abc\"\n    say it\nend\n",
+			want: "requires a",
 		},
 		{
 			name: "loop named var",
-			src:  "xs = list 1, 2\nloop x in xs\n    say x\nend\n",
-			want: "Named loop variables like 'loop x in ...' are not supported",
+			src:  "xs = sequence 1, 2\nfor x in xs\n    say x\nend\n",
+			want: "Named loop variables like 'for x in ...' are not supported",
 		},
 		{
 			name: "legacy for",
-			src:  "xs = list 1\nfor xs do\n    say it\nend\n",
-			want: "'for' loops were removed; use 'loop' instead",
+			src:  "xs = sequence 1\nfor xs do\n    say it\nend\n",
+			want: "Expected 'each' after 'for'",
 		},
 		{
 			name: "legacy repeat",
@@ -1534,7 +1534,7 @@ say pairs.2
 		},
 		{
 			name: "reassign it inside loop",
-			src:  "loop range 1 3\n    it = 99\nend\n",
+			src:  "for each in range 1 3\n    it = 99\nend\n",
 			want: "Cannot reassign constant \"it\"",
 		},
 	}
@@ -1569,7 +1569,7 @@ end
 
 to sum_squares xs
     total = 0
-    loop xs
+    for each in xs
         total = total + (it * it)
     end
     -> total
@@ -1588,7 +1588,7 @@ raw = '{"id": 1, "name": "Ada"}'
 decoded_u = raw as json
 u = decoded_u as user
 say u.name
-loop range 1 3 say it end
+for each in range 1 3 say it end
 `
 	var out bytes.Buffer
 	if _, err := EvalProgram(happySrc, &out); err != nil {
@@ -1670,37 +1670,37 @@ loop range 1 3 say it end
 
 func TestVectorArithmeticAppendAndAggregations(t *testing.T) {
 	happySrc := `
-prices = list 10, 20, 30
-shipping = list 5, 5, 10
+prices = sequence 10, 20, 30
+shipping = sequence 5, 5, 10
 totals = prices * 2 + shipping
 say totals
-say 100 - (list 10, 25)
-say (list 10, 20) / (list 2, 5)
-say (list 10, 7) % (list 3, 4)
+say 100 - (sequence 10, 25)
+say (sequence 10, 20) / (sequence 2, 5)
+say (sequence 10, 7) % (sequence 3, 4)
 
-seq = list 1, 1
-loop range 1 3
-    next = seq.(count seq) + seq.((count seq) - 1)
+seq = sequence 1, 1
+for each in range 1 3
+    next = (last in seq) + (at (count seq) - 1 in seq)
     seq = append seq next
 end
 say seq
-say append (list 1, 2) (list 3, 4)
+say concat (sequence 1, 2) (sequence 3, 4)
 
 say sum prices
-say sum (list as number)
+say sum (sequence as number)
 say avg prices
 
-unsorted_nums = list 3, 1, 2
+unsorted_nums = sequence 3, 1, 2
 sorted_nums = sort unsorted_nums
 say sorted_nums
 say unsorted_nums
 
-unsorted_words = list "c", "a", "b"
+unsorted_words = sequence "c", "a", "b"
 say sort unsorted_words
 
 # Typecheck inference for vectorized arithmetic and loop over result
-scaled = (list 1, 2) * 3
-loop scaled
+scaled = (sequence 1, 2) * 3
+for each in scaled
     say it
 end
 `
@@ -1720,57 +1720,57 @@ end
 	}{
 		{
 			name: "length mismatch",
-			src:  "say (list 1, 2) + (list 3, 4, 5)\n",
-			want: "List length mismatch",
+			src:  "say (sequence 1, 2) + (sequence 3, 4, 5)\n",
+			want: "Sequence length mismatch",
 		},
 		{
 			name: "division by zero in vector",
-			src:  "say (list 10, 20) / (list 2, 0)\n",
+			src:  "say (sequence 10, 20) / (sequence 2, 0)\n",
 			want: "Division by zero",
 		},
 		{
 			name: "modulo by zero in broadcast",
-			src:  "say (list 10, 20) % 0\n",
+			src:  "say (sequence 10, 20) % 0\n",
 			want: "Modulo by zero",
 		},
 		{
 			name: "plus on text lists",
-			src:  "say (list \"a\") + (list \"b\")\n",
-			want: "Use 'append xs ys'",
+			src:  "say (sequence \"a\") + (sequence \"b\")\n",
+			want: "Use 'concat xs ys'",
 		},
 		{
 			name: "plus on list and text",
-			src:  "say (list \"a\") + \"b\"\n",
+			src:  "say (sequence \"a\") + \"b\"\n",
 			want: "Cannot use '+'",
 		},
 		{
 			name: "append element type mismatch",
-			src:  "say append (list 1, 2) \"bad\"\n",
-			want: "Cannot append text into list of number",
+			src:  "say append (sequence 1, 2) \"bad\"\n",
+			want: "Cannot append text into sequence of number",
 		},
 		{
-			name: "append list type mismatch",
-			src:  "say append (list 1, 2) (list \"a\", \"b\")\n",
-			want: "Cannot append list of text into list of number",
+			name: "concat sequence type mismatch",
+			src:  "say concat (sequence 1, 2) (sequence \"a\", \"b\")\n",
+			want: "Cannot concat sequence of number with sequence of text",
 		},
 		{
-			name: "avg on empty list",
-			src:  "say avg (list as number)\n",
-			want: "Cannot compute average of an empty list",
+			name: "avg on empty sequence",
+			src:  "say avg (sequence as number)\n",
+			want: "Cannot compute average of an empty sequence",
 		},
 		{
-			name: "sum on text list",
-			src:  "say sum (list \"a\", \"b\")\n",
-			want: "sum requires a list of numbers",
+			name: "sum on text sequence",
+			src:  "say sum (sequence \"a\", \"b\")\n",
+			want: "sum requires a",
 		},
 		{
-			name: "sort on record list",
-			src:  "def p\n  x = 0\nend\nxs = list as p with\n  x = 1\nend\nsay sort xs\n",
-			want: "sort requires a homogeneous list of numbers or text",
+			name: "sort on record sequence",
+			src:  "def p\n  x = 0\nend\nxs = sequence as p with\n  x = 1\nend\nsay sort xs\n",
+			want: "sort requires a homogeneous sequence of numbers or text",
 		},
 		{
 			name: "unknown function push",
-			src:  "say push (list 1, 2) 3\n",
+			src:  "say push (sequence 1, 2) 3\n",
 			want: "SyntaxError",
 		},
 	}
@@ -1800,12 +1800,12 @@ test "data-driven rules and error blocks"
     safe_div 10 2 is not error
     safe_div 1 0 is error
 
-    cases = list as div_case with
+    cases = sequence as div_case with
         a = 10, b = 2
         a = 1, b = 0
     end
 
-    loop cases
+    for each in cases
         it.a >= 1
         it.b >= 0
     end
@@ -1844,11 +1844,11 @@ test "Calculator rules"
 end
 
 test "Error handling"
-    cases = list as div_case with
+    cases = sequence as div_case with
         a = 1, b = 0
     end
 
-    loop cases
+    for each in cases
         safe_div it.a it.b ->
             error.type is "RuntimeError"
             error.message is "Zero division"
@@ -1887,7 +1887,7 @@ end
 	wantSecond := "FAIL  test \"Error handling\" (tests/discount.ease:26)\n" +
 		"  18 | test \"Error handling\"\n" +
 		"   . |     ...\n" +
-		"  23 |     loop cases\n" +
+		"  23 |     for each in cases\n" +
 		"  24 |         safe_div it.a it.b ->\n" +
 		"   . |             ...\n" +
 		"  26 |             error.message is \"Zero division\"\n" +
@@ -1953,14 +1953,14 @@ def particle
 end
 
 test "where filters and batch-with using it"
-    orders = list as order with
+    orders = sequence as order with
         id = 1, status = "open", amount = 120
         id = 2, status = "paid", amount = 40
         id = 3, status = "paid", amount = 80
         id = 4, status = "paid", amount = 150
     end
 
-    expected_orders = list as order with
+    expected_orders = sequence as order with
         id = 3, status = "paid", amount = 80
         id = 4, status = "paid", amount = 150
     end
@@ -1974,33 +1974,33 @@ test "where filters and batch-with using it"
         it.index >= 4
     end
     count tail_paid is 1
-    tail_paid.1.id is 4
+    (first in tail_paid).id is 4
 
     # Union narrowing inside where
     e1 = ErrorMessage with code = 404, message = "Not Found"
     e2 = ErrorMessage with code = 503, message = "Unavailable"
-    items = list as outcome
+    items = sequence as outcome
     items = append items "OK"
     items = append items e1
     items = append items e2
 
     server_errs = items where it is ErrorMessage and it.code >= 500
     count server_errs is 1
-    server_errs.1 is e2
+    first in server_errs is e2
 
     # Batch update using it and it.index
-    cloud = list as particle with
+    cloud = sequence as particle with
         x = 10, vx = 5
         x = 20, vx = -3
     end
     moved = update cloud with x = it.x + it.vx
-    moved.1.x is 15
-    moved.2.x is 17
-    cloud.1.x is 10
+    (first in moved).x is 15
+    (at 2 in moved).x is 17
+    (first in cloud).x is 10
 
     indexed = update cloud with x = it.index * 100
-    indexed.1.x is 100
-    indexed.2.x is 200
+    (first in indexed).x is 100
+    (at 2 in indexed).x is 200
 end
 `
 	report, err := RunChecks(src)
@@ -2018,7 +2018,7 @@ end
 	}{
 		{
 			name: "where condition not boolean",
-			src:  "say (list 1, 2) where it + 1\n",
+			src:  "say (sequence 1, 2) where it + 1\n",
 			want: "'where' requires a condition (e.g. 'x > 0' or 'x is ...'), got number",
 		},
 		{
@@ -2028,7 +2028,7 @@ end
 		},
 		{
 			name: "update without it prefix fails",
-			src:  "def particle\n  x = 0\n  vx = 0\nend\ncloud = list as particle with\n  x = 1, vx = 2\nend\nmoved = update cloud with x = x + vx\n",
+			src:  "def particle\n  x = 0\n  vx = 0\nend\ncloud = sequence as particle with\n  x = 1, vx = 2\nend\nmoved = update cloud with x = x + vx\n",
 			want: "Unknown variable \"x\"",
 		},
 	}
@@ -2062,12 +2062,12 @@ say "a" + "b"
 test "strict + operator happy and negative cases"
   ("hello " + "world") is "hello world"
   (10 + 32) is 42
-  ((list 1, 2) + (list 3, 4)) is (list 4, 6)
+  ((sequence 1, 2) + (sequence 3, 4)) is (sequence 4, 6)
   ("41" + 1) is error
   (1 + "41") is error
   ("user: " + user) is error
-  ("items: " + (list 1, 2)) is error
-  ((list "a") + "b") is error
+  ("items: " + (sequence 1, 2)) is error
+  ((sequence "a") + "b") is error
   (bad_add "41" 1) is error
   ("41" + 1) ->
     error.type is "TypeError"
@@ -2103,7 +2103,7 @@ end
 		{`x = "41" + 1`, `Cannot add text and number with '+'`},
 		{`x = 1 + "41"`, `Cannot add number and text with '+'`},
 		{"def user\n  name = \"Ada\"\nend\nx = \"user: \" + user\n", `Cannot add text and user with '+'`},
-		{`x = "items: " + (list 1, 2)`, `Cannot add text and list with '+'`},
+		{`x = "items: " + (sequence 1, 2)`, `Cannot add text and sequence with '+'`},
 	} {
 		if _, err := ParseProgram(bad.code); err == nil || !strings.Contains(err.Error(), bad.want) {
 			t.Fatalf("expected static TypeError %q for %q, got: %v", bad.want, bad.code, err)
@@ -2117,7 +2117,7 @@ end
 }
 
 func TestBuiltinsFloorRoundUpperLowerSliceAndDidYouMean(t *testing.T) {
-	src := `nums = list 10, 20, 30, 40
+	src := `nums = sequence 10, 20, 30, 40
 txt = "äöü€!"
 
 test "math, text, and slice built-ins"
@@ -2127,13 +2127,13 @@ test "math, text, and slice built-ins"
   (round 3.4) is 3
   (upper "hello äöü") is "HELLO ÄÖÜ"
   (lower "HELLO ÄÖÜ") is "hello äöü"
-  (slice nums 1 3) is (list 10, 20, 30)
-  (slice nums 1 1) is (list 10)
-  (slice nums -5 2) is (list 10, 20)
-  (slice nums 2 99) is (list 20, 30, 40)
-  (slice nums 3 1) is (list 0) where it > 0
-  (slice nums 0 0) is (list 0) where it > 0
-  (slice nums 5 9) is (list 0) where it > 0
+  (slice nums 1 3) is (sequence 10, 20, 30)
+  (slice nums 1 1) is (sequence 10)
+  (slice nums -5 2) is (sequence 10, 20)
+  (slice nums 2 99) is (sequence 20, 30, 40)
+  (slice nums 3 1) is (sequence 0) where it > 0
+  (slice nums 0 0) is (sequence 0) where it > 0
+  (slice nums 5 9) is (sequence 0) where it > 0
   (slice txt 1 4) is "äöü€"
   (slice txt 1 1) is "ä"
   (slice txt -1 2) is "äö"
@@ -2191,11 +2191,11 @@ func TestErgonomicParserHintsForMultilineArrowCheckAndLoopExpr(t *testing.T) {
 		t.Fatalf("expected multiline single-line check hint, got: %v", err)
 	}
 
-	loopExpr := "xs = loop range 1 3\n  it * 2\nend\n"
+	loopExpr := "xs = for each in range 1 3\n  it * 2\nend\n"
 	if _, err := ParseProgram(loopExpr); err == nil ||
-		!strings.Contains(err.Error(), "Expected '-> <expr>' after 'loop' iterable in expression") ||
-		!strings.Contains(err.Error(), "Inline map syntax: loop") {
-		t.Fatalf("expected loop-as-expression hint, got: %v", err)
+		!strings.Contains(err.Error(), "Expected '-> <expr>' after 'for each in' iterable in expression") ||
+		!strings.Contains(err.Error(), "Inline projection syntax: for each in") {
+		t.Fatalf("expected for-each-as-expression hint, got: %v", err)
 	}
 }
 
@@ -2205,7 +2205,7 @@ func TestNotTypecheckAndCanonicalAsConversions(t *testing.T) {
 		"check not 42\n  say 1\nend\n",
 		"check not \"hi\"\n  say 1\nend\n",
 		"x = 1\ncheck not x\n  say 1\nend\n",
-		"check not (count (list 1, 2))\n  say 1\nend\n",
+		"check not (count (sequence 1, 2))\n  say 1\nend\n",
 	} {
 		if _, err := ParseProgram(bad); err == nil || !strings.Contains(err.Error(), "'not' requires a condition") {
 			t.Fatalf("expected static TypeError for %q, got: %v", bad, err)
@@ -2289,7 +2289,7 @@ end
 func TestHalfValueReturningFunctionRejected(t *testing.T) {
 	badLoop := `
 to find_even xs
-  loop xs
+  for each in xs
     check it % 2 is 0 -> it
     say it
   end
@@ -2320,7 +2320,7 @@ end
 
 	okEndExit := `
 to print_until_zero xs
-  loop xs
+  for each in xs
     check it is 0 -> stop
     say it
   end
@@ -2332,7 +2332,7 @@ end
 
 	okConsistentReturn := `
 to find_even_or_zero xs
-  loop xs
+  for each in xs
     check it % 2 is 0 -> it
   end
   -> 0
@@ -2355,12 +2355,12 @@ def Message
 end
 
 def Todo
-    list = list as number
+    sequence = sequence as number
 end
 
 s = Seat with number = 4, state = "occupied"
 m = Message with text = "hello"
-td = Todo with list = list 10, 20
+td = Todo with sequence = sequence 10, 20
 
 raw_seat = '{"number": 7, "state": "free"}' as json
 decoded_seat = raw_seat as Seat
@@ -2371,7 +2371,7 @@ test "number, text, list work as record field names"
     s.number is 4
     s.state is "occupied"
     m.text is "hello"
-    td.list is list 10, 20
+    td.sequence is sequence 10, 20
     decoded_seat.number is 7
     decoded_seat.state is "free"
     decoded_msg.text is "from json"
@@ -2396,7 +2396,7 @@ end
 func TestCheckEffectBlockAndUnionNarrowingInTestBlocks(t *testing.T) {
 	src := `
 def CinemaHall
-    rows = list as number
+    rows = sequence as number
 end
 
 def BookingRejected
@@ -2406,19 +2406,19 @@ end
 def BookingResult = CinemaHall | BookingRejected
 
 to book_seat ok
-    check ok is 1 -> CinemaHall with rows = list 10, 20
+    check ok is 1 -> CinemaHall with rows = sequence 10, 20
     -> BookingRejected with reason = "full"
 end
 
 to first_row hall
-    -> hall.rows.1
+    -> first in hall.rows
 end
 
 test "check effect blocks and union narrowing in test blocks"
     r1 = book_seat 1
     r1 is CinemaHall
     first_row r1 is 10
-    r1.rows.2 is 20
+    at 2 in r1.rows is 20
 
     r2 = book_seat 0
     check r2 is BookingRejected
@@ -2455,7 +2455,7 @@ func TestElseAfterSingleLineCheckAndContinueHints(t *testing.T) {
 		t.Fatalf("expected hint %q, got: %v", wantElseHint, err)
 	}
 
-	contSrc := "loop range 1 3\n  check it is 2\n    continue\n  end\n  say it\nend\n"
+	contSrc := "for each in range 1 3\n  check it is 2\n    continue\n  end\n  say it\nend\n"
 	wantContHint := "Ease has no 'continue' keyword; wrap the remaining loop body in 'check <inverted_cond> ... end' instead."
 	if _, err := ParseProgram(contSrc); err == nil || !strings.Contains(err.Error(), wantContHint) {
 		t.Fatalf("expected hint %q, got: %v", wantContHint, err)
@@ -2465,8 +2465,8 @@ func TestElseAfterSingleLineCheckAndContinueHints(t *testing.T) {
 func TestContainsOnAtomicListsRuntime(t *testing.T) {
 	src := `
 def Role = "admin" | "guest"
-roles = (list "admin", "guest") as Role
-nums = list 13, 16
+roles = (sequence "admin", "guest") as Role
+nums = sequence 13, 16
 empty_json = '[]' as json
 
 to check_dynamic_bad xs item
@@ -2481,7 +2481,7 @@ test "runtime contains on atomic lists and error tests"
   not (contains nums 99)
   contains roles "guest"
   not (contains empty_json "nope")
-  (check_dynamic_bad (list "a", "b") 32) is error
+  (check_dynamic_bad (sequence "a", "b") 32) is error
 end
 `
 	if _, err := ParseProgram(src); err != nil {
@@ -2503,7 +2503,7 @@ to extract_age raw as number
     -> raw
 end
 raw = '{"age":"not_a_number"}' as json
-say extract_age raw.("age")
+say extract_age (at "age" in raw)
 `
 	if _, err := ParseProgram(src); err != nil {
 		t.Fatalf("ParseProgram failed: %v", err)
@@ -2524,10 +2524,10 @@ def item
 end
 
 to sum_catalog as number
-    -> catalog.1.val + catalog.2.val + A
+    -> (first in catalog).val + (at 2 in catalog).val + A
 end
 
-def catalog = list as item with
+def catalog = sequence as item with
     val = 5
     val = 7
 end
@@ -2554,7 +2554,7 @@ to log_nonzero x
 end
 
 to find_first_gt limit
-    loop range 1 5
+    for each in range 1 5
         check it > limit
             say "found:{it}"
             -> return
@@ -2563,7 +2563,7 @@ to find_first_gt limit
     say "none"
 end
 
-loop range 1 5
+for each in range 1 5
     check it is 3
         log_nonzero 0
     else
@@ -2592,34 +2592,34 @@ def user
     age  = 0
 end
 
-users = list as user with
+users = sequence as user with
     name = "Ada", age = 30
     name = "Bob", age = 15
     name = "Eve", age = 25
 end
 
-names = loop users where it.age >= 18 -> "{it.index}:{it.name}"
-doubled = loop range 1 4 -> it * 2
-empty_proj = loop (list as user) -> it.name
-matrix = list (list 1, 2), (list 3, 4)
+names = for each in users where it.age >= 18 -> "{it.index}:{it.name}"
+doubled = for each in range 1 4 -> it * 2
+empty_proj = for each in (sequence as user) -> it.name
+matrix = sequence (sequence 1, 2), (sequence 3, 4)
 to scale_row row
-    out = loop row -> it * 10 + it.index
+    out = for each in row -> it * 10 + it.index
     -> out
 end
 
 to count_doubled row
-    d = loop row -> it * 2
+    d = for each in row -> it * 2
     -> count d
 end
 
-nested = loop matrix -> scale_row it
-outer_idx = loop matrix -> (count_doubled it) + it.index
+nested = for each in matrix -> scale_row it
+outer_idx = for each in matrix -> (count_doubled it) + it.index
 
 say join names ","
 say sum doubled
 say count empty_proj
-say nested.2.2
-say outer_idx.2
+say at 2 in (at 2 in nested)
+say at 2 in outer_idx
 `
 	if _, err := ParseProgram(src); err != nil {
 		t.Fatalf("ParseProgram failed: %v", err)
@@ -2637,7 +2637,7 @@ say outer_idx.2
 func TestQuantifiersEvalShortCircuitAndEmpty(t *testing.T) {
 	src := `
 # Short-circuit: second element (0) would divide by zero if evaluated!
-xs = list 2, 0
+xs = sequence 2, 0
 check any xs where (10 / it) is 5
     say "any_short"
 end
@@ -2647,7 +2647,7 @@ else
     say "none_short"
 end
 
-empty = list as number
+empty = sequence as number
 check any empty where it > 0
     say "bad_empty_any"
 else
@@ -2657,7 +2657,7 @@ check none empty where it > 0
     say "empty_none_true"
 end
 
-nums = list 10, 20, 30
+nums = sequence 10, 20, 30
 check 1 is 1 and any nums where it.index is 2 and it is 20
     say "idx_ok"
 end

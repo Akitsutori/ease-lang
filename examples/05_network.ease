@@ -62,14 +62,14 @@ test "import network, fetch/send interface & form vs. content"
     validate_age parse_age "200" is "Alter ist unrealistisch"
     validate_age parse_age "25" is 25
 
-    events = list as event with
+    events = sequence as event with
         kind = "click", x = 120, y = 240
         kind = "key", key = "Enter"
         kind = "unknown"
     end
     count events is 3
-    describe_event events.1 is "click@120,240"
-    describe_event events.2 is "key:Enter"
+    describe_event first in events is "click@120,240"
+    describe_event at 2 in events is "key:Enter"
 
     # Expliziter zweistufiger Weg: JSON-Parsing -> strikte Strukturprüfung (Pflichtfelder)
     raw_map = '{"id": 42, "name": "Gast", "role": "admin", "ignored": 1}' as json

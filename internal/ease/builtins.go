@@ -37,6 +37,7 @@ var builtinArities = map[string]int{
 	"load":           1,
 	"range":          2,
 	"append":         2,
+	"concat":         2,
 	"split":          2,
 	"join":           2,
 	"contains":       2,
@@ -126,12 +127,12 @@ func (ev *Evaluator) callBuiltin(name string, args []Value, line, col int) (Valu
 			return nil, true, newError("RuntimeError", line, col, ev.source, "count takes 1 argument", "")
 		}
 		switch v := args[0].(type) {
-		case *ListValue:
-			return float64(len(v.Elements)), true, nil
+		case *SequenceValue:
+			return float64(v.Len()), true, nil
 		case string:
 			return float64(len([]rune(v))), true, nil
 		default:
-			return nil, true, newError("RuntimeError", line, col, ev.source, fmt.Sprintf("count requires a list or text, got %s", TypeName(args[0])), "")
+			return nil, true, newError("RuntimeError", line, col, ev.source, fmt.Sprintf("count requires a sequence or text, got %s", TypeName(args[0])), "")
 		}
 
 	case "type":
@@ -175,106 +176,109 @@ func (ev *Evaluator) callBuiltin(name string, args []Value, line, col int) (Valu
 		for i := start; i <= end; i++ {
 			out = append(out, float64(i))
 		}
-		return &ListValue{ElemType: "number", Elements: out}, true, nil
+		return NewSequence("number", out...), true, nil
 
 	case "append":
 		if len(args) != 2 {
 			return nil, true, newError("RuntimeError", line, col, ev.source, "append takes 2 arguments", "")
 		}
-		listVal, ok := args[0].(*ListValue)
+		seqVal, ok := args[0].(*SequenceValue)
 		if !ok {
-			return nil, true, newError("TypeError", line, col, ev.source, fmt.Sprintf("append expects a list as first argument, got %s", TypeName(args[0])), "")
+			return nil, true, newError("TypeError", line, col, ev.source, fmt.Sprintf("append expects a sequence as first argument, got %s", TypeName(args[0])), "")
 		}
-		if otherList, isList := args[1].(*ListValue); isList && listVal.ElemType != "list" {
-			if listVal.ElemType != "" && otherList.ElemType != "" && listVal.ElemType != otherList.ElemType {
-				return nil, true, newError(
-					"TypeError",
-					line,
-					col,
-					ev.source,
-					fmt.Sprintf("Cannot append list of %s into list of %s", otherList.ElemType, listVal.ElemType),
-					"Both lists in 'append' must have compatible element types.",
-				)
-			}
-			elemType := listVal.ElemType
-			if elemType == "" {
-				elemType = otherList.ElemType
-			}
-			if elemType != "" && otherList.ElemType == "" {
-				for _, el := range otherList.Elements {
-					if !matchesListElemType(el, elemType, ev.global) {
-						return nil, true, newError(
-							"TypeError",
-							line,
-							col,
-							ev.source,
-							fmt.Sprintf("Cannot append %s into list of %s", structuredTypeName(el), elemType),
-							fmt.Sprintf("This list only accepts elements of type %q.", elemType),
-						)
-					}
-				}
-			}
-			if len(listVal.Elements)+len(otherList.Elements) > maxListSize {
-				return nil, true, newError(
-					"RuntimeError",
-					line,
-					col,
-					ev.source,
-					fmt.Sprintf("list size exceeds limit (%d elements)", maxListSize),
-					fmt.Sprintf("Keep lists within %d elements.", maxListSize),
-				)
-			}
-			var next []Value
-			if !listVal.pushed {
-				listVal.pushed = true
-				next = append(listVal.Elements, otherList.Elements...)
-			} else {
-				newLen := len(listVal.Elements) + len(otherList.Elements)
-				newCap := max(4, newLen)
-				next = make([]Value, newLen, newCap)
-				copy(next, listVal.Elements)
-				copy(next[len(listVal.Elements):], otherList.Elements)
-			}
-			return &ListValue{ElemType: elemType, Elements: next}, true, nil
-		}
-		if len(listVal.Elements) >= maxListSize {
+		if seqVal.Len() >= maxListSize {
 			return nil, true, newError(
 				"RuntimeError",
 				line,
 				col,
 				ev.source,
-				fmt.Sprintf("list size exceeds limit (%d elements)", maxListSize),
-				fmt.Sprintf("Keep lists within %d elements.", maxListSize),
+				fmt.Sprintf("sequence size exceeds limit (%d elements)", maxListSize),
+				fmt.Sprintf("Keep sequences within %d elements.", maxListSize),
 			)
 		}
 		gotType := structuredTypeName(args[1])
-		elemType := listVal.ElemType
+		elemType := seqVal.ElemType
 		if elemType != "" {
 			if !matchesListElemType(args[1], elemType, ev.global) {
+				hint := fmt.Sprintf("This sequence only accepts elements of type %q.", elemType)
+				if _, isSeq := args[1].(*SequenceValue); isSeq && elemType != "sequence" {
+					hint = "Use 'concat seq1 seq2' to combine two sequences; 'append' adds a single item."
+				}
 				return nil, true, newError(
 					"TypeError",
 					line,
 					col,
 					ev.source,
-					fmt.Sprintf("Cannot append %s into list of %s", gotType, elemType),
-					fmt.Sprintf("This list only accepts elements of type %q.", elemType),
+					fmt.Sprintf("Cannot append %s into sequence of %s", gotType, elemType),
+					hint,
 				)
 			}
 		} else {
 			elemType = gotType
 		}
-		var next []Value
-		if !listVal.pushed {
-			listVal.pushed = true
-			next = append(listVal.Elements, args[1])
-		} else {
-			newLen := len(listVal.Elements) + 1
-			newCap := max(4, newLen*2)
-			next = make([]Value, newLen, newCap)
-			copy(next, listVal.Elements)
-			next[len(listVal.Elements)] = args[1]
+		return seqVal.AppendWithType(args[1], elemType), true, nil
+
+	case "concat":
+		if len(args) != 2 {
+			return nil, true, newError("RuntimeError", line, col, ev.source, "concat takes 2 arguments", "")
 		}
-		return &ListValue{ElemType: elemType, Elements: next}, true, nil
+		leftSeq, ok1 := args[0].(*SequenceValue)
+		rightSeq, ok2 := args[1].(*SequenceValue)
+		if !ok1 || !ok2 {
+			return nil, true, newError(
+				"TypeError",
+				line,
+				col,
+				ev.source,
+				fmt.Sprintf("concat requires two sequences, got %s and %s", TypeName(args[0]), TypeName(args[1])),
+				"Example: concat (sequence 1, 2) (sequence 3, 4)",
+			)
+		}
+		if leftSeq.ElemType != "" && rightSeq.ElemType != "" && leftSeq.ElemType != rightSeq.ElemType {
+			return nil, true, newError(
+				"TypeError",
+				line,
+				col,
+				ev.source,
+				fmt.Sprintf("Cannot concat sequence of %s with sequence of %s", leftSeq.ElemType, rightSeq.ElemType),
+				"Both sequences in 'concat' must have compatible element types.",
+			)
+		}
+		elemType := leftSeq.ElemType
+		if elemType == "" {
+			elemType = rightSeq.ElemType
+		}
+		if elemType != "" && rightSeq.ElemType == "" {
+			var typeErr error
+			rightSeq.ForEach(func(_ int, el Value) bool {
+				if !matchesListElemType(el, elemType, ev.global) {
+					typeErr = newError(
+						"TypeError",
+						line,
+						col,
+						ev.source,
+						fmt.Sprintf("Cannot concat %s into sequence of %s", structuredTypeName(el), elemType),
+						fmt.Sprintf("This sequence only accepts elements of type %q.", elemType),
+					)
+					return false
+				}
+				return true
+			})
+			if typeErr != nil {
+				return nil, true, typeErr
+			}
+		}
+		if leftSeq.Len()+rightSeq.Len() > maxListSize {
+			return nil, true, newError(
+				"RuntimeError",
+				line,
+				col,
+				ev.source,
+				fmt.Sprintf("sequence size exceeds limit (%d elements)", maxListSize),
+				fmt.Sprintf("Keep sequences within %d elements.", maxListSize),
+			)
+		}
+		return leftSeq.Concat(rightSeq, elemType), true, nil
 
 	case "put":
 		if len(args) != 2 {
@@ -315,103 +319,107 @@ func (ev *Evaluator) callBuiltin(name string, args []Value, line, col int) (Valu
 		if len(args) != 1 {
 			return nil, true, newError("RuntimeError", line, col, ev.source, "sum takes 1 argument", "")
 		}
-		lv, ok := args[0].(*ListValue)
+		lv, ok := args[0].(*SequenceValue)
 		if !ok || !isNumericList(lv) {
 			return nil, true, newError(
 				"TypeError",
 				line,
 				col,
 				ev.source,
-				fmt.Sprintf("sum requires a list of numbers, got %s", describeListOrType(args[0])),
-				"Pass a numeric list, e.g. sum (list 1, 2, 3).",
+				fmt.Sprintf("sum requires a sequence of numbers, got %s", describeListOrType(args[0])),
+				"Pass a numeric sequence, e.g. sum (sequence 1, 2, 3).",
 			)
 		}
 		total := 0.0
-		for _, el := range lv.Elements {
+		lv.ForEach(func(_ int, el Value) bool {
 			total += el.(float64)
-		}
+			return true
+		})
 		return total, true, nil
 
 	case "avg":
 		if len(args) != 1 {
 			return nil, true, newError("RuntimeError", line, col, ev.source, "avg takes 1 argument", "")
 		}
-		lv, ok := args[0].(*ListValue)
+		lv, ok := args[0].(*SequenceValue)
 		if !ok || !isNumericList(lv) {
 			return nil, true, newError(
 				"TypeError",
 				line,
 				col,
 				ev.source,
-				fmt.Sprintf("avg requires a list of numbers, got %s", describeListOrType(args[0])),
-				"Pass a non-empty numeric list, e.g. avg (list 10, 20).",
+				fmt.Sprintf("avg requires a sequence of numbers, got %s", describeListOrType(args[0])),
+				"Pass a non-empty numeric sequence, e.g. avg (sequence 10, 20).",
 			)
 		}
-		if len(lv.Elements) == 0 {
+		if lv.Len() == 0 {
 			return nil, true, newError(
 				"RuntimeError",
 				line,
 				col,
 				ev.source,
-				"Cannot compute average of an empty list",
+				"Cannot compute average of an empty sequence",
 				"Check 'count xs > 0' before calling 'avg'.",
 			)
 		}
 		total := 0.0
-		for _, el := range lv.Elements {
+		lv.ForEach(func(_ int, el Value) bool {
 			total += el.(float64)
-		}
-		return total / float64(len(lv.Elements)), true, nil
+			return true
+		})
+		return total / float64(lv.Len()), true, nil
 
 	case "sort":
 		if len(args) != 1 {
 			return nil, true, newError("RuntimeError", line, col, ev.source, "sort takes 1 argument", "")
 		}
-		lv, ok := args[0].(*ListValue)
+		lv, ok := args[0].(*SequenceValue)
 		if !ok {
 			return nil, true, newError(
 				"TypeError",
 				line,
 				col,
 				ev.source,
-				fmt.Sprintf("sort requires a list of numbers or text, got %s", TypeName(args[0])),
-				"Pass a list of numbers or text, e.g. sort (list 3, 1, 2).",
+				fmt.Sprintf("sort requires a sequence of numbers or text, got %s", TypeName(args[0])),
+				"Pass a sequence of numbers or text, e.g. sort (sequence 3, 1, 2).",
 			)
 		}
-		if len(lv.Elements) == 0 {
-			return &ListValue{ElemType: lv.ElemType, Elements: []Value{}}, true, nil
+		if lv.Len() == 0 {
+			return NewSequence(lv.ElemType), true, nil
 		}
 		if isNumericList(lv) {
-			nums := make([]float64, len(lv.Elements))
-			for i, el := range lv.Elements {
+			nums := make([]float64, lv.Len())
+			lv.ForEach(func(i int, el Value) bool {
 				nums[i] = el.(float64)
-			}
+				return true
+			})
 			slices.Sort(nums)
 			out := make([]Value, len(nums))
 			for i, n := range nums {
 				out[i] = n
 			}
-			return &ListValue{ElemType: "number", Elements: out}, true, nil
+			return NewSequence("number", out...), true, nil
 		}
 		if isTextList(lv) {
-			strs := make([]string, len(lv.Elements))
-			for i, el := range lv.Elements {
+			strs := make([]string, lv.Len())
+			lv.ForEach(func(i int, el Value) bool {
 				strs[i] = el.(string)
-			}
+				return true
+			})
 			slices.Sort(strs)
 			out := make([]Value, len(strs))
 			for i, s := range strs {
 				out[i] = s
 			}
-			return &ListValue{ElemType: "text", Elements: out}, true, nil
+			return NewSequence("text", out...), true, nil
 		}
 		return nil, true, newError(
 			"TypeError",
 			line,
 			col,
 			ev.source,
-			fmt.Sprintf("sort requires a homogeneous list of numbers or text, got %s", describeListOrType(args[0])),
-			"Only number and text lists can be sorted directly.",
+			fmt.Sprintf("sort requires a homogeneous sequence of numbers or text, got %s", describeListOrType(args[0])),
+			"Only number and text sequences can be sorted directly.",
 		)
 
 	case "abs":
@@ -467,7 +475,7 @@ func (ev *Evaluator) callBuiltin(name string, args []Value, line, col int) (Valu
 			for i, k := range mv.Order {
 				out[i] = k
 			}
-			return &ListValue{ElemType: "text", Elements: out}, true, nil
+			return NewSequence("text", out...), true, nil
 		}
 		rec, ok := args[0].(*RecordValue)
 		if !ok {
@@ -477,7 +485,7 @@ func (ev *Evaluator) callBuiltin(name string, args []Value, line, col int) (Valu
 		for i, k := range rec.Order {
 			out[i] = k
 		}
-		return &ListValue{ElemType: "text", Elements: out}, true, nil
+		return NewSequence("text", out...), true, nil
 
 	case "split":
 		if len(args) != 2 {
@@ -495,7 +503,7 @@ func (ev *Evaluator) callBuiltin(name string, args []Value, line, col int) (Valu
 				line,
 				col,
 				ev.source,
-				fmt.Sprintf("split result exceeds list limit (%d elements)", maxListSize),
+				fmt.Sprintf("split result exceeds sequence limit (%d elements)", maxListSize),
 				fmt.Sprintf("Keep split results within %d elements.", maxListSize),
 			)
 		}
@@ -503,21 +511,22 @@ func (ev *Evaluator) callBuiltin(name string, args []Value, line, col int) (Valu
 		for i, p := range parts {
 			out[i] = p
 		}
-		return &ListValue{ElemType: "text", Elements: out}, true, nil
+		return NewSequence("text", out...), true, nil
 
 	case "join":
 		if len(args) != 2 {
 			return nil, true, newError("RuntimeError", line, col, ev.source, "join takes 2 arguments", "")
 		}
-		lv, ok1 := args[0].(*ListValue)
+		lv, ok1 := args[0].(*SequenceValue)
 		sep, ok2 := args[1].(string)
 		if !ok1 || !isTextList(lv) || !ok2 {
-			return nil, true, newError("TypeError", line, col, ev.source, fmt.Sprintf("join requires a list of text and a text separator, got %s and %s", describeListOrType(args[0]), TypeName(args[1])), "Example: join (list \"a\", \"b\") \"-\"")
+			return nil, true, newError("TypeError", line, col, ev.source, fmt.Sprintf("join requires a sequence of text and a text separator, got %s and %s", describeListOrType(args[0]), TypeName(args[1])), "Example: join (sequence \"a\", \"b\") \"-\"")
 		}
-		strs := make([]string, len(lv.Elements))
-		for i, el := range lv.Elements {
+		strs := make([]string, lv.Len())
+		lv.ForEach(func(i int, el Value) bool {
 			strs[i] = el.(string)
-		}
+			return true
+		})
 		return strings.Join(strs, sep), true, nil
 
 	case "trim":
@@ -581,17 +590,15 @@ func (ev *Evaluator) callBuiltin(name string, args []Value, line, col int) (Valu
 			return s - 1, e
 		}
 		switch target := args[0].(type) {
-		case *ListValue:
-			s, e := clampInclusiveBounds(len(target.Elements))
-			out := make([]Value, e-s)
-			copy(out, target.Elements[s:e])
-			return &ListValue{ElemType: target.ElemType, Elements: out}, true, nil
+		case *SequenceValue:
+			s, e := clampInclusiveBounds(target.Len())
+			return target.Slice(s, e), true, nil
 		case string:
 			runes := []rune(target)
 			s, e := clampInclusiveBounds(len(runes))
 			return string(runes[s:e]), true, nil
 		default:
-			return nil, true, newError("TypeError", line, col, ev.source, fmt.Sprintf("slice requires a list or text, got %s", TypeName(args[0])), "Example: slice \"hello\" 1 4")
+			return nil, true, newError("TypeError", line, col, ev.source, fmt.Sprintf("slice requires a sequence or text, got %s", TypeName(args[0])), "Example: slice \"hello\" 1 4")
 		}
 
 	case "replace":
@@ -620,33 +627,42 @@ func (ev *Evaluator) callBuiltin(name string, args []Value, line, col int) (Valu
 				return nil, true, newError("TypeError", line, col, ev.source, fmt.Sprintf("contains on text requires a text argument, got %s", TypeName(args[1])), "Example: check contains email \"@example.com\" -> ...")
 			}
 			return strings.Contains(container, sub), true, nil
-		case *ListValue:
+		case *SequenceValue:
 			if container.ElemType != "" && !isAtomicListElemType(container.ElemType, ev.global) {
-				return nil, true, newError("TypeError", line, col, ev.source, fmt.Sprintf("Cannot use 'contains' on list of %s; 'contains' only supports text or lists of atomic values", container.ElemType), "Use 'count (xs where it is ...) > 0' to query record lists.")
+				return nil, true, newError("TypeError", line, col, ev.source, fmt.Sprintf("Cannot use 'contains' on sequence of %s; 'contains' only supports text or sequences of atomic values", container.ElemType), "Use 'count (xs where it is ...) > 0' to query record sequences.")
 			}
 			if !isAtomicValue(args[1]) {
-				return nil, true, newError("TypeError", line, col, ev.source, fmt.Sprintf("Cannot use 'contains' with non-atomic %s", structuredTypeName(args[1])), "Use 'count (xs where it is ...) > 0' to query record lists.")
+				return nil, true, newError("TypeError", line, col, ev.source, fmt.Sprintf("Cannot use 'contains' with non-atomic %s", structuredTypeName(args[1])), "Use 'count (xs where it is ...) > 0' to query record sequences.")
 			}
 			if container.ElemType != "" {
 				if !matchesListElemType(args[1], container.ElemType, ev.global) {
 					if _, isUnion := lookupUnion(ev.global, container.ElemType); isUnion {
-						return nil, true, newError("TypeError", line, col, ev.source, fmt.Sprintf("Value %s is not valid for list union %q", formatScalarErrVal(args[1]), container.ElemType), fmt.Sprintf("Provide a valid member of union %s.", container.ElemType))
+						return nil, true, newError("TypeError", line, col, ev.source, fmt.Sprintf("Value %s is not valid for sequence union %q", formatScalarErrVal(args[1]), container.ElemType), fmt.Sprintf("Provide a valid member of union %s.", container.ElemType))
 					}
-					return nil, true, newError("TypeError", line, col, ev.source, fmt.Sprintf("Cannot check 'contains' for %s in list of %s", structuredTypeName(args[1]), container.ElemType), fmt.Sprintf("Provide a value of type %q.", container.ElemType))
+					return nil, true, newError("TypeError", line, col, ev.source, fmt.Sprintf("Cannot check 'contains' for %s in sequence of %s", structuredTypeName(args[1]), container.ElemType), fmt.Sprintf("Provide a value of type %q.", container.ElemType))
 				}
 			} else {
-				for _, el := range container.Elements {
+				var nonAtomicErr error
+				container.ForEach(func(_ int, el Value) bool {
 					if !isAtomicValue(el) {
-						return nil, true, newError("TypeError", line, col, ev.source, "Cannot use 'contains' on list containing non-atomic values", "Use 'count (xs where it is ...) > 0' to query record lists.")
+						nonAtomicErr = newError("TypeError", line, col, ev.source, "Cannot use 'contains' on sequence containing non-atomic values", "Use 'count (xs where it is ...) > 0' to query record sequences.")
+						return false
 					}
+					return true
+				})
+				if nonAtomicErr != nil {
+					return nil, true, nonAtomicErr
 				}
 			}
-			for _, el := range container.Elements {
+			found := false
+			container.ForEach(func(_ int, el Value) bool {
 				if ValuesEqual(el, args[1]) {
-					return true, true, nil
+					found = true
+					return false
 				}
-			}
-			return false, true, nil
+				return true
+			})
+			return found, true, nil
 		default:
 			return nil, true, newError("TypeError", line, col, ev.source, fmt.Sprintf("contains requires text or a list of atomic values, got %s", TypeName(args[0])), "Example: check contains roles \"admin\" -> ...")
 		}
@@ -786,7 +802,7 @@ func (ev *Evaluator) callBuiltin(name string, args []Value, line, col int) (Valu
 			}
 			elems[i] = norm.NFC.String(a)
 		}
-		return &ListValue{ElemType: "text", Elements: elems}, true, nil
+		return NewSequence("text", elems...), true, nil
 
 	case "sys_exit":
 		if ev.inSwarmWorker {
@@ -947,7 +963,7 @@ func jsonAnyToEase(v any) Value {
 				elemType = ""
 			}
 		}
-		return &ListValue{ElemType: elemType, Elements: out}
+		return NewSequence(elemType, out...)
 	case bool:
 		if x {
 			return "true"
@@ -1032,11 +1048,17 @@ func validateJSONEncodable(v Value) error {
 				return err
 			}
 		}
-	case *ListValue:
-		for _, el := range x.Elements {
+	case *SequenceValue:
+		var encErr error
+		x.ForEach(func(_ int, el Value) bool {
 			if err := validateJSONEncodable(el); err != nil {
-				return err
+				encErr = err
+				return false
 			}
+			return true
+		})
+		if encErr != nil {
+			return encErr
 		}
 	}
 	return nil
@@ -1068,47 +1090,54 @@ func easeValueToJSON(v Value) any {
 			out[k] = easeValueToJSON(val)
 		}
 		return out
-	case *ListValue:
-		out := make([]any, len(x.Elements))
-		for i, el := range x.Elements {
+	case *SequenceValue:
+		out := make([]any, x.Len())
+		x.ForEach(func(i int, el Value) bool {
 			out[i] = easeValueToJSON(el)
-		}
+			return true
+		})
 		return out
 	default:
 		return x
 	}
 }
 
-func isNumericList(lv *ListValue) bool {
+func isNumericList(lv *SequenceValue) bool {
 	if lv.ElemType != "" {
 		return lv.ElemType == "number"
 	}
-	for _, el := range lv.Elements {
-		if _, ok := el.(float64); !ok {
+	ok := true
+	lv.ForEach(func(_ int, el Value) bool {
+		if _, isNum := el.(float64); !isNum {
+			ok = false
 			return false
 		}
-	}
-	return true
+		return true
+	})
+	return ok
 }
 
-func isTextList(lv *ListValue) bool {
+func isTextList(lv *SequenceValue) bool {
 	if lv.ElemType != "" {
 		return lv.ElemType == "text"
 	}
-	for _, el := range lv.Elements {
-		if _, ok := el.(string); !ok {
+	ok := true
+	lv.ForEach(func(_ int, el Value) bool {
+		if _, isStr := el.(string); !isStr {
+			ok = false
 			return false
 		}
-	}
-	return true
+		return true
+	})
+	return ok
 }
 
 func describeListOrType(v Value) string {
-	if lv, ok := v.(*ListValue); ok {
+	if lv, ok := v.(*SequenceValue); ok {
 		if lv.ElemType != "" {
-			return "list of " + lv.ElemType
+			return "sequence of " + lv.ElemType
 		}
-		return "list"
+		return "sequence"
 	}
 	return TypeName(v)
 }
@@ -1140,7 +1169,7 @@ func (ev *Evaluator) evalLoad(pathStr, mode string, line, col int) (Value, error
 		for i, b := range raw {
 			out[i] = float64(b)
 		}
-		return &ListValue{ElemType: "number", Elements: out}, nil
+		return NewSequence("number", out...), nil
 	}
 
 	if !utf8.Valid(raw) {
@@ -1166,7 +1195,7 @@ func (ev *Evaluator) evalLoad(pathStr, mode string, line, col int) (Value, error
 	return ev.parseCSVText(text, fmt.Sprintf("CSV file %q", pathStr), line, col)
 }
 
-func (ev *Evaluator) parseCSVText(text, sourceLabel string, line, col int) (*ListValue, error) {
+func (ev *Evaluator) parseCSVText(text, sourceLabel string, line, col int) (*SequenceValue, error) {
 	reader := csv.NewReader(strings.NewReader(text))
 	records, err := reader.ReadAll()
 	if err != nil {
@@ -1197,7 +1226,7 @@ func (ev *Evaluator) parseCSVText(text, sourceLabel string, line, col int) (*Lis
 		}
 		rows = append(rows, &MapValue{Fields: fields, Order: order, FromCSV: true})
 	}
-	return &ListValue{Elements: rows}, nil
+	return NewSequence("", rows...), nil
 }
 
 func (ev *Evaluator) evalSave(pathStr string, data Value, format string, env *Env, line, col int) error {
@@ -1259,24 +1288,30 @@ func (ev *Evaluator) evalSave(pathStr string, data Value, format string, env *En
 		return nil
 
 	case "bytes":
-		lv, ok := data.(*ListValue)
+		lv, ok := data.(*SequenceValue)
 		if !ok {
-			return newError("TypeError", line, col, ev.source, fmt.Sprintf("save ... as bytes requires a list of byte numbers (0..255), got %s", TypeName(data)), "Example: save \"./out.bin\" byte_list as bytes")
+			return newError("TypeError", line, col, ev.source, fmt.Sprintf("save ... as bytes requires a sequence of byte numbers (0..255), got %s", TypeName(data)), "Example: save \"./out.bin\" byte_seq as bytes")
 		}
-		buf := make([]byte, len(lv.Elements))
-		for i, el := range lv.Elements {
+		buf := make([]byte, lv.Len())
+		var byteErr error
+		lv.ForEach(func(i int, el Value) bool {
 			n, isNum := el.(float64)
 			if !isNum || n != math.Trunc(n) || n < 0 || n > 255 {
-				return newError(
+				byteErr = newError(
 					"RuntimeError",
 					line,
 					col,
 					ev.source,
 					fmt.Sprintf("Byte value at index %d must be an integer in 0..255, got %s", i+1, FormatValue(el)),
-					"Pass a list of integer byte values (0..255) to 'save ... as bytes'.",
+					"Pass a sequence of integer byte values (0..255) to 'save ... as bytes'.",
 				)
+				return false
 			}
 			buf[i] = byte(int(n))
+			return true
+		})
+		if byteErr != nil {
+			return byteErr
 		}
 		if err := os.WriteFile(pathStr, buf, 0o644); err != nil {
 			return newError("RuntimeError", line, col, ev.source, fmt.Sprintf("Failed to save file %q: %v", pathStr, err), "Check that the target directory exists and is writable.")
@@ -1301,13 +1336,13 @@ func isAtomicListElemType(elemType string, env *Env) bool {
 	switch elemType {
 	case "", "number", "text":
 		return true
-	case "list", "map", "inbox":
+	case "sequence", "list", "map", "inbox":
 		return false
 	default:
 		if uVal, ok := lookupUnion(env, elemType); ok {
 			for _, opt := range uVal.Values {
 				switch opt.(type) {
-				case *RecordValue, *MapValue, *ListValue, *InboxValue:
+				case *RecordValue, *MapValue, *SequenceValue, *InboxValue:
 					return false
 				}
 			}

@@ -219,18 +219,19 @@ func (r *testRunner) runStmts(items []Stmt, env *Env) bool {
 				r.recordFail(c.Line, errMessage(err), fmt.Sprintf("Loop iterable error: %v", err))
 				return false
 			}
-			lv, ok := iterVal.(*ListValue)
+			lv, ok := iterVal.(*SequenceValue)
 			if !ok {
-				r.recordFail(c.Line, fmt.Sprintf("iterable = %s", FormatValue(iterVal)), fmt.Sprintf("'loop' requires a list, got %s", TypeName(iterVal)))
+				r.recordFail(c.Line, fmt.Sprintf("iterable = %s", FormatValue(iterVal)), fmt.Sprintf("'for each in' requires a sequence, got %s", TypeName(iterVal)))
 				return false
 			}
 			r.contextLines = append(r.contextLines, c.Line)
-			for idx, el := range lv.Elements {
+			lv.ForEach(func(idx int, el Value) bool {
 				loopEnv := NewEnv(env)
 				loopEnv.Define("it", el, false)
 				loopEnv.SetLoopIndex(float64(idx + 1))
 				r.runStmts(c.Body, loopEnv)
-			}
+				return true
+			})
 			r.contextLines = r.contextLines[:len(r.contextLines)-1]
 
 		case *CheckGuardStmt:
@@ -457,9 +458,10 @@ func (r *testRunner) buildVarsDetail(exprs []Expr, suffix string, env *Env) stri
 				}
 			}
 			walk(ex.Target)
-		case *IndexExpr:
+		case *LookupExpr:
 			walk(ex.Target)
 			walk(ex.Index)
+			walk(ex.Fallback)
 		case *UnaryExpr:
 			walk(ex.Right)
 		case *BinaryExpr:
@@ -471,12 +473,11 @@ func (r *testRunner) buildVarsDetail(exprs []Expr, suffix string, env *Env) stri
 			}
 		case *WithExpr:
 			walk(ex.Base)
-			for _, upd := range ex.Updates {
-				walk(upd.Value)
-			}
-			for _, upd := range ex.IndexUpdates {
-				walk(upd.Index)
-				walk(upd.Value)
+			for _, ent := range ex.Entries {
+				if ent.Field == "" {
+					walk(ent.Key)
+				}
+				walk(ent.Value)
 			}
 		case *WhereExpr:
 			walk(ex.Target)
@@ -501,7 +502,7 @@ func (r *testRunner) buildVarsDetail(exprs []Expr, suffix string, env *Env) stri
 			walk(ex.Target)
 		case *TypeCheckExpr:
 			walk(ex.Target)
-		case *ListExpr:
+		case *SequenceExpr:
 			for _, el := range ex.Elements {
 				walk(el)
 			}

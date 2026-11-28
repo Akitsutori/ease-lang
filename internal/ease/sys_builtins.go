@@ -123,19 +123,20 @@ func (ev *Evaluator) execSysRun(args []Value, line, col int) (Value, error) {
 		)
 	}
 
-	rawArgs, ok := rec.Fields["args"].(*ListValue)
+	rawArgs, ok := rec.Fields["args"].(*SequenceValue)
 	if !ok {
 		return nil, newError(
 			"RuntimeError",
 			line,
 			col,
 			ev.source,
-			"system:run requires command.args to be a list of text",
-			"Set 'args = list \"arg1\", \"arg2\"' (or 'list as text').",
+			"system:run requires command.args to be a sequence of text",
+			"Set 'args = sequence \"arg1\", \"arg2\"' (or 'sequence as text').",
 		)
 	}
-	cmdArgs := make([]string, len(rawArgs.Elements))
-	for i, el := range rawArgs.Elements {
+	cmdArgs := make([]string, rawArgs.Len())
+	for i := 0; i < rawArgs.Len(); i++ {
+		el := rawArgs.At(i)
 		s, ok := el.(string)
 		if !ok {
 			return nil, newError(

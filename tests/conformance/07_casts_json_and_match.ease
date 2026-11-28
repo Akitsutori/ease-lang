@@ -30,7 +30,7 @@ to classify_code raw as text
     -> kind
 end
 
-entries = match (list "INFO [200] up", "skip me", "WARN [503] slow")
+entries = match (sequence "INFO [200] up", "skip me", "WARN [503] slow")
     "{lvl as log_level} [{code as number}] {msg}" -> log_entry with level = lvl, code = code, msg = msg
 end
 
@@ -47,7 +47,7 @@ test "casts, fallback or, json two-step, and match forms"
     classify_code "7=7" is "eq:7"
     classify_code "7=8" is "miss"
     count entries is 2
-    entries.2.code is 503
+    (at 2 in entries).code is 503
     port is 8080
     parsed_lvl is "WARN"
     json_entry.code is 201

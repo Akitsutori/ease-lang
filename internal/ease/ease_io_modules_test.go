@@ -72,9 +72,9 @@ func TestUTF8ValidationNFCAndTextBuiltins(t *testing.T) {
 		"    -> \"rejected\"\n" +
 		"end\n\n" +
 		"test \"UTF-8, NFC, and text built-ins\"\n" +
-		"    split \"äöü👍\" \"\" is list \"ä\", \"ö\", \"ü\", \"👍\"\n" +
-		"    split \"a,b,c\" \",\" is list \"a\", \"b\", \"c\"\n" +
-		"    join (list \"a\", \"b\") \"-\" is \"a-b\"\n" +
+		"    split \"äöü👍\" \"\" is sequence \"ä\", \"ö\", \"ü\", \"👍\"\n" +
+		"    split \"a,b,c\" \",\" is sequence \"a\", \"b\", \"c\"\n" +
+		"    join (sequence \"a\", \"b\") \"-\" is \"a-b\"\n" +
 		"    trim \"  hi \\t\\n\" is \"hi\"\n" +
 		"    replace \"foo bar foo\" \"foo\" \"baz\" is \"baz bar baz\"\n\n" +
 		"    # NFD vs NFC canonical equivalence\n" +
@@ -82,22 +82,22 @@ func TestUTF8ValidationNFCAndTextBuiltins(t *testing.T) {
 		"    nfc = \"ä\"\n" +
 		"    nfd is nfc\n" +
 		"    count nfd is 1\n" +
-		"    nfd.1 is \"ä\"\n\n" +
+		"    first in nfd is \"ä\"\n\n" +
 		"    # contains as condition in check, where, and test (including is error)\n" +
 		"    classify_msg \"status: ok\" is \"accepted\"\n" +
 		"    classify_msg \"status: fail\" is \"rejected\"\n" +
 		"    contains \"hello world\" \"world\"\n" +
 		"    (contains 123 \"a\") is error\n" +
 		"    contains 123 \"a\" is error\n\n" +
-		"    users = list as user with\n" +
+		"    users = sequence as user with\n" +
 		"        email = \"ada@example.com\"\n" +
 		"        email = \"bob@other.org\"\n" +
 		"    end\n" +
 		"    matched = users where contains it.email \"@example.com\"\n" +
 		"    count matched is 1\n" +
-		"    matched.1.email is \"ada@example.com\"\n\n" +
+		"    (first in matched).email is \"ada@example.com\"\n\n" +
 		"    replace \"abc\" \"\" \"x\" is error\n" +
-		"    join (list 1, 2) \",\" is error\n" +
+		"    join (sequence 1, 2) \",\" is error\n" +
 		"end\n"
 
 	report, err := RunChecks(happySrc)
@@ -227,7 +227,7 @@ test "load, save, bytes, and CSV boundary mapping"
     load %q is "hello ä"
 
     # 2. Binary save & load as bytes (1:1 raw, including 0xFF/0xFE)
-    raw_bytes = list 0, 137, 80, 78, 71, 255, 254
+    raw_bytes = sequence 0, 137, 80, 78, 71, 255, 254
     save %q raw_bytes as bytes
     loaded_bytes = load %q as bytes
     loaded_bytes is raw_bytes
@@ -235,29 +235,29 @@ test "load, save, bytes, and CSV boundary mapping"
     # 3. CSV boundary mapping with mixed/non-ASCII headers (index + dynamic key)
     raw_rows = load %q as csv
     count raw_rows is 2
-    raw_rows.1.("Product Name") is "Mechanical Keyboard"
-    raw_rows.1.("单价 (EUR)") is "89.50"
+    at "Product Name" in (first in raw_rows) is "Mechanical Keyboard"
+    at "单价 (EUR)" in (first in raw_rows) is "89.50"
 
-    entries = list as sales_entry
-    loop raw_rows
+    entries = sequence as sales_entry
+    for each in raw_rows
         entry = sales_entry with
-            product = it.1
-            price   = it.2 as number
-            status  = it.3 as sale_status
+            product = at 1 in it
+            price   = at 2 in it as number
+            status  = at 3 in it as sale_status
         end
         entries = append entries entry
     end
 
     paid = entries where it.status is "paid"
     count paid is 1
-    paid.1.product is "Mechanical Keyboard"
-    paid.1.price is 89.5
+    (first in paid).product is "Mechanical Keyboard"
+    (first in paid).price is 89.5
 
     # 4. Direct CSV cast (`+"`as sales_entry`"+`) converts CSV numeric cells
     clean_rows = load %q as csv
     direct_entries = clean_rows as sales_entry
     count direct_entries is 2
-    direct_entries.1.price is 89.5
+    (first in direct_entries).price is 89.5
 
     # 5. Negative runtime assertions
     load %q is error
@@ -267,11 +267,11 @@ test "load, save, bytes, and CSV boundary mapping"
     load %q as csv is error
     nan_rows = load %q as csv
     nan_rows as sales_entry is error
-    raw_rows.1.99 is error
-    raw_rows.1.("missing") is error
-    save %q (list -1) as bytes is error
-    save %q (list 256) as bytes is error
-    save %q (list 1.5) as bytes is error
+    at 99 in (first in raw_rows) is error
+    at "missing" in (first in raw_rows) is error
+    save %q (sequence -1) as bytes is error
+    save %q (sequence 256) as bytes is error
+    save %q (sequence 1.5) as bytes is error
 end
 `, txtPath, txtPath, txtPath, txtPath, binPath, binPath, asiaCSVPath, cleanCSVPath,
 		badUTF8Path, badUTF8Path, badCSVPath, emptyCSVPath, dupCSVPath, nanCSVPath,
@@ -286,7 +286,7 @@ end
 	}
 
 	// Verify static TypeError when `as bytes` is used outside `load`/`save`.
-	if _, err := ParseProgram("x = (list 1, 2) as bytes\n"); err == nil || !strings.Contains(err.Error(), "can only be used with 'load <path> as bytes' or 'save <path> <data> as bytes'") {
+	if _, err := ParseProgram("x = (sequence 1, 2) as bytes\n"); err == nil || !strings.Contains(err.Error(), "can only be used with 'load <path> as bytes' or 'save <path> <data> as bytes'") {
 		t.Fatalf("expected static TypeError for bare 'as bytes', got: %v", err)
 	}
 
@@ -375,7 +375,7 @@ inv2 = billing.invoice with id = "INV-1", net = 100
 
 raw = '[{"id": "INV-2", "net": 200, "state": "paid"}]' as json
 typed_list = raw as billing.invoice
-first = typed_list.1
+first = first in typed_list
 
 res = (billing.invoice with id = "INV-3", net = 50) as billing.outcome
 res_label = ""
@@ -658,7 +658,7 @@ func TestSystemModuleArgsExitAndImmutability(t *testing.T) {
 	modSrc := `import system
 to first_arg
     check count system.arguments is 0 -> ""
-    -> system.arguments.1
+    -> first in system.arguments
 end
 `
 	if err := os.WriteFile(modPath, []byte(modSrc), 0o644); err != nil {
@@ -668,7 +668,7 @@ end
 	mainSrc := `import system
 import "./cli_mod.ease" as cli
 say count system.arguments
-say system.arguments.2
+say at 2 in system.arguments
 say cli:first_arg
 `
 	var out bytes.Buffer
@@ -769,7 +769,7 @@ func TestSystemRunExecutionAndValidation(t *testing.T) {
 test "system:run captures exit 0, non-zero process_report, and rejects invalid config"
     ok_cmd = system.command with
         program = "go"
-        args    = list "version"
+        args    = sequence "version"
     end
     ok_cmd.timeout is 30
     ok_cmd.max_mb is 10
@@ -781,7 +781,7 @@ test "system:run captures exit 0, non-zero process_report, and rejects invalid c
     # Non-zero exit code returns process_report (NOT RuntimeError)
     bad_sub = system.command with
         program = "go"
-        args    = list "no_such_subcommand_ease_test"
+        args    = sequence "no_such_subcommand_ease_test"
     end
     bad_rep = system:run bad_sub
     bad_rep is system.process_report

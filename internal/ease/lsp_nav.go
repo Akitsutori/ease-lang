@@ -473,7 +473,9 @@ func lspInferExprType(e Expr, sc *lspScopeInfo) string {
 	case *ProjectExpr:
 		srcT := lspInferExprType(ex.Source, sc)
 		prevIt, hadIt := sc.varTypes["it"]
-		if strings.HasPrefix(srcT, "list<") && strings.HasSuffix(srcT, ">") {
+		if strings.HasPrefix(srcT, "sequence<") && strings.HasSuffix(srcT, ">") {
+			sc.varTypes["it"] = srcT[9 : len(srcT)-1]
+		} else if strings.HasPrefix(srcT, "list<") && strings.HasSuffix(srcT, ">") {
 			sc.varTypes["it"] = srcT[5 : len(srcT)-1]
 		}
 		bodyT := lspInferExprType(ex.Body, sc)
@@ -483,22 +485,22 @@ func lspInferExprType(e Expr, sc *lspScopeInfo) string {
 			delete(sc.varTypes, "it")
 		}
 		if bodyT != "" {
-			return "list<" + bodyT + ">"
+			return "sequence<" + bodyT + ">"
 		}
-		return "list"
+		return "sequence"
 	case *CastExpr:
 		if ex.TypeName == "json" {
 			return "json"
 		}
 		if ex.TypeName == "csv" {
-			return "list<map>"
+			return "sequence<map>"
 		}
 		if ex.TypeName == "bytes" {
-			return "list<number>"
+			return "sequence<number>"
 		}
 		return ex.TypeName
-	case *TypedListExpr:
-		return "list<" + ex.ElemType + ">"
+	case *TypedSequenceExpr:
+		return "sequence<" + ex.ElemType + ">"
 	case *InboxExpr:
 		return "inbox<" + ex.ElemType + ">"
 	case *FieldExpr:
@@ -756,8 +758,8 @@ func (s *LSPServer) findWithFieldLocation(uri string, lines []string, prog *Prog
 			return
 		}
 		if we, ok := e.(*WithExpr); ok {
-			for _, u := range we.Updates {
-				if u.Name == tok.word && u.Line == tok.line && u.Col == tok.col {
+			for _, ent := range we.Entries {
+				if ent.Field != "" && ent.Field == tok.word && ent.Line == tok.line && ent.Col == tok.col {
 					foundBase = we.Base
 					return
 				}
@@ -1046,9 +1048,9 @@ func collectLocalSymbolRefs(uri string, prog *Program, lines []string, name stri
 				add(ex.Line, ex.Col, nameLen)
 			}
 		case *WithExpr:
-			for _, u := range ex.Updates {
-				if u.Name == name {
-					add(u.Line, u.Col, nameLen)
+			for _, ent := range ex.Entries {
+				if ent.Field == name {
+					add(ent.Line, ent.Col, nameLen)
 				}
 			}
 		case *UpdateExpr:
@@ -1065,7 +1067,7 @@ func collectLocalSymbolRefs(uri string, prog *Program, lines []string, name stri
 			if ex.TypeName == name {
 				add(ex.Line, ex.Col, nameLen)
 			}
-		case *TypedListExpr:
+		case *TypedSequenceExpr:
 			if ex.ElemType == name && ex.TypeLine > 0 {
 				add(ex.TypeLine, ex.TypeCol, nameLen)
 			}
@@ -1227,14 +1229,15 @@ func walkExprTree(e Expr, onExpr func(Expr)) {
 		}
 	case *FieldExpr:
 		walkExprTree(ex.Target, onExpr)
-	case *IndexExpr:
+	case *LookupExpr:
 		walkExprTree(ex.Target, onExpr)
 		walkExprTree(ex.Index, onExpr)
-	case *ListExpr:
+		walkExprTree(ex.Fallback, onExpr)
+	case *SequenceExpr:
 		for _, el := range ex.Elements {
 			walkExprTree(el, onExpr)
 		}
-	case *TypedListExpr:
+	case *TypedSequenceExpr:
 		for _, row := range ex.Rows {
 			for _, u := range row {
 				walkExprTree(u.Value, onExpr)
@@ -1242,12 +1245,11 @@ func walkExprTree(e Expr, onExpr func(Expr)) {
 		}
 	case *WithExpr:
 		walkExprTree(ex.Base, onExpr)
-		for _, u := range ex.Updates {
-			walkExprTree(u.Value, onExpr)
-		}
-		for _, iu := range ex.IndexUpdates {
-			walkExprTree(iu.Index, onExpr)
-			walkExprTree(iu.Value, onExpr)
+		for _, ent := range ex.Entries {
+			if ent.Field == "" {
+				walkExprTree(ent.Key, onExpr)
+			}
+			walkExprTree(ent.Value, onExpr)
 		}
 	case *WhereExpr:
 		walkExprTree(ex.Target, onExpr)

@@ -6,7 +6,7 @@ def room_ticket
 end
 
 to roll_worker out_box count_n
-    loop range 1 count_n
+    for each in range 1 count_n
         put out_box (random:roll 1 100)
     end
 end
@@ -15,7 +15,7 @@ test "random:roll returns integers inside inclusive bounds"
     random:roll 42 42 is 42
     random:roll 0 0 is 0
 
-    loop range 1 60
+    for each in range 1 60
         r = random:roll 1 6
         r >= 1
         r <= 6
@@ -27,24 +27,24 @@ test "random:roll returns integers inside inclusive bounds"
 end
 
 test "random:pick selects an element and preserves typed fields"
-    rooms = list 101, 102, 103
+    rooms = sequence 101, 102, 103
     chosen_room = random:pick rooms
     chosen_room >= 101
     chosen_room <= 103
 
-    tickets = list as room_ticket with
+    tickets = sequence as room_ticket with
         name = "Maya", room = 101
         name = "Liam", room = 102
     end
     ticket = random:pick tickets
     ticket.room >= 101
 
-    empty = list as text
+    empty = sequence as text
     (random:pick empty) is error
 end
 
 test "random:shuffle returns an immutable shuffled copy"
-    orig = list 10, 20, 30, 40, 50
+    orig = sequence 10, 20, 30, 40, 50
     snapshot = orig as json
     shuffled = random:shuffle orig
 
@@ -52,7 +52,7 @@ test "random:shuffle returns an immutable shuffled copy"
     count shuffled is 5
     (sort shuffled) as json is snapshot
 
-    empty = list as number
+    empty = sequence as number
     count (random:shuffle empty) is 0
 end
 

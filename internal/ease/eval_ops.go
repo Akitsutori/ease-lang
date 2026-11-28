@@ -10,30 +10,32 @@ import (
 	"golang.org/x/text/unicode/norm"
 )
 
-func (ev *Evaluator) evalMatchList(lv *ListValue, arms []MatchArmExpr, hasElse bool, elseBody []Stmt, elseVal Expr, env *Env, line, col int) (*ListValue, error) {
+func (ev *Evaluator) evalMatchList(lv *SequenceValue, arms []MatchArmExpr, hasElse bool, elseBody []Stmt, elseVal Expr, env *Env, line, col int) (*SequenceValue, error) {
 	if lv.ElemType != "" && lv.ElemType != "text" {
 		return nil, newError(
 			"RuntimeError",
 			line,
 			col,
 			ev.source,
-			fmt.Sprintf("'match' on a list requires text items, got list of %s", lv.ElemType),
-			"Convert items to text or pass a list of text values to 'match'.",
+			fmt.Sprintf("'match' on a sequence requires text items, got sequence of %s", lv.ElemType),
+			"Convert items to text or pass a sequence of text values to 'match'.",
 		)
 	}
 	var items []Value
 	var firstType string
-	for idx, el := range lv.Elements {
+	var iterErr error
+	lv.ForEach(func(idx int, el Value) bool {
 		textItem, ok := el.(string)
 		if !ok {
-			return nil, newError(
+			iterErr = newError(
 				"RuntimeError",
 				line,
 				col,
 				ev.source,
-				fmt.Sprintf("'match' on a list requires text items, got %s at index %d", TypeName(el), idx+1),
-				"Ensure every item in the target list is text.",
+				fmt.Sprintf("'match' on a sequence requires text items, got %s at index %d", TypeName(el), idx+1),
+				"Ensure every item in the target sequence is text.",
 			)
+			return false
 		}
 		itemEnv := NewEnv(env)
 		itemEnv.Define("it", textItem, false)
@@ -43,7 +45,8 @@ func (ev *Evaluator) evalMatchList(lv *ListValue, arms []MatchArmExpr, hasElse b
 		for _, arm := range arms {
 			bindings, matched, err := matchPatternRunes(textItem, arm.Pattern, env, ev.source)
 			if err != nil {
-				return nil, err
+				iterErr = err
+				return false
 			}
 			if !matched {
 				continue
@@ -55,23 +58,26 @@ func (ev *Evaluator) evalMatchList(lv *ListValue, arms []MatchArmExpr, hasElse b
 			}
 			val, err := ev.EvalExpr(arm.Value, armEnv)
 			if err != nil {
-				return nil, err
+				iterErr = err
+				return false
 			}
 			if err := ev.checkNotConditionValue(val, arm.Line, arm.Col); err != nil {
-				return nil, err
+				iterErr = err
+				return false
 			}
 			gotType := structuredTypeName(val)
 			if len(items) == 0 {
 				firstType = gotType
 			} else if gotType != firstType {
-				return nil, newError(
+				iterErr = newError(
 					"TypeError",
 					arm.Line,
 					arm.Col,
 					ev.source,
-					fmt.Sprintf("Mixed result types in list 'match': expected %s, got %s", firstType, gotType),
-					"All branches in a list 'match' must return the same type (use 'def' records or convert values with 'as text').",
+					fmt.Sprintf("Mixed result types in sequence 'match': expected %s, got %s", firstType, gotType),
+					"All branches in a sequence 'match' must return the same type (use 'def' records or convert values with 'as text').",
 				)
+				return false
 			}
 			items = append(items, val)
 			break
@@ -81,21 +87,25 @@ func (ev *Evaluator) evalMatchList(lv *ListValue, arms []MatchArmExpr, hasElse b
 			elseEnv := NewEnv(itemEnv)
 			val, sig, err := ev.execBlock(elseBody, elseEnv)
 			if err != nil {
-				return nil, err
+				iterErr = err
+				return false
 			}
 			if sig != nil {
 				if sig.loopStop {
-					return nil, newError("RuntimeError", line, col, ev.source, "Unexpected '-> stop' inside 'match' expression", "")
+					iterErr = newError("RuntimeError", line, col, ev.source, "Unexpected '-> stop' inside 'match' expression", "")
+					return false
 				}
 				val = sig.val
 			} else if elseVal != nil {
 				val, err = ev.EvalExpr(elseVal, elseEnv)
 				if err != nil {
-					return nil, err
+					iterErr = err
+					return false
 				}
 			}
 			if err := ev.checkNotConditionValue(val, line, col); err != nil {
-				return nil, err
+				iterErr = err
+				return false
 			}
 			gotType := structuredTypeName(val)
 			if len(items) == 0 {
@@ -105,52 +115,36 @@ func (ev *Evaluator) evalMatchList(lv *ListValue, arms []MatchArmExpr, hasElse b
 				if len(elseBody) > 0 {
 					elLine, elCol = elseBody[len(elseBody)-1].Pos()
 				}
-				return nil, newError(
+				iterErr = newError(
 					"TypeError",
 					elLine,
 					elCol,
 					ev.source,
-					fmt.Sprintf("Mixed result types in list 'match': expected %s, got %s", firstType, gotType),
-					"All branches in a list 'match' (including 'else') must return the same type.",
+					fmt.Sprintf("Mixed result types in sequence 'match': expected %s, got %s", firstType, gotType),
+					"All branches in a sequence 'match' (including 'else') must return the same type.",
 				)
+				return false
 			}
 			items = append(items, val)
 		}
+		return true
+	})
+	if iterErr != nil {
+		return nil, iterErr
 	}
-	return &ListValue{ElemType: firstType, Elements: items}, nil
+	return NewSequence(firstType, items...), nil
 }
 
-func (ev *Evaluator) cloneRecordListWithUpdates(lv *ListValue, updates []WithFieldUpdate, env *Env, line, col int) (*ListValue, error) {
-	if lv.ElemType == "number" || lv.ElemType == "text" {
-		return nil, newError(
-			"TypeError",
-			line,
-			col,
-			ev.source,
-			fmt.Sprintf("Cannot use 'with' on list of %s", lv.ElemType),
-			"'with' on a list only supports '.<index> = <val>'; use 'update <list> with ...' for record lists.",
-		)
-	}
-	return nil, newError(
-		"TypeError",
-		line,
-		col,
-		ev.source,
-		"Cannot use bare 'with' on a list of records",
-		"Write 'update <list> with <field> = <val>' to update all items, or 'update <list> where <cond> with <field> = <val>' to update matching items.",
-	)
-}
-
-func (ev *Evaluator) evalUpdateRecordList(lv *ListValue, whereExpr Expr, updates []WithFieldUpdate, env *Env, line, col int) (*ListValue, error) {
-	if len(lv.Elements) == 0 {
+func (ev *Evaluator) evalUpdateRecordList(lv *SequenceValue, whereExpr Expr, updates []WithFieldUpdate, env *Env, line, col int) (*SequenceValue, error) {
+	if lv.Len() == 0 {
 		if lv.ElemType == "" {
 			return nil, newError(
 				"TypeError",
 				line,
 				col,
 				ev.source,
-				"Cannot use 'update' on empty untyped list",
-				"'update' requires a list of 'def' records (e.g. 'list as <def>').",
+				"Cannot use 'update' on empty untyped sequence",
+				"'update' requires a sequence of 'def' records (e.g. 'sequence as <def>').",
 			)
 		}
 		if lv.ElemType == "number" || lv.ElemType == "text" {
@@ -159,8 +153,8 @@ func (ev *Evaluator) evalUpdateRecordList(lv *ListValue, whereExpr Expr, updates
 				line,
 				col,
 				ev.source,
-				fmt.Sprintf("'update' requires a list of 'def' records, got list of %s", lv.ElemType),
-				"Construct a record list with 'list as <def> with ... end' or 'list rec1, rec2'.",
+				fmt.Sprintf("'update' requires a sequence of 'def' records, got sequence of %s", lv.ElemType),
+				"Construct a record sequence with 'sequence as <def> with ... end' or 'sequence rec1, rec2'.",
 			)
 		}
 		protoVal, ok := lookupTypeInEnv(env, lv.ElemType)
@@ -174,8 +168,8 @@ func (ev *Evaluator) evalUpdateRecordList(lv *ListValue, whereExpr Expr, updates
 				line,
 				col,
 				ev.source,
-				fmt.Sprintf("'update' requires a list of 'def' records, got list of %s", lv.ElemType),
-				"Construct a record list with 'list as <def> with ... end' or 'list rec1, rec2'.",
+				fmt.Sprintf("'update' requires a sequence of 'def' records, got sequence of %s", lv.ElemType),
+				"Construct a record sequence with 'sequence as <def> with ... end' or 'sequence rec1, rec2'.",
 			)
 		}
 		for _, upd := range updates {
@@ -190,22 +184,24 @@ func (ev *Evaluator) evalUpdateRecordList(lv *ListValue, whereExpr Expr, updates
 				)
 			}
 		}
-		return &ListValue{ElemType: lv.ElemType}, nil
+		return NewSequence(lv.ElemType), nil
 	}
 
-	out := make([]Value, 0, len(lv.Elements))
+	out := make([]Value, 0, lv.Len())
 	elemType := lv.ElemType
-	for idx, item := range lv.Elements {
+	var iterErr error
+	lv.ForEach(func(idx int, item Value) bool {
 		rec, ok := item.(*RecordValue)
 		if !ok {
-			return nil, newError(
+			iterErr = newError(
 				"TypeError",
 				line,
 				col,
 				ev.source,
-				fmt.Sprintf("'update' requires a list of 'def' records, got list of %s", structuredTypeName(item)),
-				"Construct a record list with 'list as <def> with ... end' or 'list rec1, rec2'.",
+				fmt.Sprintf("'update' requires a sequence of 'def' records, got sequence of %s", structuredTypeName(item)),
+				"Construct a record sequence with 'sequence as <def> with ... end' or 'sequence rec1, rec2'.",
 			)
+			return false
 		}
 		if elemType == "" {
 			elemType = rec.TypeName
@@ -218,12 +214,13 @@ func (ev *Evaluator) evalUpdateRecordList(lv *ListValue, whereExpr Expr, updates
 		if whereExpr != nil {
 			condVal, err := ev.EvalExpr(whereExpr, itemEnv)
 			if err != nil {
-				return nil, err
+				iterErr = err
+				return false
 			}
 			b, isBool := condVal.(bool)
 			if !isBool {
 				cLine, cCol := whereExpr.Pos()
-				return nil, newError(
+				iterErr = newError(
 					"TypeError",
 					cLine,
 					cCol,
@@ -231,20 +228,26 @@ func (ev *Evaluator) evalUpdateRecordList(lv *ListValue, whereExpr Expr, updates
 					fmt.Sprintf("'update ... where' requires a condition (e.g. 'x > 0' or 'x is ...'), got %s", TypeName(condVal)),
 					"Write a comparison or membership test after 'where'.",
 				)
+				return false
 			}
 			shouldUpdate = b
 		}
 		if !shouldUpdate {
 			out = append(out, rec)
-			continue
+			return true
 		}
 		inst, err := ev.cloneRecordWithUpdates(rec, updates, itemEnv)
 		if err != nil {
-			return nil, err
+			iterErr = err
+			return false
 		}
 		out = append(out, inst)
+		return true
+	})
+	if iterErr != nil {
+		return nil, iterErr
 	}
-	return &ListValue{ElemType: elemType, Elements: out}, nil
+	return NewSequence(elemType, out...), nil
 }
 
 type sortKeyKind int
@@ -280,17 +283,18 @@ func closedLiteralUnionIndex(allowed []Value, val Value) (int, bool) {
 	return 0, false
 }
 
-func (ev *Evaluator) evalSortByList(lv *ListValue, keys []Expr, env *Env, line, col int) (*ListValue, error) {
-	n := len(lv.Elements)
+func (ev *Evaluator) evalSortByList(lv *SequenceValue, keys []Expr, env *Env, line, col int) (*SequenceValue, error) {
+	n := lv.Len()
 	if n == 0 {
-		return &ListValue{ElemType: lv.ElemType, Elements: []Value{}}, nil
+		return NewSequence(lv.ElemType), nil
 	}
 
 	kCount := len(keys)
 	rows := make([][]sortKeyVal, n)
 	colKinds := make([]sortKeyKind, kCount)
 
-	for i, el := range lv.Elements {
+	var iterErr error
+	lv.ForEach(func(i int, el Value) bool {
 		iterEnv := NewEnv(env)
 		iterEnv.Define("it", el, false)
 		iterEnv.SetLoopIndex(float64(i + 1))
@@ -299,7 +303,8 @@ func (ev *Evaluator) evalSortByList(lv *ListValue, keys []Expr, env *Env, line, 
 		for j, keyExpr := range keys {
 			val, err := ev.EvalExpr(keyExpr, iterEnv)
 			if err != nil {
-				return nil, err
+				iterErr = err
+				return false
 			}
 			var kv sortKeyVal
 			// Check if keyExpr is a field access on a record with a closed literal union constraint.
@@ -319,14 +324,15 @@ func (ev *Evaluator) evalSortByList(lv *ListValue, keys []Expr, env *Env, line, 
 				case float64:
 					if math.IsNaN(v) {
 						kLine, kCol := keyExpr.Pos()
-						return nil, newError("RuntimeError", kLine, kCol, ev.source, "Cannot sort by NaN", "Ensure sort key values are valid numbers.")
+						iterErr = newError("RuntimeError", kLine, kCol, ev.source, "Cannot sort by NaN", "Ensure sort key values are valid numbers.")
+						return false
 					}
 					kv = sortKeyVal{kind: sortKeyNum, num: v}
 				case string:
 					kv = sortKeyVal{kind: sortKeyText, text: v}
 				default:
 					kLine, kCol := keyExpr.Pos()
-					return nil, newError(
+					iterErr = newError(
 						"TypeError",
 						kLine,
 						kCol,
@@ -334,13 +340,14 @@ func (ev *Evaluator) evalSortByList(lv *ListValue, keys []Expr, env *Env, line, 
 						fmt.Sprintf("'sort ... by' key must be number, text, or a closed literal union field, got %s", TypeName(val)),
 						"Project a scalar field or expression (e.g. 'it.score', 'it.name', or 'it.priority').",
 					)
+					return false
 				}
 			}
 			if i == 0 {
 				colKinds[j] = kv.kind
 			} else if colKinds[j] != kv.kind {
 				kLine, kCol := keyExpr.Pos()
-				return nil, newError(
+				iterErr = newError(
 					"TypeError",
 					kLine,
 					kCol,
@@ -348,14 +355,19 @@ func (ev *Evaluator) evalSortByList(lv *ListValue, keys []Expr, env *Env, line, 
 					"All elements in 'sort ... by' must produce the same key type",
 					"Ensure every element's key evaluates consistently to number or text.",
 				)
+				return false
 			}
 			row[j] = kv
 		}
 		rows[i] = row
+		return true
+	})
+	if iterErr != nil {
+		return nil, iterErr
 	}
 
 	if n == 1 {
-		return &ListValue{ElemType: lv.ElemType, Elements: slices.Clone(lv.Elements)}, nil
+		return lv, nil
 	}
 
 	order := make([]int, n)
@@ -380,9 +392,9 @@ func (ev *Evaluator) evalSortByList(lv *ListValue, keys []Expr, env *Env, line, 
 
 	out := make([]Value, n)
 	for i, origIdx := range order {
-		out[i] = lv.Elements[origIdx]
+		out[i] = lv.At(origIdx)
 	}
-	return &ListValue{ElemType: lv.ElemType, Elements: out}, nil
+	return NewSequence(lv.ElemType, out...), nil
 }
 
 func indexOutOfRangeError(kind, emptyLabel string, idx, length, line, col int, source string) error {
@@ -405,13 +417,10 @@ func indexOutOfRangeError(kind, emptyLabel string, idx, length, line, col int, s
 	return newError("RuntimeError", line, col, source, msg, hint)
 }
 
-func (ev *Evaluator) cloneListWithIndexUpdates(lv *ListValue, updates []WithIndexUpdate, env *Env) (*ListValue, error) {
-	elems := slices.Clone(lv.Elements)
-	if elems == nil {
-		elems = []Value{}
-	}
-	for _, upd := range updates {
-		idxVal, err := ev.EvalExpr(upd.Index, env)
+func (ev *Evaluator) cloneSequenceWithUpdates(lv *SequenceValue, entries []WithEntry, env *Env) (*SequenceValue, error) {
+	cur := lv
+	for _, entry := range entries {
+		idxVal, err := ev.EvalExpr(entry.Key, env)
 		if err != nil {
 			return nil, err
 		}
@@ -419,41 +428,41 @@ func (ev *Evaluator) cloneListWithIndexUpdates(lv *ListValue, updates []WithInde
 		if !ok || math.IsNaN(idxFloat) || math.IsInf(idxFloat, 0) || math.Trunc(idxFloat) != idxFloat {
 			return nil, newError(
 				"RuntimeError",
-				upd.Line,
-				upd.Col,
+				entry.Line,
+				entry.Col,
 				ev.source,
-				fmt.Sprintf("Index must be an integer, got %s", FormatValue(idxVal)),
-				"Use 1-based integer indices, e.g. xs with .1 = val.",
+				fmt.Sprintf("Sequence index must be an integer, got %s", FormatValue(idxVal)),
+				"Use 1-based integer indices, e.g. xs with 1 = val or xs with i + 1 = val.",
 			)
 		}
-		if idxFloat < 1 || idxFloat > float64(len(elems)) {
+		if idxFloat < 1 || idxFloat > float64(cur.Len()) {
 			idxInt := int(idxFloat)
 			if idxFloat < float64(math.MinInt) || idxFloat > float64(math.MaxInt) {
 				idxInt = math.MaxInt
 			}
-			return nil, indexOutOfRangeError("List", "list is empty", idxInt, len(elems), upd.Line, upd.Col, ev.source)
+			return nil, indexOutOfRangeError("Sequence", "sequence is empty", idxInt, cur.Len(), entry.Line, entry.Col, ev.source)
 		}
 		idx := int(idxFloat)
-		newVal, err := ev.EvalExpr(upd.Value, env)
+		newVal, err := ev.EvalExpr(entry.Value, env)
 		if err != nil {
 			return nil, err
 		}
-		if err := ev.checkNotConditionValue(newVal, upd.Line, upd.Col); err != nil {
+		if err := ev.checkNotConditionValue(newVal, entry.Line, entry.Col); err != nil {
 			return nil, err
 		}
-		if lv.ElemType != "" && !matchesListElemType(newVal, lv.ElemType, ev.global) {
+		if cur.ElemType != "" && !matchesListElemType(newVal, cur.ElemType, ev.global) {
 			return nil, newError(
 				"TypeError",
-				upd.Line,
-				upd.Col,
+				entry.Line,
+				entry.Col,
 				ev.source,
-				fmt.Sprintf("Cannot assign %s to element %d of list of %s", structuredTypeName(newVal), idx, lv.ElemType),
-				fmt.Sprintf("This list requires elements of type %q.", lv.ElemType),
+				fmt.Sprintf("Cannot assign %s to element %d of sequence of %s", structuredTypeName(newVal), idx, cur.ElemType),
+				fmt.Sprintf("This sequence requires elements of type %q.", cur.ElemType),
 			)
 		}
-		elems[idx-1] = newVal
+		cur = cur.Set(idx-1, newVal)
 	}
-	return &ListValue{ElemType: lv.ElemType, Elements: elems}, nil
+	return cur, nil
 }
 
 func (ev *Evaluator) cloneRecordWithUpdates(rec *RecordValue, updates []WithFieldUpdate, env *Env) (*RecordValue, error) {
@@ -569,10 +578,10 @@ func (ev *Evaluator) evalBinaryOp(op string, left, right Value, line, col int) (
 		}
 		return !eq, nil
 	case "+":
-		if _, isLeftList := left.(*ListValue); isLeftList {
+		if _, isLeftList := left.(*SequenceValue); isLeftList {
 			return ev.evalVectorArithmetic("+", left, right, line, col)
 		}
-		if _, isRightList := right.(*ListValue); isRightList {
+		if _, isRightList := right.(*SequenceValue); isRightList {
 			return ev.evalVectorArithmetic("+", left, right, line, col)
 		}
 		if ls, lok := left.(string); lok {
@@ -613,10 +622,10 @@ func (ev *Evaluator) evalBinaryOp(op string, left, right Value, line, col int) (
 		)
 
 	case "-", "*", "/", "%":
-		if _, isLeftList := left.(*ListValue); isLeftList {
+		if _, isLeftList := left.(*SequenceValue); isLeftList {
 			return ev.evalVectorArithmetic(op, left, right, line, col)
 		}
-		if _, isRightList := right.(*ListValue); isRightList {
+		if _, isRightList := right.(*SequenceValue); isRightList {
 			return ev.evalVectorArithmetic(op, left, right, line, col)
 		}
 		ln, lok := left.(float64)
@@ -670,8 +679,8 @@ func (ev *Evaluator) evalNumericScalarOp(op string, ln, rn float64, line, col in
 }
 
 func (ev *Evaluator) evalVectorArithmetic(op string, left, right Value, line, col int) (Value, error) {
-	la, leftIsList := left.(*ListValue)
-	rb, rightIsList := right.(*ListValue)
+	la, leftIsList := left.(*SequenceValue)
+	rb, rightIsList := right.(*SequenceValue)
 
 	if leftIsList && !isNumericList(la) {
 		if op == "+" {
@@ -681,7 +690,7 @@ func (ev *Evaluator) evalVectorArithmetic(op string, left, right Value, line, co
 				col,
 				ev.source,
 				fmt.Sprintf("Cannot use '+' on %s", describeListOrType(la)),
-				"Use 'append xs ys' to combine lists; '+' on lists performs element-wise numeric addition.",
+				"Use 'concat xs ys' to combine sequences; '+' on sequences performs element-wise numeric addition.",
 			)
 		}
 		return nil, newError(
@@ -689,8 +698,8 @@ func (ev *Evaluator) evalVectorArithmetic(op string, left, right Value, line, co
 			line,
 			col,
 			ev.source,
-			fmt.Sprintf("Operator %q requires numbers or numeric lists, got %s and %s", op, describeListOrType(left), describeListOrType(right)),
-			"Vector arithmetic only supports numeric lists.",
+			fmt.Sprintf("Operator %q requires numbers or numeric sequences, got %s and %s", op, describeListOrType(left), describeListOrType(right)),
+			"Vector arithmetic only supports numeric sequences.",
 		)
 	}
 	if rightIsList && !isNumericList(rb) {
@@ -701,7 +710,7 @@ func (ev *Evaluator) evalVectorArithmetic(op string, left, right Value, line, co
 				col,
 				ev.source,
 				fmt.Sprintf("Cannot use '+' on %s", describeListOrType(rb)),
-				"Use 'append xs ys' to combine lists; '+' on lists performs element-wise numeric addition.",
+				"Use 'concat xs ys' to combine sequences; '+' on sequences performs element-wise numeric addition.",
 			)
 		}
 		return nil, newError(
@@ -709,31 +718,31 @@ func (ev *Evaluator) evalVectorArithmetic(op string, left, right Value, line, co
 			line,
 			col,
 			ev.source,
-			fmt.Sprintf("Operator %q requires numbers or numeric lists, got %s and %s", op, describeListOrType(left), describeListOrType(right)),
-			"Vector arithmetic only supports numeric lists.",
+			fmt.Sprintf("Operator %q requires numbers or numeric sequences, got %s and %s", op, describeListOrType(left), describeListOrType(right)),
+			"Vector arithmetic only supports numeric sequences.",
 		)
 	}
 
 	if leftIsList && rightIsList {
-		if len(la.Elements) != len(rb.Elements) {
+		if la.Len() != rb.Len() {
 			return nil, newError(
 				"RuntimeError",
 				line,
 				col,
 				ev.source,
-				fmt.Sprintf("List length mismatch for operator %q: left has %d element(s), right has %d element(s)", op, len(la.Elements), len(rb.Elements)),
-				"Both lists in element-wise arithmetic must have the same length.",
+				fmt.Sprintf("Sequence length mismatch for operator %q: left has %d element(s), right has %d element(s)", op, la.Len(), rb.Len()),
+				"Both sequences in element-wise arithmetic must have the same length.",
 			)
 		}
-		out := make([]Value, len(la.Elements))
-		for i := range la.Elements {
-			res, err := ev.evalNumericScalarOp(op, la.Elements[i].(float64), rb.Elements[i].(float64), line, col)
+		out := make([]Value, la.Len())
+		for i := 0; i < la.Len(); i++ {
+			res, err := ev.evalNumericScalarOp(op, la.At(i).(float64), rb.At(i).(float64), line, col)
 			if err != nil {
 				return nil, err
 			}
 			out[i] = res
 		}
-		return &ListValue{ElemType: "number", Elements: out}, nil
+		return NewSequence("number", out...), nil
 	}
 
 	if leftIsList {
@@ -754,19 +763,19 @@ func (ev *Evaluator) evalVectorArithmetic(op string, left, right Value, line, co
 				line,
 				col,
 				ev.source,
-				fmt.Sprintf("Operator %q requires numbers or numeric lists, got %s and %s", op, describeListOrType(left), TypeName(right)),
+				fmt.Sprintf("Operator %q requires numbers or numeric sequences, got %s and %s", op, describeListOrType(left), TypeName(right)),
 				"Broadcast arithmetic requires a numeric scalar.",
 			)
 		}
-		out := make([]Value, len(la.Elements))
-		for i, el := range la.Elements {
-			res, err := ev.evalNumericScalarOp(op, el.(float64), scalar, line, col)
+		out := make([]Value, la.Len())
+		for i := 0; i < la.Len(); i++ {
+			res, err := ev.evalNumericScalarOp(op, la.At(i).(float64), scalar, line, col)
 			if err != nil {
 				return nil, err
 			}
 			out[i] = res
 		}
-		return &ListValue{ElemType: "number", Elements: out}, nil
+		return NewSequence("number", out...), nil
 	}
 
 	scalar, ok := left.(float64)
@@ -786,17 +795,17 @@ func (ev *Evaluator) evalVectorArithmetic(op string, left, right Value, line, co
 			line,
 			col,
 			ev.source,
-			fmt.Sprintf("Operator %q requires numbers or numeric lists, got %s and %s", op, TypeName(left), describeListOrType(right)),
+			fmt.Sprintf("Operator %q requires numbers or numeric sequences, got %s and %s", op, TypeName(left), describeListOrType(right)),
 			"Broadcast arithmetic requires a numeric scalar.",
 		)
 	}
-	out := make([]Value, len(rb.Elements))
-	for i, el := range rb.Elements {
-		res, err := ev.evalNumericScalarOp(op, scalar, el.(float64), line, col)
+	out := make([]Value, rb.Len())
+	for i := 0; i < rb.Len(); i++ {
+		res, err := ev.evalNumericScalarOp(op, scalar, rb.At(i).(float64), line, col)
 		if err != nil {
 			return nil, err
 		}
 		out[i] = res
 	}
-	return &ListValue{ElemType: "number", Elements: out}, nil
+	return NewSequence("number", out...), nil
 }

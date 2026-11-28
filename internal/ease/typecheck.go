@@ -858,6 +858,9 @@ func (v *typeValidator) exprToPatternVariants(e Expr) ([]resolvedUnionVariant, b
 }
 
 func (v *typeValidator) typeStateFromName(name string) varTypeState {
+	if strings.HasPrefix(name, "sequence<") && strings.HasSuffix(name, ">") {
+		return varTypeState{listElemType: name[9 : len(name)-1]}
+	}
 	if strings.HasPrefix(name, "list<") && strings.HasSuffix(name, ">") {
 		return varTypeState{listElemType: name[5 : len(name)-1]}
 	}
@@ -885,7 +888,7 @@ func (v *typeValidator) staticTypeKind(st varTypeState, genericRecordLabel bool)
 		return st.exactRecord
 	}
 	if st.listElemType != "" {
-		return "list"
+		return "sequence"
 	}
 	if st.inboxElemType != "" {
 		return "inbox"
@@ -962,9 +965,9 @@ func (v *typeValidator) inferExprTypeState(e Expr) varTypeState {
 			}
 			return v.typeStateFromName(ex.TypeName)
 		}
-	case *TypedListExpr:
+	case *TypedSequenceExpr:
 		return varTypeState{listElemType: ex.ElemType}
-	case *ListExpr:
+	case *SequenceExpr:
 		if len(ex.Elements) == 0 {
 			return varTypeState{listElemType: "any"}
 		}
@@ -974,6 +977,9 @@ func (v *typeValidator) inferExprTypeState(e Expr) varTypeState {
 		}
 		if firstSt.exactRecord != "" {
 			return varTypeState{listElemType: firstSt.exactRecord}
+		}
+		if firstSt.listElemType != "" {
+			return varTypeState{listElemType: "sequence<" + firstSt.listElemType + ">"}
 		}
 		return varTypeState{listElemType: "any"}
 	case *IdentExpr:
@@ -1010,7 +1016,7 @@ func (v *typeValidator) inferExprTypeState(e Expr) varTypeState {
 			return varTypeState{listElemType: bodySt.exactBaseType}
 		}
 		if bodySt.listElemType != "" {
-			return varTypeState{listElemType: "list<" + bodySt.listElemType + ">"}
+			return varTypeState{listElemType: "sequence<" + bodySt.listElemType + ">"}
 		}
 		if kind := v.staticTypeKind(bodySt, false); kind != "" {
 			return varTypeState{listElemType: kind}
@@ -1070,10 +1076,16 @@ func (v *typeValidator) inferExprTypeState(e Expr) varTypeState {
 				}
 			}
 		}
-	case *IndexExpr:
+	case *LookupExpr:
 		targetSt := v.inferExprTypeState(ex.Target)
 		if targetSt.listElemType != "" {
 			return v.typeStateFromName(targetSt.listElemType)
+		}
+		if targetSt.exactBaseType == "text" {
+			return varTypeState{exactNonRecord: true, exactBaseType: "text"}
+		}
+		if ex.Fallback != nil {
+			return v.inferExprTypeState(ex.Fallback)
 		}
 	case *StringExpr:
 		return varTypeState{
@@ -1161,7 +1173,7 @@ func (v *typeValidator) inferExprTypeState(e Expr) varTypeState {
 				if len(ex.Args) >= 2 {
 					arg2St := v.inferExprTypeState(ex.Args[1])
 					if arg2St.listElemType != "" {
-						return varTypeState{listElemType: arg2St.listElemType}
+						return varTypeState{listElemType: "sequence<" + arg2St.listElemType + ">"}
 					}
 					if arg2St.unionName != "" {
 						return varTypeState{listElemType: arg2St.unionName}
@@ -1176,6 +1188,20 @@ func (v *typeValidator) inferExprTypeState(e Expr) varTypeState {
 						return varTypeState{listElemType: "text"}
 					}
 				}
+			}
+		case "concat":
+			if len(ex.Args) >= 1 {
+				argSt := v.inferExprTypeState(ex.Args[0])
+				if argSt.listElemType != "" && argSt.listElemType != "any" {
+					return varTypeState{listElemType: argSt.listElemType}
+				}
+				if len(ex.Args) >= 2 {
+					arg2St := v.inferExprTypeState(ex.Args[1])
+					if arg2St.listElemType != "" {
+						return varTypeState{listElemType: arg2St.listElemType}
+					}
+				}
+				return argSt
 			}
 		case "floor", "round", "sum", "avg":
 			return varTypeState{exactNonRecord: true, exactBaseType: "number"}
@@ -1344,7 +1370,7 @@ func (v *typeValidator) isAtomicElemType(elemType string) bool {
 	switch elemType {
 	case "", "number", "text":
 		return true
-	case "list", "map", "inbox":
+	case "sequence", "list", "map", "inbox":
 		return false
 	default:
 		if v.defs[elemType] != nil {
@@ -1497,7 +1523,7 @@ func (v *typeValidator) checkExpr(e Expr) error {
 		}
 		return nil
 
-	case *TypedListExpr:
+	case *TypedSequenceExpr:
 		for _, row := range ex.Rows {
 			for _, upd := range row {
 				if err := v.checkExpr(upd.Value); err != nil {
@@ -1509,7 +1535,7 @@ func (v *typeValidator) checkExpr(e Expr) error {
 			}
 		}
 		requireRecord := len(ex.Rows) > 0
-		if err := v.validateTypeTarget(ex.ElemType, ex.TypeLine, ex.TypeCol, "list as", requireRecord); err != nil {
+		if err := v.validateTypeTarget(ex.ElemType, ex.TypeLine, ex.TypeCol, "sequence as", requireRecord); err != nil {
 			return err
 		}
 		if !v.inErrorTestExpr && len(ex.Rows) > 0 && v.defs[ex.ElemType] != nil {
@@ -1521,7 +1547,7 @@ func (v *typeValidator) checkExpr(e Expr) error {
 		}
 		return nil
 
-	case *ListExpr:
+	case *SequenceExpr:
 		for _, el := range ex.Elements {
 			if err := v.checkExpr(el); err != nil {
 				return err
@@ -1613,8 +1639,8 @@ func (v *typeValidator) checkExpr(e Expr) error {
 						ex.Line,
 						ex.Col,
 						v.source,
-						"Cannot use '+' on non-numeric lists",
-						"Use 'append xs ys' to combine lists; '+' on lists performs element-wise numeric addition.",
+						"Cannot use '+' on non-numeric sequences",
+						"Use 'concat xs ys' to combine sequences; '+' on sequences performs element-wise numeric addition.",
 					)
 				}
 				return newError(
@@ -1622,8 +1648,8 @@ func (v *typeValidator) checkExpr(e Expr) error {
 					ex.Line,
 					ex.Col,
 					v.source,
-					fmt.Sprintf("Operator %q only supports numbers or numeric lists", ex.Op),
-					"Vector arithmetic requires numeric lists.",
+					fmt.Sprintf("Operator %q only supports numbers or numeric sequences", ex.Op),
+					"Vector arithmetic requires numeric sequences.",
 				)
 			}
 			if ex.Op == "+" {
@@ -1632,9 +1658,9 @@ func (v *typeValidator) checkExpr(e Expr) error {
 				if lt != "" && rt != "" {
 					allowed := (lt == "text" && rt == "text") ||
 						(lt == "number" && rt == "number") ||
-						(lt == "list" && rt == "list") ||
-						(lt == "list" && rt == "number") ||
-						(lt == "number" && rt == "list")
+						(lt == "sequence" && rt == "sequence") ||
+						(lt == "sequence" && rt == "number") ||
+						(lt == "number" && rt == "sequence")
 					if !allowed {
 						return newError(
 							"TypeError",
@@ -1723,14 +1749,51 @@ func (v *typeValidator) checkExpr(e Expr) error {
 		}
 		return nil
 
-	case *IndexExpr:
+	case *LookupExpr:
 		if err := v.checkExpr(ex.Target); err != nil {
 			return err
 		}
-		if err := v.checkExpr(ex.Index); err != nil {
+		if err := v.checkNotCondition(ex.Target); err != nil {
 			return err
 		}
-		return v.checkNotCondition(ex.Index)
+		if err := v.checkNotVoidValue(ex.Target); err != nil {
+			return err
+		}
+		if ex.Index != nil {
+			if err := v.checkExpr(ex.Index); err != nil {
+				return err
+			}
+			if err := v.checkNotCondition(ex.Index); err != nil {
+				return err
+			}
+			if err := v.checkNotVoidValue(ex.Index); err != nil {
+				return err
+			}
+		}
+		if ex.Fallback != nil {
+			if err := v.checkExpr(ex.Fallback); err != nil {
+				return err
+			}
+			if err := v.checkNotCondition(ex.Fallback); err != nil {
+				return err
+			}
+			if err := v.checkNotVoidValue(ex.Fallback); err != nil {
+				return err
+			}
+			if !v.inErrorTestExpr {
+				targetSt := v.inferExprTypeState(ex.Target)
+				if targetSt.listElemType != "" && targetSt.listElemType != "any" && targetSt.listElemType != "map" && !strings.HasPrefix(targetSt.listElemType, "sequence<") {
+					if err := v.checkTypedElementValue(targetSt.listElemType, ex.Fallback, "use as fallback in", "sequence"); err != nil {
+						return err
+					}
+				} else if targetSt.exactBaseType == "text" {
+					if err := v.checkTypedElementValue("text", ex.Fallback, "use as fallback in", "text"); err != nil {
+						return err
+					}
+				}
+			}
+		}
+		return nil
 
 	case *WithExpr:
 		if err := v.checkExpr(ex.Base); err != nil {
@@ -1738,7 +1801,7 @@ func (v *typeValidator) checkExpr(e Expr) error {
 		}
 		if id, ok := ex.Base.(*IdentExpr); ok {
 			if mod, isMod := v.modules[id.Name]; isMod {
-				hint := "'with' only updates 'def' blueprints, records, or lists of records."
+				hint := "'with' updates 'def' records or 1-based sequence positions."
 				if mod.defs[id.Name] != nil {
 					hint = fmt.Sprintf("Use '%s.%s with ...' to instantiate the module's blueprint.", id.Name, id.Name)
 				}
@@ -1753,40 +1816,28 @@ func (v *typeValidator) checkExpr(e Expr) error {
 			}
 		}
 		baseSt := v.inferExprTypeState(ex.Base)
-		if len(ex.IndexUpdates) > 0 {
-			if !v.inErrorTestExpr {
-				if baseSt.exactRecord != "" || baseSt.exactNonRecord || baseSt.unionName != "" || baseSt.inboxElemType != "" {
-					return newError(
-						"TypeError",
-						ex.Line,
-						ex.Col,
-						v.source,
-						"'with .<index> = <val>' requires a list",
-						"Use 'rec with field = val' for records, or pass a list to 'with .<index> = <val>'.",
-					)
-				}
-			}
-			for _, upd := range ex.IndexUpdates {
-				if err := v.checkExpr(upd.Index); err != nil {
+		if baseSt.listElemType != "" {
+			for _, ent := range ex.Entries {
+				if err := v.checkExpr(ent.Key); err != nil {
 					return err
 				}
-				if err := v.checkNotCondition(upd.Index); err != nil {
+				if err := v.checkNotCondition(ent.Key); err != nil {
 					return err
 				}
-				if err := v.checkNotVoidValue(upd.Index); err != nil {
+				if err := v.checkNotVoidValue(ent.Key); err != nil {
 					return err
 				}
-				if err := v.checkExpr(upd.Value); err != nil {
+				if err := v.checkExpr(ent.Value); err != nil {
 					return err
 				}
-				if err := v.checkNotCondition(upd.Value); err != nil {
+				if err := v.checkNotCondition(ent.Value); err != nil {
 					return err
 				}
-				if err := v.checkNotVoidValue(upd.Value); err != nil {
+				if err := v.checkNotVoidValue(ent.Value); err != nil {
 					return err
 				}
 				if !v.inErrorTestExpr {
-					idxSt := v.inferExprTypeState(upd.Index)
+					idxSt := v.inferExprTypeState(ent.Key)
 					badIdx := (idxSt.exactBaseType != "" && idxSt.exactBaseType != "number") ||
 						idxSt.exactRecord != "" || idxSt.listElemType != "" || idxSt.inboxElemType != ""
 					if !badIdx && (idxSt.unionName != "" || idxSt.inlineUnionLabel != "") {
@@ -1795,18 +1846,18 @@ func (v *typeValidator) checkExpr(e Expr) error {
 						}
 					}
 					if badIdx {
-						iLine, iCol := upd.Index.Pos()
+						iLine, iCol := ent.Key.Pos()
 						return newError(
 							"TypeError",
 							iLine,
 							iCol,
 							v.source,
-							"List index in 'with' must be a number",
-							"Use a 1-based integer number, e.g. xs with .1 = val or xs with .pos = val.",
+							"Sequence index in 'with' must be a number",
+							"Use a 1-based integer number, e.g. xs with 1 = val or xs with pos = val.",
 						)
 					}
-					if baseSt.listElemType != "" && baseSt.listElemType != "any" && baseSt.listElemType != "list" {
-						if err := v.checkTypedElementValue(baseSt.listElemType, upd.Value, "assign", "list"); err != nil {
+					if baseSt.listElemType != "" && baseSt.listElemType != "any" && baseSt.listElemType != "sequence" && !strings.HasPrefix(baseSt.listElemType, "sequence<") {
+						if err := v.checkTypedElementValue(baseSt.listElemType, ent.Value, "assign", "sequence"); err != nil {
 							return err
 						}
 					}
@@ -1814,62 +1865,56 @@ func (v *typeValidator) checkExpr(e Expr) error {
 			}
 			return nil
 		}
-		if baseSt.listElemType != "" {
-			if !v.inErrorTestExpr {
-				if baseSt.listElemType == "number" || baseSt.listElemType == "text" {
-					return newError(
-						"TypeError",
-						ex.Line,
-						ex.Col,
-						v.source,
-						fmt.Sprintf("Cannot use 'with' on list of %s", baseSt.listElemType),
-						"'with' on a list only supports '.<index> = <val>'; use 'update <list> with ...' for record lists.",
-					)
+		hasNonField := false
+		for _, ent := range ex.Entries {
+			if ent.Field == "" {
+				hasNonField = true
+				if err := v.checkExpr(ent.Key); err != nil {
+					return err
 				}
+				if err := v.checkNotCondition(ent.Key); err != nil {
+					return err
+				}
+				if err := v.checkNotVoidValue(ent.Key); err != nil {
+					return err
+				}
+			}
+			if err := v.checkExpr(ent.Value); err != nil {
+				return err
+			}
+			if err := v.checkNotCondition(ent.Value); err != nil {
+				return err
+			}
+			if err := v.checkNotVoidValue(ent.Value); err != nil {
+				return err
+			}
+		}
+		if !v.inErrorTestExpr && baseSt.exactRecord != "" && v.defs[baseSt.exactRecord] != nil {
+			if hasNonField {
 				return newError(
 					"TypeError",
 					ex.Line,
 					ex.Col,
 					v.source,
-					"Cannot use bare 'with' on a list of records",
-					"Write 'update <list> with <field> = <val>' to update all items, or 'update <list> where <cond> with <field> = <val>' to update matching items.",
+					fmt.Sprintf("Cannot use index expression in 'with' on record %q", baseSt.exactRecord),
+					fmt.Sprintf("Use named fields on %s, e.g. %s with <field> = <val>.", baseSt.exactRecord, baseSt.exactRecord),
 				)
 			}
-			withScope := v.pushScope()
-			withScope.vars["it"] = v.inferIterableElemState(ex.Base)
-			v.loopDepth++
-			var updErr error
-			for _, upd := range ex.Updates {
-				if err := v.checkExpr(upd.Value); err != nil {
-					updErr = err
-					break
-				}
-				if err := v.checkNotCondition(upd.Value); err != nil {
-					updErr = err
-					break
-				}
-				if err := v.checkNotVoidValue(upd.Value); err != nil {
-					updErr = err
-					break
-				}
+			fieldUpds := make([]WithFieldUpdate, len(ex.Entries))
+			for i, ent := range ex.Entries {
+				fieldUpds[i] = WithFieldUpdate{Line: ent.Line, Col: ent.Col, Name: ent.Field, Value: ent.Value}
 			}
-			v.loopDepth--
-			v.popScope()
-			return updErr
+			return v.checkRecordWithUpdates(baseSt.exactRecord, fieldUpds, ex.Line, ex.Col)
 		}
-		for _, upd := range ex.Updates {
-			if err := v.checkExpr(upd.Value); err != nil {
-				return err
-			}
-			if err := v.checkNotCondition(upd.Value); err != nil {
-				return err
-			}
-			if err := v.checkNotVoidValue(upd.Value); err != nil {
-				return err
-			}
-		}
-		if !v.inErrorTestExpr && baseSt.exactRecord != "" && v.defs[baseSt.exactRecord] != nil {
-			return v.checkRecordWithUpdates(baseSt.exactRecord, ex.Updates, ex.Line, ex.Col)
+		if !v.inErrorTestExpr && hasNonField && (baseSt.exactNonRecord || baseSt.unionName != "" || baseSt.inboxElemType != "") {
+			return newError(
+				"TypeError",
+				ex.Line,
+				ex.Col,
+				v.source,
+				"'with <pos> = <val>' requires a sequence",
+				"Pass a sequence to 'with <pos> = <val>', or use 'rec with field = val' for records.",
+			)
 		}
 
 	case *UpdateExpr:
@@ -3281,15 +3326,15 @@ func (v *typeValidator) checkRecordWithUpdates(recName string, updates []WithFie
 					fmt.Sprintf("Assign text to field %q.", f.Name),
 				)
 			}
-		case *TypedListExpr, *ListExpr:
+		case *TypedSequenceExpr, *SequenceExpr:
 			if valSt.exactBaseType != "" || valSt.exactRecord != "" || valSt.inboxElemType != "" {
 				return newError(
 					"TypeError",
 					line,
 					col,
 					v.source,
-					fmt.Sprintf("Field '%s.%s' expected list, got %s", recName, f.Name, v.staticConcreteType(valSt)),
-					fmt.Sprintf("Assign a list to field %q.", f.Name),
+					fmt.Sprintf("Field '%s.%s' expected sequence, got %s", recName, f.Name, v.staticConcreteType(valSt)),
+					fmt.Sprintf("Assign a sequence to field %q.", f.Name),
 				)
 			}
 		}
@@ -3437,8 +3482,8 @@ func (v *typeValidator) exprDependsOnUnspecializedParam(e Expr) bool {
 		return v.exprDependsOnUnspecializedParam(ex.Target)
 	case *FieldExpr:
 		return v.exprDependsOnUnspecializedParam(ex.Target)
-	case *IndexExpr:
-		return v.exprDependsOnUnspecializedParam(ex.Target)
+	case *LookupExpr:
+		return v.exprDependsOnUnspecializedParam(ex.Target) || v.exprDependsOnUnspecializedParam(ex.Index) || v.exprDependsOnUnspecializedParam(ex.Fallback)
 	case *BinaryExpr:
 		return v.exprDependsOnUnspecializedParam(ex.Left) || v.exprDependsOnUnspecializedParam(ex.Right)
 	case *UnaryExpr:
@@ -3458,14 +3503,14 @@ func (v *typeValidator) checkReturnValueConforms(fn *FuncDecl, valExpr Expr, lin
 	retDisplay := formatReturnTypeDisplay(fn.ReturnType, fn.ReturnElemType)
 
 	if fn.ReturnElemType != "" {
-		if le, isList := valExpr.(*ListExpr); isList && len(le.Elements) == 0 || valSt.listElemType == "any" {
+		if le, isList := valExpr.(*SequenceExpr); isList && len(le.Elements) == 0 || valSt.listElemType == "any" {
 			return newError(
 				"TypeError",
 				line,
 				col,
 				v.source,
-				fmt.Sprintf("Function '%s' declares return type '%s', but returned an untyped empty list", fn.Name, retDisplay),
-				fmt.Sprintf("Write 'list as %s' for an empty typed list.", fn.ReturnElemType),
+				fmt.Sprintf("Function '%s' declares return type '%s', but returned an untyped empty sequence", fn.Name, retDisplay),
+				fmt.Sprintf("Write 'sequence as %s' for an empty typed sequence.", fn.ReturnElemType),
 			)
 		}
 		if valSt.listElemType != "" && valSt.listElemType != "any" {
@@ -3473,7 +3518,7 @@ func (v *typeValidator) checkReturnValueConforms(fn *FuncDecl, valExpr Expr, lin
 				return nil
 			}
 			if variants, isUnion := v.resolveUnionVariantsByName(fn.ReturnElemType); isUnion {
-				if le, isList := valExpr.(*ListExpr); isList {
+				if le, isList := valExpr.(*SequenceExpr); isList {
 					for _, el := range le.Elements {
 						elSt := v.inferExprTypeState(el)
 						if err := v.checkValueAgainstUnionVariants(el, elSt, variants, fn.ReturnElemType, line, col); err != nil {
@@ -3770,11 +3815,11 @@ func toposortConsts(stmts []Stmt, source string) ([]*ConstDeclStmt, error) {
 		case *BinaryExpr:
 			collectDeps(ex.Left, deps)
 			collectDeps(ex.Right, deps)
-		case *ListExpr:
+		case *SequenceExpr:
 			for _, el := range ex.Elements {
 				collectDeps(el, deps)
 			}
-		case *TypedListExpr:
+		case *TypedSequenceExpr:
 			for _, row := range ex.Rows {
 				for _, upd := range row {
 					collectDeps(upd.Value, deps)
@@ -3782,16 +3827,20 @@ func toposortConsts(stmts []Stmt, source string) ([]*ConstDeclStmt, error) {
 			}
 		case *WithExpr:
 			collectDeps(ex.Base, deps)
-			for _, upd := range ex.Updates {
-				collectDeps(upd.Value, deps)
+			for _, ent := range ex.Entries {
+				if ent.Field == "" {
+					collectDeps(ent.Key, deps)
+				}
+				collectDeps(ent.Value, deps)
 			}
 		case *CallExpr:
 			for _, a := range ex.Args {
 				collectDeps(a, deps)
 			}
-		case *IndexExpr:
+		case *LookupExpr:
 			collectDeps(ex.Target, deps)
 			collectDeps(ex.Index, deps)
+			collectDeps(ex.Fallback, deps)
 		case *FieldExpr:
 			collectDeps(ex.Target, deps)
 		case *InterpStringExpr:
@@ -3888,14 +3937,14 @@ func (v *typeValidator) checkPureConstExpr(e Expr) error {
 			return err
 		}
 		return v.checkPureConstExpr(ex.Right)
-	case *ListExpr:
+	case *SequenceExpr:
 		for _, el := range ex.Elements {
 			if err := v.checkPureConstExpr(el); err != nil {
 				return err
 			}
 		}
 		return nil
-	case *TypedListExpr:
+	case *TypedSequenceExpr:
 		for _, row := range ex.Rows {
 			for _, upd := range row {
 				if err := v.checkPureConstExpr(upd.Value); err != nil {
@@ -3908,8 +3957,13 @@ func (v *typeValidator) checkPureConstExpr(e Expr) error {
 		if err := v.checkPureConstExpr(ex.Base); err != nil {
 			return err
 		}
-		for _, upd := range ex.Updates {
-			if err := v.checkPureConstExpr(upd.Value); err != nil {
+		for _, ent := range ex.Entries {
+			if ent.Field == "" {
+				if err := v.checkPureConstExpr(ent.Key); err != nil {
+					return err
+				}
+			}
+			if err := v.checkPureConstExpr(ent.Value); err != nil {
 				return err
 			}
 		}
@@ -3923,15 +3977,25 @@ func (v *typeValidator) checkPureConstExpr(e Expr) error {
 			}
 		}
 		return v.checkPureConstExpr(ex.Target)
-	case *IndexExpr:
+	case *LookupExpr:
 		if err := v.checkPureConstExpr(ex.Target); err != nil {
 			return err
 		}
-		return v.checkPureConstExpr(ex.Index)
+		if ex.Index != nil {
+			if err := v.checkPureConstExpr(ex.Index); err != nil {
+				return err
+			}
+		}
+		if ex.Fallback != nil {
+			if err := v.checkPureConstExpr(ex.Fallback); err != nil {
+				return err
+			}
+		}
+		return nil
 	case *CallExpr:
 		if ex.Module == "" {
 			switch ex.Callee {
-			case "range", "split", "join", "trim", "upper", "lower", "replace", "floor", "round", "abs", "min", "max", "slice", "count", "append":
+			case "range", "split", "join", "trim", "upper", "lower", "replace", "floor", "round", "abs", "min", "max", "slice", "count", "append", "concat":
 				for _, a := range ex.Args {
 					if err := v.checkPureConstExpr(a); err != nil {
 						return err

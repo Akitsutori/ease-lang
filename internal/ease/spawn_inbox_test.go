@@ -48,7 +48,7 @@ say "done:{seen}"
 	t.Run("multiple spawn producers and early exit via check -> end in take", func(t *testing.T) {
 		src := `
 to worker ch start count_n
-  loop range start (start + count_n - 1)
+  for each in range start (start + count_n - 1)
     put ch it
   end
 end
@@ -60,7 +60,7 @@ w1 = spawn worker ch 1 5
 		_ = src
 		src2 := `
 to worker ch done start count_n
-  loop range start (start + count_n - 1)
+  for each in range start (start + count_n - 1)
     put ch it
   end
   put done 1
@@ -105,7 +105,7 @@ say "{count_seen}|{total}"
 		src := `
 def Job
   id   = 0
-  nums = list as number
+  nums = sequence as number
 end
 
 def Result
@@ -138,7 +138,7 @@ spawn worker_loop jobs results done
 spawn worker_loop jobs results done
 spawn close_when_done done results 2
 
-base = list 1, 2
+base = sequence 1, 2
 put jobs (Job with id = 1, nums = append base 3)
 put jobs (Job with id = 2, nums = append base 10)
 # Mutating/appending base after put must not affect sent jobs
@@ -168,7 +168,7 @@ say "{total_sum}|{count base2}"
 		mainPath := filepath.Join(dir, "main.ease")
 		if err := os.WriteFile(modPath, []byte(`
 to emit ch count_n
-  loop range 1 count_n
+  for each in range 1 count_n
     put ch it
   end
   close ch
@@ -220,7 +220,7 @@ end
 		beforeG := runtime.NumGoroutine()
 		stressSrc := `
 to sender ch done n
-  loop range 1 n
+  for each in range 1 n
     put ch it
   end
   put done 1
@@ -237,7 +237,7 @@ end
 
 ch = inbox as number
 done = inbox as number
-loop range 1 16
+for each in range 1 16
   spawn sender ch done 50
 end
 spawn close_after done ch 16
@@ -329,7 +329,7 @@ func TestSpawnAndInboxStaticAndRuntimeErrors(t *testing.T) {
 		},
 		{
 			name:    "put into non-inbox rejected statically",
-			src:     "xs = list 1, 2\nput xs 3\n",
+			src:     "xs = sequence 1, 2\nput xs 3\n",
 			wantSub: "'put' requires an inbox as first argument",
 		},
 		{
@@ -339,7 +339,7 @@ func TestSpawnAndInboxStaticAndRuntimeErrors(t *testing.T) {
 		},
 		{
 			name:    "take on non-inbox rejected statically",
-			src:     "xs = list 1, 2\ntake xs\n  say it\nend\n",
+			src:     "xs = sequence 1, 2\ntake xs\n  say it\nend\n",
 			wantSub: "'take' requires an inbox",
 		},
 		{

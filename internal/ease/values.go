@@ -41,13 +41,6 @@ type UnionValue struct {
 // BaseTypeValue represents a base type member (`text` or `number`) inside a union.
 type BaseTypeValue string
 
-// ListValue represents a typed homogeneous list in Ease.
-type ListValue struct {
-	ElemType string
-	Elements []Value
-	pushed   bool
-}
-
 // FormatValue returns a clean, beginner-friendly display string for an Ease value.
 func FormatValue(v Value) string {
 	switch val := v.(type) {
@@ -71,15 +64,16 @@ func FormatValue(v Value) string {
 		return strconv.FormatFloat(val, 'f', -1, 64)
 	case string:
 		return val
-	case *ListValue:
-		parts := make([]string, len(val.Elements))
-		for i, el := range val.Elements {
+	case *SequenceValue:
+		parts := make([]string, 0, val.Len())
+		val.ForEach(func(_ int, el Value) bool {
 			if s, ok := el.(string); ok {
-				parts[i] = strconv.Quote(s)
+				parts = append(parts, strconv.Quote(s))
 			} else {
-				parts[i] = FormatValue(el)
+				parts = append(parts, FormatValue(el))
 			}
-		}
+			return true
+		})
 		return "[" + strings.Join(parts, ", ") + "]"
 	case *InboxValue:
 		return fmt.Sprintf("<inbox as %s>", val.ElemType)
@@ -151,8 +145,8 @@ func TypeName(v Value) string {
 		return "number"
 	case string:
 		return "text"
-	case *ListValue:
-		return "list"
+	case *SequenceValue:
+		return "sequence"
 	case *InboxValue:
 		return "inbox"
 	case *RecordValue:
@@ -187,8 +181,8 @@ func matchesEaseType(v Value, typeName string) bool {
 	case "number":
 		_, ok := v.(float64)
 		return ok
-	case "list":
-		_, ok := v.(*ListValue)
+	case "sequence":
+		_, ok := v.(*SequenceValue)
 		return ok
 	default:
 		if rec, ok := v.(*RecordValue); ok {
@@ -213,17 +207,20 @@ func ValuesEqual(a, b Value) bool {
 	case string:
 		vb, ok := b.(string)
 		return ok && va == vb
-	case *ListValue:
-		vb, ok := b.(*ListValue)
-		if !ok || len(va.Elements) != len(vb.Elements) {
+	case *SequenceValue:
+		vb, ok := b.(*SequenceValue)
+		if !ok || va.Len() != vb.Len() {
 			return false
 		}
-		for i := range va.Elements {
-			if !ValuesEqual(va.Elements[i], vb.Elements[i]) {
+		eq := true
+		va.ForEach(func(i int, el Value) bool {
+			if !ValuesEqual(el, vb.At(i)) {
+				eq = false
 				return false
 			}
-		}
-		return true
+			return true
+		})
+		return eq
 	case *RecordValue:
 		vb, ok := b.(*RecordValue)
 		if !ok || va.IsPrototype || vb.IsPrototype || va.TypeName != vb.TypeName {

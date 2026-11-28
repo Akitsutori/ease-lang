@@ -25,5 +25,5 @@ test "Records, with-Kopien & fields"
     greg is player
     greg is not moved
     type greg is "player"
-    fields greg is list "x", "speed", "role"
+    fields greg is sequence "x", "speed", "role"
 end

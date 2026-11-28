@@ -36,15 +36,15 @@ test "concurrent HTTP routes respond cleanly via inbox on ephemeral port"
     spawn serve_loop requests
 
     client = network.network with url = "http://127.0.0.1:{port}"
-    routes = list "/", "/health", "/hello/Ada", "/unknown"
-    replies = swarm loop routes
+    routes = sequence "/", "/health", "/hello/Ada", "/unknown"
+    replies = swarm for each in routes
         -> network:fetch client it
     end
 
-    replies.1 is "Welcome to Ease HTTP!"
-    replies.2 is (server_status as json)
-    replies.3 is "Hello, Ada!"
-    replies.4 is ""
+    first in replies is "Welcome to Ease HTTP!"
+    at 2 in replies is (server_status as json)
+    at 3 in replies is "Hello, Ada!"
+    at 4 in replies is ""
 
     close requests
 end

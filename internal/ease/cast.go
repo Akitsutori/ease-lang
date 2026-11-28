@@ -65,6 +65,9 @@ func matchesListElemType(v Value, elemType string, env *Env) bool {
 	case "text":
 		_, ok := v.(string)
 		return ok
+	case "sequence":
+		_, ok := v.(*SequenceValue)
+		return ok
 	default:
 		if union, ok := lookupUnion(env, elemType); ok {
 			return valueInUnion(v, union)
@@ -187,7 +190,8 @@ func coerceTypedListElements(elems []Value, elemType string, env *Env, pathPrefi
 	}
 }
 
-func (ev *Evaluator) castListValue(lv *ListValue, targetType string, line, col int, env *Env) (Value, error) {
+func (ev *Evaluator) castListValue(lv *SequenceValue, targetType string, line, col int, env *Env) (Value, error) {
+	lvElems := lv.ToSlice()
 	switch targetType {
 	case "number", "text":
 		if lv.ElemType != "" && lv.ElemType != targetType {
@@ -196,22 +200,22 @@ func (ev *Evaluator) castListValue(lv *ListValue, targetType string, line, col i
 				line,
 				col,
 				ev.source,
-				fmt.Sprintf("Cannot convert list to %s: expected %s elements, got %s", targetType, targetType, lv.ElemType),
-				fmt.Sprintf("Every element of a list cast 'as %s' must be %s.", targetType, targetType),
+				fmt.Sprintf("Cannot convert sequence to %s: expected %s elements, got %s", targetType, targetType, lv.ElemType),
+				fmt.Sprintf("Every element of a sequence cast 'as %s' must be %s.", targetType, targetType),
 			)
 		}
-		elems, err := coerceTypedListElements(lv.Elements, targetType, env, "")
+		elems, err := coerceTypedListElements(lvElems, targetType, env, "")
 		if err != nil {
 			return nil, newError(
 				"TypeError",
 				line,
 				col,
 				ev.source,
-				fmt.Sprintf("Cannot convert list to %s: %s", targetType, err.Error()),
-				fmt.Sprintf("Every element of a list cast 'as %s' must be %s.", targetType, targetType),
+				fmt.Sprintf("Cannot convert sequence to %s: %s", targetType, err.Error()),
+				fmt.Sprintf("Every element of a sequence cast 'as %s' must be %s.", targetType, targetType),
 			)
 		}
-		return &ListValue{ElemType: targetType, Elements: elems}, nil
+		return NewSequence(targetType, elems...), nil
 
 	default:
 		protoVal, ok := lookupTypeInEnv(env, targetType)
@@ -227,7 +231,7 @@ func (ev *Evaluator) castListValue(lv *ListValue, targetType string, line, col i
 		}
 
 		if union, isUnion := protoVal.(*UnionValue); isUnion {
-			if len(lv.Elements) == 0 && lv.ElemType != "" && lv.ElemType != targetType {
+			if len(lvElems) == 0 && lv.ElemType != "" && lv.ElemType != targetType {
 				compatible := false
 				if subUnion, isSub := lookupUnion(env, lv.ElemType); isSub {
 					compatible = true
@@ -251,12 +255,12 @@ func (ev *Evaluator) castListValue(lv *ListValue, targetType string, line, col i
 						line,
 						col,
 						ev.source,
-						fmt.Sprintf("Cannot validate list of %s as union %q", lv.ElemType, targetType),
-						fmt.Sprintf("List element type %q does not match any variant of %s.", lv.ElemType, targetType),
+						fmt.Sprintf("Cannot validate sequence of %s as union %q", lv.ElemType, targetType),
+						fmt.Sprintf("Sequence element type %q does not match any variant of %s.", lv.ElemType, targetType),
 					)
 				}
 			}
-			elems, err := coerceTypedListElements(lv.Elements, targetType, env, targetType)
+			elems, err := coerceTypedListElements(lvElems, targetType, env, targetType)
 			if err != nil {
 				allowed := formatUnionOptions(union.Values)
 				return nil, newError(
@@ -268,7 +272,7 @@ func (ev *Evaluator) castListValue(lv *ListValue, targetType string, line, col i
 					fmt.Sprintf("Allowed values for %s: %s.", targetType, strings.Join(allowed, ", ")),
 				)
 			}
-			return &ListValue{ElemType: targetType, Elements: elems}, nil
+			return NewSequence(targetType, elems...), nil
 		}
 
 		proto, isRec := protoVal.(*RecordValue)
@@ -283,29 +287,29 @@ func (ev *Evaluator) castListValue(lv *ListValue, targetType string, line, col i
 			)
 		}
 
-		if len(lv.Elements) == 0 && lv.ElemType != "" && lv.ElemType != targetType {
+		if len(lvElems) == 0 && lv.ElemType != "" && lv.ElemType != targetType {
 			return nil, newError(
 				"TypeError",
 				line,
 				col,
 				ev.source,
-				fmt.Sprintf("Cannot validate list as %s: expected structured map or %s record, got list of %s", targetType, targetType, lv.ElemType),
-				fmt.Sprintf("Expected a list of maps from 'as json'/'as csv' or %s records.", targetType),
+				fmt.Sprintf("Cannot validate sequence as %s: expected structured map or %s record, got sequence of %s", targetType, targetType, lv.ElemType),
+				fmt.Sprintf("Expected a sequence of maps from 'as json'/'as csv' or %s records.", targetType),
 			)
 		}
 
-		elems, err := coerceTypedListElements(lv.Elements, targetType, env, targetType)
+		elems, err := coerceTypedListElements(lvElems, targetType, env, targetType)
 		if err != nil {
 			return nil, newError(
 				"TypeError",
 				line,
 				col,
 				ev.source,
-				fmt.Sprintf("Cannot validate list as %s: %s", targetType, err.Error()),
+				fmt.Sprintf("Cannot validate sequence as %s: %s", targetType, err.Error()),
 				fmt.Sprintf("Ensure all elements match 'def %s' with matching types and valid union values.", targetType),
 			)
 		}
-		return &ListValue{ElemType: targetType, Elements: elems}, nil
+		return NewSequence(targetType, elems...), nil
 	}
 }
 
@@ -531,7 +535,7 @@ func (ev *Evaluator) castWithFallback(e *CastExpr, targetVal Value, env *Env, li
 		return fbCached, nil
 	}
 
-	if lv, isList := targetVal.(*ListValue); isList {
+	if lv, isList := targetVal.(*SequenceValue); isList {
 		if lv.ElemType != "" {
 			if recVal, ok := lookupTypeInEnv(env, lv.ElemType); ok {
 				if rec, isRec := recVal.(*RecordValue); isRec && rec.IsPrototype {
@@ -540,29 +544,36 @@ func (ev *Evaluator) castWithFallback(e *CastExpr, targetVal Value, env *Env, li
 						line,
 						col,
 						ev.source,
-						fmt.Sprintf("Cannot convert list of %s with 'as %s or ...' fallback", lv.ElemType, e.TypeName),
-						"Lists of records cannot be cast to scalar types.",
+						fmt.Sprintf("Cannot convert sequence of %s with 'as %s or ...' fallback", lv.ElemType, e.TypeName),
+						"Sequences of records cannot be cast to scalar types.",
 					)
 				}
 			}
 		}
-		out := make([]Value, 0, len(lv.Elements))
-		for _, item := range lv.Elements {
+		out := make([]Value, 0, lv.Len())
+		var castErr error
+		lv.ForEach(func(_ int, item Value) bool {
 			converted, ok, err := ev.castScalarForFallback(item, e.TypeName, union, env, line, col)
 			if err != nil {
-				return nil, err
+				castErr = err
+				return false
 			}
 			if ok {
 				out = append(out, converted)
-				continue
+				return true
 			}
 			fb, fbErr := getFallback()
 			if fbErr != nil {
-				return nil, fbErr
+				castErr = fbErr
+				return false
 			}
 			out = append(out, fb)
+			return true
+		})
+		if castErr != nil {
+			return nil, castErr
 		}
-		return &ListValue{ElemType: e.TypeName, Elements: out}, nil
+		return NewSequence(e.TypeName, out...), nil
 	}
 
 	converted, ok, err := ev.castScalarForFallback(targetVal, e.TypeName, union, env, line, col)
@@ -598,7 +609,7 @@ func (ev *Evaluator) castValue(e *CastExpr, targetVal Value, env *Env) (Value, e
 		return ev.formatCSVValue(targetVal, env, line, col)
 	}
 
-	if lv, isList := targetVal.(*ListValue); isList {
+	if lv, isList := targetVal.(*SequenceValue); isList {
 		return ev.castListValue(lv, e.TypeName, line, col, env)
 	}
 
@@ -840,29 +851,30 @@ func coerceToTemplate(val Value, template Value, env *Env, path string, fromCSV 
 			return nil, fmt.Errorf("Field '%s' expected %s map/record, got %s", path, tmpl.TypeName, structuredTypeName(val))
 		}
 		return mapToRecord(subMap.Fields, tmpl, env, path, subMap.FromCSV)
-	case *ListValue:
-		lv, ok := val.(*ListValue)
+	case *SequenceValue:
+		lv, ok := val.(*SequenceValue)
 		if !ok {
-			return nil, fmt.Errorf("Field '%s' expected list, got %s", path, structuredTypeName(val))
+			return nil, fmt.Errorf("Field '%s' expected sequence, got %s", path, structuredTypeName(val))
 		}
 		if (tmpl.ElemType == "number" || tmpl.ElemType == "text") && lv.ElemType != "" && lv.ElemType != tmpl.ElemType {
-			return nil, fmt.Errorf("Field '%s' expected list of %s, got list of %s", path, tmpl.ElemType, lv.ElemType)
+			return nil, fmt.Errorf("Field '%s' expected sequence of %s, got sequence of %s", path, tmpl.ElemType, lv.ElemType)
 		}
-		if tmpl.ElemType != "" && len(lv.Elements) == 0 && lv.ElemType != "" && lv.ElemType != tmpl.ElemType {
+		lvElems := lv.ToSlice()
+		if tmpl.ElemType != "" && len(lvElems) == 0 && lv.ElemType != "" && lv.ElemType != tmpl.ElemType {
 			if _, isUnion := lookupUnion(env, tmpl.ElemType); !isUnion {
-				return nil, fmt.Errorf("Field '%s' expected list of %s, got list of %s", path, tmpl.ElemType, lv.ElemType)
+				return nil, fmt.Errorf("Field '%s' expected sequence of %s, got sequence of %s", path, tmpl.ElemType, lv.ElemType)
 			}
 		}
 		if tmpl.ElemType != "" {
-			elems, err := coerceTypedListElements(lv.Elements, tmpl.ElemType, env, path)
+			elems, err := coerceTypedListElements(lvElems, tmpl.ElemType, env, path)
 			if err != nil {
 				return nil, err
 			}
-			return &ListValue{ElemType: tmpl.ElemType, Elements: elems}, nil
+			return NewSequence(tmpl.ElemType, elems...), nil
 		}
-		elems := make([]Value, 0, len(lv.Elements))
+		elems := make([]Value, 0, len(lvElems))
 		outElemType := tmpl.ElemType
-		for idx, item := range lv.Elements {
+		for idx, item := range lvElems {
 			elemPath := fmt.Sprintf("%s.%d", path, idx+1)
 			et := structuredTypeName(item)
 			if idx == 0 {
@@ -872,7 +884,7 @@ func coerceToTemplate(val Value, template Value, env *Env, path string, fromCSV 
 			}
 			elems = append(elems, item)
 		}
-		return &ListValue{ElemType: outElemType, Elements: elems}, nil
+		return NewSequence(outElemType, elems...), nil
 	default:
 		return val, nil
 	}
@@ -912,7 +924,7 @@ func (ev *Evaluator) parseJSONValue(rawStr string, line, col int) (Value, error)
 
 func (ev *Evaluator) formatJSONValue(val Value, line, col int) (string, error) {
 	switch v := val.(type) {
-	case *RecordValue, *ListValue, *MapValue:
+	case *RecordValue, *SequenceValue, *MapValue:
 		if err := validateJSONEncodable(v); err != nil {
 			return "", newError("TypeError", line, col, ev.source, err.Error(), "Conditions and union definitions cannot be serialized as JSON.")
 		}
@@ -943,17 +955,18 @@ func (ev *Evaluator) formatJSONValue(val Value, line, col int) (string, error) {
 }
 
 func (ev *Evaluator) formatCSVValue(val Value, env *Env, line, col int) (string, error) {
-	lv, ok := val.(*ListValue)
+	lv, ok := val.(*SequenceValue)
 	if !ok {
 		return "", newError(
 			"TypeError",
 			line,
 			col,
 			ev.source,
-			fmt.Sprintf("Cannot format %s as csv; 'as csv' requires CSV text or a list of flat records/maps", TypeName(val)),
-			"Wrap records in a list (e.g. 'rows as csv') or pass CSV text ('raw as csv').",
+			fmt.Sprintf("Cannot format %s as csv; 'as csv' requires CSV text or a sequence of flat records/maps", TypeName(val)),
+			"Wrap records in a sequence (e.g. 'rows as csv') or pass CSV text ('raw as csv').",
 		)
 	}
+	lvElems := lv.ToSlice()
 
 	var buf bytes.Buffer
 	w := csv.NewWriter(&buf)
@@ -1000,14 +1013,14 @@ func (ev *Evaluator) formatCSVValue(val Value, env *Env, line, col int) (string,
 				}
 			}
 			fVal := proto.Fields[fieldName]
-			if _, isList := fVal.(*ListValue); isList {
+			if _, isList := fVal.(*SequenceValue); isList {
 				return "", newError(
 					"TypeError",
 					line,
 					col,
 					ev.source,
-					fmt.Sprintf("Cannot format record %q as csv: field '%s.%s' is list (CSV fields must be text or number)", proto.TypeName, proto.TypeName, fieldName),
-					"Flatten nested records/lists into atomic text or number fields before converting to CSV.",
+					fmt.Sprintf("Cannot format record %q as csv: field '%s.%s' is sequence (CSV fields must be text or number)", proto.TypeName, proto.TypeName, fieldName),
+					"Flatten nested records/sequences into atomic text or number fields before converting to CSV.",
 				)
 			}
 			if _, isSubRec := fVal.(*RecordValue); isSubRec {
@@ -1017,7 +1030,7 @@ func (ev *Evaluator) formatCSVValue(val Value, env *Env, line, col int) (string,
 					col,
 					ev.source,
 					fmt.Sprintf("Cannot format record %q as csv: field '%s.%s' is %s (CSV fields must be text or number)", proto.TypeName, proto.TypeName, fieldName, TypeName(fVal)),
-					"Flatten nested records/lists into atomic text or number fields before converting to CSV.",
+					"Flatten nested records/sequences into atomic text or number fields before converting to CSV.",
 				)
 			}
 		}
@@ -1025,7 +1038,7 @@ func (ev *Evaluator) formatCSVValue(val Value, env *Env, line, col int) (string,
 		if err := w.Write(headers); err != nil {
 			return "", newError("RuntimeError", line, col, ev.source, fmt.Sprintf("Failed to write CSV header: %v", err), "")
 		}
-		for idx, el := range lv.Elements {
+		for idx, el := range lvElems {
 			rec, ok := el.(*RecordValue)
 			if !ok {
 				return "", newError("TypeError", line, col, ev.source, fmt.Sprintf("CSV row at index %d must be %s, got %s", idx+1, proto.TypeName, TypeName(el)), "")
@@ -1033,8 +1046,8 @@ func (ev *Evaluator) formatCSVValue(val Value, env *Env, line, col int) (string,
 			row := make([]string, len(headers))
 			for i, h := range headers {
 				fv := rec.Fields[h]
-				if _, isList := fv.(*ListValue); isList {
-					return "", newError("TypeError", line, col, ev.source, fmt.Sprintf("Cannot format record %q as csv: field '%s.%s' is list (CSV fields must be text or number)", rec.TypeName, rec.TypeName, h), "")
+				if _, isList := fv.(*SequenceValue); isList {
+					return "", newError("TypeError", line, col, ev.source, fmt.Sprintf("Cannot format record %q as csv: field '%s.%s' is sequence (CSV fields must be text or number)", rec.TypeName, rec.TypeName, h), "")
 				}
 				if _, isSubRec := fv.(*RecordValue); isSubRec {
 					return "", newError("TypeError", line, col, ev.source, fmt.Sprintf("Cannot format record %q as csv: field '%s.%s' is %s (CSV fields must be text or number)", rec.TypeName, rec.TypeName, h, TypeName(fv)), "")
@@ -1053,22 +1066,22 @@ func (ev *Evaluator) formatCSVValue(val Value, env *Env, line, col int) (string,
 	}
 
 formatMapRows:
-	if len(lv.Elements) == 0 {
+	if len(lvElems) == 0 {
 		return "", newError(
 			"TypeError",
 			line,
 			col,
 			ev.source,
-			"Cannot format empty untyped list as csv without column headers",
-			"Create a typed record list (e.g. 'list as MyRow') or provide at least one map row.",
+			"Cannot format empty untyped sequence as csv without column headers",
+			"Create a typed record sequence (e.g. 'sequence as MyRow') or provide at least one map row.",
 		)
 	}
-	if firstRec, isRec := lv.Elements[0].(*RecordValue); isRec {
+	if firstRec, isRec := lvElems[0].(*RecordValue); isRec {
 		headers := firstRec.Order
 		if err := w.Write(headers); err != nil {
 			return "", newError("RuntimeError", line, col, ev.source, fmt.Sprintf("Failed to write CSV header: %v", err), "")
 		}
-		for idx, el := range lv.Elements {
+		for idx, el := range lvElems {
 			rec, ok := el.(*RecordValue)
 			if !ok || rec.TypeName != firstRec.TypeName {
 				return "", newError("TypeError", line, col, ev.source, fmt.Sprintf("CSV row at index %d must be %s, got %s", idx+1, firstRec.TypeName, TypeName(el)), "")
@@ -1094,15 +1107,15 @@ formatMapRows:
 		return buf.String(), nil
 	}
 
-	firstMap, isMap := lv.Elements[0].(*MapValue)
+	firstMap, isMap := lvElems[0].(*MapValue)
 	if !isMap {
 		return "", newError(
 			"TypeError",
 			line,
 			col,
 			ev.source,
-			fmt.Sprintf("Cannot format list of %s as csv; 'as csv' requires a list of flat records or maps", TypeName(lv.Elements[0])),
-			"Use a list of flat 'def' records or maps with text/number fields.",
+			fmt.Sprintf("Cannot format sequence of %s as csv; 'as csv' requires a sequence of flat records or maps", TypeName(lvElems[0])),
+			"Use a sequence of flat 'def' records or maps with text/number fields.",
 		)
 	}
 	headers := firstMap.Order
@@ -1112,7 +1125,7 @@ formatMapRows:
 	if err := w.Write(headers); err != nil {
 		return "", newError("RuntimeError", line, col, ev.source, fmt.Sprintf("Failed to write CSV header: %v", err), "")
 	}
-	for idx, el := range lv.Elements {
+	for idx, el := range lvElems {
 		mv, ok := el.(*MapValue)
 		if !ok {
 			return "", newError("TypeError", line, col, ev.source, fmt.Sprintf("CSV row at index %d must be a map, got %s", idx+1, TypeName(el)), "")

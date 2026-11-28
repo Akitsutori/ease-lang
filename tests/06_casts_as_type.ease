@@ -81,6 +81,6 @@ test "Striktes as, Pflichtfelder & atomare Textgrenze (Ausgang B: Fehlerabbruch)
 
     # Symmetrie: strukturierte Werte nicht in `as text` oder `{...}` Interpolation
     valid_user as text is error
-    (list 1, 2) as text is error
+    (sequence 1, 2) as text is error
     bad_interp valid_user is error
 end

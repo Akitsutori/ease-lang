@@ -62,18 +62,18 @@ ln = screen.line with x1 = 1, y1 = 2, x2 = 30, y2 = 40, width = 5, color = "gold
 tr = screen.triangle with x1 = 10, y1 = 10, x2 = 20, y2 = 30, x3 = 30, y3 = 10, color = "crimson", style = "solid"
 lb = screen.label with x = 12, y = 14, content = "Room 13", size = 18, color = "cream"
 
-mixed = list as screen.shape
+mixed = sequence as screen.shape
 mixed = append mixed c
 mixed = append mixed tr
 mixed = append mixed lb
 
 sc = screen.scene with
     background = "#0f172a"
-    circles    = list c
-    boxes      = list b
-    lines      = list ln
-    triangles  = list tr
-    labels     = list lb
+    circles    = sequence c
+    boxes      = sequence b
+    lines      = sequence ln
+    triangles  = sequence tr
+    labels     = sequence lb
     shapes     = mixed
 end
 `
@@ -133,7 +133,7 @@ end
 
 spawn render_loop win
 
-seen = list as text
+seen = sequence as text
 take events
     seen = append seen "{it.kind}:{it.key}:{it.x}:{it.y}"
     check it.kind is "close" -> stop
@@ -196,7 +196,7 @@ screen:open win events
 raw = screen:present win (screen.scene)
 decoded = raw as json
 st = decoded as screen.frame_state
-say "{st.status}:{st.key}:{count st.keys}:{st.keys.1}"
+say "{st.status}:{st.key}:{count st.keys}:{first in st.keys}"
 `
 	var out bytes.Buffer
 	if _, err := EvalProgramHeadlessWithTrace(src, strings.NewReader(""), &out, nil); err != nil {
@@ -211,7 +211,7 @@ func TestScreenImmediateClearDrawShowHeadless(t *testing.T) {
 	src := `import screen
 
 win = screen.screen with width = 320, height = 240, fps = 60
-boxes = list as screen.box with
+boxes = sequence as screen.box with
     x = 10, y = 20, width = 30, height = 30, color = "#06b6d4"
 end
 

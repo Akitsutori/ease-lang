@@ -725,46 +725,51 @@ func recordToScreenScene(rec *RecordValue) screenScene {
 	if bg, ok := rec.Fields["background"].(string); ok && bg != "" {
 		sc.Background = bg
 	}
-	if lv, isList := rec.Fields["circles"].(*ListValue); isList {
-		for _, item := range lv.Elements {
+	if lv, isList := rec.Fields["circles"].(*SequenceValue); isList {
+		lv.ForEach(func(_ int, item Value) bool {
 			if cr, ok := item.(*RecordValue); ok {
 				sc.Circles = append(sc.Circles, recordToCircle(cr))
 			}
-		}
+			return true
+		})
 	}
-	if lv, isList := rec.Fields["boxes"].(*ListValue); isList {
-		for _, item := range lv.Elements {
+	if lv, isList := rec.Fields["boxes"].(*SequenceValue); isList {
+		lv.ForEach(func(_ int, item Value) bool {
 			if br, ok := item.(*RecordValue); ok {
 				sc.Boxes = append(sc.Boxes, recordToBox(br))
 			}
-		}
+			return true
+		})
 	}
-	if lv, isList := rec.Fields["lines"].(*ListValue); isList {
-		for _, item := range lv.Elements {
+	if lv, isList := rec.Fields["lines"].(*SequenceValue); isList {
+		lv.ForEach(func(_ int, item Value) bool {
 			if lr, ok := item.(*RecordValue); ok {
 				sc.Lines = append(sc.Lines, recordToLine(lr))
 			}
-		}
+			return true
+		})
 	}
-	if lv, isList := rec.Fields["triangles"].(*ListValue); isList {
-		for _, item := range lv.Elements {
+	if lv, isList := rec.Fields["triangles"].(*SequenceValue); isList {
+		lv.ForEach(func(_ int, item Value) bool {
 			if tr, ok := item.(*RecordValue); ok {
 				sc.Triangles = append(sc.Triangles, recordToTriangle(tr))
 			}
-		}
+			return true
+		})
 	}
-	if lv, isList := rec.Fields["labels"].(*ListValue); isList {
-		for _, item := range lv.Elements {
+	if lv, isList := rec.Fields["labels"].(*SequenceValue); isList {
+		lv.ForEach(func(_ int, item Value) bool {
 			if lb, ok := item.(*RecordValue); ok {
 				sc.Labels = append(sc.Labels, recordToLabel(lb))
 			}
-		}
+			return true
+		})
 	}
-	if lv, isList := rec.Fields["shapes"].(*ListValue); isList {
-		for _, item := range lv.Elements {
+	if lv, isList := rec.Fields["shapes"].(*SequenceValue); isList {
+		lv.ForEach(func(_ int, item Value) bool {
 			sr, ok := item.(*RecordValue)
 			if !ok {
-				continue
+				return true
 			}
 			switch sr.TypeName {
 			case "circle":
@@ -778,7 +783,8 @@ func recordToScreenScene(rec *RecordValue) screenScene {
 			case "label":
 				sc.Shapes = append(sc.Shapes, screenShape{kind: "label", label: recordToLabel(sr)})
 			}
-		}
+			return true
+		})
 	}
 	return sc
 }
@@ -925,7 +931,7 @@ func frameStateToRecordValue(st screenFrameState) *RecordValue {
 		Fields: map[string]Value{
 			"status":  st.Status,
 			"key":     st.Key,
-			"keys":    &ListValue{ElemType: "text", Elements: keyElems},
+			"keys":    NewSequence("text", keyElems...),
 			"mouse_x": float64(st.MouseX),
 			"mouse_y": float64(st.MouseY),
 		},
@@ -986,12 +992,13 @@ func (ev *Evaluator) execScreenDraw(args []Value, line, col int) (Value, error) 
 			ev.rt.screenMu.Unlock()
 			return nil, err
 		}
-	case *ListValue:
-		for _, el := range item.Elements {
+	case *SequenceValue:
+		for i := 0; i < item.Len(); i++ {
+			el := item.At(i)
 			sr, ok := el.(*RecordValue)
 			if !ok {
 				ev.rt.screenMu.Unlock()
-				return nil, newError("RuntimeError", line, col, ev.source, fmt.Sprintf("screen:draw list contains non-drawable %s", TypeName(el)), "")
+				return nil, newError("RuntimeError", line, col, ev.source, fmt.Sprintf("screen:draw sequence contains non-drawable %s", TypeName(el)), "")
 			}
 			if err := appendRecordToScene(&ev.rt.pendingScene, sr, line, col, ev.source); err != nil {
 				ev.rt.screenMu.Unlock()

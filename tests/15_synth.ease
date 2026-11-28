@@ -32,12 +32,12 @@ end
 
 test "invalid wave, bpm, and note tokens fail loudly"
     (synth.melody with wave = "sawtooth") is error
-    (synth:play (synth.melody with notes = list "H99/4")) is error
-    (synth:play (synth.melody with notes = list "C4/0")) is error
-    (synth:play (synth.melody with notes = list "C4")) is error
-    (synth:play (synth.melody with notes = list "")) is error
-    (synth:play (synth.melody with bpm = 0, notes = list "E4/4")) is error
-    (synth:play (synth.melody with bpm = -60, notes = list "E4/4")) is error
+    (synth:play (synth.melody with notes = sequence "H99/4")) is error
+    (synth:play (synth.melody with notes = sequence "C4/0")) is error
+    (synth:play (synth.melody with notes = sequence "C4")) is error
+    (synth:play (synth.melody with notes = sequence "")) is error
+    (synth:play (synth.melody with bpm = 0, notes = sequence "E4/4")) is error
+    (synth:play (synth.melody with bpm = -60, notes = sequence "E4/4")) is error
 end
 
 test "concurrent voices via spawn synth:play"

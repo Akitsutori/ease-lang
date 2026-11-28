@@ -41,20 +41,20 @@ test "scalar, union, and numeric union cast fallbacks"
 end
 
 test "batch list fallback conversions and downstream pipelines"
-  raw_nums = list "10", "bad", "25", "nope"
+  raw_nums = sequence "10", "bad", "25", "nope"
   nums = raw_nums as number or 0
-  nums is list 10, 0, 25, 0
+  nums is sequence 10, 0, 25, 0
   sum nums is 35
-  positive_nums = (list "-5", "10", "bad", "30") as number or 0 where it > 0
-  positive_nums is list 10, 30
+  positive_nums = (sequence "-5", "10", "bad", "30") as number or 0 where it > 0
+  positive_nums is sequence 10, 30
 
-  raw_lvls = list "INFO", "DEBUG", "ERROR"
+  raw_lvls = sequence "INFO", "DEBUG", "ERROR"
   lvls = raw_lvls as LogLevel or "WARN"
-  lvls is list "INFO", "WARN", "ERROR"
+  lvls is sequence "INFO", "WARN", "ERROR"
 
   # Bare casts without `or` remain strict runtime/type errors
   "abc" as number is error
   "TRACE" as LogLevel is error
-  (list "10", "bad") as number is error
+  (sequence "10", "bad") as number is error
   (1 / 0) as number or 0 is error
 end

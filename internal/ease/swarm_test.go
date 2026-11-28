@@ -57,13 +57,13 @@ to fetch_item idx
   -> parsed as ItemResp
 end
 
-items = swarm loop range 0 3
+items = swarm for each in range 0 3
   say "say:{it}"
   -> fetch_item it
 end
 
 say "count={count items}"
-say "ids={items.1.id},{items.2.id},{items.3.id},{items.4.id}"
+say "ids={(first in items).id},{(at 2 in items).id},{(at 3 in items).id},{(at 4 in items).id}"
 `, srv.URL)
 
 		var out bytes.Buffer
@@ -87,7 +87,7 @@ def Order
 end
 
 to calc_shipping orders
-  -> swarm loop orders
+  -> swarm for each in orders
     check it.amount >= 50 -> 0
     check it.amount <= 0  -> -1
     -> 5.90
@@ -95,8 +95,8 @@ to calc_shipping orders
 end
 
 to nested_sums n
-  -> swarm loop range 1 n
-    row = swarm loop range 1 3
+  -> swarm for each in range 1 n
+    row = swarm for each in range 1 3
       -> it * 10
     end
     -> sum row + it
@@ -104,9 +104,9 @@ to nested_sums n
 end
 
 to inner_seq_loop items
-  -> swarm loop items
+  -> swarm for each in items
     acc = 0
-    loop range 1 it
+    for each in range 1 it
       check it > 3 -> stop
       acc = acc + it
     end
@@ -115,34 +115,34 @@ to inner_seq_loop items
 end
 
 test "guards, nesting, and fast paths"
-  orders = list as Order with
+  orders = sequence as Order with
     id = 1, amount = 20
     id = 2, amount = 75
     id = 3, amount = 50
   end
   costs = calc_shipping orders
-  costs is list 5.9, 0, 0
+  costs is sequence 5.9, 0, 0
 
   # Parenthesized expression + postfix where
-  big = (swarm loop range 1 5
+  big = (swarm for each in range 1 5
     -> it * it
   end) where it > 10
-  big is list 16, 25
+  big is sequence 16, 25
 
   # Empty and single-element fast paths
-  empty_res = swarm loop (list as number)
+  empty_res = swarm for each in (sequence as number)
     -> it + 1
   end
   count empty_res is 0
 
-  one_res = swarm loop (list 7)
+  one_res = swarm for each in (sequence 7)
     check it is 7 -> 70
     -> 0
   end
-  one_res is list 70
+  one_res is sequence 70
 
-  nested_sums 2 is list 61, 62
-  inner_seq_loop (list 2, 5) is list 3, 6
+  nested_sums 2 is sequence 61, 62
+  inner_seq_loop (sequence 2, 5) is sequence 3, 6
 end
 `
 		report, err := RunChecks(src)
@@ -167,7 +167,7 @@ end
 		src := fmt.Sprintf(`
 import network
 client = network.network with url = %q, timeout = 5
-res = swarm loop range 0 5
+res = swarm for each in range 0 5
   txt = network:fetch client "/{it}"
   check txt is "4"
     bad4 = "err-at-4" as number
@@ -193,7 +193,7 @@ def Point
   label = ""
 end
 
-shared = list 10, 20
+shared = sequence 10, 20
 
 to transform n base_list
   xs = append base_list n
@@ -203,13 +203,13 @@ to transform n base_list
   -> parsed as Point
 end
 
-out = swarm loop range 1 200
+out = swarm for each in range 1 200
   local_xs = append shared it
   check it % 2 is 0 -> transform it local_xs
   -> Point with x = it, label = "odd"
 end
 
-say "{count out}|{out.1.x}|{out.2.label}|{count shared}"
+say "{count out}|{(first in out).x}|{(at 2 in out).label}|{count shared}"
 `
 		var out bytes.Buffer
 		if _, err := EvalProgram(src, &out); err != nil {
@@ -229,37 +229,37 @@ func TestSwarmLoopStaticAndRuntimeErrors(t *testing.T) {
 	}{
 		{
 			name:    "unbounded swarm loop rejected",
-			src:     "xs = swarm loop\n  1\nend\n",
-			wantSub: "'swarm loop' requires a list or 'range start end'",
+			src:     "xs = swarm for each in\n  1\nend\n",
+			wantSub: "'swarm for each in' requires a sequence or 'range start end'",
 		},
 		{
 			name:    "bare swarm loop as function arg rejected",
-			src:     "total = sum swarm loop range 1 5\n  it\nend\n",
-			wantSub: "Wrap 'swarm loop ... end' in parentheses",
+			src:     "total = sum swarm for each in range 1 5\n  it\nend\n",
+			wantSub: "Wrap 'swarm for each in ... end' in parentheses",
 		},
 		{
 			name:    "loop exit -> stop rejected inside swarm loop",
-			src:     "xs = swarm loop range 1 5\n  check it > 2 -> stop\n  it\nend\n",
+			src:     "xs = swarm for each in range 1 5\n  check it > 2 -> stop\n  it\nend\n",
 			wantSub: "'-> stop' cannot be used inside 'swarm loop'",
 		},
 		{
 			name:    "mutating outer variable inside swarm loop rejected statically",
-			src:     "total = 0\nxs = swarm loop range 1 5\n  total = total + it\n  total\nend\n",
+			src:     "total = 0\nxs = swarm for each in range 1 5\n  total = total + it\n  total\nend\n",
 			wantSub: `Cannot modify outer variable "total" inside 'swarm loop'`,
 		},
 		{
 			name:    "ask inside swarm loop rejected statically",
-			src:     "xs = swarm loop range 1 3\n  ask \"name?\"\nend\n",
+			src:     "xs = swarm for each in range 1 3\n  ask \"name?\"\nend\n",
 			wantSub: "'ask' cannot be used inside 'swarm loop'",
 		},
 		{
 			name:    "mixed static return types rejected",
-			src:     "xs = swarm loop range 1 3\n  check it is 1 -> \"one\"\n  -> it\nend\n",
+			src:     "xs = swarm for each in range 1 3\n  check it is 1 -> \"one\"\n  -> it\nend\n",
 			wantSub: "Mixed result types in 'swarm loop': expected text, got number",
 		},
 		{
 			name:    "condition returned in swarm loop rejected",
-			src:     "xs = swarm loop range 1 3\n  -> it > 1\nend\n",
+			src:     "xs = swarm for each in range 1 3\n  -> it > 1\nend\n",
 			wantSub: "Conditions cannot be stored or printed",
 		},
 		{
@@ -268,7 +268,7 @@ func TestSwarmLoopStaticAndRuntimeErrors(t *testing.T) {
 def Item
   code = 0
 end
-res = swarm loop range 1 3
+res = swarm for each in range 1 3
   -> Item with code = it
 end
 bad = res where it.missing is 1
@@ -278,7 +278,7 @@ bad = res where it.missing is 1
 		{
 			name: "downstream inferred text list rejected by sum",
 			src: `
-res = swarm loop range 1 3
+res = swarm for each in range 1 3
   -> "{it}"
 end
 s = sum res
@@ -304,7 +304,7 @@ s = sum res
 to id x
   -> x
 end
-res = swarm loop range 1 2
+res = swarm for each in range 1 2
   check it is 1 -> id 10
   -> id "two"
 end

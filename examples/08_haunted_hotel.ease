@@ -14,14 +14,14 @@ to build_hotel_scene tick note_text
     lantern_x = 400 + sway
     lantern_y = 435
 
-    notes = list as screen.label
+    notes = sequence as screen.label
     notes = append notes (screen.label with x = 215, y = 44, content = "THE MIDNIGHT INN (ESC OR X TO CLOSE)", size = 18, color = "cream")
     notes = append notes (screen.label with x = 230, y = 76, content = note_text, size = 15, color = "amber")
 
     roof = screen.triangle with x1 = 190, y1 = 220, x2 = 400, y2 = 110, x3 = 610, y3 = 220, color = "indigo", style = "solid"
     roof_trim = screen.triangle with x1 = 190, y1 = 220, x2 = 400, y2 = 110, x3 = 610, y3 = 220, color = "silver", style = "outline", stroke = 3
 
-    shapes = list as screen.shape
+    shapes = sequence as screen.shape
     shapes = append shapes (screen.circle with x = 685, y = 110, size = 34, color = "cream", style = "solid")
     shapes = append shapes (screen.circle with x = 685, y = 110, size = 46, color = "amber", style = "outline", stroke = 2)
     shapes = append shapes roof
@@ -56,7 +56,7 @@ to render_hotel win updates
 end
 
 to handle_hotel_events win events
-    seen = list as text
+    seen = sequence as text
     take events
         seen = append seen it.kind
         check it.kind is "key" and it.key is "escape"

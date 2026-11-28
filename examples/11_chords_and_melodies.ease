@@ -37,6 +37,6 @@ test "two-voice duet and SFX run cleanly"
     (synth:play lead_voice) is not error
     (synth:play bass_voice) is not error
     (synth:play coin_sfx) is not error
-    (synth:play (synth.melody with notes = list "H99/4")) is error
-    (synth:play (synth.melody with bpm = 0, notes = list "C4/4")) is error
+    (synth:play (synth.melody with notes = sequence "H99/4")) is error
+    (synth:play (synth.melody with bpm = 0, notes = sequence "C4/4")) is error
 end

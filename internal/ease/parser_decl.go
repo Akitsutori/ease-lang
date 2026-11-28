@@ -141,9 +141,9 @@ func (p *Parser) collectSignatures(seen map[string]bool, activeStack []string, e
 			if !hasArrowOnLine {
 				blockDepth++
 			}
-		case TOK_MATCH, TOK_TEST, TOK_TAKE:
+		case TOK_MATCH, TOK_TEST, TOK_TAKE, TOK_LOOP:
 			blockDepth++
-		case TOK_LOOP:
+		case TOK_FOR:
 			hasArrowOnLine := false
 			for k := i + 1; k < len(p.tokens); k++ {
 				if p.tokens[k].Type == TOK_NEWLINE || p.tokens[k].Type == TOK_EOF {
@@ -363,8 +363,8 @@ func (p *Parser) parseFuncDecl() (*FuncDecl, error) {
 	var returnType, returnElemType string
 	var returnTypeLine, returnTypeCol int
 	if p.match(TOK_AS) {
-		if p.match(TOK_LIST_KW) {
-			listTok := p.tokens[p.pos-1]
+		if p.match(TOK_SEQUENCE_KW) {
+			seqTok := p.tokens[p.pos-1]
 			if !p.match(TOK_OF) {
 				tok := p.current()
 				return nil, newError(
@@ -372,13 +372,13 @@ func (p *Parser) parseFuncDecl() (*FuncDecl, error) {
 					tok.Line,
 					tok.Col,
 					p.source,
-					"Expected 'of <type>' after 'as list' in function return type",
-					fmt.Sprintf("Write: to %s ... as list of <type> (e.g. as list of number or as list of block)", nameTok.Lexeme),
+					"Expected 'of <type>' after 'as sequence' in function return type",
+					fmt.Sprintf("Write: to %s ... as sequence of <type> (e.g. as sequence of number or as sequence of block)", nameTok.Lexeme),
 				)
 			}
 			elemName, elemLine, elemCol, err := p.parseTypeTarget(
-				"Expected element type ('number', 'text', or a 'def' type) after 'as list of'",
-				fmt.Sprintf("Example: to %s ... as list of number", nameTok.Lexeme),
+				"Expected element type ('number', 'text', or a 'def' type) after 'as sequence of'",
+				fmt.Sprintf("Example: to %s ... as sequence of number", nameTok.Lexeme),
 			)
 			if err != nil {
 				return nil, err
@@ -389,16 +389,16 @@ func (p *Parser) parseFuncDecl() (*FuncDecl, error) {
 					elemLine,
 					elemCol,
 					p.source,
-					fmt.Sprintf("%q is a conversion/I/O format, not a valid list element return type", elemName),
-					"Return a 'list of <def>' record, 'list of text', or 'list of number' instead.",
+					fmt.Sprintf("%q is a conversion/I/O format, not a valid sequence element return type", elemName),
+					"Return a 'sequence of <def>' record, 'sequence of text', or 'sequence of number' instead.",
 				)
 			}
-			returnType = "list<" + elemName + ">"
+			returnType = "sequence<" + elemName + ">"
 			returnElemType = elemName
-			returnTypeLine, returnTypeCol = listTok.Line, listTok.Col
+			returnTypeLine, returnTypeCol = seqTok.Line, seqTok.Col
 		} else {
 			tName, tLine, tCol, err := p.parseTypeTarget(
-				"Expected return type ('number', 'text', 'list of <type>', or a 'def' type) after 'as'",
+				"Expected return type ('number', 'text', 'sequence of <type>', or a 'def' type) after 'as'",
 				fmt.Sprintf("Example: to %s ... as number", nameTok.Lexeme),
 			)
 			if err != nil {
@@ -411,7 +411,7 @@ func (p *Parser) parseFuncDecl() (*FuncDecl, error) {
 					tCol,
 					p.source,
 					fmt.Sprintf("%q is a conversion/I/O format, not a valid function return type", tName),
-					"Return a 'def' record, 'text', 'number', or 'list of <type>' instead.",
+					"Return a 'def' record, 'text', 'number', or 'sequence of <type>' instead.",
 				)
 			}
 			returnType = tName
@@ -502,7 +502,7 @@ func (p *Parser) parseFuncDecl() (*FuncDecl, error) {
 
 func formatReturnTypeDisplay(retType, elemType string) string {
 	if elemType != "" {
-		return "list of " + elemType
+		return "sequence of " + elemType
 	}
 	return retType
 }
@@ -728,7 +728,7 @@ func (p *Parser) parseTopTestBlock() (*CheckBlock, error) {
 
 func (p *Parser) parseTestItem() (Stmt, error) {
 	switch p.current().Type {
-	case TOK_LOOP, TOK_SAY, TOK_SPAWN, TOK_TAKE:
+	case TOK_LOOP, TOK_FOR, TOK_SAY, TOK_SPAWN, TOK_TAKE:
 		return p.parseStmt()
 	case TOK_CHECK:
 		tok := p.current()
@@ -818,8 +818,8 @@ func (p *Parser) parseTestItem() (Stmt, error) {
 				Negated:    negated,
 			}, nil
 		}
-		isBareListType := p.check(TOK_LIST_KW) && p.isTypeAssertionEnd(p.peekNext().Type)
-		if p.check(TOK_TEXT) || p.check(TOK_NUMBER_KW) || isBareListType {
+		isBareSeqType := p.check(TOK_SEQUENCE_KW) && p.isTypeAssertionEnd(p.peekNext().Type)
+		if p.check(TOK_TEXT) || p.check(TOK_NUMBER_KW) || isBareSeqType {
 			typeTok := p.advance()
 			if err := p.expectStmtEnd("'is' type assertion"); err != nil {
 				return nil, err

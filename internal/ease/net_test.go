@@ -58,8 +58,8 @@ port = network:serve_http 0 requests
 spawn serve_loop requests
 
 api = network.network with url = "http://127.0.0.1:{port}"
-paths = list "/hello", "/json", "/hello", "/missing"
-bodies = swarm loop paths
+paths = sequence "/hello", "/json", "/hello", "/missing"
+bodies = swarm for each in paths
     -> network:fetch api it
 end
 

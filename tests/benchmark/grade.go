@@ -656,24 +656,28 @@ func scoreProgramAST(prog *ease.Program, rb rubric) (int, int, []string) {
 			}
 		case *ease.WithExpr:
 			walkExpr(ex.Base)
-			for _, u := range ex.Updates {
-				walkExpr(u.Value)
+			for _, ent := range ex.Entries {
+				if ent.Field == "" {
+					walkExpr(ent.Key)
+				}
+				walkExpr(ent.Value)
 			}
-		case *ease.TypedListExpr:
+		case *ease.TypedSequenceExpr:
 			for _, row := range ex.Rows {
 				for _, u := range row {
 					walkExpr(u.Value)
 				}
 			}
-		case *ease.ListExpr:
+		case *ease.SequenceExpr:
 			for _, el := range ex.Elements {
 				walkExpr(el)
 			}
 		case *ease.FieldExpr:
 			walkExpr(ex.Target)
-		case *ease.IndexExpr:
+		case *ease.LookupExpr:
 			walkExpr(ex.Target)
 			walkExpr(ex.Index)
+			walkExpr(ex.Fallback)
 		}
 	}
 

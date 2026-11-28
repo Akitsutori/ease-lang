@@ -21,7 +21,7 @@ to update_particles items dt
 end
 
 test
-    cloud = list as particle with
+    cloud = sequence as particle with
         x = 0, vx = 5, life = 20
         x = 10, vx = 2, life = 5
     end
@@ -29,9 +29,9 @@ test
     stepped = update_particles cloud 1
 
     count stepped is 2
-    stepped.1.x is 5
-    stepped.1.state is "active"
-    stepped.2.x is 12
-    stepped.2.life is 0
-    stepped.2.state is "dead"
+    (first in stepped).x is 5
+    (first in stepped).state is "active"
+    (at 2 in stepped).x is 12
+    (at 2 in stepped).life is 0
+    (at 2 in stepped).state is "dead"
 end

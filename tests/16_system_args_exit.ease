@@ -5,7 +5,7 @@ import system
 test "system.ok and deterministic empty system.arguments in ease test"
     system.ok is 0
     count system.arguments is 0
-    system.arguments is list as text
+    system.arguments is sequence as text
 end
 
 test "system:exit produces testable ExitError for codes and messages"
@@ -31,7 +31,7 @@ test "system:exit rejects invalid exit codes, empty messages, and wrong types"
     system:exit 1.5 is error
     system:exit "" is error
     system:exit "   " is error
-    system:exit (list 1, 2) is error
+    system:exit (sequence 1, 2) is error
 end
 
 test "system.command defaults and system:run error validation"
