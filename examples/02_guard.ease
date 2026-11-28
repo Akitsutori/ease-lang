@@ -1,15 +1,15 @@
 def ticket = "vip" | "standard" | "none"
 
 to check_access age pass
-    check age < 18       -> "Abgelehnt: zu jung"
-    check pass is "none" -> "Abgelehnt: kein Ticket"
-    check pass is "vip"  -> "Willkommen in der Lounge"
+    if age < 18       -> "Abgelehnt: zu jung"
+    if pass is "none" -> "Abgelehnt: kein Ticket"
+    if pass is "vip"  -> "Willkommen in der Lounge"
     -> "Willkommen im Hauptbereich"
 end
 
 test "Alters- und Ticketkontrolle"
-    check_access 16 "vip"      is "Abgelehnt: zu jung"
-    check_access 22 "none"     is "Abgelehnt: kein Ticket"
-    check_access 22 "standard" is "Willkommen im Hauptbereich"
-    check_access 30 "vip"      is "Willkommen in der Lounge"
+    expect check_access 16 "vip"      is "Abgelehnt: zu jung"
+    expect check_access 22 "none"     is "Abgelehnt: kein Ticket"
+    expect check_access 22 "standard" is "Willkommen im Hauptbereich"
+    expect check_access 30 "vip"      is "Willkommen in der Lounge"
 end

@@ -14,8 +14,8 @@ def shape_val = circle_shape | box_shape
 def mode_kind = "fast" | "safe"
 
 to describe_shape s as text
-    check s is circle_shape -> "circle:{s.radius}"
-    check s is box_shape -> "box:{s.width}x{s.height}"
+    if s is circle_shape -> "circle:{s.radius}"
+    if s is box_shape -> "box:{s.width}x{s.height}"
     -> "other"
 end
 
@@ -30,15 +30,15 @@ b_union = b as shape_val
 mode = "safe" as mode_kind
 
 test "records, with forms, unions, and narrowing"
-    b_orig.width is 10
-    b.width is 12
-    b.height is 3
-    b is not circle_shape
-    b is box_shape
-    describe_shape c_union is "circle:9"
-    describe_shape b_union is "box:12x3"
-    mode is mode_kind
-    mode is not "fast"
+    expect b_orig.width is 10
+    expect b.width is 12
+    expect b.height is 3
+    expect b is not circle_shape
+    expect b is box_shape
+    expect describe_shape c_union is "circle:9"
+    expect describe_shape b_union is "box:12x3"
+    expect mode is mode_kind
+    expect mode is not "fast"
 end
 
 say "{describe_shape c_union}|{describe_shape b_union}|{mode}|{b_orig.width}"

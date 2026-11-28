@@ -40,23 +40,23 @@ end
 
 # 3. Two-Form `check` Guards & Sequential Union Exhaustiveness / Rest-Narrowing
 to greet user
-    check user is not account       -> "Invalid account"
-    check user.role is not role     -> "Unknown role"
-    check user.state is "inactive"  -> "Account inactive"
-    check user.role is "admin"      -> "Admin access for {user.name}"
+    if user is not account       -> "Invalid account"
+    if user.role is not role     -> "Unknown role"
+    if user.state is "inactive"  -> "Account inactive"
+    if user.role is "admin"      -> "Admin access for {user.name}"
     -> "Welcome, {user.name}!"
 end
 
 # Exhaustive sequential union check (no dummy trailing `->` needed)
 to describe_outcome res
-    check res is "OK"         -> "Processed successfully"
-    check res is "RETRY"      -> "Temporary retry requested"
-    check res is ErrorMessage -> "Error {res.code}: {res.message}"
+    if res is "OK"         -> "Processed successfully"
+    if res is "RETRY"      -> "Temporary retry requested"
+    if res is ErrorMessage -> "Error {res.code}: {res.message}"
 end
 
 # Rest-narrowing after exiting Form 2 guard: `res` is narrowed to `ErrorMessage`
 to error_code_or_zero res
-    check res is not ErrorMessage
+    if res is not ErrorMessage
         -> 0
     end
     -> res.code
@@ -90,7 +90,7 @@ end
 to first_over limit nums
     found = 0
     for each in nums
-        check it > limit
+        if it > limit
             found = it
             -> stop
         end
@@ -115,68 +115,68 @@ test "Records, Unions, Two-Form check & Rest-Narrowing"
     bob = account with name = "Bob", role = "member", state = "inactive"
     guest = account with state = "active"
 
-    greet ada is "Admin access for Ada"
-    greet bob is "Account inactive"
-    greet guest is "Welcome, Guest!"
+    expect greet ada is "Admin access for Ada"
+    expect greet bob is "Account inactive"
+    expect greet guest is "Welcome, Guest!"
 
     err = (ErrorMessage with code = 503, message = "Unavailable") as outcome
     ok_res = "OK" as outcome
-    describe_outcome ok_res is "Processed successfully"
-    describe_outcome "RETRY" is "Temporary retry requested"
-    describe_outcome err is "Error 503: Unavailable"
-    error_code_or_zero ok_res is 0
-    error_code_or_zero err is 503
+    expect describe_outcome ok_res is "Processed successfully"
+    expect describe_outcome "RETRY" is "Temporary retry requested"
+    expect describe_outcome err is "Error 503: Unavailable"
+    expect error_code_or_zero ok_res is 0
+    expect error_code_or_zero err is 503
 
-    (account with role = "root") is error
+    expect (account with role = "root") is error
 end
 
 test "Pattern Matching, Lists, where, contains & Loops"
-    parse_port "PORT=9000" is 9000
-    parse_port "HOST=localhost" is 8080
+    expect parse_port "PORT=9000" is 9000
+    expect parse_port "HOST=localhost" is 8080
 
     log_lines = sequence "admin:Ada", "guest:Bob", "admin:Lin"
     admins = extract_admin_names log_lines
-    admins is sequence "Ada", "Lin"
-    contains admins "Ada"
-    not contains admins "Bob"
+    expect admins is sequence "Ada", "Lin"
+    expect contains admins "Ada"
+    expect not contains admins "Bob"
 
     nums = range 1 5
-    count nums is 5
-    first in nums is 1
-    first in (nums with 1 = 99) is 99
-    sum_squares nums is 55
-    first_over 3 nums is 4
+    expect count nums is 5
+    expect first in nums is 1
+    expect first in (nums with 1 = 99) is 99
+    expect sum_squares nums is 55
+    expect first_over 3 nums is 4
 
     roster = sequence as account with
         name = "Ada", role = "admin", points = 10
         name = "Bob", role = "member", points = 25
     end
     boosted = update roster with points = it.points + 5
-    (first in boosted).points is 15
-    (at 2 in boosted).points is 30
+    expect (first in boosted).points is 15
+    expect (at 2 in boosted).points is 30
     high = boosted where it.points >= 20
-    count high is 1
-    (first in high).name is "Bob"
+    expect count high is 1
+    expect (first in high).name is "Bob"
     admins = update roster where it.role is "admin" with points = it.points + 100
-    (first in admins).points is 110
-    (at 2 in admins).points is 25
+    expect (first in admins).points is 110
+    expect (at 2 in admins).points is 25
 end
 
 test "JSON Boundaries, Fallbacks & Concurrency"
     raw_map = '{"name": "Ada", "role": "admin", "state": "active", "points": 42}' as json
     decoded = raw_map as account
-    decoded is account
-    decoded.points is 42
+    expect decoded is account
+    expect decoded.points is 42
 
-    ("42" as number or 0) is 42
-    ("nope" as number or 0) is 0
-    ("INVALID" as status or "OK") is "OK"
-    with_tax 100 is 119
+    expect ("42" as number or 0) is 42
+    expect ("nope" as number or 0) is 0
+    expect ("INVALID" as status or "OK") is "OK"
+    expect with_tax 100 is 119
 
     doubled = swarm for each in range 1 4
         -> it * 2
     end
-    doubled is sequence 2, 4, 6, 8
+    expect doubled is sequence 2, 4, 6, 8
 
     ch = inbox as number
     put ch 10
@@ -186,7 +186,7 @@ test "JSON Boundaries, Fallbacks & Concurrency"
     take ch
         acc = acc + it
     end
-    acc is 30
+    expect acc is 30
 end
 
 # ==============================================================================

@@ -85,7 +85,7 @@ func TestNetServeTCPInboxEcho(t *testing.T) {
 to handle_client client
     take client.lines
         network:tcp_send client "echo:{it}\n"
-        check it is "bye"
+        if it is "bye"
             close client.lines
         end
     end

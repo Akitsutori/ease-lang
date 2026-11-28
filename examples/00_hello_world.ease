@@ -5,7 +5,7 @@ to greet name i
 end
 
 test
-    greet "Welt" "" is "Hallo Welt, willkommen bei ease!"
+    expect greet "Welt" "" is "Hallo Welt, willkommen bei ease!"
 end
 
 say greet "Welt" "!"

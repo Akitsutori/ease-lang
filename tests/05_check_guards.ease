@@ -1,34 +1,34 @@
 # Feature 05: Check-Guards (Einzeiler `check <cond> -> <val>` & Block `check <cond> ... end`)
 
 to validate_score name score
-    check name is not text    -> "Name muss Text sein"
-    check name is ""          -> "Name fehlt"
-    check score is not number -> "Punktzahl muss Zahl sein"
-    check score < 0           -> "Punktzahl darf nicht negativ sein"
+    if name is not text    -> "Name muss Text sein"
+    if name is ""          -> "Name fehlt"
+    if score is not number -> "Punktzahl muss Zahl sein"
+    if score < 0           -> "Punktzahl darf nicht negativ sein"
     -> "OK: {name} hat {score} Punkte"
 end
 
 to review_article title words
-    check title is not text   -> "rejected"
-    check title is ""         -> "rejected"
-    check words is not number -> "rejected"
-    check words < 100         -> "rejected"
+    if title is not text   -> "rejected"
+    if title is ""         -> "rejected"
+    if words is not number -> "rejected"
+    if words < 100         -> "rejected"
     -> "published"
 end
 
 status_msg = "init"
-check status_msg is text
+if status_msg is text
     status_msg = "checked"
 end
 
 test "Check-Guards"
-    validate_score 42 10 is "Name muss Text sein"
-    validate_score "" 10 is "Name fehlt"
-    validate_score "Ada" "ten" is "Punktzahl muss Zahl sein"
-    validate_score "Ada" -5 is "Punktzahl darf nicht negativ sein"
-    validate_score "Ada" 99 is "OK: Ada hat 99 Punkte"
-    review_article "Guide" 150 is "published"
-    review_article "" 150 is "rejected"
-    review_article "Guide" 20 is "rejected"
-    status_msg is "checked"
+    expect validate_score 42 10 is "Name muss Text sein"
+    expect validate_score "" 10 is "Name fehlt"
+    expect validate_score "Ada" "ten" is "Punktzahl muss Zahl sein"
+    expect validate_score "Ada" -5 is "Punktzahl darf nicht negativ sein"
+    expect validate_score "Ada" 99 is "OK: Ada hat 99 Punkte"
+    expect review_article "Guide" 150 is "published"
+    expect review_article "" 150 is "rejected"
+    expect review_article "Guide" 20 is "rejected"
+    expect status_msg is "checked"
 end

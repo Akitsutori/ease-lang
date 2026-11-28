@@ -8,7 +8,7 @@ def particle
 end
 
 to next_particle_state next_life as particle_state
-    check next_life <= 0 -> "dead"
+    if next_life <= 0 -> "dead"
     -> "active"
 end
 
@@ -28,10 +28,10 @@ test
 
     stepped = update_particles cloud 1
 
-    count stepped is 2
-    (first in stepped).x is 5
-    (first in stepped).state is "active"
-    (at 2 in stepped).x is 12
-    (at 2 in stepped).life is 0
-    (at 2 in stepped).state is "dead"
+    expect count stepped is 2
+    expect (first in stepped).x is 5
+    expect (first in stepped).state is "active"
+    expect (at 2 in stepped).x is 12
+    expect (at 2 in stepped).life is 0
+    expect (at 2 in stepped).state is "dead"
 end

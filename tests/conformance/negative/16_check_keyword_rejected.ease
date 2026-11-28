@@ -1,0 +1,2 @@
+# expect: SyntaxError: 'check' was replaced
+check 1 is 1 -> 0

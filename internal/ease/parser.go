@@ -9,10 +9,10 @@ import (
 const maxParseDepth = 256
 
 type openBlock struct {
-	kind          string
-	name          string
-	line          int
-	lastCheckLine int
+	kind       string
+	name       string
+	line       int
+	lastIfLine int
 }
 
 // Parser converts Ease tokens into an AST Program using recursive descent.
@@ -65,10 +65,10 @@ func (p *Parser) popBlock() {
 	}
 }
 
-func (p *Parser) recordEnclosingCheck(line int) {
+func (p *Parser) recordEnclosingIf(line int) {
 	for i := len(p.blockStack) - 1; i >= 0; i-- {
 		if p.blockStack[i].kind == "to" || p.blockStack[i].kind == "test" {
-			p.blockStack[i].lastCheckLine = line
+			p.blockStack[i].lastIfLine = line
 			return
 		}
 	}
@@ -79,11 +79,11 @@ func (p *Parser) unclosedBlockHint(startingTok, fallback string) string {
 		return fallback
 	}
 	top := p.blockStack[len(p.blockStack)-1]
-	if top.kind == "check" {
-		return fmt.Sprintf("Unclosed 'check' block started at line %d — add '-> <value | end>' on line %d for a single-line guard, or close the 'check' block with its own 'end'.", top.line, top.line)
+	if top.kind == "if" {
+		return fmt.Sprintf("Unclosed 'if' block started at line %d — add '-> <value | stop | end>' on line %d for a single-line guard, or close the 'if' block with its own 'end'.", top.line, top.line)
 	}
-	if top.kind == "to" && top.lastCheckLine > 0 {
-		return fmt.Sprintf("Function 'to %s' (started at line %d) is still open — check whether 'check' at line %d is missing '-> <value>' or an extra 'end'.", top.name, top.line, top.lastCheckLine)
+	if top.kind == "to" && top.lastIfLine > 0 {
+		return fmt.Sprintf("Function 'to %s' (started at line %d) is still open — check whether 'if' at line %d is missing '-> <value | stop | end>' or an extra 'end'.", top.name, top.line, top.lastIfLine)
 	}
 	label := top.kind
 	if top.kind == "to" && top.name != "" {
@@ -97,11 +97,11 @@ func (p *Parser) eofBlockHint(fallback string) string {
 		return fallback
 	}
 	top := p.blockStack[len(p.blockStack)-1]
-	if top.kind == "check" {
-		return fmt.Sprintf("Unclosed 'check' block started at line %d — add '-> <value | end>' on line %d for a single-line guard, or close the 'check' block with 'end'.", top.line, top.line)
+	if top.kind == "if" {
+		return fmt.Sprintf("Unclosed 'if' block started at line %d — add '-> <value | stop | end>' on line %d for a single-line guard, or close the 'if' block with 'end'.", top.line, top.line)
 	}
-	if top.kind == "to" && top.lastCheckLine > 0 {
-		return fmt.Sprintf("Function 'to %s' (started at line %d) is still open — check whether 'check' at line %d is missing '-> <value>' or an extra 'end'.", top.name, top.line, top.lastCheckLine)
+	if top.kind == "to" && top.lastIfLine > 0 {
+		return fmt.Sprintf("Function 'to %s' (started at line %d) is still open — check whether 'if' at line %d is missing '-> <value | stop | end>' or an extra 'end'.", top.name, top.line, top.lastIfLine)
 	}
 	label := top.kind
 	if top.kind == "to" && top.name != "" {
@@ -313,8 +313,17 @@ func (p *Parser) parseStmt() (Stmt, error) {
 		return p.parseLoopStmt()
 	case TOK_FOR:
 		return p.parseForEachStmt()
-	case TOK_CHECK:
+	case TOK_IF:
 		return p.parseCheckGuardStmt()
+	case TOK_EXPECT:
+		return nil, newError(
+			"SyntaxError",
+			tok.Line,
+			tok.Col,
+			p.source,
+			"'expect' can only be used inside a 'test ... end' block; use 'if' for runtime guards",
+			"Write 'if <cond> -> ...' or 'if <cond> ... end' for runtime guards, and 'expect ...' only inside 'test ... end'.",
+		)
 	case TOK_MATCH:
 		return p.parseMatchStmt()
 	case TOK_SWARM:
@@ -332,8 +341,8 @@ func (p *Parser) parseStmt() (Stmt, error) {
 			tok.Line,
 			tok.Col,
 			p.source,
-			"Unexpected 'else' outside a multi-line 'check' or 'match' block",
-			"Single-line 'check <cond> -> <val>' cannot be followed by 'else'. Omit '->' for a 'check <cond> ... else ... end' block.",
+			"Unexpected 'else' outside a multi-line 'if' or 'match' block",
+			"Single-line 'if <cond> -> <val>' cannot be followed by 'else'. Omit '->' for an 'if <cond> ... else ... end' block.",
 		)
 	case TOK_TO:
 		return nil, newError(
@@ -394,14 +403,24 @@ func (p *Parser) parseStmt() (Stmt, error) {
 					"Use '<value> as json' or 'save <path> <value> as json' instead.",
 				)
 			}
+			if tok.Lexeme == "check" {
+				return nil, newError(
+					"SyntaxError",
+					tok.Line,
+					tok.Col,
+					p.source,
+					"'check' was replaced: use 'if' for conditions/guards, or 'expect' for assertions inside 'test' blocks",
+					"Replace 'check <cond> -> ...' / 'check <cond> ... end' with 'if', or use 'expect ...' inside 'test ... end'.",
+				)
+			}
 			if tok.Lexeme == "return" {
 				return nil, newError(
 					"SyntaxError",
 					tok.Line,
 					tok.Col,
 					p.source,
-					"'return' is not a keyword in Ease",
-					"Use '-> <value>' to return values in Ease.",
+					"Ease has no 'return' keyword: use '-> <value>' to return a value, or '-> end' to exit a void procedure early",
+					"Write '-> <value>' in a value-returning function, or '-> end' in a void 'to' procedure.",
 				)
 			}
 			if tok.Lexeme == "for" {
@@ -927,7 +946,7 @@ func (p *Parser) parseTakeStmt() (Stmt, error) {
 }
 
 func (p *Parser) parseCheckGuardStmt() (Stmt, error) {
-	chkTok := p.advance() // consume `check`
+	ifTok := p.advance() // consume `if`
 
 	if p.check(TOK_NEWLINE) || p.check(TOK_EOF) {
 		tok := p.current()
@@ -936,12 +955,12 @@ func (p *Parser) parseCheckGuardStmt() (Stmt, error) {
 			tok.Line,
 			tok.Col,
 			p.source,
-			"Expected condition expression after 'check'",
-			"Write 'check <cond> -> <value | end>' on one line, or 'check <cond>' followed by a statement block and 'end'.",
+			"Expected condition expression after 'if'",
+			"Write 'if <cond> -> <value | stop | end>' on one line, or 'if <cond>' followed by a statement block and 'end'.",
 		)
 	}
 
-	// Form 1 (single-line) or Form 2 (multi-line block): `check <cond> ...`
+	// Form 1 (single-line) or Form 2 (multi-line block): `if <cond> ...`
 	cond, err := p.parseExpr()
 	if err != nil {
 		return nil, err
@@ -954,8 +973,8 @@ func (p *Parser) parseCheckGuardStmt() (Stmt, error) {
 				tok.Line,
 				tok.Col,
 				p.source,
-				"Single-line 'check <cond> -> <value | end>' cannot span multiple lines",
-				"Start the value expression on the same line right after '->', or omit '->' on the 'check <cond>' line for a multi-line block ('check <cond>\\n  ...\\nend').",
+				"Single-line 'if <cond> -> <value | stop | end>' cannot span multiple lines",
+				"Start the action on the same line right after '->', or omit '->' on the 'if <cond>' line for a multi-line block ('if <cond>\\n  ...\\nend').",
 			)
 		}
 		action, err := p.parseArrowAction(arrowTok)
@@ -963,31 +982,31 @@ func (p *Parser) parseCheckGuardStmt() (Stmt, error) {
 			return nil, err
 		}
 		return &CheckGuardStmt{
-			posInfo: posInfo{Line: chkTok.Line, Col: chkTok.Col},
+			posInfo: posInfo{Line: ifTok.Line, Col: ifTok.Col},
 			Rules: []CheckRule{
-				{Line: chkTok.Line, Col: chkTok.Col, Cond: cond, Action: action},
+				{Line: ifTok.Line, Col: ifTok.Col, Cond: cond, Action: action},
 			},
 		}, nil
 	}
 
-	// Form 2: Multi-line block: `check <cond>\n  stmts...\n  [else\n  stmts...]\nend`
-	if err := p.expectStmtEnd("'check <condition>'"); err != nil {
+	// Form 2: Multi-line block: `if <cond>\n  stmts...\n  [else\n  stmts...]\nend`
+	if err := p.expectStmtEnd("'if <condition>'"); err != nil {
 		return nil, err
 	}
 	p.skipNewlines()
-	p.recordEnclosingCheck(chkTok.Line)
-	p.pushBlock("check", "", chkTok.Line)
+	p.recordEnclosingIf(ifTok.Line)
+	p.pushBlock("if", "", ifTok.Line)
 	defer p.popBlock()
 	var body []Stmt
 	for !p.check(TOK_END) && !p.check(TOK_ELSE) {
 		if p.check(TOK_EOF) {
 			return nil, newError(
 				"SyntaxError",
-				chkTok.Line,
-				chkTok.Col,
+				ifTok.Line,
+				ifTok.Col,
 				p.source,
-				"'check' block is missing 'end'",
-				p.eofBlockHint("Close every 'check' block with 'end'."),
+				"'if' block is missing 'end'",
+				p.eofBlockHint("Close every 'if' block with 'end'."),
 			)
 		}
 		var s Stmt
@@ -1013,7 +1032,7 @@ func (p *Parser) parseCheckGuardStmt() (Stmt, error) {
 				tok.Line,
 				tok.Col,
 				p.source,
-				"'else ->' is not valid in a 'check' block",
+				"'else ->' is not valid in an 'if' block",
 				"Put 'else' on its own line followed by statements (and '-> <value>' if returning).",
 			)
 		}
@@ -1025,11 +1044,11 @@ func (p *Parser) parseCheckGuardStmt() (Stmt, error) {
 			if p.check(TOK_EOF) {
 				return nil, newError(
 					"SyntaxError",
-					chkTok.Line,
-					chkTok.Col,
+					ifTok.Line,
+					ifTok.Col,
 					p.source,
-					"'check ... else' block is missing 'end'",
-					"Close every 'check ... else' block with 'end'.",
+					"'if ... else' block is missing 'end'",
+					"Close every 'if ... else' block with 'end'.",
 				)
 			}
 			var s Stmt
@@ -1049,13 +1068,13 @@ func (p *Parser) parseCheckGuardStmt() (Stmt, error) {
 
 	if !p.match(TOK_END) {
 		tok := p.current()
-		return nil, newError("SyntaxError", tok.Line, tok.Col, p.source, "Expected 'end' to close 'check' block", "Add 'end' after your 'check' block.")
+		return nil, newError("SyntaxError", tok.Line, tok.Col, p.source, "Expected 'end' to close 'if' block", "Add 'end' after your 'if' block.")
 	}
-	if err := p.expectStmtEnd("'check' block"); err != nil {
+	if err := p.expectStmtEnd("'if' block"); err != nil {
 		return nil, err
 	}
 	return &CheckGuardStmt{
-		posInfo:       posInfo{Line: chkTok.Line, Col: chkTok.Col},
+		posInfo:       posInfo{Line: ifTok.Line, Col: ifTok.Col},
 		IsBlock:       true,
 		IsEffectBlock: true,
 		Cond:          cond,
@@ -1065,7 +1084,7 @@ func (p *Parser) parseCheckGuardStmt() (Stmt, error) {
 }
 
 func (p *Parser) parseArrowAction(arrowTok Token) (Stmt, error) {
-	if p.check(TOK_IDENT) && (p.current().Lexeme == "stop" || p.current().Lexeme == "return") {
+	if p.check(TOK_IDENT) && p.current().Lexeme == "stop" {
 		next := p.peekNext().Type
 		if next == TOK_NEWLINE || next == TOK_EOF || next == TOK_END {
 			prevArrowLine, err := p.enterArrowLine(arrowTok)
@@ -1074,24 +1093,36 @@ func (p *Parser) parseArrowAction(arrowTok Token) (Stmt, error) {
 			}
 			defer func() { p.arrowLine = prevArrowLine }()
 			kwTok := p.advance()
-			if err := p.expectStmtEnd("'-> " + kwTok.Lexeme + "'"); err != nil {
+			if err := p.expectStmtEnd("'-> stop'"); err != nil {
 				return nil, err
 			}
-			if kwTok.Lexeme == "stop" {
-				return &LoopStopStmt{posInfo: posInfo{Line: kwTok.Line, Col: kwTok.Col}}, nil
-			}
-			return &VoidReturnStmt{posInfo: posInfo{Line: kwTok.Line, Col: kwTok.Col}}, nil
+			return &LoopStopStmt{posInfo: posInfo{Line: kwTok.Line, Col: kwTok.Col}}, nil
 		}
 	}
 	if p.check(TOK_END) {
-		endTok := p.advance()
+		next := p.peekNext().Type
+		if next == TOK_NEWLINE || next == TOK_EOF || next == TOK_END {
+			prevArrowLine, err := p.enterArrowLine(arrowTok)
+			if err != nil {
+				return nil, err
+			}
+			defer func() { p.arrowLine = prevArrowLine }()
+			endTok := p.advance()
+			if err := p.expectStmtEnd("'-> end'"); err != nil {
+				return nil, err
+			}
+			return &VoidReturnStmt{posInfo: posInfo{Line: endTok.Line, Col: endTok.Col}}, nil
+		}
+	}
+	if p.check(TOK_IDENT) && p.current().Lexeme == "return" {
+		retTok := p.current()
 		return nil, newError(
 			"SyntaxError",
-			endTok.Line,
-			endTok.Col,
+			retTok.Line,
+			retTok.Col,
 			p.source,
-			"'-> end' is not valid in Ease",
-			"Use '-> stop' to exit a loop, or '-> return' to exit a void 'to' procedure.",
+			"Ease has no 'return' keyword: use '-> <value>' to return a value, or '-> end' to exit a void procedure early",
+			"Put the return expression directly after '->', or write '-> end' to exit a void 'to' procedure.",
 		)
 	}
 	return p.parseArrowReturnValueOnly(arrowTok)
@@ -1106,11 +1137,11 @@ func (p *Parser) validateArrowExprStart() error {
 			tok.Col,
 			p.source,
 			"Expected value expression after '->'",
-			"Start the value expression on the same line right after '->', or omit '->' ('check <cond>\\n  -> <value>\\nend') for multi-line guards.",
+			"Start the value expression on the same line right after '->', or omit '->' ('if <cond>\\n  -> <value>\\nend') for multi-line guards.",
 		)
 	}
 	switch tok.Type {
-	case TOK_SAY, TOK_LOOP, TOK_FOR, TOK_CHECK, TOK_SPAWN, TOK_TAKE, TOK_TO, TOK_DEF, TOK_TEST, TOK_END:
+	case TOK_SAY, TOK_LOOP, TOK_FOR, TOK_IF, TOK_EXPECT, TOK_SPAWN, TOK_TAKE, TOK_TO, TOK_DEF, TOK_TEST, TOK_END:
 		if tok.Type == TOK_LOOP || tok.Type == TOK_FOR {
 			return newError(
 				"SyntaxError",
@@ -1137,7 +1168,7 @@ func (p *Parser) validateArrowExprStart() error {
 			tok.Col,
 			p.source,
 			"Assignments are not allowed after '->'",
-			"Return a value expression directly (e.g. '-> x + 1'), or omit '->' on the 'check <cond>' header to run assignments inside a multi-line 'check <cond> ... end' block.",
+			"Return a value expression directly (e.g. '-> x + 1'), or omit '->' on the 'if <cond>' header to run assignments inside a multi-line 'if <cond> ... end' block.",
 		)
 	}
 	if tok.Type == TOK_IDENT && tok.Lexeme == "fail" {
@@ -1176,8 +1207,8 @@ func (p *Parser) validateArrowExprStart() error {
 			tok.Line,
 			tok.Col,
 			p.source,
-			"'return' is not a keyword in Ease",
-			"Put the return expression directly after '->'.",
+			"Ease has no 'return' keyword: use '-> <value>' to return a value, or '-> end' to exit a void procedure early",
+			"Put the return expression directly after '->', or write '-> end' in a void 'to' procedure.",
 		)
 	}
 	return nil

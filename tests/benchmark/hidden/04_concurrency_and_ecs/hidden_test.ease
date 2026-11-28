@@ -1,9 +1,9 @@
 test "arena 04 hidden verification"
     doubled = double_all (sequence 2, 5, 8)
-    count doubled is 3
-    first in doubled is 4
-    at 2 in doubled is 10
-    at 3 in doubled is 16
+    expect count doubled is 3
+    expect first in doubled is 4
+    expect at 2 in doubled is 10
+    expect at 3 in doubled is 16
 
     items_stop = sequence as job with
         id = 1, value = 2

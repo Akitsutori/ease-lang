@@ -29,20 +29,20 @@ end
 counter = 0
 loop
     counter = counter + 1
-    check counter is 4 -> stop
+    if counter is 4 -> stop
 end
 
 test "lists, 1-based indexing, vectors, and loops"
-    dyn_bumped is sequence 99, 25, 30
-    zeros is sequence 0, 0, 0
-    vec is sequence 11, 12, 13
-    sliced is sequence 12, 13
-    appended is sequence 1, 2, 3
-    sum vec is 36
-    avg vec is 12
-    count empty_items is 0
-    sum_idx is 16
-    counter is 4
+    expect dyn_bumped is sequence 99, 25, 30
+    expect zeros is sequence 0, 0, 0
+    expect vec is sequence 11, 12, 13
+    expect sliced is sequence 12, 13
+    expect appended is sequence 1, 2, 3
+    expect sum vec is 36
+    expect avg vec is 12
+    expect count empty_items is 0
+    expect sum_idx is 16
+    expect counter is 4
 end
 
 say "{at 2 in dyn_bumped}|{sum vec}|{avg vec}|{sum_idx}|{counter}"

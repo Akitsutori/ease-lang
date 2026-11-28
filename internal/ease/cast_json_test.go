@@ -67,9 +67,9 @@ to parse_age raw
 end
 
 to validate_age age
-    check age is not number -> "Ungültiges Zahlenformat"
-    check age < 0           -> "Alter kann nicht negativ sein"
-    check age > 130         -> "Alter ist unrealistisch"
+    if age is not number -> "Ungültiges Zahlenformat"
+    if age < 0           -> "Alter kann nicht negativ sein"
+    if age > 130         -> "Alter ist unrealistisch"
     -> age
 end
 
@@ -86,19 +86,19 @@ test "std/network real HTTP GET/POST & Form/Inhalt"
     raw_bad = network:fetch api "/age/bad"
     raw_err = network:fetch api "/fail"
 
-    raw_ok is "25"
-    raw_err is ""
+    expect raw_ok is "25"
+    expect raw_err is ""
 
-    # Typ-Konformität (as) vs. Inhaltsvalidität (to + check)
-    parse_age raw_ok is 25
-    parse_age raw_neg is -5
-    parse_age raw_bad is error
-    validate_age parse_age raw_ok is 25
-    validate_age parse_age raw_neg is "Alter kann nicht negativ sein"
+    # Typ-Konformität (as) vs. Inhaltsvalidität (to + if)
+    expect parse_age raw_ok is 25
+    expect parse_age raw_neg is -5
+    expect parse_age raw_bad is error
+    expect validate_age parse_age raw_ok is 25
+    expect validate_age parse_age raw_neg is "Alter kann nicht negativ sein"
 
     # POST via network:send
     posted = network:send api "/submit" 42
-    posted is "echo:42"
+    expect posted is "echo:42"
 end
 `, srv.URL)
 
@@ -122,54 +122,54 @@ end
 test "Record <-> JSON via 'as json' and strict 'as'"
     # Valid JSON with single-quoted raw string, unknown field tolerated, all def fields present
     raw_map = '{"id": 7, "name": "Aria", "role": "admin", "extra": true}' as json
-    raw_map is not text
-    type raw_map is "map"
-    raw_map.id is 7
+    expect raw_map is not text
+    expect type raw_map is "map"
+    expect raw_map.id is 7
 
     u = raw_map as api_user
-    u is api_user
-    u.id is 7
-    u.name is "Aria"
-    u.role is "admin"
+    expect u is api_user
+    expect u.id is 7
+    expect u.name is "Aria"
+    expect u.role is "admin"
 
     # Explicit JSON encoding & roundtrip
     encoded = u as json
     decoded_map = encoded as json
     decoded = decoded_map as api_user
-    decoded is api_user
-    decoded.id is 7
-    decoded.name is "Aria"
-    decoded.role is "admin"
+    expect decoded is api_user
+    expect decoded.id is 7
+    expect decoded.name is "Aria"
+    expect decoded.role is "admin"
 
     # Defaults remain exclusively for 'with' construction
     with_defaults = api_user with id = 9
-    with_defaults.name is "Gast"
-    with_defaults.role is "member"
+    expect with_defaults.name is "Gast"
+    expect with_defaults.role is "member"
 
     # Raw text directly passed to 'as <def>' is rejected immediately
-    '{"id": 7, "name": "Aria", "role": "admin"}' as api_user is error
-    "" as api_user is error
+    expect '{"id": 7, "name": "Aria", "role": "admin"}' as api_user is error
+    expect "" as api_user is error
 
     # Missing required fields in 'as <def>' (no silent default filling!)
     missing_name_map = '{"id": 7, "role": "admin"}' as json
-    missing_name_map as api_user is error
+    expect missing_name_map as api_user is error
 
     # Invalid JSON / non-map decoded values / wrong types / invalid union -> immediate error
-    "" as json is error
-    '{broken' as json is error
-    42 as json is error
+    expect "" as json is error
+    expect '{broken' as json is error
+    expect 42 as json is error
     null_val = 'null' as json
-    null_val as api_user is error
+    expect null_val as api_user is error
     arr_val = '[1, 2]' as json
-    arr_val as api_user is error
+    expect arr_val as api_user is error
     bad_num_map = '{"id": "not-a-num", "name": "Aria", "role": "admin"}' as json
-    bad_num_map as api_user is error
+    expect bad_num_map as api_user is error
     bad_role_map = '{"id": 7, "name": "Aria", "role": "superuser"}' as json
-    bad_role_map as api_user is error
-    42 as api_user is error
+    expect bad_role_map as api_user is error
+    expect 42 as api_user is error
 
     # Symmetry: no JSON magic in 'as text'
-    u as text is error
+    expect u as text is error
 end
 `
 	report, err := RunChecks(src)
@@ -213,9 +213,9 @@ x = make_pair "a" "b" as my_record
 
 	evalSrc := src + `
 test "as binds to whole do-call"
-    x is my_record
-    x.first is "a"
-    x.second is "b"
+    expect x is my_record
+    expect x.first is "a"
+    expect x.second is "b"
 end
 `
 	report, err := RunChecks(evalSrc)
@@ -370,47 +370,47 @@ end
 def ticket = "vip" | "standard"
 
 test "Rule 1 & 2: strict list types and 'as' validation"
-    (sequence 1, 2) as number is sequence 1, 2
-    (sequence "vip", "standard") as ticket is sequence "vip", "standard"
+    expect (sequence 1, 2) as number is sequence 1, 2
+    expect (sequence "vip", "standard") as ticket is sequence "vip", "standard"
     raw_nums = '[1, 2, 3]' as json
-    raw_nums as number is sequence 1, 2, 3
+    expect raw_nums as number is sequence 1, 2, 3
     raw_words = '["a", "b"]' as json
-    raw_words as text is sequence "a", "b"
+    expect raw_words as text is sequence "a", "b"
     raw_users = '[{"id": 1, "name": "Ada"}, {"id": 2, "name": "Bob"}]' as json
     users = raw_users as user
-    count users is 2
-    first in users is user
-    (first in users).name is "Ada"
-    (at 2 in users).id is 2
+    expect count users is 2
+    expect first in users is user
+    expect (first in users).name is "Ada"
+    expect (at 2 in users).id is 2
 
     raw_team = '{"title": "Red", "scores": [10, 20]}' as json
     t = raw_team as team
-    t is team
-    t.scores is sequence 10, 20
+    expect t is team
+    expect t.scores is sequence 10, 20
 
-    (sequence "a", "b") as number is error
-    (sequence 1, 2) as text is error
-    (sequence "vip", "gold") as ticket is error
+    expect (sequence "a", "b") as number is error
+    expect (sequence 1, 2) as text is error
+    expect (sequence "vip", "gold") as ticket is error
     bad_nums = '[1, "bad"]' as json
-    bad_nums as number is error
+    expect bad_nums as number is error
     bad_users = '[{"id": 1, "name": "Ada"}, {"id": 2}]' as json
-    bad_users as user is error
+    expect bad_users as user is error
     bad_team = '{"title": "Red", "scores": [10, "bad"]}' as json
-    bad_team as team is error
+    expect bad_team as team is error
 end
 
 test "Rule 3: homogeneous list concatenation with append and vector +"
     combined = concat (sequence 1, 2) (sequence 3, 4)
-    combined is sequence 1, 2, 3, 4
+    expect combined is sequence 1, 2, 3, 4
     combined2 = concat (sequence as number) (sequence 5, 6)
-    combined2 is sequence 5, 6
+    expect combined2 is sequence 5, 6
     empty_json = '[]' as json
     combined3 = concat (sequence 7, 8) empty_json
-    combined3 is sequence 7, 8
-    ((sequence 1, 2) + (sequence 3, 4)) is sequence 4, 6
-    concat (sequence 1, 2) (sequence "a", "b") is error
-    concat (sequence as number) (sequence as text) is error
-    ((sequence 1, 2) + (sequence "a", "b")) is error
+    expect combined3 is sequence 7, 8
+    expect ((sequence 1, 2) + (sequence 3, 4)) is sequence 4, 6
+    expect concat (sequence 1, 2) (sequence "a", "b") is error
+    expect concat (sequence as number) (sequence as text) is error
+    expect ((sequence 1, 2) + (sequence "a", "b")) is error
 end
 
 test "Rule 4: batch-with on record lists"
@@ -419,20 +419,20 @@ test "Rule 4: batch-with on record lists"
         x = 10, vx = 2, life = 5
     end
     moved = update cloud with x = it.x + it.vx
-    count moved is 2
-    first in moved is particle
-    (first in moved).x is 5
-    (at 2 in moved).x is 12
-    (first in cloud).x is 0
+    expect count moved is 2
+    expect first in moved is particle
+    expect (first in moved).x is 5
+    expect (at 2 in moved).x is 12
+    expect (first in cloud).x is 0
 
     p1 = particle with x = 1, vx = 3
     p2 = particle with x = 4, vx = 6
     moved2 = update (sequence p1, p2) with x = it.x + it.vx
-    (first in moved2).x is 4
-    (at 2 in moved2).x is 10
-    (at 3 in (concat moved2 (sequence p1))).x is 1
+    expect (first in moved2).x is 4
+    expect (at 2 in moved2).x is 10
+    expect (at 3 in (concat moved2 (sequence p1))).x is 1
 
-    ((sequence 1, 2) with x = 1) is error
+    expect ((sequence 1, 2) with x = 1) is error
 end
 
 test "Rule 5: append type lock and value semantics under aliasing"
@@ -440,17 +440,17 @@ test "Rule 5: append type lock and value semantics under aliasing"
     a = append r 2
     b = append a 3
     c = append a 4
-    a is sequence 1, 2
-    b is sequence 1, 2, 3
-    c is sequence 1, 2, 4
+    expect a is sequence 1, 2
+    expect b is sequence 1, 2, 3
+    expect c is sequence 1, 2, 4
 
     dyn = '[]' as json
     dyn_num = append dyn 42
-    dyn_num is sequence 42
-    count dyn is 0
-    append dyn_num "bad" is error
+    expect dyn_num is sequence 42
+    expect count dyn is 0
+    expect append dyn_num "bad" is error
     bad_empty = sequence as number
-    append bad_empty "bad" is error
+    expect append bad_empty "bad" is error
 end
 `
 	report, err := RunChecks(src)
@@ -538,90 +538,90 @@ to fallback_port
 end
 
 to check_guard raw flag
-  check raw as number or 0 > 5 -> "big"
-  check raw as number or 0 > 2 or flag is "force" -> "medium_or_forced"
+  if raw as number or 0 > 5 -> "big"
+  if raw as number or 0 > 2 or flag is "force" -> "medium_or_forced"
   -> "small"
 end
 
 to test_logical_or a b
-  check a is 1 or b is 2 -> "ok"
+  if a is 1 or b is 2 -> "ok"
   -> "no"
 end
 
 test "cast fallback comprehensive behavior"
   # Scalar number casts (valid, trimmed, invalid, strict number rules)
-  ("42" as number or 0) is 42
-  (" -3.5 " as number or 0) is -3.5
-  ("abc" as number or 0) is 0
-  ("" as number or -1) is -1
-  ("1_000" as number or -1) is -1
-  ("NaN" as number or -1) is -1
-  ("Inf" as number or -1) is -1
-  (42 as number or -1) is 42
+  expect ("42" as number or 0) is 42
+  expect (" -3.5 " as number or 0) is -3.5
+  expect ("abc" as number or 0) is 0
+  expect ("" as number or -1) is -1
+  expect ("1_000" as number or -1) is -1
+  expect ("NaN" as number or -1) is -1
+  expect ("Inf" as number or -1) is -1
+  expect (42 as number or -1) is 42
 
   # Variable, function call, and negated variable fallback
   def_port = 8080
-  ("bad" as number or def_port) is 8080
-  ("bad" as number or fallback_port) is 9090
-  ("bad" as number or -def_port) is -8080
+  expect ("bad" as number or def_port) is 8080
+  expect ("bad" as number or fallback_port) is 9090
+  expect ("bad" as number or -def_port) is -8080
 
   # Scalar text fallback on dynamic JSON values
   null_val = 'null' as json
-  (null_val as text or "missing") is "missing"
+  expect (null_val as text or "missing") is "missing"
   ok_val = '"ok"' as json
-  (ok_val as text or "missing") is "ok"
+  expect (ok_val as text or "missing") is "ok"
 
   # Scalar union and numeric union casts
-  ("WARN" as Level or "INFO") is "WARN"
-  ("DEBUG" as Level or "INFO") is "INFO"
-  ("404" as HttpCode or 200) is 404
-  (" 500 " as HttpCode or 200) is 500
-  ("999" as HttpCode or 200) is 200
-  ("abc" as HttpCode or 200) is 200
+  expect ("WARN" as Level or "INFO") is "WARN"
+  expect ("DEBUG" as Level or "INFO") is "INFO"
+  expect ("404" as HttpCode or 200) is 404
+  expect (" 500 " as HttpCode or 200) is 500
+  expect ("999" as HttpCode or 200) is 200
+  expect ("abc" as HttpCode or 200) is 200
 
   # Sub-union constant/variable and record inline union fallback
   sub = "WARN" as SubLevel
-  ("BAD" as Level or sub) is "WARN"
+  expect ("BAD" as Level or sub) is "WARN"
   cfg = Config with lvl = "ERROR"
-  ("BAD" as Level or cfg.lvl) is "ERROR"
+  expect ("BAD" as Level or cfg.lvl) is "ERROR"
 
   # Precedence: 'or' binds tighter than arithmetic & comparisons
-  ("abc" as number or 8080 + 1) is 8081
-  ("42" as number or 8080 + 1) is 43
-  (("abc" as number or 0) + 1) is 1
-  ("abc" as number or 0) is 0
-  "abc" as number or 0 is 0
-  check_guard "10" "no" is "big"
-  check_guard "abc" "force" is "medium_or_forced"
-  check_guard "1" "no" is "small"
-  test_logical_or 9 2 is "ok"
-  test_logical_or 9 9 is "no"
+  expect ("abc" as number or 8080 + 1) is 8081
+  expect ("42" as number or 8080 + 1) is 43
+  expect (("abc" as number or 0) + 1) is 1
+  expect ("abc" as number or 0) is 0
+  expect "abc" as number or 0 is 0
+  expect check_guard "10" "no" is "big"
+  expect check_guard "abc" "force" is "medium_or_forced"
+  expect check_guard "1" "no" is "small"
+  expect test_logical_or 9 2 is "ok"
+  expect test_logical_or 9 9 is "no"
 
   # Batch lists + downstream where / sum + empty list
   nums = (sequence "10", "bad", " -5.5 ", "1_000") as number or 0
-  nums is sequence 10, 0, -5.5, 0
-  sum nums is 4.5
+  expect nums is sequence 10, 0, -5.5, 0
+  expect sum nums is 4.5
   positives = nums where it > 0
-  count positives is 1
-  count ((sequence " -2 ", "5", "nope", "12") as number or 0 where it > 0) is 2
+  expect count positives is 1
+  expect count ((sequence " -2 ", "5", "nope", "12") as number or 0 where it > 0) is 2
 
   lvls = (sequence "INFO", "TRACE", "ERROR") as Level or "WARN"
-  lvls is sequence "INFO", "WARN", "ERROR"
+  expect lvls is sequence "INFO", "WARN", "ERROR"
 
   codes = (sequence "200", "bad", "500") as HttpCode or 404
-  codes is sequence 200, 404, 500
+  expect codes is sequence 200, 404, 500
 
   empty_out = (sequence as text) as number or 99
-  count empty_out is 0
+  expect count empty_out is 0
 
   raw_json_list = '[1, "bad", null, "4"]' as json
   json_nums = raw_json_list as number or -1
-  json_nums is sequence 1, -1, -1, 4
+  expect json_nums is sequence 1, -1, -1, 4
 
   # Errors that must NOT be masked by 'or'
-  "abc" as number is error
-  (sequence "a", "b") as number is error
-  (1 / 0) as number or 0 is error
+  expect "abc" as number is error
+  expect (sequence "a", "b") as number is error
+  expect (1 / 0) as number or 0 is error
 end
 `
 		report, err := RunChecks(src)
@@ -629,7 +629,7 @@ end
 			t.Fatalf("RunChecks failed: %v", err)
 		}
 		if report.Failed != 0 || report.Passed != 42 {
-			t.Fatalf("unexpected check report: passed=%d failed=%d total=%d\n%+v", report.Passed, report.Failed, report.Total, report.Results)
+			t.Fatalf("unexpected if report: passed=%d failed=%d total=%d\n%+v", report.Passed, report.Failed, report.Total, report.Results)
 		}
 	})
 

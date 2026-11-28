@@ -16,14 +16,14 @@ boss = player with
 end
 
 test "Records, with-Kopien & fields"
-    greg.x is 10
-    greg.speed is 400
-    moved.x is 20
-    greg.x is 10
-    boss.x is 500
-    boss.role is "boss"
-    greg is player
-    greg is not moved
-    type greg is "player"
-    fields greg is sequence "x", "speed", "role"
+    expect greg.x is 10
+    expect greg.speed is 400
+    expect moved.x is 20
+    expect greg.x is 10
+    expect boss.x is 500
+    expect boss.role is "boss"
+    expect greg is player
+    expect greg is not moved
+    expect type greg is "player"
+    expect fields greg is sequence "x", "speed", "role"
 end

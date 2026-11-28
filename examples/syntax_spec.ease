@@ -40,14 +40,14 @@ ko   = hero with hp = 0, state = "KO"
 
 # 4. Guards & Verzweigung (`check` / `else`)
 to classify n
-    check n is 0 -> "zero"
-    check n > 0  -> "positive"
+    if n is 0 -> "zero"
+    if n > 0  -> "positive"
     -> "non-positive"
 end
 
 # 5. Typ- & Logik-Hilfsfunktionen für Negativtests
 to bad_lt a b
-    check a < b -> "ok"
+    if a < b -> "ok"
     -> "done"
 end
 
@@ -76,110 +76,110 @@ end
 # HAPPY PATHS (1 pro README-Abschnitt)
 # ============================================================================
 test "Happy Paths gemäß README"
-    pi is 3.14
-    counter is 15
-    greeting is "Hallo \{Ease\}: 15"
+    expect pi is 3.14
+    expect counter is 15
+    expect greeting is "Hallo \{Ease\}: 15"
 
-    add 2 3 is 5
+    expect add 2 3 is 5
     client = network.network with url = "https://example.test"
-    mock_fetch client "/posts/1" is "https://example.test/posts/1"
+    expect mock_fetch client "/posts/1" is "https://example.test/posts/1"
 
-    hero.hp is 80
-    ko.state is "KO"
-    "vip" is ticket
+    expect hero.hp is 80
+    expect ko.state is "KO"
+    expect "vip" is ticket
 
-    classify 5 is "positive"
-    classify 0 is "zero"
-    classify -2 is "non-positive"
+    expect classify 5 is "positive"
+    expect classify 0 is "zero"
+    expect classify -2 is "non-positive"
 
-    "42" as number is 42
-    42 as text is "42"
-    "vip" as ticket is "vip"
+    expect "42" as number is 42
+    expect 42 as text is "42"
+    expect "vip" as ticket is "vip"
     user_map = '{"id": 7, "name": "Gast", "role": "admin"}' as json
-    user_map as api_user is api_user
-    '{"id": 7, "msg": "hi\n{raw}"}' as json is not text
+    expect user_map as api_user is api_user
+    expect '{"id": 7, "msg": "hi\n{raw}"}' as json is not text
 
     scores = sequence 10, 25, 40
-    first in scores is 10
-    5 % 0.5 is 0
+    expect first in scores is 10
+    expect 5 % 0.5 is 0
     empty_nums = sequence as number
-    count empty_nums is 0
-    range 1 3 is sequence 1, 2, 3
+    expect count empty_nums is 0
+    expect range 1 3 is sequence 1, 2, 3
 end
 
 # ============================================================================
 # NEGATIVTESTS (Laufzeit-Fehlerabbrüche via `is error`)
 # ============================================================================
 test "Funktionen & Aufrufe: 10 Negativtests"
-    ("abc" as number) is error
-    count 42 is error
-    (1 / 0) is error
-    range 1 1000000000 is error
-    mock_fetch 123 "/x" is error
-    add hero 1 is error
-    ((1 > 0) + 1) is error
-    ((1 > 0) + (1 < 0)) is error
-    ((sequence 1, 2) + (sequence 3, 4, 5)) is error
-    ((sequence "a") + (sequence "b")) is error
+    expect ("abc" as number) is error
+    expect count 42 is error
+    expect (1 / 0) is error
+    expect range 1 1000000000 is error
+    expect mock_fetch 123 "/x" is error
+    expect add hero 1 is error
+    expect ((1 > 0) + 1) is error
+    expect ((1 > 0) + (1 < 0)) is error
+    expect ((sequence 1, 2) + (sequence 3, 4, 5)) is error
+    expect ((sequence "a") + (sequence "b")) is error
 end
 
 test "Records, with & Unions: 10 Negativtests"
-    (42 with x = 1) is error
-    ("hi" with x = 1) is error
-    ((1 > 0) with x = 1) is error
-    ((sequence 1) with x = 1) is error
-    (hero with mana = 50) is error
-    (hero with state = "flying") is error
-    (hero with state = 123) is error
-    (hero with hp = "high") is error
-    (hero with id = 1) is error
-    hero.mana is error
+    expect (42 with x = 1) is error
+    expect ("hi" with x = 1) is error
+    expect ((1 > 0) with x = 1) is error
+    expect ((sequence 1) with x = 1) is error
+    expect (hero with mana = 50) is error
+    expect (hero with state = "flying") is error
+    expect (hero with state = 123) is error
+    expect (hero with hp = "high") is error
+    expect (hero with id = 1) is error
+    expect hero.mana is error
 end
 
 test "Guards, Verzweigungen, Logik & Vergleiche: 8 Negativtests"
-    bad_lt 1 "a" is error
-    bad_lt hero 1 is error
-    (not 42) is error
-    (not "no") is error
-    (1 and (1 > 0)) is error
-    ((1 < 0) or 1) is error
-    bad_lt "a" 1 is error
-    ((1 > 0) < (1 < 0)) is error
+    expect bad_lt 1 "a" is error
+    expect bad_lt hero 1 is error
+    expect (not 42) is error
+    expect (not "no") is error
+    expect (1 and (1 > 0)) is error
+    expect ((1 < 0) or 1) is error
+    expect bad_lt "a" 1 is error
+    expect ((1 > 0) < (1 < 0)) is error
 end
 
 test "Striktes as Casting & as json (Ausgang B): 10 Negativtests"
-    "abc" as number is error
-    "" as number is error
-    (sequence "a", "b") as number is error
-    "pending" as ticket is error
-    123 as ticket is error
-    '{"id": 7, "name": "Gast", "role": "admin"}' as api_user is error
-    "" as json is error
-    '{broken' as json is error
+    expect "abc" as number is error
+    expect "" as number is error
+    expect (sequence "a", "b") as number is error
+    expect "pending" as ticket is error
+    expect 123 as ticket is error
+    expect '{"id": 7, "name": "Gast", "role": "admin"}' as api_user is error
+    expect "" as json is error
+    expect '{broken' as json is error
     null_json = 'null' as json
-    null_json as api_user is error
+    expect null_json as api_user is error
     missing_name = '{"id": 7, "role": "admin"}' as json
-    missing_name as api_user is error
+    expect missing_name as api_user is error
     bad_id = '{"id": "abc", "name": "Gast", "role": "admin"}' as json
-    bad_id as api_user is error
+    expect bad_id as api_user is error
     bad_role = '{"id": 7, "name": "Gast", "role": "root"}' as json
-    bad_role as api_user is error
-    hero as text is error
-    bad_interp hero is error
+    expect bad_role as api_user is error
+    expect hero as text is error
+    expect bad_interp hero is error
 end
 
 test "Listen, Schleifen & Built-ins: 10 Negativtests"
     xs = sequence 10, 20
     typed = sequence as number
-    at 99 in xs is error
-    first in 42 is error
-    (sequence 10, "hi") is error
-    append typed "bad" is error
-    bad_loop 42 is error
-    bad_loop "3" is error
-    bad_loop_range 1 "x" is error
-    at 1.5 in xs is error
-    10 / 0 is error
-    5 % 0 is error
-    ("abc" as number) is error
+    expect at 99 in xs is error
+    expect first in 42 is error
+    expect (sequence 10, "hi") is error
+    expect append typed "bad" is error
+    expect bad_loop 42 is error
+    expect bad_loop "3" is error
+    expect bad_loop_range 1 "x" is error
+    expect at 1.5 in xs is error
+    expect 10 / 0 is error
+    expect 5 % 0 is error
+    expect ("abc" as number) is error
 end

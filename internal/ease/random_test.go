@@ -10,27 +10,27 @@ func TestRandomRollBoundsAndErrors(t *testing.T) {
 	src := `import random
 
 test "random:roll covers inclusive integer bounds including negatives and equality"
-    random:roll 5 5 is 5
-    random:roll -3 -3 is -3
+    expect random:roll 5 5 is 5
+    expect random:roll -3 -3 is -3
 
     for each in range 1 50
         v = random:roll 1 6
-        v >= 1
-        v <= 6
-        (floor v) is v
+        expect v >= 1
+        expect v <= 6
+        expect (floor v) is v
     end
 
     for each in range 1 30
         n = random:roll -5 2
-        n >= -5
-        n <= 2
-        (floor n) is n
+        expect n >= -5
+        expect n <= 2
+        expect (floor n) is n
     end
 
-    (random:roll 10 3) is error
-    (random:roll 1.5 6) is error
-    (random:roll 1 4.2) is error
-    (random:roll "a" 5) is error
+    expect (random:roll 10 3) is error
+    expect (random:roll 1.5 6) is error
+    expect (random:roll 1 4.2) is error
+    expect (random:roll "a" 5) is error
 end
 `
 	report, err := RunChecks(src)
@@ -56,20 +56,20 @@ func TestRandomPickAndShuffleImmutabilityAndErrors(t *testing.T) {
 test "random:pick and immutable random:shuffle"
     items = sequence "alpha", "beta", "gamma", "delta"
     picked = random:pick items
-    picked is text
+    expect picked is text
 
     original_snapshot = items as json
     shuffled = random:shuffle items
 
-    (items as json) is original_snapshot
-    count shuffled is 4
-    ((sort shuffled) as json) is ((sort items) as json)
+    expect (items as json) is original_snapshot
+    expect count shuffled is 4
+    expect ((sort shuffled) as json) is ((sort items) as json)
 
     empty = sequence as number
-    count (random:shuffle empty) is 0
-    (random:pick empty) is error
-    (random:pick 42) is error
-    (random:shuffle "abc") is error
+    expect count (random:shuffle empty) is 0
+    expect (random:pick empty) is error
+    expect (random:pick 42) is error
+    expect (random:shuffle "abc") is error
 end
 `
 	report, err := RunChecks(src)

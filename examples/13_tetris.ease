@@ -67,17 +67,17 @@ to spawn_blocks sp as sequence of block
 end
 
 to key_hit keys prev k as hit_state
-    check contains keys k and not (contains prev k) -> "hit"
+    if contains keys k and not (contains prev k) -> "hit"
     -> "none"
 end
 
 to toggle_status s as game_status
-    check s is "playing" -> "paused"
+    if s is "playing" -> "paused"
     -> "playing"
 end
 
 to toggle_audio a as audio_mode
-    check a is "on" -> "muted"
+    if a is "on" -> "muted"
     -> "on"
 end
 
@@ -85,7 +85,7 @@ to valid_pos cand board as pos_status
     for each in cand
         c = it.col
         r = it.row
-        check c < 1 or c > 10 or r < -1 or r > 20 or any board where it.col is c and it.row is r -> "blocked"
+        if c < 1 or c > 10 or r < -1 or r > 20 or any board where it.col is c and it.row is r -> "blocked"
     end
     -> "valid"
 end
@@ -94,7 +94,7 @@ to ghost_blocks w as sequence of block
     cur = w.active
     for each in range 1 22
         nxt = update cur with row = it.row + 1
-        check valid_pos nxt w.board is "blocked" -> stop
+        if valid_pos nxt w.board is "blocked" -> stop
         cur = nxt
     end
     -> cur
@@ -104,7 +104,7 @@ to clear_full_lines board as sequence of block
     cur = board
     for each in range 1 20
         r = it
-        check (count (cur where it.row is r)) is 10
+        if (count (cur where it.row is r)) is 10
             cur = update (cur where it.row is not r) where it.row < r with row = it.row + 1
         end
     end
@@ -126,35 +126,35 @@ to init_world audio as tetris_world
 end
 
 to read_action keys prev_keys move_cd tick as player_action
-    check key_hit keys prev_keys "r" is "hit" -> "restart"
-    check key_hit keys prev_keys "m" is "hit" -> "mute"
-    check key_hit keys prev_keys "p" is "hit" -> "pause"
-    check key_hit keys prev_keys "space" is "hit" -> "drop"
-    check key_hit keys prev_keys "up" is "hit" or key_hit keys prev_keys "w" is "hit" -> "rotate"
-    check move_cd is 0 and (contains keys "left" or contains keys "a") -> "left"
-    check move_cd is 0 and (contains keys "right" or contains keys "d") -> "right"
-    check (contains keys "down" or contains keys "s") and (tick % 2) is 0 -> "soft_drop"
+    if key_hit keys prev_keys "r" is "hit" -> "restart"
+    if key_hit keys prev_keys "m" is "hit" -> "mute"
+    if key_hit keys prev_keys "p" is "hit" -> "pause"
+    if key_hit keys prev_keys "space" is "hit" -> "drop"
+    if key_hit keys prev_keys "up" is "hit" or key_hit keys prev_keys "w" is "hit" -> "rotate"
+    if move_cd is 0 and (contains keys "left" or contains keys "a") -> "left"
+    if move_cd is 0 and (contains keys "right" or contains keys "d") -> "right"
+    if (contains keys "down" or contains keys "s") and (tick % 2) is 0 -> "soft_drop"
     -> "none"
 end
 
 to tick_move_cd keys w as tetris_world
     held_lr = "no"
-    check contains keys "left" or contains keys "a" or contains keys "right" or contains keys "d"
+    if contains keys "left" or contains keys "a" or contains keys "right" or contains keys "d"
         held_lr = "yes"
     end
-    check held_lr is "no" -> w with move_cd = 0
-    check w.move_cd > 0 -> w with move_cd = w.move_cd - 1
+    if held_lr is "no" -> w with move_cd = 0
+    if w.move_cd > 0 -> w with move_cd = w.move_cd - 1
     -> w
 end
 
 to shift_piece w dx as tetris_world
     cand = update w.active with col = it.col + dx
-    check valid_pos cand w.board is "blocked" -> w with move_cd = 7
+    if valid_pos cand w.board is "blocked" -> w with move_cd = 7
     -> w with active = cand, cx = w.cx + dx, move_cd = 7
 end
 
 to rotate_piece w as tetris_world
-    check w.spec.kind is "O" -> w
+    if w.spec.kind is "O" -> w
     rot = update w.active with
         col = w.cx - (it.row - w.cy)
         row = w.cy + (it.col - w.cx)
@@ -165,7 +165,7 @@ to rotate_piece w as tetris_world
         dx_k = at it in kx
         dy_k = at it in ky
         cand = update rot with col = it.col + dx_k, row = it.row + dy_k
-        check valid_pos cand w.board is "valid"
+        if valid_pos cand w.board is "valid"
             -> w with
                 active = cand
                 cx = w.cx + dx_k
@@ -186,7 +186,7 @@ to lock_and_spawn w piece bonus as tetris_world
     evt = (at cleared + 1 in (sequence "locked", "line", "line", "line", "tetris")) as sound_event
     nxt = spawn_blocks w.next_spec
     lvl = 1 + (floor (nl / 10))
-    check valid_pos nxt after is "blocked"
+    if valid_pos nxt after is "blocked"
         -> w with
             active = nxt
             board = after
@@ -220,7 +220,7 @@ end
 
 to step_fall w soft_pts as tetris_world
     nxt = update w.active with row = it.row + 1
-    check valid_pos nxt w.board is "valid"
+    if valid_pos nxt w.board is "valid"
         -> w with
             active = nxt
             cy = w.cy + 1
@@ -232,41 +232,41 @@ to step_fall w soft_pts as tetris_world
 end
 
 to handle_action w action as tetris_world
-    check action is "restart" -> init_world w.audio
-    check action is "mute" -> w with audio = toggle_audio w.audio
-    check action is "pause" and w.status is not "over" -> w with status = toggle_status w.status
-    check w.status is not "playing" -> w
-    check action is "left" -> shift_piece w -1
-    check action is "right" -> shift_piece w 1
-    check action is "rotate" -> rotate_piece w
-    check action is "soft_drop" -> step_fall w 1
-    check action is "drop" -> hard_drop w
+    if action is "restart" -> init_world w.audio
+    if action is "mute" -> w with audio = toggle_audio w.audio
+    if action is "pause" and w.status is not "over" -> w with status = toggle_status w.status
+    if w.status is not "playing" -> w
+    if action is "left" -> shift_piece w -1
+    if action is "right" -> shift_piece w 1
+    if action is "rotate" -> rotate_piece w
+    if action is "soft_drop" -> step_fall w 1
+    if action is "drop" -> hard_drop w
     -> w
 end
 
 to step_gravity w as tetris_world
-    check w.status is not "playing" or w.last_event is "locked" or w.last_event is "line" or w.last_event is "tetris" -> w
-    check (w.grav_cd + 1) < (max 6 (48 - ((w.level - 1) * 4))) -> w with grav_cd = w.grav_cd + 1
+    if w.status is not "playing" or w.last_event is "locked" or w.last_event is "line" or w.last_event is "tetris" -> w
+    if (w.grav_cd + 1) < (max 6 (48 - ((w.level - 1) * 4))) -> w with grav_cd = w.grav_cd + 1
     -> step_fall w 0
 end
 
 to event_sfx ev as synth.melody
-    check ev is "rotated" -> sfx_rot
-    check ev is "locked" -> sfx_lock
-    check ev is "line" -> sfx_line
-    check ev is "tetris" -> sfx_tet
+    if ev is "rotated" -> sfx_rot
+    if ev is "locked" -> sfx_lock
+    if ev is "line" -> sfx_line
+    if ev is "tetris" -> sfx_tet
     -> sfx_over
 end
 
 to sync_audio prev_w w
-    check w.status is not prev_w.status or w.audio is not prev_w.audio
-        check w.status is "playing" and w.audio is "on"
+    if w.status is not prev_w.status or w.audio is not prev_w.audio
+        if w.status is "playing" and w.audio is "on"
             synth:play korobeiniki_bgm
         else
             synth:stop
         end
     end
-    check w.audio is not "on" or w.last_event is "none" -> return
+    if w.audio is not "on" or w.last_event is "none" -> end
     spawn synth:play (event_sfx w.last_event)
 end
 
@@ -292,7 +292,7 @@ to draw_game win w
     end)
     screen:draw win (for each in range 1 19 -> screen.line with x1 = 24, y1 = 52 + (it * 28), x2 = 304, y2 = 52 + (it * 28), width = 1, color = "#1e293b")
     screen:draw win (for each in range 1 9 -> screen.line with x1 = 24 + (it * 28), y1 = 52, x2 = 24 + (it * 28), y2 = 612, width = 1, color = "#1e293b")
-    check w.status is "playing"
+    if w.status is "playing"
         screen:draw win (for each in (ghost_blocks w) where it.row >= 1 -> (cell_box it 2) with style = "outline", stroke = 2)
     end
     screen:draw win (for each in w.board where it.row >= 1 -> cell_box it 1)
@@ -313,10 +313,10 @@ to draw_game win w
         x = 332, y = 428, content = "Drop: Dn/Space   Pause: P", size = 13, color = "#94a3b8"
         x = 332, y = 452, content = "Audio({w.audio}): M  Reset: R  Esc", size = 13, color = "#94a3b8"
     end)
-    check w.status is not "playing"
+    if w.status is not "playing"
         clr = "#eab308"
         msg = "PAUSED - Press P"
-        check w.status is "over"
+        if w.status is "over"
             clr = "#ef4444"
             msg = "GAME OVER - Press R"
         end
@@ -334,7 +334,7 @@ to run_tetris
     loop
         draw_game win w
         frame = screen:show win
-        check frame.status is "closed" or contains frame.keys "escape" -> stop
+        if frame.status is "closed" or contains frame.keys "escape" -> stop
         keys = frame.keys
         prev_w = w
         w = tick_move_cd keys (w with last_event = "none")
@@ -358,17 +358,17 @@ test "tetris pure intent/action: rotation wall-kick and multi-line clear"
         cy = 4
     end
     w1 = handle_action w0 "rotate"
-    count w1.active is 4
-    w1.cx >= 2
-    w1.last_event is "rotated"
+    expect count w1.active is 4
+    expect w1.cx >= 2
+    expect w1.last_event is "rotated"
     b19 = for each in range 1 10 -> block with col = it, row = 19, color = "#06b6d4"
     b20 = for each in range 1 10 -> block with col = it, row = 20, color = "#eab308"
     board = append (concat b19 b20) (block with col = 5, row = 18, color = "#a855f7")
     after = clear_full_lines board
-    count after is 1
-    (first in after).col is 5
-    (first in after).row is 20
-    count (ghost_blocks (w1 with board = after)) is 4
+    expect count after is 1
+    expect (first in after).col is 5
+    expect (first in after).row is 20
+    expect count (ghost_blocks (w1 with board = after)) is 4
 end
 
 run_tetris

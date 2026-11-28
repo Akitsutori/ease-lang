@@ -23,20 +23,20 @@ end
 
 # Statt `to can_ship amount` (-> klingt falsch!) zwingt `to` zu einer klaren Handlung:
 to prepare_shipment amount
-    check amount >= 50 -> shipment with state = "ready"
+    if amount >= 50 -> shipment with state = "ready"
     -> shipment with state = "held"
 end
 
 test "Rollenverteilung def (Substantiv) / to (Infinitiv) / (Imperativ)"
     s1 = prepare_shipment 80
-    s1.state is "ready"
+    expect s1.state is "ready"
 
     s2 = prepare_shipment 20
-    s2.state is "held"
+    expect s2.state is "held"
 
     # Anders als freier Text prüft `def shipment` den Wertebereich strikt:
-    (shipment with state = "maybe") is error
-    (shipment with state = "true") is error
+    expect (shipment with state = "maybe") is error
+    expect (shipment with state = "true") is error
 end
 
 # --- Schritt 2: Von Ja/Nein nahtlos zu sprechenden Fachzuständen ---
@@ -49,23 +49,23 @@ def shipping_plan
 end
 
 to plan_shipment amount risk_level
-    check risk_level is "high" -> shipping_plan with status = "manual_review", reason = "high risk"
-    check amount < 50          -> shipping_plan with status = "below_minimum", reason = "minimum 50"
+    if risk_level is "high" -> shipping_plan with status = "manual_review", reason = "high risk"
+    if amount < 50          -> shipping_plan with status = "below_minimum", reason = "minimum 50"
     -> shipping_plan with status = "ship", reason = "ready"
 end
 
 test "Ohne Booleans: sprechende Zustände statt kryptischer Flags"
     p1 = plan_shipment 80 "low"
-    p1.status is "ship"
-    p1.reason is "ready"
+    expect p1.status is "ship"
+    expect p1.reason is "ready"
 
     p2 = plan_shipment 20 "low"
-    p2.status is "below_minimum"
-    p2.reason is "minimum 50"
+    expect p2.status is "below_minimum"
+    expect p2.reason is "minimum 50"
 
     p3 = plan_shipment 120 "high"
-    p3.status is "manual_review"
-    p3.reason is "high risk"
+    expect p3.status is "manual_review"
+    expect p3.reason is "high risk"
 
-    (shipping_plan with status = "cancelled") is error
+    expect (shipping_plan with status = "cancelled") is error
 end

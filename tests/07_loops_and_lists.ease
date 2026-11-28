@@ -26,64 +26,64 @@ to count_down start
 end
 
 to classify n
-    check n > 0 -> "positiv"
+    if n > 0 -> "positiv"
     -> "nicht-positiv"
 end
 
 test "Listen, Schleifen & Verzweigungen"
     scores = sequence 10, 25, 40
-    first in scores is 10
-    count scores is 3
-    (slice scores 1 2) is sequence 10, 25
+    expect first in scores is 10
+    expect count scores is 3
+    expect (slice scores 1 2) is sequence 10, 25
 
     updated_scores = scores with 2 = 99
-    updated_scores is sequence 10, 99, 40
-    at 2 in scores is 25
+    expect updated_scores is sequence 10, 99, 40
+    expect at 2 in scores is 25
 
     empty_nums = sequence as number
-    empty_nums is sequence
-    count empty_nums is 0
+    expect empty_nums is sequence
+    expect count empty_nums is 0
 
     cloud = sequence as particle with
         x = 0, vx = 5, life = 20
         x = 10, vx = 2, life = 5
     end
-    count cloud is 2
-    (first in cloud).vx is 5
-    (at 2 in cloud).state is "active"
+    expect count cloud is 2
+    expect (first in cloud).vx is 5
+    expect (at 2 in cloud).state is "active"
 
     sum_x = 0
     for each in cloud
         sum_x = sum_x + it.x
     end
-    sum_x is 10
+    expect sum_x is 10
 
     vx = 100
     seen_outer = 0
     seen_vx = 0
     for each in cloud
-        vx is 100
+        expect vx is 100
         seen_outer = vx
         seen_vx = seen_vx + it.vx
     end
-    seen_outer is 100
-    seen_vx is 7
+    expect seen_outer is 100
+    expect seen_vx is 7
 
     nums = range 1 4
-    sum_squares nums is 30
-    count_down 3 is sequence 3, 2, 1
-    classify 5 is "positiv"
-    classify 0 is "nicht-positiv"
+    expect sum_squares nums is 30
+    expect count_down 3 is sequence 3, 2, 1
+    expect classify 5 is "positiv"
+    expect classify 0 is "nicht-positiv"
 
     moved = update cloud with x = it.x + it.vx
-    (first in moved).x is 5
-    (at 2 in moved).x is 12
+    expect (first in moved).x is 5
+    expect (at 2 in moved).x is 12
 
     active_moved = update cloud where it.vx >= 5 with life = it.life - 5
-    (first in active_moved).life is 15
-    (at 2 in active_moved).life is 5
+    expect (first in active_moved).life is 15
+    expect (at 2 in active_moved).life is 5
 
     fast = cloud where it.vx >= 5
-    count fast is 1
-    (first in fast).vx is 5
+    expect count fast is 1
+    expect (first in fast).vx is 5
 end

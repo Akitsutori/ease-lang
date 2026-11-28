@@ -569,7 +569,7 @@ func (v *typeValidator) isVoidCallStmt(s Stmt) bool {
 }
 
 func (v *typeValidator) checkNameNotCallable(name string, line, col int, kind string) error {
-	if name == "stop" || name == "return" {
+	if name == "stop" {
 		return newError(
 			"TypeError",
 			line,
@@ -3086,7 +3086,7 @@ func (v *typeValidator) checkNotCondition(e Expr) error {
 		col,
 		v.source,
 		"Conditions cannot be stored or printed. Use a domain union instead, e.g.: def state = \"free\" | \"occupied\"",
-		"Evaluate conditions directly inside 'check' or 'test', and return/store explicit union variants instead.",
+		"Evaluate conditions directly inside 'if', 'where', or 'expect', and return/store explicit union variants instead.",
 	)
 }
 
@@ -3100,8 +3100,8 @@ func (v *typeValidator) checkNotStandaloneCondition(e Expr) error {
 		line,
 		col,
 		v.source,
-		"Standalone condition has no effect; conditions can only be used in 'check', 'where', or 'test'",
-		"Write 'check <cond> ... end' to branch, 'xs where <cond>' to filter, or wrap assertions in 'test ... end'.",
+		"Standalone condition has no effect; conditions can only be used in 'if', 'where', or 'expect'",
+		"Write 'if <cond> ... end' to branch, 'xs where <cond>' to filter, or 'expect <cond>' inside 'test ... end'.",
 	)
 }
 

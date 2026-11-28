@@ -12,7 +12,7 @@ end
 
 to shipping_costs orders
   -> swarm for each in orders
-    check it.amount >= 50 -> Summary with id = it.id, cost = 0
+    if it.amount >= 50 -> Summary with id = it.id, cost = 0
     -> Summary with id = it.id, cost = 5.90
   end
 end
@@ -32,26 +32,26 @@ test "swarm loop transforms, guards, scoping, and downstream type inference"
   end
 
   summaries = shipping_costs orders
-  count summaries is 3
-  (first in summaries).id is 10
-  (first in summaries).cost is 5.9
-  (at 2 in summaries).id is 20
-  (at 2 in summaries).cost is 0
-  (at 3 in summaries).cost is 0
+  expect count summaries is 3
+  expect (first in summaries).id is 10
+  expect (first in summaries).cost is 5.9
+  expect (at 2 in summaries).id is 20
+  expect (at 2 in summaries).cost is 0
+  expect (at 3 in summaries).cost is 0
 
   free = summaries where it.cost is 0
-  count free is 2
+  expect count free is 2
 
   doubled = double_range 4
-  doubled is sequence 3, 5, 7, 9
-  sum doubled is 24
+  expect doubled is sequence 3, 5, 7, 9
+  expect sum doubled is 24
 
   # Parenthesized swarm loop with postfix where & outer read-only variable
   factor = 10
   filtered = (swarm for each in range 1 5
     -> it * factor
   end) where it >= 30
-  filtered is sequence 30, 40, 50
+  expect filtered is sequence 30, 40, 50
 
   # Side-effect statement form & match guard inside swarm loop
   swarm for each in (sequence "a", "b")
@@ -65,11 +65,11 @@ test "swarm loop transforms, guards, scoping, and downstream type inference"
     end
     -> "unknown"
   end
-  tags is sequence "fail:disk", "pass:boot"
+  expect tags is sequence "fail:disk", "pass:boot"
 
   # Empty list fast path
   empty = swarm for each in (sequence as number)
     -> it + 1
   end
-  count empty is 0
+  expect count empty is 0
 end

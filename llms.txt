@@ -12,12 +12,12 @@ Ease is a bracket-free, immutable-by-default language. Every construct has one c
 | **Single Rec vs Sequence** | `sequence as Rec with a = 1 end` for 1 rec | 1 rec: `Rec with a = 1, b = 2` \| seq: `sequence as Rec with ... end` \| `update xs [where c] with f = v` |
 | **`append` vs `concat`** | `append seq1 seq2` to join two sequences | Single item: `append xs item` \| Two sequences: `concat xs ys` |
 | **Void Iterations** | `for each in items -> put ch it`, `-> say x`, `to f x -> y` | Multi-line `for each in items` + newline `put ch it` + `end`; `def`/`to`/`test` close with `end` |
-| **Exhaustive Return** | Value `to` ending with `check ... end` and no final `->` | Always end `to` with an unconditional `-> fallback` (or bind `res` before `check` and `-> res`) |
-| **No `else check`** | `else check cond` on one line; multi-line `check cond ->` | Sequential `check` blocks, or `else` + newline + indented `check` + `end` |
-| **Block Scoping** | Reading vars first assigned inside `check`/`for`/`loop` after `end` | Initialize `acc = 0` BEFORE `check`/`for`/`loop`; params & globals are read-only inside `to` |
-| **No Booleans** | `bool`, `true`, `false`, `if`, `==`, `!=` | `is`, `is not`, `contains`, `<`, `<=`, `>`, `>=`, `and`, `or`, `not` only in `check`/`where`/`test`; unions for states |
+| **Exhaustive Return** | Value `to` ending with `if ... end` and no final `->` | Always end `to` with an unconditional `-> fallback` (or bind `res` before `if` and `-> res`) |
+| **No `else if`** | `else if cond` on one line; multi-line `if cond ->` | Sequential `if` blocks, or `else` + newline + indented `if` + `end` |
+| **Block Scoping** | Reading vars first assigned inside `if`/`for`/`loop` after `end` | Initialize `acc = 0` BEFORE `if`/`for`/`loop`; params & globals are read-only inside `to` |
+| **No Booleans & `expect`** | `bool`, `true`, `false`, `==`, `!=`, bare test assertions | `is`, `is not`, `contains`, `<`, `<=`, `>`, `>=`, `and`, `or`, `not` only in `if`/`where`/`expect`; prefix every assertion inside `test` with `expect` |
 | **`where` Re-Indexing** | Assuming `it.index` keeps original positions after `where` | `where` creates a NEW `1..M` sequence FIRST! In `for each in ((sequence 10, 30, 5) where it > 10) -> it.index`, `it.index` is **`1`**, NOT `2`! |
-| **Short-Circuit Predicates** | Storing `any`/`none` in a var or evaluating all items eagerly | `any`/`none` live ONLY in conditions (`check`/`test`), never in vars (`x = any ...` is `TypeError`); `any` stops on the **first match** (later items never run!). |
+| **Short-Circuit Predicates** | Storing `any`/`none` in a var or evaluating all items eagerly | `any`/`none` live ONLY in conditions (`if`/`expect`), never in vars (`x = any ...` is `TypeError`); `any` stops on the **first match** (later items never run!). |
 | **Union `sort by` Order** | Sorting closed literal unions alphabetically | Closed literal unions (`def P = "urgent" \| "routine" \| "low"`) ALWAYS sort in **declaration order** (`"urgent"` first!) |
 
 Reserved names (FORBIDDEN as vars/params/`to` names): `ask`, `count`, `type`, `fields`, `abs`, `floor`, `round`, `min`, `max`, `range`, `append`, `concat`, `slice`, `split`, `join`, `trim`, `upper`, `lower`, `replace`, `contains`, `sum`, `avg`, `sort`, `load`, `save`, `put`, `close`, `of`, `it`, `for`, `in`, `at` (`def` fields cannot be `index`). Unused locals or discarded non-void returns are static TypeErrors.
@@ -44,10 +44,10 @@ end
 def base_score = 10    # Order-independent immutable constant
 
 to classify_ticket t as text
-    check t.prio is "urgent"
+    if t.prio is "urgent"
         -> "fast"
     end
-    check t.prio is "routine"
+    if t.prio is "routine"
         -> "normal"
     end
     -> "backlog"       # Mandatory unconditional fallback
@@ -62,11 +62,11 @@ end
 
 to relay_worker src dst
     take src
-        check it < 0
+        if it < 0
             close dst
-            -> return
+            -> end
         end
-        check it is 0
+        if it is 0
             -> stop
         end
         put dst (it * 2)
@@ -118,33 +118,33 @@ m = raw_json as json
 parsed_summary = m as Summary
 
 test "sandwich_reference"
-    bumped is sequence 0, 1, 0, 0
-    joined is sequence 1, 2, 3, 4
-    (first in ordered).name is "Aria"
-    (last in ordered).name is "Bram"
-    at 99 in bumped or -1 is -1
-    renamed.name is "Aria!"
-    (at 2 in ordered).prio is "routine"
-    (classify_ticket (first in ordered)) is "fast"
-    (classify_ticket (at 2 in ordered)) is "normal"
+    expect bumped is sequence 0, 1, 0, 0
+    expect joined is sequence 1, 2, 3, 4
+    expect (first in ordered).name is "Aria"
+    expect (last in ordered).name is "Bram"
+    expect at 99 in bumped or -1 is -1
+    expect renamed.name is "Aria!"
+    expect (at 2 in ordered).prio is "routine"
+    expect (classify_ticket (first in ordered)) is "fast"
+    expect (classify_ticket (at 2 in ordered)) is "normal"
     summaries = summarize_urgent ordered
-    (first in summaries).label is "1:Aria"
-    (batch_scores (range 1 3)) is sequence 10, 20, 30
-    (run_relay (sequence 3, 0, 4)) is sequence 6
-    (parse_line "urgent [42] down") is "urgent:42:down"
-    parsed_summary.id is 9
-    rolled is 1
-    ("abc" as number or 0) is 0
-    "abc" as number is error
+    expect (first in summaries).label is "1:Aria"
+    expect (batch_scores (range 1 3)) is sequence 10, 20, 30
+    expect (run_relay (sequence 3, 0, 4)) is sequence 6
+    expect (parse_line "urgent [42] down") is "urgent:42:down"
+    expect parsed_summary.id is 9
+    expect rolled is 1
+    expect ("abc" as number or 0) is 0
+    expect "abc" as number is error
 end
 ```
 
 ## 3. Grammar, Precedence & Built-ins
 
-- **Contracts & narrowing**: `to fn p as <type>` (`number`, `text`, `<Def>`, `<mod>.<Def>`, `sequence of <type>`). `def U = A | B` (2+ unique variants; union records differ in mandatory field/type/disjoint union). `check x is Variant` narrows `x`; `<val> is <type>` checks membership (`text`, `number`, `sequence`; no type on left of `is`). `any xs where cond` / `none xs where cond` are short-circuit conditions only (never storable).
+- **Contracts & narrowing**: `to fn p as <type>` (`number`, `text`, `<Def>`, `<mod>.<Def>`, `sequence of <type>`). `def U = A | B` (2+ unique variants; union records differ in mandatory field/type/disjoint union). `if x is Variant` narrows `x`; `<val> is <type>` checks membership (`text`, `number`, `sequence`; no type on left of `is`). `any xs where cond` / `none xs where cond` are short-circuit conditions only (never storable). Inside `test ... end`, prefix assertions with `expect` (`expect x is 5`, `expect f 1 is error`, `expect f 1 -> ... end`).
 - **Lookups & updates**: `first in target [or fb]`, `last in target [or fb]`, `at pos_or_key in target [or fb]` work on `sequence` (1-based int), `text` (1-based rune), and JSON/CSV `map` (`at "Key" in row` / `at 1 in row`). `or fb` handles out-of-bounds/empty/missing key lazily; invalid index types stay errors. Immutable update: `rec with field = v` or `seq with pos = v` (e.g. `nums with i + 1 = 99`).
 - **Casts & `match`**: Two-step JSON cast: `m = raw as json` then `m as User`. `<expr> as <type> or <fallback>` works on `number`, `text`, scalar unions (without `or`, invalid casts yield `error`). `match <txt_or_seq> ... end` supports `{...}`, `{name}`, `{name: N}`, `{name as number|Union}`, `'raw'`; text expression `match` requires `else`.
-- **Concurrency & Precedence**: `swarm for each in xs ... end` runs parallel workers (outer read-only; yield via `-> val`; `-> stop` halts `loop`/`for`/`take`; `-> return` exits void `to`). `loop ... end` is strictly for infinite loops. `inbox` cap 64; `put`/`close` are void. Precedence (high->low): `1: () . : with first/last/at..in[or]` | `2: prefix fn (a + b) c` | `3: where, as[or], -x` | `4: * / %` | `5: + -` (strict `num+num`, `txt+txt`, numeric sequence; mix via `"{a}{b}"`) | `6: < <= > >= is is not` | `7: not, and, or`. `"..."` escapes: `\n \r \t \" \\ \{ \}`; `'...'` is raw.
+- **Concurrency & Precedence**: `swarm for each in xs ... end` runs parallel workers (outer read-only; yield via `-> val`; `-> stop` halts `loop`/`for`/`take`; `-> end` exits void `to`). `loop ... end` is strictly for infinite loops. `inbox` cap 64; `put`/`close` are void. Precedence (high->low): `1: () . : with first/last/at..in[or]` | `2: prefix fn (a + b) c` | `3: where, as[or], -x` | `4: * / %` | `5: + -` (strict `num+num`, `txt+txt`, numeric sequence; mix via `"{a}{b}"`) | `6: < <= > >= is is not` | `7: not, and, or`. `"..."` escapes: `\n \r \t \" \\ \{ \}`; `'...'` is raw.
 - **Built-ins**: `say val` (void), `ask prompt`, `type val`, `fields rec_or_map`, `abs n`, `floor n`, `round n`, `min a b`, `max a b`, `count`, `range low high` (int sequence `low..high`, NOT random!), `append seq item` (single item), `concat seq1 seq2`, `slice`, `split`, `join`, `trim`, `upper`, `lower`, `replace`, `contains` (cond), `sum`, `avg`, `sort [by k1, -k2]` (stable asc, `-it.x` desc, union declaration order), vector `+ - * / %`, `load`/`save path [as text | json | csv | bytes]`.
 - **Modules (`import mod; mod:verb; mod.type`)**:
   - `random`: `random:roll low high`, `random:pick non_empty_seq`, `random:shuffle seq`.

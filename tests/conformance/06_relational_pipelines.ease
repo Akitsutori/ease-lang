@@ -41,25 +41,25 @@ empty_proj = for each in (sequence as task) -> it.id
 
 div_pair = sequence 2, 0
 short_circuit_ok = "no"
-check any div_pair where (10 / it) is 5 and none tasks where it.pts < 0
+if any div_pair where (10 / it) is 5 and none tasks where it.pts < 0
     short_circuit_ok = "yes"
 end
 
 test "relational pipelines: where, update, sort by, loop ->, any/none"
-    count multi_filtered is 2
-    (first in ordered).id is 2
-    (at 2 in ordered).id is 1
-    (at 3 in ordered).id is 4
-    (at 4 in ordered).id is 3
-    (at 4 in ordered).pts is 25
-    doubled is sequence 2, 4, 6
-    (first in badges).label is "2:urgent"
-    count boxes is 3
-    (first in boxes).label is "#1:2"
-    count empty_proj is 0
-    short_circuit_ok is "yes"
-    any tasks where it.prio is "low"
-    none tasks where it.pts > 100
+    expect count multi_filtered is 2
+    expect (first in ordered).id is 2
+    expect (at 2 in ordered).id is 1
+    expect (at 3 in ordered).id is 4
+    expect (at 4 in ordered).id is 3
+    expect (at 4 in ordered).pts is 25
+    expect doubled is sequence 2, 4, 6
+    expect (first in badges).label is "2:urgent"
+    expect count boxes is 3
+    expect (first in boxes).label is "#1:2"
+    expect count empty_proj is 0
+    expect short_circuit_ok is "yes"
+    expect any tasks where it.prio is "low"
+    expect none tasks where it.pts > 100
 end
 
 say "{(first in ordered).id}|{(at 4 in ordered).pts}|{(first in badges).label}|{(first in boxes).label}|{short_circuit_ok}"

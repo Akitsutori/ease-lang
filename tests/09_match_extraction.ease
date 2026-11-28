@@ -31,65 +31,65 @@ to parse_logs lines
 end
 
 test "match statements and text expressions"
-  route_command "PING" is "PONG"
-  route_command "ECHO: hello: world" is "hello: world"
-  route_command "OTHER" is "IGNORED"
+  expect route_command "PING" is "PONG"
+  expect route_command "ECHO: hello: world" is "hello: world"
+  expect route_command "OTHER" is "IGNORED"
 
-  classify_code "HTTP 200 OK" is "200:OK"
-  classify_code "HTTP 404 Not Found" is "404:Not Found"
-  classify_code "HTTP 418 Teapot" is "UNKNOWN"
+  expect classify_code "HTTP 200 OK" is "200:OK"
+  expect classify_code "HTTP 404 Not Found" is "404:Not Found"
+  expect classify_code "HTTP 418 Teapot" is "UNKNOWN"
 
   parsed_num = match "PORT=8080"
     "PORT={port as number}" -> port + 1
     else -> 0
   end
-  parsed_num is 8081
+  expect parsed_num is 8081
 
   raw_match = match '{"ok": true}'
     '{"ok": true}' -> "literal-ok"
     else -> "nope"
   end
-  raw_match is "literal-ok"
+  expect raw_match is "literal-ok"
 end
 
 test "list extraction, sieve semantics, rune widths, and backreferences"
   lines = sequence "[INFO] server started (0ms)", "skip debug line", "[ERROR] disk full (99ms)", "[WARN] high load (12ms)"
   records = parse_logs lines
-  count records is 3
-  (first in records).line_no is 1
-  (first in records).level is "INFO"
-  (at 2 in records).line_no is 3
-  (at 2 in records).level is "ERROR"
-  (at 2 in records).message is "disk full"
+  expect count records is 3
+  expect (first in records).line_no is 1
+  expect (first in records).level is "INFO"
+  expect (at 2 in records).line_no is 3
+  expect (at 2 in records).level is "ERROR"
+  expect (at 2 in records).message is "disk full"
 
   urgent = records where it.level is "ERROR"
-  count urgent is 1
-  (first in urgent).message is "disk full"
+  expect count urgent is 1
+  expect (first in urgent).message is "disk full"
 
   # Fixed rune width (UTF-8 runes) and 0+ minimum capture length
-  (match "2026-11-19"
+  expect (match "2026-11-19"
     "{year: 4}-{month: 2}-{day: 2}" -> "{year}/{month}/{day}"
     else -> "bad"
   end) is "2026/11/19"
-  (match "äöü"
+  expect (match "äöü"
     "{head: 2}{tail}" -> "{head}+{tail}"
     else -> "bad"
   end) is "äö+ü"
-  (match "TOKEN="
+  expect (match "TOKEN="
     "TOKEN={val}" -> "empty={val}"
     else -> "bad"
   end) is "empty="
 
   # Backreferences enforce equality and inherit capture types
-  (match "<h1>Title</h1>"
+  expect (match "<h1>Title</h1>"
     "<{tag}>{body}</{tag}>" -> "{tag}:{body}"
     else -> "mismatch"
   end) is "h1:Title"
-  (match "<h1>Title</h2>"
+  expect (match "<h1>Title</h2>"
     "<{tag}>{body}</{tag}>" -> "{tag}:{body}"
     else -> "mismatch"
   end) is "mismatch"
-  (match "07=7"
+  expect (match "07=7"
     "{n as number}={n}" -> n * 10
     else -> -1
   end) is 70
@@ -106,7 +106,7 @@ to count_until_quit cmds
   steps = 0
   idx = 1
   loop
-    check idx > count cmds -> stop
+    if idx > count cmds -> stop
     match at idx in cmds
       "quit" -> stop
       "step"
@@ -118,8 +118,8 @@ to count_until_quit cmds
 end
 
 test "match inside infinite loop exit and runtime error handling"
-  count_until_quit (sequence "step", "step", "quit", "step") is 2
+  expect count_until_quit (sequence "step", "step", "quit", "step") is 2
 
-  require_id "ID=42" is 42
-  require_id "ID=abc" is error
+  expect require_id "ID=42" is 42
+  expect require_id "ID=abc" is error
 end

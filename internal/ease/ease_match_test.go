@@ -104,12 +104,12 @@ to must_parse msg
 end
 
 test "text match expressions"
-  classify "ROLE:admin" is "role=admin"
-  classify "ROLE:root" is "unknown:ROLE:root"
-  classify "WRAP:OK" is "wrapped-ok"
-  must_parse "ID=21" is 42
-  must_parse "ID=nope" is error
-  (match "hi"
+  expect classify "ROLE:admin" is "role=admin"
+  expect classify "ROLE:root" is "unknown:ROLE:root"
+  expect classify "WRAP:OK" is "wrapped-ok"
+  expect must_parse "ID=21" is 42
+  expect must_parse "ID=nope" is error
+  expect (match "hi"
     "hi" -> "bye"
     else -> "none"
   end) is "bye"
@@ -155,17 +155,17 @@ only_missing = match raw_lines
 end
 
 test "list extraction and transformations"
-  count entries is 3
-  (first in entries).idx is 1
-  (at 2 in entries).idx is 3
-  (at 2 in entries).level is "ERR"
-  (at 2 in entries).msg is "disk full"
-  (first in bumped).idx is 103
-  count errs is 1
-  count labeled is 4
-  at 2 in labeled is "skip:2"
-  at 3 in labeled is "3:ERR: disk full=>disk full"
-  count only_missing is 0
+  expect count entries is 3
+  expect (first in entries).idx is 1
+  expect (at 2 in entries).idx is 3
+  expect (at 2 in entries).level is "ERR"
+  expect (at 2 in entries).msg is "disk full"
+  expect (first in bumped).idx is 103
+  expect count errs is 1
+  expect count labeled is 4
+  expect at 2 in labeled is "skip:2"
+  expect at 3 in labeled is "3:ERR: disk full=>disk full"
+  expect count only_missing is 0
 end
 `
 		report, err := RunChecks(src)
@@ -204,99 +204,99 @@ to check_fixed_and_raw s
 end
 
 test "pattern semantics"
-  check_anchor "MSG: a: b" is "a: b"
-  check_nums "10 - 25" is 35
-  check_nums "10 - 20 - 30" is "10&20"
-  (match "10 - 20 - 30"
+  expect check_anchor "MSG: a: b" is "a: b"
+  expect check_nums "10 - 25" is 35
+  expect check_nums "10 - 20 - 30" is "10&20"
+  expect (match "10 - 20 - 30"
     "{a as number} - {b as number}" -> a + b
     else -> -999
   end) is -999
 
   # Minimum capture length is 0+ runes
-  (match "KEY="
+  expect (match "KEY="
     "KEY={v}" -> "val=[{v}]"
     else -> "no"
   end) is "val=[]"
-  (match "<b></b>"
+  expect (match "<b></b>"
     "<{t}>{body}</{t}>" -> "{t}:{body}"
     else -> "no"
   end) is "b:"
 
   # Single-quoted raw strings match brace literals literally
-  (match '{"ok": true}'
+  expect (match '{"ok": true}'
     '{"ok": true}' -> "raw-json"
     else -> "no"
   end) is "raw-json"
 
   # Fixed rune widths handle multi-byte UTF-8 runes properly
-  check_fixed_and_raw "äöü" is "äö|ü"
-  (match "2026-04-19"
+  expect check_fixed_and_raw "äöü" is "äö|ü"
+  expect (match "2026-04-19"
     "{y: 4}-{m: 2}-{d: 2}" -> "{y}/{m}/{d}"
     else -> "bad"
   end) is "2026/04/19"
-  (match "foobarXY"
+  expect (match "foobarXY"
     "{...}{tag: 2}" -> tag
     else -> "bad"
   end) is "XY"
-  (match "1234"
+  expect (match "1234"
     "{a: 2}{b: 2}" -> "{a}-{b}"
     else -> "bad"
   end) is "12-34"
 
   # Strict number parsing rejects whitespace, underscores, NaN, Inf
-  (match "ID=42"
+  expect (match "ID=42"
     "ID={n as number}" -> n
     else -> -1
   end) is 42
-  (match "ID=-3.5"
+  expect (match "ID=-3.5"
     "ID={n as number}" -> n
     else -> 0
   end) is -3.5
-  (match "ID= 42"
+  expect (match "ID= 42"
     "ID={n as number}" -> n
     else -> -1
   end) is -1
-  (match "ID=1_000"
+  expect (match "ID=1_000"
     "ID={n as number}" -> n
     else -> -1
   end) is -1
-  (match "ID=NaN"
+  expect (match "ID=NaN"
     "ID={n as number}" -> n
     else -> -1
   end) is -1
-  (match "ID=Inf"
+  expect (match "ID=Inf"
     "ID={n as number}" -> n
     else -> -1
   end) is -1
 
   # Union captures (including numeric unions) fall through on mismatch
-  (match "HTTP 404"
+  expect (match "HTTP 404"
     "HTTP {c as HttpCode}" -> c + 1
     else -> 0
   end) is 405
-  (match "HTTP 418"
+  expect (match "HTTP 418"
     "HTTP {c as HttpCode}" -> c + 1
     else -> 0
   end) is 0
 
   # Backreferences enforce structural equality and inherit types
-  (match "<a>hello</a>"
+  expect (match "<a>hello</a>"
     "<{tag}>{body}</{tag}>" -> "{tag}:{body}"
     else -> "mismatch"
   end) is "a:hello"
-  (match "<a>hello</b>"
+  expect (match "<a>hello</b>"
     "<{tag}>{body}</{tag}>" -> "{tag}:{body}"
     else -> "mismatch"
   end) is "mismatch"
-  (match "07:7"
+  expect (match "07:7"
     "{n as number}:{n}" -> n + 10
     else -> -1
   end) is 17
-  (match "7:8"
+  expect (match "7:8"
     "{n as number}:{n}" -> n + 10
     else -> -1
   end) is -1
-  (match "abab"
+  expect (match "abab"
     "{a: 2}{a: 2}" -> a
     else -> "no"
   end) is "ab"

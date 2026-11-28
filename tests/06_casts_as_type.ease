@@ -27,60 +27,60 @@ valid_user = parsed_map as api_user
 default_user = api_user with id = 9
 
 test "Explizites JSON-Parsing & striktes as (Ausgang A: gültige Daten)"
-    raw_ok is number
-    raw_ok + 8 is 50
-    num_as_text is text
-    num_as_text is "123"
-    vip_ticket is "vip"
+    expect raw_ok is number
+    expect raw_ok + 8 is 50
+    expect num_as_text is text
+    expect num_as_text is "123"
+    expect vip_ticket is "vip"
 
     # Defaults gelten ausschließlich für Konstruktion mit `with`
-    default_user.name is "Gast"
-    default_user.role is "member"
+    expect default_user.name is "Gast"
+    expect default_user.role is "member"
 
     # Zweistufiger Weg: as json -> as api_user
-    type parsed_map is "map"
-    parsed_map.id is 7
-    valid_user is api_user
-    valid_user.id is 7
-    valid_user.name is "Aria"
-    valid_user.role is "admin"
+    expect type parsed_map is "map"
+    expect parsed_map.id is 7
+    expect valid_user is api_user
+    expect valid_user.id is 7
+    expect valid_user.name is "Aria"
+    expect valid_user.role is "admin"
 
     # Expliziter Roundtrip: as json -> as json -> as api_user
     json_out = valid_user as json
     parsed_out = json_out as json
     roundtrip = parsed_out as api_user
-    roundtrip is api_user
-    roundtrip.id is 7
-    roundtrip.name is "Aria"
+    expect roundtrip is api_user
+    expect roundtrip.id is 7
+    expect roundtrip.name is "Aria"
 end
 
 test "Striktes as, Pflichtfelder & atomare Textgrenze (Ausgang B: Fehlerabbruch)"
-    "abc" as number is error
-    "gold" as ticket is error
+    expect "abc" as number is error
+    expect "gold" as ticket is error
 
     # Rohtext direkt an `as <def>` muss sofort scheitern
-    '{"id": 7, "name": "Aria", "role": "admin"}' as api_user is error
-    "" as api_user is error
+    expect '{"id": 7, "name": "Aria", "role": "admin"}' as api_user is error
+    expect "" as api_user is error
 
     # Fehlendes Pflichtfeld in `as <def>` (kein stilles Auffüllen mit Defaults)
     missing_role = '{"id": 7, "role": "admin"}' as json
-    missing_role as api_user is error
+    expect missing_role as api_user is error
 
     # Ungültiges JSON oder falscher Strukturtyp
-    "" as json is error
-    '{broken' as json is error
+    expect "" as json is error
+    expect '{broken' as json is error
     null_json = 'null' as json
-    null_json as api_user is error
+    expect null_json as api_user is error
     arr_json = '[1, 2]' as json
-    arr_json as api_user is error
+    expect arr_json as api_user is error
     bad_id_json = '{"id": "keine-zahl", "name": "Aria", "role": "admin"}' as json
-    bad_id_json as api_user is error
+    expect bad_id_json as api_user is error
     bad_role_json = '{"id": 7, "name": "Aria", "role": "superuser"}' as json
-    bad_role_json as api_user is error
-    42 as api_user is error
+    expect bad_role_json as api_user is error
+    expect 42 as api_user is error
 
     # Symmetrie: strukturierte Werte nicht in `as text` oder `{...}` Interpolation
-    valid_user as text is error
-    (sequence 1, 2) as text is error
-    bad_interp valid_user is error
+    expect valid_user as text is error
+    expect (sequence 1, 2) as text is error
+    expect bad_interp valid_user is error
 end

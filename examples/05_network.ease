@@ -24,15 +24,15 @@ end
 
 # 2. Stufe: Inhaltsvalidität in der Fachlogik (Bedeutung via 'to' + 'check')
 to validate_age age
-    check age is not number -> "Ungültiges Zahlenformat"
-    check age < 0           -> "Alter kann nicht negativ sein"
-    check age > 130         -> "Alter ist unrealistisch"
+    if age is not number -> "Ungültiges Zahlenformat"
+    if age < 0           -> "Alter kann nicht negativ sein"
+    if age > 130         -> "Alter ist unrealistisch"
     -> age
 end
 
 to describe_event ev
-    check ev.kind is "click" -> "click@{ev.x},{ev.y}"
-    check ev.kind is "key"   -> "key:{ev.key}"
+    if ev.kind is "click" -> "click@{ev.x},{ev.y}"
+    if ev.kind is "key"   -> "key:{ev.key}"
     -> "unknown"
 end
 
@@ -43,51 +43,51 @@ test "import network, fetch/send interface & form vs. content"
         token   = "demo-token"
     end
 
-    api is network.network
-    api.timeout is 1
-    api.token is "demo-token"
+    expect api is network.network
+    expect api.timeout is 1
+    expect api.token is "demo-token"
 
     # Offline / unreachable endpoint returns ""
     raw_get  = network:fetch api "/age"
     raw_post = network:send api "/age" 42
-    raw_get is ""
-    raw_post is ""
+    expect raw_get is ""
+    expect raw_post is ""
 
     # Typ-Konformität (Form) vs. Inhaltsvalidität (Fachlogik)
-    parse_age "25" is 25
-    parse_age "-5" is -5
-    parse_age "abc" is error
+    expect parse_age "25" is 25
+    expect parse_age "-5" is -5
+    expect parse_age "abc" is error
 
-    validate_age parse_age "-5" is "Alter kann nicht negativ sein"
-    validate_age parse_age "200" is "Alter ist unrealistisch"
-    validate_age parse_age "25" is 25
+    expect validate_age parse_age "-5" is "Alter kann nicht negativ sein"
+    expect validate_age parse_age "200" is "Alter ist unrealistisch"
+    expect validate_age parse_age "25" is 25
 
     events = sequence as event with
         kind = "click", x = 120, y = 240
         kind = "key", key = "Enter"
         kind = "unknown"
     end
-    count events is 3
-    describe_event first in events is "click@120,240"
-    describe_event at 2 in events is "key:Enter"
+    expect count events is 3
+    expect describe_event first in events is "click@120,240"
+    expect describe_event at 2 in events is "key:Enter"
 
     # Expliziter zweistufiger Weg: JSON-Parsing -> strikte Strukturprüfung (Pflichtfelder)
     raw_map = '{"id": 42, "name": "Gast", "role": "admin", "ignored": 1}' as json
     u = raw_map as api_user
-    u is api_user
-    u.id is 42
-    u.name is "Gast"
-    u.role is "admin"
+    expect u is api_user
+    expect u.id is 42
+    expect u.name is "Gast"
+    expect u.role is "admin"
 
     raw_json = u as json
     parsed_roundtrip = raw_json as json
     roundtrip = parsed_roundtrip as api_user
-    roundtrip is api_user
+    expect roundtrip is api_user
 
-    '{"id": 42, "name": "Gast", "role": "admin"}' as api_user is error
+    expect '{"id": 42, "name": "Gast", "role": "admin"}' as api_user is error
     missing_name = '{"id": 42, "role": "admin"}' as json
-    missing_name as api_user is error
+    expect missing_name as api_user is error
     bad_role = '{"id": 42, "name": "Gast", "role": "hacker"}' as json
-    bad_role as api_user is error
-    "" as json is error
+    expect bad_role as api_user is error
+    expect "" as json is error
 end

@@ -32,7 +32,7 @@ end
 test "concurrent HTTP routes respond cleanly via inbox on ephemeral port"
     requests = inbox as network.http_request
     port = network:serve_http 0 requests
-    port > 0
+    expect port > 0
     spawn serve_loop requests
 
     client = network.network with url = "http://127.0.0.1:{port}"
@@ -41,10 +41,10 @@ test "concurrent HTTP routes respond cleanly via inbox on ephemeral port"
         -> network:fetch client it
     end
 
-    first in replies is "Welcome to Ease HTTP!"
-    at 2 in replies is (server_status as json)
-    at 3 in replies is "Hello, Ada!"
-    at 4 in replies is ""
+    expect first in replies is "Welcome to Ease HTTP!"
+    expect at 2 in replies is (server_status as json)
+    expect at 3 in replies is "Hello, Ada!"
+    expect at 4 in replies is ""
 
     close requests
 end
@@ -52,7 +52,7 @@ end
 to start_server port
     requests = inbox as network.http_request
     bound_port = network:serve_http port requests
-    check bound_port is 0
+    if bound_port is 0
         close requests
     else
         say "HTTP server listening on http://127.0.0.1:{bound_port}"

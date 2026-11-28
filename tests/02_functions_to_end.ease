@@ -9,9 +9,9 @@ to safe_div a b
 end
 
 test
-    add 2 3 is 5
-    add 10 -4 is 6
-    safe_div 10 2 is 5
-    safe_div 9 3 is 3
-    safe_div 1 0 is error
+    expect add 2 3 is 5
+    expect add 10 -4 is 6
+    expect safe_div 10 2 is 5
+    expect safe_div 9 3 is 3
+    expect safe_div 1 0 is error
 end

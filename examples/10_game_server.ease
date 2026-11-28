@@ -27,8 +27,8 @@ def world_state
 end
 
 to step_world state ev
-    check ev.kind is "status" -> state
-    check ev.kind is "move" -> state with
+    if ev.kind is "status" -> state
+    if ev.kind is "move" -> state with
         moves = state.moves + 1
         last_x = ev.x
         last_y = ev.y
@@ -46,7 +46,7 @@ to run_world world
     take world
         state = step_world state it
         reply_target_val = it.reply
-        check reply_target_val is network.http_request
+        if reply_target_val is network.http_request
             network:reply_json reply_target_val 200 state
         end
     end
@@ -102,7 +102,7 @@ to start_game_server world http_reqs tcp_clients http_port tcp_port
     bound_http = network:serve_http http_port http_reqs
     bound_tcp  = network:serve_tcp tcp_port tcp_clients
 
-    check bound_http is 0
+    if bound_http is 0
         close_all http_reqs tcp_clients world
     else
         spawn run_world world
@@ -119,8 +119,8 @@ test "game server handles parallel HTTP chat/status and TCP inbox cleanly"
 
     http_port = network:serve_http 0 http_reqs
     tcp_port  = network:serve_tcp 0 tcp_clients
-    http_port > 0
-    tcp_port > 0
+    expect http_port > 0
+    expect tcp_port > 0
 
     spawn run_world world
     spawn accept_http http_reqs world
@@ -135,10 +135,10 @@ test "game server handles parallel HTTP chat/status and TCP inbox cleanly"
 
     parsed_status = status_res as json
     decoded = parsed_status as world_state
-    decoded.moves is 1
-    decoded.messages is 1
-    decoded.last_x is 14
-    decoded.last_y is 28
+    expect decoded.moves is 1
+    expect decoded.messages is 1
+    expect decoded.last_x is 14
+    expect decoded.last_y is 28
 
     close http_reqs
     close tcp_clients

@@ -1,4 +1,4 @@
-# expect: SyntaxError: '-> end' is not valid
-for each in range 1 3
-    check it is 2 -> end
+# expect: SyntaxError: Ease has no 'return' keyword
+to f
+    if 1 is 1 -> return
 end

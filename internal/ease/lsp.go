@@ -652,9 +652,9 @@ func documentSymbolsFromProgram(prog *Program, lines []string) []LSPDocumentSymb
 	}
 
 	for _, chk := range prog.Checks {
-		r := symbolRange(lines, chk.Line, chk.Col, utf16Len(chk.Title)+6)
+		r := symbolRange(lines, chk.Line, chk.Col, utf16Len(chk.Title)+5)
 		symbols = append(symbols, LSPDocumentSymbol{
-			Name:           "check: " + chk.Title,
+			Name:           "test: " + chk.Title,
 			Kind:           3, // Namespace
 			Range:          r,
 			SelectionRange: r,

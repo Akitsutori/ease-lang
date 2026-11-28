@@ -25,15 +25,15 @@ def guest_note
 end
 
 to stamp_done note
-    check note.room <= 0 -> note with status = "escalated"
+    if note.room <= 0 -> note with status = "escalated"
     -> note with status = "done"
 end
 
 to log_line note
     st = note.status as SlipStatus
-    check st is "done"      -> "Room {note.room}: fulfilled {note.kind}"
-    check st is "escalated" -> "Front desk alert: invalid room number"
-    check st is "waiting"   -> "Room {note.room}: still waiting for {note.kind}"
+    if st is "done"      -> "Room {note.room}: fulfilled {note.kind}"
+    if st is "escalated" -> "Front desk alert: invalid room number"
+    if st is "waiting"   -> "Room {note.room}: still waiting for {note.kind}"
 end
 
 slip = guest_note with room = 13, kind = "towels"
@@ -106,16 +106,16 @@ orders = list as guest_note with
     room = 305, kind = "extra_pillow"
 end
 
-charges = swarm loop orders
-    check it.kind is "late_checkout" -> 25
-    check it.kind is "extra_pillow"  -> 8
+charges = swarm for each in orders
+    if it.kind is "late_checkout" -> 25
+    if it.kind is "extra_pillow"  -> 8
     -> 0
 end
 
 say "Room fees in arrival order: {charges as json}, total: {sum charges}"
 ```
 
-`swarm loop` spins up isolated workers over any list or `range`, keeps outer variables strictly read-only, lets any worker return early with `check ... -> <value>`, and guarantees `charges` comes back in `1..N` order so `sum charges` is always deterministic.
+`swarm for each in` spins up isolated workers over any sequence or `range`, keeps outer variables strictly read-only, lets any worker return early with `if ... -> <value>`, and guarantees `charges` comes back in `1..N` order so `sum charges` is always deterministic.
 
 ---
 
@@ -151,18 +151,18 @@ end
 test "late-night HTTP switchboard handles parallel callers cleanly"
     requests = inbox as network.http_request
     port = network:serve_http 0 requests
-    port > 0
+    expect port > 0
     spawn answer_phones requests
 
     phone = network.network with url = "http://127.0.0.1:{port}"
-    calls = list "/status", "/wake/402/15", "/missing"
-    replies = swarm loop calls
+    calls = sequence "/status", "/wake/402/15", "/missing"
+    replies = swarm for each in calls
         -> network:fetch phone it
     end
 
-    replies.1 is (desk_status as json)
-    replies.2 is "Wake-up call set for room 402 in 15m"
-    replies.3 is ""
+    expect (first in replies) is (desk_status as json)
+    expect (at 2 in replies) is "Wake-up call set for room 402 in 15m"
+    expect (at 3 in replies) is ""
     close requests
 end
 ```
@@ -202,7 +202,7 @@ to paint_hotel win
         raw = screen:present win sc
         parsed_st = raw as json
         st = parsed_st as screen.frame_state
-        check st.status is "closed" -> stop
+        if st.status is "closed" -> stop
     end
 end
 
@@ -210,10 +210,10 @@ to watch_window win events
     screen:open win events
     spawn paint_hotel win
     take events
-        check it.kind is "key" and it.key is "escape"
+        if it.kind is "key" and it.key is "escape"
             close events
         end
-        check it.kind is "close" -> stop
+        if it.kind is "close" -> stop
     end
     -> "Shift ended"
 end
@@ -221,7 +221,7 @@ end
 test "window shuts down cleanly on simulated close event"
     win = screen.screen with width = 800, height = 560, title = "Midnight Inn", fps = 60
     events = inbox as screen.event
-    watch_window win events is "Shift ended"
+    expect watch_window win events is "Shift ended"
 end
 ```
 

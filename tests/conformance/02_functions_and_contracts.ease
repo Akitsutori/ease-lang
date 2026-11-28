@@ -16,11 +16,11 @@ end
 
 to route_alert a as act_kind
     res = "log"
-    check a.sev is "critical"
+    if a.sev is "critical"
         res = "page"
     end
-    check a.sev is "high"
-        check a.retries >= 3
+    if a.sev is "high"
+        if a.retries >= 3
             res = "page"
         else
             res = "ticket"
@@ -35,13 +35,13 @@ to make_alerts n as sequence of alert
 end
 
 to fact n as number
-    check n <= 1 -> 1
+    if n <= 1 -> 1
     -> n * (fact (n - 1))
 end
 
 to emit_positive xs
     for each in xs
-        check it < 0 -> return
+        if it < 0 -> end
         say "emit:{it}"
     end
 end
@@ -59,15 +59,15 @@ built = make_alerts 2
 emit_positive (sequence 7, -1, 9)
 
 test "functions, return contracts, void early return, and recursion"
-    zero_arg is 42
-    route_alert a1 is "page"
-    route_alert a2 is "ticket"
-    route_alert a3 is "page"
-    route_alert a4 is "log"
-    count built is 2
-    (at 2 in built).id is 2
-    fact 5 is 120
-    label_ok a2 is "#2:high"
+    expect zero_arg is 42
+    expect route_alert a1 is "page"
+    expect route_alert a2 is "ticket"
+    expect route_alert a3 is "page"
+    expect route_alert a4 is "log"
+    expect count built is 2
+    expect (at 2 in built).id is 2
+    expect fact 5 is 120
+    expect label_ok a2 is "#2:high"
 end
 
 say "{zero_arg}|{route_alert a2}|{fact 5}|{count built}|{label_ok a1}"

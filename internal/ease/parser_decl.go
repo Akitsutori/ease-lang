@@ -161,7 +161,7 @@ func (p *Parser) collectSignatures(seen map[string]bool, activeStack []string, e
 			if i+2 < len(p.tokens) && p.tokens[i+1].Type == TOK_IDENT && p.tokens[i+2].Type == TOK_NEWLINE {
 				blockDepth++
 			}
-		case TOK_CHECK:
+		case TOK_IF:
 			hasArrowOnLine := false
 			for k := i + 1; k < len(p.tokens); k++ {
 				if p.tokens[k].Type == TOK_NEWLINE || p.tokens[k].Type == TOK_EOF {
@@ -174,6 +174,18 @@ func (p *Parser) collectSignatures(seen map[string]bool, activeStack []string, e
 			}
 			if !hasArrowOnLine {
 				blockDepth++
+			}
+		case TOK_EXPECT:
+			for k := i + 1; k < len(p.tokens); k++ {
+				if p.tokens[k].Type == TOK_NEWLINE || p.tokens[k].Type == TOK_EOF {
+					break
+				}
+				if p.tokens[k].Type == TOK_ARROW {
+					if k+1 < len(p.tokens) && (p.tokens[k+1].Type == TOK_NEWLINE || p.tokens[k+1].Type == TOK_EOF) {
+						blockDepth++
+					}
+					break
+				}
 			}
 		case TOK_WITH, TOK_WHERE:
 			if i+1 < len(p.tokens) && p.tokens[i+1].Type == TOK_NEWLINE {
@@ -282,23 +294,6 @@ func (p *Parser) parseProgram() (*Program, error) {
 			} else {
 				prog.Defs = append(prog.Defs, def)
 			}
-		case TOK_CHECK:
-			if p.peekNext().Type == TOK_STRING {
-				tok := p.current()
-				return nil, newError(
-					"SyntaxError",
-					tok.Line,
-					tok.Col,
-					p.source,
-					"Top-level 'check \"...\"' test blocks were removed; use 'test \"...\"' instead",
-					"'check' is reserved for runtime guards (check cond -> action); write tests in 'test \"label\" ... end'.",
-				)
-			}
-			stmt, err := p.parseStmt()
-			if err != nil {
-				return nil, err
-			}
-			prog.Body = append(prog.Body, stmt)
 		case TOK_TEST:
 			blk, err := p.parseTopTestBlock()
 			if err != nil {
@@ -730,7 +725,7 @@ func (p *Parser) parseTestItem() (Stmt, error) {
 	switch p.current().Type {
 	case TOK_LOOP, TOK_FOR, TOK_SAY, TOK_SPAWN, TOK_TAKE:
 		return p.parseStmt()
-	case TOK_CHECK:
+	case TOK_IF:
 		tok := p.current()
 		if p.peekNext().Type == TOK_NEWLINE {
 			return nil, newError(
@@ -738,8 +733,8 @@ func (p *Parser) parseTestItem() (Stmt, error) {
 				tok.Line,
 				tok.Col,
 				p.source,
-				"Single-line 'check' is not used in 'test'; write assertions directly without 'check' (e.g. 'x is 1'), or use a multi-line 'check <cond> ... end' block.",
-				"Write assertions directly inside 'test ... end', or put a condition on the 'check' header line for a multi-line effect block.",
+				"Expected condition expression after 'if'",
+				"Write a multi-line 'if <cond> ... end' block, or use 'expect <expr>' for test assertions.",
 			)
 		}
 		stmt, err := p.parseCheckGuardStmt()
@@ -752,13 +747,18 @@ func (p *Parser) parseTestItem() (Stmt, error) {
 				tok.Line,
 				tok.Col,
 				p.source,
-				"Single-line 'check' is not used in 'test'; write assertions directly without 'check' (e.g. 'x is 1'), or use a multi-line 'check <cond> ... end' block.",
-				"Write assertions directly inside 'test ... end', or use a multi-line 'check <cond> ... end' block.",
+				"Single-line 'if ... ->' is not used in 'test'; use 'expect ...' for assertions or a multi-line 'if <cond> ... end' block",
+				"Prefix test assertions with 'expect', e.g. 'expect x is 5', or omit '->' for a multi-line 'if <cond> ... end' block.",
 			)
 		}
 		return stmt, nil
+	case TOK_EXPECT:
+		return p.parseExpectStmt()
 	}
 	if p.current().Type == TOK_IDENT && p.peekNext().Type == TOK_ASSIGN {
+		return p.parseStmt()
+	}
+	if p.current().Type == TOK_IDENT && (p.current().Lexeme == "check" || p.current().Lexeme == "return") {
 		return p.parseStmt()
 	}
 
@@ -773,8 +773,66 @@ func (p *Parser) parseTestItem() (Stmt, error) {
 	}
 	line, col := expr.Pos()
 
+	if p.check(TOK_IS) || p.check(TOK_ARROW) || isConditionExpr(expr) {
+		return nil, newError(
+			"SyntaxError",
+			line,
+			col,
+			p.source,
+			"Test assertions must start with 'expect'",
+			"Prefix test assertions with 'expect', e.g. 'expect x is 5'.",
+		)
+	}
+
+	if err := p.expectStmtEnd("test statement"); err != nil {
+		return nil, err
+	}
+	switch ex := expr.(type) {
+	case *SwarmLoopExpr, *CallExpr:
+		return &ExprStmt{posInfo: posInfo{Line: line, Col: col}, Expression: expr}, nil
+	case *CastExpr:
+		if call, isCall := ex.Target.(*CallExpr); isCall && call.Module == "" && call.Callee == "save" {
+			return &ExprStmt{posInfo: posInfo{Line: line, Col: col}, Expression: expr}, nil
+		}
+	}
+	return nil, newError(
+		"SyntaxError",
+		line,
+		col,
+		p.source,
+		"Test assertions must start with 'expect'",
+		"Prefix test assertions with 'expect', e.g. 'expect x is 5'.",
+	)
+}
+
+func (p *Parser) parseExpectStmt() (Stmt, error) {
+	expTok := p.advance() // consume `expect`
+	if p.check(TOK_NEWLINE) || p.check(TOK_EOF) {
+		return nil, newError(
+			"SyntaxError",
+			expTok.Line,
+			expTok.Col,
+			p.source,
+			"Expected assertion expression after 'expect'",
+			"Write e.g. 'expect x is 5' or 'expect safe_div 1 0 is error'.",
+		)
+	}
+
+	p.disallowTopIs = true
+	expr, err := p.parseExpr()
+	p.disallowTopIs = false
+	if err != nil {
+		return nil, err
+	}
+	if err := p.checkNoFieldOrIndexAssign(expr); err != nil {
+		return nil, err
+	}
+	line, col := expTok.Line, expTok.Col
+
 	if p.match(TOK_ARROW) {
 		p.skipNewlines()
+		p.pushBlock("expect", "", expTok.Line)
+		defer p.popBlock()
 		var body []Stmt
 		for !p.check(TOK_END) {
 			if p.check(TOK_EOF) {
@@ -783,8 +841,8 @@ func (p *Parser) parseTestItem() (Stmt, error) {
 					line,
 					col,
 					p.source,
-					"Error assertion block '->' is missing 'end'",
-					"Close every 'expr -> ... end' block with 'end'.",
+					"Error assertion block 'expect ... ->' is missing 'end'",
+					p.eofBlockHint("Close every 'expect <expr> -> ... end' block with 'end'."),
 				)
 			}
 			item, err := p.parseTestItem()
@@ -869,19 +927,6 @@ func (p *Parser) parseTestItem() (Stmt, error) {
 
 	if err := p.expectStmtEnd("test assertion"); err != nil {
 		return nil, err
-	}
-	if _, isSwarm := expr.(*SwarmLoopExpr); isSwarm {
-		return &ExprStmt{posInfo: posInfo{Line: line, Col: col}, Expression: expr}, nil
-	}
-	if call, isCall := expr.(*CallExpr); isCall && ((call.Module == "" && (call.Callee == "put" || call.Callee == "close" || call.Callee == "save" || call.Callee == "synth_play" || call.Callee == "sys_exit")) ||
-		(call.Module != "" && p.stdModuleOrigNames[call.Module] == "synth" && call.Callee == "play") ||
-		(call.Module != "" && p.stdModuleOrigNames[call.Module] == "system" && call.Callee == "exit")) {
-		return &ExprStmt{posInfo: posInfo{Line: line, Col: col}, Expression: expr}, nil
-	}
-	if castExpr, isCast := expr.(*CastExpr); isCast {
-		if call, isCall := castExpr.Target.(*CallExpr); isCall && call.Module == "" && call.Callee == "save" {
-			return &ExprStmt{posInfo: posInfo{Line: line, Col: col}, Expression: expr}, nil
-		}
 	}
 	return &CheckCondStmt{posInfo: posInfo{Line: line, Col: col}, Condition: expr}, nil
 }

@@ -973,7 +973,7 @@ func (v *typeValidator) checkCheckExhaustiveness(st *CheckGuardStmt, hasFallback
 		st.Line,
 		st.Col,
 		v.source,
-		fmt.Sprintf("Non-exhaustive check on '%s' (%s: %s)", unionName, caseWord, missingText),
+		fmt.Sprintf("Non-exhaustive if on '%s' (%s: %s)", unionName, caseWord, missingText),
 		fmt.Sprintf("Add %s for %s or add an 'else -> ...' fallback.", branchWord, missingText),
 	)
 }

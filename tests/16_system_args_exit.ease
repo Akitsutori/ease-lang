@@ -3,47 +3,47 @@ import system
 # Feature 16: `import system` (`system.arguments`, `system.ok`, `system:exit`)
 
 test "system.ok and deterministic empty system.arguments in ease test"
-    system.ok is 0
-    count system.arguments is 0
-    system.arguments is sequence as text
+    expect system.ok is 0
+    expect count system.arguments is 0
+    expect system.arguments is sequence as text
 end
 
 test "system:exit produces testable ExitError for codes and messages"
-    system:exit system.ok ->
-        error.type is "ExitError"
-        error.message is "exit code 0"
+    expect system:exit system.ok ->
+        expect error.type is "ExitError"
+        expect error.message is "exit code 0"
     end
 
-    system:exit 2 ->
-        error.type is "ExitError"
-        error.message is "exit code 2"
+    expect system:exit 2 ->
+        expect error.type is "ExitError"
+        expect error.message is "exit code 2"
     end
 
-    system:exit "Konfiguration fehlt" ->
-        error.type is "ExitError"
-        error.message is "Konfiguration fehlt"
+    expect system:exit "Konfiguration fehlt" ->
+        expect error.type is "ExitError"
+        expect error.message is "Konfiguration fehlt"
     end
 end
 
 test "system:exit rejects invalid exit codes, empty messages, and wrong types"
-    system:exit -1 is error
-    system:exit 256 is error
-    system:exit 1.5 is error
-    system:exit "" is error
-    system:exit "   " is error
-    system:exit (sequence 1, 2) is error
+    expect system:exit -1 is error
+    expect system:exit 256 is error
+    expect system:exit 1.5 is error
+    expect system:exit "" is error
+    expect system:exit "   " is error
+    expect system:exit (sequence 1, 2) is error
 end
 
 test "system.command defaults and system:run error validation"
     cmd = system.command with program = "demo"
-    cmd.timeout is 30
-    cmd.max_mb is 10
-    count cmd.args is 0
-    cmd.dir is ""
+    expect cmd.timeout is 30
+    expect cmd.max_mb is 10
+    expect count cmd.args is 0
+    expect cmd.dir is ""
 
-    system:run system.command is error
-    system:run (system.command with program = "") is error
-    system:run (system.command with program = "demo", timeout = 0) is error
-    system:run (system.command with program = "demo", max_mb = 0) is error
-    system:run (system.command with program = "definitely_missing_binary_ease_999") is error
+    expect system:run system.command is error
+    expect system:run (system.command with program = "") is error
+    expect system:run (system.command with program = "demo", timeout = 0) is error
+    expect system:run (system.command with program = "demo", max_mb = 0) is error
+    expect system:run (system.command with program = "definitely_missing_binary_ease_999") is error
 end

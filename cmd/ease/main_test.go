@@ -118,7 +118,7 @@ func TestCLIRunCIFlagAndSystemRunSubprocess(t *testing.T) {
 end
 
 test "dbl"
-    dbl 4 is 8
+    expect dbl 4 is 8
 end
 
 say "before-ask"
@@ -167,18 +167,18 @@ func TestReplParityAndTestBlocks(t *testing.T) {
 		"k = sequence 12, 13, 14",
 		"k",
 		"test \"t\"",
-		"  contains k 13",
+		"  expect contains k 13",
 		"end",
 		"test \"fail\"",
-		"  1 is 2",
+		"  expect 1 is 2",
 		"end",
 		"10 > 5",
 		"contains k 13",
 		"xs = sequence \"a\", \"b\"",
-		"check contains xs 32",
+		"if contains xs 32",
 		"  say \"no\"",
 		"end",
-		"check 1 is 1",
+		"if 1 is 1",
 		":reset",
 		"40 + 2",
 		"exit",

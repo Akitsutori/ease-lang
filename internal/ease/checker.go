@@ -236,17 +236,17 @@ func (r *testRunner) runStmts(items []Stmt, env *Env) bool {
 
 		case *CheckGuardStmt:
 			if !c.IsEffectBlock {
-				r.recordFail(c.Line, "", "Single-line 'check' is not used in 'test'; write assertions directly without 'check'.")
+				r.recordFail(c.Line, "", "Single-line 'if' is not used in 'test'; use 'expect ...' for assertions.")
 				return false
 			}
 			condVal, err := r.ev.EvalExpr(c.Cond, env)
 			if err != nil {
-				r.recordFail(c.Line, r.buildVarsDetail([]Expr{c.Cond}, errMessage(err), env), fmt.Sprintf("Line %d ('check'): %v", c.Line, err))
+				r.recordFail(c.Line, r.buildVarsDetail([]Expr{c.Cond}, errMessage(err), env), fmt.Sprintf("Line %d ('if'): %v", c.Line, err))
 				return false
 			}
 			condBool, ok := condVal.(bool)
 			if !ok {
-				r.recordFail(c.Line, "", fmt.Sprintf("Line %d ('check'): condition must evaluate to a condition, got %s", c.Line, TypeName(condVal)))
+				r.recordFail(c.Line, "", fmt.Sprintf("Line %d ('if'): condition must evaluate to a condition, got %s", c.Line, TypeName(condVal)))
 				return false
 			}
 			if condBool {

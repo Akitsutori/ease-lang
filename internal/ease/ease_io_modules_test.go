@@ -21,7 +21,7 @@ func TestStandaloneBundleRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	programSrc := "to greet who\n  -> \"Hi \" + who\nend\ntest\n  greet \"Ease\" is \"Hi Ease\"\nend\nsay greet \"Go\"\n"
+	programSrc := "to greet who\n  -> \"Hi \" + who\nend\ntest\n  expect greet \"Ease\" is \"Hi Ease\"\nend\nsay greet \"Go\"\n"
 	if err := BuildStandaloneExe(hostPath, programSrc, outPath); err != nil {
 		t.Fatalf("BuildStandaloneExe failed: %v", err)
 	}
@@ -68,36 +68,36 @@ func TestUTF8ValidationNFCAndTextBuiltins(t *testing.T) {
 		"    email = \"\"\n" +
 		"end\n\n" +
 		"to classify_msg s\n" +
-		"    check contains s \"ok\" -> \"accepted\"\n" +
+		"    if contains s \"ok\" -> \"accepted\"\n" +
 		"    -> \"rejected\"\n" +
 		"end\n\n" +
 		"test \"UTF-8, NFC, and text built-ins\"\n" +
-		"    split \"äöü👍\" \"\" is sequence \"ä\", \"ö\", \"ü\", \"👍\"\n" +
-		"    split \"a,b,c\" \",\" is sequence \"a\", \"b\", \"c\"\n" +
-		"    join (sequence \"a\", \"b\") \"-\" is \"a-b\"\n" +
-		"    trim \"  hi \\t\\n\" is \"hi\"\n" +
-		"    replace \"foo bar foo\" \"foo\" \"baz\" is \"baz bar baz\"\n\n" +
+		"    expect split \"äöü👍\" \"\" is sequence \"ä\", \"ö\", \"ü\", \"👍\"\n" +
+		"    expect split \"a,b,c\" \",\" is sequence \"a\", \"b\", \"c\"\n" +
+		"    expect join (sequence \"a\", \"b\") \"-\" is \"a-b\"\n" +
+		"    expect trim \"  hi \\t\\n\" is \"hi\"\n" +
+		"    expect replace \"foo bar foo\" \"foo\" \"baz\" is \"baz bar baz\"\n\n" +
 		"    # NFD vs NFC canonical equivalence\n" +
 		"    nfd = \"a\u0308\"\n" +
 		"    nfc = \"ä\"\n" +
-		"    nfd is nfc\n" +
-		"    count nfd is 1\n" +
-		"    first in nfd is \"ä\"\n\n" +
-		"    # contains as condition in check, where, and test (including is error)\n" +
-		"    classify_msg \"status: ok\" is \"accepted\"\n" +
-		"    classify_msg \"status: fail\" is \"rejected\"\n" +
-		"    contains \"hello world\" \"world\"\n" +
-		"    (contains 123 \"a\") is error\n" +
-		"    contains 123 \"a\" is error\n\n" +
+		"    expect nfd is nfc\n" +
+		"    expect count nfd is 1\n" +
+		"    expect first in nfd is \"ä\"\n\n" +
+		"    # contains as condition in if, where, and test (including is error)\n" +
+		"    expect classify_msg \"status: ok\" is \"accepted\"\n" +
+		"    expect classify_msg \"status: fail\" is \"rejected\"\n" +
+		"    expect contains \"hello world\" \"world\"\n" +
+		"    expect (contains 123 \"a\") is error\n" +
+		"    expect contains 123 \"a\" is error\n\n" +
 		"    users = sequence as user with\n" +
 		"        email = \"ada@example.com\"\n" +
 		"        email = \"bob@other.org\"\n" +
 		"    end\n" +
 		"    matched = users where contains it.email \"@example.com\"\n" +
-		"    count matched is 1\n" +
-		"    (first in matched).email is \"ada@example.com\"\n\n" +
-		"    replace \"abc\" \"\" \"x\" is error\n" +
-		"    join (sequence 1, 2) \",\" is error\n" +
+		"    expect count matched is 1\n" +
+		"    expect (first in matched).email is \"ada@example.com\"\n\n" +
+		"    expect replace \"abc\" \"\" \"x\" is error\n" +
+		"    expect join (sequence 1, 2) \",\" is error\n" +
 		"end\n"
 
 	report, err := RunChecks(happySrc)
@@ -221,22 +221,22 @@ end
 test "load, save, bytes, and CSV boundary mapping"
     # 1. Text load (with BOM strip + NFC) & save round-trip (save is void)
     loaded_txt = load %q
-    loaded_txt is "ä"
-    (load %q as text) is "ä"
+    expect loaded_txt is "ä"
+    expect (load %q as text) is "ä"
     save %q "hello ä"
-    load %q is "hello ä"
+    expect load %q is "hello ä"
 
     # 2. Binary save & load as bytes (1:1 raw, including 0xFF/0xFE)
     raw_bytes = sequence 0, 137, 80, 78, 71, 255, 254
     save %q raw_bytes as bytes
     loaded_bytes = load %q as bytes
-    loaded_bytes is raw_bytes
+    expect loaded_bytes is raw_bytes
 
     # 3. CSV boundary mapping with mixed/non-ASCII headers (index + dynamic key)
     raw_rows = load %q as csv
-    count raw_rows is 2
-    at "Product Name" in (first in raw_rows) is "Mechanical Keyboard"
-    at "单价 (EUR)" in (first in raw_rows) is "89.50"
+    expect count raw_rows is 2
+    expect at "Product Name" in (first in raw_rows) is "Mechanical Keyboard"
+    expect at "单价 (EUR)" in (first in raw_rows) is "89.50"
 
     entries = sequence as sales_entry
     for each in raw_rows
@@ -249,29 +249,29 @@ test "load, save, bytes, and CSV boundary mapping"
     end
 
     paid = entries where it.status is "paid"
-    count paid is 1
-    (first in paid).product is "Mechanical Keyboard"
-    (first in paid).price is 89.5
+    expect count paid is 1
+    expect (first in paid).product is "Mechanical Keyboard"
+    expect (first in paid).price is 89.5
 
     # 4. Direct CSV cast (`+"`as sales_entry`"+`) converts CSV numeric cells
     clean_rows = load %q as csv
     direct_entries = clean_rows as sales_entry
-    count direct_entries is 2
-    (first in direct_entries).price is 89.5
+    expect count direct_entries is 2
+    expect (first in direct_entries).price is 89.5
 
     # 5. Negative runtime assertions
-    load %q is error
-    load %q as csv is error
-    load %q as csv is error
-    load %q as csv is error
-    load %q as csv is error
+    expect load %q is error
+    expect load %q as csv is error
+    expect load %q as csv is error
+    expect load %q as csv is error
+    expect load %q as csv is error
     nan_rows = load %q as csv
-    nan_rows as sales_entry is error
-    at 99 in (first in raw_rows) is error
-    at "missing" in (first in raw_rows) is error
-    save %q (sequence -1) as bytes is error
-    save %q (sequence 256) as bytes is error
-    save %q (sequence 1.5) as bytes is error
+    expect nan_rows as sales_entry is error
+    expect at 99 in (first in raw_rows) is error
+    expect at "missing" in (first in raw_rows) is error
+    expect save %q (sequence -1) as bytes is error
+    expect save %q (sequence 256) as bytes is error
+    expect save %q (sequence 1.5) as bytes is error
 end
 `, txtPath, txtPath, txtPath, txtPath, binPath, binPath, asiaCSVPath, cleanCSVPath,
 		badUTF8Path, badUTF8Path, badCSVPath, emptyCSVPath, dupCSVPath, nanCSVPath,
@@ -328,8 +328,8 @@ to apply_tax amount rate
   -> amount * (1 + rate)
 end
 
-test "module internal check should be ignored on import"
-  1 is 2
+test "module internal if should be ignored on import"
+  expect 1 is 2
 end
 `
 	if err := os.WriteFile(billingPath, []byte(billingSrc), 0o644); err != nil {
@@ -379,7 +379,7 @@ first = first in typed_list
 
 res = (billing.invoice with id = "INV-3", net = 50) as billing.outcome
 res_label = ""
-check res is billing.invoice
+if res is billing.invoice
   res_label = res.id
 else
   res_label = "none"
@@ -389,13 +389,13 @@ say billing:version
 say billing.default_tax
 say billing:total inv
 say billing:apply_tax 100 0.05
-check inv is billing.invoice
+if inv is billing.invoice
   say "inv_type_ok"
 end
-check inv is inv2
+if inv is inv2
   say "inv_eq_ok"
 end
-check first.state is "paid"
+if first.state is "paid"
   say "first_paid_ok"
 end
 say res_label
@@ -404,12 +404,12 @@ say a.rate + b.rate
 say helper:double_rate
 
 test "main checks pass without running billing's failing test"
-  inv is billing.invoice
-  inv is inv2
-  first.state is "paid"
-  billing:total inv is 119
-  billing:apply_tax 100 0.25 is 125
-  helper:double_rate is 20
+  expect inv is billing.invoice
+  expect inv is inv2
+  expect first.state is "paid"
+  expect billing:total inv is 119
+  expect billing:apply_tax 100 0.25 is 125
+  expect helper:double_rate is 20
 end
 `
 	if err := os.WriteFile(mainPath, []byte(mainSrc), 0o644); err != nil {
@@ -462,13 +462,13 @@ end
 	}
 
 	// e) Non-exhaustive check on module union
-	nonExh := "import \"./billing.ease\" as billing\nr = billing.invoice with id = \"1\", net = 1\ncheck r\n  is billing.invoice -> say r.id\nend\n"
+	nonExh := "import \"./billing.ease\" as billing\nr = billing.invoice with id = \"1\", net = 1\nif r\n  is billing.invoice -> say r.id\nend\n"
 	if _, err := ParseProgramFromFile(nonExh, mainPath); err != nil {
 		// Note: r is exactRecord billing.invoice here unless inferred as union, so test an inline/casted union value:
 	}
-	nonExhUnion := "import \"./billing.ease\" as billing\nr = (billing.invoice with id = \"1\", net = 1) as billing.outcome\nto check_r x\n  check x is billing.invoice -> x.id\nend\n"
-	if _, err := ParseProgramFromFile(nonExhUnion, mainPath); err == nil || !strings.Contains(err.Error(), "Non-exhaustive check") {
-		t.Fatalf("expected non-exhaustive check error for billing.outcome, got: %v", err)
+	nonExhUnion := "import \"./billing.ease\" as billing\nr = (billing.invoice with id = \"1\", net = 1) as billing.outcome\nto check_r x\n  if x is billing.invoice -> x.id\nend\n"
+	if _, err := ParseProgramFromFile(nonExhUnion, mainPath); err == nil || !strings.Contains(err.Error(), "Non-exhaustive if") {
+		t.Fatalf("expected non-exhaustive if error for billing.outcome, got: %v", err)
 	}
 
 	// f) Reassigning module alias
@@ -491,15 +491,15 @@ end
 
 loop
   cmd = ask prompt_label
-  check cmd is "quit" -> stop
+  if cmd is "quit" -> stop
   say format_cmd cmd
 end
 
 test "interactive loop does not hang ease test and ask EOF is RuntimeError"
-  format_cmd "help" is "> help"
-  (ask "?") ->
-    error.type is "RuntimeError"
-    error.message is "Unexpected end of input (EOF) in 'ask'"
+  expect format_cmd "help" is "> help"
+  expect (ask "?") ->
+    expect error.type is "RuntimeError"
+    expect error.message is "Unexpected end of input (EOF) in 'ask'"
   end
 end
 `
@@ -540,7 +540,7 @@ spawn drain box
 
 loop
   cmd = ask "> "
-  check cmd is "q" -> stop
+  if cmd is "q" -> stop
   put box cmd
 end
 close box
@@ -548,9 +548,9 @@ close box
 def cap = 40
 
 test "trailing const visible and worker does not hang"
-  cap is 40
-  (ask "?") ->
-    error.type is "RuntimeError"
+  expect cap is 40
+  expect (ask "?") ->
+    expect error.type is "RuntimeError"
   end
 end
 `
@@ -603,7 +603,7 @@ func TestStandaloneBundleMultiFileRoundTrip(t *testing.T) {
 	}
 
 	mainPath := filepath.Join(subDir, "main.ease")
-	mainSrc := "import \"./combat.ease\" as combat\ng = combat.fighter with hp = 30\nhit = combat:strike g 10\nsay hit.hp\ntest \"bundled\"\n  hit.hp is 10\nend\n"
+	mainSrc := "import \"./combat.ease\" as combat\ng = combat.fighter with hp = 30\nhit = combat:strike g 10\nsay hit.hp\ntest \"bundled\"\n  expect hit.hp is 10\nend\n"
 	if err := os.WriteFile(mainPath, []byte(mainSrc), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -657,7 +657,7 @@ func TestSystemModuleArgsExitAndImmutability(t *testing.T) {
 	modPath := filepath.Join(dir, "cli_mod.ease")
 	modSrc := `import system
 to first_arg
-    check count system.arguments is 0 -> ""
+    if count system.arguments is 0 -> ""
     -> first in system.arguments
 end
 `
@@ -771,12 +771,12 @@ test "system:run captures exit 0, non-zero process_report, and rejects invalid c
         program = "go"
         args    = sequence "version"
     end
-    ok_cmd.timeout is 30
-    ok_cmd.max_mb is 10
+    expect ok_cmd.timeout is 30
+    expect ok_cmd.max_mb is 10
     rep = system:run ok_cmd
-    rep is system.process_report
-    rep.code is 0
-    contains rep.stdout "go version"
+    expect rep is system.process_report
+    expect rep.code is 0
+    expect contains rep.stdout "go version"
 
     # Non-zero exit code returns process_report (NOT RuntimeError)
     bad_sub = system.command with
@@ -784,17 +784,17 @@ test "system:run captures exit 0, non-zero process_report, and rejects invalid c
         args    = sequence "no_such_subcommand_ease_test"
     end
     bad_rep = system:run bad_sub
-    bad_rep is system.process_report
-    bad_rep.code > 0
-    count bad_rep.stderr > 0
+    expect bad_rep is system.process_report
+    expect bad_rep.code > 0
+    expect count bad_rep.stderr > 0
 
     # Programmer/OS errors raise RuntimeError
-    system:run system.command is error
-    system:run (system.command with program = "") is error
-    system:run (system.command with program = "go", timeout = 0) is error
-    system:run (system.command with program = "go", max_mb = 0) is error
-    system:run (system.command with program = "go", max_mb = 600) is error
-    system:run (system.command with program = "definitely_missing_binary_ease_999") is error
+    expect system:run system.command is error
+    expect system:run (system.command with program = "") is error
+    expect system:run (system.command with program = "go", timeout = 0) is error
+    expect system:run (system.command with program = "go", max_mb = 0) is error
+    expect system:run (system.command with program = "go", max_mb = 600) is error
+    expect system:run (system.command with program = "definitely_missing_binary_ease_999") is error
 end
 `
 	report, err := RunChecks(src)

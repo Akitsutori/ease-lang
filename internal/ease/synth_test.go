@@ -220,9 +220,9 @@ say "done"
 
 test "headless synth checks"
     synth:play (synth.melody)
-    (synth:play mel) is not error
-    (synth:play (synth.melody with notes = sequence "H99/4")) is error
-    (synth:play (synth.melody with bpm = 0, notes = sequence "C4/4")) is error
+    expect (synth:play mel) is not error
+    expect (synth:play (synth.melody with notes = sequence "H99/4")) is error
+    expect (synth:play (synth.melody with bpm = 0, notes = sequence "C4/4")) is error
 end
 `
 	var out bytes.Buffer

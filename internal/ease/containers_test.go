@@ -119,7 +119,7 @@ to count_to_three as number
     n = 0
     loop
         n = n + 1
-        check n is 3 -> stop
+        if n is 3 -> stop
     end
     -> n
 end
@@ -127,63 +127,63 @@ end
 test "Milestone 1 end-to-end semantics"
     # 1. sequence literals, field named sequence, is sequence
     t1 = task with sequence = 7, title = "ship"
-    t1.sequence is 7
+    expect t1.sequence is 7
     nums = sequence 10, 20, 30
-    nums is sequence
-    42 is not sequence
+    expect nums is sequence
+    expect 42 is not sequence
 
     # 2. first / last / at ... in ... [or ...] on sequence and text
-    first in nums is 10
-    last in nums is 30
-    at 2 in nums is 20
+    expect first in nums is 10
+    expect last in nums is 30
+    expect at 2 in nums is 20
     idx = 1
-    at idx + 1 in nums is 20
-    at 99 in nums or -1 is -1
-    at 99 in nums or -1 + 10 is 9
+    expect at idx + 1 in nums is 20
+    expect at 99 in nums or -1 is -1
+    expect at 99 in nums or -1 + 10 is 9
     empty = sequence as number
-    first in empty or 0 is 0
-    last in empty or -5 is -5
-    first in empty is error
-    at 1.5 in nums or 0 is error
+    expect first in empty or 0 is 0
+    expect last in empty or -5 is -5
+    expect first in empty is error
+    expect at 1.5 in nums or 0 is error
 
-    first in "äöü" is "ä"
-    last in "äöü" is "ü"
-    at 2 in "äöü" is "ö"
-    at 9 in "äöü" or "?" is "?"
-    first in "" or "empty" is "empty"
+    expect first in "äöü" is "ä"
+    expect last in "äöü" is "ü"
+    expect at 2 in "äöü" is "ö"
+    expect at 9 in "äöü" or "?" is "?"
+    expect first in "" or "empty" is "empty"
 
     # 3. immutable positional with (literal, var, computed expr, multi-entry, multiline)
     u1 = nums with 2 = 99
-    u1 is sequence 10, 99, 30
-    nums is sequence 10, 20, 30
+    expect u1 is sequence 10, 99, 30
+    expect nums is sequence 10, 20, 30
     u2 = nums with idx = 11, idx + 2 = 33
-    u2 is sequence 11, 20, 33
+    expect u2 is sequence 11, 20, 33
     u3 = nums with
         1 = 100
         3 = 300
     end
-    u3 is sequence 100, 20, 300
+    expect u3 is sequence 100, 20, 300
 
     # 4. append (single item, including nested sequences) vs concat (two sequences)
-    concat (sequence 1, 2) (sequence 3, 4) is sequence 1, 2, 3, 4
-    append (sequence 1, 2) 3 is sequence 1, 2, 3
+    expect concat (sequence 1, 2) (sequence 3, 4) is sequence 1, 2, 3, 4
+    expect append (sequence 1, 2) 3 is sequence 1, 2, 3
     matrix = sequence (sequence 1, 2)
     matrix = append matrix (sequence 3, 4)
-    count matrix is 2
-    at 2 in (at 2 in matrix) is 4
+    expect count matrix is 2
+    expect at 2 in (at 2 in matrix) is 4
 
     # 5. for each in (block + projection) and swarm for each in
-    double_all nums is sequence 20, 40, 60
+    expect double_all nums is sequence 20, 40, 60
     sum_acc = 0
     for each in nums
         sum_acc = sum_acc + it * it.index
     end
-    sum_acc is 140
+    expect sum_acc is 140
     par = swarm for each in nums -> it + 1
-    par is sequence 11, 21, 31
+    expect par is sequence 11, 21, 31
 
     # 6. pure infinite loop ... end with -> stop
-    count_to_three is 3
+    expect count_to_three is 3
 end
 `
 	rep, err := RunChecks(src)

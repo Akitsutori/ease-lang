@@ -1,0 +1,2 @@
+# expect: TypeError: '-> end' can only be used inside a void 'to' procedure
+if 1 is 1 -> end

@@ -46,8 +46,8 @@ say 1
 ## Snippet 5 (`q5`: `"pass"` or `"runtime_error"`)
 Does this snippet pass cleanly (`"pass"`) or fail at runtime with division by zero (`"runtime_error"`)?
 ```ease
-xs = list 2, 0
-check any xs where (10 / it) is 5
+xs = sequence 2, 0
+if any xs where (10 / it) is 5
     say "pass"
 end
 ```

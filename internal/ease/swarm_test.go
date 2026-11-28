@@ -88,8 +88,8 @@ end
 
 to calc_shipping orders
   -> swarm for each in orders
-    check it.amount >= 50 -> 0
-    check it.amount <= 0  -> -1
+    if it.amount >= 50 -> 0
+    if it.amount <= 0  -> -1
     -> 5.90
   end
 end
@@ -107,7 +107,7 @@ to inner_seq_loop items
   -> swarm for each in items
     acc = 0
     for each in range 1 it
-      check it > 3 -> stop
+      if it > 3 -> stop
       acc = acc + it
     end
     -> acc
@@ -121,28 +121,28 @@ test "guards, nesting, and fast paths"
     id = 3, amount = 50
   end
   costs = calc_shipping orders
-  costs is sequence 5.9, 0, 0
+  expect costs is sequence 5.9, 0, 0
 
   # Parenthesized expression + postfix where
   big = (swarm for each in range 1 5
     -> it * it
   end) where it > 10
-  big is sequence 16, 25
+  expect big is sequence 16, 25
 
   # Empty and single-element fast paths
   empty_res = swarm for each in (sequence as number)
     -> it + 1
   end
-  count empty_res is 0
+  expect count empty_res is 0
 
   one_res = swarm for each in (sequence 7)
-    check it is 7 -> 70
+    if it is 7 -> 70
     -> 0
   end
-  one_res is sequence 70
+  expect one_res is sequence 70
 
-  nested_sums 2 is sequence 61, 62
-  inner_seq_loop (sequence 2, 5) is sequence 3, 6
+  expect nested_sums 2 is sequence 61, 62
+  expect inner_seq_loop (sequence 2, 5) is sequence 3, 6
 end
 `
 		report, err := RunChecks(src)
@@ -169,11 +169,11 @@ import network
 client = network.network with url = %q, timeout = 5
 res = swarm for each in range 0 5
   txt = network:fetch client "/{it}"
-  check txt is "4"
+  if txt is "4"
     bad4 = "err-at-4" as number
     -> "{bad4}"
   end
-  check txt is "2"
+  if txt is "2"
     bad2 = "err-at-2" as number
     -> "{bad2}"
   end
@@ -205,7 +205,7 @@ end
 
 out = swarm for each in range 1 200
   local_xs = append shared it
-  check it % 2 is 0 -> transform it local_xs
+  if it % 2 is 0 -> transform it local_xs
   -> Point with x = it, label = "odd"
 end
 
@@ -239,8 +239,8 @@ func TestSwarmLoopStaticAndRuntimeErrors(t *testing.T) {
 		},
 		{
 			name:    "loop exit -> stop rejected inside swarm loop",
-			src:     "xs = swarm for each in range 1 5\n  check it > 2 -> stop\n  it\nend\n",
-			wantSub: "'-> stop' cannot be used inside 'swarm loop'",
+			src:     "xs = swarm for each in range 1 5\n  if it > 2 -> stop\n  it\nend\n",
+			wantSub: "'-> stop' cannot be used inside 'swarm for each in'",
 		},
 		{
 			name:    "mutating outer variable inside swarm loop rejected statically",
@@ -254,7 +254,7 @@ func TestSwarmLoopStaticAndRuntimeErrors(t *testing.T) {
 		},
 		{
 			name:    "mixed static return types rejected",
-			src:     "xs = swarm for each in range 1 3\n  check it is 1 -> \"one\"\n  -> it\nend\n",
+			src:     "xs = swarm for each in range 1 3\n  if it is 1 -> \"one\"\n  -> it\nend\n",
 			wantSub: "Mixed result types in 'swarm loop': expected text, got number",
 		},
 		{
@@ -305,7 +305,7 @@ to id x
   -> x
 end
 res = swarm for each in range 1 2
-  check it is 1 -> id 10
+  if it is 1 -> id 10
   -> id "two"
 end
 `

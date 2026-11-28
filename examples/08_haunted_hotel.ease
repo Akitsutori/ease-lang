@@ -51,7 +51,7 @@ to render_hotel win updates
         raw = screen:present win sc
         parsed_st = raw as json
         st = parsed_st as screen.frame_state
-        check st.status is "closed" -> stop
+        if st.status is "closed" -> stop
     end
 end
 
@@ -59,10 +59,10 @@ to handle_hotel_events win events
     seen = sequence as text
     take events
         seen = append seen it.kind
-        check it.kind is "key" and it.key is "escape"
+        if it.kind is "key" and it.key is "escape"
             close events
         end
-        check it.kind is "close" -> stop
+        if it.kind is "close" -> stop
     end
     -> seen
 end
@@ -76,17 +76,17 @@ to run_haunted_hotel
 end
 
 test "haunted hotel animation and headless event stream behave deterministically"
-    lantern_sway 0   is 30
-    lantern_sway 30  is 0
-    lantern_sway 60  is -30
-    lantern_sway 120 is 30
+    expect lantern_sway 0   is 30
+    expect lantern_sway 30  is 0
+    expect lantern_sway 60  is -30
+    expect lantern_sway 120 is 30
 
     sc = build_hotel_scene 0 "Room 7 asks for extra towels."
-    count sc.labels is 2
-    count sc.shapes is 14
+    expect count sc.labels is 2
+    expect count sc.shapes is 14
 
     events_seen = run_haunted_hotel
-    events_seen as json is '["key","click","close"]'
+    expect events_seen as json is '["key","click","close"]'
 end
 
 log = run_haunted_hotel

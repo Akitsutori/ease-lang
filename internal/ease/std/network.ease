@@ -38,14 +38,14 @@ to fetch target path
     end
 
     res = http_call req
-    check res.error is not "" -> ""
-    check res.status >= 400   -> ""
+    if res.error is not "" -> ""
+    if res.status >= 400   -> ""
     -> res.body
 end
 
 to serialize_payload payload
-    check payload is text   -> payload
-    check payload is number -> payload as text
+    if payload is text   -> payload
+    if payload is number -> payload as text
     -> payload as json
 end
 
@@ -59,8 +59,8 @@ to send target path payload
     end
 
     res = http_call req
-    check res.error is not "" -> ""
-    check res.status >= 400   -> ""
+    if res.error is not "" -> ""
+    if res.status >= 400   -> ""
     -> res.body
 end
 

@@ -44,17 +44,17 @@ to tile_idx col row
 end
 
 to tile_kind maze col row
-    check col < 1 or col > 15 -> "wall"
-    check row < 1 or row > 11 -> "wall"
+    if col < 1 or col > 15 -> "wall"
+    if row < 1 or row > 11 -> "wall"
     cell = at tile_idx col row in maze
-    check cell is 1 -> "wall"
+    if cell is 1 -> "wall"
     -> "open"
 end
 
 to count_pellets maze
     total = 0
     for each in maze
-        check it is 2 or it is 3
+        if it is 2 or it is 3
             total = total + 1
         end
     end
@@ -66,68 +66,68 @@ to ghost_step_x maze gx gy gdx gdy px py fright
     best_dx = 0
     best_score = -9999
     if_valid_r = tile_kind maze (gx + 1) gy
-    check if_valid_r is "open"
+    if if_valid_r is "open"
         dist = (abs ((gx + 1) - px)) + (abs (gy - py))
         sc = 0 - dist
-        check fright > 0
+        if fright > 0
             sc = dist
         end
-        check gdx is -1
+        if gdx is -1
             sc = sc - 5
         end
         sc = sc + (random:roll 0 2)
-        check sc > best_score
+        if sc > best_score
             best_score = sc
             best_dx = 1
         end
     end
 
     if_valid_l = tile_kind maze (gx - 1) gy
-    check if_valid_l is "open"
+    if if_valid_l is "open"
         dist = (abs ((gx - 1) - px)) + (abs (gy - py))
         sc = 0 - dist
-        check fright > 0
+        if fright > 0
             sc = dist
         end
-        check gdx is 1
+        if gdx is 1
             sc = sc - 5
         end
         sc = sc + (random:roll 0 2)
-        check sc > best_score
+        if sc > best_score
             best_score = sc
             best_dx = -1
         end
     end
 
     if_valid_d = tile_kind maze gx (gy + 1)
-    check if_valid_d is "open"
+    if if_valid_d is "open"
         dist = (abs (gx - px)) + (abs ((gy + 1) - py))
         sc = 0 - dist
-        check fright > 0
+        if fright > 0
             sc = dist
         end
-        check gdy is -1
+        if gdy is -1
             sc = sc - 5
         end
         sc = sc + (random:roll 0 2)
-        check sc > best_score
+        if sc > best_score
             best_score = sc
             best_dx = 0
         end
     end
 
     if_valid_u = tile_kind maze gx (gy - 1)
-    check if_valid_u is "open"
+    if if_valid_u is "open"
         dist = (abs (gx - px)) + (abs ((gy - 1) - py))
         sc = 0 - dist
-        check fright > 0
+        if fright > 0
             sc = dist
         end
-        check gdy is 1
+        if gdy is 1
             sc = sc - 5
         end
         sc = sc + (random:roll 0 2)
-        check sc > best_score
+        if sc > best_score
             best_score = sc
             best_dx = 0
         end
@@ -136,35 +136,35 @@ to ghost_step_x maze gx gy gdx gdy px py fright
 end
 
 to ghost_step_y maze gx gy gdx gdy px py fright chosen_dx
-    check chosen_dx is not 0 -> 0
+    if chosen_dx is not 0 -> 0
     best_dy = 0
     best_score = -9999
     if_valid_d = tile_kind maze gx (gy + 1)
-    check if_valid_d is "open"
+    if if_valid_d is "open"
         dist = (abs (gx - px)) + (abs ((gy + 1) - py))
         sc = 0 - dist
-        check fright > 0
+        if fright > 0
             sc = dist
         end
-        check gdy is -1
+        if gdy is -1
             sc = sc - 5
         end
-        check sc > best_score
+        if sc > best_score
             best_score = sc
             best_dy = 1
         end
     end
     if_valid_u = tile_kind maze gx (gy - 1)
-    check if_valid_u is "open"
+    if if_valid_u is "open"
         dist = (abs (gx - px)) + (abs ((gy - 1) - py))
         sc = 0 - dist
-        check fright > 0
+        if fright > 0
             sc = dist
         end
-        check gdy is 1
+        if gdy is 1
             sc = sc - 5
         end
-        check sc > best_score
+        if sc > best_score
             best_score = sc
             best_dy = -1
         end
@@ -176,9 +176,9 @@ to add_ghost_shapes shapes gx gy body_color fright tick
     cx = ((gx - 1) * 40) + 20
     cy = 60 + ((gy - 1) * 40) + 20
     col = body_color
-    check fright > 0
+    if fright > 0
         col = "#3b82f6"
-        check fright < 45 and (tick % 10) < 5
+        if fright < 45 and (tick % 10) < 5
             col = "white"
         end
     end
@@ -208,16 +208,16 @@ to build_pacman_scene maze st
             cell = at tile_idx col row in maze
             tx = (col - 1) * 40
             ty = 60 + ((row - 1) * 40)
-            check cell is 1
+            if cell is 1
                 shapes = append shapes (screen.box with x = tx + 2, y = ty + 2, width = 36, height = 36, color = "#1d4ed8", style = "solid")
                 shapes = append shapes (screen.box with x = tx + 4, y = ty + 4, width = 32, height = 32, color = "#60a5fa", style = "outline", stroke = 2)
             end
-            check cell is 2
+            if cell is 2
                 shapes = append shapes (screen.circle with x = tx + 20, y = ty + 20, size = 4, color = "cream", style = "solid")
             end
-            check cell is 3
+            if cell is 3
                 p_size = 9
-                check (st.tick % 20) < 10
+                if (st.tick % 20) < 10
                     p_size = 7
                 end
                 shapes = append shapes (screen.circle with x = tx + 20, y = ty + 20, size = p_size, color = "amber", style = "solid")
@@ -229,17 +229,17 @@ to build_pacman_scene maze st
     pcx = ((st.px - 1) * 40) + 20
     pcy = 60 + ((st.py - 1) * 40) + 20
     shapes = append shapes (screen.circle with x = pcx, y = pcy, size = 15, color = "yellow", style = "solid")
-    check (st.tick % 12) < 6
-        check st.dx is 1
+    if (st.tick % 12) < 6
+        if st.dx is 1
             shapes = append shapes (screen.triangle with x1 = pcx, y1 = pcy, x2 = pcx + 17, y2 = pcy - 10, x3 = pcx + 17, y3 = pcy + 10, color = "midnight", style = "solid")
         end
-        check st.dx is -1
+        if st.dx is -1
             shapes = append shapes (screen.triangle with x1 = pcx, y1 = pcy, x2 = pcx - 17, y2 = pcy - 10, x3 = pcx - 17, y3 = pcy + 10, color = "midnight", style = "solid")
         end
-        check st.dy is -1
+        if st.dy is -1
             shapes = append shapes (screen.triangle with x1 = pcx, y1 = pcy, x2 = pcx - 10, y2 = pcy - 17, x3 = pcx + 10, y3 = pcy - 17, color = "midnight", style = "solid")
         end
-        check st.dy is 1
+        if st.dy is 1
             shapes = append shapes (screen.triangle with x1 = pcx, y1 = pcy, x2 = pcx - 10, y2 = pcy + 17, x3 = pcx + 10, y3 = pcy + 17, color = "midnight", style = "solid")
         end
     end
@@ -255,14 +255,14 @@ to build_pacman_scene maze st
     labels = append labels (screen.label with x = 340, y = 20, content = "LIVES: {st.lives}", size = 18, color = "emerald")
     labels = append labels (screen.label with x = 470, y = 22, content = "LEFT: {st.pellets}", size = 15, color = "silver")
 
-    check st.status is "won"
+    if st.status is "won"
         shapes = append shapes (screen.box with x = 140, y = 220, width = 320, height = 100, color = "#020617", style = "solid")
         shapes = append shapes (screen.box with x = 140, y = 220, width = 320, height = 100, color = "emerald", style = "outline", stroke = 3)
         labels = append labels (screen.label with x = 230, y = 242, content = "YOU WIN!", size = 26, color = "emerald")
         labels = append labels (screen.label with x = 185, y = 282, content = "Press R or SPACE to play again", size = 15, color = "cream")
     end
 
-    check st.status is "lost"
+    if st.status is "lost"
         shapes = append shapes (screen.box with x = 140, y = 220, width = 320, height = 100, color = "#020617", style = "solid")
         shapes = append shapes (screen.box with x = 140, y = 220, width = 320, height = 100, color = "crimson", style = "outline", stroke = 3)
         labels = append labels (screen.label with x = 215, y = 242, content = "GAME OVER", size = 26, color = "crimson")
@@ -286,64 +286,64 @@ to run_pacman
         raw_state = screen:present win sc
         parsed = raw_state as json
         frame = parsed as screen.frame_state
-        check frame is not screen.frame_state -> stop
-        check frame.status is "closed" -> stop
-        check frame.key is "escape" -> stop
+        if frame is not screen.frame_state -> stop
+        if frame.status is "closed" -> stop
+        if frame.key is "escape" -> stop
 
         # Steering input (Arrow keys or WASD)
-        check frame.key is "left" or frame.key is "a"
+        if frame.key is "left" or frame.key is "a"
             st = st with next_dx = -1, next_dy = 0
         end
-        check frame.key is "right" or frame.key is "d"
+        if frame.key is "right" or frame.key is "d"
             st = st with next_dx = 1, next_dy = 0
         end
-        check frame.key is "up" or frame.key is "w"
+        if frame.key is "up" or frame.key is "w"
             st = st with next_dx = 0, next_dy = -1
         end
-        check frame.key is "down" or frame.key is "s"
+        if frame.key is "down" or frame.key is "s"
             st = st with next_dx = 0, next_dy = 1
         end
 
         # Restart on R or Space when game ended
-        check (st.status is "won" or st.status is "lost") and (frame.key is "r" or frame.key is "space")
+        if (st.status is "won" or st.status is "lost") and (frame.key is "r" or frame.key is "space")
             maze = build_maze
             st = game_state with pellets = count_pellets maze
         end
 
         st = st with tick = st.tick + 1
-        check st.fright > 0
+        if st.fright > 0
             st = st with fright = st.fright - 1
         end
 
         # Move Pac-Man every 8 frames (~7.5 tiles/sec at 60 FPS)
-        check st.status is "playing" and (st.tick % 8) is 0
+        if st.status is "playing" and (st.tick % 8) is 0
             can_turn = tile_kind maze (st.px + st.next_dx) (st.py + st.next_dy)
-            check can_turn is "open"
+            if can_turn is "open"
                 st = st with dx = st.next_dx, dy = st.next_dy
             end
             can_move = tile_kind maze (st.px + st.dx) (st.py + st.dy)
-            check can_move is "open"
+            if can_move is "open"
                 nx = st.px + st.dx
                 ny = st.py + st.dy
                 st = st with px = nx, py = ny
                 idx = tile_idx nx ny
                 cell = at idx in maze
-                check cell is 2
+                if cell is 2
                     maze = maze with (idx) = 0
                     st = st with score = st.score + 10, pellets = st.pellets - 1
                 end
-                check cell is 3
+                if cell is 3
                     maze = maze with (idx) = 0
                     st = st with score = st.score + 50, pellets = st.pellets - 1, fright = 240
                 end
-                check st.pellets <= 0
+                if st.pellets <= 0
                     st = st with status = "won"
                 end
             end
         end
 
         # Move Ghosts every 12 frames (slightly slower than Pac-Man)
-        check st.status is "playing" and (st.tick % 12) is 0
+        if st.status is "playing" and (st.tick % 12) is 0
             n1dx = ghost_step_x maze st.g1x st.g1y st.g1dx st.g1dy st.px st.py st.fright
             n1dy = ghost_step_y maze st.g1x st.g1y st.g1dx st.g1dy st.px st.py st.fright n1dx
             n2dx = ghost_step_x maze st.g2x st.g2y st.g2dx st.g2dy st.px st.py st.fright
@@ -354,29 +354,29 @@ to run_pacman
         end
 
         # Ghost collision check
-        check st.status is "playing"
-            check st.px is st.g1x and st.py is st.g1y
-                check st.fright > 0
+        if st.status is "playing"
+            if st.px is st.g1x and st.py is st.g1y
+                if st.fright > 0
                     st = st with g1x = 7, g1y = 5, score = st.score + 200
                 else
                     st = st with lives = st.lives - 1, px = 8, py = 9, g1x = 7, g1y = 5, g2x = 8, g2y = 5, g3x = 9, g3y = 5
                 end
             end
-            check st.px is st.g2x and st.py is st.g2y
-                check st.fright > 0
+            if st.px is st.g2x and st.py is st.g2y
+                if st.fright > 0
                     st = st with g2x = 8, g2y = 5, score = st.score + 200
                 else
                     st = st with lives = st.lives - 1, px = 8, py = 9, g1x = 7, g1y = 5, g2x = 8, g2y = 5, g3x = 9, g3y = 5
                 end
             end
-            check st.px is st.g3x and st.py is st.g3y
-                check st.fright > 0
+            if st.px is st.g3x and st.py is st.g3y
+                if st.fright > 0
                     st = st with g3x = 9, g3y = 5, score = st.score + 200
                 else
                     st = st with lives = st.lives - 1, px = 8, py = 9, g1x = 7, g1y = 5, g2x = 8, g2y = 5, g3x = 9, g3y = 5
                 end
             end
-            check st.lives <= 0
+            if st.lives <= 0
                 st = st with status = "lost"
             end
         end
@@ -385,13 +385,13 @@ end
 
 test "pacman maze and scene build deterministically"
     maze = build_maze
-    count maze is 165
-    tile_kind maze 1 1 is "wall"
-    tile_kind maze 8 9 is "open"
-    count_pellets maze > 60
+    expect count maze is 165
+    expect tile_kind maze 1 1 is "wall"
+    expect tile_kind maze 8 9 is "open"
+    expect count_pellets maze > 60
     st = game_state with pellets = count_pellets maze
     sc = build_pacman_scene maze st
-    count sc.labels is 4
+    expect count sc.labels is 4
 end
 
 run_pacman

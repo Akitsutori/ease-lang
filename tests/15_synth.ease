@@ -2,12 +2,12 @@ import synth
 
 test "synth.melody defaults and empty melody"
     m = synth.melody
-    m.bpm is 120
-    m.wave is "triangle"
-    count m.notes is 0
+    expect m.bpm is 120
+    expect m.wave is "triangle"
+    expect count m.notes is 0
 
     synth:play m
-    (synth:play m) is not error
+    expect (synth:play m) is not error
 end
 
 test "melody playback with rests, sharps, flats, and all waveforms"
@@ -17,27 +17,27 @@ test "melody playback with rests, sharps, flats, and all waveforms"
         wave  = "square"
     end
     synth:play mel
-    (synth:play mel) is not error
+    expect (synth:play mel) is not error
 
     chrom = synth.melody with
         notes = split "C#4/8 Bb3/8 F#5/4 Db4/4 REST/4 A4/4" " "
         bpm   = 140
         wave  = "sine"
     end
-    (synth:play chrom) is not error
+    expect (synth:play chrom) is not error
 
     tri = chrom with wave = "triangle"
-    (synth:play tri) is not error
+    expect (synth:play tri) is not error
 end
 
 test "invalid wave, bpm, and note tokens fail loudly"
-    (synth.melody with wave = "sawtooth") is error
-    (synth:play (synth.melody with notes = sequence "H99/4")) is error
-    (synth:play (synth.melody with notes = sequence "C4/0")) is error
-    (synth:play (synth.melody with notes = sequence "C4")) is error
-    (synth:play (synth.melody with notes = sequence "")) is error
-    (synth:play (synth.melody with bpm = 0, notes = sequence "E4/4")) is error
-    (synth:play (synth.melody with bpm = -60, notes = sequence "E4/4")) is error
+    expect (synth.melody with wave = "sawtooth") is error
+    expect (synth:play (synth.melody with notes = sequence "H99/4")) is error
+    expect (synth:play (synth.melody with notes = sequence "C4/0")) is error
+    expect (synth:play (synth.melody with notes = sequence "C4")) is error
+    expect (synth:play (synth.melody with notes = sequence "")) is error
+    expect (synth:play (synth.melody with bpm = 0, notes = sequence "E4/4")) is error
+    expect (synth:play (synth.melody with bpm = -60, notes = sequence "E4/4")) is error
 end
 
 test "concurrent voices via spawn synth:play"

@@ -23,7 +23,7 @@ to clinician_worker doc_name waiting treated done rooms
     take waiting
         min_mins = 5
         max_mins = 15
-        check it.symptom is "urgent"
+        if it.symptom is "urgent"
             min_mins = 12
             max_mins = 30
         end
@@ -45,7 +45,7 @@ to close_when_done done treated worker_count
     finished = 0
     take done
         finished = finished + it
-        check finished >= worker_count -> stop
+        if finished >= worker_count -> stop
     end
     close treated
 end
@@ -85,17 +85,17 @@ test "all clinic arrivals finish consultation with valid rooms and durations"
     end
 
     charts = simulate_clinic arrivals
-    count charts is 6
+    expect count charts is 6
 
     durations = sequence as number
     for each in charts
-        it.minutes >= 5
-        it.minutes <= 30
+        expect it.minutes >= 5
+        expect it.minutes <= 30
         durations = append durations it.minutes
     end
 
-    sum durations >= 30
-    avg durations >= 5
+    expect sum durations >= 30
+    expect avg durations >= 5
 end
 
 patients = sequence as patient with

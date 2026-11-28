@@ -87,7 +87,7 @@ func TestStaticInvariantsAcrossAllContexts(t *testing.T) {
 		},
 		{
 			name:    "invalid_contains_elem_type",
-			stmt:    "check contains (sequence \"a\", \"b\") 32\n  say \"x\"\nend",
+			stmt:    "if contains (sequence \"a\", \"b\") 32\n  say \"x\"\nend",
 			wantSub: "Cannot check 'contains' for number in list of text",
 		},
 		{

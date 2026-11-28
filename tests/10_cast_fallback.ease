@@ -9,52 +9,52 @@ to fallback_port
 end
 
 to check_precedence raw flag
-  check raw as number or 0 > 10 -> "high"
-  check raw as number or 0 > 0 or flag is "force" -> "active"
+  if raw as number or 0 > 10 -> "high"
+  if raw as number or 0 > 0 or flag is "force" -> "active"
   -> "none"
 end
 
 test "scalar, union, and numeric union cast fallbacks"
-  ("42" as number or 0) is 42
-  (" -3.5 " as number or 0) is -3.5
-  ("abc" as number or 0) is 0
-  ("" as number or -1) is -1
-  ("1_000" as number or -1) is -1
-  ("NaN" as number or -1) is -1
+  expect ("42" as number or 0) is 42
+  expect (" -3.5 " as number or 0) is -3.5
+  expect ("abc" as number or 0) is 0
+  expect ("" as number or -1) is -1
+  expect ("1_000" as number or -1) is -1
+  expect ("NaN" as number or -1) is -1
 
-  ("bad" as number or fallback_port) is 8080
-  ("bad" as number or 0) + 15 is 15
-  "bad" as number or 10 + 5 is 15
-  "4" as number or 10 + 5 is 9
+  expect ("bad" as number or fallback_port) is 8080
+  expect ("bad" as number or 0) + 15 is 15
+  expect "bad" as number or 10 + 5 is 15
+  expect "4" as number or 10 + 5 is 9
 
-  ("WARN" as LogLevel or DefaultLevel) is "WARN"
-  ("TRACE" as LogLevel or DefaultLevel) is "INFO"
-  ("404" as HttpCode or 200) is 404
-  ("418" as HttpCode or 200) is 200
+  expect ("WARN" as LogLevel or DefaultLevel) is "WARN"
+  expect ("TRACE" as LogLevel or DefaultLevel) is "INFO"
+  expect ("404" as HttpCode or 200) is 404
+  expect ("418" as HttpCode or 200) is 200
 
-  check_precedence "20" "off" is "high"
-  check_precedence "bad" "force" is "active"
-  check_precedence "bad" "off" is "none"
+  expect check_precedence "20" "off" is "high"
+  expect check_precedence "bad" "force" is "active"
+  expect check_precedence "bad" "off" is "none"
 
   second_try = "12" as number or 0
-  ("bad" as number or second_try) is 12
+  expect ("bad" as number or second_try) is 12
 end
 
 test "batch list fallback conversions and downstream pipelines"
   raw_nums = sequence "10", "bad", "25", "nope"
   nums = raw_nums as number or 0
-  nums is sequence 10, 0, 25, 0
-  sum nums is 35
+  expect nums is sequence 10, 0, 25, 0
+  expect sum nums is 35
   positive_nums = (sequence "-5", "10", "bad", "30") as number or 0 where it > 0
-  positive_nums is sequence 10, 30
+  expect positive_nums is sequence 10, 30
 
   raw_lvls = sequence "INFO", "DEBUG", "ERROR"
   lvls = raw_lvls as LogLevel or "WARN"
-  lvls is sequence "INFO", "WARN", "ERROR"
+  expect lvls is sequence "INFO", "WARN", "ERROR"
 
   # Bare casts without `or` remain strict runtime/type errors
-  "abc" as number is error
-  "TRACE" as LogLevel is error
-  (sequence "10", "bad") as number is error
-  (1 / 0) as number or 0 is error
+  expect "abc" as number is error
+  expect "TRACE" as LogLevel is error
+  expect (sequence "10", "bad") as number is error
+  expect (1 / 0) as number or 0 is error
 end

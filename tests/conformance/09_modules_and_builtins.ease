@@ -15,15 +15,15 @@ p_type = type p
 p_fields = fields p
 
 test "file imports and text/reflection builtins"
-    mh.scale_factor is 3
-    mh:scaled_sum p is 30
-    trimmed is "alpha, beta, alpha"
-    count parts is 3
-    joined is "alpha-beta-alpha"
-    uppered is "ALPHA-BETA-ALPHA"
-    lowered is "alpha-beta-alpha"
-    p_type is "pair"
-    count p_fields is 2
+    expect mh.scale_factor is 3
+    expect mh:scaled_sum p is 30
+    expect trimmed is "alpha, beta, alpha"
+    expect count parts is 3
+    expect joined is "alpha-beta-alpha"
+    expect uppered is "ALPHA-BETA-ALPHA"
+    expect lowered is "alpha-beta-alpha"
+    expect p_type is "pair"
+    expect count p_fields is 2
 end
 
 say "{mh:scaled_sum p}|{lowered}|{p_type}"

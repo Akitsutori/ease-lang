@@ -821,7 +821,7 @@ func cmdAstWithWriters(args []string, out, errOut io.Writer) int {
 		fmt.Fprintln(out, string(raw))
 		return 0
 	}
-	fmt.Fprintf(out, "Program AST (%d defs, %d functions, %d check blocks, %d top-level statements)\n",
+	fmt.Fprintf(out, "Program AST (%d defs, %d functions, %d test blocks, %d top-level statements)\n",
 		len(prog.Defs), len(prog.Functions), len(prog.Checks), len(prog.Body))
 	for _, d := range prog.Defs {
 		names := make([]string, len(d.Fields))
@@ -835,7 +835,7 @@ func cmdAstWithWriters(args []string, out, errOut io.Writer) int {
 			fn.Name, strings.Join(fn.Params, ", "), len(fn.Body))
 	}
 	for _, blk := range prog.Checks {
-		fmt.Fprintf(out, "  - check %q (%d items)\n", blk.Title, len(blk.Body))
+		fmt.Fprintf(out, "  - test %q (%d items)\n", blk.Title, len(blk.Body))
 	}
 	return 0
 }

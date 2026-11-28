@@ -22,29 +22,29 @@ to close_results done results n
   finished = 0
   take done
     finished = finished + it
-    check finished >= n -> stop
+    if finished >= n -> stop
   end
   close results
 end
 
 test "spawn, typed inbox, put, take, and close"
   ch = inbox as Event
-  type ch is "inbox"
+  expect type ch is "inbox"
   spawn emit_events ch
 
   total = 0
   seen = 0
   take ch
-    check it.kind is "data"
+    if it.kind is "data"
       total = total + it.val
     end
-    check it.kind is "ping"
+    if it.kind is "ping"
       total = total + it.val
     end
     seen = seen + 1
   end
-  seen is 2
-  total is 42
+  expect seen is 2
+  expect total is 42
 
   # Pipeline with multiple background workers
   jobs = inbox as number
@@ -66,7 +66,7 @@ test "spawn, typed inbox, put, take, and close"
     res_sum = res_sum + it
   end
   close done
-  res_sum is 60
+  expect res_sum is 60
 
   # Early exit from take via check -> stop
   nums = inbox as number
@@ -76,13 +76,13 @@ test "spawn, typed inbox, put, take, and close"
   close nums
   acc = 0
   take nums
-    check it > 50 -> stop
+    if it > 50 -> stop
     acc = acc + it
   end
-  acc is 15
+  expect acc is 15
 
   # Putting into a closed inbox raises RuntimeError cleanly
   closed_box = inbox as text
   close closed_box
-  put closed_box "late" is error
+  expect put closed_box "late" is error
 end

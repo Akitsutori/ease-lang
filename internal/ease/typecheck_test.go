@@ -127,25 +127,25 @@ def envelope
 end
 
 to handle res
-    check res is "OK"
+    if res is "OK"
         say "Alles super!"
     end
-    check res is "FEHLER"
+    if res is "FEHLER"
         say "Allgemeiner Fehler"
     end
-    check res is ErrorMessage
+    if res is ErrorMessage
         say "Fehler {res.code}: {res.message}"
     end
 end
 
 to process_response res
-    check res is "OK"         -> "Erfolgreich verarbeitet"
-    check res is "FEHLER"     -> "Unbekannter Fehler"
-    check res is ErrorMessage -> "Fehler {res.code}: {res.message}"
+    if res is "OK"         -> "Erfolgreich verarbeitet"
+    if res is "FEHLER"     -> "Unbekannter Fehler"
+    if res is ErrorMessage -> "Fehler {res.code}: {res.message}"
 end
 
 to log_only_success res
-    check res is "OK"
+    if res is "OK"
         say "Hat geklappt"
     else
         say "Irgendetwas anderes ist passiert"
@@ -153,17 +153,17 @@ to log_only_success res
 end
 
 to inspect_check res
-    check res is ErrorMessage -> "check:{res.code}:{res.message}"
+    if res is ErrorMessage -> "check:{res.code}:{res.message}"
     -> "other"
 end
 
 to unwrap_err_guard res
-    check res is not ErrorMessage -> "not-error"
+    if res is not ErrorMessage -> "not-error"
     -> "guard:{res.code}"
 end
 
 to server_error_only res
-    check res is ErrorMessage and res.code >= 500 -> "server:{res.code}:{res.message}"
+    if res is ErrorMessage and res.code >= 500 -> "server:{res.code}:{res.message}"
     -> "handled"
 end
 
@@ -176,52 +176,52 @@ log_only_success "FEHLER"
 log_only_success err_rec
 
 test "orthogonal union building blocks, flattening, JSON as, narrowing, and else ->"
-    "OK" is outcome
-    "FEHLER" is outcome
-    err_rec is outcome
-    42 is tagged
-    "hello" is tagged
-    err_rec is tagged
+    expect "OK" is outcome
+    expect "FEHLER" is outcome
+    expect err_rec is outcome
+    expect 42 is tagged
+    expect "hello" is tagged
+    expect err_rec is tagged
 
     # Explicit JSON -> union conversion picks ErrorMessage
     raw_err_map = '{"code": 503, "message": "Unavailable"}' as json
     raw_err = raw_err_map as outcome
-    raw_err is ErrorMessage
-    process_response raw_err is "Fehler 503: Unavailable"
-    process_response "OK" is "Erfolgreich verarbeitet"
-    process_response "FEHLER" is "Unbekannter Fehler"
+    expect raw_err is ErrorMessage
+    expect process_response raw_err is "Fehler 503: Unavailable"
+    expect process_response "OK" is "Erfolgreich verarbeitet"
+    expect process_response "FEHLER" is "Unbekannter Fehler"
 
     # Record field typed by union accepts literal and ErrorMessage from JSON
     env1_map = '{"res": "OK"}' as json
     env1 = env1_map as envelope
-    env1.res is "OK"
+    expect env1.res is "OK"
     env2_map = '{"res": {"code": 400, "message": "Bad"}}' as json
     env2 = env2_map as envelope
-    env2.res is ErrorMessage
-    inspect_check env2.res is "check:400:Bad"
-    inspect_check "OK" is "other"
+    expect env2.res is ErrorMessage
+    expect inspect_check env2.res is "check:400:Bad"
+    expect inspect_check "OK" is "other"
 
     # Heterogeneous union list + JSON array coercion
     items = sequence as outcome
     items = append items "OK"
     items = append items err_rec
-    count items is 2
-    at 2 in items is ErrorMessage
+    expect count items is 2
+    expect at 2 in items is ErrorMessage
 
     json_items_raw = '["OK", {"code": 404, "message": "Missing"}]' as json
     json_items = json_items_raw as outcome
-    first in json_items is "OK"
-    at 2 in json_items is ErrorMessage
+    expect first in json_items is "OK"
+    expect at 2 in json_items is ErrorMessage
 
     # Early-exit guard narrowing & compound 'and' narrowing
-    unwrap_err_guard err_rec is "guard:404"
-    unwrap_err_guard "OK" is "not-error"
-    server_error_only raw_err is "server:503:Unavailable"
-    server_error_only err_rec is "handled"
+    expect unwrap_err_guard err_rec is "guard:404"
+    expect unwrap_err_guard "OK" is "not-error"
+    expect server_error_only raw_err is "server:503:Unavailable"
+    expect server_error_only err_rec is "handled"
 
     # Reject incomplete map when decoding into union
     incomplete_map = '{"code": 1}' as json
-    incomplete_map as outcome is error
+    expect incomplete_map as outcome is error
 end
 `
 	report, err := RunChecks(src)
@@ -257,8 +257,8 @@ def status = "OK" | "FEHLER"
 def outcome = status | ErrorMessage
 
 to process res
-    check res is status       -> "status-ok"
-    check res is ErrorMessage -> "err:{res.code}"
+    if res is status       -> "status-ok"
+    if res is ErrorMessage -> "err:{res.code}"
 end
 `
 	if _, err := ParseProgram(subUnionCheck); err != nil {
@@ -298,24 +298,24 @@ def actor3 = RoleAdmin | RoleGuest
 test "distinguishable record unions decode cleanly"
     ma1 = '{"name": "Ada", "level": 9}' as json
     a1 = ma1 as actor1
-    a1 is AdminDiffField
+    expect a1 is AdminDiffField
     mg1 = '{"name": "Bob", "ticket": "day"}' as json
     g1 = mg1 as actor1
-    g1 is GuestDiffField
+    expect g1 is GuestDiffField
 
     mp1 = '{"val": 42}' as json
     p1 = mp1 as actor2
-    p1 is NumPayload
+    expect p1 is NumPayload
     mp2 = '{"val": "hi"}' as json
     p2 = mp2 as actor2
-    p2 is TextPayload
+    expect p2 is TextPayload
 
     mr1 = '{"kind": "admin", "name": "Ada"}' as json
     r1 = mr1 as actor3
-    r1 is RoleAdmin
+    expect r1 is RoleAdmin
     mr2 = '{"kind": "guest", "name": "Bob"}' as json
     r2 = mr2 as actor3
-    r2 is RoleGuest
+    expect r2 is RoleGuest
 end
 `
 	if rep, err := RunChecks(distinguishable); err != nil || rep.Failed != 0 || rep.Passed != 6 {
@@ -377,9 +377,9 @@ def ErrorMessage
 end
 def outcome = "OK" | "FEHLER" | ErrorMessage
 to bad res
-    check res is "OK"         -> "{res.code}"
-    check res is "FEHLER"     -> "err"
-    check res is ErrorMessage -> "{res.code}"
+    if res is "OK"         -> "{res.code}"
+    if res is "FEHLER"     -> "err"
+    if res is ErrorMessage -> "{res.code}"
 end
 `,
 			want: []string{"Cannot read field '.code'", "non-record"},
@@ -394,9 +394,9 @@ end
 def outcome = "OK" | "FEHLER" | ErrorMessage
 to bad res
     say "{res.code}"
-    check res is "OK"         -> "ok"
-    check res is "FEHLER"     -> "err"
-    check res is ErrorMessage -> "{res.code}"
+    if res is "OK"         -> "ok"
+    if res is "FEHLER"     -> "err"
+    if res is ErrorMessage -> "{res.code}"
 end
 `,
 			want: []string{"Cannot read field '.code'", "outcome", "before narrowing"},
@@ -410,7 +410,7 @@ def ErrorMessage
 end
 def outcome = "OK" | "FEHLER" | ErrorMessage
 to bad res
-    check res is ErrorMessage
+    if res is ErrorMessage
         -> "{res.code}"
     else
         -> "{res.code}"
@@ -428,9 +428,9 @@ def ErrorMessage
 end
 def outcome = "OK" | "FEHLER" | ErrorMessage
 to bad res
-    check res is "OK"         -> "ok"
-    check res is "FEHLER"     -> "err"
-    check res is ErrorMessage -> "{res.nonexistent}"
+    if res is "OK"         -> "ok"
+    if res is "FEHLER"     -> "err"
+    if res is ErrorMessage -> "{res.nonexistent}"
 end
 `,
 			want: []string{"ErrorMessage has no field \"nonexistent\""},
@@ -446,12 +446,12 @@ end
 def outcome = "OK" | "FEHLER" | "TIMEOUT" | ErrorMessage
 
 to process_response res
-    check res is "OK"         -> "Erfolgreich verarbeitet"
-    check res is "FEHLER"     -> "Unbekannter Fehler"
-    check res is ErrorMessage -> "Fehler {res.code}: {res.message}"
+    if res is "OK"         -> "Erfolgreich verarbeitet"
+    if res is "FEHLER"     -> "Unbekannter Fehler"
+    if res is ErrorMessage -> "Fehler {res.code}: {res.message}"
 end
 `,
-			want: []string{"Non-exhaustive check on 'outcome'", "Missing case: \"TIMEOUT\"", "Add a branch for \"TIMEOUT\" or add a final '-> ...' fallback."},
+			want: []string{"Non-exhaustive if on 'outcome'", "Missing case: \"TIMEOUT\"", "Add a branch for \"TIMEOUT\" or add a final '-> ...' fallback."},
 		},
 		{
 			name: "narrowing field outside check branch on union variable",
@@ -462,7 +462,7 @@ def ErrorMessage
 end
 def outcome = "OK" | "FEHLER" | ErrorMessage
 to inspect res
-    check res is ErrorMessage
+    if res is ErrorMessage
         say "{res.code}"
     else
         say "other"
@@ -481,11 +481,11 @@ def ErrorMessage
 end
 def outcome = "OK" | "FEHLER" | ErrorMessage
 to check_item x
-    check x is "OK"         -> "ok"
-    check x is ErrorMessage -> "{x.code}"
+    if x is "OK"         -> "ok"
+    if x is ErrorMessage -> "{x.code}"
 end
 `,
-			want: []string{"Non-exhaustive check on 'outcome'", "Missing case: \"FEHLER\""},
+			want: []string{"Non-exhaustive if on 'outcome'", "Missing case: \"FEHLER\""},
 		},
 	}
 
@@ -536,17 +536,17 @@ l_x0      = line with a = (pt with x = 0)
 l_x9      = line with a = (pt with x = 9)
 
 test "strict asymmetric is and instantiated nested record defaults"
-    a is user
-    b is user
-    a is not b
-    a is c
-    l_default.a is pt
-    l_default is l_x0
-    l_default is not l_x9
-    (user is a) is error
-    (user is user) is error
-    (user is not a) is error
-    (user is text) is error
+    expect a is user
+    expect b is user
+    expect a is not b
+    expect a is c
+    expect l_default.a is pt
+    expect l_default is l_x0
+    expect l_default is not l_x9
+    expect (user is a) is error
+    expect (user is user) is error
+    expect (user is not a) is error
+    expect (user is text) is error
 end
 `
 	report, err := RunChecks(src)
@@ -565,17 +565,17 @@ end
 	}{
 		{
 			name: "user is a",
-			src:  "def user\n    id = 0\nend\na = user with id = 1\ncheck user is a\n    say \"ok\"\nend\n",
+			src:  "def user\n    id = 0\nend\na = user with id = 1\nif user is a\n    say \"ok\"\nend\n",
 			want: "cannot use record type 'user' as a value on the left side of 'is'",
 		},
 		{
 			name: "user is user",
-			src:  "def user\n    id = 0\nend\ncheck user is user\n    say \"ok\"\nend\n",
+			src:  "def user\n    id = 0\nend\nif user is user\n    say \"ok\"\nend\n",
 			want: "cannot use record type 'user' as a value on the left side of 'is'",
 		},
 		{
 			name: "union on left of is",
-			src:  "def role = \"guest\" | \"admin\"\ncheck role is \"guest\"\n    say \"ok\"\nend\n",
+			src:  "def role = \"guest\" | \"admin\"\nif role is \"guest\"\n    say \"ok\"\nend\n",
 			want: "cannot use union type 'role' as a value on the left side of 'is'",
 		},
 	}
@@ -666,7 +666,7 @@ func TestIssue7NoBoolConditionJsonBoolAndStrictUnionLiteral(t *testing.T) {
 		if !errors.As(err, &easeErr) || easeErr.Stage != "TypeError" {
 			t.Fatalf("%s: expected TypeError, got %v", tc.name, err)
 		}
-		if !strings.Contains(err.Error(), "Standalone condition has no effect; conditions can only be used in 'check', 'where', or 'test'") {
+		if !strings.Contains(err.Error(), "Standalone condition has no effect; conditions can only be used in 'if', 'where', or 'expect'") {
 			t.Fatalf("%s: unexpected error message: %v", tc.name, err)
 		}
 	}
@@ -675,7 +675,7 @@ func TestIssue7NoBoolConditionJsonBoolAndStrictUnionLiteral(t *testing.T) {
 	unionOutcomeSrc := `
 def ergebnis = "👍" | "👎"
 to check_ready score
-    check score >= 100 -> "👍" as ergebnis
+    if score >= 100 -> "👍" as ergebnis
     -> "👎" as ergebnis
 end
 say check_ready 120
@@ -719,7 +719,7 @@ def gate
     access = "granted" | "denied"
 end
 g = gate with access = "granted"
-check g.access is "denid"
+if g.access is "denid"
     say "ok"
 end
 `
@@ -732,7 +732,7 @@ def gate
     access = "granted" | "denied"
 end
 to inspect_gate g
-    check g.access is "denid" -> "ok"
+    if g.access is "denid" -> "ok"
     -> "denied"
 end
 g = gate with access = "granted"
@@ -749,14 +749,14 @@ say inspect_gate g
 		want string
 	}{
 		{
-			name: "check raw as number",
-			src:  "raw = \"42\"\ncheck raw as number\n    say \"ok\"\nend\n",
+			name: "if raw as number",
+			src:  "raw = \"42\"\nif raw as number\n    say \"ok\"\nend\n",
 			want: "Ease has no truthiness and 'as' returns a converted value, not a condition",
 		},
 		{
-			name: "check param",
-			src:  "to f x\n    check x -> 1\n    -> 0\nend\n",
-			want: "'check' requires a condition (e.g. 'x > 0' or 'x is ...'), got value",
+			name: "if param",
+			src:  "to f x\n    if x -> 1\n    -> 0\nend\n",
+			want: "'if' requires a condition (e.g. 'x > 0' or 'x is ...'), got value",
 		},
 		{
 			name: "where non-condition",
@@ -1121,7 +1121,7 @@ end
 to loop_with_match_exit cmds
   i = 1
   loop
-    check i > count cmds -> stop
+    if i > count cmds -> stop
     match at i in cmds
       "quit" -> stop
       else
@@ -1537,37 +1537,37 @@ empty_nums = sequence as number
 zero_idx = 0
 
 test "1-based indexing and immutable list with updates"
-    first in seats is "free"
-    first in updated is "taken"
-    at 2 in updated is "taken"
-    at 3 in updated is "free"
-    at 4 in computed is "taken"
-    at 3 in typed_next is "taken"
-    first in multi is "taken"
-    at 4 in multi is "taken"
-    avg_vec is sequence 2.5, 5, 4.5
+    expect first in seats is "free"
+    expect first in updated is "taken"
+    expect at 2 in updated is "taken"
+    expect at 3 in updated is "free"
+    expect at 4 in computed is "taken"
+    expect at 3 in typed_next is "taken"
+    expect first in multi is "taken"
+    expect at 4 in multi is "taken"
+    expect avg_vec is sequence 2.5, 5, 4.5
 
-    first in "äöü" is "ä"
-    at 3 in "äöü" is "ü"
+    expect first in "äöü" is "ä"
+    expect at 3 in "äöü" is "ü"
 
-    at zero_idx in seats ->
-        error.type is "RuntimeError"
-        error.message is "Sequence index 0 out of range (1..4)"
+    expect at zero_idx in seats ->
+        expect error.type is "RuntimeError"
+        expect error.message is "Sequence index 0 out of range (1..4)"
     end
-    first in empty_nums ->
-        error.type is "RuntimeError"
-        error.message is "Cannot read 'first in' from an empty sequence"
+    expect first in empty_nums ->
+        expect error.type is "RuntimeError"
+        expect error.message is "Cannot read 'first in' from an empty sequence"
     end
-    at zero_idx in "ä" ->
-        error.type is "RuntimeError"
-        error.message is "String index 0 out of range (1..1)"
+    expect at zero_idx in "ä" ->
+        expect error.type is "RuntimeError"
+        expect error.message is "String index 0 out of range (1..1)"
     end
-    (seats with (zero_idx) = "taken") ->
-        error.type is "RuntimeError"
-        error.message is "Sequence index 0 out of range (1..4)"
+    expect (seats with (zero_idx) = "taken") ->
+        expect error.type is "RuntimeError"
+        expect error.message is "Sequence index 0 out of range (1..4)"
     end
-    (seats with 5 = "taken") is error
-    (empty_nums with 1 = 10) is error
+    expect (seats with 5 = "taken") is error
+    expect (empty_nums with 1 = 10) is error
 end
 `
 	report, err := RunChecks(src)
@@ -1592,7 +1592,7 @@ end
 
 to shipping weight
     porto = 5
-    check weight > 10
+    if weight > 10
         porto = porto + 4
         log_step "heavy"
     else
@@ -1602,8 +1602,8 @@ to shipping weight
 end
 
 to classify n
-    check n < 0  -> "neg"
-    check n is 0 -> "zero"
+    if n < 0  -> "neg"
+    if n is 0 -> "zero"
     -> "pos"
 end
 
@@ -1629,16 +1629,16 @@ swarm for each in (sequence "a", "b")
 end
 
 test "arrow law and effect blocks"
-    add 2 3 is 5
-    shipping 12 is 9
-    shipping 4 is 5
-    classify -1 is "neg"
-    classify 0 is "zero"
-    classify 7 is "pos"
-    dispatch "PING" is "pong"
-    dispatch "STOP" is "stopped"
-    dispatch "GO" is "other:GO"
-    doubled is sequence 2, 4, 6
+    expect add 2 3 is 5
+    expect shipping 12 is 9
+    expect shipping 4 is 5
+    expect classify -1 is "neg"
+    expect classify 0 is "zero"
+    expect classify 7 is "pos"
+    expect dispatch "PING" is "pong"
+    expect dispatch "STOP" is "stopped"
+    expect dispatch "GO" is "other:GO"
+    expect doubled is sequence 2, 4, 6
 end
 `
 	report, err := RunChecks(happySrc)
@@ -1657,7 +1657,7 @@ end
 	}{
 		{
 			name:    "one-liner check with say rejected",
-			src:     "to f x\n  check x > 0 -> say x\nend\n",
+			src:     "to f x\n  if x > 0 -> say x\nend\n",
 			wantSub: "Statements and side effects are not allowed after '->'",
 		},
 		{
@@ -1672,7 +1672,7 @@ end
 		},
 		{
 			name:    "partial return function rejected",
-			src:     "to maybe n\n  check n > 0 -> 1\nend\n",
+			src:     "to maybe n\n  if n > 0 -> 1\nend\n",
 			wantSub: "returns a value on some paths via '->' but can finish without returning a value",
 		},
 		{
@@ -1687,8 +1687,8 @@ end
 		},
 		{
 			name:    "legacy bare check verdict table rejected",
-			src:     "to f x\n  check\n    x > 0\n  else\n    \"bad\"\n  end\n  -> \"ok\"\nend\n",
-			wantSub: "Expected condition expression after 'check'",
+			src:     "to f x\n  if\n    x > 0\n  else\n    \"bad\"\n  end\n  -> \"ok\"\nend\n",
+			wantSub: "Expected condition expression after 'if'",
 		},
 		{
 			name:    "network:reply_text is void",
@@ -1746,47 +1746,47 @@ test "as json, in-memory as csv, and void save"
     # 1. Default def prototype serializes via 'as json' (matching net_reply_json)
     proto_json = user as json
     parsed_proto = proto_json as json
-    parsed_proto.name is "Gast"
+    expect parsed_proto.name is "Gast"
 
     # 2. Record <-> JSON file roundtrip via save ... as json and load ... as json
     ada = user with id = 7, name = "Ada", ok = "true"
     save %q ada as json
     loaded_map = load %q as json
     loaded_ada = loaded_map as user
-    loaded_ada is ada
+    expect loaded_ada is ada
 
     # 3. In-memory CSV parsing & serialization (typed list, empty typed list, and map list)
     csv_raw = "item,price\nTea,4.5\nCake,6\n"
     rows = csv_raw as csv
-    count rows is 2
+    expect count rows is 2
     sales = rows as sale
-    (first in sales).item is "Tea"
-    (at 2 in sales).price is 6
+    expect (first in sales).item is "Tea"
+    expect (at 2 in sales).price is 6
 
     csv_back = sales as csv
-    contains csv_back "item,price"
-    contains csv_back "Tea,4.5"
+    expect contains csv_back "item,price"
+    expect contains csv_back "Tea,4.5"
 
     empty_sales = sequence as sale
-    (empty_sales as csv) is "item,price\n"
+    expect (empty_sales as csv) is "item,price\n"
 
     map_csv = rows as csv
-    contains map_csv "Tea,4.5"
+    expect contains map_csv "Tea,4.5"
 
     # 4. save ... as csv / text / bytes
     save %q sales as csv
     reloaded_csv = load %q as csv
     reloaded_sales = reloaded_csv as sale
-    count reloaded_sales is 2
+    expect count reloaded_sales is 2
 
     save %q empty_sales as csv
-    (load %q) is "item,price\n"
+    expect (load %q) is "item,price\n"
 
     save %q "hi" as text
-    (load %q) is "hi"
+    expect (load %q) is "hi"
 
     save %q (sequence 0, 255) as bytes
-    (load %q as bytes) is sequence 0, 255
+    expect (load %q as bytes) is sequence 0, 255
 end
 `, jsonPath, jsonPath, csvPath, csvPath, emptyCSVPath, emptyCSVPath, txtPath, txtPath, binPath, binPath)
 
@@ -1955,8 +1955,8 @@ to book_hall
 end
 
 to describe_outcome out
-    check out is Hall            -> (at 3 in (at 2 in out.rows).chairs).state
-    check out is BookingRejected -> out.reason
+    if out is Hall            -> (at 3 in (at 2 in out.rows).chairs).state
+    if out is BookingRejected -> out.reason
 end
 
 p = Parent
@@ -1965,11 +1965,11 @@ h = book_hall
 say describe_outcome h
 
 test "top-down defs and unions work in any declaration order"
-    p.child.label is "nested"
-    h is Hall
-    (at 3 in (at 2 in h.rows).chairs).state is "reserved"
-    describe_outcome h is "reserved"
-    describe_outcome (BookingRejected with reason = "out_of_bounds") is "out_of_bounds"
+    expect p.child.label is "nested"
+    expect h is Hall
+    expect (at 3 in (at 2 in h.rows).chairs).state is "reserved"
+    expect describe_outcome h is "reserved"
+    expect describe_outcome (BookingRejected with reason = "out_of_bounds") is "out_of_bounds"
 end
 `
 	var out bytes.Buffer
@@ -2029,14 +2029,14 @@ mixed = append mixed "b"
 empty_json = '[]' as json
 
 test "contains on atomic lists"
-  contains nums 16
-  not (contains nums 0)
-  contains words "beta"
-  contains roles "admin"
-  contains mixed 13
-  contains mixed "b"
-  not (contains empty_json "x")
-  not (contains empty_json 42)
+  expect contains nums 16
+  expect not (contains nums 0)
+  expect contains words "beta"
+  expect contains roles "admin"
+  expect contains mixed 13
+  expect contains mixed "b"
+  expect not (contains empty_json "x")
+  expect not (contains empty_json 42)
 end
 `
 	if _, err := ParseProgram(validSrc); err != nil {
@@ -2058,27 +2058,27 @@ end
 	}{
 		{
 			name: "number_in_text_list",
-			src:  "xs = sequence \"a\", \"b\"\ncheck contains xs 32\n  say \"ok\"\nend\n",
+			src:  "xs = sequence \"a\", \"b\"\nif contains xs 32\n  say \"ok\"\nend\n",
 			want: "Cannot check 'contains' for number in list of text",
 		},
 		{
 			name: "union_typo_literal",
-			src:  "def Role = \"admin\" | \"guest\"\nroles = (sequence \"admin\", \"guest\") as Role\ncheck contains roles \"admn\"\n  say \"ok\"\nend\n",
+			src:  "def Role = \"admin\" | \"guest\"\nroles = (sequence \"admin\", \"guest\") as Role\nif contains roles \"admn\"\n  say \"ok\"\nend\n",
 			want: `Value "admn" is not valid for list union "Role"`,
 		},
 		{
 			name: "record_list_rejected_with_where_hint",
-			src:  "def User\n  name = \"\"\nend\nusers = sequence as User\nu = User with name = \"Aria\"\ncheck contains users u\n  say \"ok\"\nend\n",
+			src:  "def User\n  name = \"\"\nend\nusers = sequence as User\nu = User with name = \"Aria\"\nif contains users u\n  say \"ok\"\nend\n",
 			want: "Use 'count (xs where it is ...) > 0' to query record lists",
 		},
 		{
 			name: "record_in_mixed_scalar_union_rejected",
-			src:  "def User\n  name = \"\"\nend\ndef Scalar = number | text\nxs = sequence as Scalar\nu = User with name = \"Aria\"\ncheck contains xs u\n  say \"ok\"\nend\n",
+			src:  "def User\n  name = \"\"\nend\ndef Scalar = number | text\nxs = sequence as Scalar\nu = User with name = \"Aria\"\nif contains xs u\n  say \"ok\"\nend\n",
 			want: `Record "User" is not a member of list union "Scalar"`,
 		},
 		{
 			name: "record_in_empty_json_rejected",
-			src:  "def User\n  name = \"\"\nend\nxs = '[]' as json\nu = User with name = \"Aria\"\ncheck contains xs u\n  say \"ok\"\nend\n",
+			src:  "def User\n  name = \"\"\nend\nxs = '[]' as json\nu = User with name = \"Aria\"\nif contains xs u\n  say \"ok\"\nend\n",
 			want: "Cannot use 'contains' with non-atomic User",
 		},
 		{
@@ -2158,7 +2158,7 @@ say (first in orders).amnt
 	// 5. Recursive function (fib) terminates cleanly and infers number return
 	recSrc := `
 to fib n
-  check n <= 1 -> n
+  if n <= 1 -> n
   -> (fib (n - 1)) + (fib (n - 2))
 end
 res = fib 6
@@ -2195,12 +2195,12 @@ to log_note msg
 end
 
 to unwrap_form1 r
-    check r is Err -> 0
+    if r is Err -> 0
     -> r.value
 end
 
 to unwrap_form2 r
-    check r is Err
+    if r is Err
         log_note r.msg
         -> 0
     end
@@ -2208,14 +2208,14 @@ to unwrap_form2 r
 end
 
 to plus_one v
-    check v is "none" -> 0
+    if v is "none" -> 0
     -> v + 1
 end
 
 to light_action l
-    check l is "red"    -> "stop"
-    check l is "yellow" -> "slow"
-    check l is "green"  -> "go"
+    if l is "red"    -> "stop"
+    if l is "yellow" -> "slow"
+    if l is "green"  -> "go"
 end
 
 to parse_cmd raw
@@ -2228,26 +2228,26 @@ to parse_cmd raw
     -> res
 end
 
-test "strict value discipline, rest-narrowing, and exhaustive sequential check"
-    bump_local 4 is 5
+test "strict value discipline, rest-narrowing, and exhaustive sequential if"
+    expect bump_local 4 is 5
     ok_res = (Ok with value = 42) as Result
     err_res = (Err with msg = "boom") as Result
-    unwrap_form1 ok_res is 42
-    unwrap_form1 err_res is 0
-    unwrap_form2 ok_res is 42
-    unwrap_form2 err_res is 0
+    expect unwrap_form1 ok_res is 42
+    expect unwrap_form1 err_res is 0
+    expect unwrap_form2 ok_res is 42
+    expect unwrap_form2 err_res is 0
 
     m1 = 9 as MaybeNum
     m2 = "none" as MaybeNum
-    plus_one m1 is 10
-    plus_one m2 is 0
+    expect plus_one m1 is 10
+    expect plus_one m2 is 0
 
-    light_action "red" is "stop"
-    light_action "yellow" is "slow"
-    light_action "green" is "go"
+    expect light_action "red" is "stop"
+    expect light_action "yellow" is "slow"
+    expect light_action "green" is "go"
 
-    parse_cmd "ping" is "pong"
-    parse_cmd "xyz" is "unknown"
+    expect parse_cmd "ping" is "pong"
+    expect parse_cmd "xyz" is "unknown"
 end
 `
 	report, err := RunChecks(happySrc)
@@ -2276,7 +2276,7 @@ end
 		},
 		{
 			name:    "immutable param nested reassignment",
-			src:     "to f x\n  check x > 0\n    x = 0\n  end\n  -> x\nend\n",
+			src:     "to f x\n  if x > 0\n    x = 0\n  end\n  -> x\nend\n",
 			wantSub: `Cannot reassign function parameter "x"`,
 		},
 		{
@@ -2306,8 +2306,8 @@ end
 		},
 		{
 			name:    "unused local variable inside check block gets block-local hint",
-			src:     "to f cond\n  check cond is 1\n    coffee = \"yes\"\n  end\n  -> \"no\"\nend\n",
-			wantSub: "Variables first assigned inside a 'check'/'loop' block stay local to that block; initialize 'coffee' before the block if you want to read it afterwards.",
+			src:     "to f cond\n  if cond is 1\n    coffee = \"yes\"\n  end\n  -> \"no\"\nend\n",
+			wantSub: "Variables first assigned inside an 'if'/'for'/'loop' block stay local to that block; initialize 'coffee' before the block if you want to read it afterwards.",
 		},
 		{
 			name:    "match expr else without explicit arrow rejected",
@@ -2321,18 +2321,18 @@ end
 		},
 		{
 			name:    "bare check verdict table rejected",
-			src:     "to f x\n  check\n    x > 0 -> 1\n  end\n  -> 0\nend\n",
-			wantSub: "Expected condition expression after 'check'",
+			src:     "to f x\n  if\n    x > 0 -> 1\n  end\n  -> 0\nend\n",
+			wantSub: "Expected condition expression after 'if'",
 		},
 		{
 			name:    "else arrow in check block rejected",
-			src:     "to f x\n  check x > 0\n    -> 1\n  else -> 0\n  end\nend\n",
-			wantSub: "'else ->' is not valid in a 'check' block",
+			src:     "to f x\n  if x > 0\n    -> 1\n  else -> 0\n  end\nend\n",
+			wantSub: "'else ->' is not valid in an 'if' block",
 		},
 		{
 			name:    "non-exhaustive sequential union check",
-			src:     "def RGB = \"r\" | \"g\" | \"b\"\nto pick c\n  check c is \"r\" -> 1\n  check c is \"g\" -> 2\nend\n",
-			wantSub: `Non-exhaustive check on 'RGB' (Missing case: "b")`,
+			src:     "def RGB = \"r\" | \"g\" | \"b\"\nto pick c\n  if c is \"r\" -> 1\n  if c is \"g\" -> 2\nend\n",
+			wantSub: `Non-exhaustive if on 'RGB' (Missing case: "b")`,
 		},
 	}
 
@@ -2371,7 +2371,7 @@ to load_resp raw
 end
 
 to unwrap_port resp
-    check resp is Err -> 0
+    if resp is Err -> 0
     -> resp.port
 end
 `
@@ -2391,16 +2391,16 @@ say "{cfg.port}:{sol:unwrap_port r1}:{sol:unwrap_port r2}"
 
 test "cross-module call-site as type and union"
     c = sol:load_cfg '{"port": 80}'
-    c is sol.Config
-    c.port is 80
+    expect c is sol.Config
+    expect c.port is 80
 
     resp_ok = sol:load_resp '{"port": 443}'
-    resp_ok is sol.Config
-    sol:unwrap_port resp_ok is 443
+    expect resp_ok is sol.Config
+    expect sol:unwrap_port resp_ok is 443
 
     resp_err = sol:load_resp '{"msg": "boom"}'
-    resp_err is sol.Err
-    sol:unwrap_port resp_err is 0
+    expect resp_err is sol.Err
+    expect sol:unwrap_port resp_err is 0
 end
 `
 	var out bytes.Buffer
@@ -2537,30 +2537,30 @@ func TestUnclosedCheckInsideFunctionDiagnosticHint(t *testing.T) {
 	}{
 		{
 			name: "bare check absorbs to end before test block",
-			src:  "to f x\n  check x > 0\n  -> x\nend\n\ntest \"t\"\n  f 1 is 1\nend\n",
+			src:  "to f x\n  if x > 0\n  -> x\nend\n\ntest \"t\"\n  expect f 1 is 1\nend\n",
 			wantSubs: []string{
 				"SyntaxError",
 				"Nested 'test' blocks are not allowed",
 				"Function 'to f' (started at line 1) is still open",
-				"'check' at line 2",
+				"'if' at line 2",
 			},
 		},
 		{
 			name: "unclosed check directly enclosing nested test",
-			src:  "to f x\n  check x > 0\n  test \"t\"\n    f 1 is 1\n  end\nend\n",
+			src:  "to f x\n  if x > 0\n  test \"t\"\n    expect f 1 is 1\n  end\nend\n",
 			wantSubs: []string{
 				"SyntaxError",
-				"Unclosed 'check' block started at line 2",
-				"add '-> <value | end>' on line 2",
+				"Unclosed 'if' block started at line 2",
+				"add '-> <value | stop | end>' on line 2",
 			},
 		},
 		{
 			name: "bare check absorbs to end before EOF",
-			src:  "to f x\n  check x > 0\n  -> x\nend\n",
+			src:  "to f x\n  if x > 0\n  -> x\nend\n",
 			wantSubs: []string{
 				"SyntaxError",
 				"Function 'to f' is missing a closing 'end'",
-				"'check' at line 2",
+				"'if' at line 2",
 			},
 		},
 		{
@@ -2616,9 +2616,9 @@ b = bag with items = append bag.items 4
 xs = sequence 10, 20
 
 test "append in with value and postfix chaining on with"
-    b.items is sequence 1, 2, 4
-    first in (xs with 1 = 99) is 99
-    at 2 in (b with items = sequence 7, 8).items is 8
+    expect b.items is sequence 1, 2, 4
+    expect first in (xs with 1 = 99) is 99
+    expect at 2 in (b with items = sequence 7, 8).items is 8
 end
 `
 	report, err := RunChecks(happySrc)
@@ -2657,13 +2657,13 @@ end
 		},
 		{
 			name:     "item2 trailing arrow on check header",
-			src:      "x = 1\ncheck x > 0 ->\n  say x\nend\n",
-			wantSubs: []string{"SyntaxError", "Single-line 'check <cond> -> <value | end>' cannot span multiple lines", "omit '->' on the 'check <cond>' line"},
+			src:      "x = 1\nif x > 0 ->\n  say x\nend\n",
+			wantSubs: []string{"SyntaxError", "Single-line 'if <cond> -> <value | stop | end>' cannot span multiple lines", "omit '->' on the 'if <cond>' line"},
 		},
 		{
 			name:     "item2 assignment after arrow",
-			src:      "to f x\n  check x > 0 -> a = 1\n  -> x\nend\n",
-			wantSubs: []string{"SyntaxError", "Assignments are not allowed after '->'", "omit '->' on the 'check <cond>' header"},
+			src:      "to f x\n  if x > 0 -> a = 1\n  -> x\nend\n",
+			wantSubs: []string{"SyntaxError", "Assignments are not allowed after '->'", "omit '->' on the 'if <cond>' header"},
 		},
 		{
 			name:     "item3 with append confusion",
@@ -2794,20 +2794,20 @@ end
 test "update record list happy paths"
     base = make_items
     all_bumped = update base with score = it.score + 5
-    (first in all_bumped).score is 15
-    (at 2 in all_bumped).score is 25
-    (first in base).score is 10
+    expect (first in all_bumped).score is 15
+    expect (at 2 in all_bumped).score is 25
+    expect (first in base).score is 10
 
     res = bump_guests (make_items) 100
-    (first in res).score is 111
-    (first in res).role is "member"
-    (first in res).badge.label is "promoted"
-    (at 2 in res).score is 20
-    (at 2 in res).role is "admin"
+    expect (first in res).score is 111
+    expect (first in res).role is "member"
+    expect (first in res).badge.label is "promoted"
+    expect (at 2 in res).score is 20
+    expect (at 2 in res).role is "admin"
 
     empty = sequence as item
     empty2 = update empty with score = 1
-    count empty2 is 0
+    expect count empty2 is 0
 end
 `
 	report, err := RunChecks(happySrc)
@@ -2902,19 +2902,19 @@ test "sort by multi-key, stability, union declaration order, and CSV map"
 
     # 1. Union declaration order (urgent < routine < low), then -age, then name
     ordered = order_queue q
-    (first in ordered).name is "Ada"
-    (at 2 in ordered).name is "Bob"
-    (at 3 in ordered).name is "Max"
-    (at 4 in ordered).name is "Zoe"
+    expect (first in ordered).name is "Ada"
+    expect (at 2 in ordered).name is "Bob"
+    expect (at 3 in ordered).name is "Max"
+    expect (at 4 in ordered).name is "Zoe"
     # Input list remains unmodified
-    (first in q).name is "Zoe"
+    expect (first in q).name is "Zoe"
 
     # 2. Inline union declaration order ("orange" before "blue") vs explicit 'as text' (lexicographical "blue" before "orange")
     by_hat = sort q by it.hat
-    (first in by_hat).hat is "orange"
-    (at 3 in by_hat).hat is "blue"
+    expect (first in by_hat).hat is "orange"
+    expect (at 3 in by_hat).hat is "blue"
     by_hat_az = sort q by (it.hat as text)
-    (first in by_hat_az).hat is "blue"
+    expect (first in by_hat_az).hat is "blue"
 
     # 3. Stability on full tie (preserves original relative order)
     ties = sequence as patient with
@@ -2922,18 +2922,18 @@ test "sort by multi-key, stability, union declaration order, and CSV map"
         name = "Second", priority = "urgent", age = 50
     end
     stable = sort ties by it.priority
-    (first in stable).name is "First"
-    (at 2 in stable).name is "Second"
+    expect (first in stable).name is "First"
+    expect (at 2 in stable).name is "Second"
 
     # 4. Works on list<map> (CSV) and with it.index / plain variable named 'by'
     rows = "item,price\npen,3\nbook,12\npad,1\n" as csv
     cheap = sort rows by ((at "price" in it) as number)
-    (first in cheap).item is "pad"
-    (at 3 in cheap).item is "book"
+    expect (first in cheap).item is "pad"
+    expect (at 3 in cheap).item is "book"
 
     by = 10
-    by is 10
-    (first in (sort (q where it.priority is "urgent") by it.name)).name is "Ada"
+    expect by is 10
+    expect (first in (sort (q where it.priority is "urgent") by it.name)).name is "Ada"
 end
 `
 	report, err := RunChecks(src)
@@ -3051,7 +3051,7 @@ to make_block cx cy as block
     -> block with x = cx, y = cy
 end
 to inspect_move n as move_check
-    check n > 0 -> "clear"
+    if n > 0 -> "clear"
     -> "blocked"
 end
 to move_blocks bs dx as sequence of block
@@ -3061,7 +3061,7 @@ to empty_blocks as sequence of block
     -> sequence as block
 end
 to fact n as number
-    check n <= 1 -> 1
+    if n <= 1 -> 1
     -> n * (fact (n - 1))
 end
 
@@ -3137,7 +3137,7 @@ say (first in xs).name
 		},
 		{
 			name:     "nested check return wrong type",
-			src:      "to check_num x as number\n    check x > 0 -> \"oops\"\n    -> 1\nend\n",
+			src:      "to check_num x as number\n    if x > 0 -> \"oops\"\n    -> 1\nend\n",
 			wantSubs: []string{"TypeError", "declares return type 'number', got text"},
 		},
 		{
@@ -3300,38 +3300,38 @@ say j.status
 		},
 		{
 			name:     "void procedure after arrow gets multi-line hint",
-			src:      "import synth\nto f x\n    check x > 0 -> synth:stop\nend\n",
-			wantSubs: []string{"TypeError", "multi-line 'check <cond> ... end'"},
+			src:      "import synth\nto f x\n    if x > 0 -> synth:stop\nend\n",
+			wantSubs: []string{"TypeError", "multi-line 'if <cond> ... end'"},
 		},
 		{
-			name:     "arrow end rejected with migration hint",
-			src:      "for each in range 1 3\n    check it is 2 -> end\nend\n",
-			wantSubs: []string{"SyntaxError", "Use '-> stop' to exit a loop, or '-> return' to exit a void 'to' procedure"},
+			name:     "arrow return rejected with migration hint",
+			src:      "for each in range 1 3\n    if it is 2 -> return\nend\n",
+			wantSubs: []string{"SyntaxError", "Ease has no 'return' keyword"},
 		},
 		{
-			name:     "arrow return inside explicit value-returning function rejected",
-			src:      "to f x as number\n    check x < 0 -> return\n    -> x\nend\n",
-			wantSubs: []string{"TypeError", "Cannot use '-> return' inside value-returning function 'f'"},
+			name:     "arrow end inside explicit value-returning function rejected",
+			src:      "to f x as number\n    if x < 0 -> end\n    -> x\nend\n",
+			wantSubs: []string{"TypeError", "Cannot use '-> end' inside value-returning function 'f'"},
 		},
 		{
-			name:     "arrow return inside implicit value-returning function rejected",
-			src:      "to f x\n    check x < 0 -> return\n    -> 1\nend\n",
-			wantSubs: []string{"TypeError", "Cannot use '-> return' inside value-returning function 'f'"},
+			name:     "arrow end inside implicit value-returning function rejected",
+			src:      "to f x\n    if x < 0 -> end\n    -> 1\nend\n",
+			wantSubs: []string{"TypeError", "Cannot use '-> end' inside value-returning function 'f'"},
 		},
 		{
 			name:     "arrow stop at top level rejected",
-			src:      "check 1 is 1 -> stop\n",
-			wantSubs: []string{"TypeError", "'-> stop' can only be used inside a 'loop' or 'take' block"},
+			src:      "if 1 is 1 -> stop\n",
+			wantSubs: []string{"TypeError", "'-> stop' can only be used inside a 'loop', 'for each in', or 'take' block"},
 		},
 		{
-			name:     "arrow return at top level rejected",
-			src:      "check 1 is 1 -> return\n",
-			wantSubs: []string{"TypeError", "'-> return' can only be used inside a void 'to' procedure"},
+			name:     "arrow end at top level rejected",
+			src:      "if 1 is 1 -> end\n",
+			wantSubs: []string{"TypeError", "'-> end' can only be used inside a void 'to' procedure"},
 		},
 		{
 			name:     "arrow stop directly inside swarm loop rejected",
-			src:      "xs = swarm for each in range 1 3\n    check it is 2 -> stop\n    -> it\nend\n",
-			wantSubs: []string{"TypeError", "'-> stop' cannot be used inside 'swarm loop'"},
+			src:      "xs = swarm for each in range 1 3\n    if it is 2 -> stop\n    -> it\nend\n",
+			wantSubs: []string{"TypeError", "'-> stop' cannot be used inside 'swarm for each in'"},
 		},
 		{
 			name:     "variable named stop rejected",
@@ -3339,9 +3339,9 @@ say j.status
 			wantSubs: []string{"TypeError", "reserved for '-> stop' control flow"},
 		},
 		{
-			name:     "parameter named return rejected",
-			src:      "to f return\n  -> 1\nend\n",
-			wantSubs: []string{"TypeError", "reserved for '-> return' control flow"},
+			name:     "parameter named stop rejected",
+			src:      "to f stop\n  -> 1\nend\n",
+			wantSubs: []string{"TypeError", "reserved for '-> stop' control flow"},
 		},
 		{
 			name:     "project non-list rejected",
@@ -3375,7 +3375,7 @@ say j.status
 		},
 		{
 			name:     "two arrows in check and swarm loop rejected",
-			src:      "check 1 is 1 -> swarm for each in range 1 3 -> it * 2\n",
+			src:      "if 1 is 1 -> swarm for each in range 1 3 -> it * 2\n",
 			wantSubs: []string{"SyntaxError", "Only one '->' is allowed per line"},
 		},
 	}
@@ -3409,7 +3409,7 @@ to make_box b as screen.box
     -> screen.box with x = b.col, y = b.row, width = 10, height = 10
 end
 to first_x xs as number
-    check count (for each in xs -> it.col) > 0 -> (first in xs).col
+    if count (for each in xs -> it.col) > 0 -> (first in xs).col
     -> 0
 end
 
@@ -3450,18 +3450,18 @@ tasks = sequence as task with
 end
 
 to check_done ts as text
-    check none ts where it.status is not "done" -> "all_done"
-    check any ts where it.status is "open" and it.id is 2 -> "has_open_2"
+    if none ts where it.status is not "done" -> "all_done"
+    if any ts where it.status is "open" and it.id is 2 -> "has_open_2"
     -> "other"
 end
 
 say check_done tasks
 
 test "quantifier assertions"
-    any tasks where it.status is "open"
-    none tasks where it.id > 10
-    not (any (sequence as task) where it.id > 0)
-    none (sequence as task) where it.id > 0
+    expect any tasks where it.status is "open"
+    expect none tasks where it.id > 10
+    expect not (any (sequence as task) where it.id > 0)
+    expect none (sequence as task) where it.id > 0
 end
 `
 	if _, err := ParseProgram(posSrc); err != nil {
@@ -3485,12 +3485,12 @@ end
 		},
 		{
 			name:     "any on non-list rejected",
-			src:      "check any 42 where it > 0\n    say 1\nend\n",
+			src:      "if any 42 where it > 0\n    say 1\nend\n",
 			wantSubs: []string{"TypeError", "Cannot use 'any' on non-list value"},
 		},
 		{
 			name:     "none with non-condition body rejected",
-			src:      "check none (range 1 3) where it + 1\n    say 1\nend\n",
+			src:      "if none (range 1 3) where it + 1\n    say 1\nend\n",
 			wantSubs: []string{"TypeError"},
 		},
 	}
@@ -3523,11 +3523,11 @@ def action_kind = "page_oncall" | "open_ticket" | "log_only"
 
 to route sev retries as action_kind
     res = "log_only"
-    check sev is "critical"
+    if sev is "critical"
         res = "page_oncall"
     end
-    check sev is "high"
-        check retries >= 3
+    if sev is "high"
+        if retries >= 3
             res = "page_oncall"
         else
             res = "open_ticket"
@@ -3579,7 +3579,7 @@ say parse_log_line "WARN [42] ok"
 
 to route sev as action_kind
     res = "log_only"
-    check sev is "critical"
+    if sev is "critical"
         res = "typo_action"
     end
     -> res
@@ -3593,7 +3593,7 @@ end
 
 to route sev as action_kind
     res = "log_only"
-    check sev is "critical"
+    if sev is "critical"
         res = "{sev}"
     end
     -> res
@@ -3632,7 +3632,7 @@ func TestSwarmLoopInsideTypedReturnFunction(t *testing.T) {
 end
 
 test "inline swarm return contract"
-    (double_all (sequence 1, 2, 3)) is sequence 2, 4, 6
+    expect (double_all (sequence 1, 2, 3)) is sequence 2, 4, 6
 end
 `,
 		},
@@ -3640,7 +3640,7 @@ end
 			name: "multiline swarm loop inside list of text return function",
 			src: `to tag_all nums as sequence of text
     res = swarm for each in nums
-        check it > 1
+        if it > 1
             -> "hi:{it}"
         end
         -> "lo:{it}"
@@ -3649,7 +3649,7 @@ end
 end
 
 test "multiline swarm return contract"
-    (tag_all (sequence 1, 2)) is sequence "lo:1", "hi:2"
+    expect (tag_all (sequence 1, 2)) is sequence "lo:1", "hi:2"
 end
 `,
 		},
@@ -3666,8 +3666,8 @@ end
 
 test "list of Record return contract"
     got = make_items (sequence 1, 2)
-    (first in got).val is 10
-    (at 2 in got).val is 20
+    expect (first in got).val is 10
+    expect (at 2 in got).val is 20
 end
 `,
 		},
@@ -3677,7 +3677,7 @@ end
 
 to classify_all nums as sequence of Status
     res = swarm for each in nums
-        check it >= 10
+        if it >= 10
             -> "high"
         end
         -> "low"
@@ -3686,7 +3686,7 @@ to classify_all nums as sequence of Status
 end
 
 test "list of Union return contract"
-    (classify_all (sequence 5, 12)) is sequence "low", "high"
+    expect (classify_all (sequence 5, 12)) is sequence "low", "high"
 end
 `,
 		},
@@ -3698,7 +3698,7 @@ end
 end
 
 test "scalar number return contract"
-    (sum_doubled (sequence 4, 5, 6)) is 30
+    expect (sum_doubled (sequence 4, 5, 6)) is 30
 end
 `,
 		},
@@ -3710,7 +3710,7 @@ end
 end
 
 test "scalar text return contract"
-    (join_tags (sequence 1, 2)) is "v1,v2"
+    expect (join_tags (sequence 1, 2)) is "v1,v2"
 end
 `,
 		},
@@ -3727,7 +3727,7 @@ end
 
 test "Record return contract"
     r = build_report (sequence 1, 2, 3)
-    r.total is 18
+    expect r.total is 18
 end
 `,
 		},
@@ -3737,15 +3737,15 @@ end
 
 to overall_status nums as Status
     vals = swarm for each in nums -> it * 2
-    check (sum vals) >= 10
+    if (sum vals) >= 10
         -> "high"
     end
     -> "low"
 end
 
 test "Union return contract"
-    (overall_status (sequence 2, 4)) is "high"
-    (overall_status (sequence 1, 2)) is "low"
+    expect (overall_status (sequence 2, 4)) is "high"
+    expect (overall_status (sequence 1, 2)) is "low"
 end
 `,
 		},
@@ -3800,7 +3800,7 @@ end
 
 to bad_statuses nums as sequence of Status
     res = swarm for each in nums
-        check it > 5
+        if it > 5
             -> "high"
         end
         -> "unknown"
@@ -3857,7 +3857,7 @@ end
 			src: `to bad_after_swarm nums as number
     vals = swarm for each in nums -> it * 2
     total = sum vals
-    check total < 0
+    if total < 0
         -> total
     end
     -> "not_a_number"
@@ -3869,15 +3869,15 @@ end
 			name: "void return inside swarm loop rejected",
 			src: `to walk_bad nums
     out = swarm for each in nums
-        check it < 0
-            -> return
+        if it < 0
+            -> end
         end
         -> it
     end
     say out
 end
 `,
-			wantSubs: []string{"TypeError", "'-> return' cannot be used inside 'swarm loop'"},
+			wantSubs: []string{"TypeError", "'-> end' cannot be used inside 'swarm for each in'"},
 		},
 	}
 

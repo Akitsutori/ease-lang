@@ -1,14 +1,14 @@
 import screen
 
 to move_x x key
-    check key is "right" -> x + 6
-    check key is "left"  -> x - 6
+    if key is "right" -> x + 6
+    if key is "left"  -> x - 6
     -> x
 end
 
 to clamp_x x min_x max_x
-    check x < min_x -> min_x
-    check x > max_x -> max_x
+    if x < min_x -> min_x
+    if x > max_x -> max_x
     -> x
 end
 
@@ -23,7 +23,7 @@ to run_window
     state = screen.frame_state
 
     for each in range 1 3600
-        check state.status is "closed" -> "Fenster geschlossen"
+        if state.status is "closed" -> "Fenster geschlossen"
 
         moved = move_x pos_x state.key
         pos_x = clamp_x moved 30 770
@@ -41,20 +41,20 @@ to run_window
         raw_state = screen:present win current
         parsed_state = raw_state as json
         state = parsed_state as screen.frame_state
-        check state is not screen.frame_state -> "Fensterfehler"
+        if state is not screen.frame_state -> "Fensterfehler"
     end
 
     -> "Fertig"
 end
 
 test
-    move_x 100 "right" is 106
-    move_x 100 "left"  is 94
-    move_x 100 ""      is 100
+    expect move_x 100 "right" is 106
+    expect move_x 100 "left"  is 94
+    expect move_x 100 ""      is 100
 
-    clamp_x 10 30 770  is 30
-    clamp_x 900 30 770 is 770
-    clamp_x 400 30 770 is 400
+    expect clamp_x 10 30 770  is 30
+    expect clamp_x 900 30 770 is 770
+    expect clamp_x 400 30 770 is 400
 end
 
 result = run_window

@@ -172,7 +172,7 @@ func (v *typeValidator) checkFuncReturnConsistency(fn *FuncDecl, fnScope *typeSc
 					line,
 					col,
 					v.source,
-					fmt.Sprintf("Non-exhaustive check on '%s' (%s: %s)", label, caseWord, missingText),
+					fmt.Sprintf("Non-exhaustive if on '%s' (%s: %s)", label, caseWord, missingText),
 					fmt.Sprintf("Add %s for %s or add a final '-> ...' fallback.", branchWord, missingText),
 				)
 			}
@@ -335,7 +335,7 @@ func (v *typeValidator) checkStmt(s Stmt, inFunction bool) error {
 		}
 		if err := v.checkNotVoidValue(st.Value); err != nil {
 			if ee, ok := err.(*EaseError); ok && !strings.Contains(ee.Hint, "multi-line") {
-				ee.Hint += " Use a multi-line 'check <cond> ... end' block without '->' for void side effects."
+				ee.Hint += " Use a multi-line 'if <cond> ... end' block without '->' for void side effects."
 			}
 			return err
 		}
@@ -371,7 +371,7 @@ func (v *typeValidator) checkStmt(s Stmt, inFunction bool) error {
 		}
 		if err := v.checkNotVoidValue(st.Value); err != nil {
 			if ee, ok := err.(*EaseError); ok && !strings.Contains(ee.Hint, "multi-line") {
-				ee.Hint += " Use a multi-line 'check <cond> ... end' block without '->' for void side effects."
+				ee.Hint += " Use a multi-line 'if <cond> ... end' block without '->' for void side effects."
 			}
 			return err
 		}
@@ -392,7 +392,7 @@ func (v *typeValidator) checkStmt(s Stmt, inFunction bool) error {
 		}
 		if err := v.checkNotVoidValue(st.Value); err != nil {
 			if ee, ok := err.(*EaseError); ok && !strings.Contains(ee.Hint, "multi-line") {
-				ee.Hint += " Use a multi-line 'check <cond> ... end' block without '->' for void side effects."
+				ee.Hint += " Use a multi-line 'if <cond> ... end' block without '->' for void side effects."
 			}
 			return err
 		}
@@ -405,7 +405,7 @@ func (v *typeValidator) checkStmt(s Stmt, inFunction bool) error {
 		if err := v.checkExpr(st.Expression); err != nil {
 			return err
 		}
-		if v.inTestBlock || v.inErrorTestExpr {
+		if v.inErrorTestExpr {
 			return nil
 		}
 		if err := v.checkNotStandaloneCondition(st.Expression); err != nil {
@@ -426,8 +426,8 @@ func (v *typeValidator) checkStmt(s Stmt, inFunction bool) error {
 				st.Line,
 				st.Col,
 				v.source,
-				"'-> stop' cannot be used inside 'swarm loop'",
-				"Use 'check <cond> -> <value>' to return early from a 'swarm loop' iteration.",
+				"'-> stop' cannot be used inside 'swarm for each in'",
+				"Use 'if <cond> -> <value>' to return early from a 'swarm for each in' iteration.",
 			)
 		}
 		if v.loopDepth == 0 {
@@ -436,8 +436,8 @@ func (v *typeValidator) checkStmt(s Stmt, inFunction bool) error {
 				st.Line,
 				st.Col,
 				v.source,
-				"'-> stop' can only be used inside a 'loop' or 'take' block",
-				"Use 'check <cond> -> stop' inside a loop, or 'check <cond> -> return' to exit a void 'to' procedure.",
+				"'-> stop' can only be used inside a 'loop', 'for each in', or 'take' block",
+				"Use 'if <cond> -> stop' inside a loop, or 'if <cond> -> end' to exit a void 'to' procedure.",
 			)
 		}
 		return nil
@@ -449,8 +449,8 @@ func (v *typeValidator) checkStmt(s Stmt, inFunction bool) error {
 				st.Line,
 				st.Col,
 				v.source,
-				"'-> return' cannot be used inside 'swarm loop'",
-				"Use 'check <cond> -> <value>' to return early from a 'swarm loop' iteration.",
+				"'-> end' cannot be used inside 'swarm for each in'",
+				"Use 'if <cond> -> <value>' to return early from a 'swarm for each in' iteration.",
 			)
 		}
 		if !inFunction {
@@ -459,8 +459,8 @@ func (v *typeValidator) checkStmt(s Stmt, inFunction bool) error {
 				st.Line,
 				st.Col,
 				v.source,
-				"'-> return' can only be used inside a void 'to' procedure",
-				"Use 'check <cond> -> return' inside a void 'to' procedure, or '-> stop' inside a loop.",
+				"'-> end' can only be used inside a void 'to' procedure",
+				"Use 'if <cond> -> end' inside a void 'to' procedure, or '-> stop' inside a loop.",
 			)
 		}
 		if v.currentReturnFunc != nil && (v.currentReturnFunc.ReturnType != "" || stmtsHaveReturn(v.currentReturnFunc.Body)) {
@@ -469,7 +469,7 @@ func (v *typeValidator) checkStmt(s Stmt, inFunction bool) error {
 				st.Line,
 				st.Col,
 				v.source,
-				fmt.Sprintf("Cannot use '-> return' inside value-returning function '%s'", v.currentReturnFunc.Name),
+				fmt.Sprintf("Cannot use '-> end' inside value-returning function '%s'", v.currentReturnFunc.Name),
 				"Value-returning functions must exit with '-> <expr>' on all paths.",
 			)
 		}
@@ -494,7 +494,7 @@ func (v *typeValidator) checkStmt(s Stmt, inFunction bool) error {
 		}
 		if err := v.checkNotVoidValue(st.Value); err != nil {
 			if ee, ok := err.(*EaseError); ok && !strings.Contains(ee.Hint, "multi-line") {
-				ee.Hint += " Use a multi-line 'check <cond> ... end' block without '->' for void side effects."
+				ee.Hint += " Use a multi-line 'if <cond> ... end' block without '->' for void side effects."
 			}
 			return err
 		}
@@ -541,7 +541,7 @@ func (v *typeValidator) checkStmt(s Stmt, inFunction bool) error {
 				st.Col,
 				v.source,
 				"Infinite 'loop' has no exit condition",
-				"Add a 'check <condition> -> stop' guard inside the loop to exit cleanly.",
+				"Add an 'if <condition> -> stop' guard inside the loop to exit cleanly.",
 			)
 		}
 		loopScope := v.pushScope()
@@ -631,7 +631,10 @@ func (v *typeValidator) checkStmt(s Stmt, inFunction bool) error {
 		return v.checkExpr(st.Unexpected)
 
 	case *CheckCondStmt:
-		return v.checkExpr(st.Condition)
+		if err := v.checkExpr(st.Condition); err != nil {
+			return err
+		}
+		return v.checkMustBeCondition(st.Condition, "expect")
 
 	case *CheckIsErrorStmt:
 		prevErrTest := v.inErrorTestExpr
@@ -687,7 +690,7 @@ func (v *typeValidator) checkCheckGuardStmt(blockStmts []Stmt, idx int, st *Chec
 		if err := v.checkExpr(st.Cond); err != nil {
 			return err
 		}
-		if err := v.checkMustBeCondition(st.Cond, "check"); err != nil {
+		if err := v.checkMustBeCondition(st.Cond, "if"); err != nil {
 			return err
 		}
 		bodyScope := v.pushScope()
@@ -717,7 +720,7 @@ func (v *typeValidator) checkCheckGuardStmt(blockStmts []Stmt, idx int, st *Chec
 			v.popScope()
 			return err
 		}
-		if err := v.checkMustBeCondition(r.Cond, "check"); err != nil {
+		if err := v.checkMustBeCondition(r.Cond, "if"); err != nil {
 			v.popScope()
 			return err
 		}
@@ -1030,7 +1033,9 @@ func (v *typeValidator) unusedExprStmtError(e Expr) error {
 			callee = ce.Module + ":" + ce.Callee
 		}
 		hint := fmt.Sprintf("Assign the result to a variable (e.g. 'res = %s ...') or return it with '->'.", callee)
-		if v.inFinalFuncStmt {
+		if v.inTestBlock {
+			hint = "Prefix test assertions with 'expect', e.g. 'expect x is 5'."
+		} else if v.inFinalFuncStmt {
 			hint = fmt.Sprintf("To return this value from the function, prefix the final line with '-> %s ...', or assign it to a variable (e.g. 'res = %s ...').", callee, callee)
 		}
 		return newError(
@@ -1043,7 +1048,9 @@ func (v *typeValidator) unusedExprStmtError(e Expr) error {
 		)
 	}
 	hint := "Use '-> <expr>' to return this value, or assign it to a variable with 'name = <expr>'."
-	if v.inFinalFuncStmt {
+	if v.inTestBlock {
+		hint = "Prefix test assertions with 'expect', e.g. 'expect x is 5'."
+	} else if v.inFinalFuncStmt {
 		hint = "Ease functions have no implicit return; prefix the final expression with '-> <expr>' to return it, or assign it to a variable with 'name = <expr>'."
 	}
 	return newError(
@@ -1205,7 +1212,7 @@ func (v *typeValidator) checkUnusedLocals(stmts []Stmt, params []string) error {
 	unusedHint := func(name string, inChildBlock bool) string {
 		h := fmt.Sprintf("Use '%s' in a subsequent expression, return it with '-> %s', or remove the unused assignment.", name, name)
 		if inChildBlock {
-			h += fmt.Sprintf(" Variables first assigned inside a 'check'/'loop' block stay local to that block; initialize '%s' before the block if you want to read it afterwards.", name)
+			h += fmt.Sprintf(" Variables first assigned inside an 'if'/'for'/'loop' block stay local to that block; initialize '%s' before the block if you want to read it afterwards.", name)
 		}
 		return h
 	}

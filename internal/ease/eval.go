@@ -676,7 +676,7 @@ func (ev *Evaluator) execStmt(stmt Stmt, env *Env) (Value, *reportSignal, error)
 	case *SayStmt:
 		ev.logTrace("line %d: say ...", line)
 	case *CheckGuardStmt:
-		ev.logTrace("line %d: check guard (%d rule(s))", line, len(s.Rules))
+		ev.logTrace("line %d: if guard (%d rule(s))", line, len(s.Rules))
 	case *MatchStmt:
 		ev.logTrace("line %d: match (%d arm(s))", line, len(s.Arms))
 	case *LoopStmt:
@@ -688,7 +688,7 @@ func (ev *Evaluator) execStmt(stmt Stmt, env *Env) (Value, *reportSignal, error)
 	case *LoopStopStmt:
 		ev.logTrace("line %d: -> stop", line)
 	case *VoidReturnStmt:
-		ev.logTrace("line %d: -> return", line)
+		ev.logTrace("line %d: -> end", line)
 	}
 	switch s := stmt.(type) {
 	case *ConstDeclStmt:

@@ -348,7 +348,7 @@ def point
 end
 
 to fib n
-  check n <= 1 -> n
+  if n <= 1 -> n
   -> (fib (n - 1)) + (fib (n - 2))
 end
 
@@ -366,11 +366,11 @@ to main
   v = 5
   words = sequence "alpha", "beta"
   has_num = "no"
-  check contains nums 4
+  if contains nums 4
     has_num = "yes"
   end
   has_word = "no"
-  check contains words "beta"
+  if contains words "beta"
     has_word = "yes"
   end
   say "fib={fib 7} rebind={rebind_add v},{v}"
@@ -636,7 +636,7 @@ func TestWasmSynthPlayStopAndScreenFrameStateKeys(t *testing.T) {
 			t.Fatal(err)
 		}
 		if out, err := exec.Command(nodePath, "--check", hostFile).CombinedOutput(); err != nil {
-			t.Fatalf("wasmHostJS syntax check failed: %v\n%s", err, string(out))
+			t.Fatalf("wasmHostJS syntax if failed: %v\n%s", err, string(out))
 		}
 	}
 
@@ -668,10 +668,10 @@ loop
     raw = screen:present win sc
     parsed = raw as json
     st = parsed as screen.frame_state
-    check st.status is "closed" -> stop
+    if st.status is "closed" -> stop
     spawn synth:play sfx
     has_left = "no"
-    check contains st.keys "left"
+    if contains st.keys "left"
         has_left = "yes"
     end
     say "{st.status}:{st.key}:{count st.keys}:{has_left}"
@@ -708,7 +708,7 @@ func TestWasmImmediateScreenClearDrawShowInHelpers(t *testing.T) {
 			t.Fatal(err)
 		}
 		if out, err := exec.Command(nodePath, "--check", hostFile).CombinedOutput(); err != nil {
-			t.Fatalf("wasmHostJS syntax check failed: %v\n%s", err, string(out))
+			t.Fatalf("wasmHostJS syntax if failed: %v\n%s", err, string(out))
 		}
 	}
 
@@ -730,7 +730,7 @@ loop
     screen:clear win "#0f172a"
     draw_helper win boxes
     st = screen:show win
-    check st.status is "closed" -> stop
+    if st.status is "closed" -> stop
     say "{st.status}:{st.key}"
     -> stop
 end
@@ -809,22 +809,22 @@ say total
 func TestWasmVoidProcArrowReturn(t *testing.T) {
 	src := `
 to print_nonzero x
-    check x is 0 -> return
+    if x is 0 -> end
     say x
 end
 
 to find_first limit
     for each in range 1 5
-        check it > limit
+        if it > limit
             say it
-            -> return
+            -> end
         end
     end
     say 99
 end
 
 for each in range 1 4
-    check it is 2
+    if it is 2
         print_nonzero 0
     else
         print_nonzero it
@@ -877,18 +877,18 @@ func TestWasmQuantifiersAnyAndNone(t *testing.T) {
 	src := `
 nums = sequence 3, 7, 11
 empty = sequence as number
-check any nums where it is 7
+if any nums where it is 7
     say "any_hit"
 end
-check none nums where it > 20
+if none nums where it > 20
     say "none_hit"
 end
-check any empty where it > 0
+if any empty where it > 0
     say "bad"
 else
     say "empty_any"
 end
-check none empty where it > 0
+if none empty where it > 0
     say "empty_none"
 end
 `

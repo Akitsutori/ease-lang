@@ -18,7 +18,7 @@ to greet name
 end
 
 test
-    greet "World" is "Hello World"
+    expect greet "World" is "Hello World"
 end
 `
 	if diags := DiagnoseSource(valid); len(diags) != 0 {
@@ -617,13 +617,13 @@ func TestLSPQuantifierItFieldDefinition(t *testing.T) {
 end
 
 users = sequence as user
-check any users where it.name is "Ada"
+if any users where it.name is "Ada"
     say 1
 end
 `
 	uri := "file:///quant.ease"
-	// Cursor on `name` in `check any users where it.name is "Ada"` (line 5, col 26)
-	locs := DefinitionForURI(uri, src, LSPPosition{Line: 5, Character: 26})
+	// Cursor on `name` in `if any users where it.name is "Ada"` (line 5, col 23)
+	locs := DefinitionForURI(uri, src, LSPPosition{Line: 5, Character: 23})
 	if len(locs) != 1 || locs[0].Range.Start.Line != 1 {
 		t.Fatalf("expected definition jump to user.name at line 1, got: %+v", locs)
 	}

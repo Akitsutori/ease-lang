@@ -48,10 +48,10 @@ to divide a b
 end
 
 test "functions"
-  double 4 is 8
-  double 4 is not 9
-  divide 10 2 is 5
-  divide 1 0 is error
+  expect double 4 is 8
+  expect double 4 is not 9
+  expect divide 10 2 is 5
+  expect divide 1 0 is error
 end
 
 test "loops and mutability"
@@ -60,7 +60,7 @@ test "loops and mutability"
   for each in range 1 4
     acc = acc + factor
   end
-  acc is 12
+  expect acc is 12
 end
 
 res = double 7
@@ -90,7 +90,7 @@ to square n
 end
 
 test
-  square 3 is 10
+  expect square 3 is 10
 end
 `
 	report, err := RunChecks(badCheck)
@@ -133,7 +133,7 @@ say "Sum of {x} and {y} is {x+y}"
 test "bare assignment in test block"
   z = 10
   z = z + 5
-  z is 15
+  expect z is 15
 end
 `
 	var out bytes.Buffer
@@ -157,7 +157,7 @@ def y = 0.5
 say "Sum of {x} and {y} is {x+y}"
 say "Literal \{braces\} and nested {"hi"}"
 test "interpolation in assertions"
-  "val={x + 2}" is "val=3"
+  expect "val={x + 2}" is "val=3"
 end
 `
 	var out bytes.Buffer
@@ -187,41 +187,41 @@ end
 func TestEntryCheckFeatures(t *testing.T) {
 	src := `
 to allow_entry name age
-    check name is not text  -> "Name muss Text sein"
-    check name is ""        -> "Name darf nicht leer sein"
-    check age is not number -> "Alter muss eine Zahl sein"
-    check age < 18          -> "Du bist {age}. Das ist jung"
-    check age > 120         -> "Ungültiges Alter"
+    if name is not text  -> "Name muss Text sein"
+    if name is ""        -> "Name darf nicht leer sein"
+    if age is not number -> "Alter muss eine Zahl sein"
+    if age < 18          -> "Du bist {age}. Das ist jung"
+    if age > 120         -> "Ungültiges Alter"
 
     -> "Willkommen {name}, du darfst rein!"
 end
 
 to is_valid_vip code age
-    check code is not text      -> "invalid"
-    check code is not "VIP2026" -> "invalid"
-    check age is not number     -> "invalid"
-    check age < 18              -> "invalid"
+    if code is not text      -> "invalid"
+    if code is not "VIP2026" -> "invalid"
+    if age is not number     -> "invalid"
+    if age < 18              -> "invalid"
 
     -> "valid"
 end
 
 test
-    allow_entry 123 25      is "Name muss Text sein"
-    allow_entry "" 25       is "Name darf nicht leer sein"
-    allow_entry "Max" "abc" is "Alter muss eine Zahl sein"
-    allow_entry "Max" 16    is "Du bist 16. Das ist jung"
-    allow_entry "Max" 150   is "Ungültiges Alter"
-    allow_entry "Max" 25    is "Willkommen Max, du darfst rein!"
+    expect allow_entry 123 25      is "Name muss Text sein"
+    expect allow_entry "" 25       is "Name darf nicht leer sein"
+    expect allow_entry "Max" "abc" is "Alter muss eine Zahl sein"
+    expect allow_entry "Max" 16    is "Du bist 16. Das ist jung"
+    expect allow_entry "Max" 150   is "Ungültiges Alter"
+    expect allow_entry "Max" 25    is "Willkommen Max, du darfst rein!"
 
-    is_valid_vip "VIP2026" 20 is "valid"
-    is_valid_vip "VIP2026" 16 is "invalid"
-    is_valid_vip "FALSCH" 25  is "invalid"
-    is_valid_vip "VIP2026" "x" is "invalid"
+    expect is_valid_vip "VIP2026" 20 is "valid"
+    expect is_valid_vip "VIP2026" 16 is "invalid"
+    expect is_valid_vip "FALSCH" 25  is "invalid"
+    expect is_valid_vip "VIP2026" "x" is "invalid"
 end
 
 user_name = ask "Wie heißt du?"
 user_age  = ask "Wie alt bist du?"
-check user_age is not number
+if user_age is not number
     say "Bitte beim nächsten Mal eine Zahl eingeben."
 end
 `
@@ -261,13 +261,13 @@ end
 say "{greg.x},{greg.speed}|{moved.x},{moved.speed}|{boss.x},{boss.speed}"
 
 test
-    greg.x is 10
-    greg.speed is 400
-    moved.x is 20
-    boss.x is 500
-    boss.speed is 150
-    greg is player
-    greg is not moved
+    expect greg.x is 10
+    expect greg.speed is 400
+    expect moved.x is 20
+    expect boss.x is 500
+    expect boss.speed is 150
+    expect greg is player
+    expect greg is not moved
 end
 `
 	var out bytes.Buffer
@@ -332,19 +332,19 @@ func TestUnionTypesAndBareCalls(t *testing.T) {
 def ticket = "vip" | "standard" | "none"
 
 to check_access age pass
-    check pass is not ticket -> "Ungültiges Ticket"
-    check age < 18           -> "Abgelehnt: zu jung"
-    check pass is "none"     -> "Abgelehnt: kein Ticket"
-    check pass is "vip"      -> "Willkommen in der Lounge"
+    if pass is not ticket -> "Ungültiges Ticket"
+    if age < 18           -> "Abgelehnt: zu jung"
+    if pass is "none"     -> "Abgelehnt: kein Ticket"
+    if pass is "vip"      -> "Willkommen in der Lounge"
     -> "Willkommen im Hauptbereich"
 end
 
 test
-    check_access 16 "vip" is "Abgelehnt: zu jung"
-    check_access 22 "none" is "Abgelehnt: kein Ticket"
-    check_access 22 "standard" is "Willkommen im Hauptbereich"
-    check_access 30 "vip" is "Willkommen in der Lounge"
-    check_access 30 "gold" is "Ungültiges Ticket"
+    expect check_access 16 "vip" is "Abgelehnt: zu jung"
+    expect check_access 22 "none" is "Abgelehnt: kein Ticket"
+    expect check_access 22 "standard" is "Willkommen im Hauptbereich"
+    expect check_access 30 "vip" is "Willkommen in der Lounge"
+    expect check_access 30 "gold" is "Ungültiges Ticket"
 end
 `
 	report, err := RunChecks(src)
@@ -367,7 +367,7 @@ end
 
 to take_damage p amount
     next_hp = p.hp - amount
-    check next_hp <= 0 -> p with hp = 0, state = "KO"
+    if next_hp <= 0 -> p with hp = 0, state = "KO"
     -> p with hp = next_hp
 end
 
@@ -376,11 +376,11 @@ test
     injured = take_damage hero 35
     defeated = take_damage injured 80
 
-    hero.hp is 100
-    injured.hp is 65
-    injured.state is "idle"
-    defeated.hp is 0
-    defeated.state is "KO"
+    expect hero.hp is 100
+    expect injured.hp is 65
+    expect injured.state is "idle"
+    expect defeated.hp is 0
+    expect defeated.state is "KO"
 end
 `
 	report, err := RunChecks(src)
@@ -436,7 +436,7 @@ to start
     say "Sum of {x} and {y} is {total}"
 
     age = ask "Wie alt bist du?" as number
-    check age is not number
+    if age is not number
         say "Keine gültige Zahl."
     end
     say "Du bist {age} Jahre alt."
@@ -487,19 +487,19 @@ for each in cloud
 end
 
 test
-    empty_scores is sequence
-    count empty_scores is 0
-    count empty_cloud is 0
-    stepped is 1
-    count cloud is 2
-    (first in cloud).vx is 5
-    (first in cloud).state is "active"
-    (at 2 in cloud).x is 10
-    (at 2 in cloud).life is 5
-    scores is sequence 10, 25, 40
-    first in names is "Aria"
-    at 2 in names is "Ben"
-    sum_x is 10
+    expect empty_scores is sequence
+    expect count empty_scores is 0
+    expect count empty_cloud is 0
+    expect stepped is 1
+    expect count cloud is 2
+    expect (first in cloud).vx is 5
+    expect (first in cloud).state is "active"
+    expect (at 2 in cloud).x is 10
+    expect (at 2 in cloud).life is 5
+    expect scores is sequence 10, 25, 40
+    expect first in names is "Aria"
+    expect at 2 in names is "Ben"
+    expect sum_x is 10
 end
 `
 	report, err := RunChecks(src)
@@ -539,7 +539,7 @@ func TestLegacySyntaxRejected(t *testing.T) {
 		{"hyphenated is-not", "if 1 is-not 2\n  say 1\nend\n"},
 		{"report keyword", "to add a b\n  report a + b\nend\n"},
 		{"test colon", "test:\n  1 is 1\nend\n"},
-		{"check colon", "check \"math\":\n  1 is 1\nend\n"},
+		{"if colon", "check \"math\":\n  1 is 1\nend\n"},
 		{"bracket list literal", "xs = [1, 2, 3]\n"},
 		{"bracket indexing", "xs = list 1, 2\ny = xs[0]\n"},
 		{"paren function call", "to add a b\n  a + b\nend\ny = add(1, 2)\n"},
@@ -564,8 +564,8 @@ func TestInclusiveRangeAndHeadlessScreen(t *testing.T) {
 import screen
 
 to move_x x key
-    check key is "right" -> x + 6
-    check key is "left"  -> x - 6
+    if key is "right" -> x + 6
+    if key is "left"  -> x - 6
     -> x
 end
 
@@ -580,7 +580,7 @@ to run_window
     state = screen.frame_state
 
     for each in range 1 10
-        check state.status is "closed" -> "Fenster geschlossen:{pos_x}"
+        if state.status is "closed" -> "Fenster geschlossen:{pos_x}"
 
         pos_x = move_x pos_x state.key
         current = screen.scene with
@@ -596,15 +596,15 @@ to run_window
         raw_state = screen:present win current
         decoded_state = raw_state as json
         state = decoded_state as screen.frame_state
-        check state is not screen.frame_state -> "Fensterfehler"
+        if state is not screen.frame_state -> "Fensterfehler"
     end
 
     -> "Fertig"
 end
 
 test "inclusive range & headless screen"
-    range 1 4 is sequence 1, 2, 3, 4
-    run_window is "Fenster geschlossen:406"
+    expect range 1 4 is sequence 1, 2, 3, 4
+    expect run_window is "Fenster geschlossen:406"
 end
 `
 	report, err := RunChecks(src)
@@ -634,7 +634,7 @@ total = 0
 for each in range 1 4 total = total + it end
 
 test "single-line loop"
-    total is 10
+    expect total is 10
 end
 `
 	report, err := RunChecks(srcNamed)
@@ -660,10 +660,10 @@ total = 0
 for each in range 1 3 total = total + it end
 
 test "comma-free parameters and calls"
-    greet "Welt" "!" is "Hallo Welt!"
-    greet "Welt" "" is "Hallo Welt"
-    add_three 2 3 4 is 9
-    total is 6
+    expect greet "Welt" "!" is "Hallo Welt!"
+    expect greet "Welt" "" is "Hallo Welt"
+    expect add_three 2 3 4 is 9
+    expect total is 6
 end
 `
 	report, err := RunChecks(src)
@@ -694,7 +694,7 @@ func TestUnicodeIdentifierLexer(t *testing.T) {
 func TestMinusRuleAtomicLiteralVsSubtraction(t *testing.T) {
 	src := `
 to classify n
-    check n > 0 -> "positive"
+    if n > 0 -> "positive"
     -> "non-positive"
 end
 
@@ -712,13 +712,13 @@ end
 a = 10
 
 test "atomic negative literal vs binary subtraction"
-    classify -2 is "non-positive"
-    classify -0.5 is "non-positive"
-    add 10 -4 is 6
-    range -2 1 is sequence -2, -1, 0, 1
-    get_count - 2 is 8
-    a - 2 is 8
-    negate 5 is -5
+    expect classify -2 is "non-positive"
+    expect classify -0.5 is "non-positive"
+    expect add 10 -4 is 6
+    expect range -2 1 is sequence -2, -1, 0, 1
+    expect get_count - 2 is 8
+    expect a - 2 is 8
+    expect negate 5 is -5
 end
 `
 	report, err := RunChecks(src)
@@ -739,7 +739,7 @@ end
 		{"paren_expr_sub", "(1+2)-3\n"},
 		{"inside_parens", "x = 10\ny = (x-2)\n"},
 		{"inside_interp", "x = 10\nsay \"val={x-2}\"\n"},
-		{"inside_check_header", "x = 10\ncheck x-2 > 0 -> 1\n"},
+		{"inside_check_header", "x = 10\nif x-2 > 0 -> 1\n"},
 	}
 	for _, tc := range missingSpaceCases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -755,8 +755,8 @@ func TestRawSingleQuotedStrings(t *testing.T) {
 	src := `
 raw_json = '{"id": 7, "msg": "hi\n{not_interp}"}'
 test "raw single quotes preserve braces and backslashes literally"
-    raw_json is "\{\"id\": 7, \"msg\": \"hi\\n\{not_interp\}\"\}"
-    '{x}' is "\{x\}"
+    expect raw_json is "\{\"id\": 7, \"msg\": \"hi\\n\{not_interp\}\"\}"
+    expect '{x}' is "\{x\}"
 end
 `
 	report, err := RunChecks(src)
@@ -775,8 +775,8 @@ end
 func TestErrorBlockMatchesMessageOnlyNotSourceLine(t *testing.T) {
 	src := `
 test "error block must match error message only"
-    10 / 0 ->
-        error.message is "bogus_substring_on_same_line"
+    expect 10 / 0 ->
+        expect error.message is "bogus_substring_on_same_line"
     end
 end
 `
@@ -792,11 +792,11 @@ end
 func TestModuloFloatAndZero(t *testing.T) {
 	src := `
 test "float modulo and modulo by zero"
-    5 % 0.5 is 0
-    5.5 % 2 is 1.5
-    10 % 3 is 1
-    5 % 0 is error
-    5 % 0.0 is error
+    expect 5 % 0.5 is 0
+    expect 5.5 % 2 is 1.5
+    expect 10 % 3 is 1
+    expect 5 % 0 is error
+    expect 5 % 0.0 is error
 end
 `
 	report, err := RunChecks(src)
@@ -824,13 +824,13 @@ func TestFormatValueLargeIntegersNoInt64Overflow(t *testing.T) {
 	src := `
 test "large integer floats format without int64 overflow"
     n = 9223372036854775808
-    n as text is "9223372036854775808"
-    "{n}" is "9223372036854775808"
+    expect n as text is "9223372036854775808"
+    expect "{n}" is "9223372036854775808"
     big = 10000000000 * 1000000000
-    big as text is "10000000000000000000"
+    expect big as text is "10000000000000000000"
     neg_big = -big
-    neg_big as text is "-10000000000000000000"
-    (-0.0) as text is "0"
+    expect neg_big as text is "-10000000000000000000"
+    expect (-0.0) as text is "0"
 end
 `
 	report, err := RunChecks(src)
@@ -917,8 +917,8 @@ to check_param_and_field vx items
     outer_seen = 0
     field_seen = 0
     for each in items
-        check vx is not 100 -> -1
-        check it.vx is not 5 -> -2
+        if vx is not 100 -> -1
+        if it.vx is not 5 -> -2
         outer_seen = vx
         field_seen = it.vx
     end
@@ -934,14 +934,14 @@ test "no implicit field injection in loop"
     outer_seen = 0
     field_seen = 0
     for each in ps
-        vx is 100
-        it.vx is 5
+        expect vx is 100
+        expect it.vx is 5
         outer_seen = vx
         field_seen = it.vx
     end
-    outer_seen is 100
-    field_seen is 5
-    check_param_and_field 100 ps is 1005
+    expect outer_seen is 100
+    expect field_seen is 5
+    expect check_param_and_field 100 ps is 1005
 end
 `
 	report, err := RunChecks(src)
@@ -1143,7 +1143,7 @@ say mixed 2
 	// 4. Block scope in check effect block keeps newly assigned variables local to the branch.
 	checkArrowLeakSrc := `
 to describe x
-    check x > 0
+    if x > 0
         r = "pos"
     end
     -> "got {r}"
@@ -1156,7 +1156,7 @@ say describe 1
 
 	checkElseLeakSrc := `
 to describe x
-    check x > 0
+    if x > 0
         r = "pos"
     else
         r = "non-pos"
@@ -1173,7 +1173,7 @@ say describe 0
 	checkUpdateLocalSrc := `
 to describe x
     r = "non-pos"
-    check x > 0
+    if x > 0
         r = "pos"
     end
     -> "got {r}"
@@ -1215,13 +1215,13 @@ end
 
 func TestIssue8CheckFormsArrowSemanticsAndTopLevelValueError(t *testing.T) {
 	// 1. Parse-time rejection of unclosed effect check and bare rules inside verdict table.
-	bareSingle := "x = 1\ncheck x > 0\n"
-	if _, err := ParseProgram(bareSingle); err == nil || !strings.Contains(err.Error(), "'check' block is missing 'end'") {
+	bareSingle := "x = 1\nif x > 0\n"
+	if _, err := ParseProgram(bareSingle); err == nil || !strings.Contains(err.Error(), "'if' block is missing 'end'") {
 		t.Fatalf("expected parse error for unclosed check effect block, got: %v", err)
 	}
 
-	bareBlock := "x = 1\ncheck\n    x > 0\nend\n"
-	if _, err := ParseProgram(bareBlock); err == nil || !strings.Contains(err.Error(), "Expected condition expression after 'check'") {
+	bareBlock := "x = 1\nif\n    x > 0\nend\n"
+	if _, err := ParseProgram(bareBlock); err == nil || !strings.Contains(err.Error(), "Expected condition expression after 'if'") {
 		t.Fatalf("expected parse error for bare check verdict block, got: %v", err)
 	}
 
@@ -1232,7 +1232,7 @@ func TestIssue8CheckFormsArrowSemanticsAndTopLevelValueError(t *testing.T) {
 to count_a words
     cnt = 0
     for each in words
-        check it is "a"
+        if it is "a"
             cnt = cnt + 1
         end
     end
@@ -1241,7 +1241,7 @@ end
 
 to first_big xs
     for each in xs
-        check it > 1 -> it
+        if it > 1 -> it
     end
     -> 0
 end
@@ -1261,7 +1261,7 @@ say first_big nums
 
 	// 3. Top-level value after `->` is rejected statically (both when true and when false).
 	for _, xVal := range []string{"1", "0"} {
-		topValSrc := "x = " + xVal + "\ncheck x > 0 -> \"A\"\n"
+		topValSrc := "x = " + xVal + "\nif x > 0 -> \"A\"\n"
 		if _, err := EvalProgram(topValSrc, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "Cannot use '-> <value>' at top level") {
 			t.Fatalf("expected top-level check value error (x=%s), got: %v", xVal, err)
 		}
@@ -1269,7 +1269,7 @@ say first_big nums
 
 	// Top-level effect block works cleanly.
 	var topOut bytes.Buffer
-	if _, err := EvalProgram("x = 1\ncheck x > 0\n    say \"ok\"\nend\n", &topOut); err != nil {
+	if _, err := EvalProgram("x = 1\nif x > 0\n    say \"ok\"\nend\n", &topOut); err != nil {
 		t.Fatalf("expected top-level check effect block to succeed, got: %v", err)
 	}
 	if got := strings.TrimSpace(topOut.String()); got != "ok" {
@@ -1427,11 +1427,11 @@ end
 # Fibonacci with loop range 1 100, seq.(it.index - 1), and check -> end
 seq = sequence 0, 1
 for each in range 1 100
-    check it.index <= 2
+    if it.index <= 2
         say "seed:{at it.index in seq}"
     else
         next = at it.index - 1 in seq + at it.index - 2 in seq
-        check next > 25 -> stop
+        if next > 25 -> stop
         seq = append seq next
     end
 end
@@ -1452,11 +1452,11 @@ say at count seq in seq
 to find_first_over limit xs
     found = -1
     for each in xs
-        check it <= limit
+        if it <= limit
             say "small:{it}"
         else
             found = it
-            check it > 0 -> stop
+            if it > 0 -> stop
         end
     end
     -> found + 100
@@ -1469,7 +1469,7 @@ pairs = sequence as text
 for each in range 1 2
     outer = it
     for each in range 10 12
-        check it is 11 -> stop
+        if it is 11 -> stop
         pairs = append pairs "{outer}:{it}:{it.index}"
     end
 end
@@ -1519,13 +1519,13 @@ say at 2 in pairs
 		},
 		{
 			name: "arrow stop at top level",
-			src:  "x = 1\ncheck x > 0 -> stop\n",
-			want: "'-> stop' can only be used inside a 'loop' or 'take' block",
+			src:  "x = 1\nif x > 0 -> stop\n",
+			want: "'-> stop' can only be used inside a 'loop', 'for each in', or 'take' block",
 		},
 		{
-			name: "arrow return in value-returning function",
-			src:  "to f x\n    check x > 0 -> return\n    -> x\nend\n",
-			want: "Cannot use '-> return' inside value-returning function 'f'",
+			name: "arrow end in value-returning function",
+			src:  "to f x\n    if x > 0 -> end\n    -> x\nend\n",
+			want: "Cannot use '-> end' inside value-returning function 'f'",
 		},
 		{
 			name: "def field named index",
@@ -1576,7 +1576,7 @@ to sum_squares xs
 end
 
 to fib n
-    check n <= 1 -> n
+    if n <= 1 -> n
     -> fib (n - 1) + fib (n - 2)
 end
 
@@ -1647,7 +1647,7 @@ for each in range 1 3 say it end
 		},
 		{
 			name: "param collides with builtin before later read",
-			src:  "to f type\n  check type is \"a\" -> 1\n  -> 0\nend\n",
+			src:  "to f type\n  if type is \"a\" -> 1\n  -> 0\nend\n",
 			want: "TypeError at line 1",
 		},
 		{
@@ -1795,10 +1795,10 @@ end
 test "data-driven rules and error blocks"
     a = 10
     b = 3
-    a - b >= 0
-    a + b <= 20
-    safe_div 10 2 is not error
-    safe_div 1 0 is error
+    expect a - b >= 0
+    expect a + b <= 20
+    expect safe_div 10 2 is not error
+    expect safe_div 1 0 is error
 
     cases = sequence as div_case with
         a = 10, b = 2
@@ -1806,13 +1806,13 @@ test "data-driven rules and error blocks"
     end
 
     for each in cases
-        it.a >= 1
-        it.b >= 0
+        expect it.a >= 1
+        expect it.b >= 0
     end
 
-    safe_div 1 0 ->
-        error.type is "RuntimeError"
-        error.message is "Division by zero"
+    expect safe_div 1 0 ->
+        expect error.type is "RuntimeError"
+        expect error.message is "Division by zero"
     end
 end
 `
@@ -1839,8 +1839,8 @@ end
 test "Calculator rules"
     a = 150
     b = 170
-    a + b <= 299
-    a + b is 320
+    expect a + b <= 299
+    expect a + b is 320
 end
 
 test "Error handling"
@@ -1849,9 +1849,9 @@ test "Error handling"
     end
 
     for each in cases
-        safe_div it.a it.b ->
-            error.type is "RuntimeError"
-            error.message is "Zero division"
+        expect safe_div it.a it.b ->
+            expect error.type is "RuntimeError"
+            expect error.message is "Zero division"
         end
     end
 end
@@ -1878,7 +1878,7 @@ end
 	wantFirst := "FAIL  test \"Calculator rules\" (tests/discount.ease:14)\n" +
 		"  11 | test \"Calculator rules\"\n" +
 		"   . |     ...\n" +
-		"  14 |     a + b <= 299\n" +
+		"  14 |     expect a + b <= 299\n" +
 		"     |     -> a = 150, b = 170 (320 <= 299)\n"
 	if failedOutputs[0] != wantFirst {
 		t.Fatalf("first failure format mismatch:\ngot:\n%s\nwant:\n%s", failedOutputs[0], wantFirst)
@@ -1888,9 +1888,9 @@ end
 		"  18 | test \"Error handling\"\n" +
 		"   . |     ...\n" +
 		"  23 |     for each in cases\n" +
-		"  24 |         safe_div it.a it.b ->\n" +
+		"  24 |         expect safe_div it.a it.b ->\n" +
 		"   . |             ...\n" +
-		"  26 |             error.message is \"Zero division\"\n" +
+		"  26 |             expect error.message is \"Zero division\"\n" +
 		"     |             -> error.message = \"Division by zero\", it = div_case(a: 1, b: 0)\n"
 	if failedOutputs[1] != wantSecond {
 		t.Fatalf("second failure format mismatch:\ngot:\n%s\nwant:\n%s", failedOutputs[1], wantSecond)
@@ -1904,13 +1904,13 @@ end
 	}{
 		{
 			name: "trailing raises expression",
-			src:  "test \"x\"\n    1 / 0 raises \"Division by zero\"\nend\n",
+			src:  "test \"x\"\n    expect 1 / 0 raises \"Division by zero\"\nend\n",
 			want: "SyntaxError",
 		},
 		{
 			name: "legacy top-level check label",
 			src:  "check \"math\"\n    1 is 1\nend\n",
-			want: "Top-level 'check \"...\"' test blocks were removed",
+			want: "'check' was replaced: use 'if' for conditions/guards, or 'expect' for assertions inside 'test' blocks",
 		},
 		{
 			name: "error outside error block",
@@ -1925,7 +1925,7 @@ end
 	}
 
 	// Error block when expression succeeds must fail.
-	noErrSrc := "test \"no err\"\n    10 / 2 ->\n        error.type is \"RuntimeError\"\n    end\nend\n"
+	noErrSrc := "test \"no err\"\n    expect 10 / 2 ->\n        expect error.type is \"RuntimeError\"\n    end\nend\n"
 	noErrRep, err := RunChecks(noErrSrc)
 	if err != nil || noErrRep.Failed != 1 {
 		t.Fatalf("expected 1 failed check when error block succeeds, got rep=%+v err=%v", noErrRep, err)
@@ -1966,15 +1966,15 @@ test "where filters and batch-with using it"
     end
 
     # Single-line where inside test assertion (no parens needed around where-clause!)
-    orders where it.status is "paid" and it.amount > 50 is expected_orders
+    expect orders where it.status is "paid" and it.amount > 50 is expected_orders
 
     # Multi-line where block with it.index
     tail_paid = orders where
         it.status is "paid"
         it.index >= 4
     end
-    count tail_paid is 1
-    (first in tail_paid).id is 4
+    expect count tail_paid is 1
+    expect (first in tail_paid).id is 4
 
     # Union narrowing inside where
     e1 = ErrorMessage with code = 404, message = "Not Found"
@@ -1985,8 +1985,8 @@ test "where filters and batch-with using it"
     items = append items e2
 
     server_errs = items where it is ErrorMessage and it.code >= 500
-    count server_errs is 1
-    first in server_errs is e2
+    expect count server_errs is 1
+    expect first in server_errs is e2
 
     # Batch update using it and it.index
     cloud = sequence as particle with
@@ -1994,13 +1994,13 @@ test "where filters and batch-with using it"
         x = 20, vx = -3
     end
     moved = update cloud with x = it.x + it.vx
-    (first in moved).x is 15
-    (at 2 in moved).x is 17
-    (first in cloud).x is 10
+    expect (first in moved).x is 15
+    expect (at 2 in moved).x is 17
+    expect (first in cloud).x is 10
 
     indexed = update cloud with x = it.index * 100
-    (first in indexed).x is 100
-    (at 2 in indexed).x is 200
+    expect (first in indexed).x is 100
+    expect (at 2 in indexed).x is 200
 end
 `
 	report, err := RunChecks(src)
@@ -2060,22 +2060,22 @@ say 10 + 32
 say "a" + "b"
 
 test "strict + operator happy and negative cases"
-  ("hello " + "world") is "hello world"
-  (10 + 32) is 42
-  ((sequence 1, 2) + (sequence 3, 4)) is (sequence 4, 6)
-  ("41" + 1) is error
-  (1 + "41") is error
-  ("user: " + user) is error
-  ("items: " + (sequence 1, 2)) is error
-  ((sequence "a") + "b") is error
-  (bad_add "41" 1) is error
-  ("41" + 1) ->
-    error.type is "TypeError"
-    error.message is "Cannot add text and number with '+'"
+  expect ("hello " + "world") is "hello world"
+  expect (10 + 32) is 42
+  expect ((sequence 1, 2) + (sequence 3, 4)) is (sequence 4, 6)
+  expect ("41" + 1) is error
+  expect (1 + "41") is error
+  expect ("user: " + user) is error
+  expect ("items: " + (sequence 1, 2)) is error
+  expect ((sequence "a") + "b") is error
+  expect (bad_add "41" 1) is error
+  expect ("41" + 1) ->
+    expect error.type is "TypeError"
+    expect error.message is "Cannot add text and number with '+'"
   end
-  (1 + "41") ->
-    error.type is "TypeError"
-    error.message is "Cannot add number and text with '+'"
+  expect (1 + "41") ->
+    expect error.type is "TypeError"
+    expect error.message is "Cannot add number and text with '+'"
   end
 end
 `
@@ -2121,27 +2121,27 @@ func TestBuiltinsFloorRoundUpperLowerSliceAndDidYouMean(t *testing.T) {
 txt = "äöü€!"
 
 test "math, text, and slice built-ins"
-  (floor 3.9) is 3
-  (floor -1.2) is -2
-  (round 3.5) is 4
-  (round 3.4) is 3
-  (upper "hello äöü") is "HELLO ÄÖÜ"
-  (lower "HELLO ÄÖÜ") is "hello äöü"
-  (slice nums 1 3) is (sequence 10, 20, 30)
-  (slice nums 1 1) is (sequence 10)
-  (slice nums -5 2) is (sequence 10, 20)
-  (slice nums 2 99) is (sequence 20, 30, 40)
-  (slice nums 3 1) is (sequence 0) where it > 0
-  (slice nums 0 0) is (sequence 0) where it > 0
-  (slice nums 5 9) is (sequence 0) where it > 0
-  (slice txt 1 4) is "äöü€"
-  (slice txt 1 1) is "ä"
-  (slice txt -1 2) is "äö"
-  (slice txt 3 10) is "ü€!"
-  (slice "" 1 3) is ""
-  (slice "abc" 1.5 2) is error
-  (floor "x") is error
-  (upper 123) is error
+  expect (floor 3.9) is 3
+  expect (floor -1.2) is -2
+  expect (round 3.5) is 4
+  expect (round 3.4) is 3
+  expect (upper "hello äöü") is "HELLO ÄÖÜ"
+  expect (lower "HELLO ÄÖÜ") is "hello äöü"
+  expect (slice nums 1 3) is (sequence 10, 20, 30)
+  expect (slice nums 1 1) is (sequence 10)
+  expect (slice nums -5 2) is (sequence 10, 20)
+  expect (slice nums 2 99) is (sequence 20, 30, 40)
+  expect (slice nums 3 1) is (sequence 0) where it > 0
+  expect (slice nums 0 0) is (sequence 0) where it > 0
+  expect (slice nums 5 9) is (sequence 0) where it > 0
+  expect (slice txt 1 4) is "äöü€"
+  expect (slice txt 1 1) is "ä"
+  expect (slice txt -1 2) is "äö"
+  expect (slice txt 3 10) is "ü€!"
+  expect (slice "" 1 3) is ""
+  expect (slice "abc" 1.5 2) is error
+  expect (floor "x") is error
+  expect (upper 123) is error
 end
 `
 	report, err := RunChecks(src)
@@ -2164,7 +2164,7 @@ end
 	}
 
 	// Recursion limit message and hint
-	recSrc := "to down n\n  check n <= 0 -> 0\n  -> down (n - 1)\nend\nsay down 300\n"
+	recSrc := "to down n\n  if n <= 0 -> 0\n  -> down (n - 1)\nend\nsay down 300\n"
 	if _, err := EvalProgram(recSrc, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "Maximum recursion depth (256) exceeded") || !strings.Contains(err.Error(), "use a 'loop' over 'range'") {
 		t.Fatalf("expected recursion limit (256) message and loop hint, got: %v", err)
 	}
@@ -2184,11 +2184,11 @@ end
 }
 
 func TestErgonomicParserHintsForMultilineArrowCheckAndLoopExpr(t *testing.T) {
-	multilineCheck := "x = 1\ncheck x > 0 ->\n  say x\nend\n"
+	multilineCheck := "x = 1\nif x > 0 ->\n  say x\nend\n"
 	if _, err := ParseProgram(multilineCheck); err == nil ||
-		!strings.Contains(err.Error(), "Single-line 'check <cond> -> <value | end>' cannot span multiple lines") ||
-		!strings.Contains(err.Error(), "Start the value expression on the same line right after '->'") {
-		t.Fatalf("expected multiline single-line check hint, got: %v", err)
+		!strings.Contains(err.Error(), "Single-line 'if <cond> -> <value | stop | end>' cannot span multiple lines") ||
+		!strings.Contains(err.Error(), "Start the action on the same line right after '->'") {
+		t.Fatalf("expected multiline single-line if hint, got: %v", err)
 	}
 
 	loopExpr := "xs = for each in range 1 3\n  it * 2\nend\n"
@@ -2202,10 +2202,10 @@ func TestErgonomicParserHintsForMultilineArrowCheckAndLoopExpr(t *testing.T) {
 func TestNotTypecheckAndCanonicalAsConversions(t *testing.T) {
 	// Static TypeError for `not <non-condition>`
 	for _, bad := range []string{
-		"check not 42\n  say 1\nend\n",
-		"check not \"hi\"\n  say 1\nend\n",
-		"x = 1\ncheck not x\n  say 1\nend\n",
-		"check not (count (sequence 1, 2))\n  say 1\nend\n",
+		"if not 42\n  say 1\nend\n",
+		"if not \"hi\"\n  say 1\nend\n",
+		"x = 1\nif not x\n  say 1\nend\n",
+		"if not (count (sequence 1, 2))\n  say 1\nend\n",
 	} {
 		if _, err := ParseProgram(bad); err == nil || !strings.Contains(err.Error(), "'not' requires a condition") {
 			t.Fatalf("expected static TypeError for %q, got: %v", bad, err)
@@ -2213,14 +2213,14 @@ func TestNotTypecheckAndCanonicalAsConversions(t *testing.T) {
 	}
 
 	// Runtime error test inside `test` block + canonical `as text` / `as number`
-	src := `test "not condition check and canonical conversions"
-  (42 as text) is "42"
-  ("42" as number) is 42
-  ("abc" as number) is error
-  (not 42) is error
-  (not 42) ->
-    error.type is "TypeError"
-    error.message is "'not' requires a condition, got number"
+	src := `test "not condition if and canonical conversions"
+  expect (42 as text) is "42"
+  expect ("42" as number) is 42
+  expect ("abc" as number) is error
+  expect (not 42) is error
+  expect (not 42) ->
+    expect error.type is "TypeError"
+    expect error.message is "'not' requires a condition, got number"
   end
 end
 `
@@ -2244,7 +2244,7 @@ func TestInfiniteLoopWithExitCondition(t *testing.T) {
 	// Happy path: command loop reading stdin with `it.index` and exiting on `"quit"`
 	cmdSrc := `loop
   cmd = ask "> "
-  check cmd is "quit" -> stop
+  if cmd is "quit" -> stop
   say "{it.index}:{cmd}"
 end
 say "bye"
@@ -2261,13 +2261,13 @@ say "bye"
 	fnSrc := `to find_first_over limit
   n = 1
   loop
-    check n > limit -> n
+    if n > limit -> n
     n = n + it.index
   end
 end
 
 test "infinite loop inside function"
-  find_first_over 5 is 7
+  expect find_first_over 5 is 7
 end
 `
 	report, err := RunChecks(fnSrc)
@@ -2281,7 +2281,7 @@ end
 	// Negative test: infinite loop with no exit condition
 	if _, err := ParseProgram("loop\n  say it.index\nend\n"); err == nil ||
 		!strings.Contains(err.Error(), "Infinite 'loop' has no exit condition") ||
-		!strings.Contains(err.Error(), "check <condition> -> stop") {
+		!strings.Contains(err.Error(), "if <condition> -> stop") {
 		t.Fatalf("expected infinite loop exit condition TypeError, got: %v", err)
 	}
 }
@@ -2290,7 +2290,7 @@ func TestHalfValueReturningFunctionRejected(t *testing.T) {
 	badLoop := `
 to find_even xs
   for each in xs
-    check it % 2 is 0 -> it
+    if it % 2 is 0 -> it
     say it
   end
 end
@@ -2309,7 +2309,7 @@ end
 	badTake := `
 to drain_until_zero ch
   take ch
-    check it is 0 -> it
+    if it is 0 -> it
     say it
   end
 end
@@ -2321,7 +2321,7 @@ end
 	okEndExit := `
 to print_until_zero xs
   for each in xs
-    check it is 0 -> stop
+    if it is 0 -> stop
     say it
   end
 end
@@ -2333,7 +2333,7 @@ end
 	okConsistentReturn := `
 to find_even_or_zero xs
   for each in xs
-    check it % 2 is 0 -> it
+    if it % 2 is 0 -> it
   end
   -> 0
 end
@@ -2368,13 +2368,13 @@ raw_msg = '{"text": "from json"}' as json
 decoded_msg = raw_msg as Message
 
 test "number, text, list work as record field names"
-    s.number is 4
-    s.state is "occupied"
-    m.text is "hello"
-    td.sequence is sequence 10, 20
-    decoded_seat.number is 7
-    decoded_seat.state is "free"
-    decoded_msg.text is "from json"
+    expect s.number is 4
+    expect s.state is "occupied"
+    expect m.text is "hello"
+    expect td.sequence is sequence 10, 20
+    expect decoded_seat.number is 7
+    expect decoded_seat.state is "free"
+    expect decoded_msg.text is "from json"
 end
 `
 	report, err := RunChecks(src)
@@ -2406,7 +2406,7 @@ end
 def BookingResult = CinemaHall | BookingRejected
 
 to book_seat ok
-    check ok is 1 -> CinemaHall with rows = sequence 10, 20
+    if ok is 1 -> CinemaHall with rows = sequence 10, 20
     -> BookingRejected with reason = "full"
 end
 
@@ -2414,17 +2414,17 @@ to first_row hall
     -> first in hall.rows
 end
 
-test "check effect blocks and union narrowing in test blocks"
+test "if effect blocks and union narrowing in test blocks"
     r1 = book_seat 1
-    r1 is CinemaHall
-    first_row r1 is 10
-    at 2 in r1.rows is 20
+    expect r1 is CinemaHall
+    expect first_row r1 is 10
+    expect at 2 in r1.rows is 20
 
     r2 = book_seat 0
-    check r2 is BookingRejected
-        r2.reason is "full"
+    if r2 is BookingRejected
+        expect r2.reason is "full"
     else
-        1 is 0
+        expect 1 is 0
     end
 end
 `
@@ -2436,26 +2436,24 @@ end
 		t.Fatalf("expected 4 passed / 0 failed checks, got %d passed / %d failed: %+v", report.Passed, report.Failed, report.Results)
 	}
 
-	// Single-line `check` or verdict table inside `test` must report a clear SyntaxError.
-	wantMsg := "Single-line 'check' is not used in 'test'"
-	for _, bad := range []string{
-		"test \"bad\"\n  check 1 is 1 -> 2\nend\n",
-		"test \"bad\"\n  check\n    1 is 1 -> 2\n  end\nend\n",
-	} {
-		if _, err := ParseProgram(bad); err == nil || !strings.Contains(err.Error(), wantMsg) {
-			t.Fatalf("expected error containing %q for %q, got: %v", wantMsg, bad, err)
-		}
+	// Single-line `if ... ->` inside `test` must report a clear SyntaxError.
+	wantMsg := "Single-line 'if ... ->' is not used in 'test'"
+	if _, err := ParseProgram("test \"bad\"\n  if 1 is 1 -> 2\nend\n"); err == nil || !strings.Contains(err.Error(), wantMsg) {
+		t.Fatalf("expected error containing %q, got: %v", wantMsg, err)
+	}
+	if _, err := ParseProgram("test \"bad\"\n  if\n    1 is 1 -> 2\n  end\nend\n"); err == nil || !strings.Contains(err.Error(), "Expected condition expression after 'if'") {
+		t.Fatalf("expected condition error for bare 'if', got: %v", err)
 	}
 }
 
 func TestElseAfterSingleLineCheckAndContinueHints(t *testing.T) {
-	elseSrc := "to f x\n  check x > 0 -> 1\n  else\n    -> 0\n  end\nend\n"
-	wantElseHint := "Single-line 'check <cond> -> <val>' cannot be followed by 'else'"
+	elseSrc := "to f x\n  if x > 0 -> 1\n  else\n    -> 0\n  end\nend\n"
+	wantElseHint := "Single-line 'if <cond> -> <val>' cannot be followed by 'else'"
 	if _, err := ParseProgram(elseSrc); err == nil || !strings.Contains(err.Error(), wantElseHint) {
 		t.Fatalf("expected hint %q, got: %v", wantElseHint, err)
 	}
 
-	contSrc := "for each in range 1 3\n  check it is 2\n    continue\n  end\n  say it\nend\n"
+	contSrc := "for each in range 1 3\n  if it is 2\n    continue\n  end\n  say it\nend\n"
 	wantContHint := "Ease has no 'continue' keyword; wrap the remaining loop body in 'check <inverted_cond> ... end' instead."
 	if _, err := ParseProgram(contSrc); err == nil || !strings.Contains(err.Error(), wantContHint) {
 		t.Fatalf("expected hint %q, got: %v", wantContHint, err)
@@ -2470,18 +2468,18 @@ nums = sequence 13, 16
 empty_json = '[]' as json
 
 to check_dynamic_bad xs item
-  check contains xs item
+  if contains xs item
     -> "yes"
   end
   -> "no"
 end
 
 test "runtime contains on atomic lists and error tests"
-  contains nums 16
-  not (contains nums 99)
-  contains roles "guest"
-  not (contains empty_json "nope")
-  (check_dynamic_bad (sequence "a", "b") 32) is error
+  expect contains nums 16
+  expect not (contains nums 99)
+  expect contains roles "guest"
+  expect not (contains empty_json "nope")
+  expect (check_dynamic_bad (sequence "a", "b") 32) is error
 end
 `
 	if _, err := ParseProgram(src); err != nil {
@@ -2549,22 +2547,22 @@ say sum_catalog
 func TestVoidProcArrowReturnAndNestedLoopUnwind(t *testing.T) {
 	src := `
 to log_nonzero x
-    check x is 0 -> return
+    if x is 0 -> end
     say x
 end
 
 to find_first_gt limit
     for each in range 1 5
-        check it > limit
+        if it > limit
             say "found:{it}"
-            -> return
+            -> end
         end
     end
     say "none"
 end
 
 for each in range 1 5
-    check it is 3
+    if it is 3
         log_nonzero 0
     else
         log_nonzero it
@@ -2638,27 +2636,27 @@ func TestQuantifiersEvalShortCircuitAndEmpty(t *testing.T) {
 	src := `
 # Short-circuit: second element (0) would divide by zero if evaluated!
 xs = sequence 2, 0
-check any xs where (10 / it) is 5
+if any xs where (10 / it) is 5
     say "any_short"
 end
-check none xs where (10 / it) is 5
+if none xs where (10 / it) is 5
     say "bad"
 else
     say "none_short"
 end
 
 empty = sequence as number
-check any empty where it > 0
+if any empty where it > 0
     say "bad_empty_any"
 else
     say "empty_any_false"
 end
-check none empty where it > 0
+if none empty where it > 0
     say "empty_none_true"
 end
 
 nums = sequence 10, 20, 30
-check 1 is 1 and any nums where it.index is 2 and it is 20
+if 1 is 1 and any nums where it.index is 2 and it is 20
     say "idx_ok"
 end
 `

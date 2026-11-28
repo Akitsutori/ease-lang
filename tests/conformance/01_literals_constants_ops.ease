@@ -19,14 +19,14 @@ esc_txt = "line1\t\"ok\"\\\{1\}"
 interp_txt = "v={first_val}:{mod_res}"
 
 test "literals, constants, ops, and strings"
-    eval_constants 3 is 28
-    neg_num + sub_res is 6
-    mod_res is 2
-    div_res is 4.5
-    math_sum is 26
-    raw_txt is 'raw\n\{stay\}'
-    contains esc_txt "ok"
-    interp_txt is "v=15:2"
+    expect eval_constants 3 is 28
+    expect neg_num + sub_res is 6
+    expect mod_res is 2
+    expect div_res is 4.5
+    expect math_sum is 26
+    expect raw_txt is 'raw\n\{stay\}'
+    expect contains esc_txt "ok"
+    expect interp_txt is "v=15:2"
 end
 
 say "{eval_constants 3}|{math_sum}|{interp_txt}"
