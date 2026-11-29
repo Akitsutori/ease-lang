@@ -988,6 +988,46 @@ func TestGridM43Errors(t *testing.T) {
 			src:  "g = grid width 2 height 2 of 0\nsay g with width = 5\n",
 			want: "TypeError",
 		},
+		{
+			name: "uncast JSON + hole in returns number rejected",
+			src: `to bad_age raw returns number
+  m = raw as json
+  -> 0 + (get m "age")
+end
+say bad_age '{}'
+`,
+			want: "Cannot verify return value matches declared type 'number'",
+		},
+		{
+			name: "polymorphic my_sum called with grid of text rejected at call site",
+			src: `to my_sum items returns number
+  total = 0
+  if items is grid
+    for each in items
+      total = total + it.value
+    end
+  end
+  if items is sequence
+    for each in items
+      total = total + it
+    end
+  end
+  -> total
+end
+say my_sum (grid width 2 height 2 of "bad")
+`,
+			want: "TypeError",
+		},
+		{
+			name: "sum on grid of text rejected statically",
+			src:  "say sum (grid width 2 height 2 of \"a\")\n",
+			want: "TypeError",
+		},
+		{
+			name: "avg on grid of text rejected statically",
+			src:  "say avg (grid width 2 height 2 of \"a\")\n",
+			want: "TypeError",
+		},
 	}
 
 	for _, tc := range cases {

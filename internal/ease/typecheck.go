@@ -1290,10 +1290,6 @@ func (v *typeValidator) inferExprTypeState(e Expr) varTypeState {
 				if leftSt.exactBaseType == "number" && rightSt.exactBaseType == "number" {
 					return varTypeState{exactNonRecord: true, exactBaseType: "number"}
 				}
-				if (leftSt.exactBaseType == "number" && !hasConcreteTypeInfo(rightSt)) ||
-					(rightSt.exactBaseType == "number" && !hasConcreteTypeInfo(leftSt)) {
-					return varTypeState{exactNonRecord: true, exactBaseType: "number"}
-				}
 				return varTypeState{exactNonRecord: true}
 			}
 			return varTypeState{exactNonRecord: true, exactBaseType: "number"}
@@ -1486,10 +1482,12 @@ func (v *typeValidator) inferExprTypeState(e Expr) varTypeState {
 
 func (v *typeValidator) inferIterableElemState(iter Expr) varTypeState {
 	st := v.inferExprTypeState(iter)
+	fromParam := st.isParam || st.fromParam
 	if st.isGrid() {
 		return varTypeState{
 			isGridCell:       true,
 			gridCellElemType: st.listElemType,
+			fromParam:        fromParam && (st.listElemType == "" || st.listElemType == "any"),
 		}
 	}
 	if st.isMap() {
@@ -1497,10 +1495,15 @@ func (v *typeValidator) inferIterableElemState(iter Expr) varTypeState {
 			isMapEntry:      true,
 			mapEntryKeyType: st.mapKeyType,
 			mapEntryValType: st.listElemType,
+			fromParam:       fromParam && (st.mapKeyType == "" || st.mapKeyType == "any" || st.listElemType == "" || st.listElemType == "any"),
 		}
 	}
 	if st.listElemType != "" {
-		return v.typeStateFromName(st.listElemType)
+		elem := v.typeStateFromName(st.listElemType)
+		if fromParam && (st.listElemType == "any" || !hasConcreteTypeInfo(elem)) {
+			elem.fromParam = true
+		}
+		return elem
 	}
 	if st.unionName != "" {
 		return varTypeState{unionName: st.unionName}
@@ -1508,7 +1511,7 @@ func (v *typeValidator) inferIterableElemState(iter Expr) varTypeState {
 	if st.exactRecord != "" {
 		return varTypeState{exactRecord: st.exactRecord}
 	}
-	return varTypeState{}
+	return varTypeState{fromParam: fromParam}
 }
 
 func (v *typeValidator) checkContainsCall(ex *CallExpr) error {
@@ -2310,7 +2313,7 @@ func (v *typeValidator) checkExpr(e Expr) error {
 					ex.Col,
 					v.source,
 					fmt.Sprintf("Cannot use '%s' on unordered map", ex.Kind),
-					"Use 'get <map> <key> [or <fallback>]' to look up a key, or 'keys <map>' / 'values <map>'.",
+					"Use 'get <map> <key> [or <fallback>]' to look up a key, or 'keys <map>' / '<map> as bag'.",
 				)
 			}
 			if tSt.isGrid() {
@@ -4697,7 +4700,9 @@ func (v *typeValidator) exprDependsOnUnspecializedParam(e Expr) bool {
 	case *IdentExpr:
 		for sc := v.scope; sc != nil; sc = sc.parent {
 			if st, ok := sc.vars[ex.Name]; ok {
-				return (st.isParam || st.fromParam) && !hasConcreteTypeInfo(st)
+				return (st.isParam || st.fromParam) && (!hasConcreteTypeInfo(st) ||
+					(st.isGridCell && (st.gridCellElemType == "" || st.gridCellElemType == "any")) ||
+					(st.isMapEntry && (st.mapEntryKeyType == "" || st.mapEntryKeyType == "any" || st.mapEntryValType == "" || st.mapEntryValType == "any")))
 			}
 		}
 		return false
