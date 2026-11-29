@@ -153,6 +153,23 @@ func FormatValue(v Value) string {
 		return fmt.Sprintf("map(%s)", strings.Join(parts, ", "))
 	case *MapEntryValue:
 		return fmt.Sprintf("(%s -> %s)", FormatValue(val.Key), FormatValue(val.Val))
+	case *GridValue:
+		rows := make([]string, 0, val.Height)
+		for y := 1; y <= val.Height; y++ {
+			cells := make([]string, 0, val.Width)
+			for x := 1; x <= val.Width; x++ {
+				cv, _ := val.At(x, y)
+				if s, ok := cv.(string); ok {
+					cells = append(cells, strconv.Quote(s))
+				} else {
+					cells = append(cells, FormatValue(cv))
+				}
+			}
+			rows = append(rows, strings.Join(cells, " "))
+		}
+		return fmt.Sprintf("grid(%dx%d: %s)", val.Width, val.Height, strings.Join(rows, " | "))
+	case *GridCellValue:
+		return fmt.Sprintf("cell(x: %s, y: %s, value: %s)", FormatValue(val.X), FormatValue(val.Y), FormatValue(val.Val))
 	case *UnionValue:
 		return fmt.Sprintf("%s(%s)", val.TypeName, strings.Join(formatUnionOptions(val.Values), " | "))
 	case *ModuleValue:
@@ -215,6 +232,10 @@ func TypeName(v Value) string {
 		return "map"
 	case *MapEntryValue:
 		return "map entry"
+	case *GridValue:
+		return "grid"
+	case *GridCellValue:
+		return "grid_cell"
 	case *UnionValue:
 		return val.TypeName
 	case *ModuleValue:
@@ -257,6 +278,9 @@ func matchesEaseType(v Value, typeName string) bool {
 			return true
 		}
 		_, ok := v.(*RawMapValue)
+		return ok
+	case "grid":
+		_, ok := v.(*GridValue)
 		return ok
 	default:
 		if rec, ok := v.(*RecordValue); ok {
@@ -331,6 +355,12 @@ func ValuesEqual(a, b Value) bool {
 	case *MapValue:
 		vb, ok := b.(*MapValue)
 		return ok && va.Equals(vb)
+	case *GridValue:
+		vb, ok := b.(*GridValue)
+		return ok && va.Equals(vb)
+	case *GridCellValue:
+		vb, ok := b.(*GridCellValue)
+		return ok && va.X == vb.X && va.Y == vb.Y && ValuesEqual(va.Val, vb.Val)
 	default:
 		return false
 	}

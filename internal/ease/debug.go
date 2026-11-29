@@ -364,6 +364,14 @@ func (dc *DebugController) allocVarRefLocked(val Value) int {
 		if v == nil || v.Len() == 0 {
 			return 0
 		}
+	case *GridValue:
+		if v == nil || v.Len() == 0 {
+			return 0
+		}
+	case *GridCellValue:
+		if v == nil {
+			return 0
+		}
 	case *InboxValue:
 		if v == nil {
 			return 0
@@ -473,6 +481,23 @@ func (dc *DebugController) Variables(varRef int) []DebugVariable {
 			out = append(out, dc.toDebugVarLocked(kLabel, ent.Value))
 		}
 		return out
+	case *GridValue:
+		out := make([]DebugVariable, 0, t.Len()+2)
+		out = append(out,
+			DebugVariable{Name: "width", Value: strconv.Itoa(t.Width), Type: "number"},
+			DebugVariable{Name: "height", Value: strconv.Itoa(t.Height), Type: "number"},
+		)
+		t.ForEachRowMajor(func(x, y int, el Value) bool {
+			out = append(out, dc.toDebugVarLocked(fmt.Sprintf("%d,%d", x, y), el))
+			return true
+		})
+		return out
+	case *GridCellValue:
+		return []DebugVariable{
+			dc.toDebugVarLocked("x", t.X),
+			dc.toDebugVarLocked("y", t.Y),
+			dc.toDebugVarLocked("value", t.Val),
+		}
 	case *InboxValue:
 		return []DebugVariable{
 			{Name: "element_type", Value: t.ElemType, Type: "text"},

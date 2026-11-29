@@ -465,6 +465,17 @@ func instantiateRecordValue(v Value) Value {
 		})
 		return res
 	}
+	if gv, ok := v.(*GridValue); ok && gv != nil {
+		elems := make([]Value, 0, gv.Len())
+		gv.Cells.ForEach(func(_ int, el Value) bool {
+			elems = append(elems, instantiateRecordValue(el))
+			return true
+		})
+		return &GridValue{ElemType: gv.ElemType, Width: gv.Width, Height: gv.Height, Cells: NewSequence(gv.ElemType, elems...)}
+	}
+	if gc, ok := v.(*GridCellValue); ok && gc != nil {
+		return &GridCellValue{X: gc.X, Y: gc.Y, Val: instantiateRecordValue(gc.Val)}
+	}
 	rec, ok := v.(*RecordValue)
 	if !ok || rec == nil || !rec.IsPrototype {
 		return v

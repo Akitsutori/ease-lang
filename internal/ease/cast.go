@@ -80,7 +80,18 @@ func matchesListElemType(v Value, elemType string, env *Env) bool {
 		}
 		_, ok := v.(*RawMapValue)
 		return ok
+	case "grid":
+		_, ok := v.(*GridValue)
+		return ok
 	default:
+		if strings.HasPrefix(elemType, "grid<") && strings.HasSuffix(elemType, ">") {
+			gv, ok := v.(*GridValue)
+			if !ok {
+				return false
+			}
+			inner := elemType[5 : len(elemType)-1]
+			return gv.ElemType == "" || gv.ElemType == "any" || gv.ElemType == inner
+		}
 		if strings.HasPrefix(elemType, "map<") && strings.HasSuffix(elemType, ">") {
 			mv, ok := v.(*MapValue)
 			if !ok {
@@ -660,6 +671,11 @@ func (ev *Evaluator) castValue(e *CastExpr, targetVal Value, env *Env) (Value, e
 				res = res.Include(ent.Value)
 			}
 			return res, nil
+		case *GridValue:
+			if bad := c.firstNonHashable(); bad != nil {
+				return nil, newError("TypeError", line, col, ev.source, fmt.Sprintf("Cannot convert grid of %s to 'set'; value %s is not hashable", c.ElemType, FormatValue(bad)), "Only text, number, unions, sequences/sets/bags of hashables, and immutable def-records without inbox/map fields can be extracted with 'as set'.")
+			}
+			return c.ToSet(), nil
 		case *MapValue:
 			if bad := firstNonHashableMapValue(c); bad != nil {
 				return nil, newError("TypeError", line, col, ev.source, fmt.Sprintf("Cannot convert map of %s to 'set'; value %s is not hashable", c.ValType, FormatValue(bad)), "Only text, number, unions, sequences/sets/bags of hashables, and immutable def-records without inbox/map fields can be extracted with 'as set'.")
@@ -681,6 +697,11 @@ func (ev *Evaluator) castValue(e *CastExpr, targetVal Value, env *Env) (Value, e
 			return NewBag(c.ElemType, c.ToSlice()...), nil
 		case *SetValue:
 			return NewBag(c.ElemType, c.ToSortedSlice()...), nil
+		case *GridValue:
+			if bad := c.firstNonHashable(); bad != nil {
+				return nil, newError("TypeError", line, col, ev.source, fmt.Sprintf("Cannot convert grid of %s to 'bag'; value %s is not hashable", c.ElemType, FormatValue(bad)), "Only text, number, unions, sequences/sets/bags of hashables, and immutable def-records without inbox/map fields can be extracted with 'as bag'.")
+			}
+			return c.ToBag(), nil
 		case *MapValue:
 			if bad := firstNonHashableMapValue(c); bad != nil {
 				return nil, newError("TypeError", line, col, ev.source, fmt.Sprintf("Cannot convert map of %s to 'bag'; value %s is not hashable", c.ValType, FormatValue(bad)), "Only text, number, unions, sequences/sets/bags of hashables, and immutable def-records without inbox/map fields can be extracted with 'as bag'.")

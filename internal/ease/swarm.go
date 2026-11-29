@@ -50,6 +50,19 @@ func freezeValueForParallel(v Value, seen map[any]bool) {
 			freezeValueForParallel(fv, seen)
 			return true
 		})
+	case *GridValue:
+		if val == nil || seen[val] {
+			return
+		}
+		seen[val] = true
+		val.Cells.ForEach(func(_ int, el Value) bool {
+			freezeValueForParallel(el, seen)
+			return true
+		})
+	case *GridCellValue:
+		if val != nil {
+			freezeValueForParallel(val.Val, seen)
+		}
 	case *ModuleValue:
 		if val == nil || seen[val] || val.Env == nil {
 			return

@@ -458,6 +458,11 @@ func valueToTypedStub(val Value) string {
 			return "map of " + v.ValType + " by " + v.KeyType
 		}
 		return "map of text by text"
+	case *GridValue:
+		if v.ElemType != "" && v.ElemType != "any" {
+			return fmt.Sprintf("grid width %d height %d of %s", v.Width, v.Height, valueToTypedStub(v.Cells.At(0)))
+		}
+		return fmt.Sprintf("grid width %d height %d of 0", v.Width, v.Height)
 	case *RecordValue:
 		return v.TypeName
 	case *UnionValue:

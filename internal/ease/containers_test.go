@@ -3,6 +3,7 @@ package ease
 import (
 	"fmt"
 	"math"
+	"strings"
 	"sync"
 	"testing"
 )
@@ -397,5 +398,96 @@ func TestPersistentMapHAMT(t *testing.T) {
 	}
 	if vs.Len() != 2 || vs.CountOf(float64(1)) != 1 || vs.CountOf(float64(2)) != 1 {
 		t.Fatalf("unexpected values bag: %v", vs)
+	}
+}
+
+func TestGridValueRuntimeStructure(t *testing.T) {
+	if _, err := NewGridFill("number", 0, 3, 0.0); err == nil {
+		t.Fatal("expected error for width 0")
+	}
+	if _, err := NewGridFill("number", 3, 0, 0.0); err == nil {
+		t.Fatal("expected error for height 0")
+	}
+	if _, err := NewGridFill("number", maxListSize, 2, 0.0); err == nil {
+		t.Fatal("expected overflow-safe size error")
+	}
+
+	g, err := NewGridFill("number", 4, 3, 0.0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if g.Len() != 12 || g.Width != 4 || g.Height != 3 {
+		t.Fatalf("unexpected dims: %+v", g)
+	}
+	g2, ok := g.Set(2, 3, 7.0)
+	if !ok {
+		t.Fatal("Set in bounds failed")
+	}
+	if v, _ := g.At(2, 3); v != 0.0 {
+		t.Fatalf("original grid was mutated: %v", v)
+	}
+	if v, _ := g2.At(2, 3); v != 7.0 {
+		t.Fatalf("expected 7 at (2,3), got %v", v)
+	}
+	if idx := g2.index(2, 3); idx != 9 {
+		t.Fatalf("expected row-major index 9, got %d", idx)
+	}
+	if _, ok := g2.At(5, 1); ok {
+		t.Fatal("x out of bounds should fail")
+	}
+	if _, ok := g2.Set(1, 4, 1.0); ok {
+		t.Fatal("y out of bounds should fail")
+	}
+	if g2.CountOf(0.0) != 11 || !g2.Contains(7.0) || g2.Contains(8.0) {
+		t.Fatal("CountOf/Contains mismatch")
+	}
+
+	// Equality, hash, compare
+	g3, _ := g.Set(2, 3, 7.0)
+	if !g2.Equals(g3) || HashValue(g2) != HashValue(g3) || CompareValues(g2, g3) != 0 {
+		t.Fatal("structurally equal grids must be equal, hash-equal and compare 0")
+	}
+	if g.Equals(g2) || CompareValues(g, g2) >= 0 {
+		t.Fatal("different grids must differ")
+	}
+	other, _ := NewGridFill("number", 3, 4, 0.0)
+	if g.Equals(other) {
+		t.Fatal("grids with different dimensions must differ")
+	}
+
+	// Row-major iteration order
+	var order []string
+	small, _ := NewGridFromRows("number", [][]Value{{1.0, 2.0}, {3.0, 4.0}})
+	small.ForEachRowMajor(func(x, y int, v Value) bool {
+		order = append(order, fmt.Sprintf("%d,%d=%v", x, y, v))
+		return true
+	})
+	if strings.Join(order, " ") != "1,1=1 2,1=2 1,2=3 2,2=4" {
+		t.Fatalf("unexpected iteration order: %v", order)
+	}
+	if _, err := NewGridFromRows("number", [][]Value{{1.0, 2.0}, {3.0}}); err == nil {
+		t.Fatal("expected ragged-row error")
+	}
+	if _, err := NewGridFromRows("number", nil); err == nil {
+		t.Fatal("expected empty-grid error")
+	}
+
+	// ToBag / ToSet
+	dup, _ := NewGridFromRows("number", [][]Value{{1.0, 1.0}, {2.0, 1.0}})
+	if b := dup.ToBag(); b.CountOf(1.0) != 3 || b.Len() != 4 {
+		t.Fatalf("unexpected bag: %v", FormatValue(b))
+	}
+	if s := dup.ToSet(); s.Len() != 2 || !s.Contains(2.0) {
+		t.Fatalf("unexpected set: %v", FormatValue(s))
+	}
+
+	// Cells
+	c1 := &GridCellValue{X: 1, Y: 2, Val: "a"}
+	c2 := &GridCellValue{X: 1, Y: 2, Val: "a"}
+	if !ValuesEqual(c1, c2) || HashValue(c1) != HashValue(c2) || CompareValues(c1, c2) != 0 {
+		t.Fatal("equal cells must be equal")
+	}
+	if TypeName(g) != "grid" || TypeName(c1) != "grid_cell" || !matchesEaseType(g, "grid") {
+		t.Fatal("type names mismatch")
 	}
 }
