@@ -1,9 +1,9 @@
 # ==============================================================================
-# Eintrittskontrolle: to...end, check-Guards, Typprüfung (is / is not),
+# Eintrittskontrolle: to...end, if-Guards, Typprüfung (is / is not),
 # test-Blöcke, ask und String-Interpolation
 # ==============================================================================
 
-to allow_entry name age
+to allow_entry name age returns text
     if name is not text  -> "Name muss Text sein"
     if name is ""        -> "Name darf nicht leer sein"
     if age is not number -> "Alter muss eine Zahl sein"
@@ -13,7 +13,7 @@ to allow_entry name age
     -> "Willkommen {name}, du darfst rein!"
 end
 
-to validate_vip code age
+to validate_vip code age returns text
     if code is not text      -> "invalid"
     if code is not "VIP2026" -> "invalid"
     if age is not number     -> "invalid"

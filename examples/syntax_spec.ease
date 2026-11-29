@@ -38,8 +38,8 @@ end
 hero = player with name = "Aria", hp = 80
 ko   = hero with hp = 0, state = "KO"
 
-# 4. Guards & Verzweigung (`check` / `else`)
-to classify n
+# 4. Guards & Verzweigung (`if` / `else`)
+to classify n returns text
     if n is 0 -> "zero"
     if n > 0  -> "positive"
     -> "non-positive"

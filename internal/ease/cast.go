@@ -961,6 +961,44 @@ func coerceToTemplate(val Value, template Value, env *Env, path string, fromCSV 
 			elems = append(elems, item)
 		}
 		return NewSequence(outElemType, elems...), nil
+	case *SetValue:
+		var rawElems []Value
+		switch v := val.(type) {
+		case *SetValue:
+			rawElems = v.ToSortedSlice()
+		case *SequenceValue:
+			rawElems = v.ToSlice()
+		default:
+			return nil, fmt.Errorf("Field '%s' expected set or JSON array, got %s", path, structuredTypeName(val))
+		}
+		if tmpl.ElemType != "" {
+			elems, err := coerceTypedListElements(rawElems, tmpl.ElemType, env, path)
+			if err != nil {
+				return nil, err
+			}
+			return NewSet(tmpl.ElemType, elems...), nil
+		}
+		return NewSet(tmpl.ElemType, rawElems...), nil
+	case *BagValue:
+		var rawElems []Value
+		switch v := val.(type) {
+		case *BagValue:
+			rawElems = v.ToSortedSlice()
+		case *SequenceValue:
+			rawElems = v.ToSlice()
+		default:
+			return nil, fmt.Errorf("Field '%s' expected bag or JSON array, got %s", path, structuredTypeName(val))
+		}
+		if tmpl.ElemType != "" {
+			elems, err := coerceTypedListElements(rawElems, tmpl.ElemType, env, path)
+			if err != nil {
+				return nil, err
+			}
+			return NewBag(tmpl.ElemType, elems...), nil
+		}
+		return NewBag(tmpl.ElemType, rawElems...), nil
+	case *MapValue:
+		return coerceRawMapToTypedMap(val, tmpl.KeyType, tmpl.ValType, env, path)
 	default:
 		return val, nil
 	}
@@ -1260,14 +1298,22 @@ formatMapRows:
 }
 
 func (ev *Evaluator) castToTypedMap(targetVal Value, keyType, valType string, line, col int, env *Env) (*MapValue, error) {
+	mv, err := coerceRawMapToTypedMap(targetVal, keyType, valType, env, "")
+	if err != nil {
+		return nil, newError("TypeError", line, col, ev.source, err.Error(), "Ensure JSON object keys are text and all values match the declared map type.")
+	}
+	return mv, nil
+}
+
+func coerceRawMapToTypedMap(targetVal Value, keyType, valType string, env *Env, pathPrefix string) (*MapValue, error) {
 	if keyType != "text" {
 		u, isU := lookupUnion(env, keyType)
 		if !isU {
-			return nil, newError("TypeError", line, col, ev.source, fmt.Sprintf("JSON map keys must be 'text' (or a text union), got %q", keyType), "Use 'as map of <Val> by text'.")
+			return nil, fmt.Errorf("JSON map keys must be 'text' (or a text union), got %q", keyType)
 		}
 		for _, opt := range u.Values {
 			if _, isStr := opt.(string); !isStr && opt != BaseTypeValue("text") {
-				return nil, newError("TypeError", line, col, ev.source, fmt.Sprintf("JSON map keys must be 'text' (or a text union), got %q", keyType), "Use 'as map of <Val> by text'.")
+				return nil, fmt.Errorf("JSON map keys must be 'text' (or a text union), got %q", keyType)
 			}
 		}
 	}
@@ -1277,56 +1323,57 @@ func (ev *Evaluator) castToTypedMap(targetVal Value, keyType, valType string, li
 		res.ValIsBoolUnion = true
 	}
 
+	keyLabel := func(kStr string) string {
+		if pathPrefix == "" {
+			return kStr
+		}
+		return pathPrefix + "." + kStr
+	}
+
 	coerceVal := func(kStr string, rawV Value) (Value, error) {
+		kl := keyLabel(kStr)
 		if rawV == nil {
-			return nil, newError(
-				"TypeError",
-				line,
-				col,
-				ev.source,
-				fmt.Sprintf("Map key %q has null (none) value; expected %s", kStr, valType),
-				"Remove null values or provide concrete values in JSON before casting 'as map of ...'.",
-			)
+			return nil, fmt.Errorf("Map key %q has null (none) value; expected %s", kl, valType)
 		}
 		switch valType {
 		case "number":
 			n, ok := rawV.(float64)
 			if !ok {
-				return nil, newError("TypeError", line, col, ev.source, fmt.Sprintf("Map key %q expected number, got %s (%s)", kStr, TypeName(rawV), FormatValue(rawV)), "Ensure all JSON values match the declared value type.")
+				return nil, fmt.Errorf("Map key %q expected number, got %s (%s)", kl, TypeName(rawV), FormatValue(rawV))
 			}
 			return n, nil
 		case "text":
 			s, ok := rawV.(string)
 			if !ok {
-				return nil, newError("TypeError", line, col, ev.source, fmt.Sprintf("Map key %q expected text, got %s (%s)", kStr, TypeName(rawV), FormatValue(rawV)), "Ensure all JSON values match the declared value type.")
+				return nil, fmt.Errorf("Map key %q expected text, got %s (%s)", kl, TypeName(rawV), FormatValue(rawV))
 			}
 			return s, nil
 		default:
 			if strings.HasPrefix(valType, "map<") && strings.HasSuffix(valType, ">") {
 				if subK, subV, ok := splitMapTypeArgs(valType[4 : len(valType)-1]); ok {
-					return ev.castToTypedMap(rawV, subK, subV, line, col, env)
+					return coerceRawMapToTypedMap(rawV, subK, subV, env, kl)
 				}
 			}
 			if strings.HasPrefix(valType, "sequence<") && strings.HasSuffix(valType, ">") {
 				inner := valType[9 : len(valType)-1]
 				lv, ok := rawV.(*SequenceValue)
 				if !ok {
-					return nil, newError("TypeError", line, col, ev.source, fmt.Sprintf("Map key %q expected sequence of %s, got %s", kStr, inner, TypeName(rawV)), "Ensure all JSON values match the declared value type.")
+					return nil, fmt.Errorf("Map key %q expected sequence of %s, got %s", kl, inner, TypeName(rawV))
 				}
-				elems, err := coerceTypedListElements(lv.ToSlice(), inner, env, kStr)
+				elems, err := coerceTypedListElements(lv.ToSlice(), inner, env, kl)
 				if err != nil {
-					return nil, newError("TypeError", line, col, ev.source, fmt.Sprintf("Map key %q invalid sequence: %s", kStr, err.Error()), "Ensure all JSON values match the declared value type.")
+					return nil, fmt.Errorf("Map key %q invalid sequence: %s", kl, err.Error())
 				}
 				return NewSequence(inner, elems...), nil
 			}
 			protoVal, found := lookupTypeInEnv(env, valType)
 			if !found {
-				return nil, newError("TypeError", line, col, ev.source, fmt.Sprintf("Unknown value type %q in 'as map of'", valType), "Use 'number', 'text', a 'def' record, or a union.")
+				return nil, fmt.Errorf("Unknown value type %q in 'as map of'", valType)
 			}
 			if union, isUnion := protoVal.(*UnionValue); isUnion {
-				coerced, cErr := coerceToUnionOptions(rawV, union.Values, env, kStr)
+				coerced, cErr := coerceToUnionOptions(rawV, union.Values, env, kl)
 				if cErr != nil {
-					return nil, newError("TypeError", line, col, ev.source, fmt.Sprintf("Map key %q invalid value %s for union %q: %s", kStr, FormatValue(rawV), valType, cErr.Error()), fmt.Sprintf("Ensure all values match union %q.", valType))
+					return nil, fmt.Errorf("Map key %q invalid value %s for union %q: %s", kl, FormatValue(rawV), valType, cErr.Error())
 				}
 				return coerced, nil
 			}
@@ -1336,15 +1383,15 @@ func (ev *Evaluator) castToTypedMap(targetVal Value, keyType, valType string, li
 				}
 				subMap, ok := rawV.(*RawMapValue)
 				if !ok || subMap == nil {
-					return nil, newError("TypeError", line, col, ev.source, fmt.Sprintf("Map key %q expected %s object, got %s", kStr, valType, TypeName(rawV)), fmt.Sprintf("Ensure all JSON values match 'def %s'.", valType))
+					return nil, fmt.Errorf("Map key %q expected %s object, got %s", kl, valType, TypeName(rawV))
 				}
-				mapped, mapErr := mapToRecord(subMap.Fields, proto, env, kStr, subMap.FromCSV)
+				mapped, mapErr := mapToRecord(subMap.Fields, proto, env, kl, subMap.FromCSV)
 				if mapErr != nil {
-					return nil, newError("TypeError", line, col, ev.source, mapErr.Error(), fmt.Sprintf("Ensure all fields declared in 'def %s' are present with matching types.", valType))
+					return nil, mapErr
 				}
 				return mapped, nil
 			}
-			return nil, newError("TypeError", line, col, ev.source, fmt.Sprintf("Unsupported value type %q in 'as map of'", valType), "")
+			return nil, fmt.Errorf("Unsupported value type %q in 'as map of'", valType)
 		}
 	}
 
@@ -1356,7 +1403,7 @@ func (ev *Evaluator) castToTypedMap(targetVal Value, keyType, valType string, li
 		for _, k := range m.Order {
 			if keyType != "text" {
 				if u, ok := lookupUnion(env, keyType); ok && !valueInUnion(k, u) {
-					return nil, newError("TypeError", line, col, ev.source, fmt.Sprintf("Map key %q is not valid for union %q", k, keyType), "")
+					return nil, fmt.Errorf("Map key %q is not valid for union %q", k, keyType)
 				}
 			}
 			cv, err := coerceVal(k, m.Fields[k])
@@ -1377,7 +1424,7 @@ func (ev *Evaluator) castToTypedMap(targetVal Value, keyType, valType string, li
 		m.ForEachSorted(func(k, v Value) bool {
 			ks, isStr := k.(string)
 			if !isStr {
-				convErr = newError("TypeError", line, col, ev.source, fmt.Sprintf("Map key expected text, got %s", TypeName(k)), "")
+				convErr = fmt.Errorf("Map key expected text, got %s", TypeName(k))
 				return false
 			}
 			cv, err := coerceVal(ks, v)
@@ -1393,13 +1440,6 @@ func (ev *Evaluator) castToTypedMap(targetVal Value, keyType, valType string, li
 		}
 		return res, nil
 	default:
-		return nil, newError(
-			"TypeError",
-			line,
-			col,
-			ev.source,
-			fmt.Sprintf("Cannot convert %s to 'map of %s by %s'", TypeName(targetVal), valType, keyType),
-			"Parse JSON text first ('data = raw as json'), then convert with 'data as map of <Val> by text'.",
-		)
+		return nil, fmt.Errorf("Cannot convert %s to 'map of %s by %s'", TypeName(targetVal), valType, keyType)
 	}
 }

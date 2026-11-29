@@ -40,7 +40,7 @@ test "scalar, union, and numeric union cast fallbacks"
   expect ("bad" as number or second_try) is 12
 end
 
-test "batch list fallback conversions and downstream pipelines"
+test "batch sequence fallback conversions and downstream pipelines"
   raw_nums = sequence "10", "bad", "25", "nope"
   nums = raw_nums as number or 0
   expect nums is sequence 10, 0, 25, 0

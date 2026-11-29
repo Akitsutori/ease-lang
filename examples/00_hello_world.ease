@@ -1,6 +1,6 @@
 # Minimalbeispiel: Hallo Welt mit String-Interpolation
 
-to greet name i
+to greet name i returns text
     -> "Hallo {name}, willkommen bei ease!{i}"
 end
 

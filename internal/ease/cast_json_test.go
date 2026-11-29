@@ -725,3 +725,54 @@ say dyn_lvl "nope" "TYPO"
 		}
 	})
 }
+
+func TestJSONRecordWithEmbeddedContainers(t *testing.T) {
+	src := `
+def Flag = "true" | "false"
+
+def Pos
+    x = 0
+    y = 0
+end
+
+def Snapshot
+    tags    = set of text
+    counts  = bag of number
+    players = map of Pos by text
+    flags   = map of Flag by text
+end
+
+raw = '{"tags": ["a", "b", "a"], "counts": [1, 2, 1], "players": {"ada": {"x": 14, "y": 28}}, "flags": {"dark": true, "beta": false}}'
+parsed = raw as json
+snap = parsed as Snapshot
+encoded = snap as json
+encoded_map = encoded as json
+reparsed = encoded_map as Snapshot
+
+test "embedded map, set, and bag fields roundtrip via JSON"
+    expect size snap.tags is 2
+    expect contains snap.tags "a"
+    expect count snap.counts 1 is 2
+    expect (get snap.players "ada").x is 14
+    expect (get snap.players "ada").y is 28
+    expect get snap.flags "dark" is "true"
+    expect get snap.flags "beta" is "false"
+    expect contains encoded "true"
+    expect (get reparsed.players "ada").x is 14
+    expect get reparsed.flags "dark" is "true"
+
+    bad_null = '{"tags": ["a"], "counts": [1], "players": {"ada": null}, "flags": {}}' as json
+    expect bad_null as Snapshot is error
+
+    bad_set = '{"tags": [123], "counts": [1], "players": {}, "flags": {}}' as json
+    expect bad_set as Snapshot is error
+end
+`
+	report, err := RunChecksFromFile(src, "cast_embedded.ease")
+	if err != nil {
+		t.Fatalf("RunChecksFromFile failed: %v", err)
+	}
+	if report.Failed != 0 || report.Passed != 12 {
+		t.Fatalf("unexpected report: passed=%d failed=%d\n%+v", report.Passed, report.Failed, report.Results)
+	}
+}

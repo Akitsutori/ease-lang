@@ -1,0 +1,97 @@
+# Feature 17: Persistent Sets & Bags (`set`, `bag`, HAMT operations)
+
+def item
+  name = ""
+  qty  = 1
+end
+
+to tag_count tags returns number
+  -> size tags
+end
+
+test "set literals, deduplication, and membership"
+  s = set "ease", "go", "ease", "wasm"
+  expect s is set
+  expect size s is 3
+  expect (contains s "ease")
+  expect not (contains s "rust")
+
+  empty_nums = set of number
+  expect empty_nums is set
+  expect size empty_nums is 0
+
+  s2 = include empty_nums 10
+  s3 = include s2 20
+  s4 = include s3 10
+  expect size s4 is 2
+  expect (contains s4 10)
+  expect (contains s4 20)
+  expect size empty_nums is 0
+
+  s5 = exclude s4 10
+  expect size s5 is 1
+  expect not (contains s5 10)
+  expect (contains s5 20)
+  expect tag_count s is 3
+end
+
+test "set merge and record elements"
+  a = set 1, 2, 3
+  b = set 3, 4, 5
+  merged = merge a b
+  expect size merged is 5
+  expect (contains merged 1)
+  expect (contains merged 4)
+
+  p1 = item with name = "Key", qty = 1
+  p2 = item with name = "Key", qty = 1
+  p3 = item with name = "Map", qty = 2
+  inv = set p1, p2, p3
+  expect size inv is 2
+  expect (contains inv p2)
+end
+
+test "bag literals, multiplicities, and merge"
+  b = bag "ada", "ada", "bob"
+  expect b is bag
+  expect size b is 3
+  expect count b "ada" is 2
+  expect count b "bob" is 1
+  expect count b "lin" is 0
+  expect (contains b "ada")
+
+  b2 = include b "bob"
+  expect count b2 "bob" is 2
+  expect size b2 is 4
+
+  b3 = exclude b2 "ada"
+  expect count b3 "ada" is 1
+  expect size b3 is 3
+
+  empty_b = bag of text
+  expect size empty_b is 0
+
+  x = bag "a", "a", "b"
+  y = bag "a", "b", "b"
+  xy = merge x y
+  expect count xy "a" is 3
+  expect count xy "b" is 3
+  expect size xy is 6
+end
+
+test "set and bag pipelines"
+  nums = set 10, 20, 30, 40
+  big = filter nums where it >= 25
+  expect big is set
+  expect size big is 2
+  expect (contains big 30)
+
+  doubled = for each in nums -> it * 2
+  expect doubled is bag
+  expect sum doubled is 200
+
+  b = bag 1, 1, 2, 3
+  expect any b where it is 2
+  expect none b where it > 10
+  expect none b where it <= 0
+end

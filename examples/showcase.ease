@@ -2,11 +2,11 @@
 # Ease Canonical Showcase
 # Complete, runnable reference for Ease's strict, bracket-free core:
 #   - Constants, records (`def`), immutable `with`, and closed unions
-#   - One-liner `to`, value functions (immutable params), and `void` procedures
-#   - Two-form `check` only (`check <cond> -> <val|end>` & `check <cond> ... end`)
+#   - One-liner `->`, value functions (`returns`), and `void` procedures
+#   - Two-form `if` only (`if <cond> -> <val|stop>` & `if <cond> ... end`)
 #   - Sequential union rest-narrowing & exhaustive union functions
 #   - Pattern matching (`match ... end`) with typed captures & explicit `->`
-#   - 1-based lists, `where`, `contains`, `loop`, `swarm loop`, and `inbox`/`spawn`
+#   - Persistent `sequence`, `set`, `bag`, `map`, `filter ... where`, `for each in`, `swarm for each in`, and `inbox`/`spawn`
 #   - Strict `as json` / `as <def>` boundaries & `as <type> or <fallback>`
 # ==============================================================================
 
@@ -30,7 +30,7 @@ def account
 end
 
 # 2. Pure Function & Void Procedure
-to with_tax net
+to with_tax net returns number
     -> round (net * (1 + tax_rate) * 100) / 100
 end
 
@@ -38,8 +38,8 @@ to announce tag msg
     say "[{tag}] {msg}"
 end
 
-# 3. Two-Form `check` Guards & Sequential Union Exhaustiveness / Rest-Narrowing
-to greet user
+# 3. Two-Form `if` Guards & Sequential Union Exhaustiveness / Rest-Narrowing
+to greet user returns text
     if user is not account       -> "Invalid account"
     if user.role is not role     -> "Unknown role"
     if user.state is "inactive"  -> "Account inactive"
@@ -48,14 +48,14 @@ to greet user
 end
 
 # Exhaustive sequential union check (no dummy trailing `->` needed)
-to describe_outcome res
+to describe_outcome res returns text
     if res is "OK"         -> "Processed successfully"
     if res is "RETRY"      -> "Temporary retry requested"
     if res is ErrorMessage -> "Error {res.code}: {res.message}"
 end
 
 # Rest-narrowing after exiting Form 2 guard: `res` is narrowed to `ErrorMessage`
-to error_code_or_zero res
+to error_code_or_zero res returns number
     if res is not ErrorMessage
         -> 0
     end
@@ -63,7 +63,7 @@ to error_code_or_zero res
 end
 
 # 4. Pattern Matching (`match`) with Typed Captures & Explicit `->` in `else`
-to parse_port line
+to parse_port line returns number
     port = match line
         "PORT={p as number}" -> p
         else
@@ -72,14 +72,14 @@ to parse_port line
     -> port
 end
 
-to extract_admin_names lines
+to extract_admin_names lines returns sequence of text
     -> match lines
         "admin:{name}" -> name
     end
 end
 
-# 5. Loops, 1-Based Lists, `where`, `contains` & Immutable Parameters
-to sum_squares nums
+# 5. Loops, Sequences, `where`, `contains` & Immutable Parameters
+to sum_squares nums returns number
     total = 0
     for each in nums
         total = total + (it * it)
@@ -87,7 +87,7 @@ to sum_squares nums
     -> total
 end
 
-to first_over limit nums
+to first_over limit nums returns number
     found = 0
     for each in nums
         if it > limit
@@ -95,7 +95,7 @@ to first_over limit nums
             -> stop
         end
     end
-    -> found
+    -> found as number
 end
 
 # 6. Background Worker (`spawn` + `inbox`)
@@ -110,7 +110,7 @@ end
 # ==============================================================================
 # Built-in Unit Tests (`ease test examples/showcase.ease`)
 # ==============================================================================
-test "Records, Unions, Two-Form check & Rest-Narrowing"
+test "Records, Unions, Two-Form if & Rest-Narrowing"
     ada = account with name = "Ada", role = "admin", points = 10
     bob = account with name = "Bob", role = "member", state = "inactive"
     guest = account with state = "active"
@@ -130,7 +130,7 @@ test "Records, Unions, Two-Form check & Rest-Narrowing"
     expect (account with role = "root") is error
 end
 
-test "Pattern Matching, Lists, where, contains & Loops"
+test "Pattern Matching, Sequences, where, contains & Loops"
     expect parse_port "PORT=9000" is 9000
     expect parse_port "HOST=localhost" is 8080
 
@@ -187,6 +187,29 @@ test "JSON Boundaries, Fallbacks & Concurrency"
         acc = acc + it
     end
     expect acc is 30
+end
+
+test "Sets, Bags, Maps & JSON Map Bridge"
+    tags = set "ease", "persistent", "ease"
+    expect size tags is 2
+    expect contains tags "ease"
+
+    votes = bag "ada", "ada", "lin"
+    expect count votes "ada" is 2
+    expect size votes is 3
+
+    scores = map of number by text
+        "Ada" -> 10
+        "Bob" -> 25
+    end
+    scores = insert scores "Lin" 30
+    scores = update scores "Ada" 15
+    expect get scores "Ada" is 15
+    expect contains scores "Lin"
+
+    raw_scores = '{"Ada": 100, "Bob": 85}' as json
+    typed_scores = raw_scores as map of number by text
+    expect get typed_scores "Ada" is 100
 end
 
 # ==============================================================================

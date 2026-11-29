@@ -45,8 +45,8 @@ say log_line handled
 
 Look closely at the counter beside you:
 - **`def` describes things; `to` describes verbs.** Records (`guest_note`), closed unions (`RequestKind`, `SlipStatus`), and persistent containers (`sequence`, `set`, `bag`, `map of <Val> by <Key>`) have no methods inside them; `to` functions take space-separated inputs without outer parentheses or commas, and optional return contracts (`to add a b returns number ... end`, `returns sequence of guest_note`, `returns map of number by text`) are enforced both statically and at runtime.
-- **`with` always makes a fresh copy; `loop ... ->` projects lists.** Both `slip` (still `"waiting"`) and `handled` (`"done"`) stay alive without locking or cloning boilerplate, and declarative list pipelines like `loop users where it.active -> it.name` transform data without imperative `append` loops.
-- **No `bool`, no `if`, no `null`.** Choices are explicit words checked with `is`, existential list checks read like English (`any items where it.urgent`, `none tasks where it.status is not "done"`), and in `log_line` the compiler makes sure you never forget a status — or misspell `"done"` as `"doen"`.
+- **`with` always makes a fresh copy; `for each in ... ->` projects sequences.** Both `slip` (still `"waiting"`) and `handled` (`"done"`) stay alive without locking or cloning boilerplate, and declarative pipelines like `for each in (filter users where it.active) -> it.name` transform data without imperative `append` loops.
+- **No `bool`, no `null`.** Choices are explicit words checked with `is`, existential sequence checks read like English (`any items where it.urgent`, `none tasks where it.status is not "done"`), and in `log_line` the compiler makes sure you never forget a status — or misspell `"done"` as `"doen"`.
 
 ---
 
@@ -181,13 +181,13 @@ Before the sun comes up, you paint the Midnight Inn itself — a pointed roof ag
 ```ease
 import screen
 
-to lantern_x tick
+to lantern_x tick returns number
     phase = (tick % 120) - 60
-    400 + ((abs phase) - 30)
+    -> 400 + ((abs phase) - 30)
 end
 
 to paint_hotel win
-    loop
+    for each in range 1 3600
         lx = lantern_x it.index
         shapes = sequence of screen.shape
         shapes = append shapes (screen.triangle with x1 = 190, y1 = 220, x2 = 400, y2 = 110, x3 = 610, y3 = 220, color = "indigo")
@@ -196,9 +196,11 @@ to paint_hotel win
         shapes = append shapes (screen.box with x = 265, y = 265, width = 70, height = 75, color = "black", style = "outline", stroke = 3)
         shapes = append shapes (screen.line with x1 = 400, y1 = 370, x2 = lx, y2 = 435, width = 3, color = "silver")
         shapes = append shapes (screen.circle with x = lx, y = 435, size = 12, color = "orange")
-        shapes = append shapes (screen.label with x = 250, y = 55, content = "MIDNIGHT INN (ESC OR X TO LEAVE)", size = 16, color = "cream")
+        labels = sequence of screen.label with
+            x = 250, y = 55, content = "MIDNIGHT INN (ESC OR X TO LEAVE)", size = 16, color = "cream"
+        end
 
-        sc = screen.scene with background = "midnight", shapes = shapes
+        sc = screen.scene with background = "midnight", shapes = shapes, labels = labels
         raw = screen:present win sc
         parsed_st = raw as json
         st = parsed_st as screen.frame_state

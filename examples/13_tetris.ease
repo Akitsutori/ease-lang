@@ -66,8 +66,8 @@ to spawn_blocks sp returns sequence of block
     -> out
 end
 
-to key_hit cur_keys prev k returns hit_state
-    if contains cur_keys k and not (contains prev k) -> "hit"
+to key_hit held_keys prev k returns hit_state
+    if contains held_keys k and not (contains prev k) -> "hit"
     -> "none"
 end
 
@@ -125,24 +125,20 @@ to init_world audio returns tetris_world
     end
 end
 
-to read_action cur_keys prev_keys move_cd tick returns player_action
-    if key_hit cur_keys prev_keys "r" is "hit" -> "restart"
-    if key_hit cur_keys prev_keys "m" is "hit" -> "mute"
-    if key_hit cur_keys prev_keys "p" is "hit" -> "pause"
-    if key_hit cur_keys prev_keys "space" is "hit" -> "drop"
-    if key_hit cur_keys prev_keys "up" is "hit" or key_hit cur_keys prev_keys "w" is "hit" -> "rotate"
-    if move_cd is 0 and (contains cur_keys "left" or contains cur_keys "a") -> "left"
-    if move_cd is 0 and (contains cur_keys "right" or contains cur_keys "d") -> "right"
-    if (contains cur_keys "down" or contains cur_keys "s") and (tick % 2) is 0 -> "soft_drop"
+to read_action held_keys prev_keys move_cd tick returns player_action
+    if key_hit held_keys prev_keys "r" is "hit" -> "restart"
+    if key_hit held_keys prev_keys "m" is "hit" -> "mute"
+    if key_hit held_keys prev_keys "p" is "hit" -> "pause"
+    if key_hit held_keys prev_keys "space" is "hit" -> "drop"
+    if key_hit held_keys prev_keys "up" is "hit" or key_hit held_keys prev_keys "w" is "hit" -> "rotate"
+    if move_cd is 0 and (contains held_keys "left" or contains held_keys "a") -> "left"
+    if move_cd is 0 and (contains held_keys "right" or contains held_keys "d") -> "right"
+    if (contains held_keys "down" or contains held_keys "s") and (tick % 2) is 0 -> "soft_drop"
     -> "none"
 end
 
-to tick_move_cd cur_keys w returns tetris_world
-    held_lr = "no"
-    if contains cur_keys "left" or contains cur_keys "a" or contains cur_keys "right" or contains cur_keys "d"
-        held_lr = "yes"
-    end
-    if held_lr is "no" -> w with move_cd = 0
+to tick_move_cd held_keys w returns tetris_world
+    if not (contains held_keys "left" or contains held_keys "a" or contains held_keys "right" or contains held_keys "d") -> w with move_cd = 0
     if w.move_cd > 0 -> w with move_cd = w.move_cd - 1
     -> w
 end
@@ -335,14 +331,14 @@ to run_tetris
         draw_game win w
         frame = screen:show win
         if frame.status is "closed" or contains frame.keys "escape" -> stop
-        cur_keys = frame.keys
+        held_keys = frame.keys
         prev_w = w
-        w = tick_move_cd cur_keys (w with last_event = "none")
-        action = read_action cur_keys prev_keys w.move_cd it.index
+        w = tick_move_cd held_keys (w with last_event = "none")
+        action = read_action held_keys prev_keys w.move_cd it.index
         w = handle_action w action
         w = step_gravity w
         sync_audio prev_w w
-        prev_keys = cur_keys
+        prev_keys = held_keys
     end
     synth:stop
 end

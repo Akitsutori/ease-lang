@@ -12,7 +12,7 @@ to next_particle_state next_life returns particle_state
     -> "active"
 end
 
-to update_particles items dt
+to update_particles items dt returns sequence of particle
     -> update items where it.state is "active" with
         x     = it.x + it.vx * dt
         life  = max 0 (it.life - 10 * dt)

@@ -1,4 +1,4 @@
-# Feature 11: Data-Parallel Ordered Workers (`swarm loop <iterable> ... end`)
+# Feature 11: Data-Parallel Ordered Workers (`swarm for each in <iterable> ... end`)
 
 def Order
   id     = 0
@@ -24,7 +24,7 @@ to double_range n
   end
 end
 
-test "swarm loop transforms, guards, scoping, and downstream type inference"
+test "swarm for each in transforms, guards, scoping, and downstream type inference"
   orders = sequence of Order with
     id = 10, amount = 20
     id = 20, amount = 50
@@ -46,14 +46,14 @@ test "swarm loop transforms, guards, scoping, and downstream type inference"
   expect doubled is sequence 3, 5, 7, 9
   expect sum doubled is 24
 
-  # Parenthesized swarm loop with filter & outer read-only variable
+  # Parenthesized swarm for each in with filter & outer read-only variable
   factor = 10
   filtered = filter (swarm for each in range 1 5
     -> it * factor
   end) where it >= 30
   expect filtered is sequence 30, 40, 50
 
-  # Side-effect statement form & match guard inside swarm loop
+  # Side-effect statement form & match guard inside swarm for each in
   swarm for each in (sequence "a", "b")
     say "ok:{it}"
   end
@@ -67,7 +67,7 @@ test "swarm loop transforms, guards, scoping, and downstream type inference"
   end
   expect tags is sequence "fail:disk", "pass:boot"
 
-  # Empty list fast path
+  # Empty sequence fast path
   empty = swarm for each in (sequence of number)
     -> it + 1
   end

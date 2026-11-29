@@ -1,6 +1,6 @@
 # Finale Approval-Testdatei: 05_network.ease
 # Deckt import network, fetch (GET), send (POST) sowie die strikte
-# Trennung zwischen Typ-Konformität (as) und Inhaltsvalidität (to + check) ab.
+# Trennung zwischen Typ-Konformität (as) und Inhaltsvalidität (to + if) ab.
 
 import network
 
@@ -18,11 +18,11 @@ def event
 end
 
 # 1. Stufe: Striktes Typ-Casting an der Grenze (Form via 'as' ohne stillen Fallback)
-to parse_age raw
+to parse_age raw returns number
     -> raw as number
 end
 
-# 2. Stufe: Inhaltsvalidität in der Fachlogik (Bedeutung via 'to' + 'check')
+# 2. Stufe: Inhaltsvalidität in der Fachlogik (Bedeutung via 'to' + 'if')
 to validate_age age
     if age is not number -> "Ungültiges Zahlenformat"
     if age < 0           -> "Alter kann nicht negativ sein"
@@ -30,7 +30,7 @@ to validate_age age
     -> age
 end
 
-to describe_event ev
+to describe_event ev returns text
     if ev.kind is "click" -> "click@{ev.x},{ev.y}"
     if ev.kind is "key"   -> "key:{ev.key}"
     -> "unknown"

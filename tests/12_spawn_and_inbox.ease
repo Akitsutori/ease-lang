@@ -68,7 +68,7 @@ test "spawn, typed inbox, put, take, and close"
   close done
   expect res_sum is 60
 
-  # Early exit from take via check -> stop
+  # Early exit from take via if -> stop
   nums = inbox of number
   put nums 5
   put nums 10

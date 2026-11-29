@@ -1,6 +1,6 @@
-# Fibonacci in Ease: Rekursion, check-Guards & integrierte Unit-Tests
+# Fibonacci in Ease: Rekursion, if-Guards & integrierte Unit-Tests
 
-to fib n
+to fib n returns number
     if n <= 0 -> 0
     if n is 1 -> 1
     left = fib (n - 1)

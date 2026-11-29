@@ -50,8 +50,8 @@ to close_when_done done treated worker_count
     close treated
 end
 
-to simulate_clinic arrivals
-    rooms = sequence "Room A", "Room B", "Exam 3"
+to simulate_clinic arrivals returns sequence of treatment_record
+    rooms = set "Room A", "Room B", "Exam 3"
     waiting = inbox of patient
     treated = inbox of treatment_record
     done = inbox of number
@@ -87,12 +87,8 @@ test "all clinic arrivals finish consultation with valid rooms and durations"
     charts = simulate_clinic arrivals
     expect size charts is 6
 
-    durations = sequence of number
-    for each in charts
-        expect it.minutes >= 5
-        expect it.minutes <= 30
-        durations = append durations it.minutes
-    end
+    expect none charts where it.minutes < 5 or it.minutes > 30
+    durations = for each in charts -> it.minutes
 
     expect sum durations >= 30
     expect avg durations >= 5

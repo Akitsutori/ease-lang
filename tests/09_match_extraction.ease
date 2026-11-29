@@ -52,7 +52,7 @@ test "match statements and text expressions"
   expect raw_match is "literal-ok"
 end
 
-test "list extraction, sieve semantics, rune widths, and backreferences"
+test "sequence extraction, sieve semantics, rune widths, and backreferences"
   lines = sequence "[INFO] server started (0ms)", "skip debug line", "[ERROR] disk full (99ms)", "[WARN] high load (12ms)"
   records = parse_logs lines
   expect size records is 3

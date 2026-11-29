@@ -28,21 +28,21 @@ def fetch_report
 end
 
 # 2. Verben mit zweistufiger Grenzprüfung
-to load_verified_user client user_id
+to load_verified_user client user_id returns fetch_report
     # Stufe 1: Echter HTTP-GET + Leerantwort prüfen + strikte Typ-Konformität (`as api_user`)
     raw_json = network:fetch client "/users/{user_id}"
     if raw_json is "" -> fetch_report with status = "transport_or_format_error", note = "HTTP 404, Timeout oder leere Antwort"
     parsed = raw_json as json
     raw = parsed as api_user
 
-    # Stufe 2: Fachliche Inhaltsvalidität (`check`)
+    # Stufe 2: Fachliche Inhaltsvalidität (`if`)
     if raw.name is "" -> fetch_report with status = "domain_rejected", note = "Kein Name hinterlegt"
     if raw.id > 3     -> fetch_report with status = "domain_rejected", note = "Nur Stammnutzer (ID 1-3) zugelassen"
 
     -> fetch_report with status = "ok", user = raw, note = "Verifiziert"
 end
 
-to publish_article client draft
+to publish_article client draft returns post_receipt
     if draft.title is "" -> post_receipt with id = 0
     if draft.userId <= 0 -> post_receipt with id = 0
 

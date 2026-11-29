@@ -39,11 +39,11 @@ to build_maze
     -> sequence 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 3, 2, 2, 2, 2, 2, 1, 2, 2, 2, 2, 2, 3, 1, 1, 2, 1, 1, 2, 1, 2, 1, 2, 1, 2, 1, 1, 2, 1, 1, 2, 2, 2, 2, 2, 2, 0, 2, 2, 2, 2, 2, 2, 1, 1, 2, 1, 1, 2, 1, 0, 0, 0, 1, 2, 1, 1, 2, 1, 1, 2, 2, 2, 2, 1, 0, 0, 0, 1, 2, 2, 2, 2, 1, 1, 2, 1, 1, 2, 1, 1, 0, 1, 1, 2, 1, 1, 2, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 1, 1, 2, 1, 1, 2, 1, 2, 0, 2, 1, 2, 1, 1, 2, 1, 1, 3, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 3, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1
 end
 
-to tile_idx col row
+to tile_idx col row returns number
     -> ((row - 1) * 15) + col
 end
 
-to tile_kind maze col row
+to tile_kind maze col row returns text
     if col < 1 or col > 15 -> "wall"
     if row < 1 or row > 11 -> "wall"
     cell = get maze (tile_idx col row)
@@ -51,7 +51,7 @@ to tile_kind maze col row
     -> "open"
 end
 
-to count_pellets maze
+to count_pellets maze returns number
     total = 0
     for each in maze
         if it is 2 or it is 3
@@ -61,12 +61,12 @@ to count_pellets maze
     -> total
 end
 
-to ghost_step_x maze gx gy gdx gdy px py fright
+to ghost_step_x maze gx gy gdx gdy px py fright returns number
     # Prefer continuing or turning toward/away from Pac-Man without reversing into walls
     best_dx = 0
     best_score = -9999
-    if_valid_r = tile_kind maze (gx + 1) gy
-    if if_valid_r is "open"
+    right_tile = tile_kind maze (gx + 1) gy
+    if right_tile is "open"
         dist = (abs ((gx + 1) - px)) + (abs (gy - py))
         sc = 0 - dist
         if fright > 0
@@ -82,8 +82,8 @@ to ghost_step_x maze gx gy gdx gdy px py fright
         end
     end
 
-    if_valid_l = tile_kind maze (gx - 1) gy
-    if if_valid_l is "open"
+    left_tile = tile_kind maze (gx - 1) gy
+    if left_tile is "open"
         dist = (abs ((gx - 1) - px)) + (abs (gy - py))
         sc = 0 - dist
         if fright > 0
@@ -99,8 +99,8 @@ to ghost_step_x maze gx gy gdx gdy px py fright
         end
     end
 
-    if_valid_d = tile_kind maze gx (gy + 1)
-    if if_valid_d is "open"
+    down_tile = tile_kind maze gx (gy + 1)
+    if down_tile is "open"
         dist = (abs (gx - px)) + (abs ((gy + 1) - py))
         sc = 0 - dist
         if fright > 0
@@ -116,8 +116,8 @@ to ghost_step_x maze gx gy gdx gdy px py fright
         end
     end
 
-    if_valid_u = tile_kind maze gx (gy - 1)
-    if if_valid_u is "open"
+    up_tile = tile_kind maze gx (gy - 1)
+    if up_tile is "open"
         dist = (abs (gx - px)) + (abs ((gy - 1) - py))
         sc = 0 - dist
         if fright > 0
@@ -135,12 +135,12 @@ to ghost_step_x maze gx gy gdx gdy px py fright
     -> best_dx
 end
 
-to ghost_step_y maze gx gy gdx gdy px py fright chosen_dx
+to ghost_step_y maze gx gy gdx gdy px py fright chosen_dx returns number
     if chosen_dx is not 0 -> 0
     best_dy = 0
     best_score = -9999
-    if_valid_d = tile_kind maze gx (gy + 1)
-    if if_valid_d is "open"
+    down_tile = tile_kind maze gx (gy + 1)
+    if down_tile is "open"
         dist = (abs (gx - px)) + (abs ((gy + 1) - py))
         sc = 0 - dist
         if fright > 0
@@ -154,8 +154,8 @@ to ghost_step_y maze gx gy gdx gdy px py fright chosen_dx
             best_dy = 1
         end
     end
-    if_valid_u = tile_kind maze gx (gy - 1)
-    if if_valid_u is "open"
+    up_tile = tile_kind maze gx (gy - 1)
+    if up_tile is "open"
         dist = (abs (gx - px)) + (abs ((gy - 1) - py))
         sc = 0 - dist
         if fright > 0

@@ -17,21 +17,30 @@ def room_event
     reply   = reply_target
 end
 
+def player_pos
+    x = 0
+    y = 0
+end
+
 def world_state
     moves       = 0
     messages    = 0
-    last_x      = 0
-    last_y      = 0
+    players     = map of player_pos by text
     last_player = ""
     last_chat   = ""
 end
 
-to step_world state ev
+to set_player_pos players name px py returns map of player_pos by text
+    pos = player_pos with x = px, y = py
+    if contains players name -> update players name pos
+    -> insert players name pos
+end
+
+to step_world state ev returns world_state
     if ev.kind is "status" -> state
     if ev.kind is "move" -> state with
         moves = state.moves + 1
-        last_x = ev.x
-        last_y = ev.y
+        players = set_player_pos state.players ev.player ev.x ev.y
         last_player = ev.player
     end
     -> state with
@@ -137,8 +146,10 @@ test "game server handles parallel HTTP chat/status and TCP inbox cleanly"
     decoded = parsed_status as world_state
     expect decoded.moves is 1
     expect decoded.messages is 1
-    expect decoded.last_x is 14
-    expect decoded.last_y is 28
+    expect contains decoded.players "ada"
+    ada_pos = get decoded.players "ada"
+    expect ada_pos.x is 14
+    expect ada_pos.y is 28
 
     close http_reqs
     close tcp_clients

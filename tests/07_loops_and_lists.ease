@@ -1,4 +1,4 @@
-# Feature 07: Homogene Listen (list), Punkt-Indexierung, Schleifen & if/else
+# Feature 07: Homogene Sequenzen (sequence), get/update, Schleifen & if/else
 
 def particle
     x = 0

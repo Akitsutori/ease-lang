@@ -4,28 +4,26 @@ import screen
 # Demonstrates `fps = 60`, `screen:open`, `spawn` + endless `loop`, and all 2D shapes:
 # `triangle` (roof), `box` (facade & outlined/lit windows), `line` + `circle` (swinging lantern), and `label`.
 
-to lantern_sway tick
+to lantern_sway tick returns number
     phase = (tick % 120) - 60
     -> (abs phase) - 30
 end
 
-to build_hotel_scene tick note_text
+to build_hotel_scene tick note_text returns screen.scene
     sway = lantern_sway tick
     lantern_x = 400 + sway
     lantern_y = 435
 
-    notes = sequence of screen.label
-    notes = append notes (screen.label with x = 215, y = 44, content = "THE MIDNIGHT INN (ESC OR X TO CLOSE)", size = 18, color = "cream")
-    notes = append notes (screen.label with x = 230, y = 76, content = note_text, size = 15, color = "amber")
-
-    roof = screen.triangle with x1 = 190, y1 = 220, x2 = 400, y2 = 110, x3 = 610, y3 = 220, color = "indigo", style = "solid"
-    roof_trim = screen.triangle with x1 = 190, y1 = 220, x2 = 400, y2 = 110, x3 = 610, y3 = 220, color = "silver", style = "outline", stroke = 3
+    notes = sequence of screen.label with
+        x = 215, y = 44, content = "THE MIDNIGHT INN (ESC OR X TO CLOSE)", size = 18, color = "cream"
+        x = 230, y = 76, content = note_text, size = 15, color = "amber"
+    end
 
     shapes = sequence of screen.shape
     shapes = append shapes (screen.circle with x = 685, y = 110, size = 34, color = "cream", style = "solid")
     shapes = append shapes (screen.circle with x = 685, y = 110, size = 46, color = "amber", style = "outline", stroke = 2)
-    shapes = append shapes roof
-    shapes = append shapes roof_trim
+    shapes = append shapes (screen.triangle with x1 = 190, y1 = 220, x2 = 400, y2 = 110, x3 = 610, y3 = 220, color = "indigo", style = "solid")
+    shapes = append shapes (screen.triangle with x1 = 190, y1 = 220, x2 = 400, y2 = 110, x3 = 610, y3 = 220, color = "silver", style = "outline", stroke = 3)
     shapes = append shapes (screen.box with x = 220, y = 220, width = 360, height = 270, color = "slate", style = "solid")
     shapes = append shapes (screen.box with x = 220, y = 220, width = 360, height = 270, color = "silver", style = "outline", stroke = 3)
     shapes = append shapes (screen.box with x = 260, y = 260, width = 70, height = 80, color = "amber", style = "solid")
@@ -44,8 +42,7 @@ to build_hotel_scene tick note_text
     end
 end
 
-to render_hotel win updates
-    note_text = "Room 13 left a key at the desk."
+to render_hotel win note_text
     loop
         sc = build_hotel_scene it.index note_text
         raw = screen:present win sc
@@ -55,7 +52,7 @@ to render_hotel win updates
     end
 end
 
-to handle_hotel_events win events
+to handle_hotel_events win events returns sequence of text
     seen = sequence of text
     take events
         seen = append seen it.kind
@@ -67,11 +64,11 @@ to handle_hotel_events win events
     -> seen
 end
 
-to run_haunted_hotel
+to run_haunted_hotel returns sequence of text
     win = screen.screen with width = 800, height = 560, title = "Haunted Hotel", fps = 60
     events = inbox of screen.event
     screen:open win events
-    spawn render_hotel win "quiet"
+    spawn render_hotel win "Room 13 left a key at the desk."
     -> handle_hotel_events win events
 end
 

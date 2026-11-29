@@ -1,4 +1,4 @@
-# Feature 05: Check-Guards (Einzeiler `check <cond> -> <val>` & Block `check <cond> ... end`)
+# Feature 05: if-Guards (Einzeiler `if <cond> -> <val>` & Block `if <cond> ... end`)
 
 to validate_score name score
     if name is not text    -> "Name muss Text sein"
@@ -21,7 +21,7 @@ if status_msg is text
     status_msg = "checked"
 end
 
-test "Check-Guards"
+test "if-Guards"
     expect validate_score 42 10 is "Name muss Text sein"
     expect validate_score "" 10 is "Name fehlt"
     expect validate_score "Ada" "ten" is "Punktzahl muss Zahl sein"

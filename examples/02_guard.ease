@@ -1,6 +1,6 @@
 def ticket = "vip" | "standard" | "none"
 
-to check_access age pass
+to check_access age pass returns text
     if age < 18       -> "Abgelehnt: zu jung"
     if pass is "none" -> "Abgelehnt: kein Ticket"
     if pass is "vip"  -> "Willkommen in der Lounge"

@@ -1,0 +1,98 @@
+# Feature 18: Persistent Typed Maps (`map of <Val> by <Key>`)
+
+def player_stats
+  hp    = 100
+  level = 1
+end
+
+to total_score scores returns number
+  acc = 0
+  for each in scores
+    acc = acc + it.value
+  end
+  -> acc as number
+end
+
+test "empty and multiline map literals with typed ops"
+  empty_scores = map of number by text
+  expect empty_scores is map
+  expect size empty_scores is 0
+
+  scores = map of number by text
+    "Ada" -> 10
+    "Bob" -> 25
+  end
+  expect scores is map
+  expect size scores is 2
+  expect contains scores "Ada"
+  expect not contains scores "Lin"
+  expect get scores "Ada" is 10
+  expect get scores "Bob" is 25
+  expect total_score scores is 35
+end
+
+test "immutable insert, update, remove, keys, and values"
+  base = map of number by text
+    "Ada" -> 10
+    "Bob" -> 25
+  end
+
+  with_lin = insert base "Lin" 30
+  expect size base is 2
+  expect size with_lin is 3
+  expect get with_lin "Lin" is 30
+
+  bumped = update with_lin "Ada" 99
+  expect get with_lin "Ada" is 10
+  expect get bumped "Ada" is 99
+
+  trimmed = exclude bumped "Bob"
+  expect size trimmed is 2
+  expect not contains trimmed "Bob"
+
+  k = keys trimmed
+  v = values trimmed
+  expect k is set
+  expect size k is 2
+  expect contains k "Ada"
+  expect contains k "Lin"
+  expect v is bag
+  expect sum v is 129
+end
+
+test "map error conditions and pipelines"
+  m = map of number by text
+    "Ada" -> 10
+    "Bob" -> 25
+  end
+
+  expect (get m "Missing") is error
+  expect (insert m "Ada" 99) is error
+  expect (update m "Missing" 5) is error
+  expect (exclude m "Missing") is error
+
+  high = filter m where it.value >= 20
+  expect high is map
+  expect size high is 1
+  expect contains high "Bob"
+  expect not contains high "Ada"
+
+  labels = for each in m -> "{it.key}:{it.value}"
+  expect labels is bag
+  expect size labels is 2
+  expect contains labels "Ada:10"
+  expect contains labels "Bob:25"
+end
+
+test "nested maps and JSON map bridge"
+  roster = map of player_stats by text
+    "ada" -> player_stats with hp = 120, level = 3
+  end
+  expect (get roster "ada").hp is 120
+
+  raw = '{"ada": 42, "bob": 18}' as json
+  typed = raw as map of number by text
+  expect typed is map
+  expect get typed "ada" is 42
+  expect get typed "bob" is 18
+end
