@@ -628,3 +628,528 @@ end
 		t.Fatalf("expected definition jump to user.name at line 1, got: %+v", locs)
 	}
 }
+
+func completionLabels(items []LSPCompletionItem) map[string]LSPCompletionItem {
+	m := make(map[string]LSPCompletionItem, len(items))
+	for _, it := range items {
+		m[it.Label] = it
+	}
+	return m
+}
+
+func TestLSPCompletionDotRecordAndModule(t *testing.T) {
+	dir := t.TempDir()
+	modPath := filepath.Join(dir, "world.ease")
+	modSrc := `def max_hp = 100
+def Element = "fire" | "ice"
+
+def Addr
+    city = "Berlin"
+    zip = 10115
+end
+
+def Player
+    name = "Ada"
+    hp = 50
+    addr = Addr with city = "Berlin"
+end
+
+to helper_fn x
+    -> x
+end
+`
+	if err := os.WriteFile(modPath, []byte(modSrc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mainPath := filepath.Join(dir, "main.ease")
+	mainSrc := `import "./world.ease" as w
+
+def Item
+    title = ""
+end
+
+p = w.Player with name = "Grace"
+players = sequence p
+role_set = set p
+bag_items = bag (Item with title = "gem")
+
+res1 = p.
+res2 = p.addr.
+res3 = (first players).
+res4 = w.
+res5 = for each in players -> it.
+loop role_set
+    say it.
+end
+res6 = filter bag_items where it.
+`
+	mainURI := pathToFileURI(mainPath)
+
+	// 1. p. -> Player fields only (no keywords/builtins)
+	dotPlayer := completionLabels(CompletionItemsForURIAt(mainURI, mainSrc, LSPPosition{Line: 11, Character: 9}))
+	if dotPlayer["name"].Kind != lspKindField || dotPlayer["hp"].Kind != lspKindField || dotPlayer["addr"].Kind != lspKindField {
+		t.Fatalf("expected Player fields for p., got: %+v", dotPlayer)
+	}
+	if _, hasKw := dotPlayer["sequence"]; hasKw {
+		t.Fatalf("did not expect keyword in p. completions, got: %+v", dotPlayer)
+	}
+
+	// 2. p.addr. -> Addr fields
+	dotAddr := completionLabels(CompletionItemsForURIAt(mainURI, mainSrc, LSPPosition{Line: 12, Character: 14}))
+	if dotAddr["city"].Kind != lspKindField || dotAddr["zip"].Kind != lspKindField || len(dotAddr) != 2 {
+		t.Fatalf("expected only Addr fields (city, zip) for p.addr., got: %+v", dotAddr)
+	}
+
+	// 3. (first players). -> Player fields
+	dotFirst := completionLabels(CompletionItemsForURIAt(mainURI, mainSrc, LSPPosition{Line: 13, Character: 23}))
+	if _, ok := dotFirst["hp"]; !ok {
+		t.Fatalf("expected Player fields for (first players)., got: %+v", dotFirst)
+	}
+
+	// 4. w. -> Defs (Addr, Player), Unions (Element), Consts (max_hp), NO `to` functions
+	dotMod := completionLabels(CompletionItemsForURIAt(mainURI, mainSrc, LSPPosition{Line: 14, Character: 9}))
+	if dotMod["Player"].Kind != lspKindStruct || dotMod["Element"].Kind != lspKindEnum || dotMod["max_hp"].Kind != lspKindConstant {
+		t.Fatalf("expected Def/Union/Const in w., got: %+v", dotMod)
+	}
+	if _, hasFn := dotMod["helper_fn"]; hasFn {
+		t.Fatalf("did not expect to-function helper_fn in w., got: %+v", dotMod)
+	}
+
+	// 5. `for each in players -> it.` (sequence) -> Player fields + `index`
+	dotSeqIt := completionLabels(CompletionItemsForURIAt(mainURI, mainSrc, LSPPosition{Line: 15, Character: 33}))
+	if _, ok := dotSeqIt["name"]; !ok {
+		t.Fatalf("expected Player field 'name' on sequence it., got: %+v", dotSeqIt)
+	}
+	if idxItem, hasIdx := dotSeqIt["index"]; !hasIdx || idxItem.Kind != lspKindField {
+		t.Fatalf("expected 'index' on sequence it., got: %+v", dotSeqIt)
+	}
+
+	// 6. `loop role_set` -> `it.` has Player fields, MUST NOT have `index`
+	dotSetIt := completionLabels(CompletionItemsForURIAt(mainURI, mainSrc, LSPPosition{Line: 17, Character: 11}))
+	if _, ok := dotSetIt["name"]; !ok {
+		t.Fatalf("expected Player field 'name' on set it., got: %+v", dotSetIt)
+	}
+	if _, hasIdx := dotSetIt["index"]; hasIdx {
+		t.Fatalf("did not expect 'index' on set it., got: %+v", dotSetIt)
+	}
+
+	// 7. `filter bag_items where it.` -> `it.` has Item.title, MUST NOT have `index`
+	dotBagIt := completionLabels(CompletionItemsForURIAt(mainURI, mainSrc, LSPPosition{Line: 19, Character: 33}))
+	if _, ok := dotBagIt["title"]; !ok {
+		t.Fatalf("expected Item field 'title' on bag it., got: %+v", dotBagIt)
+	}
+	if _, hasIdx := dotBagIt["index"]; hasIdx {
+		t.Fatalf("did not expect 'index' on bag it., got: %+v", dotBagIt)
+	}
+}
+
+func TestLSPCompletionColonModuleFunctions(t *testing.T) {
+	dir := t.TempDir()
+	modPath := filepath.Join(dir, "calc.ease")
+	modSrc := `def pi = 3
+def Vec
+    x = 0
+end
+
+to add_nums a b returns number
+    -> a + b
+end
+
+to ping
+    say "ok"
+end
+`
+	if err := os.WriteFile(modPath, []byte(modSrc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mainPath := filepath.Join(dir, "main.ease")
+	mainSrc := `import "./calc.ease" as c
+
+x = c:
+`
+	mainURI := pathToFileURI(mainPath)
+	items := completionLabels(CompletionItemsForURIAt(mainURI, mainSrc, LSPPosition{Line: 2, Character: 6}))
+	if items["add_nums"].Kind != lspKindFunction || !strings.Contains(items["add_nums"].Detail, "returns number") {
+		t.Fatalf("expected add_nums function with return detail, got: %+v", items["add_nums"])
+	}
+	if items["ping"].Kind != lspKindFunction {
+		t.Fatalf("expected ping function, got: %+v", items["ping"])
+	}
+	if len(items) != 2 {
+		t.Fatalf("expected ONLY module functions for c:, got: %+v", items)
+	}
+}
+
+func TestLSPCompletionVerbContainerFiltering(t *testing.T) {
+	src := `def Job
+    id = 0
+end
+
+seq_nums = sequence 1, 2, 3
+seq_words = sequence "a", "b"
+set_nums = set 1, 2
+set_words = set "x"
+bag_words = bag "coin"
+ch = inbox of Job
+txt = "hello"
+raw_num = 42
+
+a1 = append 
+a2 = count 
+a3 = include 
+a4 = sum 
+a5 = join 
+a6 = put 
+a7 = first 
+a8 = size 
+`
+	uri := "file:///verbs.ease"
+
+	// append -> sequences only
+	cAppend := completionLabels(CompletionItemsForURIAt(uri, src, LSPPosition{Line: 13, Character: 12}))
+	if _, ok := cAppend["seq_nums"]; !ok {
+		t.Fatalf("expected seq_nums for append, got: %+v", cAppend)
+	}
+	if _, bad := cAppend["set_nums"]; bad {
+		t.Fatalf("did not expect set_nums for append, got: %+v", cAppend)
+	}
+	if _, bad := cAppend["raw_num"]; bad {
+		t.Fatalf("did not expect raw_num for append, got: %+v", cAppend)
+	}
+
+	// count -> bag & sequence, STRICTLY NOT set
+	cCount := completionLabels(CompletionItemsForURIAt(uri, src, LSPPosition{Line: 14, Character: 11}))
+	if _, ok := cCount["bag_words"]; !ok {
+		t.Fatalf("expected bag_words for count, got: %+v", cCount)
+	}
+	if _, ok := cCount["seq_nums"]; !ok {
+		t.Fatalf("expected seq_nums for count, got: %+v", cCount)
+	}
+	if _, bad := cCount["set_nums"]; bad {
+		t.Fatalf("did not expect set_nums for count, got: %+v", cCount)
+	}
+
+	// include -> set & bag only
+	cInclude := completionLabels(CompletionItemsForURIAt(uri, src, LSPPosition{Line: 15, Character: 13}))
+	if _, ok := cInclude["set_words"]; !ok {
+		t.Fatalf("expected set_words for include, got: %+v", cInclude)
+	}
+	if _, ok := cInclude["bag_words"]; !ok {
+		t.Fatalf("expected bag_words for include, got: %+v", cInclude)
+	}
+	if _, bad := cInclude["seq_nums"]; bad {
+		t.Fatalf("did not expect seq_nums for include, got: %+v", cInclude)
+	}
+
+	// sum -> number containers only
+	cSum := completionLabels(CompletionItemsForURIAt(uri, src, LSPPosition{Line: 16, Character: 9}))
+	if _, ok := cSum["seq_nums"]; !ok {
+		t.Fatalf("expected seq_nums for sum, got: %+v", cSum)
+	}
+	if _, ok := cSum["set_nums"]; !ok {
+		t.Fatalf("expected set_nums for sum, got: %+v", cSum)
+	}
+	if _, bad := cSum["seq_words"]; bad {
+		t.Fatalf("did not expect seq_words for sum, got: %+v", cSum)
+	}
+
+	// join -> sequence<text> only
+	cJoin := completionLabels(CompletionItemsForURIAt(uri, src, LSPPosition{Line: 17, Character: 10}))
+	if _, ok := cJoin["seq_words"]; !ok {
+		t.Fatalf("expected seq_words for join, got: %+v", cJoin)
+	}
+	if _, bad := cJoin["set_words"]; bad {
+		t.Fatalf("did not expect set_words for join, got: %+v", cJoin)
+	}
+	if _, bad := cJoin["seq_nums"]; bad {
+		t.Fatalf("did not expect seq_nums for join, got: %+v", cJoin)
+	}
+
+	// put -> inbox only
+	cPut := completionLabels(CompletionItemsForURIAt(uri, src, LSPPosition{Line: 18, Character: 9}))
+	if _, ok := cPut["ch"]; !ok || len(cPut) != 1 {
+		t.Fatalf("expected only ch inbox for put, got: %+v", cPut)
+	}
+
+	// first -> sequence & text
+	cFirst := completionLabels(CompletionItemsForURIAt(uri, src, LSPPosition{Line: 19, Character: 11}))
+	if _, ok := cFirst["seq_nums"]; !ok {
+		t.Fatalf("expected seq_nums for first, got: %+v", cFirst)
+	}
+	if _, ok := cFirst["txt"]; !ok {
+		t.Fatalf("expected txt for first, got: %+v", cFirst)
+	}
+	if _, bad := cFirst["set_nums"]; bad {
+		t.Fatalf("did not expect set_nums for first, got: %+v", cFirst)
+	}
+
+	// size -> sequence, set, bag, text
+	cSize := completionLabels(CompletionItemsForURIAt(uri, src, LSPPosition{Line: 20, Character: 10}))
+	for _, want := range []string{"seq_nums", "set_nums", "bag_words", "txt"} {
+		if _, ok := cSize[want]; !ok {
+			t.Fatalf("expected %s for size, got: %+v", want, cSize)
+		}
+	}
+	if _, bad := cSize["ch"]; bad {
+		t.Fatalf("did not expect inbox ch for size, got: %+v", cSize)
+	}
+}
+
+func TestLSPCompletionUnionLiteralsAndTypes(t *testing.T) {
+	src := `def Priority = "low" | "med" | "urgent"
+
+def Task
+    title = ""
+    prio = "low" | "med" | "urgent"
+end
+
+p = "low" as Priority
+t = Task with prio = "low"
+roles = set of Priority
+
+if p is 
+if p is ""
+if p is "
+if t.prio is not "
+roles2 = include roles "
+t2 = Task with prio = "
+to build x returns 
+to build2 x returns sequence of 
+ch = inbox of 
+raw = load "data.json" as 
+`
+	uri := "file:///union_types.ease"
+
+	// 1. No opening quote (`if p is `) -> InsertText includes both quotes
+	u1 := completionLabels(CompletionItemsForURIAt(uri, src, LSPPosition{Line: 11, Character: 8}))
+	if it, ok := u1[`"urgent"`]; !ok || it.Kind != lspKindEnumMember || it.InsertText != `"urgent"` {
+		t.Fatalf("expected EnumMember \"urgent\" with quoted InsertText, got: %+v", u1)
+	}
+
+	// 2. Auto-closed quotes in VS Code (`if p is "|"`) -> InsertText has NO outer quotes (`urgent`)
+	u2 := completionLabels(CompletionItemsForURIAt(uri, src, LSPPosition{Line: 12, Character: 9}))
+	if it, ok := u2[`"urgent"`]; !ok || it.InsertText != "urgent" {
+		t.Fatalf("expected InsertText \"urgent\" inside auto-closed quotes, got: %+v", u2)
+	}
+
+	// 3. Open quote without right closing quote (`if p is "`) -> InsertText adds closing quote (`urgent"`)
+	u3 := completionLabels(CompletionItemsForURIAt(uri, src, LSPPosition{Line: 13, Character: 9}))
+	if it, ok := u3[`"urgent"`]; !ok || it.InsertText != `urgent"` {
+		t.Fatalf("expected InsertText `urgent\"` inside unclosed quote, got: %+v", u3)
+	}
+
+	// 4. Inline union on DefField (`if t.prio is not "`)
+	u4 := completionLabels(CompletionItemsForURIAt(uri, src, LSPPosition{Line: 14, Character: 18}))
+	if _, ok := u4[`"med"`]; !ok {
+		t.Fatalf("expected inline union literal \"med\" for t.prio, got: %+v", u4)
+	}
+
+	// 5. Collection verb 2nd arg (`include roles "`)
+	u5 := completionLabels(CompletionItemsForURIAt(uri, src, LSPPosition{Line: 15, Character: 24}))
+	if _, ok := u5[`"urgent"`]; !ok {
+		t.Fatalf("expected Priority literal for include 2nd arg, got: %+v", u5)
+	}
+
+	// 6. Field assignment inside `with` (`Task with prio = "`)
+	u6 := completionLabels(CompletionItemsForURIAt(uri, src, LSPPosition{Line: 16, Character: 23}))
+	if _, ok := u6[`"urgent"`]; !ok {
+		t.Fatalf("expected inline union literal for Task.prio in with, got: %+v", u6)
+	}
+
+	// 7. Return type targets (`returns ` and `returns sequence of `)
+	tRet := completionLabels(CompletionItemsForURIAt(uri, src, LSPPosition{Line: 17, Character: 19}))
+	for _, want := range []string{"number", "text", "sequence", "set", "bag", "Task", "Priority"} {
+		if _, ok := tRet[want]; !ok {
+			t.Fatalf("expected %s after returns, got: %+v", want, tRet)
+		}
+	}
+	if _, bad := tRet["json"]; bad {
+		t.Fatalf("did not expect format 'json' after returns, got: %+v", tRet)
+	}
+
+	tRetSeq := completionLabels(CompletionItemsForURIAt(uri, src, LSPPosition{Line: 18, Character: 32}))
+	for _, want := range []string{"number", "text", "Task", "Priority"} {
+		if _, ok := tRetSeq[want]; !ok {
+			t.Fatalf("expected %s after returns sequence of, got: %+v", want, tRetSeq)
+		}
+	}
+	if _, bad := tRetSeq["sequence"]; bad {
+		t.Fatalf("did not expect nested container after returns sequence of, got: %+v", tRetSeq)
+	}
+
+	// 8. `inbox of ` and `load ... as `
+	tInbox := completionLabels(CompletionItemsForURIAt(uri, src, LSPPosition{Line: 19, Character: 14}))
+	if _, ok := tInbox["Task"]; !ok {
+		t.Fatalf("expected Task after inbox of, got: %+v", tInbox)
+	}
+	tLoadAs := completionLabels(CompletionItemsForURIAt(uri, src, LSPPosition{Line: 20, Character: 26}))
+	if _, ok := tLoadAs["json"]; !ok || len(tLoadAs) != 4 {
+		t.Fatalf("expected 4 I/O formats for load ... as, got: %+v", tLoadAs)
+	}
+}
+
+func TestLSPCompletionWithFields(t *testing.T) {
+	src := `def Player
+    name = "Ada"
+    hp = 100
+    score = 0
+end
+
+players = sequence of Player
+p1 = Player with 
+p2 = Player with name = "Grace", 
+p3 = Player with
+    name = "Grace"
+    
+end
+rows = sequence of Player with
+    name = "Grace", hp = 80
+    
+end
+u1 = update players where it.hp < 50 with 
+`
+	uri := "file:///with.ease"
+
+	// 1. Single-line `Player with ` -> all 3 fields
+	w1 := completionLabels(CompletionItemsForURIAt(uri, src, LSPPosition{Line: 7, Character: 17}))
+	if len(w1) != 3 || w1["name"].Kind != lspKindField || w1["hp"].Kind != lspKindField || w1["score"].Kind != lspKindField {
+		t.Fatalf("expected all 3 Player fields for `Player with `, got: %+v", w1)
+	}
+
+	// 2. Single-line `Player with name = "Grace", ` -> hp, score only (`name` excluded)
+	w2 := completionLabels(CompletionItemsForURIAt(uri, src, LSPPosition{Line: 8, Character: 33}))
+	if _, bad := w2["name"]; bad {
+		t.Fatalf("expected already-set field 'name' to be excluded, got: %+v", w2)
+	}
+	if _, ok := w2["hp"]; !ok || len(w2) != 2 {
+		t.Fatalf("expected hp and score only, got: %+v", w2)
+	}
+
+	// 3. Multiline record `with`: excludes `name` set on previous line
+	w3 := completionLabels(CompletionItemsForURIAt(uri, src, LSPPosition{Line: 11, Character: 4}))
+	if _, bad := w3["name"]; bad || len(w3) != 2 {
+		t.Fatalf("expected hp and score in multiline record with, got: %+v", w3)
+	}
+
+	// 4. Multiline table `sequence of Player with`: new row starts fresh with all 3 fields
+	w4 := completionLabels(CompletionItemsForURIAt(uri, src, LSPPosition{Line: 15, Character: 4}))
+	if len(w4) != 3 {
+		t.Fatalf("expected all 3 Player fields on new table row, got: %+v", w4)
+	}
+
+	// 5. `update players where ... with `
+	w5 := completionLabels(CompletionItemsForURIAt(uri, src, LSPPosition{Line: 17, Character: 42}))
+	if len(w5) != 3 || w5["score"].Kind != lspKindField {
+		t.Fatalf("expected Player fields after update ... with, got: %+v", w5)
+	}
+}
+
+func TestLSPCompletionIncompleteLineWithLastGoodAndUTF16(t *testing.T) {
+	s := NewLSPServer(nil, nil)
+	uri := "file:///live_utf16.ease"
+	goodSrc := `def User
+    name = "Ada"
+    age = 30
+end
+
+u = User with name = "Grace"
+`
+	s.setDoc(uri, goodSrc)
+
+	// Add broken lines including UTF-16 surrogate pair emoji "👍", string suppression, interpolation, and comment.
+	brokenSrc := goodSrc +
+		"say \"👍\" + u.\n" +
+		"say \"Hello world \"\n" +
+		"say 'raw text '\n" +
+		"say \"Hello {u.}\"\n" +
+		"# comment u.\n"
+	s.setDoc(uri, brokenSrc)
+
+	// 1. `say "👍" + u.` -> runes: `say "`(5) + 👍(2 UTF-16) + `" + u.`(7) = char 14!
+	itemsEmoji := completionLabels(s.completionItemsForURIAt(uri, LSPPosition{Line: 6, Character: 14}))
+	if itemsEmoji["name"].Kind != lspKindField || itemsEmoji["age"].Kind != lspKindField {
+		t.Fatalf("expected User fields after UTF-16 emoji + lastGood fallback, got: %+v", itemsEmoji)
+	}
+
+	// 2. Normal string `say "Hello world "` -> MUST return empty [] (no autocomplete spam!)
+	itemsStr := s.completionItemsForURIAt(uri, LSPPosition{Line: 7, Character: 17})
+	if len(itemsStr) != 0 {
+		t.Fatalf("expected empty completions inside normal string, got: %+v", itemsStr)
+	}
+
+	// 3. Raw string `say 'raw text '` -> MUST return empty []
+	itemsRaw := s.completionItemsForURIAt(uri, LSPPosition{Line: 8, Character: 14})
+	if len(itemsRaw) != 0 {
+		t.Fatalf("expected empty completions inside raw string, got: %+v", itemsRaw)
+	}
+
+	// 4. Interpolation `say "Hello {u.}"` -> cursor right after `u.` (char 14) gives User fields
+	itemsInterp := completionLabels(s.completionItemsForURIAt(uri, LSPPosition{Line: 9, Character: 14}))
+	if itemsInterp["name"].Kind != lspKindField || itemsInterp["age"].Kind != lspKindField {
+		t.Fatalf("expected User fields inside {u.} interpolation, got: %+v", itemsInterp)
+	}
+
+	// 5. Comment `# comment u.` -> empty []
+	itemsComment := s.completionItemsForURIAt(uri, LSPPosition{Line: 10, Character: 12})
+	if len(itemsComment) != 0 {
+		t.Fatalf("expected empty completions inside comment, got: %+v", itemsComment)
+	}
+
+	// 6. Out-of-bounds position must never panic
+	_ = s.completionItemsForURIAt(uri, LSPPosition{Line: -5, Character: -1})
+	_ = s.completionItemsForURIAt(uri, LSPPosition{Line: 999, Character: 999})
+
+	// 7. End-to-end JSON-RPC `textDocument/completion` with `position`
+	var inBuf bytes.Buffer
+	writeFrame := func(payload any) {
+		b, _ := json.Marshal(payload)
+		fmt.Fprintf(&inBuf, "Content-Length: %d\r\n\r\n%s", len(b), b)
+	}
+	writeFrame(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": map[string]any{}})
+	writeFrame(map[string]any{
+		"jsonrpc": "2.0",
+		"method":  "textDocument/didOpen",
+		"params": map[string]any{
+			"textDocument": map[string]any{"uri": "file:///rpc_comp.ease", "text": goodSrc},
+		},
+	})
+	writeFrame(map[string]any{
+		"jsonrpc": "2.0",
+		"method":  "textDocument/didChange",
+		"params": map[string]any{
+			"textDocument":   map[string]any{"uri": "file:///rpc_comp.ease"},
+			"contentChanges": []map[string]any{{"text": brokenSrc}},
+		},
+	})
+	writeFrame(map[string]any{
+		"jsonrpc": "2.0",
+		"id":      2,
+		"method":  "textDocument/completion",
+		"params": map[string]any{
+			"textDocument": map[string]any{"uri": "file:///rpc_comp.ease"},
+			"position":     map[string]any{"line": 6, "character": 14},
+		},
+	})
+	writeFrame(map[string]any{"jsonrpc": "2.0", "id": 3, "method": "shutdown"})
+	writeFrame(map[string]any{"jsonrpc": "2.0", "method": "exit"})
+
+	var outBuf bytes.Buffer
+	rpcSrv := NewLSPServer(&inBuf, &outBuf)
+	if err := rpcSrv.Run(); err != nil {
+		t.Fatalf("RPC server failed: %v", err)
+	}
+	r := bufio.NewReader(&outBuf)
+	initFrame, _ := readLSPFrame(r) // initialize
+	if !strings.Contains(string(initFrame), `"\""`) {
+		t.Fatalf("expected quote trigger character in initialize response, got: %s", initFrame)
+	}
+	_, _ = readLSPFrame(r) // didOpen diagnostics
+	_, _ = readLSPFrame(r) // didChange diagnostics
+	compFrame, err := readLSPFrame(r)
+	if err != nil {
+		t.Fatalf("failed reading completion frame: %v", err)
+	}
+	if !strings.Contains(string(compFrame), `"name"`) || !strings.Contains(string(compFrame), `"age"`) {
+		t.Fatalf("expected User fields in JSON-RPC completion response, got: %s", compFrame)
+	}
+}

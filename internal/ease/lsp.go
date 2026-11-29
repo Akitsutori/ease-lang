@@ -47,9 +47,11 @@ type LSPDocumentSymbol struct {
 
 // LSPCompletionItem represents one autocomplete suggestion.
 type LSPCompletionItem struct {
-	Label  string `json:"label"`
-	Kind   int    `json:"kind"` // 3=Function, 14=Keyword, 22=Struct
-	Detail string `json:"detail,omitempty"`
+	Label      string `json:"label"`
+	Kind       int    `json:"kind"` // 3=Function, 5=Field, 6=Variable, 9=Module, 13=Enum, 14=Keyword, 20=EnumMember, 21=Constant, 22=Struct
+	Detail     string `json:"detail,omitempty"`
+	SortText   string `json:"sortText,omitempty"`
+	InsertText string `json:"insertText,omitempty"`
 }
 
 type lspMessage struct {
@@ -166,7 +168,7 @@ func (s *LSPServer) handleMessage(msg *lspMessage) (exit bool) {
 				"hoverProvider":          true,
 				"referencesProvider":     true,
 				"completionProvider": map[string]any{
-					"triggerCharacters": []string{".", ":", " "},
+					"triggerCharacters": []string{".", ":", " ", "\""},
 				},
 			},
 			"serverInfo": map[string]any{
@@ -306,9 +308,15 @@ func (s *LSPServer) handleMessage(msg *lspMessage) (exit bool) {
 			TextDocument struct {
 				URI string `json:"uri"`
 			} `json:"textDocument"`
+			Position *LSPPosition `json:"position"`
 		}
 		if err := json.Unmarshal(msg.Params, &params); err == nil {
-			items := s.completionItemsForURI(params.TextDocument.URI)
+			var items []LSPCompletionItem
+			if params.Position != nil {
+				items = s.completionItemsForURIAt(params.TextDocument.URI, *params.Position)
+			} else {
+				items = s.completionItemsForURI(params.TextDocument.URI)
+			}
 			s.sendResponse(msg.ID, items, nil)
 		} else {
 			s.sendResponse(msg.ID, []LSPCompletionItem{}, nil)
@@ -681,7 +689,6 @@ func symbolRange(lines []string, line, col, utf16Length int) LSPRange {
 }
 
 // CompletionItemsForSource returns Ease keywords plus declared defs/functions in the buffer.
-// CompletionItemsForSource returns completion candidates for an Ease source string.
 func CompletionItemsForSource(source string) (items []LSPCompletionItem) {
 	return CompletionItemsForURI("", source)
 }
@@ -697,9 +704,38 @@ func CompletionItemsForURI(uri, source string) (items []LSPCompletionItem) {
 	return completionItemsFromProgram(prog)
 }
 
+// CompletionItemsForURIAt returns position-aware completion candidates for `source` resolved relative to `uri`.
+func CompletionItemsForURIAt(uri, source string, pos LSPPosition) (items []LSPCompletionItem) {
+	defer func() {
+		if r := recover(); r != nil {
+			items = []LSPCompletionItem{}
+		}
+	}()
+	s := NewLSPServer(nil, nil)
+	s.setDoc(uri, source)
+	return s.completionItemsForURIAt(uri, pos)
+}
+
 func (s *LSPServer) completionItemsForURI(uri string) []LSPCompletionItem {
 	prog, _, _, _ := s.resolveProgramWithFallback(uri)
 	return completionItemsFromProgram(prog)
+}
+
+func (s *LSPServer) completionItemsForURIAt(uri string, pos LSPPosition) (items []LSPCompletionItem) {
+	defer func() {
+		if r := recover(); r != nil {
+			items = []LSPCompletionItem{}
+		}
+	}()
+	liveSrc := s.getDoc(uri)
+	prog, fallbackSrc, _, _ := s.resolveProgramWithFallback(uri)
+	if liveSrc == "" {
+		liveSrc = fallbackSrc
+	}
+	if prog == nil && liveSrc != "" {
+		prog = parseBestEffortProgramForURI(uri, liveSrc, pos.Line)
+	}
+	return computeContextualCompletionItems(liveSrc, prog, pos)
 }
 
 func completionItemsFromProgram(prog *Program) []LSPCompletionItem {

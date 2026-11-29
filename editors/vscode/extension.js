@@ -424,19 +424,29 @@ async function activate(context) {
         return (res || []).map(toVsCodeSymbol);
       },
     }),
-    vscode.languages.registerCompletionItemProvider("ease", {
-      async provideCompletionItems(doc) {
-        if (!client.ready) return [];
-        const res = await client.sendRequest("textDocument/completion", {
-          textDocument: { uri: doc.uri.toString() },
-        });
-        return (res || []).map((item) => {
-          const ci = new vscode.CompletionItem(item.label, mapCompletionKind(item.kind));
-          if (item.detail) ci.detail = item.detail;
-          return ci;
-        });
+    vscode.languages.registerCompletionItemProvider(
+      "ease",
+      {
+        async provideCompletionItems(doc, position) {
+          if (!client.ready) return [];
+          const res = await client.sendRequest("textDocument/completion", {
+            textDocument: { uri: doc.uri.toString() },
+            position: { line: position.line, character: position.character },
+          });
+          return (res || []).map((item) => {
+            const ci = new vscode.CompletionItem(item.label, mapCompletionKind(item.kind));
+            if (item.detail) ci.detail = item.detail;
+            if (item.sortText) ci.sortText = item.sortText;
+            if (item.insertText) ci.insertText = item.insertText;
+            return ci;
+          });
+        },
       },
-    }),
+      ".",
+      ":",
+      " ",
+      "\""
+    ),
     vscode.languages.registerDefinitionProvider("ease", {
       async provideDefinition(doc, position) {
         if (!client.ready) return [];
@@ -529,8 +539,13 @@ function toVsCodeSymbol(sym) {
 
 function mapCompletionKind(lspKind) {
   if (lspKind === 3) return vscode.CompletionItemKind.Function;
-  if (lspKind === 22) return vscode.CompletionItemKind.Struct;
+  if (lspKind === 5) return vscode.CompletionItemKind.Field;
+  if (lspKind === 6) return vscode.CompletionItemKind.Variable;
+  if (lspKind === 9) return vscode.CompletionItemKind.Module;
   if (lspKind === 13) return vscode.CompletionItemKind.Enum;
+  if (lspKind === 20) return vscode.CompletionItemKind.EnumMember;
+  if (lspKind === 21) return vscode.CompletionItemKind.Constant;
+  if (lspKind === 22) return vscode.CompletionItemKind.Struct;
   return vscode.CompletionItemKind.Keyword;
 }
 

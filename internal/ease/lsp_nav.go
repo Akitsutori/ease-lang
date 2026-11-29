@@ -18,8 +18,12 @@ var builtinDocs = map[string]lspBuiltinDoc{
 	"ask":      {sig: "ask <prompt>", desc: "Read a UTF-8/NFC line from stdin and return it as `text`."},
 	"size":     {sig: "size <container_or_text>", desc: "Return the element count of a container (`sequence`, `set`, `bag`) or rune length of `text`."},
 	"count":    {sig: "count <bag_or_seq> <item>", desc: "Count occurrences of `<item>` in a `bag` or `sequence`."},
-	"range":    {sig: "range <start> <end>", desc: "Build an inclusive integer `list<number>` from `start` to `end`."},
-	"append":   {sig: "append <list> <item_or_list>", desc: "Return a new `list` with an item or list appended."},
+	"range":    {sig: "range <start> <end>", desc: "Build an inclusive integer `sequence<number>` from `start` to `end`."},
+	"append":   {sig: "append <seq> <item>", desc: "Return a new `sequence` with an item appended."},
+	"concat":   {sig: "concat <seq_a> <seq_b>", desc: "Return a new `sequence` containing all elements of `<seq_a>` followed by `<seq_b>`."},
+	"include":  {sig: "include <set_or_bag> <item>", desc: "Return a new `set` or `bag` with `<item>` added."},
+	"exclude":  {sig: "exclude <set_or_bag> <item>", desc: "Return a new `set` or `bag` with `<item>` removed (all copies in `set`, one copy in `bag`)."},
+	"merge":    {sig: "merge <set_or_bag_a> <set_or_bag_b>", desc: "Return the union of two sets or the multiset sum of two bags."},
 	"slice":    {sig: "slice <list_or_text> <start> <end>", desc: "Return a 1-based inclusive sub-slice (clamped to `1..len`)."},
 	"split":    {sig: "split <text> <sep>", desc: "Split `text` by separator `sep` into a `list<text>`."},
 	"join":     {sig: "join <text_list> <sep>", desc: "Join a `list<text>` with separator `sep` into `text`."},
@@ -282,10 +286,31 @@ type lspScopeInfo struct {
 	params      map[string]posInfo
 	vars        map[string]posInfo
 	varTypes    map[string]string
+	consts      map[string]bool
+	itHasIndex  bool
 	defs        map[string]*DefDecl
 	unions      map[string]*UnionDecl
 	funcs       map[string]*FuncDecl
 	imports     map[string]*ImportDecl
+}
+
+func unpackContainerType(t string) (kind, elem string, ok bool) {
+	for _, k := range []string{"sequence", "set", "bag", "inbox", "list"} {
+		prefix := k + "<"
+		if strings.HasPrefix(t, prefix) && strings.HasSuffix(t, ">") {
+			if k == "list" {
+				k = "sequence"
+			}
+			return k, t[len(prefix) : len(t)-1], true
+		}
+		if t == k {
+			if k == "list" {
+				k = "sequence"
+			}
+			return k, "", true
+		}
+	}
+	return "", "", false
 }
 
 func collectLSPScope(prog *Program, cursorLine int) *lspScopeInfo {
@@ -293,6 +318,7 @@ func collectLSPScope(prog *Program, cursorLine int) *lspScopeInfo {
 		params:   make(map[string]posInfo),
 		vars:     make(map[string]posInfo),
 		varTypes: make(map[string]string),
+		consts:   make(map[string]bool),
 		defs:     make(map[string]*DefDecl),
 		unions:   make(map[string]*UnionDecl),
 		funcs:    make(map[string]*FuncDecl),
@@ -326,6 +352,7 @@ func collectLSPScope(prog *Program, cursorLine int) *lspScopeInfo {
 	for _, st := range prog.Body {
 		if cs, ok := st.(*ConstDeclStmt); ok {
 			sc.vars[cs.Name] = posInfo{Line: cs.Line, Col: cs.Col}
+			sc.consts[cs.Name] = true
 			sc.varTypes[cs.Name] = lspInferExprType(cs.Value, sc)
 		}
 	}
@@ -348,29 +375,99 @@ func collectLSPScope(prog *Program, cursorLine int) *lspScopeInfo {
 		collectVarsFromStmts(bestFn.Body, sc, cursorLine, true)
 	}
 	for _, chk := range prog.Checks {
-		if chk.Line <= cursorLine && cursorLine <= stmtsMaxLine(chk.Body, chk.Line) {
+		if chk.Line <= cursorLine && cursorLine <= stmtsMaxLine(chk.Body, chk.Line)+1 {
 			collectVarsFromStmts(chk.Body, sc, cursorLine, true)
 		}
 	}
-	walkAllExprs(prog, func(e Expr) {
+	setItFromContainer := func(target Expr, forceIndexed bool) {
+		if target == nil {
+			return
+		}
+		if call, isCall := target.(*CallExpr); isCall && call.Module == "" && call.Callee == "range" {
+			sc.varTypes["it"] = "number"
+			sc.itHasIndex = true
+			return
+		}
+		srcT := lspInferExprType(target, sc)
+		kind, elem, ok := unpackContainerType(srcT)
+		if !ok {
+			if forceIndexed {
+				sc.itHasIndex = true
+			}
+			return
+		}
+		if elem != "" && elem != "any" {
+			sc.varTypes["it"] = elem
+		}
+		if forceIndexed {
+			sc.itHasIndex = true
+		} else {
+			sc.itHasIndex = kind != "set" && kind != "bag"
+		}
+	}
+	collectItBindingsInStmts(prog.Body, cursorLine, setItFromContainer)
+	if bestFn != nil {
+		collectItBindingsInStmts(bestFn.Body, cursorLine, setItFromContainer)
+	}
+	for _, chk := range prog.Checks {
+		if chk.Line <= cursorLine && cursorLine <= stmtsMaxLine(chk.Body, chk.Line)+1 {
+			collectItBindingsInStmts(chk.Body, cursorLine, setItFromContainer)
+		}
+	}
+	return sc
+}
+
+func collectItBindingsInStmts(stmts []Stmt, cursorLine int, setItFromContainer func(Expr, bool)) {
+	walkStmtsAndExprs(stmts, func(s Stmt) {
+		switch st := s.(type) {
+		case *LoopStmt:
+			if st.Line <= cursorLine && cursorLine <= stmtsMaxLine(st.Body, st.Line)+1 {
+				if st.Iterable != nil {
+					setItFromContainer(st.Iterable, false)
+				} else {
+					setItFromContainer(nil, true)
+				}
+			}
+		case *TakeStmt:
+			if st.Line <= cursorLine && cursorLine <= stmtsMaxLine(st.Body, st.Line)+1 {
+				setItFromContainer(st.Inbox, true)
+			}
+		}
+	}, func(e Expr) {
 		switch ex := e.(type) {
+		case *SwarmLoopExpr:
+			if ex.Line <= cursorLine && cursorLine <= stmtsMaxLine(ex.Body, ex.Line)+1 {
+				setItFromContainer(ex.Iterable, false)
+			}
+		case *WhereExpr:
+			maxLine := ex.Line
+			for _, c := range ex.Conditions {
+				cl, _ := c.Pos()
+				if cl > maxLine {
+					maxLine = cl
+				}
+			}
+			if ex.Line <= cursorLine && cursorLine <= maxLine {
+				setItFromContainer(ex.Target, false)
+			}
+		case *UpdateExpr:
+			if ex.Line == cursorLine && ex.Index == nil {
+				setItFromContainer(ex.Target, false)
+			}
+		case *SortByExpr:
+			if ex.Line == cursorLine {
+				setItFromContainer(ex.Target, false)
+			}
 		case *ProjectExpr:
 			if ex.Line == cursorLine {
-				srcT := lspInferExprType(ex.Source, sc)
-				if strings.HasPrefix(srcT, "list<") && strings.HasSuffix(srcT, ">") {
-					sc.varTypes["it"] = srcT[5 : len(srcT)-1]
-				}
+				setItFromContainer(ex.Source, false)
 			}
 		case *QuantifierExpr:
 			if ex.Line == cursorLine {
-				srcT := lspInferExprType(ex.Source, sc)
-				if strings.HasPrefix(srcT, "list<") && strings.HasSuffix(srcT, ">") {
-					sc.varTypes["it"] = srcT[5 : len(srcT)-1]
-				}
+				setItFromContainer(ex.Source, false)
 			}
 		}
 	})
-	return sc
 }
 
 func funcEndLine(fn *FuncDecl) int {
@@ -420,6 +517,7 @@ func collectVarsFromStmts(stmts []Stmt, sc *lspScopeInfo, cursorLine int, allowS
 		case *ConstDeclStmt:
 			if allowShadow || s.Line <= cursorLine {
 				sc.vars[s.Name] = posInfo{Line: s.Line, Col: s.Col}
+				sc.consts[s.Name] = true
 				sc.varTypes[s.Name] = lspInferExprType(s.Value, sc)
 			}
 		case *AssignStmt:
@@ -449,6 +547,75 @@ func collectVarsFromStmts(stmts []Stmt, sc *lspScopeInfo, cursorLine int, allowS
 	}
 }
 
+func qualifyModuleTypeName(modAlias string, imp *ImportDecl, typeName string) string {
+	if modAlias == "" || typeName == "" || strings.Contains(typeName, ".") || typeName == "number" || typeName == "text" || typeName == "any" || typeName == "map" || typeName == "json" {
+		return typeName
+	}
+	if kind, elem, ok := unpackContainerType(typeName); ok {
+		if elem == "" {
+			return kind
+		}
+		return kind + "<" + qualifyModuleTypeName(modAlias, imp, elem) + ">"
+	}
+	if imp != nil && imp.ModuleProg != nil {
+		for _, d := range imp.ModuleProg.Defs {
+			if d.Name == typeName {
+				return modAlias + "." + typeName
+			}
+		}
+		for _, u := range imp.ModuleProg.Unions {
+			if u.Name == typeName {
+				return modAlias + "." + typeName
+			}
+		}
+	}
+	return typeName
+}
+
+func lookupDefDeclInScope(sc *lspScopeInfo, typeName string) (*DefDecl, string, *ImportDecl) {
+	if sc == nil || typeName == "" {
+		return nil, "", nil
+	}
+	if dot := strings.IndexByte(typeName, '.'); dot > 0 {
+		modAlias := typeName[:dot]
+		defName := typeName[dot+1:]
+		if imp, ok := sc.imports[modAlias]; ok && imp.ModuleProg != nil {
+			for _, d := range imp.ModuleProg.Defs {
+				if d.Name == defName {
+					return d, modAlias, imp
+				}
+			}
+		}
+		return nil, "", nil
+	}
+	if d := sc.defs[typeName]; d != nil {
+		return d, "", nil
+	}
+	return nil, "", nil
+}
+
+func lookupUnionDeclInScope(sc *lspScopeInfo, typeName string) (*UnionDecl, string) {
+	if sc == nil || typeName == "" {
+		return nil, ""
+	}
+	if dot := strings.IndexByte(typeName, '.'); dot > 0 {
+		modAlias := typeName[:dot]
+		unionName := typeName[dot+1:]
+		if imp, ok := sc.imports[modAlias]; ok && imp.ModuleProg != nil {
+			for _, u := range imp.ModuleProg.Unions {
+				if u.Name == unionName {
+					return u, modAlias
+				}
+			}
+		}
+		return nil, ""
+	}
+	if u := sc.unions[typeName]; u != nil {
+		return u, ""
+	}
+	return nil, ""
+}
+
 func lspInferExprType(e Expr, sc *lspScopeInfo) string {
 	if e == nil {
 		return ""
@@ -458,6 +625,8 @@ func lspInferExprType(e Expr, sc *lspScopeInfo) string {
 		return "number"
 	case *StringExpr, *InterpStringExpr:
 		return "text"
+	case *BoolExpr:
+		return "bool"
 	case *IdentExpr:
 		if sc.defs[ex.Name] != nil || sc.unions[ex.Name] != nil {
 			return ex.Name
@@ -465,19 +634,70 @@ func lspInferExprType(e Expr, sc *lspScopeInfo) string {
 		if t, ok := sc.varTypes[ex.Name]; ok {
 			return t
 		}
+	case *SequenceExpr:
+		cKind := ex.ContainerKind()
+		if len(ex.Elements) == 0 {
+			return cKind + "<any>"
+		}
+		elemT := lspInferExprType(ex.Elements[0], sc)
+		if elemT == "" {
+			elemT = "any"
+		}
+		return cKind + "<" + elemT + ">"
 	case *WithExpr:
 		return lspInferExprType(ex.Base, sc)
+	case *WhereExpr:
+		return lspInferExprType(ex.Target, sc)
 	case *UpdateExpr:
 		return lspInferExprType(ex.Target, sc)
 	case *SortByExpr:
-		return lspInferExprType(ex.Target, sc)
+		t := lspInferExprType(ex.Target, sc)
+		if _, elem, ok := unpackContainerType(t); ok {
+			if elem == "" {
+				elem = "any"
+			}
+			return "sequence<" + elem + ">"
+		}
+		return t
+	case *LookupExpr:
+		targetT := lspInferExprType(ex.Target, sc)
+		if _, elem, ok := unpackContainerType(targetT); ok && elem != "" && elem != "any" {
+			return elem
+		}
+		if targetT == "text" {
+			return "text"
+		}
+		if ex.Fallback != nil {
+			return lspInferExprType(ex.Fallback, sc)
+		}
+	case *SwarmLoopExpr:
+		var retExpr Expr
+		walkStmtsAndExprs(ex.Body, func(s Stmt) {
+			if rs, ok := s.(*ReturnStmt); ok && retExpr == nil {
+				retExpr = rs.Value
+			}
+		}, nil)
+		if retExpr != nil {
+			if rt := lspInferExprType(retExpr, sc); rt != "" {
+				return "sequence<" + rt + ">"
+			}
+		}
+		return "sequence<any>"
 	case *ProjectExpr:
 		srcT := lspInferExprType(ex.Source, sc)
+		outKind := "sequence"
 		prevIt, hadIt := sc.varTypes["it"]
-		if strings.HasPrefix(srcT, "sequence<") && strings.HasSuffix(srcT, ">") {
-			sc.varTypes["it"] = srcT[9 : len(srcT)-1]
-		} else if strings.HasPrefix(srcT, "list<") && strings.HasSuffix(srcT, ">") {
-			sc.varTypes["it"] = srcT[5 : len(srcT)-1]
+		prevIdx := sc.itHasIndex
+		if kind, elem, ok := unpackContainerType(srcT); ok {
+			if elem != "" {
+				sc.varTypes["it"] = elem
+			}
+			if kind == "set" || kind == "bag" {
+				outKind = "bag"
+				sc.itHasIndex = false
+			} else {
+				sc.itHasIndex = true
+			}
 		}
 		bodyT := lspInferExprType(ex.Body, sc)
 		if hadIt {
@@ -485,31 +705,86 @@ func lspInferExprType(e Expr, sc *lspScopeInfo) string {
 		} else {
 			delete(sc.varTypes, "it")
 		}
+		sc.itHasIndex = prevIdx
 		if bodyT != "" {
-			return "sequence<" + bodyT + ">"
+			return outKind + "<" + bodyT + ">"
 		}
-		return "sequence"
+		return outKind + "<any>"
 	case *CastExpr:
-		if ex.TypeName == "json" {
+		switch ex.TypeName {
+		case "json":
 			return "json"
-		}
-		if ex.TypeName == "csv" {
+		case "csv":
+			targetT := lspInferExprType(ex.Target, sc)
+			if targetT == "text" {
+				return "sequence<map>"
+			}
+			if _, _, ok := unpackContainerType(targetT); ok {
+				return "text"
+			}
 			return "sequence<map>"
-		}
-		if ex.TypeName == "bytes" {
+		case "bytes":
 			return "sequence<number>"
+		case "set", "bag", "sequence":
+			t := lspInferExprType(ex.Target, sc)
+			if _, elem, ok := unpackContainerType(t); ok && elem != "" {
+				return ex.TypeName + "<" + elem + ">"
+			}
+			return ex.TypeName + "<any>"
+		default:
+			t := lspInferExprType(ex.Target, sc)
+			if kind, _, ok := unpackContainerType(t); ok {
+				return kind + "<" + ex.TypeName + ">"
+			}
+			return ex.TypeName
 		}
-		return ex.TypeName
 	case *TypedSequenceExpr:
 		return ex.ContainerKind() + "<" + ex.ElemType + ">"
 	case *InboxExpr:
 		return "inbox<" + ex.ElemType + ">"
 	case *FieldExpr:
 		if id, ok := ex.Target.(*IdentExpr); ok {
+			if id.Name == "it" && ex.Field == "index" && sc.itHasIndex {
+				return "number"
+			}
 			if imp, isImp := sc.imports[id.Name]; isImp && imp.ModuleProg != nil {
 				for _, d := range imp.ModuleProg.Defs {
 					if d.Name == ex.Field {
 						return id.Name + "." + ex.Field
+					}
+				}
+				for _, u := range imp.ModuleProg.Unions {
+					if u.Name == ex.Field {
+						return id.Name + "." + ex.Field
+					}
+				}
+				for _, st := range imp.ModuleProg.Body {
+					if cs, isConst := st.(*ConstDeclStmt); isConst && cs.Name == ex.Field {
+						modSc := collectLSPScope(imp.ModuleProg, len(splitLinesNormalized(imp.ModuleSource))+1)
+						return qualifyModuleTypeName(id.Name, imp, lspInferExprType(cs.Value, modSc))
+					}
+				}
+				return ""
+			}
+		}
+		recT := lspInferExprType(ex.Target, sc)
+		if d, modAlias, imp := lookupDefDeclInScope(sc, recT); d != nil {
+			for _, f := range d.Fields {
+				if f.Name == ex.Field {
+					if f.Default != nil {
+						var ft string
+						if imp != nil && imp.ModuleProg != nil {
+							modSc := collectLSPScope(imp.ModuleProg, len(splitLinesNormalized(imp.ModuleSource))+1)
+							ft = qualifyModuleTypeName(modAlias, imp, lspInferExprType(f.Default, modSc))
+						} else {
+							ft = lspInferExprType(f.Default, sc)
+						}
+						if ft != "" {
+							return ft
+						}
+					}
+					if len(f.Allowed) > 0 {
+						return lspInferExprType(f.Allowed[0], sc)
 					}
 				}
 			}
@@ -523,21 +798,40 @@ func lspInferExprType(e Expr, sc *lspScopeInfo) string {
 				if imp.Name == "system" && ex.Callee == "run" {
 					return ex.Module + ".process_report"
 				}
+				if imp.Name == "random" {
+					switch ex.Callee {
+					case "roll":
+						return "number"
+					case "pick":
+						if len(ex.Args) >= 1 {
+							t := lspInferExprType(ex.Args[0], sc)
+							if _, elem, ok := unpackContainerType(t); ok && elem != "" && elem != "any" {
+								return elem
+							}
+						}
+					case "shuffle":
+						if len(ex.Args) >= 1 {
+							t := lspInferExprType(ex.Args[0], sc)
+							if _, elem, ok := unpackContainerType(t); ok {
+								if elem == "" {
+									elem = "any"
+								}
+								return "sequence<" + elem + ">"
+							}
+						}
+					}
+				}
 				if imp.ModuleProg != nil {
 					for _, fn := range imp.ModuleProg.Functions {
 						if fn.Name == ex.Callee && fn.ReturnType != "" {
 							if fn.ReturnElemType != "" {
-								elem := fn.ReturnElemType
-								if elem != "number" && elem != "text" && !strings.Contains(elem, ".") {
-									elem = ex.Module + "." + elem
+								cKind := "sequence"
+								if k, _, ok := unpackContainerType(fn.ReturnType); ok {
+									cKind = k
 								}
-								return "list<" + elem + ">"
+								return cKind + "<" + qualifyModuleTypeName(ex.Module, imp, fn.ReturnElemType) + ">"
 							}
-							rt := fn.ReturnType
-							if rt != "number" && rt != "text" && !strings.Contains(rt, ".") {
-								rt = ex.Module + "." + rt
-							}
-							return rt
+							return qualifyModuleTypeName(ex.Module, imp, fn.ReturnType)
 						}
 					}
 				}
@@ -553,9 +847,73 @@ func lspInferExprType(e Expr, sc *lspScopeInfo) string {
 			case "size", "count", "sum", "avg", "abs", "floor", "round", "min", "max":
 				return "number"
 			case "range":
-				return "list<number>"
+				return "sequence<number>"
 			case "split", "fields":
-				return "list<text>"
+				return "sequence<text>"
+			case "slice":
+				if len(ex.Args) >= 1 {
+					t := lspInferExprType(ex.Args[0], sc)
+					if t == "text" {
+						return "text"
+					}
+					if _, elem, ok := unpackContainerType(t); ok {
+						if elem == "" {
+							elem = "any"
+						}
+						return "sequence<" + elem + ">"
+					}
+				}
+				return "sequence<any>"
+			case "sort":
+				if len(ex.Args) >= 1 {
+					t := lspInferExprType(ex.Args[0], sc)
+					if _, elem, ok := unpackContainerType(t); ok {
+						if elem == "" {
+							elem = "any"
+						}
+						return "sequence<" + elem + ">"
+					}
+				}
+				return "sequence<any>"
+			case "append", "concat":
+				if len(ex.Args) >= 1 {
+					t := lspInferExprType(ex.Args[0], sc)
+					if _, elem, ok := unpackContainerType(t); ok && elem != "" && elem != "any" {
+						return "sequence<" + elem + ">"
+					}
+					if len(ex.Args) >= 2 {
+						el := lspInferExprType(ex.Args[1], sc)
+						if ex.Callee == "concat" {
+							if _, elem2, ok2 := unpackContainerType(el); ok2 && elem2 != "" {
+								return "sequence<" + elem2 + ">"
+							}
+						} else if el != "" {
+							return "sequence<" + el + ">"
+						}
+					}
+				}
+				return "sequence<any>"
+			case "include", "exclude", "merge":
+				if len(ex.Args) >= 1 {
+					t := lspInferExprType(ex.Args[0], sc)
+					kind, elem, ok := unpackContainerType(t)
+					if ok && elem != "" && elem != "any" {
+						return kind + "<" + elem + ">"
+					}
+					if ok && (kind == "set" || kind == "bag") && len(ex.Args) >= 2 {
+						el := lspInferExprType(ex.Args[1], sc)
+						if ex.Callee == "merge" {
+							if _, elem2, ok2 := unpackContainerType(el); ok2 && elem2 != "" {
+								return kind + "<" + elem2 + ">"
+							}
+						} else if el != "" {
+							return kind + "<" + el + ">"
+						}
+					}
+					if ok {
+						return kind + "<any>"
+					}
+				}
 			}
 		}
 	}
