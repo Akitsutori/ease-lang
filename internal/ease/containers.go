@@ -1478,6 +1478,23 @@ func (m *MapValue) Equals(other *MapValue) bool {
 	return eq
 }
 
+// firstNonHashableMapValue returns the first (key-sorted) map value that is not
+// hashable, or nil when every value can be stored in a set or bag.
+func firstNonHashableMapValue(m *MapValue) Value {
+	if m == nil {
+		return nil
+	}
+	var bad Value
+	m.ForEachSorted(func(_, val Value) bool {
+		if !isHashableRuntimeValue(val) {
+			bad = val
+			return false
+		}
+		return true
+	})
+	return bad
+}
+
 func isHashableRuntimeValue(v Value) bool {
 	switch val := v.(type) {
 	case float64, string, *SetValue, *BagValue:

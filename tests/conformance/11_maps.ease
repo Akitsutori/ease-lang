@@ -72,7 +72,10 @@ test "maps_core"
     expect get merged "Cy" is 30
     expect get merged "Dan" is 40
     expect keys scores is set "Ada", "Bob"
-    expect values scores is bag 10, 25
+    expect (scores as bag) is bag 10, 25
+    expect (scores as set) is set 10, 25
+    values = scores as bag
+    expect size values is 2
     expect scores is rev
 
     p = Player with name = "Ada"

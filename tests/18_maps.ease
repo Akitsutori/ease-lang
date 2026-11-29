@@ -31,7 +31,7 @@ test "empty and multiline map literals with typed ops"
   expect total_score scores is 35
 end
 
-test "immutable insert, update, remove, keys, and values"
+test "immutable insert, update, remove, keys, and as bag"
   base = map of number by text
     "Ada" -> 10
     "Bob" -> 25
@@ -51,7 +51,7 @@ test "immutable insert, update, remove, keys, and values"
   expect not contains trimmed "Bob"
 
   k = keys trimmed
-  v = values trimmed
+  v = trimmed as bag
   expect k is set
   expect size k is 2
   expect contains k "Ada"

@@ -660,8 +660,18 @@ func (ev *Evaluator) castValue(e *CastExpr, targetVal Value, env *Env) (Value, e
 				res = res.Include(ent.Value)
 			}
 			return res, nil
+		case *MapValue:
+			if bad := firstNonHashableMapValue(c); bad != nil {
+				return nil, newError("TypeError", line, col, ev.source, fmt.Sprintf("Cannot convert map of %s to 'set'; value %s is not hashable", c.ValType, FormatValue(bad)), "Only text, number, unions, sequences/sets/bags of hashables, and immutable def-records without inbox/map fields can be extracted with 'as set'.")
+			}
+			res := NewSet(c.ValType)
+			c.ForEachSorted(func(_, val Value) bool {
+				res = res.Include(val)
+				return true
+			})
+			return res, nil
 		default:
-			return nil, newError("TypeError", line, col, ev.source, fmt.Sprintf("Cannot convert %s with 'as set'", TypeName(targetVal)), "'as set' requires a sequence, set, or bag.")
+			return nil, newError("TypeError", line, col, ev.source, fmt.Sprintf("Cannot convert %s with 'as set'", TypeName(targetVal)), "'as set' requires a sequence, set, bag, or map (map values).")
 		}
 	case "bag":
 		switch c := targetVal.(type) {
@@ -671,8 +681,13 @@ func (ev *Evaluator) castValue(e *CastExpr, targetVal Value, env *Env) (Value, e
 			return NewBag(c.ElemType, c.ToSlice()...), nil
 		case *SetValue:
 			return NewBag(c.ElemType, c.ToSortedSlice()...), nil
+		case *MapValue:
+			if bad := firstNonHashableMapValue(c); bad != nil {
+				return nil, newError("TypeError", line, col, ev.source, fmt.Sprintf("Cannot convert map of %s to 'bag'; value %s is not hashable", c.ValType, FormatValue(bad)), "Only text, number, unions, sequences/sets/bags of hashables, and immutable def-records without inbox/map fields can be extracted with 'as bag'.")
+			}
+			return c.Values(), nil
 		default:
-			return nil, newError("TypeError", line, col, ev.source, fmt.Sprintf("Cannot convert %s with 'as bag'", TypeName(targetVal)), "'as bag' requires a sequence, set, or bag.")
+			return nil, newError("TypeError", line, col, ev.source, fmt.Sprintf("Cannot convert %s with 'as bag'", TypeName(targetVal)), "'as bag' requires a sequence, set, bag, or map (map values).")
 		}
 	case "sequence":
 		return nil, newError("TypeError", line, col, ev.source, "Cannot convert container to 'sequence' with 'as sequence'", "Use 'sort <c>' to convert a set or bag into an ordered sequence.")

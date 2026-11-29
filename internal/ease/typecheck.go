@@ -1358,13 +1358,6 @@ func (v *typeValidator) inferExprTypeState(e Expr) varTypeState {
 					return varTypeState{containerKind: "set", listElemType: argSt.mapKeyType}
 				}
 			}
-		case "values":
-			if len(ex.Args) >= 1 {
-				argSt := v.inferExprTypeState(ex.Args[0])
-				if argSt.isMap() {
-					return varTypeState{containerKind: "bag", listElemType: argSt.listElemType}
-				}
-			}
 		case "merge":
 			if len(ex.Args) >= 1 {
 				argSt := v.inferExprTypeState(ex.Args[0])
@@ -1683,7 +1676,7 @@ func (v *typeValidator) checkExpr(e Expr) error {
 					ex.TypeCol,
 					v.source,
 					fmt.Sprintf("Cannot convert %s with 'as %s'", got, ex.TypeName),
-					fmt.Sprintf("'as %s' requires a sequence, set, or bag.", ex.TypeName),
+					fmt.Sprintf("'as %s' requires a sequence, set, bag, or map (map values).", ex.TypeName),
 				)
 			}
 			if targetSt.listElemType != "any" {
@@ -2445,7 +2438,7 @@ func (v *typeValidator) checkExpr(e Expr) error {
 					ex.Col,
 					v.source,
 					"Cannot sort an unordered map directly",
-					"Use 'sort (keys <map>)' or 'sort (values <map>)' instead.",
+					"Use 'sort (keys <map>)' or 'sort (<map> as bag)' instead.",
 				)
 			}
 			if targetSt.exactRecord != "" || targetSt.exactNonRecord || targetSt.unionName != "" || targetSt.inboxElemType != "" {
@@ -3077,7 +3070,7 @@ func (v *typeValidator) checkExpr(e Expr) error {
 				}
 			}
 		}
-		if !v.inErrorTestExpr && ex.Module == "" && (ex.Callee == "keys" || ex.Callee == "values") && len(ex.Args) == 1 {
+		if !v.inErrorTestExpr && ex.Module == "" && (ex.Callee == "keys") && len(ex.Args) == 1 {
 			cSt := v.inferExprTypeState(ex.Args[0])
 			if !cSt.isMap() && hasConcreteTypeInfo(cSt) {
 				return newError(
@@ -3112,7 +3105,7 @@ func (v *typeValidator) checkExpr(e Expr) error {
 					ex.Col,
 					v.source,
 					"Cannot sort an unordered map directly",
-					"Use 'sort (keys <map>)' or 'sort (values <map>)' instead.",
+					"Use 'sort (keys <map>)' or 'sort (<map> as bag)' instead.",
 				)
 			}
 		}

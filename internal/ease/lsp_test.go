@@ -1197,8 +1197,8 @@ func TestMapLSPCompletions(t *testing.T) {
 		t.Fatalf("expected User.name on (get users \"u1\")., got %+v", getItems)
 	}
 
-	// 3. Verb filtering: `insert `, `keys `, `values ` include `users` and exclude `nums`; `count ` excludes `users`
-	src3 := "users = map of number by text\nnums = sequence 1, 2, 3\nx = insert \ny = keys \nz = values \nw = count \nt = map of \nu = map of number by \n"
+	// 3. Verb filtering: `insert `, `keys ` include `users` and exclude `nums`; `count ` excludes `users`
+	src3 := "users = map of number by text\nnums = sequence 1, 2, 3\nx = insert \ny = keys \nz = 0\nw = count \nt = map of \nu = map of number by \n"
 	for _, tc := range []struct {
 		verb string
 		line int
@@ -1206,7 +1206,6 @@ func TestMapLSPCompletions(t *testing.T) {
 	}{
 		{"insert", 2, 11},
 		{"keys", 3, 9},
-		{"values", 4, 11},
 	} {
 		items := CompletionItemsForURIAt("file:///map_verbs.ease", src3, LSPPosition{Line: tc.line, Character: tc.char})
 		if !hasLabel(items, "users") {

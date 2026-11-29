@@ -217,7 +217,7 @@ func validateWasmTargetSupported(prog *Program, source string) error {
 					fmt.Sprintf("'%s' file I/O is not supported for '--target wasm'", ex.Callee),
 					"Remove local filesystem 'load'/'save' calls when targeting browser WASM.",
 				)
-			} else if ex.Module == "" && (ex.Callee == "include" || ex.Callee == "exclude" || ex.Callee == "merge" || ex.Callee == "insert" || ex.Callee == "keys" || ex.Callee == "values") {
+			} else if ex.Module == "" && (ex.Callee == "include" || ex.Callee == "exclude" || ex.Callee == "merge" || ex.Callee == "insert" || ex.Callee == "keys") {
 				unsupportedErr = newError(
 					"CompileError",
 					ex.Line,

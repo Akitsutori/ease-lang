@@ -1629,7 +1629,7 @@ func typeMatchesVerb(verb, inferredType string) bool {
 		return (isC && kind == "sequence") || inferredType == "text"
 	case "get":
 		return (isC && (kind == "sequence" || kind == "map")) || inferredType == "text" || inferredType == "json" || inferredType == "map" || (isC && elem == "map")
-	case "insert", "keys", "values":
+	case "insert", "keys":
 		return isC && kind == "map"
 	case "include":
 		return isC && (kind == "set" || kind == "bag")
@@ -1658,7 +1658,7 @@ var containerVerbs = map[string]bool{
 	"size": true, "first": true, "last": true, "get": true,
 	"count": true, "contains": true, "append": true, "concat": true,
 	"include": true, "exclude": true, "merge": true, "insert": true,
-	"keys": true, "values": true, "filter": true,
+	"keys": true, "filter": true,
 	"sort": true, "update": true, "sum": true, "avg": true,
 	"slice": true, "join": true, "put": true, "close": true, "take": true,
 }

@@ -792,6 +792,11 @@ func lspInferExprType(e Expr, sc *lspScopeInfo) string {
 			return "sequence<number>"
 		case "set", "bag", "sequence":
 			t := lspInferExprType(ex.Target, sc)
+			if ex.TypeName != "sequence" {
+				if _, vT, isMap := unpackMapType(t); isMap && vT != "" {
+					return ex.TypeName + "<" + vT + ">"
+				}
+			}
 			if _, elem, ok := unpackContainerType(t); ok && elem != "" {
 				return ex.TypeName + "<" + elem + ">"
 			}
@@ -934,12 +939,6 @@ func lspInferExprType(e Expr, sc *lspScopeInfo) string {
 				if len(ex.Args) >= 1 {
 					if kT, _, isMap := unpackMapType(lspInferExprType(ex.Args[0], sc)); isMap {
 						return "set<" + kT + ">"
-					}
-				}
-			case "values":
-				if len(ex.Args) >= 1 {
-					if _, vT, isMap := unpackMapType(lspInferExprType(ex.Args[0], sc)); isMap {
-						return "bag<" + vT + ">"
 					}
 				}
 			case "slice":

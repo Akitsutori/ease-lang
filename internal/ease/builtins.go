@@ -44,7 +44,6 @@ var builtinArities = map[string]int{
 	"merge":          2,
 	"insert":         3,
 	"keys":           1,
-	"values":         1,
 	"split":          2,
 	"join":           2,
 	"contains":       2,
@@ -416,16 +415,6 @@ func (ev *Evaluator) callBuiltin(name string, args []Value, line, col int) (Valu
 			return nil, true, newError("TypeError", line, col, ev.source, fmt.Sprintf("'keys' requires a map, got %s", TypeName(args[0])), "Pass a typed map to 'keys <map>'.")
 		}
 		return mv.Keys(), true, nil
-
-	case "values":
-		if len(args) != 1 {
-			return nil, true, newError("RuntimeError", line, col, ev.source, "values takes 1 argument (<map>)", "Example: values scores")
-		}
-		mv, ok := args[0].(*MapValue)
-		if !ok {
-			return nil, true, newError("TypeError", line, col, ev.source, fmt.Sprintf("'values' requires a map, got %s", TypeName(args[0])), "Pass a typed map to 'values <map>'.")
-		}
-		return mv.Values(), true, nil
 
 	case "merge":
 		if len(args) != 2 {
