@@ -397,6 +397,10 @@ func bagEntrySig(h uint64, mult int) uint64 {
 	return mix64(h ^ (uint64(mult) * 0x9e3779b97f4a7c15))
 }
 
+func mapEntrySig(keyHash, valHash uint64) uint64 {
+	return mix64(keyHash ^ mix64(valHash^0x9e3779b97f4a7c15))
+}
+
 // HashValue computes a deterministic, canonical 64-bit hash for any hashable Ease value.
 func HashValue(v Value) uint64 {
 	switch val := v.(type) {
@@ -436,6 +440,8 @@ func HashValue(v Value) uint64 {
 		return mix64(val.hashSum ^ uint64(val.count)*0x5555555555555555)
 	case *BagValue:
 		return mix64(val.hashSum ^ uint64(val.count)*0x6666666666666666)
+	case *MapValue:
+		return mix64(val.hashSum ^ uint64(val.count)*0x7777777777777777)
 	default:
 		return 0
 	}
@@ -455,8 +461,10 @@ func valueSortRank(v Value) int {
 		return 5
 	case *BagValue:
 		return 6
-	default:
+	case *MapValue:
 		return 7
+	default:
+		return 8
 	}
 }
 
@@ -551,6 +559,26 @@ func CompareValues(a, b Value) int {
 			}
 			if ea[i].Count > eb[i].Count {
 				return 1
+			}
+		}
+		if len(ea) < len(eb) {
+			return -1
+		}
+		if len(ea) > len(eb) {
+			return 1
+		}
+		return 0
+	case *MapValue:
+		vb := b.(*MapValue)
+		ea := va.ToSortedEntries()
+		eb := vb.ToSortedEntries()
+		n := min(len(ea), len(eb))
+		for i := 0; i < n; i++ {
+			if c := CompareValues(ea[i].Key, eb[i].Key); c != 0 {
+				return c
+			}
+			if c := CompareValues(ea[i].Value, eb[i].Value); c != 0 {
+				return c
 			}
 		}
 		if len(ea) < len(eb) {
@@ -1232,4 +1260,259 @@ func (b *BagValue) Equals(other *BagValue) bool {
 		return true
 	})
 	return eq
+}
+
+// ============================================================================
+// MapValue: immutable, unordered, typed key-value HAMT
+// ============================================================================
+
+type MapEntry struct {
+	Key   Value
+	Value Value
+}
+
+type MapValue struct {
+	KeyType        string
+	ValType        string
+	ValIsBoolUnion bool
+	count          int
+	hashSum        uint64
+	root           *hamtNode
+}
+
+func NewMap(keyType, valType string) *MapValue {
+	return &MapValue{KeyType: keyType, ValType: valType}
+}
+
+func (m *MapValue) Len() int {
+	if m == nil {
+		return 0
+	}
+	return m.count
+}
+
+func (m *MapValue) Get(key Value) (Value, bool) {
+	if m == nil || m.count == 0 {
+		return nil, false
+	}
+	v, ok := hamtGet(m.root, 0, HashValue(key), key)
+	if !ok {
+		return nil, false
+	}
+	return v, true
+}
+
+func (m *MapValue) Contains(key Value) bool {
+	_, ok := m.Get(key)
+	return ok
+}
+
+func (m *MapValue) Insert(key, val Value) (*MapValue, bool) {
+	if m == nil {
+		m = &MapValue{}
+	}
+	kh := HashValue(key)
+	if _, exists := hamtGet(m.root, 0, kh, key); exists {
+		return m, false
+	}
+	newRoot, _, _ := hamtAssoc(m.root, 0, kh, key, val, setWeightFn)
+	return &MapValue{
+		KeyType:        m.KeyType,
+		ValType:        m.ValType,
+		ValIsBoolUnion: m.ValIsBoolUnion,
+		count:          m.count + 1,
+		hashSum:        m.hashSum + mapEntrySig(kh, HashValue(val)),
+		root:           newRoot,
+	}, true
+}
+
+func (m *MapValue) Update(key, val Value) (*MapValue, bool) {
+	if m == nil || m.count == 0 {
+		return m, false
+	}
+	kh := HashValue(key)
+	oldVal, exists := hamtGet(m.root, 0, kh, key)
+	if !exists {
+		return m, false
+	}
+	newRoot, _, _ := hamtAssoc(m.root, 0, kh, key, val, setWeightFn)
+	newSum := m.hashSum - mapEntrySig(kh, HashValue(oldVal)) + mapEntrySig(kh, HashValue(val))
+	return &MapValue{
+		KeyType:        m.KeyType,
+		ValType:        m.ValType,
+		ValIsBoolUnion: m.ValIsBoolUnion,
+		count:          m.count,
+		hashSum:        newSum,
+		root:           newRoot,
+	}, true
+}
+
+func (m *MapValue) Exclude(key Value) (*MapValue, bool) {
+	if m == nil || m.count == 0 {
+		return m, false
+	}
+	kh := HashValue(key)
+	newRoot, oldVal, removed := hamtDissoc(m.root, 0, kh, key, setWeightFn)
+	if !removed {
+		return m, false
+	}
+	return &MapValue{
+		KeyType:        m.KeyType,
+		ValType:        m.ValType,
+		ValIsBoolUnion: m.ValIsBoolUnion,
+		count:          m.count - 1,
+		hashSum:        m.hashSum - mapEntrySig(kh, HashValue(oldVal)),
+		root:           newRoot,
+	}, true
+}
+
+func (m *MapValue) Merge(other *MapValue) (*MapValue, Value, bool) {
+	if m == nil || m.count == 0 {
+		if other == nil {
+			return &MapValue{}, nil, true
+		}
+		return other, nil, true
+	}
+	if other == nil || other.count == 0 {
+		return m, nil, true
+	}
+	base, add := m, other
+	if other.count > m.count {
+		base, add = other, m
+	}
+	res := &MapValue{
+		KeyType:        m.KeyType,
+		ValType:        m.ValType,
+		ValIsBoolUnion: m.ValIsBoolUnion || other.ValIsBoolUnion,
+		count:          base.count,
+		hashSum:        base.hashSum,
+		root:           base.root,
+	}
+	var collidingKey Value
+	ok := true
+	hamtForEach(add.root, func(_ uint64, key Value, val any) bool {
+		next, inserted := res.Insert(key, val)
+		if !inserted {
+			collidingKey = key
+			ok = false
+			return false
+		}
+		res = next
+		return true
+	})
+	if !ok {
+		return nil, collidingKey, false
+	}
+	return res, nil, true
+}
+
+func (m *MapValue) Keys() *SetValue {
+	s := &SetValue{ElemType: m.KeyType}
+	if m == nil || m.count == 0 {
+		return s
+	}
+	hamtForEach(m.root, func(_ uint64, key Value, _ any) bool {
+		s = s.Include(key)
+		return true
+	})
+	return s
+}
+
+func (m *MapValue) Values() *BagValue {
+	b := &BagValue{ElemType: m.ValType}
+	if m == nil || m.count == 0 {
+		return b
+	}
+	hamtForEach(m.root, func(_ uint64, _ Value, val any) bool {
+		b = b.Include(val)
+		return true
+	})
+	return b
+}
+
+func (m *MapValue) ToSortedEntries() []MapEntry {
+	if m == nil || m.count == 0 {
+		return nil
+	}
+	out := make([]MapEntry, 0, m.count)
+	hamtForEach(m.root, func(_ uint64, key Value, val any) bool {
+		out = append(out, MapEntry{Key: key, Value: val})
+		return true
+	})
+	sort.Slice(out, func(i, j int) bool {
+		return CompareValues(out[i].Key, out[j].Key) < 0
+	})
+	return out
+}
+
+func (m *MapValue) ForEachSorted(fn func(key, val Value) bool) {
+	for _, ent := range m.ToSortedEntries() {
+		if !fn(ent.Key, ent.Value) {
+			return
+		}
+	}
+}
+
+func (m *MapValue) Equals(other *MapValue) bool {
+	if m == other {
+		return true
+	}
+	if m == nil || other == nil {
+		return m.Len() == 0 && other.Len() == 0
+	}
+	if m.root == other.root {
+		return true
+	}
+	if m.count != other.count || m.hashSum != other.hashSum {
+		return false
+	}
+	eq := true
+	hamtForEach(m.root, func(h uint64, key Value, val any) bool {
+		ov, ok := hamtGet(other.root, 0, h, key)
+		if !ok || !ValuesEqual(val, ov) {
+			eq = false
+			return false
+		}
+		return true
+	})
+	return eq
+}
+
+func isHashableRuntimeValue(v Value) bool {
+	switch val := v.(type) {
+	case float64, string, *SetValue, *BagValue:
+		return true
+	case *SequenceValue:
+		ok := true
+		val.ForEach(func(_ int, el Value) bool {
+			if !isHashableRuntimeValue(el) {
+				ok = false
+				return false
+			}
+			return true
+		})
+		return ok
+	case *RecordValue:
+		if val == nil || val.IsPrototype {
+			return false
+		}
+		for _, fv := range val.Fields {
+			if !isHashableRuntimeValue(fv) {
+				return false
+			}
+		}
+		return true
+	case *MapValue:
+		ok := true
+		val.ForEachSorted(func(k, fv Value) bool {
+			if !isHashableRuntimeValue(k) || !isHashableRuntimeValue(fv) {
+				ok = false
+				return false
+			}
+			return true
+		})
+		return ok
+	default:
+		return false
+	}
 }

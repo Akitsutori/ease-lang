@@ -192,6 +192,29 @@ func (p *Parser) collectSignatures(seen map[string]bool, activeStack []string, e
 			if i+1 < len(p.tokens) && p.tokens[i+1].Type == TOK_NEWLINE {
 				blockDepth++
 			}
+		case TOK_MAP_KW:
+			sameLinePrefix := false
+			for k := i - 1; k >= 0; k-- {
+				if p.tokens[k].Type == TOK_NEWLINE {
+					break
+				}
+				switch p.tokens[k].Type {
+				case TOK_ARROW, TOK_RETURNS, TOK_AS, TOK_DOT:
+					sameLinePrefix = true
+				}
+				if sameLinePrefix {
+					break
+				}
+			}
+			if !sameLinePrefix {
+				nlIdx := i + 1
+				for nlIdx < len(p.tokens) && p.tokens[nlIdx].Type != TOK_NEWLINE && p.tokens[nlIdx].Type != TOK_EOF {
+					nlIdx++
+				}
+				if nlIdx < len(p.tokens) && p.tokens[nlIdx].Type == TOK_NEWLINE && isMapBlockEntryStart(p.tokens, nlIdx+1) {
+					blockDepth++
+				}
+			}
 		case TOK_END:
 			if i == 0 || p.tokens[i-1].Type != TOK_ARROW {
 				if blockDepth > 0 {
@@ -356,7 +379,7 @@ func (p *Parser) parseFuncDecl() (*FuncDecl, error) {
 		}
 	}
 
-	var returnType, returnElemType string
+	var returnType, returnElemType, returnKeyType string
 	var returnTypeLine, returnTypeCol int
 	if p.check(TOK_AS) {
 		asTok := p.current()
@@ -384,7 +407,7 @@ func (p *Parser) parseFuncDecl() (*FuncDecl, error) {
 					fmt.Sprintf("Write: to %s ... returns %s of <type> (e.g. returns %s of number)", nameTok.Lexeme, cKind, cKind),
 				)
 			}
-			elemName, elemLine, elemCol, err := p.parseTypeTarget(
+			elemName, elemLine, elemCol, err := p.parseNestedTypeTarget(
 				fmt.Sprintf("Expected element type ('number', 'text', or a 'def' type) after 'returns %s of'", cKind),
 				fmt.Sprintf("Example: to %s ... returns %s of number", nameTok.Lexeme, cKind),
 			)
@@ -404,9 +427,39 @@ func (p *Parser) parseFuncDecl() (*FuncDecl, error) {
 			returnType = cKind + "<" + elemName + ">"
 			returnElemType = elemName
 			returnTypeLine, returnTypeCol = cTok.Line, cTok.Col
+		} else if p.check(TOK_MAP_KW) {
+			mTok := p.advance()
+			valName, keyName, valLine, valCol, keyLine, keyCol, err := p.parseMapTypeSpec("returns map")
+			if err != nil {
+				return nil, err
+			}
+			if valName == "json" || valName == "csv" || valName == "bytes" {
+				return nil, newError(
+					"TypeError",
+					valLine,
+					valCol,
+					p.source,
+					fmt.Sprintf("%q is a conversion/I/O format, not a valid map value return type", valName),
+					"Return a 'map of <Val> by <Key>' with 'text', 'number', a 'def' record, or a union instead.",
+				)
+			}
+			if keyName == "json" || keyName == "csv" || keyName == "bytes" {
+				return nil, newError(
+					"TypeError",
+					keyLine,
+					keyCol,
+					p.source,
+					fmt.Sprintf("%q is a conversion/I/O format, not a valid map key return type", keyName),
+					"Return a 'map of <Val> by <Key>' with a hashable key type such as 'text' or 'number'.",
+				)
+			}
+			returnType = "map<" + keyName + "," + valName + ">"
+			returnElemType = valName
+			returnKeyType = keyName
+			returnTypeLine, returnTypeCol = mTok.Line, mTok.Col
 		} else {
 			tName, tLine, tCol, err := p.parseTypeTarget(
-				"Expected return type ('number', 'text', 'sequence/set/bag of <type>', or a 'def' type) after 'returns'",
+				"Expected return type ('number', 'text', 'sequence/set/bag of <type>', 'map of <Val> by <Key>', or a 'def' type) after 'returns'",
 				fmt.Sprintf("Example: to %s ... returns number", nameTok.Lexeme),
 			)
 			if err != nil {
@@ -419,7 +472,7 @@ func (p *Parser) parseFuncDecl() (*FuncDecl, error) {
 					tCol,
 					p.source,
 					fmt.Sprintf("%q is a conversion/I/O format, not a valid function return type", tName),
-					"Return a 'def' record, 'text', 'number', or 'sequence/set/bag of <type>' instead.",
+					"Return a 'def' record, 'text', 'number', 'sequence/set/bag of <type>', or 'map of <Val> by <Key>' instead.",
 				)
 			}
 			returnType = tName
@@ -433,7 +486,7 @@ func (p *Parser) parseFuncDecl() (*FuncDecl, error) {
 				tok.Col,
 				p.source,
 				"'or' fallback cannot be used in a function return type declaration",
-				fmt.Sprintf("Declare only the return type: to %s ... returns %s", nameTok.Lexeme, formatReturnTypeDisplay(returnType, returnElemType)),
+				fmt.Sprintf("Declare only the return type: to %s ... returns %s", nameTok.Lexeme, formatReturnTypeDisplay(returnType, returnElemType, returnKeyType)),
 			)
 		}
 	}
@@ -502,13 +555,17 @@ func (p *Parser) parseFuncDecl() (*FuncDecl, error) {
 		Params:         params,
 		ReturnType:     returnType,
 		ReturnElemType: returnElemType,
+		ReturnKeyType:  returnKeyType,
 		ReturnTypeLine: returnTypeLine,
 		ReturnTypeCol:  returnTypeCol,
 		Body:           body,
 	}, nil
 }
 
-func formatReturnTypeDisplay(retType, elemType string) string {
+func formatReturnTypeDisplay(retType, elemType, keyType string) string {
+	if keyType != "" && elemType != "" && strings.HasPrefix(retType, "map<") {
+		return "map of " + elemType + " by " + keyType
+	}
 	if elemType != "" {
 		for _, kind := range []string{"set", "bag", "sequence"} {
 			if strings.HasPrefix(retType, kind+"<") {
@@ -894,7 +951,7 @@ func (p *Parser) parseExpectStmt() (Stmt, error) {
 				Negated:    negated,
 			}, nil
 		}
-		isBareContainerType := (p.check(TOK_SEQUENCE_KW) || p.check(TOK_SET_KW) || p.check(TOK_BAG_KW)) && p.isTypeAssertionEnd(p.peekNext().Type)
+		isBareContainerType := (p.check(TOK_SEQUENCE_KW) || p.check(TOK_SET_KW) || p.check(TOK_BAG_KW) || p.check(TOK_MAP_KW)) && p.isTypeAssertionEnd(p.peekNext().Type)
 		if p.check(TOK_TEXT) || p.check(TOK_NUMBER_KW) || isBareContainerType {
 			typeTok := p.advance()
 			if err := p.expectStmtEnd("'is' type assertion"); err != nil {

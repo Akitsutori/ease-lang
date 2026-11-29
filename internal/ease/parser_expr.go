@@ -177,7 +177,7 @@ func (p *Parser) parseComparison() (Expr, error) {
 		if !p.disallowTopIs && !(hasComparison && p.stopChainedIs) && p.check(TOK_IS) {
 			opTok := p.advance()
 			negated := p.match(TOK_NOT)
-			isBareContainerType := (p.check(TOK_SEQUENCE_KW) || p.check(TOK_SET_KW) || p.check(TOK_BAG_KW)) && p.isTypeAssertionEnd(p.peekNext().Type)
+			isBareContainerType := (p.check(TOK_SEQUENCE_KW) || p.check(TOK_SET_KW) || p.check(TOK_BAG_KW) || p.check(TOK_MAP_KW)) && p.isTypeAssertionEnd(p.peekNext().Type)
 			if p.check(TOK_TEXT) || p.check(TOK_NUMBER_KW) || isBareContainerType {
 				typeTok := p.advance()
 				left = &TypeCheckExpr{
@@ -377,16 +377,26 @@ func (p *Parser) parsePostfix() (Expr, error) {
 		}
 
 		if !p.disallowAs && p.match(TOK_AS) {
-			var typeName string
+			var typeName, mapValType, mapKeyType string
 			var typeLine, typeCol int
 			var err error
 			if p.check(TOK_SEQUENCE_KW) || p.check(TOK_SET_KW) || p.check(TOK_BAG_KW) {
 				tTok := p.advance()
 				typeName, typeLine, typeCol = tTok.Lexeme, tTok.Line, tTok.Col
+			} else if p.check(TOK_MAP_KW) {
+				mTok := p.advance()
+				valName, keyName, _, _, _, _, mErr := p.parseMapTypeSpec("as map")
+				if mErr != nil {
+					return nil, mErr
+				}
+				typeName = "map<" + keyName + "," + valName + ">"
+				mapValType = valName
+				mapKeyType = keyName
+				typeLine, typeCol = mTok.Line, mTok.Col
 			} else {
 				typeName, typeLine, typeCol, err = p.parseTypeTarget(
-					"Expected target type ('number', 'text', 'set', 'bag', or a 'def' type) after 'as'",
-					"Example: ask \"Age?\" as number or xs as set",
+					"Expected target type ('number', 'text', 'set', 'bag', 'map of <Val> by <Key>', or a 'def' type) after 'as'",
+					"Example: ask \"Age?\" as number or data as map of number by text",
 				)
 				if err != nil {
 					return nil, err
@@ -407,14 +417,16 @@ func (p *Parser) parsePostfix() (Expr, error) {
 			}
 			line, col := expr.Pos()
 			expr = &CastExpr{
-				posInfo:  posInfo{Line: line, Col: col},
-				Target:   expr,
-				TypeName: typeName,
-				TypeLine: typeLine,
-				TypeCol:  typeCol,
-				Fallback: fallback,
-				OrLine:   orLine,
-				OrCol:    orCol,
+				posInfo:    posInfo{Line: line, Col: col},
+				Target:     expr,
+				TypeName:   typeName,
+				MapValType: mapValType,
+				MapKeyType: mapKeyType,
+				TypeLine:   typeLine,
+				TypeCol:    typeCol,
+				Fallback:   fallback,
+				OrLine:     orLine,
+				OrCol:      orCol,
 			}
 			continue
 		}
@@ -995,6 +1007,8 @@ func (p *Parser) parsePrimary() (Expr, error) {
 		return inner, nil
 	case TOK_SEQUENCE_KW, TOK_SET_KW, TOK_BAG_KW:
 		return p.parseTypedOrInlineSequence()
+	case TOK_MAP_KW:
+		return p.parseMapExpr()
 	case TOK_FILTER:
 		if p.inCallArg {
 			return nil, newError(
@@ -1401,6 +1415,281 @@ func (p *Parser) parseTypeTarget(errMsg, hint string) (string, int, int, error) 
 		name = name + "." + subTok.Lexeme
 	}
 	return name, typeTok.Line, typeTok.Col, nil
+}
+
+func (p *Parser) parseNestedTypeTarget(errMsg, hint string) (string, int, int, error) {
+	if p.check(TOK_SEQUENCE_KW) || p.check(TOK_SET_KW) || p.check(TOK_BAG_KW) {
+		cTok := p.advance()
+		cKind := cTok.Lexeme
+		if !p.match(TOK_OF) {
+			tok := p.current()
+			return "", 0, 0, newError(
+				"SyntaxError",
+				tok.Line,
+				tok.Col,
+				p.source,
+				fmt.Sprintf("Expected 'of <type>' after '%s'", cKind),
+				fmt.Sprintf("Example: %s of number", cKind),
+			)
+		}
+		elem, _, _, err := p.parseNestedTypeTarget(
+			fmt.Sprintf("Expected element type after '%s of'", cKind),
+			fmt.Sprintf("Example: %s of number", cKind),
+		)
+		if err != nil {
+			return "", 0, 0, err
+		}
+		return cKind + "<" + elem + ">", cTok.Line, cTok.Col, nil
+	}
+	if p.check(TOK_MAP_KW) {
+		mTok := p.advance()
+		valType, keyType, _, _, _, _, err := p.parseMapTypeSpec("nested map")
+		if err != nil {
+			return "", 0, 0, err
+		}
+		return "map<" + keyType + "," + valType + ">", mTok.Line, mTok.Col, nil
+	}
+	return p.parseTypeTarget(errMsg, hint)
+}
+
+func (p *Parser) parseMapTypeSpec(ctx string) (valType, keyType string, valLine, valCol, keyLine, keyCol int, err error) {
+	if p.check(TOK_AS) {
+		asTok := p.current()
+		return "", "", 0, 0, 0, 0, newError(
+			"SyntaxError",
+			asTok.Line,
+			asTok.Col,
+			p.source,
+			"Use 'map of <Val> by <Key>' instead of 'map as ...'; 'as' is reserved for value conversions",
+			"Example: map of number by text",
+		)
+	}
+	if !p.match(TOK_OF) {
+		tok := p.current()
+		msg := fmt.Sprintf("Expected 'of <Val> by <Key>' after 'map', got %q", tok.Lexeme)
+		hint := "Empty map: map of number by text\nPopulated map:\n  map of number by text\n      \"Ada\" -> 10\n  end"
+		if ctx == "as map" {
+			hint = "Write: <expr> as map of <Val> by text (e.g. data as map of number by text)"
+		}
+		return "", "", 0, 0, 0, 0, newError("SyntaxError", tok.Line, tok.Col, p.source, msg, hint)
+	}
+	valType, valLine, valCol, err = p.parseNestedTypeTarget(
+		"Expected value type ('number', 'text', a 'def' record, or union) after 'map of'",
+		"Example: map of number by text",
+	)
+	if err != nil {
+		return "", "", 0, 0, 0, 0, err
+	}
+	if !p.check(TOK_IDENT) || p.current().Lexeme != "by" {
+		tok := p.current()
+		return "", "", 0, 0, 0, 0, newError(
+			"SyntaxError",
+			tok.Line,
+			tok.Col,
+			p.source,
+			fmt.Sprintf("Expected 'by <Key>' after 'map of %s', got %q", valType, tok.Lexeme),
+			fmt.Sprintf("Example: map of %s by text", valType),
+		)
+	}
+	p.advance() // consume contextual `by`
+	keyType, keyLine, keyCol, err = p.parseNestedTypeTarget(
+		"Expected key type ('text', 'number', or a hashable 'def'/union) after 'by'",
+		fmt.Sprintf("Example: map of %s by text", valType),
+	)
+	if err != nil {
+		return "", "", 0, 0, 0, 0, err
+	}
+	return valType, keyType, valLine, valCol, keyLine, keyCol, nil
+}
+
+func isMapBlockEntryStart(tokens []Token, idx int) bool {
+	for idx < len(tokens) && tokens[idx].Type == TOK_NEWLINE {
+		idx++
+	}
+	if idx >= len(tokens) {
+		return false
+	}
+	first := tokens[idx]
+	switch first.Type {
+	case TOK_EOF, TOK_END, TOK_ELSE, TOK_ARROW,
+		TOK_TO, TOK_DEF, TOK_TEST, TOK_IMPORT,
+		TOK_SAY, TOK_LOOP, TOK_FOR, TOK_SWARM,
+		TOK_IF, TOK_EXPECT, TOK_MATCH, TOK_SPAWN, TOK_TAKE:
+		return false
+	}
+	if first.Type == TOK_IDENT && idx+1 < len(tokens) && tokens[idx+1].Type == TOK_ASSIGN {
+		return false
+	}
+	parenDepth := 0
+	for k := idx; k < len(tokens); k++ {
+		t := tokens[k].Type
+		if t == TOK_NEWLINE || t == TOK_EOF {
+			break
+		}
+		if t == TOK_LPAREN {
+			parenDepth++
+		} else if t == TOK_RPAREN {
+			if parenDepth > 0 {
+				parenDepth--
+			}
+		} else if parenDepth == 0 && t == TOK_ARROW {
+			return true
+		}
+	}
+	return false
+}
+
+func (p *Parser) hasArrowBeforeOnLine(tok Token) bool {
+	for k := p.pos - 1; k >= 0; k-- {
+		t := p.tokens[k]
+		if t.Line < tok.Line || t.Type == TOK_NEWLINE {
+			break
+		}
+		if t.Type == TOK_ARROW {
+			return true
+		}
+	}
+	return false
+}
+
+func (p *Parser) parseMapExpr() (Expr, error) {
+	if err := p.enterDepth(); err != nil {
+		return nil, err
+	}
+	defer p.exitDepth()
+
+	mapTok := p.advance() // consume `map`
+	valType, keyType, valLine, valCol, keyLine, keyCol, err := p.parseMapTypeSpec("map")
+	if err != nil {
+		return nil, err
+	}
+
+	// Single-line populated map literals are strictly forbidden.
+	if !p.check(TOK_NEWLINE) && !p.check(TOK_EOF) && !p.check(TOK_END) && !p.check(TOK_ELSE) && !p.check(TOK_RPAREN) &&
+		!p.check(TOK_PIPE) && !p.check(TOK_COMMA) && !p.check(TOK_IS) && !p.check(TOK_AND) && !p.check(TOK_OR) &&
+		!p.check(TOK_AS) && !p.check(TOK_WHERE) && !p.check(TOK_WITH) {
+		tok := p.current()
+		return nil, newError(
+			"SyntaxError",
+			tok.Line,
+			tok.Col,
+			p.source,
+			fmt.Sprintf("Unexpected %q after 'map of %s by %s'; single-line populated map literals are not allowed", tok.Lexeme, valType, keyType),
+			fmt.Sprintf("Use the multi-line block form:\n  map of %s by %s\n      key -> value\n  end", valType, keyType),
+		)
+	}
+
+	out := &MapExpr{
+		posInfo:     posInfo{Line: mapTok.Line, Col: mapTok.Col},
+		ValType:     valType,
+		ValTypeLine: valLine,
+		ValTypeCol:  valCol,
+		KeyType:     keyType,
+		KeyTypeLine: keyLine,
+		KeyTypeCol:  keyCol,
+	}
+
+	// Disambiguate: never open a multi-line map block after `->` on the same line (e.g. match arms)
+	// or inside call arguments / single-line `with`.
+	if p.hasArrowBeforeOnLine(mapTok) || p.inCallArg || p.inSingleLineWith {
+		return out, nil
+	}
+	if !p.check(TOK_NEWLINE) || !isMapBlockEntryStart(p.tokens, p.pos) {
+		return out, nil
+	}
+
+	p.skipNewlines()
+	p.pushBlock("map", "", mapTok.Line)
+	defer p.popBlock()
+
+	prevDisallowAs := p.disallowAs
+	prevDisallowWhere := p.disallowWhere
+	prevDisallowWith := p.disallowWith
+	prevInCallArg := p.inCallArg
+	prevInSingleLineWith := p.inSingleLineWith
+
+	for !p.check(TOK_END) {
+		if p.check(TOK_EOF) {
+			return nil, newError(
+				"SyntaxError",
+				mapTok.Line,
+				mapTok.Col,
+				p.source,
+				fmt.Sprintf("Map literal 'map of %s by %s' is missing 'end'", valType, keyType),
+				p.eofBlockHint("Close every multi-line map literal with 'end'."),
+			)
+		}
+		p.disallowAs = false
+		p.disallowWhere = true
+		p.disallowWith = false
+		p.inCallArg = false
+		p.inSingleLineWith = false
+		keyExpr, err := p.parseExpr()
+		p.disallowAs = prevDisallowAs
+		p.disallowWhere = prevDisallowWhere
+		p.disallowWith = prevDisallowWith
+		p.inCallArg = prevInCallArg
+		p.inSingleLineWith = prevInSingleLineWith
+		if err != nil {
+			return nil, err
+		}
+		if !p.check(TOK_ARROW) {
+			tok := p.current()
+			return nil, newError(
+				"SyntaxError",
+				tok.Line,
+				tok.Col,
+				p.source,
+				fmt.Sprintf("Expected '->' after map key, got %q", tok.Lexeme),
+				"Write one 'key -> value' entry per line inside 'map of ... by ... end'.",
+			)
+		}
+		arrowTok := p.advance() // consume `->`
+		prevArrowLine, err := p.enterArrowLine(arrowTok)
+		if err != nil {
+			return nil, err
+		}
+		if p.check(TOK_NEWLINE) || p.check(TOK_EOF) || p.check(TOK_END) {
+			p.arrowLine = prevArrowLine
+			tok := p.current()
+			return nil, newError(
+				"SyntaxError",
+				tok.Line,
+				tok.Col,
+				p.source,
+				"Expected value expression after '->' in map entry",
+				"Write: key -> value",
+			)
+		}
+		p.disallowAs = false
+		p.disallowWhere = false
+		p.disallowWith = false
+		p.inCallArg = false
+		p.inSingleLineWith = false
+		valExpr, err := p.parseExpr()
+		p.disallowAs = prevDisallowAs
+		p.disallowWhere = prevDisallowWhere
+		p.disallowWith = prevDisallowWith
+		p.inCallArg = prevInCallArg
+		p.inSingleLineWith = prevInSingleLineWith
+		p.arrowLine = prevArrowLine
+		if err != nil {
+			return nil, err
+		}
+		if err := p.expectStmtEnd("map entry"); err != nil {
+			return nil, err
+		}
+		kLine, kCol := keyExpr.Pos()
+		out.Entries = append(out.Entries, MapEntryExpr{
+			Line:  kLine,
+			Col:   kCol,
+			Key:   keyExpr,
+			Value: valExpr,
+		})
+		p.skipNewlines()
+	}
+	p.advance() // consume `end`
+	return out, nil
 }
 
 func (p *Parser) parseCallArgs(callee string, arity int) ([]Expr, error) {

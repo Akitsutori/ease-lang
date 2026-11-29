@@ -266,6 +266,17 @@ func (ev *Evaluator) RegisterDeclarations(prog *Program) error {
 					collectDeps(u.Value, ownerIdx)
 				}
 			}
+		case *MapExpr:
+			if depIdx, ok := localByName[ex.ValType]; ok {
+				addEdge(ownerIdx, depIdx)
+			}
+			if depIdx, ok := localByName[ex.KeyType]; ok {
+				addEdge(ownerIdx, depIdx)
+			}
+			for _, ent := range ex.Entries {
+				collectDeps(ent.Key, ownerIdx)
+				collectDeps(ent.Value, ownerIdx)
+			}
 		case *WithExpr:
 			collectDeps(ex.Base, ownerIdx)
 			for _, u := range ex.Updates {
@@ -444,6 +455,15 @@ func instantiateRecordValue(v Value) Value {
 			return true
 		})
 		return NewSequence(lv.ElemType, elems...)
+	}
+	if mv, ok := v.(*MapValue); ok && mv != nil {
+		res := NewMap(mv.KeyType, mv.ValType)
+		res.ValIsBoolUnion = mv.ValIsBoolUnion
+		mv.ForEachSorted(func(k, val Value) bool {
+			res, _ = res.Insert(instantiateRecordValue(k), instantiateRecordValue(val))
+			return true
+		})
+		return res
 	}
 	rec, ok := v.(*RecordValue)
 	if !ok || rec == nil || !rec.IsPrototype {
@@ -776,6 +796,12 @@ func (ev *Evaluator) execStmt(stmt Stmt, env *Env) (Value, *reportSignal, error)
 			iterItems = c.ToSortedSlice()
 		case *BagValue:
 			iterItems = c.ToSortedSlice()
+		case *MapValue:
+			entries := c.ToSortedEntries()
+			iterItems = make([]Value, len(entries))
+			for i, ent := range entries {
+				iterItems[i] = &MapEntryValue{Key: ent.Key, Val: ent.Value}
+			}
 		default:
 			line, col := s.Iterable.Pos()
 			if nFloat, isNum := iterVal.(float64); isNum {
@@ -1087,6 +1113,50 @@ func (ev *Evaluator) EvalExpr(expr Expr, env *Env) (Value, error) {
 			return NewSequence(firstType, items...), nil
 		}
 
+	case *MapExpr:
+		m := NewMap(e.KeyType, e.ValType)
+		if u, ok := lookupUnion(env, e.ValType); ok && isTrueFalseUnion(u.Values) {
+			m.ValIsBoolUnion = true
+		}
+		for _, ent := range e.Entries {
+			kVal, err := ev.EvalExpr(ent.Key, env)
+			if err != nil {
+				return nil, err
+			}
+			if err := ev.checkNotConditionValue(kVal, ent.Line, ent.Col); err != nil {
+				return nil, err
+			}
+			if !isHashableRuntimeValue(kVal) {
+				return nil, newError("TypeError", ent.Line, ent.Col, ev.source, fmt.Sprintf("Map key must be hashable, got %s", TypeName(kVal)), "Use text, number, or hashable records/unions as map keys.")
+			}
+			if !matchesListElemType(kVal, e.KeyType, env) {
+				return nil, newError("TypeError", ent.Line, ent.Col, ev.source, fmt.Sprintf("Map key expected %s, got %s (%s)", e.KeyType, TypeName(kVal), FormatValue(kVal)), fmt.Sprintf("Use a key of type %s.", e.KeyType))
+			}
+			vVal, err := ev.EvalExpr(ent.Value, env)
+			if err != nil {
+				return nil, err
+			}
+			if err := ev.checkNotConditionValue(vVal, ent.Line, ent.Col); err != nil {
+				return nil, err
+			}
+			if !matchesListElemType(vVal, e.ValType, env) {
+				return nil, newError("TypeError", ent.Line, ent.Col, ev.source, fmt.Sprintf("Map value expected %s, got %s (%s)", e.ValType, TypeName(vVal), FormatValue(vVal)), fmt.Sprintf("Use a value of type %s.", e.ValType))
+			}
+			next, inserted := m.Insert(kVal, vVal)
+			if !inserted {
+				return nil, newError(
+					"RuntimeError",
+					ent.Line,
+					ent.Col,
+					ev.source,
+					fmt.Sprintf("Duplicate key %s in map literal", FormatValue(kVal)),
+					"Each key in a 'map of ... by ... end' literal must be unique.",
+				)
+			}
+			m = next
+		}
+		return m, nil
+
 	case *TypedSequenceExpr:
 		cKind := e.ContainerKind()
 		if len(e.Rows) == 0 {
@@ -1297,6 +1367,26 @@ func (ev *Evaluator) EvalExpr(expr Expr, env *Env) (Value, error) {
 			return nil, err
 		}
 		if mv, isMap := targetVal.(*MapValue); isMap {
+			if !matchesListElemType(idxVal, mv.KeyType, env) && mv.KeyType != "" {
+				return nil, newError("TypeError", e.Line, e.Col, ev.source, fmt.Sprintf("Map lookup key expected %s, got %s", mv.KeyType, TypeName(idxVal)), fmt.Sprintf("Pass a key of type %s to 'get'.", mv.KeyType))
+			}
+			val, exists := mv.Get(idxVal)
+			if !exists {
+				if e.Fallback != nil {
+					return evalFallback()
+				}
+				return nil, newError(
+					"RuntimeError",
+					e.Line,
+					e.Col,
+					ev.source,
+					fmt.Sprintf("Map has no key %s", FormatValue(idxVal)),
+					"Use 'get <map> <key> or <fallback>' or check with 'contains <map> <key>'.",
+				)
+			}
+			return val, nil
+		}
+		if mv, isMap := targetVal.(*RawMapValue); isMap {
 			if keyStr, isStr := idxVal.(string); isStr {
 				val, exists := mv.Fields[keyStr]
 				if !exists {
@@ -1463,7 +1553,35 @@ func (ev *Evaluator) EvalExpr(expr Expr, env *Env) (Value, error) {
 			}
 			return val, nil
 		}
+		if me, ok := targetVal.(*MapEntryValue); ok {
+			switch e.Field {
+			case "key":
+				return me.Key, nil
+			case "value":
+				return me.Val, nil
+			default:
+				return nil, newError(
+					"TypeError",
+					e.Line,
+					e.Col,
+					ev.source,
+					fmt.Sprintf("Map entry 'it' has no field %q", e.Field),
+					"Available fields on map entry 'it': key, value.",
+				)
+			}
+		}
 		if mv, ok := targetVal.(*MapValue); ok {
+			_ = mv
+			return nil, newError(
+				"TypeError",
+				e.Line,
+				e.Col,
+				ev.source,
+				fmt.Sprintf("Cannot read field '.%s' on typed map", e.Field),
+				fmt.Sprintf("Use 'get <map> %q' instead of dot access.", e.Field),
+			)
+		}
+		if mv, ok := targetVal.(*RawMapValue); ok {
 			val, exists := mv.Fields[e.Field]
 			if !exists {
 				return nil, newError(
@@ -1539,6 +1657,37 @@ func (ev *Evaluator) EvalExpr(expr Expr, env *Env) (Value, error) {
 			return nil, err
 		}
 		if e.Index != nil {
+			if mv, ok := targetVal.(*MapValue); ok {
+				keyVal, err := ev.EvalExpr(e.Index, env)
+				if err != nil {
+					return nil, err
+				}
+				newVal, err := ev.EvalExpr(e.Val, env)
+				if err != nil {
+					return nil, err
+				}
+				if err := ev.checkNotConditionValue(newVal, e.Line, e.Col); err != nil {
+					return nil, err
+				}
+				if !matchesListElemType(keyVal, mv.KeyType, env) {
+					return nil, newError("TypeError", e.Line, e.Col, ev.source, fmt.Sprintf("Map key expected %s, got %s", mv.KeyType, TypeName(keyVal)), fmt.Sprintf("Use a key of type %s.", mv.KeyType))
+				}
+				if !matchesListElemType(newVal, mv.ValType, env) {
+					return nil, newError("TypeError", e.Line, e.Col, ev.source, fmt.Sprintf("Map value expected %s, got %s", mv.ValType, TypeName(newVal)), fmt.Sprintf("Use a value of type %s.", mv.ValType))
+				}
+				updated, ok := mv.Update(keyVal, newVal)
+				if !ok {
+					return nil, newError(
+						"RuntimeError",
+						e.Line,
+						e.Col,
+						ev.source,
+						fmt.Sprintf("Cannot update missing key %s in map", FormatValue(keyVal)),
+						"Use 'insert <map> <key> <val>' to add a new key; 'update' only updates existing keys.",
+					)
+				}
+				return updated, nil
+			}
 			lv, ok := targetVal.(*SequenceValue)
 			if !ok {
 				return nil, newError(
@@ -1546,8 +1695,8 @@ func (ev *Evaluator) EvalExpr(expr Expr, env *Env) (Value, error) {
 					e.Line,
 					e.Col,
 					ev.source,
-					fmt.Sprintf("'update <seq> <pos> <val>' requires a sequence, got %s", TypeName(targetVal)),
-					"Pass a sequence to positional 'update', or use 'include'/'exclude' for sets and bags.",
+					fmt.Sprintf("'update <seq> <pos> <val>' requires a sequence or map, got %s", TypeName(targetVal)),
+					"Pass a sequence or map to 'update', or use 'include'/'exclude' for sets and bags.",
 				)
 			}
 			return ev.evalSequencePosUpdate(lv, e.Index, e.Val, env, e.Line, e.Col)
@@ -1626,6 +1775,40 @@ func (ev *Evaluator) EvalExpr(expr Expr, env *Env) (Value, error) {
 			cKind = "bag"
 			elemType = c.ElemType
 			iterItems = c.ToSortedSlice()
+		case *MapValue:
+			res := NewMap(c.KeyType, c.ValType)
+			res.ValIsBoolUnion = c.ValIsBoolUnion
+			for _, ent := range c.ToSortedEntries() {
+				iterEnv := NewEnv(env)
+				iterEnv.Define("it", &MapEntryValue{Key: ent.Key, Val: ent.Value}, false)
+				keep := true
+				for _, cond := range e.Conditions {
+					condVal, err := ev.EvalExpr(cond, iterEnv)
+					if err != nil {
+						return nil, err
+					}
+					b, isBool := condVal.(bool)
+					if !isBool {
+						cLine, cCol := cond.Pos()
+						return nil, newError(
+							"TypeError",
+							cLine,
+							cCol,
+							ev.source,
+							fmt.Sprintf("'where' condition must evaluate to a condition, got %s", TypeName(condVal)),
+							"Write a comparison like 'it.value > 50' or 'it.key is \"Ada\"'.",
+						)
+					}
+					if !b {
+						keep = false
+						break
+					}
+				}
+				if keep {
+					res, _ = res.Insert(ent.Key, ent.Value)
+				}
+			}
+			return res, nil
 		default:
 			return nil, newError(
 				"TypeError",
@@ -1697,6 +1880,13 @@ func (ev *Evaluator) EvalExpr(expr Expr, env *Env) (Value, error) {
 		case *BagValue:
 			isUnordered = true
 			iterItems = c.ToSortedSlice()
+		case *MapValue:
+			isUnordered = true
+			entries := c.ToSortedEntries()
+			iterItems = make([]Value, len(entries))
+			for i, ent := range entries {
+				iterItems[i] = &MapEntryValue{Key: ent.Key, Val: ent.Value}
+			}
 		default:
 			return nil, newError(
 				"TypeError",
@@ -1750,6 +1940,12 @@ func (ev *Evaluator) EvalExpr(expr Expr, env *Env) (Value, error) {
 			iterItems = c.ToSortedSlice()
 		case *BagValue:
 			iterItems = c.ToSortedSlice()
+		case *MapValue:
+			entries := c.ToSortedEntries()
+			iterItems = make([]Value, len(entries))
+			for i, ent := range entries {
+				iterItems[i] = &MapEntryValue{Key: ent.Key, Val: ent.Value}
+			}
 		default:
 			return nil, newError(
 				"TypeError",
@@ -2001,7 +2197,7 @@ func (ev *Evaluator) callUserFunction(fn *FuncDecl, args []Value, line, col int)
 			line,
 			col,
 			ev.source,
-			fmt.Sprintf("Function '%s' declares return type '%s' but finished without returning a value", fn.Name, formatReturnTypeDisplay(fn.ReturnType, fn.ReturnElemType)),
+			fmt.Sprintf("Function '%s' declares return type '%s' but finished without returning a value", fn.Name, formatReturnTypeDisplay(fn.ReturnType, fn.ReturnElemType, fn.ReturnKeyType)),
 			"Ensure every execution path in the function ends with '-> <value>'.",
 		)
 	}
@@ -2022,7 +2218,31 @@ func (ev *Evaluator) checkReturnContractRuntime(fn *FuncDecl, val Value, line, c
 	if fn == nil || fn.ReturnType == "" {
 		return nil
 	}
-	retDisplay := formatReturnTypeDisplay(fn.ReturnType, fn.ReturnElemType)
+	retDisplay := formatReturnTypeDisplay(fn.ReturnType, fn.ReturnElemType, fn.ReturnKeyType)
+	if fn.ReturnKeyType != "" && fn.ReturnElemType != "" {
+		mv, ok := val.(*MapValue)
+		if !ok {
+			return newError(
+				"TypeError",
+				line,
+				col,
+				ev.source,
+				fmt.Sprintf("Function '%s' declares return type '%s', got %s", fn.Name, retDisplay, TypeName(val)),
+				fmt.Sprintf("Return a %s.", retDisplay),
+			)
+		}
+		if mv.KeyType != fn.ReturnKeyType || mv.ValType != fn.ReturnElemType {
+			return newError(
+				"TypeError",
+				line,
+				col,
+				ev.source,
+				fmt.Sprintf("Function '%s' declares return type '%s', got 'map of %s by %s'", fn.Name, retDisplay, mv.ValType, mv.KeyType),
+				fmt.Sprintf("Return a %s.", retDisplay),
+			)
+		}
+		return nil
+	}
 	if fn.ReturnElemType != "" {
 		wantKind := "sequence"
 		for _, k := range []string{"set", "bag", "sequence"} {

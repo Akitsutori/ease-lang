@@ -18,11 +18,17 @@ type RecordValue struct {
 	IsPrototype bool
 }
 
-// MapValue represents a structured key-value object produced by `<text> as json` or `as csv`.
-type MapValue struct {
+// RawMapValue represents a structured key-value object produced by `<text> as json` or `as csv`.
+type RawMapValue struct {
 	Fields  map[string]Value
 	Order   []string
 	FromCSV bool
+}
+
+// MapEntryValue represents a single `(key, value)` entry bound to `it` during `map` iteration.
+type MapEntryValue struct {
+	Key Value
+	Val Value
 }
 
 // ModuleValue encapsulates an imported `.ease` module's isolated scope and functions.
@@ -116,7 +122,7 @@ func FormatValue(v Value) string {
 			}
 		}
 		return fmt.Sprintf("%s(%s)", val.TypeName, strings.Join(parts, ", "))
-	case *MapValue:
+	case *RawMapValue:
 		parts := make([]string, 0, len(val.Order))
 		for _, k := range val.Order {
 			fv := val.Fields[k]
@@ -127,6 +133,26 @@ func FormatValue(v Value) string {
 			}
 		}
 		return fmt.Sprintf("map(%s)", strings.Join(parts, ", "))
+	case *MapValue:
+		entries := val.ToSortedEntries()
+		parts := make([]string, 0, len(entries))
+		for _, ent := range entries {
+			var kStr, vStr string
+			if s, ok := ent.Key.(string); ok {
+				kStr = strconv.Quote(s)
+			} else {
+				kStr = FormatValue(ent.Key)
+			}
+			if s, ok := ent.Value.(string); ok {
+				vStr = strconv.Quote(s)
+			} else {
+				vStr = FormatValue(ent.Value)
+			}
+			parts = append(parts, fmt.Sprintf("%s -> %s", kStr, vStr))
+		}
+		return fmt.Sprintf("map(%s)", strings.Join(parts, ", "))
+	case *MapEntryValue:
+		return fmt.Sprintf("(%s -> %s)", FormatValue(val.Key), FormatValue(val.Val))
 	case *UnionValue:
 		return fmt.Sprintf("%s(%s)", val.TypeName, strings.Join(formatUnionOptions(val.Values), " | "))
 	case *ModuleValue:
@@ -183,8 +209,12 @@ func TypeName(v Value) string {
 		return "inbox"
 	case *RecordValue:
 		return val.TypeName
+	case *RawMapValue:
+		return "map"
 	case *MapValue:
 		return "map"
+	case *MapEntryValue:
+		return "map entry"
 	case *UnionValue:
 		return val.TypeName
 	case *ModuleValue:
@@ -221,6 +251,12 @@ func matchesEaseType(v Value, typeName string) bool {
 		return ok
 	case "bag":
 		_, ok := v.(*BagValue)
+		return ok
+	case "map":
+		if _, ok := v.(*MapValue); ok {
+			return true
+		}
+		_, ok := v.(*RawMapValue)
 		return ok
 	default:
 		if rec, ok := v.(*RecordValue); ok {
@@ -280,8 +316,8 @@ func ValuesEqual(a, b Value) bool {
 			}
 		}
 		return true
-	case *MapValue:
-		vb, ok := b.(*MapValue)
+	case *RawMapValue:
+		vb, ok := b.(*RawMapValue)
 		if !ok || len(va.Fields) != len(vb.Fields) {
 			return false
 		}
@@ -292,6 +328,9 @@ func ValuesEqual(a, b Value) bool {
 			}
 		}
 		return true
+	case *MapValue:
+		vb, ok := b.(*MapValue)
+		return ok && va.Equals(vb)
 	default:
 		return false
 	}

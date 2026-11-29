@@ -1,0 +1,117 @@
+def Flag = "true" | "false"
+
+def Player
+    name   = ""
+    scores = map of number by text
+    map    = 1
+end
+
+to make_scores name returns map of number by text
+    m = map of number by text
+        name -> 100
+    end
+    -> m
+end
+
+to route_map cmd returns map of number by text
+    res = match cmd
+        "reset" -> map of number by text
+        "ping"  -> map of number by text
+        else    -> map of number by text
+    end
+    -> res
+end
+
+# Contextual `by` stays valid as variable name
+by = 10
+
+empty_m = map of number by text
+scores = map of number by text
+    "Ada" -> 10
+    "Bob" -> 25
+end
+
+s2 = insert scores "Cy" 30
+s3 = update s2 "Ada" 12
+s4 = exclude s3 "Bob"
+extra = map of number by text
+    "Dan" -> 40
+end
+merged = merge s4 extra
+
+# Order-independent equality
+rev = map of number by text
+    "Bob" -> 25
+    "Ada" -> 10
+end
+
+# JSON <-> map bridge + true/false union roundtrip
+raw_flags = '{"dark": true, "beta": false}'
+parsed_flags = raw_flags as json
+flags = parsed_flags as map of Flag by text
+flags_json = flags as json
+
+test "maps_core"
+    expect by is 10
+    expect empty_m is map
+    expect scores is map
+    expect size empty_m is 0
+    expect size scores is 2
+    expect contains scores "Ada"
+    expect not contains scores "Zed"
+    expect get scores "Ada" is 10
+    expect get scores "Zed" or -1 is -1
+    expect get scores "Zed" is error
+    expect insert scores "Ada" 99 is error
+    expect update scores "Zed" 99 is error
+    expect exclude scores "Zed" is error
+    expect merge scores rev is error
+
+    expect size merged is 3
+    expect get merged "Ada" is 12
+    expect get merged "Cy" is 30
+    expect get merged "Dan" is 40
+    expect keys scores is set "Ada", "Bob"
+    expect values scores is bag 10, 25
+    expect scores is rev
+
+    p = Player with name = "Ada"
+    expect p.map is 1
+    expect size p.scores is 0
+
+    expect size (make_scores "Zed") is 1
+    expect size (route_map "reset") is 0
+end
+
+test "maps_iteration_and_filter"
+    labels = for each in scores -> "{it.key}:{it.value}"
+    expect labels is bag "Ada:10", "Bob:25"
+
+    high = filter scores where it.value > 15
+    expect size high is 1
+    expect get high "Bob" is 25
+
+    expect any scores where it.key is "Ada" and it.value is 10
+    expect none scores where it.value > 100
+
+    par = swarm for each in scores
+        -> it.value * 2
+    end
+    expect par is bag 20, 50
+
+    seen = ""
+    for each in scores
+        seen = seen + it.key
+    end
+    expect seen is "AdaBob"
+end
+
+test "maps_json_bridge"
+    expect size flags is 2
+    expect get flags "dark" is "true"
+    expect get flags "beta" is "false"
+    expect contains flags_json "true"
+    expect contains flags_json "false"
+    bad_raw = '{"a": null}' as json
+    expect bad_raw as map of number by text is error
+end

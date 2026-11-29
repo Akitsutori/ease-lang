@@ -32,7 +32,7 @@ func freezeValueForParallel(v Value, seen map[any]bool) {
 		for _, fv := range val.Fields {
 			freezeValueForParallel(fv, seen)
 		}
-	case *MapValue:
+	case *RawMapValue:
 		if val == nil || seen[val] {
 			return
 		}
@@ -40,6 +40,16 @@ func freezeValueForParallel(v Value, seen map[any]bool) {
 		for _, fv := range val.Fields {
 			freezeValueForParallel(fv, seen)
 		}
+	case *MapValue:
+		if val == nil || seen[val] {
+			return
+		}
+		seen[val] = true
+		val.ForEachSorted(func(k, fv Value) bool {
+			freezeValueForParallel(k, seen)
+			freezeValueForParallel(fv, seen)
+			return true
+		})
 	case *ModuleValue:
 		if val == nil || seen[val] || val.Env == nil {
 			return
@@ -108,13 +118,20 @@ func (ev *Evaluator) evalSwarmLoop(e *SwarmLoopExpr, env *Env) (Value, error) {
 	case *BagValue:
 		isUnordered = true
 		iterItems = c.ToSortedSlice()
+	case *MapValue:
+		isUnordered = true
+		entries := c.ToSortedEntries()
+		iterItems = make([]Value, len(entries))
+		for i, ent := range entries {
+			iterItems[i] = &MapEntryValue{Key: ent.Key, Val: ent.Value}
+		}
 	default:
 		return nil, newError(
 			"RuntimeError",
 			e.Line,
 			e.Col,
 			ev.source,
-			fmt.Sprintf("'swarm for each in' requires a sequence, set, bag, or range, got %s", TypeName(iterVal)),
+			fmt.Sprintf("'swarm for each in' requires a sequence, set, bag, map, or range, got %s", TypeName(iterVal)),
 			"Iterate over a container like 'swarm for each in xs ... end' or a range like 'swarm for each in range 1 5 ... end'.",
 		)
 	}

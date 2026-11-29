@@ -276,6 +276,31 @@ func (v *typeValidator) checkCastFallback(ex *CastExpr) error {
 }
 
 func (v *typeValidator) validateTypeTarget(typeName string, line, col int, ctx string, requireRecord bool) error {
+	if !requireRecord {
+		if strings.HasPrefix(typeName, "map<") && strings.HasSuffix(typeName, ">") {
+			if k, val, ok := splitMapTypeArgs(typeName[4 : len(typeName)-1]); ok {
+				if err := v.validateTypeTarget(val, line, col, ctx, false); err != nil {
+					return err
+				}
+				if err := v.validateTypeTarget(k, line, col, ctx, false); err != nil {
+					return err
+				}
+				return v.checkHashableElemType(k, line, col, "map key", make(map[string]bool))
+			}
+		}
+		for _, p := range []string{"sequence<", "set<", "bag<"} {
+			if strings.HasPrefix(typeName, p) && strings.HasSuffix(typeName, ">") {
+				inner := typeName[len(p) : len(typeName)-1]
+				if err := v.validateTypeTarget(inner, line, col, ctx, false); err != nil {
+					return err
+				}
+				if p == "set<" || p == "bag<" {
+					return v.checkHashableElemType(inner, line, col, p[:len(p)-1], make(map[string]bool))
+				}
+				return nil
+			}
+		}
+	}
 	switch typeName {
 	case "text", "number":
 		if requireRecord {
@@ -532,6 +557,16 @@ func (v *typeValidator) checkCSVFormatArg(target Expr, line, col int) error {
 	if st.exactBaseType == "text" {
 		return nil
 	}
+	if st.isMap() {
+		return newError(
+			"TypeError",
+			line,
+			col,
+			v.source,
+			"Cannot format map as csv; 'as csv' requires CSV text or a list of flat records/maps",
+			"CSV tables require a sequence of flat records.",
+		)
+	}
 	if st.listElemType != "" {
 		if st.listElemType == "map" || st.listElemType == "any" {
 			return nil
@@ -574,6 +609,9 @@ func (v *typeValidator) checkCSVFormatArg(target Expr, line, col int) error {
 }
 
 func (v *typeValidator) nonFlatCSVFieldType(f DefField) (string, bool) {
+	if _, isMap := f.Default.(*MapExpr); isMap {
+		return "map", true
+	}
 	if ts, isList := f.Default.(*TypedSequenceExpr); isList {
 		return ts.ContainerKind(), true
 	}

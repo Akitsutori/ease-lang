@@ -254,7 +254,7 @@ func (v *typeValidator) checkSwarmLoopExpr(ex *SwarmLoopExpr) error {
 	prevReturnFunc := v.currentReturnFunc
 
 	v.loopDepth++
-	if v.inferExprTypeState(ex.Iterable).isSetOrBag() {
+	if v.inferExprTypeState(ex.Iterable).isUnorderedContainer() {
 		v.unorderedIterDepth++
 	} else {
 		v.unorderedIterDepth = 0
@@ -381,7 +381,7 @@ func (v *typeValidator) inferSwarmLoopTypeState(ex *SwarmLoopExpr) varTypeState 
 	walkBody(ex.Body, workerScope)
 
 	outKind := "sequence"
-	if v.inferExprTypeState(ex.Iterable).isSetOrBag() {
+	if v.inferExprTypeState(ex.Iterable).isUnorderedContainer() {
 		outKind = "bag"
 	}
 	if len(states) == 0 {
@@ -410,8 +410,19 @@ func (v *typeValidator) checkTypedElementValue(elemType string, valExpr Expr, ac
 	if valSt.inboxElemType != "" {
 		return newError("TypeError", vLine, vCol, v.source, fmt.Sprintf("Cannot %s inbox into %s of %s", actionLabel, containerLabel, elemType), fmt.Sprintf("Provide a value of type %q.", elemType))
 	}
-	if valSt.listElemType != "" && elemType != "sequence" {
-		return newError("TypeError", vLine, vCol, v.source, fmt.Sprintf("Cannot %s sequence of %s into %s of %s", actionLabel, valSt.listElemType, containerLabel, elemType), fmt.Sprintf("Provide a value of type %q.", elemType))
+	if valSt.isMap() {
+		want := "map<" + valSt.mapKeyType + "," + valSt.listElemType + ">"
+		if elemType != want && elemType != "map" {
+			return newError("TypeError", vLine, vCol, v.source, fmt.Sprintf("Cannot %s map of %s by %s into %s of %s", actionLabel, valSt.listElemType, valSt.mapKeyType, containerLabel, elemType), fmt.Sprintf("Provide a value of type %q.", elemType))
+		}
+		return nil
+	}
+	if valSt.listElemType != "" {
+		wantNested := valSt.effectiveContainerKind() + "<" + valSt.listElemType + ">"
+		if elemType != valSt.effectiveContainerKind() && elemType != wantNested {
+			return newError("TypeError", vLine, vCol, v.source, fmt.Sprintf("Cannot %s %s of %s into %s of %s", actionLabel, valSt.effectiveContainerKind(), valSt.listElemType, containerLabel, elemType), fmt.Sprintf("Provide a value of type %q.", elemType))
+		}
+		return nil
 	}
 	if elemType == "number" || elemType == "text" {
 		if valSt.exactRecord != "" {

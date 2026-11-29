@@ -1,0 +1,5 @@
+# expect: TypeError: Cannot sort an unordered map directly
+m = map of number by text
+    "a" -> 1
+end
+s = sort m

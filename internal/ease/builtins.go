@@ -42,6 +42,9 @@ var builtinArities = map[string]int{
 	"include":        2,
 	"exclude":        2,
 	"merge":          2,
+	"insert":         3,
+	"keys":           1,
+	"values":         1,
 	"split":          2,
 	"join":           2,
 	"contains":       2,
@@ -138,11 +141,13 @@ func (ev *Evaluator) callBuiltin(name string, args []Value, line, col int) (Valu
 		case *BagValue:
 			return float64(v.Len()), true, nil
 		case *MapValue:
+			return float64(v.Len()), true, nil
+		case *RawMapValue:
 			return float64(len(v.Order)), true, nil
 		case string:
 			return float64(len([]rune(v))), true, nil
 		default:
-			return nil, true, newError("RuntimeError", line, col, ev.source, fmt.Sprintf("size requires a sequence, set, bag, or text, got %s", TypeName(args[0])), "")
+			return nil, true, newError("RuntimeError", line, col, ev.source, fmt.Sprintf("size requires a sequence, set, bag, map, or text, got %s", TypeName(args[0])), "")
 		}
 
 	case "count":
@@ -339,16 +344,88 @@ func (ev *Evaluator) callBuiltin(name string, args []Value, line, col int) (Valu
 				)
 			}
 			return res, true, nil
+		case *MapValue:
+			if !matchesListElemType(args[1], c.KeyType, ev.global) {
+				return nil, true, newError("TypeError", line, col, ev.source, fmt.Sprintf("Map key expected %s, got %s", c.KeyType, TypeName(args[1])), fmt.Sprintf("Use a key of type %s.", c.KeyType))
+			}
+			res, removed := c.Exclude(args[1])
+			if !removed {
+				return nil, true, newError(
+					"RuntimeError",
+					line,
+					col,
+					ev.source,
+					fmt.Sprintf("Cannot 'exclude' key %s from map: key is not present", FormatValue(args[1])),
+					"Check 'if contains <map> <key>' first.",
+				)
+			}
+			return res, true, nil
 		default:
 			return nil, true, newError(
 				"TypeError",
 				line,
 				col,
 				ev.source,
-				fmt.Sprintf("exclude requires a set or bag as first argument, got %s", TypeName(args[0])),
-				"Pass a set or bag to 'exclude'.",
+				fmt.Sprintf("exclude requires a set, bag, or map as first argument, got %s", TypeName(args[0])),
+				"Pass a set, bag, or map to 'exclude'.",
 			)
 		}
+
+	case "insert":
+		if len(args) != 3 {
+			return nil, true, newError("RuntimeError", line, col, ev.source, "insert takes 3 arguments (<map> <key> <val>)", "Example: insert scores \"Ada\" 10")
+		}
+		mv, ok := args[0].(*MapValue)
+		if !ok {
+			return nil, true, newError("TypeError", line, col, ev.source, fmt.Sprintf("'insert' requires a map as first argument, got %s", TypeName(args[0])), "Example: insert scores \"Ada\" 10")
+		}
+		if err := ev.checkNotConditionValue(args[1], line, col); err != nil {
+			return nil, true, err
+		}
+		if err := ev.checkNotConditionValue(args[2], line, col); err != nil {
+			return nil, true, err
+		}
+		if !isHashableRuntimeValue(args[1]) {
+			return nil, true, newError("TypeError", line, col, ev.source, fmt.Sprintf("Map key must be hashable, got %s", TypeName(args[1])), "Use text, number, or hashable records/unions as map keys.")
+		}
+		if !matchesListElemType(args[1], mv.KeyType, ev.global) {
+			return nil, true, newError("TypeError", line, col, ev.source, fmt.Sprintf("Map key expected %s, got %s", mv.KeyType, TypeName(args[1])), fmt.Sprintf("Use a key of type %s.", mv.KeyType))
+		}
+		if !matchesListElemType(args[2], mv.ValType, ev.global) {
+			return nil, true, newError("TypeError", line, col, ev.source, fmt.Sprintf("Map value expected %s, got %s", mv.ValType, TypeName(args[2])), fmt.Sprintf("Use a value of type %s.", mv.ValType))
+		}
+		res, inserted := mv.Insert(args[1], args[2])
+		if !inserted {
+			return nil, true, newError(
+				"RuntimeError",
+				line,
+				col,
+				ev.source,
+				fmt.Sprintf("Key %s already exists in map", FormatValue(args[1])),
+				"Use 'update <map> <key> <val>' to overwrite an existing key.",
+			)
+		}
+		return res, true, nil
+
+	case "keys":
+		if len(args) != 1 {
+			return nil, true, newError("RuntimeError", line, col, ev.source, "keys takes 1 argument (<map>)", "Example: keys scores")
+		}
+		mv, ok := args[0].(*MapValue)
+		if !ok {
+			return nil, true, newError("TypeError", line, col, ev.source, fmt.Sprintf("'keys' requires a map, got %s", TypeName(args[0])), "Pass a typed map to 'keys <map>'.")
+		}
+		return mv.Keys(), true, nil
+
+	case "values":
+		if len(args) != 1 {
+			return nil, true, newError("RuntimeError", line, col, ev.source, "values takes 1 argument (<map>)", "Example: values scores")
+		}
+		mv, ok := args[0].(*MapValue)
+		if !ok {
+			return nil, true, newError("TypeError", line, col, ev.source, fmt.Sprintf("'values' requires a map, got %s", TypeName(args[0])), "Pass a typed map to 'values <map>'.")
+		}
+		return mv.Values(), true, nil
 
 	case "merge":
 		if len(args) != 2 {
@@ -381,13 +458,33 @@ func (ev *Evaluator) callBuiltin(name string, args []Value, line, col int) (Valu
 				elemType = c1.ElemType
 			}
 			return c0.Merge(c1, elemType), true, nil
+		case *MapValue:
+			c1, ok := args[1].(*MapValue)
+			if !ok {
+				return nil, true, newError("TypeError", line, col, ev.source, fmt.Sprintf("Cannot merge map with %s", TypeName(args[1])), "Both arguments to 'merge' must be maps.")
+			}
+			if c0.KeyType != c1.KeyType || c0.ValType != c1.ValType {
+				return nil, true, newError("TypeError", line, col, ev.source, fmt.Sprintf("Cannot merge map of %s by %s with map of %s by %s", c0.ValType, c0.KeyType, c1.ValType, c1.KeyType), "Both maps in 'merge' must have identical value and key types.")
+			}
+			res, collidingKey, merged := c0.Merge(c1)
+			if !merged {
+				return nil, true, newError(
+					"RuntimeError",
+					line,
+					col,
+					ev.source,
+					fmt.Sprintf("Cannot merge maps: duplicate key %s", FormatValue(collidingKey)),
+					"Ensure both maps have disjoint keys before calling 'merge'.",
+				)
+			}
+			return res, true, nil
 		default:
 			return nil, true, newError(
 				"TypeError",
 				line,
 				col,
 				ev.source,
-				fmt.Sprintf("merge requires two sets or two bags, got %s and %s", TypeName(args[0]), TypeName(args[1])),
+				fmt.Sprintf("merge requires two sets, two bags, or two maps, got %s and %s", TypeName(args[0]), TypeName(args[1])),
 				"Use 'concat <seq1> <seq2>' for sequences.",
 			)
 		}
@@ -709,7 +806,10 @@ func (ev *Evaluator) callBuiltin(name string, args []Value, line, col int) (Valu
 		if len(args) != 1 {
 			return nil, true, newError("RuntimeError", line, col, ev.source, "fields takes 1 argument", "Example: fields player")
 		}
-		if mv, ok := args[0].(*MapValue); ok {
+		if _, ok := args[0].(*MapValue); ok {
+			return nil, true, newError("TypeError", line, col, ev.source, "'fields' cannot be used on a typed map", "Use 'keys <map>' to get the set of keys of a map.")
+		}
+		if mv, ok := args[0].(*RawMapValue); ok {
 			out := make([]Value, len(mv.Order))
 			for i, k := range mv.Order {
 				out[i] = k
@@ -905,6 +1005,8 @@ func (ev *Evaluator) callBuiltin(name string, args []Value, line, col int) (Valu
 		case *SetValue:
 			return container.Contains(args[1]), true, nil
 		case *BagValue:
+			return container.Contains(args[1]), true, nil
+		case *MapValue:
 			return container.Contains(args[1]), true, nil
 		default:
 			return nil, true, newError("TypeError", line, col, ev.source, fmt.Sprintf("contains requires text or a list of atomic values, got %s", TypeName(args[0])), "Example: check contains roles \"admin\" -> ...")
@@ -1192,7 +1294,7 @@ func jsonAnyToEase(v any) Value {
 		for _, k := range order {
 			fields[k] = jsonAnyToEase(x[k])
 		}
-		return &MapValue{Fields: fields, Order: order}
+		return &RawMapValue{Fields: fields, Order: order}
 	case []any:
 		out := make([]Value, len(x))
 		elemType := ""
@@ -1285,11 +1387,27 @@ func validateJSONEncodable(v Value) error {
 				return err
 			}
 		}
-	case *MapValue:
+	case *RawMapValue:
 		for _, k := range x.Order {
 			if err := validateJSONEncodable(x.Fields[k]); err != nil {
 				return err
 			}
+		}
+	case *MapValue:
+		var encErr error
+		x.ForEachSorted(func(k, val Value) bool {
+			if _, isStr := k.(string); !isStr {
+				encErr = fmt.Errorf("JSON map keys must be text, got %s", TypeName(k))
+				return false
+			}
+			if err := validateJSONEncodable(val); err != nil {
+				encErr = err
+				return false
+			}
+			return true
+		})
+		if encErr != nil {
+			return encErr
 		}
 	case *SequenceValue:
 		var encErr error
@@ -1339,11 +1457,31 @@ func easeValueToJSON(v Value) any {
 			out[k] = easeValueToJSON(val)
 		}
 		return out
-	case *MapValue:
+	case *RawMapValue:
 		out := make(map[string]any, len(x.Fields))
 		for k, val := range x.Fields {
 			out[k] = easeValueToJSON(val)
 		}
+		return out
+	case *MapValue:
+		out := make(map[string]any, x.Len())
+		x.ForEachSorted(func(k, val Value) bool {
+			ks := k.(string)
+			if x.ValIsBoolUnion {
+				if s, ok := val.(string); ok {
+					if s == "true" {
+						out[ks] = true
+						return true
+					}
+					if s == "false" {
+						out[ks] = false
+						return true
+					}
+				}
+			}
+			out[ks] = easeValueToJSON(val)
+			return true
+		})
 		return out
 	case *SequenceValue:
 		out := make([]any, x.Len())
@@ -1493,7 +1631,7 @@ func (ev *Evaluator) parseCSVText(text, sourceLabel string, line, col int) (*Seq
 		for i, h := range headers {
 			fields[h] = norm.NFC.String(row[i])
 		}
-		rows = append(rows, &MapValue{Fields: fields, Order: order, FromCSV: true})
+		rows = append(rows, &RawMapValue{Fields: fields, Order: order, FromCSV: true})
 	}
 	return NewSequence("", rows...), nil
 }
@@ -1611,7 +1749,7 @@ func isAtomicListElemType(elemType string, env *Env) bool {
 		if uVal, ok := lookupUnion(env, elemType); ok {
 			for _, opt := range uVal.Values {
 				switch opt.(type) {
-				case *RecordValue, *MapValue, *SequenceValue, *InboxValue:
+				case *RecordValue, *RawMapValue, *MapValue, *SequenceValue, *InboxValue:
 					return false
 				}
 			}

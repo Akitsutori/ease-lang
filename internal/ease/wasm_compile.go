@@ -190,13 +190,13 @@ func validateWasmTargetSupported(prog *Program, source string) error {
 		}
 	}
 	for _, fn := range prog.Functions {
-		if strings.HasPrefix(fn.ReturnType, "set<") || strings.HasPrefix(fn.ReturnType, "bag<") {
+		if strings.HasPrefix(fn.ReturnType, "set<") || strings.HasPrefix(fn.ReturnType, "bag<") || strings.HasPrefix(fn.ReturnType, "map<") {
 			return newError(
 				"CompileError",
 				fn.ReturnTypeLine,
 				fn.ReturnTypeCol,
 				source,
-				fmt.Sprintf("'%s' return type is not supported for '--target wasm'", formatReturnTypeDisplay(fn.ReturnType, fn.ReturnElemType)),
+				fmt.Sprintf("'%s' return type is not supported for '--target wasm'", formatReturnTypeDisplay(fn.ReturnType, fn.ReturnElemType, fn.ReturnKeyType)),
 				"Use 'sequence of <type>' when targeting browser WASM.",
 			)
 		}
@@ -217,16 +217,25 @@ func validateWasmTargetSupported(prog *Program, source string) error {
 					fmt.Sprintf("'%s' file I/O is not supported for '--target wasm'", ex.Callee),
 					"Remove local filesystem 'load'/'save' calls when targeting browser WASM.",
 				)
-			} else if ex.Module == "" && (ex.Callee == "include" || ex.Callee == "exclude" || ex.Callee == "merge") {
+			} else if ex.Module == "" && (ex.Callee == "include" || ex.Callee == "exclude" || ex.Callee == "merge" || ex.Callee == "insert" || ex.Callee == "keys" || ex.Callee == "values") {
 				unsupportedErr = newError(
 					"CompileError",
 					ex.Line,
 					ex.Col,
 					source,
-					fmt.Sprintf("'%s' (set/bag) is not supported for '--target wasm'", ex.Callee),
+					fmt.Sprintf("'%s' (set/bag/map) is not supported for '--target wasm'", ex.Callee),
 					"Use 'sequence' operations when targeting browser WASM.",
 				)
 			}
+		case *MapExpr:
+			unsupportedErr = newError(
+				"CompileError",
+				ex.Line,
+				ex.Col,
+				source,
+				"'map' container is not supported for '--target wasm'",
+				"Use 'sequence' when targeting browser WASM.",
+			)
 		case *SequenceExpr:
 			if ex.ContainerKind() == "set" || ex.ContainerKind() == "bag" {
 				unsupportedErr = newError(
@@ -250,7 +259,7 @@ func validateWasmTargetSupported(prog *Program, source string) error {
 				)
 			}
 		case *CastExpr:
-			if ex.TypeName == "set" || ex.TypeName == "bag" {
+			if ex.TypeName == "set" || ex.TypeName == "bag" || ex.MapKeyType != "" {
 				unsupportedErr = newError(
 					"CompileError",
 					ex.TypeLine,

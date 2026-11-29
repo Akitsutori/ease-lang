@@ -451,8 +451,13 @@ func valueToTypedStub(val Value) string {
 			return "bag of " + v.ElemType
 		}
 		return "bag of text"
-	case *MapValue:
+	case *RawMapValue:
 		return `'{}' as json`
+	case *MapValue:
+		if v.ValType != "" && v.KeyType != "" {
+			return "map of " + v.ValType + " by " + v.KeyType
+		}
+		return "map of text by text"
 	case *RecordValue:
 		return v.TypeName
 	case *UnionValue:

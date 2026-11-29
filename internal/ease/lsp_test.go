@@ -1153,3 +1153,79 @@ u = User with name = "Grace"
 		t.Fatalf("expected User fields in JSON-RPC completion response, got: %s", compFrame)
 	}
 }
+
+func TestMapLSPCompletions(t *testing.T) {
+	hasLabel := func(items []LSPCompletionItem, label string) bool {
+		for _, it := range items {
+			if it.Label == label {
+				return true
+			}
+		}
+		return false
+	}
+
+	// 1. `it.` inside `for each in m -> "{it.}"` (string interpolation), `filter m where it.`, `any m where it.`, `swarm for each in m`
+	src1 := "def User\n    name = \"\"\nend\nusers = map of User by text\n    \"u1\" -> User with name = \"Ada\"\nend\nlabels = for each in users -> \"{it.}\"\nkept = filter users where it.\nhas_ada = any users where it.\nres = swarm for each in users\n    -> it.\nend\n"
+
+	for _, tc := range []struct {
+		name string
+		line int
+		char int
+	}{
+		{"interp", 6, 35},
+		{"filter", 7, 29},
+		{"any", 8, 29},
+		{"swarm", 10, 10},
+	} {
+		items := CompletionItemsForURIAt("file:///map_it.ease", src1, LSPPosition{Line: tc.line, Character: tc.char})
+		if !hasLabel(items, "key") || !hasLabel(items, "value") {
+			t.Fatalf("%s: expected 'key' and 'value' completions for map 'it.', got %+v", tc.name, items)
+		}
+		if hasLabel(items, "index") {
+			t.Fatalf("%s: did NOT expect 'index' completion on unordered map 'it.'", tc.name)
+		}
+	}
+
+	// 2. `it.value.` and `(get users "u1").` suggest Record fields (`name`)
+	src2 := "def User\n    name = \"\"\nend\nusers = map of User by text\n    \"u1\" -> User with name = \"Ada\"\nend\nnames = for each in users -> it.value.\nfirst_name = (get users \"u1\").\n"
+	itValItems := CompletionItemsForURIAt("file:///map_rec.ease", src2, LSPPosition{Line: 6, Character: 38})
+	if !hasLabel(itValItems, "name") {
+		t.Fatalf("expected User.name on it.value., got %+v", itValItems)
+	}
+	getItems := CompletionItemsForURIAt("file:///map_rec.ease", src2, LSPPosition{Line: 7, Character: 31})
+	if !hasLabel(getItems, "name") {
+		t.Fatalf("expected User.name on (get users \"u1\")., got %+v", getItems)
+	}
+
+	// 3. Verb filtering: `insert `, `keys `, `values ` include `users` and exclude `nums`; `count ` excludes `users`
+	src3 := "users = map of number by text\nnums = sequence 1, 2, 3\nx = insert \ny = keys \nz = values \nw = count \nt = map of \nu = map of number by \n"
+	for _, tc := range []struct {
+		verb string
+		line int
+		char int
+	}{
+		{"insert", 2, 11},
+		{"keys", 3, 9},
+		{"values", 4, 11},
+	} {
+		items := CompletionItemsForURIAt("file:///map_verbs.ease", src3, LSPPosition{Line: tc.line, Character: tc.char})
+		if !hasLabel(items, "users") {
+			t.Fatalf("%s: expected 'users' map completion, got %+v", tc.verb, items)
+		}
+		if hasLabel(items, "nums") {
+			t.Fatalf("%s: did NOT expect sequence 'nums' for map-only verb", tc.verb)
+		}
+	}
+	cntItems := CompletionItemsForURIAt("file:///map_verbs.ease", src3, LSPPosition{Line: 5, Character: 10})
+	if hasLabel(cntItems, "users") {
+		t.Fatalf("count: did NOT expect map 'users' in 'count ' completions")
+	}
+	ofItems := CompletionItemsForURIAt("file:///map_verbs.ease", src3, LSPPosition{Line: 6, Character: 11})
+	if !hasLabel(ofItems, "number") || !hasLabel(ofItems, "text") {
+		t.Fatalf("map of: expected type completions, got %+v", ofItems)
+	}
+	byItems := CompletionItemsForURIAt("file:///map_verbs.ease", src3, LSPPosition{Line: 7, Character: 21})
+	if !hasLabel(byItems, "text") || !hasLabel(byItems, "number") {
+		t.Fatalf("map of ... by: expected key type completions, got %+v", byItems)
+	}
+}

@@ -124,8 +124,8 @@ func (v *typeValidator) checkFuncReturnConsistency(fn *FuncDecl, fnScope *typeSc
 				fn.Line,
 				fn.Col,
 				v.source,
-				fmt.Sprintf("Function '%s' declares return type '%s' but does not return a value", fn.Name, formatReturnTypeDisplay(fn.ReturnType, fn.ReturnElemType)),
-				fmt.Sprintf("Return a value with '-> <expr>' or remove 'returns %s' from the function header.", formatReturnTypeDisplay(fn.ReturnType, fn.ReturnElemType)),
+				fmt.Sprintf("Function '%s' declares return type '%s' but does not return a value", fn.Name, formatReturnTypeDisplay(fn.ReturnType, fn.ReturnElemType, fn.ReturnKeyType)),
+				fmt.Sprintf("Return a value with '-> <expr>' or remove 'returns %s' from the function header.", formatReturnTypeDisplay(fn.ReturnType, fn.ReturnElemType, fn.ReturnKeyType)),
 			)
 		}
 		return nil
@@ -334,6 +334,9 @@ func (v *typeValidator) checkStmt(s Stmt, inFunction bool) error {
 		if err := v.checkNotCondition(st.Value); err != nil {
 			return err
 		}
+		if err := v.checkNotBareMapEntry(st.Value); err != nil {
+			return err
+		}
 		if err := v.checkNotVoidValue(st.Value); err != nil {
 			if ee, ok := err.(*EaseError); ok && !strings.Contains(ee.Hint, "multi-line") {
 				ee.Hint += " Use a multi-line 'if <cond> ... end' block without '->' for void side effects."
@@ -370,6 +373,9 @@ func (v *typeValidator) checkStmt(s Stmt, inFunction bool) error {
 		if err := v.checkNotCondition(st.Value); err != nil {
 			return err
 		}
+		if err := v.checkNotBareMapEntry(st.Value); err != nil {
+			return err
+		}
 		if err := v.checkNotVoidValue(st.Value); err != nil {
 			if ee, ok := err.(*EaseError); ok && !strings.Contains(ee.Hint, "multi-line") {
 				ee.Hint += " Use a multi-line 'if <cond> ... end' block without '->' for void side effects."
@@ -389,6 +395,9 @@ func (v *typeValidator) checkStmt(s Stmt, inFunction bool) error {
 			return err
 		}
 		if err := v.checkNotCondition(st.Value); err != nil {
+			return err
+		}
+		if err := v.checkNotBareMapEntry(st.Value); err != nil {
 			return err
 		}
 		if err := v.checkNotVoidValue(st.Value); err != nil {
@@ -493,6 +502,9 @@ func (v *typeValidator) checkStmt(s Stmt, inFunction bool) error {
 		if err := v.checkNotCondition(st.Value); err != nil {
 			return err
 		}
+		if err := v.checkNotBareMapEntry(st.Value); err != nil {
+			return err
+		}
 		if err := v.checkNotVoidValue(st.Value); err != nil {
 			if ee, ok := err.(*EaseError); ok && !strings.Contains(ee.Hint, "multi-line") {
 				ee.Hint += " Use a multi-line 'if <cond> ... end' block without '->' for void side effects."
@@ -550,7 +562,7 @@ func (v *typeValidator) checkStmt(s Stmt, inFunction bool) error {
 		if st.Iterable != nil {
 			iterSt := v.inferExprTypeState(st.Iterable)
 			loopScope.vars["it"] = v.inferIterableElemState(st.Iterable)
-			if iterSt.isSetOrBag() {
+			if iterSt.isUnorderedContainer() {
 				v.unorderedIterDepth++
 			} else {
 				v.unorderedIterDepth = 0

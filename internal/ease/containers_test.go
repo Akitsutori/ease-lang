@@ -335,3 +335,67 @@ func TestHAMT100kStructuralSharingAllocsAndRace(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+func TestPersistentMapHAMT(t *testing.T) {
+	m0 := NewMap("text", "number")
+	m1, ok := m0.Insert("ada", float64(10))
+	if !ok || m1.Len() != 1 || m0.Len() != 0 {
+		t.Fatalf("expected persistent insert")
+	}
+	if _, ok := m1.Insert("ada", float64(20)); ok {
+		t.Fatalf("expected duplicate insert to fail")
+	}
+	m2, ok := m1.Insert("bob", float64(25))
+	if !ok || m2.Len() != 2 {
+		t.Fatalf("expected second insert")
+	}
+	m3, ok := m2.Update("ada", float64(15))
+	if !ok {
+		t.Fatalf("expected update on existing key")
+	}
+	if v, _ := m2.Get("ada"); v != float64(10) {
+		t.Fatalf("expected m2 immutable, got %v", v)
+	}
+	if v, _ := m3.Get("ada"); v != float64(15) {
+		t.Fatalf("expected m3 updated to 15, got %v", v)
+	}
+	if _, ok := m3.Update("missing", float64(1)); ok {
+		t.Fatalf("expected update on missing key to fail")
+	}
+	m4, ok := m3.Exclude("bob")
+	if !ok || m4.Len() != 1 || m4.Contains("bob") {
+		t.Fatalf("expected exclude to remove bob")
+	}
+	if _, ok := m4.Exclude("bob"); ok {
+		t.Fatalf("expected exclude on missing key to fail")
+	}
+
+	// O(1) structural equality & HashValue regardless of insertion order
+	a1, _ := NewMap("text", "number").Insert("x", float64(1))
+	a2, _ := a1.Insert("y", float64(2))
+	b1, _ := NewMap("text", "number").Insert("y", float64(2))
+	b2, _ := b1.Insert("x", float64(1))
+	if !a2.Equals(b2) || HashValue(a2) != HashValue(b2) {
+		t.Fatalf("expected order-independent Equals and HashValue")
+	}
+
+	// Disjoint merge vs collision
+	c1, _ := NewMap("text", "number").Insert("z", float64(3))
+	merged, _, ok := a2.Merge(c1)
+	if !ok || merged.Len() != 3 {
+		t.Fatalf("expected disjoint merge")
+	}
+	if _, colKey, ok := a2.Merge(b2); ok || colKey == nil {
+		t.Fatalf("expected merge collision")
+	}
+
+	// Keys & Values
+	ks := a2.Keys()
+	vs := a2.Values()
+	if ks.Len() != 2 || !ks.Contains("x") || !ks.Contains("y") {
+		t.Fatalf("unexpected keys set: %v", ks)
+	}
+	if vs.Len() != 2 || vs.CountOf(float64(1)) != 1 || vs.CountOf(float64(2)) != 1 {
+		t.Fatalf("unexpected values bag: %v", vs)
+	}
+}

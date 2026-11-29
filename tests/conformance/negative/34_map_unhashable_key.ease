@@ -1,0 +1,5 @@
+# expect: TypeError: contains non-hashable inbox field
+def BadKey
+    ch = inbox of number
+end
+m = map of number by BadKey

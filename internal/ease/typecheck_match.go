@@ -325,6 +325,7 @@ func (v *typeValidator) unifyScalarTypeStates(states []varTypeState) varTypeStat
 	sameBase := first.exactBaseType != ""
 	sameUnion := first.unionName != ""
 	sameList := first.listElemType != ""
+	sameMap := first.isMap()
 	allNonRec := first.exactNonRecord
 	commonConcrete := v.staticConcreteType(first)
 
@@ -338,8 +339,11 @@ func (v *typeValidator) unifyScalarTypeStates(states []varTypeState) varTypeStat
 		if st.unionName == "" || st.unionName != first.unionName {
 			sameUnion = false
 		}
-		if st.listElemType == "" || st.listElemType != first.listElemType {
+		if st.listElemType == "" || st.listElemType != first.listElemType || st.effectiveContainerKind() != first.effectiveContainerKind() {
 			sameList = false
+		}
+		if !st.isMap() || st.mapKeyType != first.mapKeyType || st.listElemType != first.listElemType {
+			sameMap = false
 		}
 		if !st.exactNonRecord {
 			allNonRec = false
@@ -372,8 +376,11 @@ func (v *typeValidator) unifyScalarTypeStates(states []varTypeState) varTypeStat
 		}
 		return out
 	}
+	if sameMap {
+		return varTypeState{containerKind: "map", mapKeyType: first.mapKeyType, listElemType: first.listElemType}
+	}
 	if sameList {
-		return varTypeState{listElemType: first.listElemType}
+		return varTypeState{containerKind: first.effectiveContainerKind(), listElemType: first.listElemType}
 	}
 	if commonConcrete == "text" || commonConcrete == "number" {
 		return varTypeState{exactNonRecord: true, exactBaseType: commonConcrete}

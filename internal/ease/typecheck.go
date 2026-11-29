@@ -40,10 +40,14 @@ type varTypeState struct {
 	exactRecord          string
 	exactNonRecord       bool
 	exactBaseType        string
-	containerKind        string // "", "sequence", "set", "bag"
-	listElemType         string
+	containerKind        string // "", "sequence", "set", "bag", "map"
+	listElemType         string // for map: value type
+	mapKeyType           string // for map: key type
 	listElemVariants     []resolvedUnionVariant
 	inboxElemType        string
+	isMapEntry           bool
+	mapEntryKeyType      string
+	mapEntryValType      string
 	isParam              bool
 	fromParam            bool
 	excludedRecords      map[string]bool
@@ -67,6 +71,15 @@ func (s varTypeState) effectiveContainerKind() string {
 func (s varTypeState) isSetOrBag() bool {
 	k := s.effectiveContainerKind()
 	return k == "set" || k == "bag"
+}
+
+func (s varTypeState) isMap() bool {
+	return s.containerKind == "map" && s.mapKeyType != "" && s.listElemType != ""
+}
+
+func (s varTypeState) isUnorderedContainer() bool {
+	k := s.effectiveContainerKind()
+	return k == "set" || k == "bag" || k == "map"
 }
 
 func (s varTypeState) clone() varTypeState {
@@ -380,8 +393,8 @@ func validateProgramTypesWithOptions(prog *Program, source string, allowInternal
 					fn.Line,
 					fn.Col,
 					v.source,
-					fmt.Sprintf("Function '%s' declares return type '%s' but does not return a value", fn.Name, formatReturnTypeDisplay(fn.ReturnType, fn.ReturnElemType)),
-					fmt.Sprintf("Return a value with '-> <expr>' or remove 'returns %s' from the function header.", formatReturnTypeDisplay(fn.ReturnType, fn.ReturnElemType)),
+					fmt.Sprintf("Function '%s' declares return type '%s' but does not return a value", fn.Name, formatReturnTypeDisplay(fn.ReturnType, fn.ReturnElemType, fn.ReturnKeyType)),
+					fmt.Sprintf("Return a value with '-> <expr>' or remove 'returns %s' from the function header.", formatReturnTypeDisplay(fn.ReturnType, fn.ReturnElemType, fn.ReturnKeyType)),
 				)
 			}
 			return newError(
@@ -879,7 +892,36 @@ func (v *typeValidator) exprToPatternVariants(e Expr) ([]resolvedUnionVariant, b
 	return nil, false
 }
 
+func splitMapTypeArgs(inner string) (string, string, bool) {
+	depth := 0
+	for i := 0; i < len(inner); i++ {
+		switch inner[i] {
+		case '<':
+			depth++
+		case '>':
+			if depth > 0 {
+				depth--
+			}
+		case ',':
+			if depth == 0 {
+				k := strings.TrimSpace(inner[:i])
+				v := strings.TrimSpace(inner[i+1:])
+				if k != "" && v != "" {
+					return k, v, true
+				}
+				return "", "", false
+			}
+		}
+	}
+	return "", "", false
+}
+
 func (v *typeValidator) typeStateFromName(name string) varTypeState {
+	if strings.HasPrefix(name, "map<") && strings.HasSuffix(name, ">") {
+		if k, val, ok := splitMapTypeArgs(name[4 : len(name)-1]); ok {
+			return varTypeState{containerKind: "map", mapKeyType: k, listElemType: val}
+		}
+	}
 	if strings.HasPrefix(name, "sequence<") && strings.HasSuffix(name, ">") {
 		return varTypeState{containerKind: "sequence", listElemType: name[9 : len(name)-1]}
 	}
@@ -962,6 +1004,9 @@ func (v *typeValidator) staticTypeKind(st varTypeState, genericRecordLabel bool)
 func (v *typeValidator) inferExprTypeState(e Expr) varTypeState {
 	switch ex := e.(type) {
 	case *CastExpr:
+		if ex.MapKeyType != "" && ex.MapValType != "" {
+			return varTypeState{containerKind: "map", mapKeyType: ex.MapKeyType, listElemType: ex.MapValType}
+		}
 		switch ex.TypeName {
 		case "bytes":
 			return varTypeState{listElemType: "number"}
@@ -1013,6 +1058,8 @@ func (v *typeValidator) inferExprTypeState(e Expr) varTypeState {
 			}
 			return v.typeStateFromName(ex.TypeName)
 		}
+	case *MapExpr:
+		return varTypeState{containerKind: "map", mapKeyType: ex.KeyType, listElemType: ex.ValType}
 	case *TypedSequenceExpr:
 		return varTypeState{containerKind: ex.ContainerKind(), listElemType: ex.ElemType}
 	case *SequenceExpr:
@@ -1048,7 +1095,7 @@ func (v *typeValidator) inferExprTypeState(e Expr) varTypeState {
 	case *ProjectExpr:
 		srcSt := v.inferExprTypeState(ex.Source)
 		outKind := "sequence"
-		if srcSt.isSetOrBag() {
+		if srcSt.isUnorderedContainer() {
 			outKind = "bag"
 		}
 		projScope := v.pushScope()
@@ -1065,6 +1112,9 @@ func (v *typeValidator) inferExprTypeState(e Expr) varTypeState {
 		}
 		if bodySt.exactBaseType != "" {
 			return varTypeState{containerKind: outKind, listElemType: bodySt.exactBaseType}
+		}
+		if bodySt.isMap() {
+			return varTypeState{containerKind: outKind, listElemType: "map<" + bodySt.mapKeyType + "," + bodySt.listElemType + ">"}
 		}
 		if bodySt.listElemType != "" {
 			return varTypeState{containerKind: outKind, listElemType: bodySt.effectiveContainerKind() + "<" + bodySt.listElemType + ">"}
@@ -1108,6 +1158,15 @@ func (v *typeValidator) inferExprTypeState(e Expr) varTypeState {
 			}
 		}
 		targetSt := v.inferExprTypeState(ex.Target)
+		if targetSt.isMapEntry {
+			if ex.Field == "key" {
+				return v.typeStateFromName(targetSt.mapEntryKeyType)
+			}
+			if ex.Field == "value" {
+				return v.typeStateFromName(targetSt.mapEntryValType)
+			}
+			return varTypeState{}
+		}
 		if targetSt.exactRecord != "" {
 			if variants, label, ok := v.fieldUnionVariants(targetSt.exactRecord, ex.Field); ok {
 				return varTypeState{
@@ -1261,12 +1320,18 @@ func (v *typeValidator) inferExprTypeState(e Expr) varTypeState {
 		case "include", "exclude":
 			if len(ex.Args) >= 1 {
 				argSt := v.inferExprTypeState(ex.Args[0])
+				if argSt.isMap() {
+					return argSt
+				}
 				if argSt.listElemType != "" && argSt.listElemType != "any" {
 					return varTypeState{containerKind: argSt.effectiveContainerKind(), listElemType: argSt.listElemType, listElemVariants: argSt.listElemVariants}
 				}
 				if len(ex.Args) >= 2 && argSt.isSetOrBag() {
 					arg2St := v.inferExprTypeState(ex.Args[1])
 					k := argSt.effectiveContainerKind()
+					if arg2St.isMap() {
+						return varTypeState{containerKind: k, listElemType: "map<" + arg2St.mapKeyType + "," + arg2St.listElemType + ">"}
+					}
 					if arg2St.listElemType != "" {
 						return varTypeState{containerKind: k, listElemType: arg2St.effectiveContainerKind() + "<" + arg2St.listElemType + ">"}
 					}
@@ -1282,9 +1347,30 @@ func (v *typeValidator) inferExprTypeState(e Expr) varTypeState {
 				}
 				return argSt
 			}
+		case "insert":
+			if len(ex.Args) >= 1 {
+				return v.inferExprTypeState(ex.Args[0])
+			}
+		case "keys":
+			if len(ex.Args) >= 1 {
+				argSt := v.inferExprTypeState(ex.Args[0])
+				if argSt.isMap() {
+					return varTypeState{containerKind: "set", listElemType: argSt.mapKeyType}
+				}
+			}
+		case "values":
+			if len(ex.Args) >= 1 {
+				argSt := v.inferExprTypeState(ex.Args[0])
+				if argSt.isMap() {
+					return varTypeState{containerKind: "bag", listElemType: argSt.listElemType}
+				}
+			}
 		case "merge":
 			if len(ex.Args) >= 1 {
 				argSt := v.inferExprTypeState(ex.Args[0])
+				if argSt.isMap() {
+					return argSt
+				}
 				if argSt.listElemType != "" && argSt.listElemType != "any" {
 					return varTypeState{containerKind: argSt.effectiveContainerKind(), listElemType: argSt.listElemType, listElemVariants: argSt.listElemVariants}
 				}
@@ -1345,6 +1431,13 @@ func (v *typeValidator) inferExprTypeState(e Expr) varTypeState {
 
 func (v *typeValidator) inferIterableElemState(iter Expr) varTypeState {
 	st := v.inferExprTypeState(iter)
+	if st.isMap() {
+		return varTypeState{
+			isMapEntry:      true,
+			mapEntryKeyType: st.mapKeyType,
+			mapEntryValType: st.listElemType,
+		}
+	}
 	if st.listElemType != "" {
 		return v.typeStateFromName(st.listElemType)
 	}
@@ -1360,6 +1453,10 @@ func (v *typeValidator) inferIterableElemState(iter Expr) varTypeState {
 func (v *typeValidator) checkContainsCall(ex *CallExpr) error {
 	cSt := v.inferExprTypeState(ex.Args[0])
 	iSt := v.inferExprTypeState(ex.Args[1])
+
+	if cSt.isMap() {
+		return v.checkTypedElementValue(cSt.mapKeyType, ex.Args[1], "check membership in", "map")
+	}
 
 	if cSt.exactRecord != "" || cSt.exactBaseType == "number" || cSt.inboxElemType != "" {
 		got := v.staticConcreteType(cSt)
@@ -1531,6 +1628,28 @@ func (v *typeValidator) checkExpr(e Expr) error {
 		if err := v.checkNotVoidValue(ex.Target); err != nil {
 			return err
 		}
+		if !v.inErrorTestExpr && ex.MapKeyType != "" && ex.MapValType != "" {
+			if ex.Fallback != nil {
+				return newError(
+					"TypeError",
+					ex.OrLine,
+					ex.OrCol,
+					v.source,
+					"'or' fallback cannot be used with 'as map of ...'",
+					"Convert directly with '<expr> as map of <Val> by text'.",
+				)
+			}
+			if err := v.validateTypeTarget(ex.MapValType, ex.TypeLine, ex.TypeCol, "as map of", false); err != nil {
+				return err
+			}
+			if err := v.validateTypeTarget(ex.MapKeyType, ex.TypeLine, ex.TypeCol, "as map ... by", false); err != nil {
+				return err
+			}
+			if err := v.checkJSONMapKeyType(ex.MapKeyType, ex.TypeLine, ex.TypeCol, "as map of ... by"); err != nil {
+				return err
+			}
+			return nil
+		}
 		if !v.inErrorTestExpr && (ex.TypeName == "set" || ex.TypeName == "bag" || ex.TypeName == "sequence") {
 			if ex.Fallback != nil {
 				return newError(
@@ -1649,6 +1768,11 @@ func (v *typeValidator) checkExpr(e Expr) error {
 						"Pass JSON text to parse, or a record, list, or map to serialize with 'as json'.",
 					)
 				}
+				if targetSt.isMap() {
+					if err := v.checkJSONMapKeyType(targetSt.mapKeyType, ex.TypeLine, ex.TypeCol, "as json"); err != nil {
+						return err
+					}
+				}
 			}
 			return nil
 		case "csv":
@@ -1668,6 +1792,68 @@ func (v *typeValidator) checkExpr(e Expr) error {
 		}
 		if ex.Fallback != nil {
 			return v.checkCastFallback(ex)
+		}
+		return nil
+
+	case *MapExpr:
+		if err := v.validateTypeTarget(ex.ValType, ex.ValTypeLine, ex.ValTypeCol, "map of", false); err != nil {
+			return err
+		}
+		if err := v.validateTypeTarget(ex.KeyType, ex.KeyTypeLine, ex.KeyTypeCol, "map ... by", false); err != nil {
+			return err
+		}
+		if !v.inErrorTestExpr {
+			if err := v.checkHashableElemType(ex.KeyType, ex.KeyTypeLine, ex.KeyTypeCol, "map key", make(map[string]bool)); err != nil {
+				return err
+			}
+		}
+		seenKeys := make(map[string]int, len(ex.Entries))
+		for _, ent := range ex.Entries {
+			if err := v.checkExpr(ent.Key); err != nil {
+				return err
+			}
+			if err := v.checkNotCondition(ent.Key); err != nil {
+				return err
+			}
+			if err := v.checkNotVoidValue(ent.Key); err != nil {
+				return err
+			}
+			if err := v.checkNotBareMapEntry(ent.Key); err != nil {
+				return err
+			}
+			if err := v.checkExpr(ent.Value); err != nil {
+				return err
+			}
+			if err := v.checkNotCondition(ent.Value); err != nil {
+				return err
+			}
+			if err := v.checkNotVoidValue(ent.Value); err != nil {
+				return err
+			}
+			if err := v.checkNotBareMapEntry(ent.Value); err != nil {
+				return err
+			}
+			if !v.inErrorTestExpr {
+				if err := v.checkTypedElementValue(ex.KeyType, ent.Key, "use as key in", "map"); err != nil {
+					return err
+				}
+				if err := v.checkTypedElementValue(ex.ValType, ent.Value, "store in", "map"); err != nil {
+					return err
+				}
+				if litSig, ok := v.staticMapKeySig(ent.Key); ok {
+					if prevLine, dup := seenKeys[litSig]; dup {
+						return newError(
+							"TypeError",
+							ent.Line,
+							ent.Col,
+							v.source,
+							fmt.Sprintf("Duplicate key in map literal (already defined at line %d)", prevLine),
+							"Each key in a 'map of ... by ... end' literal must be unique.",
+						)
+					}
+					seenKeys[litSig] = ent.Line
+				}
+			}
 		}
 		return nil
 
@@ -1892,8 +2078,8 @@ func (v *typeValidator) checkExpr(e Expr) error {
 						ex.Line,
 						ex.Col,
 						v.source,
-						"'it.index' is not available on unordered 'set' or 'bag' collections",
-						"Convert to an ordered sequence with 'sort <c>' first if you need positional indices.",
+						"'it.index' is not available on unordered 'set', 'bag', or 'map' collections",
+						"Use 'it.key'/'it.value' on maps, or convert sets/bags to a sequence with 'sort <c>' if you need positional indices.",
 					)
 				}
 				return nil
@@ -1956,6 +2142,16 @@ func (v *typeValidator) checkExpr(e Expr) error {
 					"Use 'contains <c> <item>' or convert to a sequence with 'sort <c>' first.",
 				)
 			}
+			if tSt.isMap() && (ex.Kind == "first" || ex.Kind == "last") {
+				return newError(
+					"TypeError",
+					ex.Line,
+					ex.Col,
+					v.source,
+					fmt.Sprintf("Cannot use '%s' on unordered map", ex.Kind),
+					"Use 'get <map> <key> [or <fallback>]' to look up a key, or 'keys <map>' / 'values <map>'.",
+				)
+			}
 		}
 		if ex.Index != nil {
 			if err := v.checkExpr(ex.Index); err != nil {
@@ -1966,6 +2162,14 @@ func (v *typeValidator) checkExpr(e Expr) error {
 			}
 			if err := v.checkNotVoidValue(ex.Index); err != nil {
 				return err
+			}
+			if !v.inErrorTestExpr {
+				tSt := v.inferExprTypeState(ex.Target)
+				if tSt.isMap() {
+					if err := v.checkTypedElementValue(tSt.mapKeyType, ex.Index, "look up in", "map"); err != nil {
+						return err
+					}
+				}
 			}
 		}
 		if ex.Fallback != nil {
@@ -2014,11 +2218,23 @@ func (v *typeValidator) checkExpr(e Expr) error {
 			}
 		}
 		baseSt := v.inferExprTypeState(ex.Base)
+		if !v.inErrorTestExpr && baseSt.isMapEntry {
+			return newError(
+				"TypeError",
+				ex.Line,
+				ex.Col,
+				v.source,
+				"Cannot use 'with' on map entry 'it'",
+				"'with' is exclusively for 'def' records; access 'it.key' and 'it.value' instead.",
+			)
+		}
 		if !v.inErrorTestExpr && baseSt.listElemType != "" {
 			cKind := baseSt.effectiveContainerKind()
 			hint := "Use 'update <seq> <pos> <val>' for positional sequence updates; 'with' is exclusively for 'def' records."
 			if cKind == "set" || cKind == "bag" {
 				hint = "Use 'include' or 'exclude' to modify a set or bag, or 'update <c> [where ...] with ...' for record fields."
+			} else if cKind == "map" {
+				hint = "Use 'insert <map> <key> <val>' or 'update <map> <key> <val>' to modify a map; 'with' is exclusively for 'def' records."
 			}
 			return newError(
 				"TypeError",
@@ -2091,9 +2307,18 @@ func (v *typeValidator) checkExpr(e Expr) error {
 						ex.Line,
 						ex.Col,
 						v.source,
-						"'update <seq> <pos> <val>' requires a sequence",
-						"Pass a sequence to positional 'update', or write 'rec with field = val' for a record.",
+						"'update <seq> <pos> <val>' requires a sequence or map",
+						"Pass a sequence or map to 'update', or write 'rec with field = val' for a record.",
 					)
+				}
+				if targetSt.isMap() {
+					if err := v.checkTypedElementValue(targetSt.mapKeyType, ex.Index, "update key in", "map"); err != nil {
+						return err
+					}
+					if err := v.checkTypedElementValue(targetSt.listElemType, ex.Val, "assign value in", "map"); err != nil {
+						return err
+					}
+					return nil
 				}
 				idxSt := v.inferExprTypeState(ex.Index)
 				badIdx := (idxSt.exactBaseType != "" && idxSt.exactBaseType != "number") ||
@@ -2131,6 +2356,16 @@ func (v *typeValidator) checkExpr(e Expr) error {
 					v.source,
 					"Cannot use 'update' on non-list value",
 					"'update' requires a list of 'def' records, e.g.: update users where it.role is \"guest\" with role = \"member\".",
+				)
+			}
+			if targetSt.isMap() {
+				return newError(
+					"TypeError",
+					ex.Line,
+					ex.Col,
+					v.source,
+					"Cannot use bulk 'update ... with' on a map",
+					"Use 'update <map> <key> <val>' to update an existing key in a map.",
 				)
 			}
 			if targetSt.listElemType != "" && v.defs[targetSt.listElemType] == nil {
@@ -2203,6 +2438,16 @@ func (v *typeValidator) checkExpr(e Expr) error {
 		}
 		targetSt := v.inferExprTypeState(ex.Target)
 		if !v.inErrorTestExpr {
+			if targetSt.isMap() {
+				return newError(
+					"TypeError",
+					ex.Line,
+					ex.Col,
+					v.source,
+					"Cannot sort an unordered map directly",
+					"Use 'sort (keys <map>)' or 'sort (values <map>)' instead.",
+				)
+			}
 			if targetSt.exactRecord != "" || targetSt.exactNonRecord || targetSt.unionName != "" || targetSt.inboxElemType != "" {
 				return newError(
 					"TypeError",
@@ -2328,7 +2573,7 @@ func (v *typeValidator) checkExpr(e Expr) error {
 		}
 		whereScope := v.pushScope()
 		prevUnordered := v.unorderedIterDepth
-		if targetSt.isSetOrBag() {
+		if targetSt.isUnorderedContainer() {
 			v.unorderedIterDepth++
 		} else {
 			v.unorderedIterDepth = 0
@@ -2369,7 +2614,7 @@ func (v *typeValidator) checkExpr(e Expr) error {
 		}
 		projScope := v.pushScope()
 		prevUnordered := v.unorderedIterDepth
-		if sourceSt.isSetOrBag() {
+		if sourceSt.isUnorderedContainer() {
 			v.unorderedIterDepth++
 		} else {
 			v.unorderedIterDepth = 0
@@ -2382,6 +2627,8 @@ func (v *typeValidator) checkExpr(e Expr) error {
 		} else if err := v.checkNotCondition(ex.Body); err != nil {
 			bodyErr = err
 		} else if err := v.checkNotVoidValue(ex.Body); err != nil {
+			bodyErr = err
+		} else if err := v.checkNotBareMapEntry(ex.Body); err != nil {
 			bodyErr = err
 		}
 		v.loopDepth--
@@ -2406,7 +2653,7 @@ func (v *typeValidator) checkExpr(e Expr) error {
 		}
 		qScope := v.pushScope()
 		prevUnordered := v.unorderedIterDepth
-		if sourceSt.isSetOrBag() {
+		if sourceSt.isUnorderedContainer() {
 			v.unorderedIterDepth++
 		} else {
 			v.unorderedIterDepth = 0
@@ -2730,6 +2977,16 @@ func (v *typeValidator) checkExpr(e Expr) error {
 					"Use 'contains <set> <item>' to check membership in a set.",
 				)
 			}
+			if cKind == "map" {
+				return newError(
+					"TypeError",
+					ex.Line,
+					ex.Col,
+					v.source,
+					"'count' cannot be used on a map",
+					"Use 'size <map>' for entry count or 'contains <map> <key>' to check key membership.",
+				)
+			}
 			if cKind == "" && (cSt.exactRecord != "" || cSt.exactNonRecord || cSt.unionName != "" || cSt.inboxElemType != "") {
 				got := v.staticConcreteType(cSt)
 				if got == "" {
@@ -2766,6 +3023,19 @@ func (v *typeValidator) checkExpr(e Expr) error {
 					"Use 'append <seq> <item>' for sequences; 'include'/'exclude' are for sets and bags.",
 				)
 			}
+			if cSt.isMap() {
+				if ex.Callee == "include" {
+					return newError(
+						"TypeError",
+						ex.Line,
+						ex.Col,
+						v.source,
+						"Cannot use 'include' on a map",
+						"Use 'insert <map> <key> <val>' to add a new key-value pair.",
+					)
+				}
+				return v.checkTypedElementValue(cSt.mapKeyType, ex.Args[1], "exclude", "map")
+			}
 			if !cSt.isSetOrBag() && (cSt.exactRecord != "" || cSt.exactNonRecord || cSt.unionName != "" || cSt.inboxElemType != "") {
 				return newError(
 					"TypeError",
@@ -2785,6 +3055,67 @@ func (v *typeValidator) checkExpr(e Expr) error {
 				return err
 			}
 		}
+		if !v.inErrorTestExpr && ex.Module == "" && ex.Callee == "insert" && len(ex.Args) == 3 {
+			cSt := v.inferExprTypeState(ex.Args[0])
+			if !cSt.isMap() {
+				if hasConcreteTypeInfo(cSt) {
+					return newError(
+						"TypeError",
+						ex.Line,
+						ex.Col,
+						v.source,
+						fmt.Sprintf("'insert' requires a map as first argument, got %s", v.staticConcreteType(cSt)),
+						"Use 'insert <map> <key> <val>' for maps, 'append' for sequences, or 'include' for sets/bags.",
+					)
+				}
+			} else {
+				if err := v.checkTypedElementValue(cSt.mapKeyType, ex.Args[1], "insert key into", "map"); err != nil {
+					return err
+				}
+				if err := v.checkTypedElementValue(cSt.listElemType, ex.Args[2], "insert value into", "map"); err != nil {
+					return err
+				}
+			}
+		}
+		if !v.inErrorTestExpr && ex.Module == "" && (ex.Callee == "keys" || ex.Callee == "values") && len(ex.Args) == 1 {
+			cSt := v.inferExprTypeState(ex.Args[0])
+			if !cSt.isMap() && hasConcreteTypeInfo(cSt) {
+				return newError(
+					"TypeError",
+					ex.Line,
+					ex.Col,
+					v.source,
+					fmt.Sprintf("'%s' requires a map, got %s", ex.Callee, v.staticConcreteType(cSt)),
+					fmt.Sprintf("Pass a typed map to '%s <map>'.", ex.Callee),
+				)
+			}
+		}
+		if !v.inErrorTestExpr && ex.Module == "" && ex.Callee == "fields" && len(ex.Args) == 1 {
+			cSt := v.inferExprTypeState(ex.Args[0])
+			if cSt.isMap() {
+				return newError(
+					"TypeError",
+					ex.Line,
+					ex.Col,
+					v.source,
+					"'fields' cannot be used on a typed map",
+					"Use 'keys <map>' to get the set of keys of a map.",
+				)
+			}
+		}
+		if !v.inErrorTestExpr && ex.Module == "" && ex.Callee == "sort" && len(ex.Args) == 1 {
+			cSt := v.inferExprTypeState(ex.Args[0])
+			if cSt.isMap() {
+				return newError(
+					"TypeError",
+					ex.Line,
+					ex.Col,
+					v.source,
+					"Cannot sort an unordered map directly",
+					"Use 'sort (keys <map>)' or 'sort (values <map>)' instead.",
+				)
+			}
+		}
 		if !v.inErrorTestExpr && ex.Module == "" && ex.Callee == "merge" && len(ex.Args) == 2 {
 			s0 := v.inferExprTypeState(ex.Args[0])
 			s1 := v.inferExprTypeState(ex.Args[1])
@@ -2797,18 +3128,18 @@ func (v *typeValidator) checkExpr(e Expr) error {
 					ex.Col,
 					v.source,
 					"Cannot use 'merge' on a sequence",
-					"Use 'concat <seq1> <seq2>' to combine two sequences; 'merge' is for sets and bags.",
+					"Use 'concat <seq1> <seq2>' to combine two sequences; 'merge' is for sets, bags, and maps.",
 				)
 			}
-			if (!s0.isSetOrBag() && (s0.exactRecord != "" || s0.exactNonRecord || s0.unionName != "" || s0.inboxElemType != "")) ||
-				(!s1.isSetOrBag() && (s1.exactRecord != "" || s1.exactNonRecord || s1.unionName != "" || s1.inboxElemType != "")) {
+			if (!s0.isSetOrBag() && !s0.isMap() && (s0.exactRecord != "" || s0.exactNonRecord || s0.unionName != "" || s0.inboxElemType != "")) ||
+				(!s1.isSetOrBag() && !s1.isMap() && (s1.exactRecord != "" || s1.exactNonRecord || s1.unionName != "" || s1.inboxElemType != "")) {
 				return newError(
 					"TypeError",
 					ex.Line,
 					ex.Col,
 					v.source,
-					"'merge' requires two sets or two bags",
-					"Example: merge (set 1, 2) (set 2, 3)",
+					"'merge' requires two sets, two bags, or two maps",
+					"Example: merge (set 1, 2) (set 2, 3) or merge map1 map2",
 				)
 			}
 			if k0 != "" && k1 != "" && k0 != k1 {
@@ -2818,10 +3149,21 @@ func (v *typeValidator) checkExpr(e Expr) error {
 					ex.Col,
 					v.source,
 					fmt.Sprintf("Cannot merge %s with %s", k0, k1),
-					"Both arguments to 'merge' must have the same container kind (both set or both bag).",
+					"Both arguments to 'merge' must have the same container kind (both set, both bag, or both map).",
 				)
 			}
-			if s0.listElemType != "" && s0.listElemType != "any" && s1.listElemType != "" && s1.listElemType != "any" && s0.listElemType != s1.listElemType {
+			if s0.isMap() && s1.isMap() {
+				if s0.mapKeyType != s1.mapKeyType || s0.listElemType != s1.listElemType {
+					return newError(
+						"TypeError",
+						ex.Line,
+						ex.Col,
+						v.source,
+						fmt.Sprintf("Cannot merge map of %s by %s with map of %s by %s", s0.listElemType, s0.mapKeyType, s1.listElemType, s1.mapKeyType),
+						"Both maps in 'merge' must have identical value and key types.",
+					)
+				}
+			} else if s0.listElemType != "" && s0.listElemType != "any" && s1.listElemType != "" && s1.listElemType != "any" && s0.listElemType != s1.listElemType {
 				return newError(
 					"TypeError",
 					ex.Line,
@@ -2833,60 +3175,68 @@ func (v *typeValidator) checkExpr(e Expr) error {
 			}
 		}
 		if !v.inErrorTestExpr && ex.Module == "" && ex.Callee == "append" && len(ex.Args) >= 1 {
-			if cSt := v.inferExprTypeState(ex.Args[0]); cSt.isSetOrBag() {
+			if cSt := v.inferExprTypeState(ex.Args[0]); cSt.isSetOrBag() || cSt.isMap() {
+				hint := "Use 'include <c> <item>' to add an element to a set or bag."
+				if cSt.isMap() {
+					hint = "Use 'insert <map> <key> <val>' to add a new key-value pair to a map."
+				}
 				return newError(
 					"TypeError",
 					ex.Line,
 					ex.Col,
 					v.source,
 					fmt.Sprintf("Cannot use 'append' on %s", cSt.effectiveContainerKind()),
-					"Use 'include <c> <item>' to add an element to a set or bag.",
+					hint,
 				)
 			}
 		}
 		if !v.inErrorTestExpr && ex.Module == "" && ex.Callee == "concat" && len(ex.Args) == 2 {
-			if s0 := v.inferExprTypeState(ex.Args[0]); s0.isSetOrBag() {
+			if s0 := v.inferExprTypeState(ex.Args[0]); s0.isSetOrBag() || s0.isMap() {
 				return newError(
 					"TypeError",
 					ex.Line,
 					ex.Col,
 					v.source,
 					fmt.Sprintf("Cannot use 'concat' on %s", s0.effectiveContainerKind()),
-					"Use 'merge <c1> <c2>' to combine two sets or two bags.",
+					"Use 'merge <c1> <c2>' to combine two sets, bags, or maps.",
 				)
 			}
-			if s1 := v.inferExprTypeState(ex.Args[1]); s1.isSetOrBag() {
+			if s1 := v.inferExprTypeState(ex.Args[1]); s1.isSetOrBag() || s1.isMap() {
 				return newError(
 					"TypeError",
 					ex.Line,
 					ex.Col,
 					v.source,
 					fmt.Sprintf("Cannot use 'concat' on %s", s1.effectiveContainerKind()),
-					"Use 'merge <c1> <c2>' to combine two sets or two bags.",
+					"Use 'merge <c1> <c2>' to combine two sets, bags, or maps.",
 				)
 			}
 		}
 		if !v.inErrorTestExpr && ex.Module == "" && (ex.Callee == "slice" || ex.Callee == "join") && len(ex.Args) >= 1 {
-			if cSt := v.inferExprTypeState(ex.Args[0]); cSt.isSetOrBag() {
+			if cSt := v.inferExprTypeState(ex.Args[0]); cSt.isUnorderedContainer() {
+				hint := fmt.Sprintf("Convert to an ordered sequence with 'sort <c>' before calling '%s'.", ex.Callee)
+				if cSt.isMap() {
+					hint = fmt.Sprintf("Maps are unordered; '%s' is only supported on sequences (or text for 'slice').", ex.Callee)
+				}
 				return newError(
 					"TypeError",
 					ex.Line,
 					ex.Col,
 					v.source,
 					fmt.Sprintf("Cannot use '%s' on unordered %s", ex.Callee, cSt.effectiveContainerKind()),
-					fmt.Sprintf("Convert to an ordered sequence with 'sort <c>' before calling '%s'.", ex.Callee),
+					hint,
 				)
 			}
 		}
 		if !v.inErrorTestExpr && ((ex.Module == "" && ex.Callee == "rand_shuffle") || (ex.Module != "" && v.modules[ex.Module].origName == "random" && ex.Callee == "shuffle")) && len(ex.Args) >= 1 {
-			if cSt := v.inferExprTypeState(ex.Args[0]); cSt.isSetOrBag() {
+			if cSt := v.inferExprTypeState(ex.Args[0]); cSt.isUnorderedContainer() {
 				return newError(
 					"TypeError",
 					ex.Line,
 					ex.Col,
 					v.source,
 					fmt.Sprintf("Cannot use 'random:shuffle' on unordered %s", cSt.effectiveContainerKind()),
-					"Sets and bags are unordered; call 'sort <c>' first if you need a shuffled sequence.",
+					"Unordered containers cannot be shuffled directly; use 'sort <c>' on a set/bag first.",
 				)
 			}
 		}
@@ -2930,6 +3280,9 @@ func (v *typeValidator) checkExpr(e Expr) error {
 				return err
 			}
 			if err := v.checkNotVoidValue(arg); err != nil {
+				return err
+			}
+			if err := v.checkNotBareMapEntry(arg); err != nil {
 				return err
 			}
 		}
@@ -2994,12 +3347,14 @@ func hasConcreteTypeInfo(st varTypeState) bool {
 		st.exactRecord != "" ||
 		st.unionName != "" ||
 		st.listElemType != "" ||
+		st.mapKeyType != "" ||
 		st.inboxElemType != "" ||
-		st.inlineUnionLabel != ""
+		st.inlineUnionLabel != "" ||
+		st.isMapEntry
 }
 
 func varTypeStateSig(st varTypeState) string {
-	return st.exactBaseType + "|" + st.exactRecord + "|" + st.unionName + "|" + st.listElemType + "|" + st.inboxElemType + "|" + st.inlineUnionLabel
+	return st.exactBaseType + "|" + st.exactRecord + "|" + st.unionName + "|" + st.containerKind + "|" + st.mapKeyType + "|" + st.listElemType + "|" + st.inboxElemType + "|" + st.inlineUnionLabel
 }
 
 func (v *typeValidator) buildModuleValidator(mod modTypeInfo) *typeValidator {
@@ -3089,7 +3444,10 @@ func unprefixVarTypeState(st varTypeState, modAlias string) varTypeState {
 	}
 	out.exactRecord = strip(out.exactRecord)
 	out.unionName = strip(out.unionName)
-	out.listElemType = strip(out.listElemType)
+	out.listElemType = stripNestedTypePrefix(out.listElemType, prefix)
+	out.mapKeyType = stripNestedTypePrefix(out.mapKeyType, prefix)
+	out.mapEntryKeyType = stripNestedTypePrefix(out.mapEntryKeyType, prefix)
+	out.mapEntryValType = stripNestedTypePrefix(out.mapEntryValType, prefix)
 	out.inboxElemType = strip(out.inboxElemType)
 	out.inlineUnionLabel = strip(out.inlineUnionLabel)
 	if len(out.excludedRecords) > 0 {
@@ -3136,7 +3494,10 @@ func prefixVarTypeState(st varTypeState, modAlias string, modDefs map[string]*De
 	}
 	out.exactRecord = qualify(out.exactRecord)
 	out.unionName = qualify(out.unionName)
-	out.listElemType = qualify(out.listElemType)
+	out.listElemType = qualifyNestedTypeName(out.listElemType, qualify)
+	out.mapKeyType = qualifyNestedTypeName(out.mapKeyType, qualify)
+	out.mapEntryKeyType = qualifyNestedTypeName(out.mapEntryKeyType, qualify)
+	out.mapEntryValType = qualifyNestedTypeName(out.mapEntryValType, qualify)
 	out.inboxElemType = qualify(out.inboxElemType)
 	if out.inlineUnionLabel != "" && !strings.HasPrefix(out.inlineUnionLabel, prefix) {
 		out.inlineUnionLabel = prefix + out.inlineUnionLabel
@@ -3402,7 +3763,19 @@ func (v *typeValidator) inferFuncReturnState(modName string, fn *FuncDecl, argSt
 	}
 	var out varTypeState
 	first := retStates[0]
-	if first.listElemType != "" {
+	if first.isMap() {
+		allMatch := true
+		for _, rs := range retStates[1:] {
+			if !rs.isMap() || rs.mapKeyType != first.mapKeyType || rs.listElemType != first.listElemType {
+				allMatch = false
+				break
+			}
+		}
+		if allMatch {
+			out = varTypeState{containerKind: "map", mapKeyType: first.mapKeyType, listElemType: first.listElemType}
+		}
+	}
+	if !hasConcreteTypeInfo(out) && first.listElemType != "" {
 		allMatch := true
 		for _, rs := range retStates[1:] {
 			if rs.listElemType != first.listElemType {
@@ -3515,6 +3888,33 @@ func (v *typeValidator) staticConcreteType(st varTypeState) string {
 }
 
 func (v *typeValidator) checkFieldAccessOnState(st varTypeState, varName string, ex *FieldExpr) error {
+	if st.isMapEntry {
+		if ex.Field == "key" || ex.Field == "value" {
+			return nil
+		}
+		hint := "Map iteration entry 'it' only has fields 'it.key' and 'it.value'."
+		if ex.Field == "index" {
+			hint = "'it.index' is not available on unordered maps; use 'it.key' and 'it.value'."
+		}
+		return newError(
+			"TypeError",
+			ex.Line,
+			ex.Col,
+			v.source,
+			fmt.Sprintf("Map iteration entry 'it' has no field %q", ex.Field),
+			hint,
+		)
+	}
+	if st.isMap() {
+		return newError(
+			"TypeError",
+			ex.Line,
+			ex.Col,
+			v.source,
+			fmt.Sprintf("Cannot access field '.%s' on a map", ex.Field),
+			fmt.Sprintf("Use 'get <map> %q' to look up a key in a map.", ex.Field),
+		)
+	}
 	if st.listElemType != "" {
 		if ex.Field == "index" && v.loopDepth > 0 {
 			return newError(
@@ -3731,6 +4131,21 @@ func (v *typeValidator) checkRecordWithUpdates(recName string, updates []WithFie
 					fmt.Sprintf("Assign text to field %q.", f.Name),
 				)
 			}
+		case *MapExpr:
+			if !valSt.isMap() || valSt.mapKeyType != defEx.KeyType || valSt.listElemType != defEx.ValType {
+				got := v.staticConcreteType(valSt)
+				if got == "" {
+					got = "incompatible value"
+				}
+				return newError(
+					"TypeError",
+					line,
+					col,
+					v.source,
+					fmt.Sprintf("Field '%s.%s' expected map of %s by %s, got %s", recName, f.Name, defEx.ValType, defEx.KeyType, got),
+					fmt.Sprintf("Assign a 'map of %s by %s' to field %q.", defEx.ValType, defEx.KeyType, f.Name),
+				)
+			}
 		case *TypedSequenceExpr, *SequenceExpr:
 			wantKind := "sequence"
 			if ts, ok := f.Default.(*TypedSequenceExpr); ok {
@@ -3819,7 +4234,13 @@ func (v *typeValidator) returnTypeState(fn *FuncDecl) varTypeState {
 	if fn == nil || fn.ReturnType == "" {
 		return varTypeState{}
 	}
+	if fn.ReturnKeyType != "" && fn.ReturnElemType != "" {
+		return varTypeState{containerKind: "map", mapKeyType: fn.ReturnKeyType, listElemType: fn.ReturnElemType}
+	}
 	if fn.ReturnElemType != "" {
+		if st := v.typeStateFromName(fn.ReturnType); hasConcreteTypeInfo(st) {
+			return st
+		}
 		return varTypeState{listElemType: fn.ReturnElemType}
 	}
 	if st := v.typeStateFromName(fn.ReturnType); hasConcreteTypeInfo(st) {
@@ -3926,15 +4347,24 @@ func (v *typeValidator) checkHashableTypeState(st varTypeState, expr Expr, conta
 			"Only text, number, unions, sequences/sets/bags of hashables, and immutable def-records without inbox/map fields are allowed.",
 		)
 	}
-	if st.listElemType == "map" {
+	if st.listElemType == "map" && !st.isMap() {
 		return newError(
 			"TypeError",
 			line,
 			col,
 			v.source,
 			fmt.Sprintf("Cannot store map in %s; elements must be hashable", containerKind),
-			"Convert JSON/CSV maps into typed 'def' records before storing in a set or bag.",
+			"Convert JSON/CSV maps into typed 'def' records or 'map of <Val> by <Key>' before storing in a set, bag, or map.",
 		)
+	}
+	if st.isMap() {
+		if err := v.checkHashableElemType(st.mapKeyType, line, col, containerKind, make(map[string]bool)); err != nil {
+			return err
+		}
+		if err := v.checkHashableElemType(st.listElemType, line, col, containerKind, make(map[string]bool)); err != nil {
+			return err
+		}
+		return nil
 	}
 	if st.exactRecord != "" {
 		return v.checkHashableElemType(st.exactRecord, line, col, containerKind, make(map[string]bool))
@@ -3951,6 +4381,14 @@ func (v *typeValidator) checkHashableTypeState(st varTypeState, expr Expr, conta
 func (v *typeValidator) checkHashableElemType(elemType string, line, col int, ctx string, visited map[string]bool) error {
 	if elemType == "" || elemType == "any" || elemType == "text" || elemType == "number" {
 		return nil
+	}
+	if strings.HasPrefix(elemType, "map<") && strings.HasSuffix(elemType, ">") {
+		if k, val, ok := splitMapTypeArgs(elemType[4 : len(elemType)-1]); ok {
+			if err := v.checkHashableElemType(k, line, col, ctx, visited); err != nil {
+				return err
+			}
+			return v.checkHashableElemType(val, line, col, ctx, visited)
+		}
 	}
 	for _, prefix := range []string{"sequence<", "set<", "bag<"} {
 		if strings.HasPrefix(elemType, prefix) && strings.HasSuffix(elemType, ">") {
@@ -4028,7 +4466,38 @@ func (v *typeValidator) checkHashableElemType(elemType string, line, col int, ct
 
 func (v *typeValidator) checkReturnValueConforms(fn *FuncDecl, valExpr Expr, line, col int) error {
 	valSt := v.inferExprTypeState(valExpr)
-	retDisplay := formatReturnTypeDisplay(fn.ReturnType, fn.ReturnElemType)
+	retDisplay := formatReturnTypeDisplay(fn.ReturnType, fn.ReturnElemType, fn.ReturnKeyType)
+
+	if fn.ReturnKeyType != "" && fn.ReturnElemType != "" {
+		if !valSt.isMap() {
+			if !hasConcreteTypeInfo(valSt) && v.exprDependsOnUnspecializedParam(valExpr) {
+				return nil
+			}
+			gotLabel := v.staticConcreteType(valSt)
+			if gotLabel == "" {
+				gotLabel = "incompatible value"
+			}
+			return newError(
+				"TypeError",
+				line,
+				col,
+				v.source,
+				fmt.Sprintf("Function '%s' declares return type '%s', got %s", fn.Name, retDisplay, gotLabel),
+				fmt.Sprintf("Return a value of type '%s'.", retDisplay),
+			)
+		}
+		if valSt.mapKeyType != fn.ReturnKeyType || valSt.listElemType != fn.ReturnElemType {
+			return newError(
+				"TypeError",
+				line,
+				col,
+				v.source,
+				fmt.Sprintf("Function '%s' declares return type '%s', got 'map of %s by %s'", fn.Name, retDisplay, valSt.listElemType, valSt.mapKeyType),
+				fmt.Sprintf("Return a '%s'.", retDisplay),
+			)
+		}
+		return nil
+	}
 
 	if fn.ReturnElemType != "" {
 		wantKind := "sequence"
@@ -4365,6 +4834,11 @@ func toposortConsts(stmts []Stmt, source string) ([]*ConstDeclStmt, error) {
 			for _, el := range ex.Elements {
 				collectDeps(el, deps)
 			}
+		case *MapExpr:
+			for _, ent := range ex.Entries {
+				collectDeps(ent.Key, deps)
+				collectDeps(ent.Value, deps)
+			}
 		case *TypedSequenceExpr:
 			for _, row := range ex.Rows {
 				for _, upd := range row {
@@ -4504,6 +4978,16 @@ func (v *typeValidator) checkPureConstExpr(e Expr) error {
 			}
 		}
 		return nil
+	case *MapExpr:
+		for _, ent := range ex.Entries {
+			if err := v.checkPureConstExpr(ent.Key); err != nil {
+				return err
+			}
+			if err := v.checkPureConstExpr(ent.Value); err != nil {
+				return err
+			}
+		}
+		return nil
 	case *WithExpr:
 		if err := v.checkPureConstExpr(ex.Base); err != nil {
 			return err
@@ -4573,4 +5057,102 @@ func (v *typeValidator) checkPureConstExpr(e Expr) error {
 			"Use literals, other 'def' constants, records ('with'), or typed lists ('list as ...').",
 		)
 	}
+}
+
+func (v *typeValidator) checkNotBareMapEntry(e Expr) error {
+	if e == nil || v.inErrorTestExpr {
+		return nil
+	}
+	st := v.inferExprTypeState(e)
+	if st.isMapEntry {
+		line, col := e.Pos()
+		return newError(
+			"TypeError",
+			line,
+			col,
+			v.source,
+			"Cannot use map iteration entry 'it' directly as a value",
+			"Access 'it.key' or 'it.value' instead of bare 'it'.",
+		)
+	}
+	return nil
+}
+
+func (v *typeValidator) checkJSONMapKeyType(keyType string, line, col int, ctx string) error {
+	if keyType == "text" {
+		return nil
+	}
+	if uVars, isUnion := v.resolveUnionVariantsByName(keyType); isUnion && v.unionContainsOnlyBaseType(uVars, "text") {
+		return nil
+	}
+	return newError(
+		"TypeError",
+		line,
+		col,
+		v.source,
+		fmt.Sprintf("JSON map keys must be 'text' (or a text union) in %s, got %q", ctx, keyType),
+		"JSON object keys are always strings; use 'by text' for JSON-compatible maps.",
+	)
+}
+
+func (v *typeValidator) staticMapKeySig(e Expr) (string, bool) {
+	switch ex := e.(type) {
+	case *StringExpr:
+		return "S:" + ex.Value, true
+	case *NumberExpr:
+		val := ex.Value
+		if val == 0 {
+			val = 0
+		}
+		return fmt.Sprintf("N:%g", val), true
+	case *UnaryExpr:
+		if ex.Op == "-" {
+			if n, ok := ex.Right.(*NumberExpr); ok {
+				val := -n.Value
+				if val == 0 {
+					val = 0
+				}
+				return fmt.Sprintf("N:%g", val), true
+			}
+		}
+	case *IdentExpr:
+		if cExpr, isConst := v.constExprs[ex.Name]; isConst {
+			return v.staticMapKeySig(cExpr)
+		}
+	}
+	return "", false
+}
+
+func stripNestedTypePrefix(name, prefix string) string {
+	if name == "" || prefix == "" {
+		return name
+	}
+	if strings.HasPrefix(name, "map<") && strings.HasSuffix(name, ">") {
+		if k, val, ok := splitMapTypeArgs(name[4 : len(name)-1]); ok {
+			return "map<" + stripNestedTypePrefix(k, prefix) + "," + stripNestedTypePrefix(val, prefix) + ">"
+		}
+	}
+	for _, k := range []string{"sequence<", "set<", "bag<", "inbox<"} {
+		if strings.HasPrefix(name, k) && strings.HasSuffix(name, ">") {
+			return k + stripNestedTypePrefix(name[len(k):len(name)-1], prefix) + ">"
+		}
+	}
+	return strings.TrimPrefix(name, prefix)
+}
+
+func qualifyNestedTypeName(name string, qualify func(string) string) string {
+	if name == "" {
+		return name
+	}
+	if strings.HasPrefix(name, "map<") && strings.HasSuffix(name, ">") {
+		if k, val, ok := splitMapTypeArgs(name[4 : len(name)-1]); ok {
+			return "map<" + qualifyNestedTypeName(k, qualify) + "," + qualifyNestedTypeName(val, qualify) + ">"
+		}
+	}
+	for _, k := range []string{"sequence<", "set<", "bag<", "inbox<"} {
+		if strings.HasPrefix(name, k) && strings.HasSuffix(name, ">") {
+			return k + qualifyNestedTypeName(name[len(k):len(name)-1], qualify) + ">"
+		}
+	}
+	return qualify(name)
 }

@@ -51,6 +51,7 @@ type FuncDecl struct {
 	Params         []string
 	ReturnType     string
 	ReturnElemType string
+	ReturnKeyType  string
 	ReturnTypeLine int
 	ReturnTypeCol  int
 	Body           []Stmt
@@ -384,6 +385,28 @@ func (s *TypedSequenceExpr) ContainerKind() string {
 
 func (*TypedSequenceExpr) exprNode() {}
 
+// MapEntryExpr represents a single `key -> val` entry inside a multi-line `map of <Val> by <Key> ... end` literal.
+type MapEntryExpr struct {
+	Line  int
+	Col   int
+	Key   Expr
+	Value Expr
+}
+
+// MapExpr represents `map of <Val> by <Key>` (empty) or a multi-line `map of <Val> by <Key>\n k -> v\nend` literal.
+type MapExpr struct {
+	posInfo
+	ValType     string
+	ValTypeLine int
+	ValTypeCol  int
+	KeyType     string
+	KeyTypeLine int
+	KeyTypeCol  int
+	Entries     []MapEntryExpr
+}
+
+func (*MapExpr) exprNode() {}
+
 type UnaryExpr struct {
 	posInfo
 	Op    string
@@ -405,13 +428,15 @@ func (*TypeCheckExpr) exprNode() {}
 // CastExpr represents explicit type conversion `<expr> as <type> [or <fallback>]` (e.g. `ask "Age?" as number or 0`).
 type CastExpr struct {
 	posInfo
-	Target   Expr
-	TypeName string
-	TypeLine int
-	TypeCol  int
-	Fallback Expr
-	OrLine   int
-	OrCol    int
+	Target     Expr
+	TypeName   string
+	MapValType string
+	MapKeyType string
+	TypeLine   int
+	TypeCol    int
+	Fallback   Expr
+	OrLine     int
+	OrCol      int
 }
 
 func (*CastExpr) exprNode() {}

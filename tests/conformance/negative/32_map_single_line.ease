@@ -1,0 +1,2 @@
+# expect: SyntaxError: single-line populated map literals are not allowed
+m = map of number by text "a" -> 1

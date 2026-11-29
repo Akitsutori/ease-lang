@@ -405,6 +405,15 @@ func enrichScopeFromLiveLines(sc *lspScopeInfo, prog *Program, liveLines []strin
 			return
 		}
 		t := lspInferExprType(e, sc)
+		if kT, vT, isMap := unpackMapType(t); isMap {
+			sc.itMapKey = kT
+			sc.itMapVal = vT
+			sc.itHasIndex = false
+			delete(sc.varTypes, "it")
+			return
+		}
+		sc.itMapKey = ""
+		sc.itMapVal = ""
 		kind, elem, ok := unpackContainerType(t)
 		if !ok {
 			if forceIndexed {
@@ -431,6 +440,7 @@ func enrichScopeFromLiveLines(sc *lspScopeInfo, prog *Program, liveLines []strin
 		verb string
 		sep  string
 	}{
+		{"swarm for each in ", " -> "},
 		{"for each in ", " -> "},
 		{"filter ", " where "},
 		{"update ", " where "},
@@ -451,6 +461,9 @@ func enrichScopeFromLiveLines(sc *lspScopeInfo, prog *Program, liveLines []strin
 	endDepth := 0
 	for i := lineIdx - 1; i >= 0; i-- {
 		trimmed := strings.TrimSpace(stripLineComment(liveLines[i]))
+		if eq := strings.IndexByte(trimmed, '='); eq > 0 && isIdentOnly(strings.TrimSpace(trimmed[:eq])) {
+			trimmed = strings.TrimSpace(trimmed[eq+1:])
+		}
 		if trimmed == "" {
 			continue
 		}
@@ -466,6 +479,12 @@ func enrichScopeFromLiveLines(sc *lspScopeInfo, prog *Program, liveLines []strin
 			continue
 		}
 		switch {
+		case strings.HasPrefix(trimmed, "for each in "):
+			setLiveIt(strings.TrimSpace(trimmed[len("for each in "):]), false)
+			return
+		case strings.HasPrefix(trimmed, "swarm for each in "):
+			setLiveIt(strings.TrimSpace(trimmed[len("swarm for each in "):]), false)
+			return
 		case strings.HasPrefix(trimmed, "loop "):
 			setLiveIt(strings.TrimSpace(trimmed[len("loop "):]), false)
 			return
@@ -492,7 +511,7 @@ func isBlockOpeningHeader(trimmed string) bool {
 	if trimmed == "loop" || trimmed == "test" || trimmed == "check" {
 		return true
 	}
-	for _, prefix := range []string{"to ", "def ", "test ", "loop ", "swarm loop ", "take ", "if ", "match ", "check "} {
+	for _, prefix := range []string{"to ", "def ", "test ", "loop ", "for each in ", "swarm for each in ", "swarm loop ", "take ", "if ", "match ", "check "} {
 		if strings.HasPrefix(trimmed, prefix) {
 			return true
 		}
@@ -670,7 +689,7 @@ func formatFuncSignatureDetail(modPrefix string, fn *FuncDecl) string {
 		sig += " " + strings.Join(fn.Params, " ")
 	}
 	if fn.ReturnType != "" {
-		sig += " returns " + formatReturnTypeDisplay(fn.ReturnType, fn.ReturnElemType)
+		sig += " returns " + formatReturnTypeDisplay(fn.ReturnType, fn.ReturnElemType, fn.ReturnKeyType)
 	}
 	return sig
 }
@@ -749,6 +768,23 @@ func dotCompletionItems(recv string, sc *lspScopeInfo) ([]LSPCompletionItem, boo
 	}
 	var items []LSPCompletionItem
 	if id, isID := recvExpr.(*IdentExpr); isID && id.Name == "it" {
+		if sc.itMapKey != "" {
+			items = append(items,
+				LSPCompletionItem{
+					Label:    "key",
+					Kind:     lspKindField,
+					Detail:   sc.itMapKey + " (map key)",
+					SortText: "0_key",
+				},
+				LSPCompletionItem{
+					Label:    "value",
+					Kind:     lspKindField,
+					Detail:   sc.itMapVal + " (map value)",
+					SortText: "1_value",
+				},
+			)
+			return items, true
+		}
 		elemT := sc.varTypes["it"]
 		if d, _, imp := lookupDefDeclInScope(sc, elemT); d != nil {
 			items = append(items, defFieldItems(d, elemT, imp, sc)...)
@@ -891,8 +927,8 @@ func typeTargetCompletionItems(ctxPrefix string, sc *lspScopeInfo) ([]LSPComplet
 	}
 
 	n := len(words)
-	// `returns sequence|set|bag of `
-	if n >= 3 && words[n-3] == "returns" && (words[n-2] == "sequence" || words[n-2] == "set" || words[n-2] == "bag") && words[n-1] == "of" {
+	// `returns sequence|set|bag|map of `
+	if n >= 3 && words[n-3] == "returns" && (words[n-2] == "sequence" || words[n-2] == "set" || words[n-2] == "bag" || words[n-2] == "map") && words[n-1] == "of" {
 		items := []LSPCompletionItem{
 			{Label: "number", Kind: lspKindKeyword, Detail: "type", SortText: "0_number"},
 			{Label: "text", Kind: lspKindKeyword, Detail: "type", SortText: "0_text"},
@@ -908,12 +944,22 @@ func typeTargetCompletionItems(ctxPrefix string, sc *lspScopeInfo) ([]LSPComplet
 			{Label: "sequence", Kind: lspKindKeyword, Detail: "sequence of <type>", SortText: "0_sequence"},
 			{Label: "set", Kind: lspKindKeyword, Detail: "set of <type>", SortText: "0_set"},
 			{Label: "bag", Kind: lspKindKeyword, Detail: "bag of <type>", SortText: "0_bag"},
+			{Label: "map", Kind: lspKindKeyword, Detail: "map of <Val> by <Key>", SortText: "0_map"},
 		}
 		items = append(items, collectDeclaredTypes()...)
 		return items, true
 	}
-	// `sequence|set|bag|inbox of `
-	if n >= 2 && (words[n-2] == "sequence" || words[n-2] == "set" || words[n-2] == "bag" || words[n-2] == "inbox") && words[n-1] == "of" {
+	// `... of <Val> by `
+	if n >= 4 && words[n-3] == "of" && words[n-1] == "by" {
+		items := []LSPCompletionItem{
+			{Label: "text", Kind: lspKindKeyword, Detail: "key type", SortText: "0_text"},
+			{Label: "number", Kind: lspKindKeyword, Detail: "key type", SortText: "0_number"},
+		}
+		items = append(items, collectDeclaredTypes()...)
+		return items, true
+	}
+	// `sequence|set|bag|map|inbox of `
+	if n >= 2 && (words[n-2] == "sequence" || words[n-2] == "set" || words[n-2] == "bag" || words[n-2] == "map" || words[n-2] == "inbox") && words[n-1] == "of" {
 		items := []LSPCompletionItem{
 			{Label: "number", Kind: lspKindKeyword, Detail: "element type", SortText: "0_number"},
 			{Label: "text", Kind: lspKindKeyword, Detail: "element type", SortText: "0_text"},
@@ -1148,14 +1194,48 @@ func unionLiteralItems(ctxPrefix string, liveLines []string, lineIdx int, sc *ls
 		}
 	}
 
-	// 3. 2nd argument of `include`, `exclude`, `append`, `contains`, `count`.
+	// 3. 2nd/3rd argument of `include`, `exclude`, `append`, `contains`, `count`, `get`, `insert`, `update`.
 	clause := extractTrailingClauseWords(trimmed)
-	for _, verb := range []string{"include ", "exclude ", "append ", "contains ", "count "} {
+	for _, verb := range []string{"insert ", "update "} {
+		if strings.HasPrefix(clause, verb) {
+			rest := strings.TrimSpace(clause[len(verb):])
+			parts := strings.Fields(rest)
+			if len(parts) == 1 {
+				if arg1Expr, ok := parseSnippetExprExact(parts[0], sc); ok {
+					cType := lspInferExprType(arg1Expr, sc)
+					if kT, _, isMap := unpackMapType(cType); isMap && kT != "" {
+						if cands := resolveClosedUnionCandidatesForType(kT, sc); len(cands) > 0 {
+							return makeUnionLiteralItems(cands, inOpenQuote, hasClosingQuoteRight), true
+						}
+					}
+				}
+			} else if len(parts) >= 2 {
+				if arg1Expr, ok := parseSnippetExprExact(parts[0], sc); ok {
+					cType := lspInferExprType(arg1Expr, sc)
+					if _, vT, isMap := unpackMapType(cType); isMap && vT != "" {
+						if cands := resolveClosedUnionCandidatesForType(vT, sc); len(cands) > 0 {
+							return makeUnionLiteralItems(cands, inOpenQuote, hasClosingQuoteRight), true
+						}
+					} else if _, elem, isC := unpackContainerType(cType); isC && elem != "" {
+						if cands := resolveClosedUnionCandidatesForType(elem, sc); len(cands) > 0 {
+							return makeUnionLiteralItems(cands, inOpenQuote, hasClosingQuoteRight), true
+						}
+					}
+				}
+			}
+			break
+		}
+	}
+	for _, verb := range []string{"include ", "exclude ", "append ", "contains ", "count ", "get "} {
 		if strings.HasPrefix(clause, verb) {
 			arg1Text := strings.TrimSpace(clause[len(verb):])
 			if arg1Expr, ok := parseSnippetExprExact(arg1Text, sc); ok {
 				cType := lspInferExprType(arg1Expr, sc)
-				if _, elem, isC := unpackContainerType(cType); isC && elem != "" {
+				if kT, _, isMap := unpackMapType(cType); isMap && kT != "" {
+					if cands := resolveClosedUnionCandidatesForType(kT, sc); len(cands) > 0 {
+						return makeUnionLiteralItems(cands, inOpenQuote, hasClosingQuoteRight), true
+					}
+				} else if _, elem, isC := unpackContainerType(cType); isC && elem != "" {
 					if cands := resolveClosedUnionCandidatesForType(elem, sc); len(cands) > 0 {
 						return makeUnionLiteralItems(cands, inOpenQuote, hasClosingQuoteRight), true
 					}
@@ -1548,15 +1628,21 @@ func typeMatchesVerb(verb, inferredType string) bool {
 	case "first", "last", "slice":
 		return (isC && kind == "sequence") || inferredType == "text"
 	case "get":
-		return (isC && kind == "sequence") || inferredType == "text" || inferredType == "json" || inferredType == "map" || (isC && elem == "map")
-	case "include", "exclude", "merge":
+		return (isC && (kind == "sequence" || kind == "map")) || inferredType == "text" || inferredType == "json" || inferredType == "map" || (isC && elem == "map")
+	case "insert", "keys", "values":
+		return isC && kind == "map"
+	case "include":
 		return isC && (kind == "set" || kind == "bag")
+	case "exclude", "merge":
+		return isC && (kind == "set" || kind == "bag" || kind == "map")
 	case "count":
-		// Strictly exclude `set`: 2-arg `count <bag_or_seq> <item>`.
+		// Strictly exclude `set` and `map`: 2-arg `count <bag_or_seq> <item>`.
 		return isC && (kind == "bag" || kind == "sequence")
 	case "size", "contains":
-		return (isC && (kind == "sequence" || kind == "set" || kind == "bag")) || inferredType == "text"
-	case "filter", "sort", "update":
+		return (isC && (kind == "sequence" || kind == "set" || kind == "bag" || kind == "map")) || inferredType == "text"
+	case "filter", "update":
+		return isC && (kind == "sequence" || kind == "set" || kind == "bag" || kind == "map")
+	case "sort":
 		return isC && (kind == "sequence" || kind == "set" || kind == "bag")
 	case "sum", "avg":
 		return isC && (kind == "sequence" || kind == "set" || kind == "bag") && elem == "number"
@@ -1571,7 +1657,8 @@ func typeMatchesVerb(verb, inferredType string) bool {
 var containerVerbs = map[string]bool{
 	"size": true, "first": true, "last": true, "get": true,
 	"count": true, "contains": true, "append": true, "concat": true,
-	"include": true, "exclude": true, "merge": true, "filter": true,
+	"include": true, "exclude": true, "merge": true, "insert": true,
+	"keys": true, "values": true, "filter": true,
 	"sort": true, "update": true, "sum": true, "avg": true,
 	"slice": true, "join": true, "put": true, "close": true, "take": true,
 }

@@ -288,13 +288,25 @@ type lspScopeInfo struct {
 	varTypes    map[string]string
 	consts      map[string]bool
 	itHasIndex  bool
+	itMapKey    string
+	itMapVal    string
 	defs        map[string]*DefDecl
 	unions      map[string]*UnionDecl
 	funcs       map[string]*FuncDecl
 	imports     map[string]*ImportDecl
 }
 
+func unpackMapType(t string) (keyType, valType string, ok bool) {
+	if strings.HasPrefix(t, "map<") && strings.HasSuffix(t, ">") {
+		return splitMapTypeArgs(t[4 : len(t)-1])
+	}
+	return "", "", false
+}
+
 func unpackContainerType(t string) (kind, elem string, ok bool) {
+	if _, valType, isMap := unpackMapType(t); isMap {
+		return "map", valType, true
+	}
 	for _, k := range []string{"sequence", "set", "bag", "inbox", "list"} {
 		prefix := k + "<"
 		if strings.HasPrefix(t, prefix) && strings.HasSuffix(t, ">") {
@@ -389,6 +401,15 @@ func collectLSPScope(prog *Program, cursorLine int) *lspScopeInfo {
 			return
 		}
 		srcT := lspInferExprType(target, sc)
+		if kT, vT, isMap := unpackMapType(srcT); isMap {
+			sc.itMapKey = kT
+			sc.itMapVal = vT
+			sc.itHasIndex = false
+			delete(sc.varTypes, "it")
+			return
+		}
+		sc.itMapKey = ""
+		sc.itMapVal = ""
 		kind, elem, ok := unpackContainerType(srcT)
 		if !ok {
 			if forceIndexed {
@@ -671,24 +692,64 @@ func lspInferExprType(e Expr, sc *lspScopeInfo) string {
 			return lspInferExprType(ex.Fallback, sc)
 		}
 	case *SwarmLoopExpr:
+		srcT := lspInferExprType(ex.Iterable, sc)
+		outKind := "sequence"
+		prevIt, hadIt := sc.varTypes["it"]
+		prevIdx := sc.itHasIndex
+		prevMapK, prevMapV := sc.itMapKey, sc.itMapVal
+		if kT, vT, isMap := unpackMapType(srcT); isMap {
+			outKind = "bag"
+			sc.itMapKey = kT
+			sc.itMapVal = vT
+			sc.itHasIndex = false
+			delete(sc.varTypes, "it")
+		} else if kind, elem, ok := unpackContainerType(srcT); ok {
+			sc.itMapKey, sc.itMapVal = "", ""
+			if elem != "" {
+				sc.varTypes["it"] = elem
+			}
+			if kind == "set" || kind == "bag" {
+				outKind = "bag"
+				sc.itHasIndex = false
+			} else {
+				sc.itHasIndex = true
+			}
+		}
 		var retExpr Expr
 		walkStmtsAndExprs(ex.Body, func(s Stmt) {
 			if rs, ok := s.(*ReturnStmt); ok && retExpr == nil {
 				retExpr = rs.Value
 			}
 		}, nil)
+		rt := ""
 		if retExpr != nil {
-			if rt := lspInferExprType(retExpr, sc); rt != "" {
-				return "sequence<" + rt + ">"
-			}
+			rt = lspInferExprType(retExpr, sc)
 		}
-		return "sequence<any>"
+		if hadIt {
+			sc.varTypes["it"] = prevIt
+		} else {
+			delete(sc.varTypes, "it")
+		}
+		sc.itHasIndex = prevIdx
+		sc.itMapKey, sc.itMapVal = prevMapK, prevMapV
+		if rt != "" {
+			return outKind + "<" + rt + ">"
+		}
+		return outKind + "<any>"
 	case *ProjectExpr:
 		srcT := lspInferExprType(ex.Source, sc)
 		outKind := "sequence"
 		prevIt, hadIt := sc.varTypes["it"]
 		prevIdx := sc.itHasIndex
-		if kind, elem, ok := unpackContainerType(srcT); ok {
+		prevMapK, prevMapV := sc.itMapKey, sc.itMapVal
+		if kT, vT, isMap := unpackMapType(srcT); isMap {
+			outKind = "bag"
+			sc.itMapKey = kT
+			sc.itMapVal = vT
+			sc.itHasIndex = false
+			delete(sc.varTypes, "it")
+		} else if kind, elem, ok := unpackContainerType(srcT); ok {
+			sc.itMapKey, sc.itMapVal = "", ""
 			if elem != "" {
 				sc.varTypes["it"] = elem
 			}
@@ -706,11 +767,15 @@ func lspInferExprType(e Expr, sc *lspScopeInfo) string {
 			delete(sc.varTypes, "it")
 		}
 		sc.itHasIndex = prevIdx
+		sc.itMapKey, sc.itMapVal = prevMapK, prevMapV
 		if bodyT != "" {
 			return outKind + "<" + bodyT + ">"
 		}
 		return outKind + "<any>"
 	case *CastExpr:
+		if ex.MapKeyType != "" && ex.MapValType != "" {
+			return "map<" + ex.MapKeyType + "," + ex.MapValType + ">"
+		}
 		switch ex.TypeName {
 		case "json":
 			return "json"
@@ -740,10 +805,21 @@ func lspInferExprType(e Expr, sc *lspScopeInfo) string {
 		}
 	case *TypedSequenceExpr:
 		return ex.ContainerKind() + "<" + ex.ElemType + ">"
+	case *MapExpr:
+		return "map<" + ex.KeyType + "," + ex.ValType + ">"
 	case *InboxExpr:
 		return "inbox<" + ex.ElemType + ">"
 	case *FieldExpr:
 		if id, ok := ex.Target.(*IdentExpr); ok {
+			if id.Name == "it" && sc.itMapKey != "" {
+				if ex.Field == "key" {
+					return sc.itMapKey
+				}
+				if ex.Field == "value" {
+					return sc.itMapVal
+				}
+				return ""
+			}
 			if id.Name == "it" && ex.Field == "index" && sc.itHasIndex {
 				return "number"
 			}
@@ -850,6 +926,22 @@ func lspInferExprType(e Expr, sc *lspScopeInfo) string {
 				return "sequence<number>"
 			case "split", "fields":
 				return "sequence<text>"
+			case "insert":
+				if len(ex.Args) >= 1 {
+					return lspInferExprType(ex.Args[0], sc)
+				}
+			case "keys":
+				if len(ex.Args) >= 1 {
+					if kT, _, isMap := unpackMapType(lspInferExprType(ex.Args[0], sc)); isMap {
+						return "set<" + kT + ">"
+					}
+				}
+			case "values":
+				if len(ex.Args) >= 1 {
+					if _, vT, isMap := unpackMapType(lspInferExprType(ex.Args[0], sc)); isMap {
+						return "bag<" + vT + ">"
+					}
+				}
 			case "slice":
 				if len(ex.Args) >= 1 {
 					t := lspInferExprType(ex.Args[0], sc)
@@ -1220,7 +1312,7 @@ func hoverFromProgram(prog *Program, name, modPrefix string) string {
 				sig += " " + strings.Join(fn.Params, " ")
 			}
 			if fn.ReturnType != "" {
-				sig += " returns " + formatReturnTypeDisplay(fn.ReturnType, fn.ReturnElemType)
+				sig += " returns " + formatReturnTypeDisplay(fn.ReturnType, fn.ReturnElemType, fn.ReturnKeyType)
 			}
 			kind := "void procedure"
 			if fn.ReturnType != "" || stmtsHaveReturn(fn.Body) {

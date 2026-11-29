@@ -229,8 +229,14 @@ func (r *testRunner) runStmts(items []Stmt, env *Env) bool {
 				iterItems = cVal.ToSortedSlice()
 			case *BagValue:
 				iterItems = cVal.ToSortedSlice()
+			case *MapValue:
+				entries := cVal.ToSortedEntries()
+				iterItems = make([]Value, len(entries))
+				for i, ent := range entries {
+					iterItems[i] = &MapEntryValue{Key: ent.Key, Val: ent.Value}
+				}
 			default:
-				r.recordFail(c.Line, fmt.Sprintf("iterable = %s", FormatValue(iterVal)), fmt.Sprintf("'for each in' requires a sequence, set, or bag, got %s", TypeName(iterVal)))
+				r.recordFail(c.Line, fmt.Sprintf("iterable = %s", FormatValue(iterVal)), fmt.Sprintf("'for each in' requires a sequence, set, bag, or map, got %s", TypeName(iterVal)))
 				return false
 			}
 			r.contextLines = append(r.contextLines, c.Line)
@@ -514,6 +520,11 @@ func (r *testRunner) buildVarsDetail(exprs []Expr, suffix string, env *Env) stri
 		case *SequenceExpr:
 			for _, el := range ex.Elements {
 				walk(el)
+			}
+		case *MapExpr:
+			for _, ent := range ex.Entries {
+				walk(ent.Key)
+				walk(ent.Value)
 			}
 		case *InterpStringExpr:
 			for _, p := range ex.Parts {

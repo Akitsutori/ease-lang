@@ -356,8 +356,12 @@ func (dc *DebugController) allocVarRefLocked(val Value) int {
 		if v == nil || v.Len() == 0 {
 			return 0
 		}
-	case *MapValue:
+	case *RawMapValue:
 		if v == nil || len(v.Fields) == 0 {
+			return 0
+		}
+	case *MapValue:
+		if v == nil || v.Len() == 0 {
 			return 0
 		}
 	case *InboxValue:
@@ -444,7 +448,7 @@ func (dc *DebugController) Variables(varRef int) []DebugVariable {
 			out = append(out, dv)
 		}
 		return out
-	case *MapValue:
+	case *RawMapValue:
 		keys := t.Order
 		if len(keys) == 0 {
 			keys = make([]string, 0, len(t.Fields))
@@ -456,6 +460,17 @@ func (dc *DebugController) Variables(varRef int) []DebugVariable {
 		out := make([]DebugVariable, 0, len(keys))
 		for _, k := range keys {
 			out = append(out, dc.toDebugVarLocked(k, t.Fields[k]))
+		}
+		return out
+	case *MapValue:
+		entries := t.ToSortedEntries()
+		out := make([]DebugVariable, 0, len(entries))
+		for _, ent := range entries {
+			kLabel := FormatValue(ent.Key)
+			if s, ok := ent.Key.(string); ok {
+				kLabel = s
+			}
+			out = append(out, dc.toDebugVarLocked(kLabel, ent.Value))
 		}
 		return out
 	case *InboxValue:

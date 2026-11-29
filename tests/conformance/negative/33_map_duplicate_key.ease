@@ -1,0 +1,5 @@
+# expect: TypeError: Duplicate key in map literal
+m = map of number by text
+    "a" -> 1
+    "a" -> 2
+end

@@ -494,6 +494,13 @@ func (v *typeValidator) fieldDirectRecordDeps(f DefField) []string {
 					}
 				}
 			}
+		case *MapExpr:
+			// An empty `map of <Val> by <Key>` has zero entries and safely breaks cycles;
+			// only populated `Entries` embed direct dependencies.
+			for _, ent := range ex.Entries {
+				walkExpr(ent.Key)
+				walkExpr(ent.Value)
+			}
 		case *UnaryExpr:
 			walkExpr(ex.Right)
 		case *BinaryExpr:
@@ -622,6 +629,8 @@ func (v *typeValidator) mergeExprIntoSchema(s *fieldSchema, expr Expr, defaultWi
 	case *TypedSequenceExpr:
 		s.isList = true
 		s.listElem = e.ElemType
+	case *MapExpr:
+		s.isDynamic = true
 	case *CallExpr:
 		if e.Callee == "range" {
 			s.isList = true

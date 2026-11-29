@@ -207,7 +207,7 @@ func parseProgramWithContext(source, sourcePath string, seen map[string]bool, ac
 
 func isFieldIdentToken(t TokenType) bool {
 	switch t {
-	case TOK_IDENT, TOK_NUMBER_KW, TOK_TEXT, TOK_SEQUENCE_KW, TOK_SET_KW, TOK_BAG_KW, TOK_FIRST, TOK_LAST, TOK_GET:
+	case TOK_IDENT, TOK_NUMBER_KW, TOK_TEXT, TOK_SEQUENCE_KW, TOK_SET_KW, TOK_BAG_KW, TOK_MAP_KW, TOK_FIRST, TOK_LAST, TOK_GET:
 		return true
 	default:
 		return false
