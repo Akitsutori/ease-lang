@@ -99,7 +99,7 @@
       "patterns": [
         {
           "name": "support.type.primitive.ease",
-          "match": "\\b(text|number|sequence|set|bag|map)\\b"
+          "match": "\\b(text|number|sequence|set|bag|map|grid)\\b"
         }
       ]
     },

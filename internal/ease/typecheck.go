@@ -4902,7 +4902,7 @@ func (v *typeValidator) checkReturnValueConforms(fn *FuncDecl, valExpr Expr, lin
 
 	if fn.ReturnElemType != "" {
 		wantKind := "sequence"
-		for _, k := range []string{"set", "bag", "sequence"} {
+		for _, k := range []string{"set", "bag", "sequence", "grid"} {
 			if strings.HasPrefix(fn.ReturnType, k+"<") {
 				wantKind = k
 				break

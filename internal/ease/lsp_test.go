@@ -1228,3 +1228,67 @@ func TestMapLSPCompletions(t *testing.T) {
 		t.Fatalf("map of ... by: expected key type completions, got %+v", byItems)
 	}
 }
+
+func TestGridLSPCompletions(t *testing.T) {
+	hasLabel := func(items []LSPCompletionItem, label string) bool {
+		for _, it := range items {
+			if it.Label == label {
+				return true
+			}
+		}
+		return false
+	}
+
+	// 1. `board.` suggests `width` and `height`; `it.` in `for each in board -> "{it.}"` and `for each in (filter board where ...) -> it.` suggests `x`, `y`, `value` (no `index`)
+	src1 := "board = grid width 3 height 2 of 0\nw = board.\nlabels = for each in board -> \"{it.}\"\ndiag = filter board where it.x is it.y\ndiag_vals = for each in diag -> it.\n"
+	boardItems := CompletionItemsForURIAt("file:///grid_dot.ease", src1, LSPPosition{Line: 1, Character: 10})
+	if !hasLabel(boardItems, "width") || !hasLabel(boardItems, "height") || len(boardItems) != 2 {
+		t.Fatalf("expected only 'width' and 'height' on board., got %+v", boardItems)
+	}
+	for _, tc := range []struct {
+		name string
+		line int
+		char int
+	}{
+		{"interp", 2, 35},
+		{"filtered", 4, 35},
+	} {
+		items := CompletionItemsForURIAt("file:///grid_dot.ease", src1, LSPPosition{Line: tc.line, Character: tc.char})
+		if !hasLabel(items, "x") || !hasLabel(items, "y") || !hasLabel(items, "value") {
+			t.Fatalf("%s: expected 'x', 'y', 'value' completions on grid 'it.', got %+v", tc.name, items)
+		}
+		if hasLabel(items, "index") {
+			t.Fatalf("%s: did NOT expect 'index' completion on grid 'it.'", tc.name)
+		}
+	}
+
+	// 2. `it.value.` on a Record-Grid suggests Record fields
+	src2 := "def Tile\n    kind = \"\"\n    hp = 0\nend\nboard = grid width 2 height 2 of (Tile with kind = \"wall\")\nkinds = for each in board -> it.value.\n"
+	recItems := CompletionItemsForURIAt("file:///grid_rec.ease", src2, LSPPosition{Line: 5, Character: 38})
+	if !hasLabel(recItems, "kind") || !hasLabel(recItems, "hp") {
+		t.Fatalf("expected Tile fields 'kind' and 'hp' on it.value., got %+v", recItems)
+	}
+
+	// 3. Verb filtering: `count ` includes `board`; `first ` and `sort ` exclude `board`
+	src3 := "board = grid width 2 height 2 of 0\nnums = sequence 1, 2\nc = count \nf = first \ns = sort \n"
+	cntItems := CompletionItemsForURIAt("file:///grid_verbs.ease", src3, LSPPosition{Line: 2, Character: 10})
+	if !hasLabel(cntItems, "board") {
+		t.Fatalf("count: expected 'board' grid completion, got %+v", cntItems)
+	}
+	for _, tc := range []struct {
+		verb string
+		line int
+		char int
+	}{
+		{"first", 3, 10},
+		{"sort", 4, 9},
+	} {
+		items := CompletionItemsForURIAt("file:///grid_verbs.ease", src3, LSPPosition{Line: tc.line, Character: tc.char})
+		if hasLabel(items, "board") {
+			t.Fatalf("%s: did NOT expect grid 'board' in '%s ' completions, got %+v", tc.verb, tc.verb, items)
+		}
+		if !hasLabel(items, "nums") {
+			t.Fatalf("%s: expected sequence 'nums' in '%s ' completions, got %+v", tc.verb, tc.verb, items)
+		}
+	}
+}

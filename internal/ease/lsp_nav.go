@@ -290,6 +290,7 @@ type lspScopeInfo struct {
 	itHasIndex  bool
 	itMapKey    string
 	itMapVal    string
+	itGridElem  string
 	defs        map[string]*DefDecl
 	unions      map[string]*UnionDecl
 	funcs       map[string]*FuncDecl
@@ -303,11 +304,18 @@ func unpackMapType(t string) (keyType, valType string, ok bool) {
 	return "", "", false
 }
 
+func unpackGridCellType(t string) (string, bool) {
+	if strings.HasPrefix(t, "grid_cell<") && strings.HasSuffix(t, ">") {
+		return t[10 : len(t)-1], true
+	}
+	return "", false
+}
+
 func unpackContainerType(t string) (kind, elem string, ok bool) {
 	if _, valType, isMap := unpackMapType(t); isMap {
 		return "map", valType, true
 	}
-	for _, k := range []string{"sequence", "set", "bag", "inbox", "list"} {
+	for _, k := range []string{"sequence", "set", "bag", "grid", "inbox", "list"} {
 		prefix := k + "<"
 		if strings.HasPrefix(t, prefix) && strings.HasSuffix(t, ">") {
 			if k == "list" {
@@ -404,17 +412,28 @@ func collectLSPScope(prog *Program, cursorLine int) *lspScopeInfo {
 		if kT, vT, isMap := unpackMapType(srcT); isMap {
 			sc.itMapKey = kT
 			sc.itMapVal = vT
+			sc.itGridElem = ""
 			sc.itHasIndex = false
 			delete(sc.varTypes, "it")
 			return
 		}
 		sc.itMapKey = ""
 		sc.itMapVal = ""
+		sc.itGridElem = ""
 		kind, elem, ok := unpackContainerType(srcT)
 		if !ok {
 			if forceIndexed {
 				sc.itHasIndex = true
 			}
+			return
+		}
+		if kind == "grid" {
+			if elem == "" {
+				elem = "any"
+			}
+			sc.itGridElem = elem
+			sc.itHasIndex = false
+			delete(sc.varTypes, "it")
 			return
 		}
 		if elem != "" && elem != "any" {
@@ -668,9 +687,28 @@ func lspInferExprType(e Expr, sc *lspScopeInfo) string {
 	case *WithExpr:
 		return lspInferExprType(ex.Base, sc)
 	case *WhereExpr:
-		return lspInferExprType(ex.Target, sc)
+		t := lspInferExprType(ex.Target, sc)
+		if kind, elem, ok := unpackContainerType(t); ok && kind == "grid" {
+			if elem == "" {
+				elem = "any"
+			}
+			return "sequence<grid_cell<" + elem + ">>"
+		}
+		return t
 	case *UpdateExpr:
 		return lspInferExprType(ex.Target, sc)
+	case *BinaryExpr:
+		switch ex.Op {
+		case "+", "-", "*", "/", "%":
+			lt := lspInferExprType(ex.Left, sc)
+			if k, _, ok := unpackContainerType(lt); ok && k == "grid" {
+				return lt
+			}
+			rt := lspInferExprType(ex.Right, sc)
+			if k, _, ok := unpackContainerType(rt); ok && k == "grid" {
+				return rt
+			}
+		}
 	case *SortByExpr:
 		t := lspInferExprType(ex.Target, sc)
 		if _, elem, ok := unpackContainerType(t); ok {
@@ -697,22 +735,35 @@ func lspInferExprType(e Expr, sc *lspScopeInfo) string {
 		prevIt, hadIt := sc.varTypes["it"]
 		prevIdx := sc.itHasIndex
 		prevMapK, prevMapV := sc.itMapKey, sc.itMapVal
+		prevGrid := sc.itGridElem
 		if kT, vT, isMap := unpackMapType(srcT); isMap {
 			outKind = "bag"
 			sc.itMapKey = kT
 			sc.itMapVal = vT
+			sc.itGridElem = ""
 			sc.itHasIndex = false
 			delete(sc.varTypes, "it")
 		} else if kind, elem, ok := unpackContainerType(srcT); ok {
 			sc.itMapKey, sc.itMapVal = "", ""
-			if elem != "" {
-				sc.varTypes["it"] = elem
-			}
-			if kind == "set" || kind == "bag" {
-				outKind = "bag"
+			if kind == "grid" {
+				outKind = "grid"
+				if elem == "" {
+					elem = "any"
+				}
+				sc.itGridElem = elem
 				sc.itHasIndex = false
+				delete(sc.varTypes, "it")
 			} else {
-				sc.itHasIndex = true
+				sc.itGridElem = ""
+				if elem != "" {
+					sc.varTypes["it"] = elem
+				}
+				if kind == "set" || kind == "bag" {
+					outKind = "bag"
+					sc.itHasIndex = false
+				} else {
+					sc.itHasIndex = true
+				}
 			}
 		}
 		var retExpr Expr
@@ -732,6 +783,7 @@ func lspInferExprType(e Expr, sc *lspScopeInfo) string {
 		}
 		sc.itHasIndex = prevIdx
 		sc.itMapKey, sc.itMapVal = prevMapK, prevMapV
+		sc.itGridElem = prevGrid
 		if rt != "" {
 			return outKind + "<" + rt + ">"
 		}
@@ -742,22 +794,35 @@ func lspInferExprType(e Expr, sc *lspScopeInfo) string {
 		prevIt, hadIt := sc.varTypes["it"]
 		prevIdx := sc.itHasIndex
 		prevMapK, prevMapV := sc.itMapKey, sc.itMapVal
+		prevGrid := sc.itGridElem
 		if kT, vT, isMap := unpackMapType(srcT); isMap {
 			outKind = "bag"
 			sc.itMapKey = kT
 			sc.itMapVal = vT
+			sc.itGridElem = ""
 			sc.itHasIndex = false
 			delete(sc.varTypes, "it")
 		} else if kind, elem, ok := unpackContainerType(srcT); ok {
 			sc.itMapKey, sc.itMapVal = "", ""
-			if elem != "" {
-				sc.varTypes["it"] = elem
-			}
-			if kind == "set" || kind == "bag" {
-				outKind = "bag"
+			if kind == "grid" {
+				outKind = "grid"
+				if elem == "" {
+					elem = "any"
+				}
+				sc.itGridElem = elem
 				sc.itHasIndex = false
+				delete(sc.varTypes, "it")
 			} else {
-				sc.itHasIndex = true
+				sc.itGridElem = ""
+				if elem != "" {
+					sc.varTypes["it"] = elem
+				}
+				if kind == "set" || kind == "bag" {
+					outKind = "bag"
+					sc.itHasIndex = false
+				} else {
+					sc.itHasIndex = true
+				}
 			}
 		}
 		bodyT := lspInferExprType(ex.Body, sc)
@@ -768,6 +833,7 @@ func lspInferExprType(e Expr, sc *lspScopeInfo) string {
 		}
 		sc.itHasIndex = prevIdx
 		sc.itMapKey, sc.itMapVal = prevMapK, prevMapV
+		sc.itGridElem = prevGrid
 		if bodyT != "" {
 			return outKind + "<" + bodyT + ">"
 		}
@@ -830,6 +896,15 @@ func lspInferExprType(e Expr, sc *lspScopeInfo) string {
 				}
 				return ""
 			}
+			if id.Name == "it" && sc.itGridElem != "" {
+				if ex.Field == "x" || ex.Field == "y" {
+					return "number"
+				}
+				if ex.Field == "value" && sc.itGridElem != "any" {
+					return sc.itGridElem
+				}
+				return ""
+			}
 			if id.Name == "it" && ex.Field == "index" && sc.itHasIndex {
 				return "number"
 			}
@@ -854,6 +929,21 @@ func lspInferExprType(e Expr, sc *lspScopeInfo) string {
 			}
 		}
 		recT := lspInferExprType(ex.Target, sc)
+		if kind, _, ok := unpackContainerType(recT); ok && kind == "grid" {
+			if ex.Field == "width" || ex.Field == "height" {
+				return "number"
+			}
+			return ""
+		}
+		if cellElem, isCell := unpackGridCellType(recT); isCell {
+			if ex.Field == "x" || ex.Field == "y" {
+				return "number"
+			}
+			if ex.Field == "value" && cellElem != "any" {
+				return cellElem
+			}
+			return ""
+		}
 		if d, modAlias, imp := lookupDefDeclInScope(sc, recT); d != nil {
 			for _, f := range d.Fields {
 				if f.Name == ex.Field {

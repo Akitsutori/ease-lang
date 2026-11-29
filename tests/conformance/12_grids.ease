@@ -1,0 +1,106 @@
+def CellKind = "empty" | "wall"
+
+def Tile
+    kind = "empty" | "wall"
+    hp   = 0
+end
+
+to make_checkerboard n returns grid of number
+    base = grid width n height n of 0
+    res = for each in base -> (it.x + it.y) % 2
+    -> res
+end
+
+to poly_sum items returns number
+    total = 0
+    if items is grid
+        for each in items
+            total = total + it.value
+        end
+    end
+    if items is sequence
+        for each in items
+            total = total + it
+        end
+    end
+    -> total
+end
+
+test "grid literal, fill, get, update, and immutability"
+    g = grid of number
+        10, 20, 30
+        40, 50, 60
+    end
+    expect g is grid
+    expect g is not sequence
+    expect g.width is 3
+    expect g.height is 2
+    expect size g is 6
+    expect get g 1 1 is 10
+    expect get g 3 2 is 60
+    expect get g 0 1 or -1 is -1
+    expect get g 4 2 or -1 is -1
+
+    g2 = update g 2 2 99
+    expect get g2 2 2 is 99
+    expect get g 2 2 is 50
+
+    cb = make_checkerboard 3
+    expect cb.width is 3
+    expect cb.height is 3
+    expect get cb 1 1 is 0
+    expect get cb 2 1 is 1
+end
+
+test "grid SIMD arithmetic, quantifiers, filter, swarm, and casts"
+    a = grid of number
+        1, 2
+        3, 4
+    end
+    b = grid of number
+        10, 20
+        30, 40
+    end
+    c = a * 2 + b
+    expect get c 1 1 is 12
+    expect get c 2 2 is 48
+    expect sum a is 10
+    expect avg a is 2.5
+    expect count a 2 is 1
+    expect contains a 3
+    expect any a where it.x is 2 and it.y is 2 and it.value is 4
+    expect none a where it.value < 1
+
+    diag = filter a where it.x is it.y
+    expect diag is sequence
+    expect size diag is 2
+    expect (get diag 1).value is 1
+    expect (get diag 2).value is 4
+
+    sw = swarm for each in a
+        -> it.value + it.x + it.y
+    end
+    expect sw is grid
+    expect sw.width is 2
+    expect sw.height is 2
+    expect get sw 1 1 is 3
+    expect get sw 2 2 is 8
+
+    as_b = a as bag
+    as_s = a as set
+    expect size as_b is 4
+    expect size as_s is 4
+end
+
+test "grid of records and polymorphic function narrowing"
+    wall = Tile with kind = "wall", hp = 3
+    empty_tile = Tile with kind = "empty", hp = 1
+    tiles = grid width 2 height 2 of wall
+    tiles2 = update tiles 1 2 empty_tile
+    expect (get tiles2 1 1).kind is "wall"
+    expect (get tiles2 1 2).kind is "empty"
+
+    hps = for each in tiles2 -> it.value.hp
+    expect poly_sum hps is 10
+    expect poly_sum (sequence 1, 2, 3) is 6
+end

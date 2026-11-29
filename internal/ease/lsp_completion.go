@@ -408,17 +408,28 @@ func enrichScopeFromLiveLines(sc *lspScopeInfo, prog *Program, liveLines []strin
 		if kT, vT, isMap := unpackMapType(t); isMap {
 			sc.itMapKey = kT
 			sc.itMapVal = vT
+			sc.itGridElem = ""
 			sc.itHasIndex = false
 			delete(sc.varTypes, "it")
 			return
 		}
 		sc.itMapKey = ""
 		sc.itMapVal = ""
+		sc.itGridElem = ""
 		kind, elem, ok := unpackContainerType(t)
 		if !ok {
 			if forceIndexed {
 				sc.itHasIndex = true
 			}
+			return
+		}
+		if kind == "grid" {
+			if elem == "" {
+				elem = "any"
+			}
+			sc.itGridElem = elem
+			sc.itHasIndex = false
+			delete(sc.varTypes, "it")
 			return
 		}
 		if elem != "" && elem != "any" {
@@ -785,6 +796,35 @@ func dotCompletionItems(recv string, sc *lspScopeInfo) ([]LSPCompletionItem, boo
 			)
 			return items, true
 		}
+		gridCellElem := sc.itGridElem
+		if gridCellElem == "" {
+			if ce, isCell := unpackGridCellType(sc.varTypes["it"]); isCell {
+				gridCellElem = ce
+			}
+		}
+		if gridCellElem != "" {
+			items = append(items,
+				LSPCompletionItem{
+					Label:    "x",
+					Kind:     lspKindField,
+					Detail:   "number (1-based column)",
+					SortText: "0_x",
+				},
+				LSPCompletionItem{
+					Label:    "y",
+					Kind:     lspKindField,
+					Detail:   "number (1-based row)",
+					SortText: "0_y",
+				},
+				LSPCompletionItem{
+					Label:    "value",
+					Kind:     lspKindField,
+					Detail:   gridCellElem + " (grid cell value)",
+					SortText: "1_value",
+				},
+			)
+			return items, true
+		}
 		elemT := sc.varTypes["it"]
 		if d, _, imp := lookupDefDeclInScope(sc, elemT); d != nil {
 			items = append(items, defFieldItems(d, elemT, imp, sc)...)
@@ -806,6 +846,19 @@ func dotCompletionItems(recv string, sc *lspScopeInfo) ([]LSPCompletionItem, boo
 	recType := lspInferExprType(recvExpr, sc)
 	if recType == "" {
 		return nil, false
+	}
+	if kind, _, ok := unpackContainerType(recType); ok && kind == "grid" {
+		return []LSPCompletionItem{
+			{Label: "width", Kind: lspKindField, Detail: "number (grid width)", SortText: "0_width"},
+			{Label: "height", Kind: lspKindField, Detail: "number (grid height)", SortText: "0_height"},
+		}, true
+	}
+	if cellElem, isCell := unpackGridCellType(recType); isCell {
+		return []LSPCompletionItem{
+			{Label: "x", Kind: lspKindField, Detail: "number (1-based column)", SortText: "0_x"},
+			{Label: "y", Kind: lspKindField, Detail: "number (1-based row)", SortText: "0_y"},
+			{Label: "value", Kind: lspKindField, Detail: cellElem + " (grid cell value)", SortText: "1_value"},
+		}, true
 	}
 	if d, _, imp := lookupDefDeclInScope(sc, recType); d != nil {
 		return defFieldItems(d, recType, imp, sc), true
@@ -927,11 +980,14 @@ func typeTargetCompletionItems(ctxPrefix string, sc *lspScopeInfo) ([]LSPComplet
 	}
 
 	n := len(words)
-	// `returns sequence|set|bag|map of `
-	if n >= 3 && words[n-3] == "returns" && (words[n-2] == "sequence" || words[n-2] == "set" || words[n-2] == "bag" || words[n-2] == "map") && words[n-1] == "of" {
+	// `returns sequence|set|bag|map|grid of `
+	if n >= 3 && words[n-3] == "returns" && (words[n-2] == "sequence" || words[n-2] == "set" || words[n-2] == "bag" || words[n-2] == "map" || words[n-2] == "grid") && words[n-1] == "of" {
 		items := []LSPCompletionItem{
 			{Label: "number", Kind: lspKindKeyword, Detail: "type", SortText: "0_number"},
 			{Label: "text", Kind: lspKindKeyword, Detail: "type", SortText: "0_text"},
+		}
+		if words[n-2] == "sequence" || words[n-2] == "set" || words[n-2] == "bag" {
+			items = append(items, LSPCompletionItem{Label: "grid", Kind: lspKindKeyword, Detail: "grid of <type>", SortText: "0_grid"})
 		}
 		items = append(items, collectDeclaredTypes()...)
 		return items, true
@@ -945,6 +1001,7 @@ func typeTargetCompletionItems(ctxPrefix string, sc *lspScopeInfo) ([]LSPComplet
 			{Label: "set", Kind: lspKindKeyword, Detail: "set of <type>", SortText: "0_set"},
 			{Label: "bag", Kind: lspKindKeyword, Detail: "bag of <type>", SortText: "0_bag"},
 			{Label: "map", Kind: lspKindKeyword, Detail: "map of <Val> by <Key>", SortText: "0_map"},
+			{Label: "grid", Kind: lspKindKeyword, Detail: "grid of <type>", SortText: "0_grid"},
 		}
 		items = append(items, collectDeclaredTypes()...)
 		return items, true
@@ -958,11 +1015,14 @@ func typeTargetCompletionItems(ctxPrefix string, sc *lspScopeInfo) ([]LSPComplet
 		items = append(items, collectDeclaredTypes()...)
 		return items, true
 	}
-	// `sequence|set|bag|map|inbox of `
-	if n >= 2 && (words[n-2] == "sequence" || words[n-2] == "set" || words[n-2] == "bag" || words[n-2] == "map" || words[n-2] == "inbox") && words[n-1] == "of" {
+	// `sequence|set|bag|map|grid|inbox of `
+	if n >= 2 && (words[n-2] == "sequence" || words[n-2] == "set" || words[n-2] == "bag" || words[n-2] == "map" || words[n-2] == "grid" || words[n-2] == "inbox") && words[n-1] == "of" {
 		items := []LSPCompletionItem{
 			{Label: "number", Kind: lspKindKeyword, Detail: "element type", SortText: "0_number"},
 			{Label: "text", Kind: lspKindKeyword, Detail: "element type", SortText: "0_text"},
+		}
+		if words[n-2] == "sequence" || words[n-2] == "set" || words[n-2] == "bag" {
+			items = append(items, LSPCompletionItem{Label: "grid", Kind: lspKindKeyword, Detail: "grid of <type>", SortText: "0_grid"})
 		}
 		items = append(items, collectDeclaredTypes()...)
 		return items, true
@@ -1628,7 +1688,7 @@ func typeMatchesVerb(verb, inferredType string) bool {
 	case "first", "last", "slice":
 		return (isC && kind == "sequence") || inferredType == "text"
 	case "get":
-		return (isC && (kind == "sequence" || kind == "map")) || inferredType == "text" || inferredType == "json" || inferredType == "map" || (isC && elem == "map")
+		return (isC && (kind == "sequence" || kind == "map" || kind == "grid")) || inferredType == "text" || inferredType == "json" || inferredType == "map" || (isC && elem == "map")
 	case "insert", "keys":
 		return isC && kind == "map"
 	case "include":
@@ -1636,16 +1696,16 @@ func typeMatchesVerb(verb, inferredType string) bool {
 	case "exclude", "merge":
 		return isC && (kind == "set" || kind == "bag" || kind == "map")
 	case "count":
-		// Strictly exclude `set` and `map`: 2-arg `count <bag_or_seq> <item>`.
-		return isC && (kind == "bag" || kind == "sequence")
+		// Strictly exclude `set` and `map`: 2-arg `count <bag_or_seq_or_grid> <item>`.
+		return isC && (kind == "bag" || kind == "sequence" || kind == "grid")
 	case "size", "contains":
-		return (isC && (kind == "sequence" || kind == "set" || kind == "bag" || kind == "map")) || inferredType == "text"
+		return (isC && (kind == "sequence" || kind == "set" || kind == "bag" || kind == "map" || kind == "grid")) || inferredType == "text"
 	case "filter", "update":
-		return isC && (kind == "sequence" || kind == "set" || kind == "bag" || kind == "map")
+		return isC && (kind == "sequence" || kind == "set" || kind == "bag" || kind == "map" || kind == "grid")
 	case "sort":
 		return isC && (kind == "sequence" || kind == "set" || kind == "bag")
 	case "sum", "avg":
-		return isC && (kind == "sequence" || kind == "set" || kind == "bag") && elem == "number"
+		return isC && (kind == "sequence" || kind == "set" || kind == "bag" || kind == "grid") && elem == "number"
 	case "join":
 		return isC && kind == "sequence" && elem == "text"
 	case "put", "close", "take":

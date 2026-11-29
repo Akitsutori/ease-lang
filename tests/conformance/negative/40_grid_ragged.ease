@@ -1,0 +1,5 @@
+# expect: SyntaxError: Grid row 2 has 1 column(s), expected 2
+g = grid of number
+    1, 2
+    3
+end

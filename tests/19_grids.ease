@@ -1,0 +1,105 @@
+# Ease Grid (2D immutable rectangular container) test suite
+
+def Tile
+    kind = "empty"
+    hp   = 0
+end
+
+to make_board w h returns grid of number
+    -> grid width w height h of 0
+end
+
+to sum_any items returns number
+    total = 0
+    if items is grid
+        for each in items
+            total = total + it.value
+        end
+    end
+    if items is sequence
+        for each in items
+            total = total + it
+        end
+    end
+    -> total
+end
+
+test "grid construction, dimensions, get and update"
+    g1 = make_board 3 2
+    expect g1 is grid
+    expect g1.width is 3
+    expect g1.height is 2
+    expect size g1 is 6
+    expect get g1 1 1 is 0
+    expect get g1 9 9 or -1 is -1
+
+    g2 = grid of number
+        1, 2, 3
+        4, 5, 6
+    end
+    expect g2.width is 3
+    expect g2.height is 2
+    expect get g2 2 1 is 2
+    expect get g2 3 2 is 6
+
+    g3 = update g2 2 1 20
+    expect get g3 2 1 is 20
+    expect get g2 2 1 is 2
+end
+
+test "grid aggregations, SIMD arithmetic, casts, iteration and filter"
+    g = grid of number
+        1, 2
+        3, 4
+    end
+    expect sum g is 10
+    expect avg g is 2.5
+    expect count g 3 is 1
+    expect contains g 4
+
+    scaled = g * 2 + 1
+    expect get scaled 1 1 is 3
+    expect get scaled 2 2 is 9
+
+    doubled = for each in g -> it.value * 2
+    expect doubled is grid
+    expect doubled.width is 2
+    expect doubled.height is 2
+    expect get doubled 2 2 is 8
+
+    diag = filter g where it.x is it.y
+    expect diag is sequence
+    expect size diag is 2
+    expect (first diag).value is 1
+    expect (last diag).value is 4
+
+    expect any g where it.value > 3
+    expect none g where it.value > 10
+
+    b = g as bag
+    s = g as set
+    expect size b is 4
+    expect size s is 4
+    expect contains b 2
+    expect contains s 2
+end
+
+test "polymorphic grid and sequence narrowing"
+    g = grid of number
+        1, 2
+        3, 4
+    end
+    xs = sequence 10, 20, 30
+    expect sum_any g is 10
+    expect sum_any xs is 60
+end
+
+test "grid of records"
+    wall = Tile with kind = "wall", hp = 5
+    board = grid width 2 height 2 of wall
+    t11 = get board 1 1
+    expect t11.kind is "wall"
+    expect t11.hp is 5
+    hps = for each in board -> it.value.hp
+    expect sum hps is 20
+end
