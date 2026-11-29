@@ -196,7 +196,7 @@ screen:open win events
 raw = screen:present win (screen.scene)
 decoded = raw as json
 st = decoded as screen.frame_state
-say "{st.status}:{st.key}:{count st.keys}:{first in st.keys}"
+say "{st.status}:{st.key}:{size st.keys}:{first st.keys}"
 `
 	var out bytes.Buffer
 	if _, err := EvalProgramHeadlessWithTrace(src, strings.NewReader(""), &out, nil); err != nil {
@@ -224,7 +224,7 @@ loop
     st = screen:show win
     frames = frames + 1
     if st.status is "closed" -> stop
-    say "{frames}:{st.status}:{st.key}:{count st.keys}:{st.mouse_x}"
+    say "{frames}:{st.status}:{st.key}:{size st.keys}:{st.mouse_x}"
 end
 say "done:{frames}"
 `

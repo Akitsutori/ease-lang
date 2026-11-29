@@ -21,7 +21,8 @@ const maxFileSize = 50 * 1024 * 1024
 // builtinArities defines the fixed parameter count for every built-in function.
 var builtinArities = map[string]int{
 	"ask":            1,
-	"count":          1,
+	"size":           1,
+	"count":          2,
 	"type":           1,
 	"abs":            1,
 	"floor":          1,
@@ -125,9 +126,9 @@ func (ev *Evaluator) callBuiltin(name string, args []Value, line, col int) (Valu
 		ev.logTrace("line %d: ask received %q", line, res)
 		return res, true, nil
 
-	case "count":
+	case "size":
 		if len(args) != 1 {
-			return nil, true, newError("RuntimeError", line, col, ev.source, "count takes 1 argument", "")
+			return nil, true, newError("RuntimeError", line, col, ev.source, "size takes 1 argument", "")
 		}
 		switch v := args[0].(type) {
 		case *SequenceValue:
@@ -136,10 +137,34 @@ func (ev *Evaluator) callBuiltin(name string, args []Value, line, col int) (Valu
 			return float64(v.Len()), true, nil
 		case *BagValue:
 			return float64(v.Len()), true, nil
+		case *MapValue:
+			return float64(len(v.Order)), true, nil
 		case string:
 			return float64(len([]rune(v))), true, nil
 		default:
-			return nil, true, newError("RuntimeError", line, col, ev.source, fmt.Sprintf("count requires a sequence, set, bag, or text, got %s", TypeName(args[0])), "")
+			return nil, true, newError("RuntimeError", line, col, ev.source, fmt.Sprintf("size requires a sequence, set, bag, or text, got %s", TypeName(args[0])), "")
+		}
+
+	case "count":
+		if len(args) != 2 {
+			return nil, true, newError("RuntimeError", line, col, ev.source, "count takes 2 arguments (<bag_or_sequence> <item>)", "Example: count loot \"coin\" or size loot")
+		}
+		switch v := args[0].(type) {
+		case *BagValue:
+			return float64(v.CountOf(args[1])), true, nil
+		case *SequenceValue:
+			n := 0
+			v.ForEach(func(_ int, el Value) bool {
+				if ValuesEqual(el, args[1]) {
+					n++
+				}
+				return true
+			})
+			return float64(n), true, nil
+		case *SetValue:
+			return nil, true, newError("TypeError", line, col, ev.source, "'count' cannot be used on a set", "Use 'contains <set> <item>' to check membership in a set.")
+		default:
+			return nil, true, newError("TypeError", line, col, ev.source, fmt.Sprintf("'count <container> <item>' requires a bag or sequence, got %s", TypeName(args[0])), "Use 'size <value>' for total length, or pass a bag or sequence to 'count <c> <item>'.")
 		}
 
 	case "type":

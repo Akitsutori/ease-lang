@@ -465,7 +465,7 @@ import system
 
 p = m.Point with x = 3
 v = m:double p.x
-say count system.arguments
+say size system.arguments
 `
 	s := NewLSPServer(nil, nil)
 	modURI := pathToFileURI(modPath)
@@ -485,10 +485,10 @@ say count system.arguments
 		t.Fatalf("unexpected hover for void function: %+v", hVoid)
 	}
 
-	// Hover on built-in `count` and module `system`.
+	// Hover on built-in `size` and module `system`.
 	hCount := s.hoverForURI(appURI, LSPPosition{Line: 5, Character: 5})
-	if hCount == nil || !strings.Contains(hCount.Contents.Value, "count <list_or_text>") {
-		t.Fatalf("unexpected hover for builtin count: %+v", hCount)
+	if hCount == nil || !strings.Contains(hCount.Contents.Value, "size <container_or_text>") {
+		t.Fatalf("unexpected hover for builtin size: %+v", hCount)
 	}
 	hSys := s.hoverForURI(appURI, LSPPosition{Line: 5, Character: 11})
 	if hSys == nil || !strings.Contains(hSys.Contents.Value, "system.arguments") {
@@ -576,7 +576,7 @@ say b.x
 
 func TestLSPOrderIndependentDefConstant(t *testing.T) {
 	src := `to get_val returns number
-    -> (first in catalog).x
+    -> (first catalog).x
 end
 
 def item
@@ -601,7 +601,7 @@ end
 
 users = sequence of user
 names = for each in users -> it.name
-say count names
+say size names
 `
 	uri := "file:///proj.ease"
 	// Cursor on `name` in `for each in users -> it.name` (line 5, col 33)

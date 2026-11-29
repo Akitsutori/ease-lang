@@ -49,11 +49,11 @@ test "random:shuffle returns an immutable shuffled copy"
     shuffled = random:shuffle orig
 
     expect orig as json is snapshot
-    expect count shuffled is 5
+    expect size shuffled is 5
     expect (sort shuffled) as json is snapshot
 
     empty = sequence of number
-    expect count (random:shuffle empty) is 0
+    expect size (random:shuffle empty) is 0
 end
 
 test "random verbs work safely inside concurrent spawn workers"

@@ -361,7 +361,7 @@ to main
   p = point with x = 10, y = 20
   p2 = p with x = 42
   nums = sequence 1, 2, 3, 4, 5
-  evens = nums where it % 2 is 0
+  evens = filter nums where it % 2 is 0
   r = random:roll 1 10
   v = 5
   words = sequence "alpha", "beta"
@@ -582,7 +582,7 @@ active_only = update cloud where it.state is "active" with
     state = "dead"
 end
 
-say "{(first in cloud).x}:{(first in all_shifted).x}:{(at 2 in all_shifted).x}:{(first in active_only).x}:{(first in active_only).state}:{(at 2 in active_only).x}:{(at 2 in active_only).state}"
+say "{(first cloud).x}:{(first all_shifted).x}:{(get all_shifted 2).x}:{(first active_only).x}:{(first active_only).state}:{(get active_only 2).x}:{(get active_only 2).state}"
 `
 	wasmBytes, err := CompileProgramToWasm(src, "")
 	if err != nil {
@@ -616,7 +616,7 @@ tasks = sequence of task with
 end
 
 ordered = sort tasks by it.priority, -it.score
-say "{first in words},{at 2 in words},{at 3 in words}|{(first in ordered).name},{(at 2 in ordered).name},{(at 3 in ordered).name},{(at 4 in ordered).name}"
+say "{first words},{get words 2},{get words 3}|{(first ordered).name},{(get ordered 2).name},{(get ordered 3).name},{(get ordered 4).name}"
 `
 	wasmBytes, err := CompileProgramToWasm(src, "")
 	if err != nil {
@@ -674,7 +674,7 @@ loop
     if contains st.keys "left"
         has_left = "yes"
     end
-    say "{st.status}:{st.key}:{count st.keys}:{has_left}"
+    say "{st.status}:{st.key}:{size st.keys}:{has_left}"
     synth:stop
     -> stop
 end
@@ -767,7 +767,7 @@ end
 
 one = make_item 7
 xs = make_items 10 20
-say one.val + (at 2 in xs).val
+say one.val + (get xs 2).val
 `
 	wasmBytes, err := CompileProgramToWasm(src, "")
 	if err != nil {
@@ -791,7 +791,7 @@ def catalog = sequence of item with
 end
 
 to total returns number
-    -> (first in catalog).val + (at 2 in catalog).val
+    -> (first catalog).val + (get catalog 2).val
 end
 
 say total
@@ -860,8 +860,8 @@ xs = sequence of item with
 end
 
 doubled = for each in range 1 3 -> it * 2
-bumped = for each in xs where it.val >= 2 -> bump it
-say (sum doubled) + (first in bumped).val + (at 2 in bumped).val
+bumped = for each in (filter xs where it.val >= 2) -> bump it
+say (sum doubled) + (first bumped).val + (get bumped 2).val
 `
 	wasmBytes, err := CompileProgramToWasm(src, "")
 	if err != nil {
@@ -910,11 +910,11 @@ func TestWasmRejectsSetAndBagWithCompileError(t *testing.T) {
 	}{
 		{
 			name: "set",
-			src:  "s = set 1, 2, 3\nsay count s\n",
+			src:  "s = set 1, 2, 3\nsay size s\n",
 		},
 		{
 			name: "bag",
-			src:  "b = bag \"a\", \"b\"\nsay count b\n",
+			src:  "b = bag \"a\", \"b\"\nsay size b\n",
 		},
 	}
 	for _, tc := range cases {

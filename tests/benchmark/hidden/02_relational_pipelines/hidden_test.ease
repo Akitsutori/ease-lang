@@ -7,18 +7,18 @@ test "arena 02 hidden verification"
     end
 
     discounted = apply_vip_discount raw_orders
-    (at 2 in discounted).total is 90
-    (at 3 in discounted).total is 180
-    (first in discounted).total is 50
+    (get discounted 2).total is 90
+    (get discounted 3).total is 180
+    (first discounted).total is 50
 
     recs = build_receipts discounted 50
-    count recs is 3
-    (first in recs).id is 1
-    (first in recs).summary is "Ada:180"
-    (at 2 in recs).id is 2
-    (at 2 in recs).summary is "Bob:90"
-    (at 3 in recs).id is 3
-    (at 3 in recs).summary is "Eve:50"
+    size recs is 3
+    (first recs).id is 1
+    (first recs).summary is "Ada:180"
+    (get recs 2).id is 2
+    (get recs 2).summary is "Bob:90"
+    (get recs 3).id is 3
+    (get recs 3).summary is "Eve:50"
 
     std_orders = sequence of order with
         id = 1, customer = "X", total = 50, vip = "bronze"

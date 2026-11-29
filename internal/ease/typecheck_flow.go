@@ -1116,9 +1116,6 @@ func (v *typeValidator) checkUnusedLocals(stmts []Stmt, params []string) error {
 			for _, arg := range ex.Args {
 				collectReadsExpr(arg)
 			}
-		case *CountInExpr:
-			collectReadsExpr(ex.Item)
-			collectReadsExpr(ex.Target)
 		case *SequenceExpr:
 			for _, el := range ex.Elements {
 				collectReadsExpr(el)
@@ -1131,14 +1128,8 @@ func (v *typeValidator) checkUnusedLocals(stmts []Stmt, params []string) error {
 			}
 		case *WithExpr:
 			collectReadsExpr(ex.Base)
-			for _, ent := range ex.Entries {
-				if ent.Field == "" {
-					collectReadsExpr(ent.Key)
-				} else if id, ok := ent.Key.(*IdentExpr); ok {
-					// If Base is a sequence, ent.Key may be a variable index; marking reads is conservative for unused-var analysis.
-					reads[id.Name] = true
-				}
-				collectReadsExpr(ent.Value)
+			for _, u := range ex.Updates {
+				collectReadsExpr(u.Value)
 			}
 		case *WhereExpr:
 			collectReadsExpr(ex.Target)
@@ -1154,6 +1145,8 @@ func (v *typeValidator) checkUnusedLocals(stmts []Stmt, params []string) error {
 		case *UpdateExpr:
 			collectReadsExpr(ex.Target)
 			collectReadsExpr(ex.Where)
+			collectReadsExpr(ex.Index)
+			collectReadsExpr(ex.Val)
 			for _, u := range ex.Updates {
 				collectReadsExpr(u.Value)
 			}

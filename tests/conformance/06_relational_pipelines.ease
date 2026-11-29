@@ -24,7 +24,7 @@ tasks = sequence of task with
     id = 4, prio = "normal", pts = 20
 end
 
-multi_filtered = tasks where
+multi_filtered = filter tasks where
     it.pts >= 20
     it.prio is not "normal"
 end
@@ -34,7 +34,7 @@ ordered = sort boosted by it.prio, -it.pts, it.id
 
 doubled = for each in range 1 3 -> it * 2
 badges = for each in ordered -> make_badge it
-boxes = for each in ordered where it.pts >= 25 -> badge with
+boxes = for each in (filter ordered where it.pts >= 25) -> badge with
     label = "#{it.index}:{it.id}"
 end
 empty_proj = for each in (sequence of task) -> it.id
@@ -46,20 +46,20 @@ if any div_pair where (10 / it) is 5 and none tasks where it.pts < 0
 end
 
 test "relational pipelines: where, update, sort by, loop ->, any/none"
-    expect count multi_filtered is 2
-    expect (first in ordered).id is 2
-    expect (at 2 in ordered).id is 1
-    expect (at 3 in ordered).id is 4
-    expect (at 4 in ordered).id is 3
-    expect (at 4 in ordered).pts is 25
+    expect size multi_filtered is 2
+    expect (first ordered).id is 2
+    expect (get ordered 2).id is 1
+    expect (get ordered 3).id is 4
+    expect (get ordered 4).id is 3
+    expect (get ordered 4).pts is 25
     expect doubled is sequence 2, 4, 6
-    expect (first in badges).label is "2:urgent"
-    expect count boxes is 3
-    expect (first in boxes).label is "#1:2"
-    expect count empty_proj is 0
+    expect (first badges).label is "2:urgent"
+    expect size boxes is 3
+    expect (first boxes).label is "#1:2"
+    expect size empty_proj is 0
     expect short_circuit_ok is "yes"
     expect any tasks where it.prio is "low"
     expect none tasks where it.pts > 100
 end
 
-say "{(first in ordered).id}|{(at 4 in ordered).pts}|{(first in badges).label}|{(first in boxes).label}|{short_circuit_ok}"
+say "{(first ordered).id}|{(get ordered 4).pts}|{(first badges).label}|{(first boxes).label}|{short_circuit_ok}"

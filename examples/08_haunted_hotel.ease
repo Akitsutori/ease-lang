@@ -82,8 +82,8 @@ test "haunted hotel animation and headless event stream behave deterministically
     expect lantern_sway 120 is 30
 
     sc = build_hotel_scene 0 "Room 7 asks for extra towels."
-    expect count sc.labels is 2
-    expect count sc.shapes is 14
+    expect size sc.labels is 2
+    expect size sc.shapes is 14
 
     events_seen = run_haunted_hotel
     expect events_seen as json is '["key","click","close"]'

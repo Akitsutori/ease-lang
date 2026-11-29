@@ -384,15 +384,6 @@ func (s *TypedSequenceExpr) ContainerKind() string {
 
 func (*TypedSequenceExpr) exprNode() {}
 
-// CountInExpr represents `count <item> in <bag>`.
-type CountInExpr struct {
-	posInfo
-	Item   Expr
-	Target Expr
-}
-
-func (*CountInExpr) exprNode() {}
-
 type UnaryExpr struct {
 	posInfo
 	Op    string
@@ -451,26 +442,16 @@ type WithFieldUpdate struct {
 	Value Expr
 }
 
-// WithEntry represents one `<lhs> = <rhs>` override inside a `with` expression.
-// For records, Field is non-empty and names the field; for sequences, Key is evaluated as a 1-based index.
-type WithEntry struct {
-	Line  int
-	Col   int
-	Key   Expr
-	Field string
-	Value Expr
-}
-
-// WithExpr clones a record/prototype or sequence and overrides fields or indexed elements.
+// WithExpr clones a record/prototype and overrides named fields.
 type WithExpr struct {
 	posInfo
 	Base    Expr
-	Entries []WithEntry
+	Updates []WithFieldUpdate
 }
 
 func (*WithExpr) exprNode() {}
 
-// WhereExpr filters a list using `it` and `it.index` against one or more conditions.
+// WhereExpr represents `filter <target> where <conditions>`.
 type WhereExpr struct {
 	posInfo
 	Target     Expr
@@ -499,12 +480,15 @@ type QuantifierExpr struct {
 
 func (*QuantifierExpr) exprNode() {}
 
-// UpdateExpr returns a new list of records with specified fields updated on all or matching items.
+// UpdateExpr represents either record bulk field updates (`update <c> [where <cond>] with <f> = <v>`)
+// or a positional sequence update (`update <seq> <pos> <val>` when Index != nil).
 type UpdateExpr struct {
 	posInfo
 	Target  Expr
 	Where   Expr
 	Updates []WithFieldUpdate
+	Index   Expr
+	Val     Expr
 }
 
 func (*UpdateExpr) exprNode() {}
@@ -527,11 +511,11 @@ type CallExpr struct {
 
 func (*CallExpr) exprNode() {}
 
-// LookupExpr represents `first in <target> [or <fb>]`, `last in <target> [or <fb>]`,
-// or `at <pos_or_key> in <target> [or <fb>]`.
+// LookupExpr represents `first <target> [or <fb>]`, `last <target> [or <fb>]`,
+// or `get <target> <pos_or_key> [or <fb>]`.
 type LookupExpr struct {
 	posInfo
-	Kind     string // "first", "last", "at"
+	Kind     string // "first", "last", "get"
 	Index    Expr   // nil for "first"/"last"
 	Target   Expr
 	Fallback Expr

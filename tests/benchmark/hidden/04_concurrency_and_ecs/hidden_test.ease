@@ -1,9 +1,9 @@
 test "arena 04 hidden verification"
     doubled = double_all (sequence 2, 5, 8)
-    expect count doubled is 3
-    expect first in doubled is 4
-    expect at 2 in doubled is 10
-    expect at 3 in doubled is 16
+    expect size doubled is 3
+    expect first doubled is 4
+    expect get doubled 2 is 10
+    expect get doubled 3 is 16
 
     items_stop = sequence of job with
         id = 1, value = 2
@@ -11,9 +11,9 @@ test "arena 04 hidden verification"
         id = 3, value = 5
     end
     r1 = run_pipeline items_stop
-    count r1 is 1
-    (first in r1).id is 1
-    (first in r1).value is 20
+    size r1 is 1
+    (first r1).id is 1
+    (first r1).value is 20
 
     items_ret = sequence of job with
         id = 1, value = 3
@@ -21,7 +21,7 @@ test "arena 04 hidden verification"
         id = 3, value = 7
     end
     r2 = run_pipeline items_ret
-    count r2 is 1
-    (first in r2).id is 1
-    (first in r2).value is 30
+    size r2 is 1
+    (first r2).id is 1
+    (first r2).value is 30
 end

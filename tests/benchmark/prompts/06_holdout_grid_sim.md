@@ -16,7 +16,7 @@ Output ONLY valid Ease code with no markdown fences and no explanation.
 4. Write a function `to cell_at grid cols x y returns cell`:
    - Uses 1-based row-major indexing (`idx = (y - 1) * cols + x`) to return the cell at `(x, y)` from `grid`.
 5. Write a function `to alive_ranks grid returns sequence of cell_rank`:
-   - Filters `grid` to cells whose `state` is `"alive"`, then maps each surviving cell to a `cell_rank` record with `x = it.x` and `rank = it.x * 10 + it.index`.
+   - Filters `grid` (`filter grid where it.state is "alive"`), then maps each surviving cell (`for each in ... ->`) to a `cell_rank` record with `x = it.x` and `rank = it.x * 10 + it.index`.
 6. Write a function `to has_safe_ratio nums returns text`:
    - Returns `"found"` if `any` item in `nums` satisfies `(100 / it) is 25`, otherwise returns `"missing"`.
 

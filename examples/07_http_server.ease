@@ -41,10 +41,10 @@ test "concurrent HTTP routes respond cleanly via inbox on ephemeral port"
         -> network:fetch client it
     end
 
-    expect first in replies is "Welcome to Ease HTTP!"
-    expect at 2 in replies is (server_status as json)
-    expect at 3 in replies is "Hello, Ada!"
-    expect at 4 in replies is ""
+    expect first replies is "Welcome to Ease HTTP!"
+    expect get replies 2 is (server_status as json)
+    expect get replies 3 is "Hello, Ada!"
+    expect get replies 4 is ""
 
     close requests
 end

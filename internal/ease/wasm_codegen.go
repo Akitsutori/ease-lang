@@ -1175,21 +1175,6 @@ func (wc *wasmCompiler) emitExpr(c *wasmCodeBuf, e Expr, targetType wasmTypeInfo
 
 	case *WithExpr:
 		baseT := wc.inferExprTypeWithEnv(ex.Base, wc.curEnvTypes(), "")
-		if baseT.kind == wkList {
-			if err := wc.emitExpr(c, ex.Base, baseT); err != nil {
-				return err
-			}
-			for _, ent := range ex.Entries {
-				if err := wc.emitExpr(c, ent.Key, wasmTypeInfo{kind: wkNum}); err != nil {
-					return err
-				}
-				if err := wc.emitExprAsI64(c, ent.Value, wasmTypeInfo{kind: baseT.elemKind, name: baseT.name}); err != nil {
-					return err
-				}
-				c.call(wc.rt.fnListSet)
-			}
-			return nil
-		}
 		lay := wc.records[baseT.name]
 		if lay == nil {
 			return fmt.Errorf("wasm: unknown record %q in 'with'", baseT.name)
@@ -1206,14 +1191,14 @@ func (wc *wasmCompiler) emitExpr(c *wasmCodeBuf, e Expr, targetType wasmTypeInfo
 		c.localGet(srcTmp)
 		c.i32Const(int32(lay.size))
 		c.call(wc.rt.fnMemcpy)
-		for _, ent := range ex.Entries {
-			rf, ok := lay.byName[ent.Field]
+		for _, upd := range ex.Updates {
+			rf, ok := lay.byName[upd.Name]
 			if !ok {
 				continue
 			}
 			c.localGet(dstTmp)
-			vt := wc.inferExprTypeWithEnv(ent.Value, wc.curEnvTypes(), "")
-			if err := wc.emitExpr(c, ent.Value, rf.typ); err != nil {
+			vt := wc.inferExprTypeWithEnv(upd.Value, wc.curEnvTypes(), "")
+			if err := wc.emitExpr(c, upd.Value, rf.typ); err != nil {
 				return err
 			}
 			if rf.typ.wasmStorageType() == wasmI64 && vt.kind == wkNum {
@@ -1683,6 +1668,19 @@ func (wc *wasmCompiler) emitExpr(c *wasmCodeBuf, e Expr, targetType wasmTypeInfo
 
 	case *UpdateExpr:
 		lt := wc.inferExprTypeWithEnv(ex.Target, wc.curEnvTypes(), "")
+		if ex.Index != nil {
+			if err := wc.emitExpr(c, ex.Target, lt); err != nil {
+				return err
+			}
+			if err := wc.emitExpr(c, ex.Index, wasmTypeInfo{kind: wkNum}); err != nil {
+				return err
+			}
+			if err := wc.emitExprAsI64(c, ex.Val, wasmTypeInfo{kind: lt.elemKind, name: lt.name}); err != nil {
+				return err
+			}
+			c.call(wc.rt.fnListSet)
+			return nil
+		}
 		lay := wc.records[lt.name]
 		if lay == nil {
 			return fmt.Errorf("wasm: unknown record %q in 'update'", lt.name)
@@ -3140,7 +3138,7 @@ func (wc *wasmCompiler) emitCallExpr(c *wasmCodeBuf, ex *CallExpr) error {
 				c.op(opF64Max)
 			}
 			return nil
-		case "count":
+		case "size":
 			at := wc.inferExprTypeWithEnv(ex.Args[0], wc.curEnvTypes(), "")
 			if err := wc.emitExpr(c, ex.Args[0], at); err != nil {
 				return err
@@ -3151,6 +3149,77 @@ func (wc *wasmCompiler) emitCallExpr(c *wasmCodeBuf, ex *CallExpr) error {
 			} else {
 				c.call(wc.rt.fnListLen)
 			}
+			return nil
+		case "count":
+			lt := wc.inferExprTypeWithEnv(ex.Args[0], wc.curEnvTypes(), "")
+			srcL := wc.allocLocal(wasmI32)
+			if err := wc.emitExpr(c, ex.Args[0], lt); err != nil {
+				return err
+			}
+			c.localTee(srcL)
+			c.memOp(opI32Load, 2, 4)
+			nL := wc.allocLocal(wasmI32)
+			c.localSet(nL)
+			c.localGet(srcL)
+			c.memOp(opI32Load, 2, 0)
+			dL := wc.allocLocal(wasmI32)
+			c.localSet(dL)
+			isText := lt.elemKind == wkText
+			var needleNumL, needleTxtL uint32
+			if isText {
+				needleTxtL = wc.allocLocal(wasmI64)
+				if err := wc.emitExpr(c, ex.Args[1], wasmTypeInfo{kind: wkText}); err != nil {
+					return err
+				}
+				c.localSet(needleTxtL)
+			} else {
+				needleNumL = wc.allocLocal(wasmF64)
+				if err := wc.emitExpr(c, ex.Args[1], wasmTypeInfo{kind: wkNum}); err != nil {
+					return err
+				}
+				c.localSet(needleNumL)
+			}
+			iL := wc.allocLocal(wasmI32)
+			hitsL := wc.allocLocal(wasmI32)
+			c.i32Const(0)
+			c.localSet(iL)
+			c.i32Const(0)
+			c.localSet(hitsL)
+			c.block(wasmBlockVoid)
+			c.loop(wasmBlockVoid)
+			c.localGet(iL)
+			c.localGet(nL)
+			c.op(opI32GeS)
+			c.brIf(1)
+			c.localGet(dL)
+			c.localGet(iL)
+			c.i32Const(8)
+			c.op(opI32Mul)
+			c.op(opI32Add)
+			c.memOp(opI64Load, 3, 0)
+			if isText {
+				c.localGet(needleTxtL)
+				c.call(wc.rt.fnStrEq)
+			} else {
+				c.op(opF64ReinterpretI64)
+				c.localGet(needleNumL)
+				c.op(opF64Eq)
+			}
+			c.ifOp(wasmBlockVoid)
+			c.localGet(hitsL)
+			c.i32Const(1)
+			c.op(opI32Add)
+			c.localSet(hitsL)
+			c.op(opEnd)
+			c.localGet(iL)
+			c.i32Const(1)
+			c.op(opI32Add)
+			c.localSet(iL)
+			c.br(0)
+			c.op(opEnd)
+			c.op(opEnd)
+			c.localGet(hitsL)
+			c.op(opF64ConvertI32S)
 			return nil
 		case "range":
 			if err := wc.emitExpr(c, ex.Args[0], wasmTypeInfo{kind: wkNum}); err != nil {

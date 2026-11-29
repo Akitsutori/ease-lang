@@ -6,9 +6,9 @@ Output ONLY a valid JSON object with exact keys `"q1"`, `"q2"`, `"q3"`, `"q4"`, 
 ## Snippet 1 (`q1`: number)
 What numeric value is printed?
 ```ease
-xs = list 10, 20, 30
-ys = xs with .2 = xs.2 + 5
-say ys.2 + xs.2
+xs = sequence 10, 20, 30
+ys = update xs 2 ((get xs 2) + 5)
+say (get ys 2) + (get xs 2)
 ```
 
 ## Snippet 2 (`q2`: text string)
@@ -19,20 +19,20 @@ def Ticket
     name = ""
     prio = Prio
 end
-tickets = list as Ticket with
+tickets = sequence of Ticket with
     name = "Bram", prio = "low"
     name = "Aria", prio = "urgent"
     name = "Cora", prio = "routine"
 end
 ordered = sort tickets by it.prio
-say ordered.1.name
+say (first ordered).name
 ```
 
 ## Snippet 3 (`q3`: number)
 What numeric value is printed?
 ```ease
-nums = list 1, 2, 3, 4
-res = loop (nums where it > 1) -> it * 10 + it.index
+nums = sequence 1, 2, 3, 4
+res = for each in (filter nums where it > 1) -> it * 10 + it.index
 say sum res
 ```
 

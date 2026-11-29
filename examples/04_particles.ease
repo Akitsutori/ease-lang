@@ -28,10 +28,10 @@ test
 
     stepped = update_particles cloud 1
 
-    expect count stepped is 2
-    expect (first in stepped).x is 5
-    expect (first in stepped).state is "active"
-    expect (at 2 in stepped).x is 12
-    expect (at 2 in stepped).life is 0
-    expect (at 2 in stepped).state is "dead"
+    expect size stepped is 2
+    expect (first stepped).x is 5
+    expect (first stepped).state is "active"
+    expect (get stepped 2).x is 12
+    expect (get stepped 2).life is 0
+    expect (get stepped 2).state is "dead"
 end

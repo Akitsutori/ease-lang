@@ -85,7 +85,7 @@ test "all clinic arrivals finish consultation with valid rooms and durations"
     end
 
     charts = simulate_clinic arrivals
-    expect count charts is 6
+    expect size charts is 6
 
     durations = sequence of number
     for each in charts

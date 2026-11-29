@@ -1,4 +1,4 @@
 # expect: TypeError:
 xs = sequence 1, 2
 ys = include xs 3
-say count ys
+say size ys

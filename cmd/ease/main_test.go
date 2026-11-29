@@ -25,7 +25,7 @@ func TestCLISystemArgumentsAndExitCodes(t *testing.T) {
 
 	argsScript := filepath.Join(tmpDir, "args.ease")
 	argsSrc := `import system
-say count system.arguments
+say size system.arguments
 for each in system.arguments
     say "{it.index}:{it}"
 end
@@ -180,9 +180,9 @@ func TestReplParityAndTestBlocks(t *testing.T) {
 		"end",
 		"s_repl = set \"go\", \"ease\", \"go\"",
 		"s_repl = include s_repl \"rust\"",
-		"count s_repl",
+		"size s_repl",
 		"b_repl = bag \"coin\", \"coin\"",
-		"count \"coin\" in b_repl",
+		"size b_repl \"coin\"",
 		"if 1 is 1",
 		":reset",
 		"40 + 2",

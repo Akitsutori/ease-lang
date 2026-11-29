@@ -34,9 +34,9 @@ test "concurrent HTTP server via inbox handles multiple routes"
         -> network:fetch api it
     end
 
-    expect first in responses is (ping_reply as json)
-    expect at 2 in responses is "Hello Ease"
-    expect at 3 in responses is ""
+    expect first responses is (ping_reply as json)
+    expect get responses 2 is "Hello Ease"
+    expect get responses 3 is ""
 
     close requests
 end

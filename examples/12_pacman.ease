@@ -46,7 +46,7 @@ end
 to tile_kind maze col row
     if col < 1 or col > 15 -> "wall"
     if row < 1 or row > 11 -> "wall"
-    cell = at tile_idx col row in maze
+    cell = get maze (tile_idx col row)
     if cell is 1 -> "wall"
     -> "open"
 end
@@ -205,7 +205,7 @@ to build_pacman_scene maze st
         row = it
         for each in range 1 15
             col = it
-            cell = at tile_idx col row in maze
+            cell = get maze (tile_idx col row)
             tx = (col - 1) * 40
             ty = 60 + ((row - 1) * 40)
             if cell is 1
@@ -327,13 +327,13 @@ to run_pacman
                 ny = st.py + st.dy
                 st = st with px = nx, py = ny
                 idx = tile_idx nx ny
-                cell = at idx in maze
+                cell = get maze idx
                 if cell is 2
-                    maze = maze with (idx) = 0
+                    maze = update maze idx 0
                     st = st with score = st.score + 10, pellets = st.pellets - 1
                 end
                 if cell is 3
-                    maze = maze with (idx) = 0
+                    maze = update maze idx 0
                     st = st with score = st.score + 50, pellets = st.pellets - 1, fright = 240
                 end
                 if st.pellets <= 0
@@ -385,13 +385,13 @@ end
 
 test "pacman maze and scene build deterministically"
     maze = build_maze
-    expect count maze is 165
+    expect size maze is 165
     expect tile_kind maze 1 1 is "wall"
     expect tile_kind maze 8 9 is "open"
     expect count_pellets maze > 60
     st = game_state with pellets = count_pellets maze
     sc = build_pacman_scene maze st
-    expect count sc.labels is 4
+    expect size sc.labels is 4
 end
 
 run_pacman

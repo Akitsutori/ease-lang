@@ -55,16 +55,16 @@ end
 test "list extraction, sieve semantics, rune widths, and backreferences"
   lines = sequence "[INFO] server started (0ms)", "skip debug line", "[ERROR] disk full (99ms)", "[WARN] high load (12ms)"
   records = parse_logs lines
-  expect count records is 3
-  expect (first in records).line_no is 1
-  expect (first in records).level is "INFO"
-  expect (at 2 in records).line_no is 3
-  expect (at 2 in records).level is "ERROR"
-  expect (at 2 in records).message is "disk full"
+  expect size records is 3
+  expect (first records).line_no is 1
+  expect (first records).level is "INFO"
+  expect (get records 2).line_no is 3
+  expect (get records 2).level is "ERROR"
+  expect (get records 2).message is "disk full"
 
-  urgent = records where it.level is "ERROR"
-  expect count urgent is 1
-  expect (first in urgent).message is "disk full"
+  urgent = filter records where it.level is "ERROR"
+  expect size urgent is 1
+  expect (first urgent).message is "disk full"
 
   # Fixed rune width (UTF-8 runes) and 0+ minimum capture length
   expect (match "2026-11-19"
@@ -106,8 +106,8 @@ to count_until_quit cmds
   steps = 0
   idx = 1
   loop
-    if idx > count cmds -> stop
-    match at idx in cmds
+    if idx > size cmds -> stop
+    match get cmds idx
       "quit" -> stop
       "step"
         steps = steps + 1

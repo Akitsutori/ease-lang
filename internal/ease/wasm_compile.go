@@ -249,15 +249,6 @@ func validateWasmTargetSupported(prog *Program, source string) error {
 					"Use 'sequence' when targeting browser WASM.",
 				)
 			}
-		case *CountInExpr:
-			unsupportedErr = newError(
-				"CompileError",
-				ex.Line,
-				ex.Col,
-				source,
-				"'count ... in' (bag) is not supported for '--target wasm'",
-				"Use 'sequence' when targeting browser WASM.",
-			)
 		case *CastExpr:
 			if ex.TypeName == "set" || ex.TypeName == "bag" {
 				unsupportedErr = newError(
@@ -944,7 +935,7 @@ func (wc *wasmCompiler) inferExprTypeWithEnv(e Expr, env map[string]wasmTypeInfo
 				}
 				return wasmTypeInfo{kind: wkList, elemKind: wkText}
 			}
-		case "count", "sum", "avg", "abs", "floor", "round", "min", "max":
+		case "size", "count", "sum", "avg", "abs", "floor", "round", "min", "max":
 			return wasmTypeInfo{kind: wkNum}
 		case "contains":
 			return wasmTypeInfo{kind: wkCond}

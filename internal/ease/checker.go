@@ -483,11 +483,8 @@ func (r *testRunner) buildVarsDetail(exprs []Expr, suffix string, env *Env) stri
 			}
 		case *WithExpr:
 			walk(ex.Base)
-			for _, ent := range ex.Entries {
-				if ent.Field == "" {
-					walk(ent.Key)
-				}
-				walk(ent.Value)
+			for _, u := range ex.Updates {
+				walk(u.Value)
 			}
 		case *WhereExpr:
 			walk(ex.Target)
@@ -500,6 +497,8 @@ func (r *testRunner) buildVarsDetail(exprs []Expr, suffix string, env *Env) stri
 		case *UpdateExpr:
 			walk(ex.Target)
 			walk(ex.Where)
+			walk(ex.Index)
+			walk(ex.Val)
 			for _, upd := range ex.Updates {
 				walk(upd.Value)
 			}

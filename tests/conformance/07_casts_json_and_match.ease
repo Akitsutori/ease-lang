@@ -46,12 +46,12 @@ test "casts, fallback or, json two-step, and match forms"
     expect classify_code 'RAW:\{ok\}' is "literal"
     expect classify_code "7=7" is "eq:7"
     expect classify_code "7=8" is "miss"
-    expect count entries is 2
-    expect (at 2 in entries).code is 503
+    expect size entries is 2
+    expect (get entries 2).code is 503
     expect port is 8080
     expect parsed_lvl is "WARN"
     expect json_entry.code is 201
     expect "nope" as number is error
 end
 
-say "{port}|{parsed_lvl}|{count entries}|{json_entry.code}"
+say "{port}|{parsed_lvl}|{size entries}|{json_entry.code}"

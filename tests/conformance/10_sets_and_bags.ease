@@ -33,7 +33,7 @@ tags_bag = bag of Tag with
 end
 
 bumped_tags = update tags_set where it.name is "alpha" with score = 10
-filtered_bag = b_merged where it >= 4
+filtered_bag = filter b_merged where it >= 4
 projected_from_set = for each in s1 -> it * 2
 swarm_from_bag = swarm for each in (bag 1, 2, 2) -> it + 10
 as_set_val = (sequence 5, 5, 6) as set
@@ -52,26 +52,26 @@ test "sets_and_bags"
     expect b1 is not set
     expect s1 is s2
     expect b1 is b2
-    expect count s1 is 3
-    expect count s_empty is 0
-    expect count b1 is 3
-    expect count b_empty is 0
-    expect count s_inc is 4
-    expect count s_idem is 3
-    expect count s_exc is 3
+    expect size s1 is 3
+    expect size s_empty is 0
+    expect size b1 is 3
+    expect size b_empty is 0
+    expect size s_inc is 4
+    expect size s_idem is 3
+    expect size s_exc is 3
     expect s_merged is set 1, 2, 3
-    expect count "a" in b1 is 2
-    expect count "b" in b1 is 1
-    expect count "missing" in b1 is 0
-    expect count "a" in b_inc is 3
-    expect count "a" in b_exc is 2
-    expect count "b" in b_drop is 0
-    expect count 4 in b_merged is 2
+    expect count b1 "a" is 2
+    expect count b1 "b" is 1
+    expect count b1 "missing" is 0
+    expect count b_inc "a" is 3
+    expect count b_exc "a" is 2
+    expect count b_drop "b" is 0
+    expect count b_merged 4 is 2
     expect sum b_merged is 16
     expect avg (bag 2, 2, 8) is 4
     expect sum s1 is 60
     expect contains tags_set (Tag with name = "alpha", score = 1)
-    expect count (Tag with name = "x", score = 5) in tags_bag is 2
+    expect count tags_bag (Tag with name = "x", score = 5) is 2
     expect contains bumped_tags (Tag with name = "alpha", score = 10)
     expect filtered_bag is bag 4, 4, 6
     expect projected_from_set is bag
@@ -86,4 +86,4 @@ test "sets_and_bags"
     expect json_b is "[]"
 end
 
-say "{count s1}|{count "a" in b_inc}|{sum b_merged}"
+say "{size s1}|{count b_inc "a"}|{sum b_merged}"

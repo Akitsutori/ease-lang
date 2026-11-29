@@ -62,7 +62,7 @@ def sfx_over = synth.melody with notes = (sequence "G4/8", "E4/8", "C4/4"), bpm 
 
 to spawn_blocks sp returns sequence of block
     c = sp.coords
-    out = for each in (sequence 1, 3, 5, 7) -> block with col = at it in c, row = at it + 1 in c, color = sp.color
+    out = for each in (sequence 1, 3, 5, 7) -> block with col = get c it, row = get c (it + 1), color = sp.color
     -> out
 end
 
@@ -104,8 +104,8 @@ to clear_full_lines board returns sequence of block
     cur = board
     for each in range 1 20
         r = it
-        if (count (cur where it.row is r)) is 10
-            cur = update (cur where it.row is not r) where it.row < r with row = it.row + 1
+        if (size (filter cur where it.row is r)) is 10
+            cur = update (filter cur where it.row is not r) where it.row < r with row = it.row + 1
         end
     end
     -> cur
@@ -162,8 +162,8 @@ to rotate_piece w returns tetris_world
     kx = sequence 0, -1, 1, -2, 2, 0
     ky = sequence 0, 0, 0, 0, 0, -1
     for each in range 1 6
-        dx_k = at it in kx
-        dy_k = at it in ky
+        dx_k = get kx it
+        dy_k = get ky it
         cand = update rot with col = it.col + dx_k, row = it.row + dy_k
         if valid_pos cand w.board is "valid"
             -> w with
@@ -180,10 +180,10 @@ end
 to lock_and_spawn w piece bonus returns tetris_world
     merged = concat w.board piece
     after = clear_full_lines merged
-    cleared = floor (((count merged) - (count after)) / 10)
+    cleared = floor (((size merged) - (size after)) / 10)
     nl = w.lines + cleared
-    pts = bonus + ((at cleared + 1 in (sequence 0, 100, 300, 500, 800)) * w.level)
-    evt = (at cleared + 1 in (sequence "locked", "line", "line", "line", "tetris")) as sound_event
+    pts = bonus + ((get (sequence 0, 100, 300, 500, 800) (cleared + 1)) * w.level)
+    evt = (get (sequence "locked", "line", "line", "line", "tetris") (cleared + 1)) as sound_event
     nxt = spawn_blocks w.next_spec
     lvl = 1 + (floor (nl / 10))
     if valid_pos nxt after is "blocked"
@@ -214,7 +214,7 @@ end
 
 to hard_drop w returns tetris_world
     dropped = ghost_blocks w
-    bonus = ((first in dropped).row - (first in w.active).row) * 2
+    bonus = ((first dropped).row - (first w.active).row) * 2
     -> lock_and_spawn w dropped bonus
 end
 
@@ -293,10 +293,10 @@ to draw_game win w
     screen:draw win (for each in range 1 19 -> screen.line with x1 = 24, y1 = 52 + (it * 28), x2 = 304, y2 = 52 + (it * 28), width = 1, color = "#1e293b")
     screen:draw win (for each in range 1 9 -> screen.line with x1 = 24 + (it * 28), y1 = 52, x2 = 24 + (it * 28), y2 = 612, width = 1, color = "#1e293b")
     if w.status is "playing"
-        screen:draw win (for each in (ghost_blocks w) where it.row >= 1 -> (cell_box it 2) with style = "outline", stroke = 2)
+        screen:draw win (for each in (filter (ghost_blocks w) where it.row >= 1) -> (cell_box it 2) with style = "outline", stroke = 2)
     end
-    screen:draw win (for each in w.board where it.row >= 1 -> cell_box it 1)
-    screen:draw win (for each in w.active where it.row >= 1 -> cell_box it 1)
+    screen:draw win (for each in (filter w.board where it.row >= 1) -> cell_box it 1)
+    screen:draw win (for each in (filter w.active where it.row >= 1) -> cell_box it 1)
     screen:draw win (for each in spawn_blocks w.next_spec -> screen.box with
         x = 372 + ((it.col - 4) * 22)
         y = 98 + ((it.row - 1) * 22)
@@ -348,7 +348,7 @@ to run_tetris
 end
 
 test "tetris pure intent/action: rotation wall-kick and multi-line clear"
-    t = at 3 in piece_catalog
+    t = get piece_catalog 3
     w0 = tetris_world with
         active = (update (spawn_blocks t) with col = it.col - 3, row = it.row + 2)
         board = sequence of block
@@ -358,17 +358,17 @@ test "tetris pure intent/action: rotation wall-kick and multi-line clear"
         cy = 4
     end
     w1 = handle_action w0 "rotate"
-    expect count w1.active is 4
+    expect size w1.active is 4
     expect w1.cx >= 2
     expect w1.last_event is "rotated"
     b19 = for each in range 1 10 -> block with col = it, row = 19, color = "#06b6d4"
     b20 = for each in range 1 10 -> block with col = it, row = 20, color = "#eab308"
     board = append (concat b19 b20) (block with col = 5, row = 18, color = "#a855f7")
     after = clear_full_lines board
-    expect count after is 1
-    expect (first in after).col is 5
-    expect (first in after).row is 20
-    expect count (ghost_blocks (w1 with board = after)) is 4
+    expect size after is 1
+    expect (first after).col is 5
+    expect (first after).row is 20
+    expect size (ghost_blocks (w1 with board = after)) is 4
 end
 
 run_tetris

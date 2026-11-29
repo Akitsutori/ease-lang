@@ -16,7 +16,8 @@ type lspBuiltinDoc struct {
 var builtinDocs = map[string]lspBuiltinDoc{
 	"say":      {sig: "say <value>", desc: "Print a value followed by a newline (`void` statement)."},
 	"ask":      {sig: "ask <prompt>", desc: "Read a UTF-8/NFC line from stdin and return it as `text`."},
-	"count":    {sig: "count <list_or_text>", desc: "Return the element count of a `list` or rune length of `text`."},
+	"size":     {sig: "size <container_or_text>", desc: "Return the element count of a container (`sequence`, `set`, `bag`) or rune length of `text`."},
+	"count":    {sig: "count <bag_or_seq> <item>", desc: "Count occurrences of `<item>` in a `bag` or `sequence`."},
 	"range":    {sig: "range <start> <end>", desc: "Build an inclusive integer `list<number>` from `start` to `end`."},
 	"append":   {sig: "append <list> <item_or_list>", desc: "Return a new `list` with an item or list appended."},
 	"slice":    {sig: "slice <list_or_text> <start> <end>", desc: "Return a 1-based inclusive sub-slice (clamped to `1..len`)."},
@@ -549,7 +550,7 @@ func lspInferExprType(e Expr, sc *lspScopeInfo) string {
 			switch ex.Callee {
 			case "ask", "trim", "upper", "lower", "replace", "join", "type":
 				return "text"
-			case "count", "sum", "avg", "abs", "floor", "round", "min", "max":
+			case "size", "count", "sum", "avg", "abs", "floor", "round", "min", "max":
 				return "number"
 			case "range":
 				return "list<number>"
@@ -758,8 +759,8 @@ func (s *LSPServer) findWithFieldLocation(uri string, lines []string, prog *Prog
 			return
 		}
 		if we, ok := e.(*WithExpr); ok {
-			for _, ent := range we.Entries {
-				if ent.Field != "" && ent.Field == tok.word && ent.Line == tok.line && ent.Col == tok.col {
+			for _, u := range we.Updates {
+				if u.Name == tok.word && u.Line == tok.line && u.Col == tok.col {
 					foundBase = we.Base
 					return
 				}
@@ -1048,9 +1049,9 @@ func collectLocalSymbolRefs(uri string, prog *Program, lines []string, name stri
 				add(ex.Line, ex.Col, nameLen)
 			}
 		case *WithExpr:
-			for _, ent := range ex.Entries {
-				if ent.Field == name {
-					add(ent.Line, ent.Col, nameLen)
+			for _, u := range ex.Updates {
+				if u.Name == name {
+					add(u.Line, u.Col, nameLen)
 				}
 			}
 		case *UpdateExpr:
@@ -1233,9 +1234,6 @@ func walkExprTree(e Expr, onExpr func(Expr)) {
 		walkExprTree(ex.Target, onExpr)
 		walkExprTree(ex.Index, onExpr)
 		walkExprTree(ex.Fallback, onExpr)
-	case *CountInExpr:
-		walkExprTree(ex.Item, onExpr)
-		walkExprTree(ex.Target, onExpr)
 	case *SequenceExpr:
 		for _, el := range ex.Elements {
 			walkExprTree(el, onExpr)
@@ -1248,11 +1246,8 @@ func walkExprTree(e Expr, onExpr func(Expr)) {
 		}
 	case *WithExpr:
 		walkExprTree(ex.Base, onExpr)
-		for _, ent := range ex.Entries {
-			if ent.Field == "" {
-				walkExprTree(ent.Key, onExpr)
-			}
-			walkExprTree(ent.Value, onExpr)
+		for _, u := range ex.Updates {
+			walkExprTree(u.Value, onExpr)
 		}
 	case *WhereExpr:
 		walkExprTree(ex.Target, onExpr)
@@ -1268,6 +1263,8 @@ func walkExprTree(e Expr, onExpr func(Expr)) {
 	case *UpdateExpr:
 		walkExprTree(ex.Target, onExpr)
 		walkExprTree(ex.Where, onExpr)
+		walkExprTree(ex.Index, onExpr)
+		walkExprTree(ex.Val, onExpr)
 		for _, u := range ex.Updates {
 			walkExprTree(u.Value, onExpr)
 		}

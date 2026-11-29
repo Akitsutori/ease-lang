@@ -100,10 +100,10 @@ test "Happy Paths gemäß README"
     expect '{"id": 7, "msg": "hi\n{raw}"}' as json is not text
 
     scores = sequence 10, 25, 40
-    expect first in scores is 10
+    expect first scores is 10
     expect 5 % 0.5 is 0
     empty_nums = sequence of number
-    expect count empty_nums is 0
+    expect size empty_nums is 0
     expect range 1 3 is sequence 1, 2, 3
 end
 
@@ -112,7 +112,7 @@ end
 # ============================================================================
 test "Funktionen & Aufrufe: 10 Negativtests"
     expect ("abc" as number) is error
-    expect count 42 is error
+    expect size 42 is error
     expect (1 / 0) is error
     expect range 1 1000000000 is error
     expect mock_fetch 123 "/x" is error
@@ -171,14 +171,14 @@ end
 test "Listen, Schleifen & Built-ins: 10 Negativtests"
     xs = sequence 10, 20
     typed = sequence of number
-    expect at 99 in xs is error
-    expect first in 42 is error
+    expect get xs 99 is error
+    expect first 42 is error
     expect (sequence 10, "hi") is error
     expect append typed "bad" is error
     expect bad_loop 42 is error
     expect bad_loop "3" is error
     expect bad_loop_range 1 "x" is error
-    expect at 1.5 in xs is error
+    expect get xs 1.5 is error
     expect 10 / 0 is error
     expect 5 % 0 is error
     expect ("abc" as number) is error

@@ -1,0 +1,4 @@
+# expect: SyntaxError: Use 'first <target>' instead of 'first in <target>'
+xs = sequence 1, 2
+x = first in xs
+say x

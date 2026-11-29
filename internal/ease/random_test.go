@@ -62,11 +62,11 @@ test "random:pick and immutable random:shuffle"
     shuffled = random:shuffle items
 
     expect (items as json) is original_snapshot
-    expect count shuffled is 4
+    expect size shuffled is 4
     expect ((sort shuffled) as json) is ((sort items) as json)
 
     empty = sequence of number
-    expect count (random:shuffle empty) is 0
+    expect size (random:shuffle empty) is 0
     expect (random:pick empty) is error
     expect (random:pick 42) is error
     expect (random:shuffle "abc") is error
@@ -98,7 +98,7 @@ chosen = r:pick deck
 say chosen.suit
 
 mixed = r:shuffle deck
-say (first in mixed).value
+say (first mixed).value
 
 nums = r:shuffle (sequence 1, 2, 3)
 rolled = r:roll 1 10
@@ -134,7 +134,7 @@ def card
 end
 deck = sequence (card with value = 1)
 mixed = r:shuffle deck
-say (first in mixed).missing
+say (first mixed).missing
 `,
 			wantSub: `card has no field "missing"`,
 		},

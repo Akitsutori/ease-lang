@@ -378,10 +378,10 @@ test "Rule 1 & 2: strict list types and 'as' validation"
     expect raw_words as text is sequence "a", "b"
     raw_users = '[{"id": 1, "name": "Ada"}, {"id": 2, "name": "Bob"}]' as json
     users = raw_users as user
-    expect count users is 2
-    expect first in users is user
-    expect (first in users).name is "Ada"
-    expect (at 2 in users).id is 2
+    expect size users is 2
+    expect first users is user
+    expect (first users).name is "Ada"
+    expect (get users 2).id is 2
 
     raw_team = '{"title": "Red", "scores": [10, 20]}' as json
     t = raw_team as team
@@ -419,18 +419,18 @@ test "Rule 4: batch-with on record lists"
         x = 10, vx = 2, life = 5
     end
     moved = update cloud with x = it.x + it.vx
-    expect count moved is 2
-    expect first in moved is particle
-    expect (first in moved).x is 5
-    expect (at 2 in moved).x is 12
-    expect (first in cloud).x is 0
+    expect size moved is 2
+    expect first moved is particle
+    expect (first moved).x is 5
+    expect (get moved 2).x is 12
+    expect (first cloud).x is 0
 
     p1 = particle with x = 1, vx = 3
     p2 = particle with x = 4, vx = 6
     moved2 = update (sequence p1, p2) with x = it.x + it.vx
-    expect (first in moved2).x is 4
-    expect (at 2 in moved2).x is 10
-    expect (at 3 in (concat moved2 (sequence p1))).x is 1
+    expect (first moved2).x is 4
+    expect (get moved2 2).x is 10
+    expect (get (concat moved2 (sequence p1)) 3).x is 1
 
     expect ((sequence 1, 2) with x = 1) is error
 end
@@ -447,7 +447,7 @@ test "Rule 5: append type lock and value semantics under aliasing"
     dyn = '[]' as json
     dyn_num = append dyn 42
     expect dyn_num is sequence 42
-    expect count dyn is 0
+    expect size dyn is 0
     expect append dyn_num "bad" is error
     bad_empty = sequence of number
     expect append bad_empty "bad" is error
@@ -601,9 +601,9 @@ test "cast fallback comprehensive behavior"
   nums = (sequence "10", "bad", " -5.5 ", "1_000") as number or 0
   expect nums is sequence 10, 0, -5.5, 0
   expect sum nums is 4.5
-  positives = nums where it > 0
-  expect count positives is 1
-  expect count ((sequence " -2 ", "5", "nope", "12") as number or 0 where it > 0) is 2
+  positives = filter nums where it > 0
+  expect size positives is 1
+  expect size (filter ((sequence " -2 ", "5", "nope", "12") as number or 0) where it > 0) is 2
 
   lvls = (sequence "INFO", "TRACE", "ERROR") as Level or "WARN"
   expect lvls is sequence "INFO", "WARN", "ERROR"
@@ -612,7 +612,7 @@ test "cast fallback comprehensive behavior"
   expect codes is sequence 200, 404, 500
 
   empty_out = (sequence of text) as number or 99
-  expect count empty_out is 0
+  expect size empty_out is 0
 
   raw_json_list = '[1, "bad", null, "4"]' as json
   json_nums = raw_json_list as number or -1
@@ -645,7 +645,7 @@ b = "bad" as number or make_default "scalar_bad"
 c = (sequence "1", "2", "3") as number or make_default "list_ok"
 d = (sequence "1", "x", "y", "z") as number or make_default "list_bad"
 
-say "{a}|{b}|{count c}|{first in d},{at 2 in d},{at 3 in d},{at 4 in d}"
+say "{a}|{b}|{size c}|{first d},{get d 2},{get d 3},{get d 4}"
 `
 		var out bytes.Buffer
 		if _, err := EvalProgram(src, &out); err != nil {

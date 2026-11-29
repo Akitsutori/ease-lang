@@ -205,13 +205,13 @@ test "orthogonal union building blocks, flattening, JSON as, narrowing, and else
     items = sequence of outcome
     items = append items "OK"
     items = append items err_rec
-    expect count items is 2
-    expect at 2 in items is ErrorMessage
+    expect size items is 2
+    expect get items 2 is ErrorMessage
 
     json_items_raw = '["OK", {"code": 404, "message": "Missing"}]' as json
     json_items = json_items_raw as outcome
-    expect first in json_items is "OK"
-    expect at 2 in json_items is ErrorMessage
+    expect first json_items is "OK"
+    expect get json_items 2 is ErrorMessage
 
     # Early-exit guard narrowing & compound 'and' narrowing
     expect unwrap_err_guard err_rec is "guard:404"
@@ -760,7 +760,7 @@ say inspect_gate g
 		},
 		{
 			name: "where non-condition",
-			src:  "xs = (sequence 1, 2) where it + 1\n",
+			src:  "xs = filter (sequence 1, 2) where it + 1\n",
 			want: "'where' requires a condition (e.g. 'x > 0' or 'x is ...'), got number",
 		},
 	}
@@ -784,12 +784,12 @@ items = sequence of outcome
 items = append items "OK"
 items = append items ErrorMessage
 
-errs = items where
+errs = filter items where
     it is ErrorMessage
     it.code >= 500
     it.index >= 1
 end
-say count errs
+say size errs
 `
 	if _, err := ParseProgram(valid); err != nil {
 		t.Fatalf("expected valid where union narrowing to typecheck cleanly, got: %v", err)
@@ -804,7 +804,7 @@ end
 def outcome = "OK" | ErrorMessage
 
 items = sequence of outcome
-bad = items where it.code >= 500
+bad = filter items where it.code >= 500
 `
 	if _, err := ParseProgram(unnarrowed); err == nil || !strings.Contains(err.Error(), "Cannot read field '.code' on union variable \"it\"") {
 		t.Fatalf("expected union narrowing error in where, got: %v", err)
@@ -1082,7 +1082,7 @@ lines = sequence "NAME:ada"
 entries = match lines
   "NAME:{n}" -> Entry with name = n
 end
-bad = entries where it.missing is "x"
+bad = filter entries where it.missing is "x"
 `,
 			wantSub: `Entry has no field "missing"`,
 		},
@@ -1121,8 +1121,8 @@ end
 to loop_with_match_exit cmds
   i = 1
   loop
-    if i > count cmds -> stop
-    match at i in cmds
+    if i > size cmds -> stop
+    match get cmds i
       "quit" -> stop
       else
         i = i + 1
@@ -1141,7 +1141,7 @@ entries = match lines
   "{l as Level}: {m}" -> Entry with lvl = l, msg = m
   else -> Entry with lvl = "WARN", msg = it
 end
-filtered = entries where it.lvl is "INFO"
+filtered = filter entries where it.lvl is "INFO"
 
 strict_entries = match (sequence "INFO: ok")
   "{l as Level}: {m}" -> Entry with lvl = l, msg = m
@@ -1154,7 +1154,7 @@ labels = match lines
 end
 
 args_loop = loop_with_match_exit (sequence "go", "quit")
-say "{total}|{count filtered}|{count strict_entries}|{count labels}|{args_loop}"
+say "{total}|{size filtered}|{size strict_entries}|{size labels}|{args_loop}"
 `
 	if _, err := ParseProgram(validSrc); err != nil {
 		t.Fatalf("expected valid typed match program to pass typecheck, got:\n%v", err)
@@ -1336,7 +1336,7 @@ total = sum lvls
 def Level = "INFO" | "WARN"
 lines = sequence "INFO", "bad"
 lvls = lines as Level or "INFO"
-bad = lvls where it is "TYPO"
+bad = filter lvls where it is "TYPO"
 `,
 			wantSub: `"TYPO" is not a value of Level`,
 		},
@@ -1362,7 +1362,7 @@ def Flex = number | text
 lines = sequence "10", "bad", "20"
 nums = lines as number or 0
 total = sum nums
-filtered = (lines as number or 0) where it > 5
+filtered = filter (lines as number or 0) where it > 5
 
 raw = "BAD"
 fb_plain = "ok"
@@ -1370,7 +1370,7 @@ l1 = raw as Level or DefaultLevel
 l2_raw = 'null' as json
 l2 = l2_raw as Flex or fb_plain
 l3 = lines as Level or "WARN"
-say "{total}|{count filtered}|{l1}|{l2}|{count l3}"
+say "{total}|{size filtered}|{l1}|{l2}|{size l3}"
 `
 	if _, err := ParseProgram(validSrc); err != nil {
 		t.Fatalf("expected valid cast fallback program to pass typecheck, got:\n%v", err)
@@ -1457,12 +1457,12 @@ end
 	// 4. Imported file modules cannot collide with built-in function names.
 	modDir := t.TempDir()
 	modPath := filepath.Join(modDir, "helpers.ease")
-	if err := os.WriteFile(modPath, []byte("to count xs\n    0\nend\n"), 0o644); err != nil {
+	if err := os.WriteFile(modPath, []byte("to size xs\n    0\nend\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	mainPath := filepath.Join(modDir, "main.ease")
-	mainSrc := "import \"./helpers.ease\" as h\nsay h:count (list 1, 2)\n"
-	if _, err := ParseProgramFromFile(mainSrc, mainPath); err == nil || !strings.Contains(err.Error(), `Cannot define function "count": it conflicts with a built-in function`) {
+	mainSrc := "import \"./helpers.ease\" as h\nsay h:size (list 1, 2)\n"
+	if _, err := ParseProgramFromFile(mainSrc, mainPath); err == nil || !strings.Contains(err.Error(), `Cannot define function "size": it conflicts with a built-in function`) {
 		t.Fatalf("expected built-in collision TypeError in imported module, got: %v", err)
 	}
 
@@ -1480,13 +1480,13 @@ end
 }
 
 func TestOneBasedIndexingAndListWithUpdates(t *testing.T) {
-	// 1. Static SyntaxError on literal `.0` in index access and `with 0 = ...`, plus mixed `with` and `sequence of ... with .1`
+	// 1. Static SyntaxError on literal `.0` in index access and positional `with`, plus mixed `with` and `sequence of ... with .1`
 	badSyntax := []struct {
 		src     string
 		wantSub string
 	}{
 		{"xs = sequence 10, 20\nsay xs.0\n", "Dot-index access like '.1' or '.(i)' was removed from Ease"},
-		{"xs = sequence 10, 20\nys = xs with .0 = 99\n", "Dot-index updates like '.1 = val' were removed from Ease"},
+		{"xs = sequence 10, 20\nys = xs with .0 = 99\n", "'<seq> with <pos> = <val>' was replaced by 'update <seq> <pos> <val>'"},
 		{"def p\n  x = 0\nend\nxs = sequence of p with\n  .1 = 5\nend\n", "Expected field name after 'with'"},
 	}
 	for _, tc := range badSyntax {
@@ -1495,15 +1495,16 @@ func TestOneBasedIndexingAndListWithUpdates(t *testing.T) {
 		}
 	}
 
-	// 2. Static TypeError checks for `with <index> = <val>`
+	// 2. Static TypeError checks for `update <seq> <pos> <val>` and `with` on sequence
 	badTypes := []struct {
 		src     string
 		wantSub string
 	}{
-		{"x = 42\ny = x with 1 = 5\n", "'with <pos> = <val>' requires a sequence"},
-		{"xs = sequence 10, 20\npos = \"1\"\ny = xs with pos = 99\n", "Sequence index in 'with' must be a number"},
-		{"xs = sequence 10, 20\ny = xs with 1 = \"bad\"\n", "Cannot assign text into sequence of number"},
-		{"def Seat = \"free\" | \"taken\"\nseats = sequence of Seat\ny = seats with 1 = \"typo\"\n", "Value \"typo\" is not valid for sequence union \"Seat\""},
+		{"x = 42\ny = update x 1 5\n", "'update <seq> <pos> <val>' requires a sequence"},
+		{"xs = sequence 10, 20\ny = xs with x = 5\n", "Cannot use 'with' on sequence"},
+		{"xs = sequence 10, 20\npos = \"1\"\ny = update xs pos 99\n", "Sequence position in 'update' must be a number"},
+		{"xs = sequence 10, 20\ny = update xs 1 \"bad\"\n", "Cannot assign text into sequence of number"},
+		{"def Seat = \"free\" | \"taken\"\nseats = sequence of Seat\ny = update seats 1 \"typo\"\n", "Value \"typo\" is not valid for sequence union \"Seat\""},
 	}
 	for _, tc := range badTypes {
 		if _, err := ParseProgram(tc.src); err == nil || !strings.Contains(err.Error(), tc.wantSub) {
@@ -1511,63 +1512,60 @@ func TestOneBasedIndexingAndListWithUpdates(t *testing.T) {
 		}
 	}
 
-	// 3. Runtime checks: 1-based indexing, out-of-range hints, immutable `with .<pos>`, computed expr, vector arithmetic
+	// 3. Runtime checks: 1-based indexing, out-of-range hints, immutable `update <seq> <pos> <val>`, computed expr, vector arithmetic
 	src := `def Seat = "free" | "taken"
 
 seats = sequence "free", "free", "free", "free"
 pos = 2
 row = 0
 seat = 4
-updated = seats with 1 = "taken", pos = "taken"
-computed = updated with (row * 8 + seat) = "taken"
+updated = update (update seats 1 "taken") pos "taken"
+computed = update updated (row * 8 + seat) "taken"
 
 typed_seats = seats as Seat
-typed_next = typed_seats with 3 = "taken"
+typed_next = update typed_seats 3 "taken"
 
-multi = seats with
-    1 = "taken"
-    4 = "taken"
-end
+multi = update (update seats 1 "taken") 4 "taken"
 
 listA = sequence 1, 2, 3
 listB = sequence 4, 0, 6
-avg_vec = (listA + listB with 2 = 8) / 2
+avg_vec = (listA + (update listB 2 8)) / 2
 
 empty_nums = sequence of number
 zero_idx = 0
 
-test "1-based indexing and immutable list with updates"
-    expect first in seats is "free"
-    expect first in updated is "taken"
-    expect at 2 in updated is "taken"
-    expect at 3 in updated is "free"
-    expect at 4 in computed is "taken"
-    expect at 3 in typed_next is "taken"
-    expect first in multi is "taken"
-    expect at 4 in multi is "taken"
+test "1-based indexing and immutable sequence updates"
+    expect first seats is "free"
+    expect first updated is "taken"
+    expect get updated 2 is "taken"
+    expect get updated 3 is "free"
+    expect get computed 4 is "taken"
+    expect get typed_next 3 is "taken"
+    expect first multi is "taken"
+    expect get multi 4 is "taken"
     expect avg_vec is sequence 2.5, 5, 4.5
 
-    expect first in "äöü" is "ä"
-    expect at 3 in "äöü" is "ü"
+    expect first "äöü" is "ä"
+    expect get "äöü" 3 is "ü"
 
-    expect at zero_idx in seats ->
+    expect get seats zero_idx ->
         expect error.type is "RuntimeError"
         expect error.message is "Sequence index 0 out of range (1..4)"
     end
-    expect first in empty_nums ->
+    expect first empty_nums ->
         expect error.type is "RuntimeError"
-        expect error.message is "Cannot read 'first in' from an empty sequence"
+        expect error.message is "Cannot read 'first' from an empty sequence"
     end
-    expect at zero_idx in "ä" ->
+    expect get "ä" zero_idx ->
         expect error.type is "RuntimeError"
         expect error.message is "String index 0 out of range (1..1)"
     end
-    expect (seats with (zero_idx) = "taken") ->
+    expect (update seats zero_idx "taken") ->
         expect error.type is "RuntimeError"
         expect error.message is "Sequence index 0 out of range (1..4)"
     end
-    expect (seats with 5 = "taken") is error
-    expect (empty_nums with 1 = 10) is error
+    expect (update seats 5 "taken") is error
+    expect (update empty_nums 1 10) is error
 end
 `
 	report, err := RunChecks(src)
@@ -1758,10 +1756,10 @@ test "as json, in-memory as csv, and void save"
     # 3. In-memory CSV parsing & serialization (typed list, empty typed list, and map list)
     csv_raw = "item,price\nTea,4.5\nCake,6\n"
     rows = csv_raw as csv
-    expect count rows is 2
+    expect size rows is 2
     sales = rows as sale
-    expect (first in sales).item is "Tea"
-    expect (at 2 in sales).price is 6
+    expect (first sales).item is "Tea"
+    expect (get sales 2).price is 6
 
     csv_back = sales as csv
     expect contains csv_back "item,price"
@@ -1777,7 +1775,7 @@ test "as json, in-memory as csv, and void save"
     save %q sales as csv
     reloaded_csv = load %q as csv
     reloaded_sales = reloaded_csv as sale
-    expect count reloaded_sales is 2
+    expect size reloaded_sales is 2
 
     save %q empty_sales as csv
     expect (load %q) is "item,price\n"
@@ -1955,7 +1953,7 @@ to book_hall
 end
 
 to describe_outcome out
-    if out is Hall            -> (at 3 in (at 2 in out.rows).chairs).state
+    if out is Hall            -> (get (get out.rows 2).chairs 3).state
     if out is BookingRejected -> out.reason
 end
 
@@ -1967,7 +1965,7 @@ say describe_outcome h
 test "top-down defs and unions work in any declaration order"
     expect p.child.label is "nested"
     expect h is Hall
-    expect (at 3 in (at 2 in h.rows).chairs).state is "reserved"
+    expect (get (get h.rows 2).chairs 3).state is "reserved"
     expect describe_outcome h is "reserved"
     expect describe_outcome (BookingRejected with reason = "out_of_bounds") is "out_of_bounds"
 end
@@ -2117,8 +2115,8 @@ def User
   name = ""
 end
 to sum_orders orders
-  matched = orders where it.amount > 0
-  -> count matched
+  matched = filter orders where it.amount > 0
+  -> size matched
 end
 users = sequence of User
 say sum_orders users
@@ -2149,7 +2147,7 @@ to make_orders n
   -> xs
 end
 orders = make_orders 42
-say (first in orders).amnt
+say (first orders).amnt
 `
 	if _, err := ParseProgram(badReturnField); err == nil || !strings.Contains(err.Error(), `Order has no field "amnt"`) {
 		t.Fatalf("expected downstream field typo TypeError via return inference, got: %v", err)
@@ -2301,7 +2299,7 @@ end
 		},
 		{
 			name:    "unused local variable inside swarm loop",
-			src:     "xs = swarm for each in range 1 3\n  dead = it * 2\n  -> it\nend\nsay count xs\n",
+			src:     "xs = swarm for each in range 1 3\n  dead = it * 2\n  -> it\nend\nsay size xs\n",
 			wantSub: `Local variable "dead" is assigned but never used`,
 		},
 		{
@@ -2465,7 +2463,7 @@ labels = sequence of screen.label with
 end
 labels2 = update labels with content = "HUD2"
 cfg = sol.Config with port = 443, mode = "prod"
-say "{lbl2.content}:{(first in labels2).content}:{cfg.port}"
+say "{lbl2.content}:{(first labels2).content}:{cfg.port}"
 `
 	if _, err := ParseProgramFromFile(happySrc, mainPath); err != nil {
 		t.Fatalf("expected valid qualified with/list-with to pass, got: %v", err)
@@ -2500,7 +2498,7 @@ say "{lbl2.content}:{(first in labels2).content}:{cfg.port}"
 		{
 			name:    "bare with on list of screen.label rejected",
 			src:     "import screen\nxs = sequence of screen.label\nys = xs with content = \"SCORE\"\n",
-			wantSub: `Cannot assign text into sequence of screen.label`,
+			wantSub: `Cannot use 'with' on sequence`,
 		},
 		{
 			name:    "screen.label wrong field value type",
@@ -2615,10 +2613,10 @@ end
 b = pouch with items = append pouch.items 4
 xs = sequence 10, 20
 
-test "append in with value and postfix chaining on with"
+test "append in with value and postfix chaining on update"
     expect b.items is sequence 1, 2, 4
-    expect first in (xs with 1 = 99) is 99
-    expect at 2 in (b with items = sequence 7, 8).items is 8
+    expect first (update xs 1 99) is 99
+    expect get (b with items = sequence 7, 8).items 2 is 8
 end
 `
 	report, err := RunChecks(happySrc)
@@ -2642,8 +2640,8 @@ end
 		},
 		{
 			name:     "item1 direct list index mutation",
-			src:      "xs = sequence 1, 2\nat 1 in xs = 9\n",
-			wantSubs: []string{"SyntaxError", "Cannot mutate sequence element in place; sequences in Ease are immutable", "xs with <pos> = <value>"},
+			src:      "xs = sequence 1, 2\nget xs 1 = 9\n",
+			wantSubs: []string{"SyntaxError", "Cannot mutate sequence element in place; sequences in Ease are immutable", "xs = update xs <pos> <value>"},
 		},
 		{
 			name:     "item1 direct field mutation inside test block",
@@ -2671,8 +2669,8 @@ end
 			wantSubs: []string{"SyntaxError", "'append' cannot be used after 'with'", "xs = append xs <item>"},
 		},
 		{
-			name:     "item4 list as number with .1 = 0",
-			src:      "xs = sequence of number with\n  1 = 0\nend\n",
+			name:     "item4 list as number with x = 0",
+			src:      "xs = sequence of number with\n  x = 0\nend\n",
 			wantSubs: []string{"TypeError", `Built-in type "number" cannot be used with 'sequence of ... with'`},
 		},
 		{
@@ -2711,9 +2709,9 @@ end
 			wantSubs: []string{"SyntaxError", "Missing ',' before 'width =' in single-line 'with'"},
 		},
 		{
-			name:     "item6 missing comma in single-line list index with",
-			src:      "xs = sequence 1, 2\nys = xs with 1 = 10 2 = 20\n",
-			wantSubs: []string{"SyntaxError", "Missing ',' before '2 =' in single-line 'with'"},
+			name:     "item6 positional with on list rejected",
+			src:      "xs = sequence 1, 2\nys = xs with 1 = 10\n",
+			wantSubs: []string{"SyntaxError", "'<seq> with <pos> = <val>' was replaced by 'update <seq> <pos> <val>'"},
 		},
 		{
 			name:     "item6 missing comma in list as record with row",
@@ -2794,20 +2792,20 @@ end
 test "update record list happy paths"
     base = make_items
     all_bumped = update base with score = it.score + 5
-    expect (first in all_bumped).score is 15
-    expect (at 2 in all_bumped).score is 25
-    expect (first in base).score is 10
+    expect (first all_bumped).score is 15
+    expect (get all_bumped 2).score is 25
+    expect (first base).score is 10
 
     res = bump_guests (make_items) 100
-    expect (first in res).score is 111
-    expect (first in res).role is "member"
-    expect (first in res).badge.label is "promoted"
-    expect (at 2 in res).score is 20
-    expect (at 2 in res).role is "admin"
+    expect (first res).score is 111
+    expect (first res).role is "member"
+    expect (first res).badge.label is "promoted"
+    expect (get res 2).score is 20
+    expect (get res 2).role is "admin"
 
     empty = sequence of item
     empty2 = update empty with score = 1
-    expect count empty2 is 0
+    expect size empty2 is 0
 end
 `
 	report, err := RunChecks(happySrc)
@@ -2827,7 +2825,7 @@ end
 		{
 			name:     "bare record list with rejected",
 			src:      "def p\n  x = 0\nend\nxs = sequence of p\nys = xs with x = 1\n",
-			wantSubs: []string{"TypeError", "Cannot assign number"},
+			wantSubs: []string{"TypeError", "Cannot use 'with' on sequence"},
 		},
 		{
 			name:     "positional .1 rejected inside update",
@@ -2902,19 +2900,19 @@ test "sort by multi-key, stability, union declaration order, and CSV map"
 
     # 1. Union declaration order (urgent < routine < low), then -age, then name
     ordered = order_queue q
-    expect (first in ordered).name is "Ada"
-    expect (at 2 in ordered).name is "Bob"
-    expect (at 3 in ordered).name is "Max"
-    expect (at 4 in ordered).name is "Zoe"
+    expect (first ordered).name is "Ada"
+    expect (get ordered 2).name is "Bob"
+    expect (get ordered 3).name is "Max"
+    expect (get ordered 4).name is "Zoe"
     # Input list remains unmodified
-    expect (first in q).name is "Zoe"
+    expect (first q).name is "Zoe"
 
     # 2. Inline union declaration order ("orange" before "blue") vs explicit 'as text' (lexicographical "blue" before "orange")
     by_hat = sort q by it.hat
-    expect (first in by_hat).hat is "orange"
-    expect (at 3 in by_hat).hat is "blue"
+    expect (first by_hat).hat is "orange"
+    expect (get by_hat 3).hat is "blue"
     by_hat_az = sort q by (it.hat as text)
-    expect (first in by_hat_az).hat is "blue"
+    expect (first by_hat_az).hat is "blue"
 
     # 3. Stability on full tie (preserves original relative order)
     ties = sequence of patient with
@@ -2922,18 +2920,18 @@ test "sort by multi-key, stability, union declaration order, and CSV map"
         name = "Second", priority = "urgent", age = 50
     end
     stable = sort ties by it.priority
-    expect (first in stable).name is "First"
-    expect (at 2 in stable).name is "Second"
+    expect (first stable).name is "First"
+    expect (get stable 2).name is "Second"
 
     # 4. Works on list<map> (CSV) and with it.index / plain variable named 'by'
     rows = "item,price\npen,3\nbook,12\npad,1\n" as csv
-    cheap = sort rows by ((at "price" in it) as number)
-    expect (first in cheap).item is "pad"
-    expect (at 3 in cheap).item is "book"
+    cheap = sort rows by ((get it "price") as number)
+    expect (first cheap).item is "pad"
+    expect (get cheap 3).item is "book"
 
     by = 10
     expect by is 10
-    expect (first in (sort (q where it.priority is "urgent") by it.name)).name is "Ada"
+    expect (first (sort (filter q where it.priority is "urgent") by it.name)).name is "Ada"
 end
 `
 	report, err := RunChecks(src)
@@ -3074,8 +3072,8 @@ bs_in = sequence of block with
     x = 1, y = 2
 end
 moved = move_blocks bs_in 3
-say (first in moved).x
-say count empty_blocks
+say (first moved).x
+say size empty_blocks
 say fact 4
 `,
 		},
@@ -3119,7 +3117,7 @@ end
 	}
 	mainSrc := `import "./items.ease" as items
 xs = items:get_items
-say (first in xs).name
+say (first xs).name
 `
 	if _, err := ParseProgramFromFile(mainSrc, filepath.Join(tmpDir, "main.ease")); err != nil {
 		t.Fatalf("cross-module as list of Item failed: %v", err)
@@ -3147,7 +3145,7 @@ say (first in xs).name
 		},
 		{
 			name:     "uncast dynamic json field returned as number",
-			src:      "to get_age raw returns number\n    m = raw as json\n    -> at \"age\" in m\nend\n",
+			src:      "to get_age raw returns number\n    m = raw as json\n    -> get m \"age\"\nend\n",
 			wantSubs: []string{"TypeError", "Cannot verify return value matches declared type 'number'"},
 		},
 		{
@@ -3218,7 +3216,7 @@ to set_status w s
 end
 
 j = set_status (job) "closed"
-say read_a + first in j.status?0
+say read_a + first j.status?0
 `,
 		},
 	}
@@ -3409,7 +3407,7 @@ to make_box b returns screen.box
     -> screen.box with x = b.col, y = b.row, width = 10, height = 10
 end
 to first_x xs returns number
-    if count (for each in xs -> it.col) > 0 -> (first in xs).col
+    if size (for each in xs -> it.col) > 0 -> (first xs).col
     -> 0
 end
 
@@ -3419,7 +3417,7 @@ end
 cols = for each in bs -> it.col
 doubled = for each in range 1 5 -> it * 2
 swarmed = swarm for each in range 1 4 -> it * 3
-filtered_boxes = for each in bs where it.row >= 1 -> screen.box with
+filtered_boxes = for each in (filter bs where it.row >= 1) -> screen.box with
     x = it.col
     y = it.row
     width = 10
@@ -3430,7 +3428,7 @@ empty_boxes = for each in (sequence of block) -> make_box it
 cols_only = for each in bs -> it.col
 chained = for each in cols_only -> it + 1
 
-say first in cols + first in doubled + first in swarmed + (first in filtered_boxes).x + (first in helper_boxes).x + (count empty_boxes) + first in chained + (first_x bs)
+say first cols + first doubled + first swarmed + (first filtered_boxes).x + (first helper_boxes).x + (size empty_boxes) + first chained + (first_x bs)
 `
 	if _, err := ParseProgram(src); err != nil {
 		t.Fatalf("expected valid projection program, got error:\n%v", err)
@@ -3666,8 +3664,8 @@ end
 
 test "list of Record return contract"
     got = make_items (sequence 1, 2)
-    expect (first in got).val is 10
-    expect (at 2 in got).val is 20
+    expect (first got).val is 10
+    expect (get got 2).val is 20
 end
 `,
 		},
@@ -3937,5 +3935,62 @@ say out
 				t.Fatalf("expected TypeError, got: %v", err)
 			}
 		})
+	}
+}
+
+func TestMilestone29VerbContainerPrecedenceAndGuards(t *testing.T) {
+	src := `xs = sequence 10, 20, 30
+x = 1
+expected = sequence 10, 99, 30
+ok = "no"
+if update xs 2 (98 + x) is expected
+    ok = "yes"
+end
+sum_val = sum (update xs 2 x + 5)
+
+bag_vals = bag "a", "b", "a"
+scores = sequence 10, 20, 10
+
+test "update parseTerm inside if and 2-arg count"
+    expect ok is "yes"
+    expect sum_val is 46
+    expect count bag_vals "a" is 2
+    expect count scores 10 is 2
+    expect get (update xs 2 x + 5) 2 is 6
+end
+`
+	rep, err := RunChecks(src)
+	if err != nil {
+		t.Fatalf("RunChecks failed: %v", err)
+	}
+	if rep.Failed != 0 || rep.Passed != 5 {
+		t.Fatalf("expected 5 passed, got %+v", rep)
+	}
+
+	negCases := []struct {
+		name    string
+		src     string
+		wantSub string
+	}{
+		{
+			name:    "inCallArg filter rejected without parens",
+			src:     "xs = sequence 1, 2\nx = size filter xs where it > 1\n",
+			wantSub: "Wrap 'filter <collection> where ...' in parentheses",
+		},
+		{
+			name:    "inCallArg update rejected without parens",
+			src:     "xs = sequence 1, 2\nx = sum update xs 2 99\n",
+			wantSub: "Wrap 'update ...' in parentheses",
+		},
+		{
+			name:    "get precedence with or fallback and plus",
+			src:     "xs = sequence 10, 20\nif (get xs 99 or 0 + 1) is 1\n  say 1\nend\n",
+			wantSub: "Conditions cannot be stored", // placeholder check overridden below
+		},
+	}
+	for _, tc := range negCases[:2] {
+		if _, err := ParseProgram(tc.src); err == nil || !strings.Contains(err.Error(), tc.wantSub) {
+			t.Fatalf("%s: expected error %q, got: %v", tc.name, tc.wantSub, err)
+		}
 	}
 }

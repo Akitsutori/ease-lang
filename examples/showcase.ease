@@ -141,9 +141,9 @@ test "Pattern Matching, Lists, where, contains & Loops"
     expect not contains admins "Bob"
 
     nums = range 1 5
-    expect count nums is 5
-    expect first in nums is 1
-    expect first in (nums with 1 = 99) is 99
+    expect size nums is 5
+    expect first nums is 1
+    expect first (update nums 1 99) is 99
     expect sum_squares nums is 55
     expect first_over 3 nums is 4
 
@@ -152,14 +152,14 @@ test "Pattern Matching, Lists, where, contains & Loops"
         name = "Bob", role = "member", points = 25
     end
     boosted = update roster with points = it.points + 5
-    expect (first in boosted).points is 15
-    expect (at 2 in boosted).points is 30
-    high = boosted where it.points >= 20
-    expect count high is 1
-    expect (first in high).name is "Bob"
+    expect (first boosted).points is 15
+    expect (get boosted 2).points is 30
+    high = filter boosted where it.points >= 20
+    expect size high is 1
+    expect (first high).name is "Bob"
     admins = update roster where it.role is "admin" with points = it.points + 100
-    expect (first in admins).points is 110
-    expect (at 2 in admins).points is 25
+    expect (first admins).points is 110
+    expect (get admins 2).points is 25
 end
 
 test "JSON Boundaries, Fallbacks & Concurrency"

@@ -112,8 +112,6 @@ func (v *typeValidator) exprContainsSpawn(e Expr, visited map[string]bool) bool 
 		return v.exprContainsSpawn(ex.Target, visited)
 	case *LookupExpr:
 		return v.exprContainsSpawn(ex.Target, visited) || v.exprContainsSpawn(ex.Index, visited) || v.exprContainsSpawn(ex.Fallback, visited)
-	case *CountInExpr:
-		return v.exprContainsSpawn(ex.Item, visited) || v.exprContainsSpawn(ex.Target, visited)
 	case *SequenceExpr:
 		for _, el := range ex.Elements {
 			if v.exprContainsSpawn(el, visited) {
@@ -124,11 +122,8 @@ func (v *typeValidator) exprContainsSpawn(e Expr, visited map[string]bool) bool 
 		if v.exprContainsSpawn(ex.Base, visited) {
 			return true
 		}
-		for _, ent := range ex.Entries {
-			if ent.Field == "" && v.exprContainsSpawn(ent.Key, visited) {
-				return true
-			}
-			if v.exprContainsSpawn(ent.Value, visited) {
+		for _, u := range ex.Updates {
+			if v.exprContainsSpawn(u.Value, visited) {
 				return true
 			}
 		}
@@ -150,7 +145,7 @@ func (v *typeValidator) exprContainsSpawn(e Expr, visited map[string]bool) bool 
 			return true
 		}
 	case *UpdateExpr:
-		if v.exprContainsSpawn(ex.Target, visited) || v.exprContainsSpawn(ex.Where, visited) {
+		if v.exprContainsSpawn(ex.Target, visited) || v.exprContainsSpawn(ex.Where, visited) || v.exprContainsSpawn(ex.Index, visited) || v.exprContainsSpawn(ex.Val, visited) {
 			return true
 		}
 		for _, u := range ex.Updates {

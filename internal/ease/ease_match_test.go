@@ -142,7 +142,7 @@ end
 
 raw_lines = sequence "INFO: booted", "noise line", "ERR: disk full", "WARN: low mem"
 entries = extract_errors raw_lines
-errs = entries where it.level is "ERR"
+errs = filter entries where it.level is "ERR"
 bumped = update errs with idx = it.idx + 100
 
 labeled = match raw_lines
@@ -155,17 +155,17 @@ only_missing = match raw_lines
 end
 
 test "list extraction and transformations"
-  expect count entries is 3
-  expect (first in entries).idx is 1
-  expect (at 2 in entries).idx is 3
-  expect (at 2 in entries).level is "ERR"
-  expect (at 2 in entries).msg is "disk full"
-  expect (first in bumped).idx is 103
-  expect count errs is 1
-  expect count labeled is 4
-  expect at 2 in labeled is "skip:2"
-  expect at 3 in labeled is "3:ERR: disk full=>disk full"
-  expect count only_missing is 0
+  expect size entries is 3
+  expect (first entries).idx is 1
+  expect (get entries 2).idx is 3
+  expect (get entries 2).level is "ERR"
+  expect (get entries 2).msg is "disk full"
+  expect (first bumped).idx is 103
+  expect size errs is 1
+  expect size labeled is 4
+  expect get labeled 2 is "skip:2"
+  expect get labeled 3 is "3:ERR: disk full=>disk full"
+  expect size only_missing is 0
 end
 `
 		report, err := RunChecks(src)
@@ -317,7 +317,7 @@ end
 			t.Fatalf("expected step limit error on pathological backtracking, got: %v", err)
 		}
 
-		// Missing else on untyped text param caught at runtime in MatchExpr
+		// Missing else on untyped text param caught get MatchExpr runtime
 		missingElseDyn := `
 to run_match x
   res = match x

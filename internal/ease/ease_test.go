@@ -467,7 +467,7 @@ empty_scores = sequence of number
 empty_cloud  = sequence of particle
 
 to update_particles items dt
-    total = count items
+    total = size items
     -> total + dt
 end
 
@@ -488,17 +488,17 @@ end
 
 test
     expect empty_scores is sequence
-    expect count empty_scores is 0
-    expect count empty_cloud is 0
+    expect size empty_scores is 0
+    expect size empty_cloud is 0
     expect stepped is 1
-    expect count cloud is 2
-    expect (first in cloud).vx is 5
-    expect (first in cloud).state is "active"
-    expect (at 2 in cloud).x is 10
-    expect (at 2 in cloud).life is 5
+    expect size cloud is 2
+    expect (first cloud).vx is 5
+    expect (first cloud).state is "active"
+    expect (get cloud 2).x is 10
+    expect (get cloud 2).life is 5
     expect scores is sequence 10, 25, 40
-    expect first in names is "Aria"
-    expect at 2 in names is "Ben"
+    expect first names is "Aria"
+    expect get names 2 is "Ben"
     expect sum_x is 10
 end
 `
@@ -980,7 +980,7 @@ end
 
 func TestLargeInputsAndResourceLimitsIssue13(t *testing.T) {
 	// 1. Huge `range 1 1000000000` must fail with RuntimeError instead of Go OOM.
-	_, err := EvalProgram("xs = range 1 1000000000\nsay count xs\n", &bytes.Buffer{})
+	_, err := EvalProgram("xs = range 1 1000000000\nsay size xs\n", &bytes.Buffer{})
 	var easeErr *EaseError
 	if !errors.As(err, &easeErr) || easeErr.Stage != "RuntimeError" || !strings.Contains(easeErr.Message, "range too large") {
 		t.Fatalf("expected RuntimeError 'range too large', got: %v", err)
@@ -1377,7 +1377,7 @@ end
 b1 = pouch with items = pouch.items
 b2 = pouch with items = pouch.items
 items1 = append b1.items 3
-say "{count items1}-{count b2.items}-{count pouch.items}"
+say "{size items1}-{size b2.items}-{size pouch.items}"
 `
 	var listOut bytes.Buffer
 	if _, err := EvalProgram(listDefaultSrc, &listOut); err != nil {
@@ -1421,22 +1421,22 @@ items = sequence of item with
 end
 
 for each in items
-    say "{it.index}:{(at it.index in items).label}"
+    say "{it.index}:{(get items it.index).label}"
 end
 
 # Fibonacci with loop range 1 100, seq.(it.index - 1), and check -> end
 seq = sequence 0, 1
 for each in range 1 100
     if it.index <= 2
-        say "seed:{at it.index in seq}"
+        say "seed:{get seq it.index}"
     else
-        next = at it.index - 1 in seq + at it.index - 2 in seq
+        next = (get seq (it.index - 1)) + (get seq (it.index - 2))
         if next > 25 -> stop
         seq = append seq next
     end
 end
-say count seq
-say at count seq in seq
+say size seq
+say get seq size seq
 `
 	var out bytes.Buffer
 	if _, err := EvalProgram(happySrc, &out); err != nil {
@@ -1473,9 +1473,9 @@ for each in range 1 2
         pairs = append pairs "{outer}:{it}:{it.index}"
     end
 end
-say count pairs
-say first in pairs
-say at 2 in pairs
+say size pairs
+say first pairs
+say get pairs 2
 `
 	var out2 bytes.Buffer
 	if _, err := EvalProgram(nestedAndFnSrc, &out2); err != nil {
@@ -1652,8 +1652,8 @@ for each in range 1 3 say it end
 		},
 		{
 			name: "func collides with builtin",
-			src:  "to count x\n  -> x\nend\n",
-			want: "Cannot define function \"count\": it conflicts with a built-in function",
+			src:  "to size x\n  -> x\nend\n",
+			want: "Cannot define function \"size\": it conflicts with a built-in function",
 		},
 		{
 			name: "param collides with function",
@@ -1680,7 +1680,7 @@ say (sequence 10, 7) % (sequence 3, 4)
 
 seq = sequence 1, 1
 for each in range 1 3
-    next = (last in seq) + (at (count seq) - 1 in seq)
+    next = (last seq) + (get seq ((size seq) - 1))
     seq = append seq next
 end
 say seq
@@ -1965,16 +1965,16 @@ test "where filters and batch-with using it"
         id = 4, status = "paid", amount = 150
     end
 
-    # Single-line where inside test assertion (no parens needed around where-clause!)
-    expect orders where it.status is "paid" and it.amount > 50 is expected_orders
+    # Single-line where inside test assertion
+    expect (filter orders where it.status is "paid" and it.amount > 50) is expected_orders
 
     # Multi-line where block with it.index
-    tail_paid = orders where
+    tail_paid = filter orders where
         it.status is "paid"
         it.index >= 4
     end
-    expect count tail_paid is 1
-    expect (first in tail_paid).id is 4
+    expect size tail_paid is 1
+    expect (first tail_paid).id is 4
 
     # Union narrowing inside where
     e1 = ErrorMessage with code = 404, message = "Not Found"
@@ -1984,9 +1984,9 @@ test "where filters and batch-with using it"
     items = append items e1
     items = append items e2
 
-    server_errs = items where it is ErrorMessage and it.code >= 500
-    expect count server_errs is 1
-    expect first in server_errs is e2
+    server_errs = filter items where it is ErrorMessage and it.code >= 500
+    expect size server_errs is 1
+    expect first server_errs is e2
 
     # Batch update using it and it.index
     cloud = sequence of particle with
@@ -1994,13 +1994,13 @@ test "where filters and batch-with using it"
         x = 20, vx = -3
     end
     moved = update cloud with x = it.x + it.vx
-    expect (first in moved).x is 15
-    expect (at 2 in moved).x is 17
-    expect (first in cloud).x is 10
+    expect (first moved).x is 15
+    expect (get moved 2).x is 17
+    expect (first cloud).x is 10
 
     indexed = update cloud with x = it.index * 100
-    expect (first in indexed).x is 100
-    expect (at 2 in indexed).x is 200
+    expect (first indexed).x is 100
+    expect (get indexed 2).x is 200
 end
 `
 	report, err := RunChecks(src)
@@ -2018,12 +2018,12 @@ end
 	}{
 		{
 			name: "where condition not boolean",
-			src:  "say (sequence 1, 2) where it + 1\n",
+			src:  "say filter (sequence 1, 2) where it + 1\n",
 			want: "'where' requires a condition (e.g. 'x > 0' or 'x is ...'), got number",
 		},
 		{
 			name: "where on non-list",
-			src:  "say 42 where it > 0\n",
+			src:  "say filter 42 where it > 0\n",
 			want: "Cannot use 'where' on",
 		},
 		{
@@ -2131,9 +2131,9 @@ test "math, text, and slice built-ins"
   expect (slice nums 1 1) is (sequence 10)
   expect (slice nums -5 2) is (sequence 10, 20)
   expect (slice nums 2 99) is (sequence 20, 30, 40)
-  expect (slice nums 3 1) is (sequence 0) where it > 0
-  expect (slice nums 0 0) is (sequence 0) where it > 0
-  expect (slice nums 5 9) is (sequence 0) where it > 0
+  expect (slice nums 3 1) is (filter (sequence 0) where it > 0)
+  expect (slice nums 0 0) is (filter (sequence 0) where it > 0)
+  expect (slice nums 5 9) is (filter (sequence 0) where it > 0)
   expect (slice txt 1 4) is "äöü€"
   expect (slice txt 1 1) is "ä"
   expect (slice txt -1 2) is "äö"
@@ -2205,7 +2205,7 @@ func TestNotTypecheckAndCanonicalAsConversions(t *testing.T) {
 		"if not 42\n  say 1\nend\n",
 		"if not \"hi\"\n  say 1\nend\n",
 		"x = 1\nif not x\n  say 1\nend\n",
-		"if not (count (sequence 1, 2))\n  say 1\nend\n",
+		"if not (size (sequence 1, 2))\n  say 1\nend\n",
 	} {
 		if _, err := ParseProgram(bad); err == nil || !strings.Contains(err.Error(), "'not' requires a condition") {
 			t.Fatalf("expected static TypeError for %q, got: %v", bad, err)
@@ -2411,14 +2411,14 @@ to book_seat ok
 end
 
 to first_row hall
-    -> first in hall.rows
+    -> first hall.rows
 end
 
 test "if effect blocks and union narrowing in test blocks"
     r1 = book_seat 1
     expect r1 is CinemaHall
     expect first_row r1 is 10
-    expect at 2 in r1.rows is 20
+    expect get r1.rows 2 is 20
 
     r2 = book_seat 0
     if r2 is BookingRejected
@@ -2501,7 +2501,7 @@ to extract_age raw returns number
     -> raw
 end
 raw = '{"age":"not_a_number"}' as json
-say extract_age (at "age" in raw)
+say extract_age (get raw "age")
 `
 	if _, err := ParseProgram(src); err != nil {
 		t.Fatalf("ParseProgram failed: %v", err)
@@ -2522,7 +2522,7 @@ def item
 end
 
 to sum_catalog returns number
-    -> (first in catalog).val + (at 2 in catalog).val + A
+    -> (first catalog).val + (get catalog 2).val + A
 end
 
 def catalog = sequence of item with
@@ -2596,7 +2596,7 @@ users = sequence of user with
     name = "Eve", age = 25
 end
 
-names = for each in users where it.age >= 18 -> "{it.index}:{it.name}"
+names = for each in (filter users where it.age >= 18) -> "{it.index}:{it.name}"
 doubled = for each in range 1 4 -> it * 2
 empty_proj = for each in (sequence of user) -> it.name
 matrix = sequence (sequence 1, 2), (sequence 3, 4)
@@ -2607,7 +2607,7 @@ end
 
 to count_doubled row
     d = for each in row -> it * 2
-    -> count d
+    -> size d
 end
 
 nested = for each in matrix -> scale_row it
@@ -2615,9 +2615,9 @@ outer_idx = for each in matrix -> (count_doubled it) + it.index
 
 say join names ","
 say sum doubled
-say count empty_proj
-say at 2 in (at 2 in nested)
-say at 2 in outer_idx
+say size empty_proj
+say get (get nested 2) 2
+say get outer_idx 2
 `
 	if _, err := ParseProgram(src); err != nil {
 		t.Fatalf("ParseProgram failed: %v", err)

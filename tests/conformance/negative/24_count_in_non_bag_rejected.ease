@@ -1,4 +1,4 @@
-# expect: TypeError:
+# expect: TypeError: 'count' cannot be used on a set
 s = set 1, 2
-n = count 1 in s
+n = count s 1
 say n

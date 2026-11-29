@@ -64,10 +64,10 @@ test "functions, return contracts, void early return, and recursion"
     expect route_alert a2 is "ticket"
     expect route_alert a3 is "page"
     expect route_alert a4 is "log"
-    expect count built is 2
-    expect (at 2 in built).id is 2
+    expect size built is 2
+    expect (get built 2).id is 2
     expect fact 5 is 120
     expect label_ok a2 is "#2:high"
 end
 
-say "{zero_arg}|{route_alert a2}|{fact 5}|{count built}|{label_ok a1}"
+say "{zero_arg}|{route_alert a2}|{fact 5}|{size built}|{label_ok a1}"

@@ -417,52 +417,49 @@ func indexOutOfRangeError(kind, emptyLabel string, idx, length, line, col int, s
 	return newError("RuntimeError", line, col, source, msg, hint)
 }
 
-func (ev *Evaluator) cloneSequenceWithUpdates(lv *SequenceValue, entries []WithEntry, env *Env) (*SequenceValue, error) {
-	cur := lv
-	for _, entry := range entries {
-		idxVal, err := ev.EvalExpr(entry.Key, env)
-		if err != nil {
-			return nil, err
-		}
-		idxFloat, ok := idxVal.(float64)
-		if !ok || math.IsNaN(idxFloat) || math.IsInf(idxFloat, 0) || math.Trunc(idxFloat) != idxFloat {
-			return nil, newError(
-				"RuntimeError",
-				entry.Line,
-				entry.Col,
-				ev.source,
-				fmt.Sprintf("Sequence index must be an integer, got %s", FormatValue(idxVal)),
-				"Use 1-based integer indices, e.g. xs with 1 = val or xs with i + 1 = val.",
-			)
-		}
-		if idxFloat < 1 || idxFloat > float64(cur.Len()) {
-			idxInt := int(idxFloat)
-			if idxFloat < float64(math.MinInt) || idxFloat > float64(math.MaxInt) {
-				idxInt = math.MaxInt
-			}
-			return nil, indexOutOfRangeError("Sequence", "sequence is empty", idxInt, cur.Len(), entry.Line, entry.Col, ev.source)
-		}
-		idx := int(idxFloat)
-		newVal, err := ev.EvalExpr(entry.Value, env)
-		if err != nil {
-			return nil, err
-		}
-		if err := ev.checkNotConditionValue(newVal, entry.Line, entry.Col); err != nil {
-			return nil, err
-		}
-		if cur.ElemType != "" && !matchesListElemType(newVal, cur.ElemType, ev.global) {
-			return nil, newError(
-				"TypeError",
-				entry.Line,
-				entry.Col,
-				ev.source,
-				fmt.Sprintf("Cannot assign %s to element %d of sequence of %s", structuredTypeName(newVal), idx, cur.ElemType),
-				fmt.Sprintf("This sequence requires elements of type %q.", cur.ElemType),
-			)
-		}
-		cur = cur.Set(idx-1, newVal)
+func (ev *Evaluator) evalSequencePosUpdate(lv *SequenceValue, posExpr, valExpr Expr, env *Env, line, col int) (*SequenceValue, error) {
+	idxVal, err := ev.EvalExpr(posExpr, env)
+	if err != nil {
+		return nil, err
 	}
-	return cur, nil
+	idxFloat, ok := idxVal.(float64)
+	if !ok || math.IsNaN(idxFloat) || math.IsInf(idxFloat, 0) || math.Trunc(idxFloat) != idxFloat {
+		pLine, pCol := posExpr.Pos()
+		return nil, newError(
+			"RuntimeError",
+			pLine,
+			pCol,
+			ev.source,
+			fmt.Sprintf("Sequence index must be an integer, got %s", FormatValue(idxVal)),
+			"Use 1-based integer indices, e.g. update xs 1 val or update xs (i + 1) val.",
+		)
+	}
+	if idxFloat < 1 || idxFloat > float64(lv.Len()) {
+		idxInt := int(idxFloat)
+		if idxFloat < float64(math.MinInt) || idxFloat > float64(math.MaxInt) {
+			idxInt = math.MaxInt
+		}
+		return nil, indexOutOfRangeError("Sequence", "sequence is empty", idxInt, lv.Len(), line, col, ev.source)
+	}
+	idx := int(idxFloat)
+	newVal, err := ev.EvalExpr(valExpr, env)
+	if err != nil {
+		return nil, err
+	}
+	if err := ev.checkNotConditionValue(newVal, line, col); err != nil {
+		return nil, err
+	}
+	if lv.ElemType != "" && !matchesListElemType(newVal, lv.ElemType, ev.global) {
+		return nil, newError(
+			"TypeError",
+			line,
+			col,
+			ev.source,
+			fmt.Sprintf("Cannot assign %s to element %d of sequence of %s", structuredTypeName(newVal), idx, lv.ElemType),
+			fmt.Sprintf("This sequence requires elements of type %q.", lv.ElemType),
+		)
+	}
+	return lv.Set(idx-1, newVal), nil
 }
 
 func (ev *Evaluator) cloneRecordWithUpdates(rec *RecordValue, updates []WithFieldUpdate, env *Env) (*RecordValue, error) {

@@ -81,8 +81,8 @@ func TestUTF8ValidationNFCAndTextBuiltins(t *testing.T) {
 		"    nfd = \"a\u0308\"\n" +
 		"    nfc = \"ä\"\n" +
 		"    expect nfd is nfc\n" +
-		"    expect count nfd is 1\n" +
-		"    expect first in nfd is \"ä\"\n\n" +
+		"    expect size nfd is 1\n" +
+		"    expect first nfd is \"ä\"\n\n" +
 		"    # contains as condition in if, where, and test (including is error)\n" +
 		"    expect classify_msg \"status: ok\" is \"accepted\"\n" +
 		"    expect classify_msg \"status: fail\" is \"rejected\"\n" +
@@ -93,9 +93,9 @@ func TestUTF8ValidationNFCAndTextBuiltins(t *testing.T) {
 		"        email = \"ada@example.com\"\n" +
 		"        email = \"bob@other.org\"\n" +
 		"    end\n" +
-		"    matched = users where contains it.email \"@example.com\"\n" +
-		"    expect count matched is 1\n" +
-		"    expect (first in matched).email is \"ada@example.com\"\n\n" +
+		"    matched = filter users where contains it.email \"@example.com\"\n" +
+		"    expect size matched is 1\n" +
+		"    expect (first matched).email is \"ada@example.com\"\n\n" +
 		"    expect replace \"abc\" \"\" \"x\" is error\n" +
 		"    expect join (sequence 1, 2) \",\" is error\n" +
 		"end\n"
@@ -234,30 +234,30 @@ test "load, save, bytes, and CSV boundary mapping"
 
     # 3. CSV boundary mapping with mixed/non-ASCII headers (index + dynamic key)
     raw_rows = load %q as csv
-    expect count raw_rows is 2
-    expect at "Product Name" in (first in raw_rows) is "Mechanical Keyboard"
-    expect at "单价 (EUR)" in (first in raw_rows) is "89.50"
+    expect size raw_rows is 2
+    expect get (first raw_rows) "Product Name" is "Mechanical Keyboard"
+    expect get (first raw_rows) "单价 (EUR)" is "89.50"
 
     entries = sequence of sales_entry
     for each in raw_rows
         entry = sales_entry with
-            product = at 1 in it
-            price   = at 2 in it as number
-            status  = at 3 in it as sale_status
+            product = get it 1
+            price   = get it 2 as number
+            status  = get it 3 as sale_status
         end
         entries = append entries entry
     end
 
-    paid = entries where it.status is "paid"
-    expect count paid is 1
-    expect (first in paid).product is "Mechanical Keyboard"
-    expect (first in paid).price is 89.5
+    paid = filter entries where it.status is "paid"
+    expect size paid is 1
+    expect (first paid).product is "Mechanical Keyboard"
+    expect (first paid).price is 89.5
 
     # 4. Direct CSV cast (`+"`as sales_entry`"+`) converts CSV numeric cells
     clean_rows = load %q as csv
     direct_entries = clean_rows as sales_entry
-    expect count direct_entries is 2
-    expect (first in direct_entries).price is 89.5
+    expect size direct_entries is 2
+    expect (first direct_entries).price is 89.5
 
     # 5. Negative runtime assertions
     expect load %q is error
@@ -267,8 +267,8 @@ test "load, save, bytes, and CSV boundary mapping"
     expect load %q as csv is error
     nan_rows = load %q as csv
     expect nan_rows as sales_entry is error
-    expect at 99 in (first in raw_rows) is error
-    expect at "missing" in (first in raw_rows) is error
+    expect get (first raw_rows) 99 is error
+    expect get (first raw_rows) "missing" is error
     expect save %q (sequence -1) as bytes is error
     expect save %q (sequence 256) as bytes is error
     expect save %q (sequence 1.5) as bytes is error
@@ -375,7 +375,7 @@ inv2 = billing.invoice with id = "INV-1", net = 100
 
 raw = '[{"id": "INV-2", "net": 200, "state": "paid"}]' as json
 typed_list = raw as billing.invoice
-first = first in typed_list
+first_item = first typed_list
 
 res = (billing.invoice with id = "INV-3", net = 50) as billing.outcome
 res_label = ""
@@ -395,7 +395,7 @@ end
 if inv is inv2
   say "inv_eq_ok"
 end
-if first.state is "paid"
+if first_item.state is "paid"
   say "first_paid_ok"
 end
 say res_label
@@ -406,7 +406,7 @@ say helper:double_rate
 test "main checks pass without running billing's failing test"
   expect inv is billing.invoice
   expect inv is inv2
-  expect first.state is "paid"
+  expect first_item.state is "paid"
   expect billing:total inv is 119
   expect billing:apply_tax 100 0.25 is 125
   expect helper:double_rate is 20
@@ -566,8 +566,8 @@ end
 	}
 
 	// 5. Final line without trailing newline is read normally by `ask`; only the subsequent `ask` triggers EOF.
-	noNewlineSrc := `first = ask ""
-say first
+	noNewlineSrc := `first_line = ask ""
+say first_line
 second = ask ""
 `
 	var noNLOut bytes.Buffer
@@ -657,8 +657,8 @@ func TestSystemModuleArgsExitAndImmutability(t *testing.T) {
 	modPath := filepath.Join(dir, "cli_mod.ease")
 	modSrc := `import system
 to first_arg
-    if count system.arguments is 0 -> ""
-    -> first in system.arguments
+    if size system.arguments is 0 -> ""
+    -> first system.arguments
 end
 `
 	if err := os.WriteFile(modPath, []byte(modSrc), 0o644); err != nil {
@@ -667,8 +667,8 @@ end
 	mainPath := filepath.Join(dir, "main.ease")
 	mainSrc := `import system
 import "./cli_mod.ease" as cli
-say count system.arguments
-say at 2 in system.arguments
+say size system.arguments
+say get system.arguments 2
 say cli:first_arg
 `
 	var out bytes.Buffer
@@ -786,7 +786,7 @@ test "system:run captures exit 0, non-zero process_report, and rejects invalid c
     bad_rep = system:run bad_sub
     expect bad_rep is system.process_report
     expect bad_rep.code > 0
-    expect count bad_rep.stderr > 0
+    expect size bad_rep.stderr > 0
 
     # Programmer/OS errors raise RuntimeError
     expect system:run system.command is error

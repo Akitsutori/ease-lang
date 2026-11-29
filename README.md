@@ -100,7 +100,7 @@ def guest_note
     fee    = 0
 end
 
-orders = list as guest_note with
+orders = sequence of guest_note with
     room = 301, kind = "towels"
     room = 302, kind = "late_checkout"
     room = 305, kind = "extra_pillow"
@@ -160,9 +160,9 @@ test "late-night HTTP switchboard handles parallel callers cleanly"
         -> network:fetch phone it
     end
 
-    expect (first in replies) is (desk_status as json)
-    expect (at 2 in replies) is "Wake-up call set for room 402 in 15m"
-    expect (at 3 in replies) is ""
+    expect (first replies) is (desk_status as json)
+    expect (get replies 2) is "Wake-up call set for room 402 in 15m"
+    expect (get replies 3) is ""
     close requests
 end
 ```

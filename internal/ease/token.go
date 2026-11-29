@@ -32,7 +32,10 @@ const (
 	TOK_LOOP    TokenType = "loop"
 	TOK_FOR     TokenType = "for"
 	TOK_IN      TokenType = "in"
-	TOK_AT      TokenType = "at"
+	TOK_FIRST   TokenType = "first"
+	TOK_LAST    TokenType = "last"
+	TOK_GET     TokenType = "get"
+	TOK_FILTER  TokenType = "filter"
 	TOK_SWARM   TokenType = "swarm"
 	TOK_SPAWN   TokenType = "spawn"
 	TOK_INBOX   TokenType = "inbox"
@@ -92,7 +95,10 @@ var keywords = map[string]TokenType{
 	"loop":     TOK_LOOP,
 	"for":      TOK_FOR,
 	"in":       TOK_IN,
-	"at":       TOK_AT,
+	"first":    TOK_FIRST,
+	"last":     TOK_LAST,
+	"get":      TOK_GET,
+	"filter":   TOK_FILTER,
 	"swarm":    TOK_SWARM,
 	"spawn":    TOK_SPAWN,
 	"inbox":    TOK_INBOX,

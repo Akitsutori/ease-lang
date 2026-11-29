@@ -67,9 +67,9 @@ test "import network, fetch/send interface & form vs. content"
         kind = "key", key = "Enter"
         kind = "unknown"
     end
-    expect count events is 3
-    expect describe_event first in events is "click@120,240"
-    expect describe_event at 2 in events is "key:Enter"
+    expect size events is 3
+    expect describe_event (first events) is "click@120,240"
+    expect describe_event (get events 2) is "key:Enter"
 
     # Expliziter zweistufiger Weg: JSON-Parsing -> strikte Strukturprüfung (Pflichtfelder)
     raw_map = '{"id": 42, "name": "Gast", "role": "admin", "ignored": 1}' as json

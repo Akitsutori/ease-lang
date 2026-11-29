@@ -472,11 +472,8 @@ func (v *typeValidator) fieldDirectRecordDeps(f DefField) []string {
 			}
 		case *WithExpr:
 			walkExpr(ex.Base)
-			for _, ent := range ex.Entries {
-				if ent.Field == "" {
-					walkExpr(ent.Key)
-				}
-				walkExpr(ent.Value)
+			for _, u := range ex.Updates {
+				walkExpr(u.Value)
 			}
 		case *LookupExpr:
 			walkExpr(ex.Target)

@@ -40,9 +40,9 @@ end
 test "swarm loop inline/block and inbox/spawn/take/stop"
     expect inline_swarm is sequence 3, 6, 9, 12
     expect block_swarm is sequence 1, 20, 3, 4
-    expect count collected is 2
-    expect (first in collected).val is 20
-    expect (at 2 in collected).val is 30
+    expect size collected is 2
+    expect (first collected).val is 20
+    expect (get collected 2).val is 30
 end
 
-say "{sum inline_swarm}|{sum block_swarm}|{(at 2 in collected).val}"
+say "{sum inline_swarm}|{sum block_swarm}|{(get collected 2).val}"

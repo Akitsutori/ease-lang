@@ -32,23 +32,23 @@ test "swarm loop transforms, guards, scoping, and downstream type inference"
   end
 
   summaries = shipping_costs orders
-  expect count summaries is 3
-  expect (first in summaries).id is 10
-  expect (first in summaries).cost is 5.9
-  expect (at 2 in summaries).id is 20
-  expect (at 2 in summaries).cost is 0
-  expect (at 3 in summaries).cost is 0
+  expect size summaries is 3
+  expect (first summaries).id is 10
+  expect (first summaries).cost is 5.9
+  expect (get summaries 2).id is 20
+  expect (get summaries 2).cost is 0
+  expect (get summaries 3).cost is 0
 
-  free = summaries where it.cost is 0
-  expect count free is 2
+  free = filter summaries where it.cost is 0
+  expect size free is 2
 
   doubled = double_range 4
   expect doubled is sequence 3, 5, 7, 9
   expect sum doubled is 24
 
-  # Parenthesized swarm loop with postfix where & outer read-only variable
+  # Parenthesized swarm loop with filter & outer read-only variable
   factor = 10
-  filtered = (swarm for each in range 1 5
+  filtered = filter (swarm for each in range 1 5
     -> it * factor
   end) where it >= 30
   expect filtered is sequence 30, 40, 50
@@ -71,5 +71,5 @@ test "swarm loop transforms, guards, scoping, and downstream type inference"
   empty = swarm for each in (sequence of number)
     -> it + 1
   end
-  expect count empty is 0
+  expect size empty is 0
 end

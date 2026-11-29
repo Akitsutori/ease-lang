@@ -116,9 +116,9 @@ func TestDAPBreakpointContinueAndArgs(t *testing.T) {
 	dir := t.TempDir()
 	progPath := filepath.Join(dir, "app.ease")
 	src := `import system
-count_args = count system.arguments
-first = first in system.arguments
-say "args={count_args}:{first}"
+count_args = size system.arguments
+first_arg = first system.arguments
+say "args={count_args}:{first_arg}"
 `
 	if err := os.WriteFile(progPath, []byte(src), 0o644); err != nil {
 		t.Fatal(err)

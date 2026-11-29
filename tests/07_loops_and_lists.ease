@@ -32,25 +32,25 @@ end
 
 test "Listen, Schleifen & Verzweigungen"
     scores = sequence 10, 25, 40
-    expect first in scores is 10
-    expect count scores is 3
+    expect first scores is 10
+    expect size scores is 3
     expect (slice scores 1 2) is sequence 10, 25
 
-    updated_scores = scores with 2 = 99
+    updated_scores = update scores 2 99
     expect updated_scores is sequence 10, 99, 40
-    expect at 2 in scores is 25
+    expect get scores 2 is 25
 
     empty_nums = sequence of number
     expect empty_nums is sequence
-    expect count empty_nums is 0
+    expect size empty_nums is 0
 
     cloud = sequence of particle with
         x = 0, vx = 5, life = 20
         x = 10, vx = 2, life = 5
     end
-    expect count cloud is 2
-    expect (first in cloud).vx is 5
-    expect (at 2 in cloud).state is "active"
+    expect size cloud is 2
+    expect (first cloud).vx is 5
+    expect (get cloud 2).state is "active"
 
     sum_x = 0
     for each in cloud
@@ -76,14 +76,14 @@ test "Listen, Schleifen & Verzweigungen"
     expect classify 0 is "nicht-positiv"
 
     moved = update cloud with x = it.x + it.vx
-    expect (first in moved).x is 5
-    expect (at 2 in moved).x is 12
+    expect (first moved).x is 5
+    expect (get moved 2).x is 12
 
     active_moved = update cloud where it.vx >= 5 with life = it.life - 5
-    expect (first in active_moved).life is 15
-    expect (at 2 in active_moved).life is 5
+    expect (first active_moved).life is 15
+    expect (get active_moved 2).life is 5
 
-    fast = cloud where it.vx >= 5
-    expect count fast is 1
-    expect (first in fast).vx is 5
+    fast = filter cloud where it.vx >= 5
+    expect size fast is 1
+    expect (first fast).vx is 5
 end

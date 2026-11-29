@@ -62,8 +62,8 @@ items = swarm for each in range 0 3
   -> fetch_item it
 end
 
-say "count={count items}"
-say "ids={(first in items).id},{(at 2 in items).id},{(at 3 in items).id},{(at 4 in items).id}"
+say "count={size items}"
+say "ids={(first items).id},{(get items 2).id},{(get items 3).id},{(get items 4).id}"
 `, srv.URL)
 
 		var out bytes.Buffer
@@ -123,8 +123,8 @@ test "guards, nesting, and fast paths"
   costs = calc_shipping orders
   expect costs is sequence 5.9, 0, 0
 
-  # Parenthesized expression + postfix where
-  big = (swarm for each in range 1 5
+  # Parenthesized expression + filter
+  big = filter (swarm for each in range 1 5
     -> it * it
   end) where it > 10
   expect big is sequence 16, 25
@@ -133,7 +133,7 @@ test "guards, nesting, and fast paths"
   empty_res = swarm for each in (sequence of number)
     -> it + 1
   end
-  expect count empty_res is 0
+  expect size empty_res is 0
 
   one_res = swarm for each in (sequence 7)
     if it is 7 -> 70
@@ -209,7 +209,7 @@ out = swarm for each in range 1 200
   -> Point with x = it, label = "odd"
 end
 
-say "{count out}|{(first in out).x}|{(at 2 in out).label}|{count shared}"
+say "{size out}|{(first out).x}|{(get out 2).label}|{size shared}"
 `
 		var out bytes.Buffer
 		if _, err := EvalProgram(src, &out); err != nil {
@@ -271,7 +271,7 @@ end
 res = swarm for each in range 1 3
   -> Item with code = it
 end
-bad = res where it.missing is 1
+bad = filter res where it.missing is 1
 `,
 			wantSub: `Item has no field "missing"`,
 		},

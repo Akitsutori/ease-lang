@@ -4,7 +4,7 @@ test "synth.melody defaults and empty melody"
     m = synth.melody
     expect m.bpm is 120
     expect m.wave is "triangle"
-    expect count m.notes is 0
+    expect size m.notes is 0
 
     synth:play m
     expect (synth:play m) is not error

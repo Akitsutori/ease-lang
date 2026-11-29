@@ -27,7 +27,6 @@ type Parser struct {
 	disallowAs         bool
 	disallowWhere      bool
 	disallowWith       bool
-	disallowIn         bool
 	arrowLine          int
 	inCallArg          bool
 	inTestBlock        bool
@@ -208,7 +207,7 @@ func parseProgramWithContext(source, sourcePath string, seen map[string]bool, ac
 
 func isFieldIdentToken(t TokenType) bool {
 	switch t {
-	case TOK_IDENT, TOK_NUMBER_KW, TOK_TEXT, TOK_SEQUENCE_KW, TOK_SET_KW, TOK_BAG_KW:
+	case TOK_IDENT, TOK_NUMBER_KW, TOK_TEXT, TOK_SEQUENCE_KW, TOK_SET_KW, TOK_BAG_KW, TOK_FIRST, TOK_LAST, TOK_GET:
 		return true
 	default:
 		return false
@@ -504,7 +503,7 @@ func (p *Parser) checkNoFieldOrIndexAssign(expr Expr) error {
 			eqTok.Col,
 			p.source,
 			"Cannot mutate sequence element in place; sequences in Ease are immutable",
-			"Create an updated copy with 'with': 'xs = xs with <pos> = <value>'.",
+			"Create an updated copy with 'update': 'xs = update xs <pos> <value>'.",
 		)
 	}
 	return nil

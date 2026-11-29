@@ -4,7 +4,7 @@ import system
 
 test "system.ok and deterministic empty system.arguments in ease test"
     expect system.ok is 0
-    expect count system.arguments is 0
+    expect size system.arguments is 0
     expect system.arguments is sequence of text
 end
 
@@ -38,7 +38,7 @@ test "system.command defaults and system:run error validation"
     cmd = system.command with program = "demo"
     expect cmd.timeout is 30
     expect cmd.max_mb is 10
-    expect count cmd.args is 0
+    expect size cmd.args is 0
     expect cmd.dir is ""
 
     expect system:run system.command is error

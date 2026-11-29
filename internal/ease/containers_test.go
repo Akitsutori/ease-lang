@@ -135,35 +135,32 @@ test "Milestone 1 end-to-end semantics"
     expect 42 is not sequence
 
     # 2. first / last / at ... in ... [or ...] on sequence and text
-    expect first in nums is 10
-    expect last in nums is 30
-    expect at 2 in nums is 20
+    expect first nums is 10
+    expect last nums is 30
+    expect get nums 2 is 20
     idx = 1
-    expect at idx + 1 in nums is 20
-    expect at 99 in nums or -1 is -1
-    expect at 99 in nums or -1 + 10 is 9
+    expect get nums (idx + 1) is 20
+    expect get nums 99 or -1 is -1
+    expect get nums 99 or -1 + 10 is 9
     empty = sequence of number
-    expect first in empty or 0 is 0
-    expect last in empty or -5 is -5
-    expect first in empty is error
-    expect at 1.5 in nums or 0 is error
+    expect first empty or 0 is 0
+    expect last empty or -5 is -5
+    expect first empty is error
+    expect get nums 1.5 or 0 is error
 
-    expect first in "äöü" is "ä"
-    expect last in "äöü" is "ü"
-    expect at 2 in "äöü" is "ö"
-    expect at 9 in "äöü" or "?" is "?"
-    expect first in "" or "empty" is "empty"
+    expect first "äöü" is "ä"
+    expect last "äöü" is "ü"
+    expect get "äöü" 2 is "ö"
+    expect get "äöü" 9 or "?" is "?"
+    expect first "" or "empty" is "empty"
 
-    # 3. immutable positional with (literal, var, computed expr, multi-entry, multiline)
-    u1 = nums with 2 = 99
+    # 3. immutable positional update (literal, var, computed expr, chained)
+    u1 = update nums 2 99
     expect u1 is sequence 10, 99, 30
     expect nums is sequence 10, 20, 30
-    u2 = nums with idx = 11, idx + 2 = 33
+    u2 = update (update nums idx 11) (idx + 2) 33
     expect u2 is sequence 11, 20, 33
-    u3 = nums with
-        1 = 100
-        3 = 300
-    end
+    u3 = update (update nums 1 100) 3 300
     expect u3 is sequence 100, 20, 300
 
     # 4. append (single item, including nested sequences) vs concat (two sequences)
@@ -171,8 +168,8 @@ test "Milestone 1 end-to-end semantics"
     expect append (sequence 1, 2) 3 is sequence 1, 2, 3
     matrix = sequence (sequence 1, 2)
     matrix = append matrix (sequence 3, 4)
-    expect count matrix is 2
-    expect at 2 in (at 2 in matrix) is 4
+    expect size matrix is 2
+    expect get (get matrix 2) 2 is 4
 
     # 5. for each in (block + projection) and swarm for each in
     expect double_all nums is sequence 20, 40, 60

@@ -45,7 +45,7 @@ test "batch list fallback conversions and downstream pipelines"
   nums = raw_nums as number or 0
   expect nums is sequence 10, 0, 25, 0
   expect sum nums is 35
-  positive_nums = (sequence "-5", "10", "bad", "30") as number or 0 where it > 0
+  positive_nums = filter ((sequence "-5", "10", "bad", "30") as number or 0) where it > 0
   expect positive_nums is sequence 10, 30
 
   raw_lvls = sequence "INFO", "DEBUG", "ERROR"

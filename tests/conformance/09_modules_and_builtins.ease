@@ -18,12 +18,12 @@ test "file imports and text/reflection builtins"
     expect mh.scale_factor is 3
     expect mh:scaled_sum p is 30
     expect trimmed is "alpha, beta, alpha"
-    expect count parts is 3
+    expect size parts is 3
     expect joined is "alpha-beta-alpha"
     expect uppered is "ALPHA-BETA-ALPHA"
     expect lowered is "alpha-beta-alpha"
     expect p_type is "pair"
-    expect count p_fields is 2
+    expect size p_fields is 2
 end
 
 say "{mh:scaled_sum p}|{lowered}|{p_type}"

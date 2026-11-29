@@ -14,11 +14,11 @@ test "arena 06 hidden verification"
     c2.y is 2
     c2.state is "dead"
     ranks = alive_ranks grid
-    count ranks is 2
-    (first in ranks).x is 2
-    (first in ranks).rank is 21
-    (at 2 in ranks).x is 2
-    (at 2 in ranks).rank is 22
+    size ranks is 2
+    (first ranks).x is 2
+    (first ranks).rank is 21
+    (get ranks 2).x is 2
+    (get ranks 2).rank is 22
     (has_safe_ratio (sequence 4, 0)) is "found"
     (has_safe_ratio (sequence 2, 5)) is "missing"
 end

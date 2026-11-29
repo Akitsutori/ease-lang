@@ -151,7 +151,7 @@ take results
   total_sum = total_sum + it.sum
 end
 close done
-say "{total_sum}|{count base2}"
+say "{total_sum}|{size base2}"
 `
 		var out bytes.Buffer
 		if _, err := EvalProgram(src, &out); err != nil {

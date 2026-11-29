@@ -268,11 +268,8 @@ func (ev *Evaluator) RegisterDeclarations(prog *Program) error {
 			}
 		case *WithExpr:
 			collectDeps(ex.Base, ownerIdx)
-			for _, ent := range ex.Entries {
-				if ent.Field == "" {
-					collectDeps(ent.Key, ownerIdx)
-				}
-				collectDeps(ent.Value, ownerIdx)
+			for _, u := range ex.Updates {
+				collectDeps(u.Value, ownerIdx)
 			}
 		case *LookupExpr:
 			collectDeps(ex.Index, ownerIdx)
@@ -281,6 +278,8 @@ func (ev *Evaluator) RegisterDeclarations(prog *Program) error {
 		case *UpdateExpr:
 			collectDeps(ex.Target, ownerIdx)
 			collectDeps(ex.Where, ownerIdx)
+			collectDeps(ex.Index, ownerIdx)
+			collectDeps(ex.Val, ownerIdx)
 			for _, u := range ex.Updates {
 				collectDeps(u.Value, ownerIdx)
 			}
@@ -1136,28 +1135,6 @@ func (ev *Evaluator) EvalExpr(expr Expr, env *Env) (Value, error) {
 			return NewSequence(e.ElemType, out...), nil
 		}
 
-	case *CountInExpr:
-		itemVal, err := ev.EvalExpr(e.Item, env)
-		if err != nil {
-			return nil, err
-		}
-		targetVal, err := ev.EvalExpr(e.Target, env)
-		if err != nil {
-			return nil, err
-		}
-		bv, ok := targetVal.(*BagValue)
-		if !ok {
-			return nil, newError(
-				"TypeError",
-				e.Line,
-				e.Col,
-				ev.source,
-				fmt.Sprintf("'count <item> in <bag>' requires a bag, got %s", TypeName(targetVal)),
-				"Pass a bag to 'count <item> in <bag>', or use 'contains <s> <item>' on a set.",
-			)
-		}
-		return float64(bv.CountOf(itemVal)), nil
-
 	case *UnaryExpr:
 		right, err := ev.EvalExpr(e.Right, env)
 		if err != nil {
@@ -1282,8 +1259,8 @@ func (ev *Evaluator) EvalExpr(expr Expr, env *Env) (Value, error) {
 						e.Line,
 						e.Col,
 						ev.source,
-						fmt.Sprintf("Cannot read '%s in' from an empty sequence", e.Kind),
-						fmt.Sprintf("Check 'count xs > 0' or provide a fallback: %s in xs or <default>", e.Kind),
+						fmt.Sprintf("Cannot read '%s' from an empty sequence", e.Kind),
+						fmt.Sprintf("Check 'size xs > 0' or provide a fallback: %s xs or <default>", e.Kind),
 					)
 				}
 				if e.Kind == "first" {
@@ -1301,8 +1278,8 @@ func (ev *Evaluator) EvalExpr(expr Expr, env *Env) (Value, error) {
 						e.Line,
 						e.Col,
 						ev.source,
-						fmt.Sprintf("Cannot read '%s in' from an empty text", e.Kind),
-						fmt.Sprintf("Check 'count s > 0' or provide a fallback: %s in s or \"\"", e.Kind),
+						fmt.Sprintf("Cannot read '%s' from an empty text", e.Kind),
+						fmt.Sprintf("Check 'size s > 0' or provide a fallback: %s s or \"\"", e.Kind),
 					)
 				}
 				if e.Kind == "first" {
@@ -1310,11 +1287,11 @@ func (ev *Evaluator) EvalExpr(expr Expr, env *Env) (Value, error) {
 				}
 				return string(runes[len(runes)-1]), nil
 			default:
-				return nil, newError("TypeError", e.Line, e.Col, ev.source, fmt.Sprintf("'%s in' requires a sequence or text, got %s", e.Kind, TypeName(targetVal)), "")
+				return nil, newError("TypeError", e.Line, e.Col, ev.source, fmt.Sprintf("'%s' requires a sequence or text, got %s", e.Kind, TypeName(targetVal)), "")
 			}
 		}
 
-		// Kind == "at"
+		// Kind == "get"
 		idxVal, err := ev.EvalExpr(e.Index, env)
 		if err != nil {
 			return nil, err
@@ -1339,7 +1316,7 @@ func (ev *Evaluator) EvalExpr(expr Expr, env *Env) (Value, error) {
 			}
 			idxFloat, ok := idxVal.(float64)
 			if !ok || math.IsNaN(idxFloat) || math.IsInf(idxFloat, 0) || math.Trunc(idxFloat) != idxFloat {
-				return nil, newError("RuntimeError", e.Line, e.Col, ev.source, fmt.Sprintf("Map lookup key must be text or an integer column index, got %s", FormatValue(idxVal)), "Example: at \"Product Name\" in row or at 1 in row")
+				return nil, newError("RuntimeError", e.Line, e.Col, ev.source, fmt.Sprintf("Map lookup key must be text or an integer column index, got %s", FormatValue(idxVal)), "Example: get row \"Product Name\" or get row 1")
 			}
 			idx := int(idxFloat)
 			if idx < 1 || idx > len(mv.Order) {
@@ -1352,7 +1329,7 @@ func (ev *Evaluator) EvalExpr(expr Expr, env *Env) (Value, error) {
 		}
 		idxFloat, ok := idxVal.(float64)
 		if !ok || math.IsNaN(idxFloat) || math.IsInf(idxFloat, 0) || math.Trunc(idxFloat) != idxFloat {
-			return nil, newError("RuntimeError", e.Line, e.Col, ev.source, fmt.Sprintf("Index must be an integer, got %s", FormatValue(idxVal)), "Use 1-based integer indices starting at 1, e.g. at 1 in xs.")
+			return nil, newError("RuntimeError", e.Line, e.Col, ev.source, fmt.Sprintf("Index must be an integer, got %s", FormatValue(idxVal)), "Use 1-based integer indices starting at 1, e.g. get xs 1.")
 		}
 		idx := int(idxFloat)
 		switch container := targetVal.(type) {
@@ -1374,7 +1351,7 @@ func (ev *Evaluator) EvalExpr(expr Expr, env *Env) (Value, error) {
 			}
 			return string(runes[idx-1]), nil
 		default:
-			return nil, newError("RuntimeError", e.Line, e.Col, ev.source, fmt.Sprintf("Cannot read 'at ... in' from %s", TypeName(targetVal)), "Only sequences, maps, and text support 'at <pos> in <target>'.")
+			return nil, newError("RuntimeError", e.Line, e.Col, ev.source, fmt.Sprintf("Cannot read 'get' from %s", TypeName(targetVal)), "Only sequences, maps, and text support 'get <target> <pos>'.")
 		}
 
 	case *TypeCheckExpr:
@@ -1529,9 +1506,6 @@ func (ev *Evaluator) EvalExpr(expr Expr, env *Env) (Value, error) {
 		if err != nil {
 			return nil, err
 		}
-		if lv, isSeq := baseVal.(*SequenceValue); isSeq {
-			return ev.cloneSequenceWithUpdates(lv, e.Entries, env)
-		}
 		if modVal, isMod := baseVal.(*ModuleValue); isMod {
 			withHint := fmt.Sprintf("Clone a blueprint inside the module, e.g.: %s.invoice with net = 100", modVal.Name)
 			if _, hasSameDef := modVal.Env.Lookup(modVal.Name); hasSameDef {
@@ -1549,34 +1523,34 @@ func (ev *Evaluator) EvalExpr(expr Expr, env *Env) (Value, error) {
 		rec, ok := baseVal.(*RecordValue)
 		if !ok {
 			return nil, newError(
-				"RuntimeError",
+				"TypeError",
 				e.Line,
 				e.Col,
 				ev.source,
 				fmt.Sprintf("Cannot use 'with' on %s", TypeName(baseVal)),
-				"'with' clones a 'def' record or updates a sequence position, e.g.: player with x = 10 or nums with 2 = 99",
+				"'with' is exclusively for 'def' records (e.g. player with x = 10); use 'update <seq> <pos> <val>' for sequences.",
 			)
 		}
-		fieldUpdates := make([]WithFieldUpdate, len(e.Entries))
-		for i, ent := range e.Entries {
-			if ent.Field == "" {
-				return nil, newError(
-					"TypeError",
-					ent.Line,
-					ent.Col,
-					ev.source,
-					fmt.Sprintf("Cannot use index expression in 'with' on record %q", rec.TypeName),
-					fmt.Sprintf("Use named fields on %s, e.g. %s with <field> = <val>.", rec.TypeName, rec.TypeName),
-				)
-			}
-			fieldUpdates[i] = WithFieldUpdate{Line: ent.Line, Col: ent.Col, Name: ent.Field, Value: ent.Value}
-		}
-		return ev.cloneRecordWithUpdates(rec, fieldUpdates, env)
+		return ev.cloneRecordWithUpdates(rec, e.Updates, env)
 
 	case *UpdateExpr:
 		targetVal, err := ev.EvalExpr(e.Target, env)
 		if err != nil {
 			return nil, err
+		}
+		if e.Index != nil {
+			lv, ok := targetVal.(*SequenceValue)
+			if !ok {
+				return nil, newError(
+					"TypeError",
+					e.Line,
+					e.Col,
+					ev.source,
+					fmt.Sprintf("'update <seq> <pos> <val>' requires a sequence, got %s", TypeName(targetVal)),
+					"Pass a sequence to positional 'update', or use 'include'/'exclude' for sets and bags.",
+				)
+			}
+			return ev.evalSequencePosUpdate(lv, e.Index, e.Val, env, e.Line, e.Col)
 		}
 		switch c := targetVal.(type) {
 		case *SequenceValue:

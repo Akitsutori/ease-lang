@@ -285,7 +285,7 @@ func (p *Parser) parsePostfix() (Expr, error) {
 					tok.Col,
 					p.source,
 					"Dot-index access like '.1' or '.(i)' was removed from Ease",
-					"Use 'first in <seq>', 'last in <seq>', or 'at <pos> in <seq>' instead.",
+					"Use 'first <seq>', 'last <seq>', or 'get <seq> <pos>' instead.",
 				)
 			}
 			tok := p.current()
@@ -300,14 +300,25 @@ func (p *Parser) parsePostfix() (Expr, error) {
 		}
 
 		if !p.disallowWith && p.match(TOK_WITH) {
-			var entries []WithEntry
+			var updates []WithFieldUpdate
 			line, col := expr.Pos()
-			appendWithEntry := func() error {
-				entry, err := p.parseWithEntry()
+			appendWithUpdate := func() error {
+				if p.check(TOK_NUMBER) || p.check(TOK_LPAREN) || p.check(TOK_DOT) {
+					tok := p.current()
+					return newError(
+						"SyntaxError",
+						tok.Line,
+						tok.Col,
+						p.source,
+						"'<seq> with <pos> = <val>' was replaced by 'update <seq> <pos> <val>'; 'with' is exclusively for 'def' records",
+						"Example: nums = update nums 2 99",
+					)
+				}
+				upd, err := p.parseWithFieldUpdate()
 				if err != nil {
 					return err
 				}
-				entries = append(entries, entry)
+				updates = append(updates, upd)
 				return nil
 			}
 			if p.match(TOK_NEWLINE) {
@@ -323,7 +334,7 @@ func (p *Parser) parsePostfix() (Expr, error) {
 							"Close every multiline 'with' block with 'end'.",
 						)
 					}
-					if err := appendWithEntry(); err != nil {
+					if err := appendWithUpdate(); err != nil {
 						return nil, err
 					}
 					if err := p.expectStmtEnd("'with' entry"); err != nil {
@@ -336,7 +347,7 @@ func (p *Parser) parsePostfix() (Expr, error) {
 				prevSingleWith := p.inSingleLineWith
 				p.inSingleLineWith = true
 				for {
-					if err := appendWithEntry(); err != nil {
+					if err := appendWithUpdate(); err != nil {
 						p.inSingleLineWith = prevSingleWith
 						return nil, err
 					}
@@ -349,77 +360,20 @@ func (p *Parser) parsePostfix() (Expr, error) {
 					return nil, err
 				}
 			}
-			expr = &WithExpr{posInfo: posInfo{Line: line, Col: col}, Base: expr, Entries: entries}
+			expr = &WithExpr{posInfo: posInfo{Line: line, Col: col}, Base: expr, Updates: updates}
 			continue
 		}
 
-		if !p.disallowWhere && p.match(TOK_WHERE) {
-			line, col := expr.Pos()
-			prevDisallowTopIs := p.disallowTopIs
-			prevStopChainedIs := p.stopChainedIs
-			p.disallowTopIs = false
-
-			var conditions []Expr
-			isBlock := false
-			if p.match(TOK_NEWLINE) {
-				isBlock = true
-				p.stopChainedIs = false
-				p.skipNewlines()
-				for !p.check(TOK_END) {
-					if p.check(TOK_EOF) {
-						p.disallowTopIs = prevDisallowTopIs
-						p.stopChainedIs = prevStopChainedIs
-						return nil, newError(
-							"SyntaxError",
-							line,
-							col,
-							p.source,
-							"Multiline 'where' block is missing 'end'",
-							"Close every multiline 'where' block with 'end'.",
-						)
-					}
-					cond, err := p.parseExpr()
-					if err != nil {
-						p.disallowTopIs = prevDisallowTopIs
-						p.stopChainedIs = prevStopChainedIs
-						return nil, err
-					}
-					conditions = append(conditions, cond)
-					if err := p.expectStmtEnd("'where' condition"); err != nil {
-						p.disallowTopIs = prevDisallowTopIs
-						p.stopChainedIs = prevStopChainedIs
-						return nil, err
-					}
-					p.skipNewlines()
-				}
-				p.advance() // consume `end`
-				if len(conditions) == 0 {
-					p.disallowTopIs = prevDisallowTopIs
-					p.stopChainedIs = prevStopChainedIs
-					return nil, newError(
-						"SyntaxError",
-						line,
-						col,
-						p.source,
-						"'where' block requires at least one condition",
-						"Write one condition per line inside 'where ... end'.",
-					)
-				}
-			} else {
-				p.stopChainedIs = prevDisallowTopIs
-				cond, err := p.parseExpr()
-				if err != nil {
-					p.disallowTopIs = prevDisallowTopIs
-					p.stopChainedIs = prevStopChainedIs
-					return nil, err
-				}
-				conditions = []Expr{cond}
-			}
-
-			p.disallowTopIs = prevDisallowTopIs
-			p.stopChainedIs = prevStopChainedIs
-			expr = &WhereExpr{posInfo: posInfo{Line: line, Col: col}, Target: expr, Conditions: conditions, IsBlock: isBlock}
-			continue
+		if !p.disallowWhere && p.check(TOK_WHERE) {
+			wTok := p.current()
+			return nil, newError(
+				"SyntaxError",
+				wTok.Line,
+				wTok.Col,
+				p.source,
+				"Bare '<collection> where <cond>' was removed; write 'filter <collection> where <cond>'",
+				"Example: paid = filter orders where it.status is \"paid\"",
+			)
 		}
 
 		if !p.disallowAs && p.match(TOK_AS) {
@@ -515,23 +469,6 @@ func (p *Parser) parsePostfix() (Expr, error) {
 					return nil, err
 				}
 				line, col := id.Pos()
-				if id.Name == "count" && !p.disallowIn && p.match(TOK_IN) {
-					prevDisallowWhere := p.disallowWhere
-					prevDisallowWith := p.disallowWith
-					prevDisallowAs := p.disallowAs
-					p.disallowWhere = true
-					p.disallowWith = true
-					p.disallowAs = true
-					targetExpr, tErr := p.parsePostfix()
-					p.disallowWhere = prevDisallowWhere
-					p.disallowWith = prevDisallowWith
-					p.disallowAs = prevDisallowAs
-					if tErr != nil {
-						return nil, tErr
-					}
-					expr = &CountInExpr{posInfo: posInfo{Line: line, Col: col}, Item: args[0], Target: targetExpr}
-					continue
-				}
 				if id.Name == "sort" && p.check(TOK_IDENT) && p.current().Lexeme == "by" {
 					p.advance() // consume `by`
 					var keys []Expr
@@ -589,99 +526,23 @@ func (p *Parser) isCallArgBoundary() bool {
 	switch p.current().Type {
 	case TOK_NEWLINE, TOK_EOF, TOK_END, TOK_ELSE, TOK_ARROW, TOK_RPAREN, TOK_COMMA,
 		TOK_IS, TOK_AND, TOK_OR, TOK_LT, TOK_LTE, TOK_GT, TOK_GTE,
-		TOK_PLUS, TOK_STAR, TOK_SLASH, TOK_MOD, TOK_ASSIGN, TOK_AS, TOK_WITH, TOK_IN:
+		TOK_PLUS, TOK_STAR, TOK_SLASH, TOK_MOD, TOK_ASSIGN, TOK_AS, TOK_WITH, TOK_WHERE, TOK_IN:
 		return true
 	default:
 		return false
 	}
 }
 
-func (p *Parser) parseWithEntry() (WithEntry, error) {
-	if p.check(TOK_DOT) {
-		dotTok := p.current()
-		return WithEntry{}, newError(
-			"SyntaxError",
-			dotTok.Line,
-			dotTok.Col,
-			p.source,
-			"Dot-index updates like '.1 = val' were removed from Ease",
-			"Write '<seq> with 1 = <val>' or '<seq> with i + 1 = <val>' instead.",
-		)
-	}
-	if isFieldIdentToken(p.current().Type) && p.peekNext().Type == TOK_ASSIGN {
-		fieldTok := p.advance()
-		p.advance() // consume `=`
-		valExpr, err := p.parseExpr()
-		if err != nil {
-			return WithEntry{}, err
-		}
-		return WithEntry{
-			Line:  fieldTok.Line,
-			Col:   fieldTok.Col,
-			Key:   &IdentExpr{posInfo: posInfo{Line: fieldTok.Line, Col: fieldTok.Col}, Name: fieldTok.Lexeme},
-			Field: fieldTok.Lexeme,
-			Value: valExpr,
-		}, nil
-	}
-	if p.check(TOK_IDENT) && p.current().Lexeme == "append" {
-		tok := p.current()
-		return WithEntry{}, newError(
-			"SyntaxError",
-			tok.Line,
-			tok.Col,
-			p.source,
-			"'append' cannot be used after 'with'",
-			"Use 'xs = append xs <item>' to append to a sequence ('with' updates record fields or 1-based sequence positions like 'xs with 1 = val').",
-		)
-	}
-	prevDisallowWith := p.disallowWith
-	prevDisallowWhere := p.disallowWhere
-	prevDisallowAs := p.disallowAs
-	p.disallowWith = true
-	p.disallowWhere = true
-	p.disallowAs = true
-	lhs, err := p.parseTerm()
-	p.disallowWith = prevDisallowWith
-	p.disallowWhere = prevDisallowWhere
-	p.disallowAs = prevDisallowAs
-	if err != nil {
-		return WithEntry{}, err
-	}
-	if !p.match(TOK_ASSIGN) {
-		tok := p.current()
-		return WithEntry{}, newError(
-			"SyntaxError",
-			tok.Line,
-			tok.Col,
-			p.source,
-			fmt.Sprintf("Expected '=' after target in 'with', got %q", tok.Lexeme),
-			"Example: player with hp = 80, or nums with 2 = 99, or nums with i + 1 = 99",
-		)
-	}
-	valExpr, err := p.parseExpr()
-	if err != nil {
-		return WithEntry{}, err
-	}
-	line, col := lhs.Pos()
-	return WithEntry{
-		Line:  line,
-		Col:   col,
-		Key:   lhs,
-		Field: "",
-		Value: valExpr,
-	}, nil
-}
-
 func (p *Parser) checkMissingWithComma() error {
 	cur := p.current()
-	if (isFieldIdentToken(cur.Type) || cur.Type == TOK_NUMBER) && p.peekNext().Type == TOK_ASSIGN {
+	if isFieldIdentToken(cur.Type) && p.peekNext().Type == TOK_ASSIGN {
 		return newError(
 			"SyntaxError",
 			cur.Line,
 			cur.Col,
 			p.source,
 			fmt.Sprintf("Missing ',' before '%s =' in single-line 'with'", cur.Lexeme),
-			"Separate multiple entries on one line with commas (e.g. 'with a = 1, b = 2' or 'with 1 = 10, 2 = 20'), or use a multi-line 'with\\n  ...\\nend' block.",
+			"Separate multiple fields on one line with commas (e.g. 'with a = 1, b = 2'), or use a multi-line 'with\\n  ...\\nend' block.",
 		)
 	}
 	return nil
@@ -709,7 +570,7 @@ func (p *Parser) parseWithFieldUpdate() (WithFieldUpdate, error) {
 				fieldTok.Col,
 				p.source,
 				"'append' cannot be used after 'with'",
-				"Use 'xs = append xs <item>' to append to a list ('with' only updates record fields or 1-based indices like '.1 = val').",
+				"Use 'xs = append xs <item>' to append to a sequence ('with' only updates named record fields).",
 			)
 		}
 		return WithFieldUpdate{}, newError(
@@ -728,6 +589,105 @@ func (p *Parser) parseWithFieldUpdate() (WithFieldUpdate, error) {
 	return WithFieldUpdate{Line: fieldTok.Line, Col: fieldTok.Col, Name: fieldTok.Lexeme, Value: valExpr}, nil
 }
 
+func (p *Parser) parseFilterExpr() (Expr, error) {
+	if err := p.enterDepth(); err != nil {
+		return nil, err
+	}
+	defer p.exitDepth()
+
+	fltTok := p.advance() // consume `filter`
+	prevWhere := p.disallowWhere
+	prevWith := p.disallowWith
+	prevAs := p.disallowAs
+	p.disallowWhere = true
+	p.disallowWith = true
+	p.disallowAs = true
+	target, err := p.parsePostfix()
+	p.disallowWhere = prevWhere
+	p.disallowWith = prevWith
+	p.disallowAs = prevAs
+	if err != nil {
+		return nil, err
+	}
+
+	if !p.match(TOK_WHERE) {
+		cur := p.current()
+		return nil, newError(
+			"SyntaxError",
+			cur.Line,
+			cur.Col,
+			p.source,
+			fmt.Sprintf("Expected 'where' after 'filter' target, got %q", cur.Lexeme),
+			"Write: filter <collection> where <condition>",
+		)
+	}
+
+	prevDisallowTopIs := p.disallowTopIs
+	prevStopChainedIs := p.stopChainedIs
+	p.disallowTopIs = false
+
+	var conditions []Expr
+	isBlock := false
+	if p.match(TOK_NEWLINE) {
+		isBlock = true
+		p.stopChainedIs = false
+		p.skipNewlines()
+		for !p.check(TOK_END) {
+			if p.check(TOK_EOF) {
+				p.disallowTopIs = prevDisallowTopIs
+				p.stopChainedIs = prevStopChainedIs
+				return nil, newError(
+					"SyntaxError",
+					fltTok.Line,
+					fltTok.Col,
+					p.source,
+					"Multiline 'filter ... where' block is missing 'end'",
+					"Close every multiline 'filter ... where' block with 'end'.",
+				)
+			}
+			cond, err := p.parseExpr()
+			if err != nil {
+				p.disallowTopIs = prevDisallowTopIs
+				p.stopChainedIs = prevStopChainedIs
+				return nil, err
+			}
+			conditions = append(conditions, cond)
+			if err := p.expectStmtEnd("'where' condition"); err != nil {
+				p.disallowTopIs = prevDisallowTopIs
+				p.stopChainedIs = prevStopChainedIs
+				return nil, err
+			}
+			p.skipNewlines()
+		}
+		p.advance() // consume `end`
+		if len(conditions) == 0 {
+			p.disallowTopIs = prevDisallowTopIs
+			p.stopChainedIs = prevStopChainedIs
+			return nil, newError(
+				"SyntaxError",
+				fltTok.Line,
+				fltTok.Col,
+				p.source,
+				"'filter ... where' block requires at least one condition",
+				"Write one condition per line inside 'filter <c> where ... end'.",
+			)
+		}
+	} else {
+		p.stopChainedIs = prevDisallowTopIs
+		cond, err := p.parseExpr()
+		if err != nil {
+			p.disallowTopIs = prevDisallowTopIs
+			p.stopChainedIs = prevStopChainedIs
+			return nil, err
+		}
+		conditions = []Expr{cond}
+	}
+
+	p.disallowTopIs = prevDisallowTopIs
+	p.stopChainedIs = prevStopChainedIs
+	return &WhereExpr{posInfo: posInfo{Line: fltTok.Line, Col: fltTok.Col}, Target: target, Conditions: conditions, IsBlock: isBlock}, nil
+}
+
 func (p *Parser) parseUpdateExpr() (Expr, error) {
 	if err := p.enterDepth(); err != nil {
 		return nil, err
@@ -741,20 +701,80 @@ func (p *Parser) parseUpdateExpr() (Expr, error) {
 			updTok.Line,
 			updTok.Col,
 			p.source,
-			"Expected list expression after 'update'",
-			"Write: update <list> [where <cond>] with <field> = <val>",
+			"Expected sequence or record collection after 'update'",
+			"Write: update <sequence> <pos> <val>  or  update <records> [where <cond>] with <field> = <val>",
 		)
 	}
 
 	prevWhere := p.disallowWhere
 	prevWith := p.disallowWith
+	prevAs := p.disallowAs
+	prevInCallArg := p.inCallArg
 	p.disallowWhere = true
 	p.disallowWith = true
-	target, err := p.parsePostfix()
+	p.disallowAs = true
+	p.inCallArg = true
+	target, err := p.parseUnary()
 	p.disallowWhere = prevWhere
 	p.disallowWith = prevWith
+	p.disallowAs = prevAs
+	p.inCallArg = prevInCallArg
 	if err != nil {
 		return nil, err
+	}
+
+	if !p.check(TOK_WHERE) && !p.check(TOK_WITH) {
+		// Positional sequence update: `update <seq> <pos> <val>`
+		if p.isCallArgBoundary() {
+			cur := p.current()
+			return nil, newError(
+				"SyntaxError",
+				cur.Line,
+				cur.Col,
+				p.source,
+				"Expected position and new value (or 'with'/'where') after 'update <target>'",
+				"Write: update <sequence> <pos> <val>  or  update <records> [where <cond>] with <field> = <val>",
+			)
+		}
+		p.disallowWhere = true
+		p.disallowWith = true
+		p.disallowAs = true
+		p.inCallArg = true
+		posExpr, posErr := p.parseUnary()
+		p.disallowWhere = prevWhere
+		p.disallowWith = prevWith
+		p.disallowAs = prevAs
+		p.inCallArg = prevInCallArg
+		if posErr != nil {
+			return nil, posErr
+		}
+		if p.isCallArgBoundary() {
+			cur := p.current()
+			return nil, newError(
+				"SyntaxError",
+				cur.Line,
+				cur.Col,
+				p.source,
+				"Expected new value after 'update <sequence> <pos>'",
+				"Write: update <sequence> <pos> <val>",
+			)
+		}
+		p.disallowWhere = true
+		p.disallowWith = true
+		p.inCallArg = false
+		valExpr, valErr := p.parseTerm()
+		p.disallowWhere = prevWhere
+		p.disallowWith = prevWith
+		p.inCallArg = prevInCallArg
+		if valErr != nil {
+			return nil, valErr
+		}
+		return &UpdateExpr{
+			posInfo: posInfo{Line: updTok.Line, Col: updTok.Col},
+			Target:  target,
+			Index:   posExpr,
+			Val:     valExpr,
+		}, nil
 	}
 
 	var whereCond Expr
@@ -917,32 +937,52 @@ func (p *Parser) parsePrimary() (Expr, error) {
 				"Use '<value> as json' or 'save <path> <value> as json' instead.",
 			)
 		}
-		if (tok.Lexeme == "first" || tok.Lexeme == "last") && p.peekNext().Type == TOK_IN {
-			return p.parseLookupExpr()
+		if tok.Lexeme == "at" {
+			parenDepth := 0
+			for k := p.pos + 1; k < len(p.tokens); k++ {
+				t := p.tokens[k]
+				if t.Type == TOK_NEWLINE || t.Type == TOK_EOF {
+					break
+				}
+				if t.Type == TOK_LPAREN {
+					parenDepth++
+				} else if t.Type == TOK_RPAREN {
+					if parenDepth == 0 {
+						break
+					}
+					parenDepth--
+				} else if parenDepth == 0 && t.Type == TOK_IN {
+					return nil, newError(
+						"SyntaxError",
+						tok.Line,
+						tok.Col,
+						p.source,
+						"'at <pos> in <target>' was replaced by 'get <target> <pos>'",
+						"Example: get nums 2 or get row \"Name\" or \"\"",
+					)
+				}
+			}
 		}
 		p.advance()
 		return &IdentExpr{posInfo: posInfo{Line: tok.Line, Col: tok.Col}, Name: tok.Lexeme}, nil
-	case TOK_AT:
+	case TOK_FIRST, TOK_LAST, TOK_GET:
 		return p.parseLookupExpr()
 	case TOK_LPAREN:
 		p.advance()
 		prevDisallowAs := p.disallowAs
 		prevDisallowWhere := p.disallowWhere
 		prevDisallowWith := p.disallowWith
-		prevDisallowIn := p.disallowIn
 		prevDisallowTopIs := p.disallowTopIs
 		prevInCallArg := p.inCallArg
 		p.disallowAs = false
 		p.disallowWhere = false
 		p.disallowWith = false
-		p.disallowIn = false
 		p.disallowTopIs = false
 		p.inCallArg = false
 		inner, err := p.parseExpr()
 		p.disallowAs = prevDisallowAs
 		p.disallowWhere = prevDisallowWhere
 		p.disallowWith = prevDisallowWith
-		p.disallowIn = prevDisallowIn
 		p.disallowTopIs = prevDisallowTopIs
 		p.inCallArg = prevInCallArg
 		if err != nil {
@@ -955,7 +995,29 @@ func (p *Parser) parsePrimary() (Expr, error) {
 		return inner, nil
 	case TOK_SEQUENCE_KW, TOK_SET_KW, TOK_BAG_KW:
 		return p.parseTypedOrInlineSequence()
+	case TOK_FILTER:
+		if p.inCallArg {
+			return nil, newError(
+				"SyntaxError",
+				tok.Line,
+				tok.Col,
+				p.source,
+				"Wrap 'filter <collection> where ...' in parentheses or assign it to a variable first",
+				"Write e.g. 'size (filter orders where it.paid is \"yes\")' or 'kept = filter orders where ...'.",
+			)
+		}
+		return p.parseFilterExpr()
 	case TOK_UPDATE:
+		if p.inCallArg {
+			return nil, newError(
+				"SyntaxError",
+				tok.Line,
+				tok.Col,
+				p.source,
+				"Wrap 'update ...' in parentheses or assign it to a variable first",
+				"Write e.g. 'say (update nums 2 99)' or 'nums = update nums 2 99'.",
+			)
+		}
 		return p.parseUpdateExpr()
 	case TOK_ANY, TOK_NONE:
 		return p.parseQuantifierExpr()
@@ -1097,54 +1159,77 @@ func (p *Parser) parseLookupExpr() (Expr, error) {
 	}
 	defer p.exitDepth()
 
-	startTok := p.advance() // consume `at`, `first`, or `last`
+	startTok := p.advance() // consume `first`, `last`, or `get`
 	kind := startTok.Lexeme
-	var idxExpr Expr
-	if kind == "at" {
-		prevWhere := p.disallowWhere
-		prevWith := p.disallowWith
-		prevAs := p.disallowAs
-		prevIn := p.disallowIn
-		prevTopIs := p.disallowTopIs
-		p.disallowWhere = true
-		p.disallowWith = true
-		p.disallowAs = true
-		p.disallowIn = true
-		p.disallowTopIs = true
-		var err error
-		idxExpr, err = p.parseExpr()
+	if (kind == "first" || kind == "last") && p.check(TOK_IN) {
+		inTok := p.current()
+		return nil, newError(
+			"SyntaxError",
+			inTok.Line,
+			inTok.Col,
+			p.source,
+			fmt.Sprintf("Use '%s <target>' instead of '%s in <target>'", kind, kind),
+			fmt.Sprintf("Example: %s xs", kind),
+		)
+	}
+
+	prevWhere := p.disallowWhere
+	prevWith := p.disallowWith
+	prevAs := p.disallowAs
+	prevInCallArg := p.inCallArg
+	p.disallowWhere = true
+	p.disallowWith = true
+	p.disallowAs = true
+	p.inCallArg = true
+	if p.isCallArgBoundary() {
 		p.disallowWhere = prevWhere
 		p.disallowWith = prevWith
 		p.disallowAs = prevAs
-		p.disallowIn = prevIn
-		p.disallowTopIs = prevTopIs
-		if err != nil {
-			return nil, err
-		}
-	}
-	if !p.match(TOK_IN) {
+		p.inCallArg = prevInCallArg
 		cur := p.current()
 		return nil, newError(
 			"SyntaxError",
 			cur.Line,
 			cur.Col,
 			p.source,
-			fmt.Sprintf("Expected 'in' in '%s' lookup, got %q", kind, cur.Lexeme),
-			fmt.Sprintf("Write: %s", map[string]string{"at": "at <pos> in <sequence>", "first": "first in <sequence>", "last": "last in <sequence>"}[kind]),
+			fmt.Sprintf("Expected target expression after '%s', got %q", kind, cur.Lexeme),
+			fmt.Sprintf("Write: %s", map[string]string{"first": "first <sequence>", "last": "last <sequence>", "get": "get <target> <pos_or_key>"}[kind]),
 		)
 	}
-	prevWhere := p.disallowWhere
-	prevWith := p.disallowWith
-	prevAs := p.disallowAs
-	p.disallowWhere = true
-	p.disallowWith = true
-	p.disallowAs = true
-	target, err := p.parsePostfix()
+	target, err := p.parseUnary()
 	p.disallowWhere = prevWhere
 	p.disallowWith = prevWith
 	p.disallowAs = prevAs
+	p.inCallArg = prevInCallArg
 	if err != nil {
 		return nil, err
+	}
+
+	var idxExpr Expr
+	if kind == "get" {
+		if p.isCallArgBoundary() {
+			cur := p.current()
+			return nil, newError(
+				"SyntaxError",
+				cur.Line,
+				cur.Col,
+				p.source,
+				fmt.Sprintf("Expected position or key after 'get <target>', got %q", cur.Lexeme),
+				"Write: get <target> <pos_or_key> [or <fallback>]",
+			)
+		}
+		p.disallowWhere = true
+		p.disallowWith = true
+		p.disallowAs = true
+		p.inCallArg = true
+		idxExpr, err = p.parseUnary()
+		p.disallowWhere = prevWhere
+		p.disallowWith = prevWith
+		p.disallowAs = prevAs
+		p.inCallArg = prevInCallArg
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	var fallback Expr
@@ -1152,10 +1237,9 @@ func (p *Parser) parseLookupExpr() (Expr, error) {
 	if !p.inCallArg && p.match(TOK_OR) {
 		orTok := p.tokens[p.pos-1]
 		orLine, orCol = orTok.Line, orTok.Col
-		prevDisallowWhere := p.disallowWhere
 		p.disallowWhere = true
 		fallback, err = p.parseUnary()
-		p.disallowWhere = prevDisallowWhere
+		p.disallowWhere = prevWhere
 		if err != nil {
 			return nil, err
 		}
