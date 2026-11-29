@@ -491,3 +491,103 @@ func TestGridValueRuntimeStructure(t *testing.T) {
 		t.Fatal("type names mismatch")
 	}
 }
+
+func TestGridLexerAndParserDisambiguation(t *testing.T) {
+	parseOnly := func(src string) (*Program, error) {
+		toks, err := NewLexer(src).Tokenize()
+		if err != nil {
+			return nil, err
+		}
+		p := &Parser{tokens: toks, source: src}
+		return p.parseProgram()
+	}
+
+	src := `
+def cell_holder
+    grid = 1
+    width = 10
+    height = 20
+end
+
+to make_board w h returns grid of number
+    -> grid width w height h of 0
+end
+
+a = get xs 1 - 1
+b = get board x y or 1
+c = get board (-1) 2
+d = update xs 1 a + b
+e = update board x y (a + 1)
+m = grid of number
+    1, 2, 3
+    4, 5, 6
+end
+ok = m is grid
+`
+	prog, err := parseOnly(src)
+	if err != nil {
+		t.Fatalf("unexpected parse error: %v", err)
+	}
+	var gotA, gotB, gotD, gotE, gotM bool
+	for _, st := range prog.Body {
+		as, ok := st.(*AssignStmt)
+		if !ok {
+			continue
+		}
+		switch as.Name {
+		case "a":
+			gotA = true
+			bin, ok := as.Value.(*BinaryExpr)
+			if !ok || bin.Op != "-" {
+				t.Fatalf("expected 'get xs 1 - 1' to parse as (get xs 1) - 1, got %T", as.Value)
+			}
+			lk, ok := bin.Left.(*LookupExpr)
+			if !ok || lk.Index2 != nil {
+				t.Fatalf("expected 1D LookupExpr on LHS of '-', got %+v", bin.Left)
+			}
+		case "b":
+			gotB = true
+			lk, ok := as.Value.(*LookupExpr)
+			if !ok || lk.Index2 == nil || lk.Fallback == nil {
+				t.Fatalf("expected 2D LookupExpr with fallback, got %+v", as.Value)
+			}
+		case "d":
+			gotD = true
+			up, ok := as.Value.(*UpdateExpr)
+			if !ok || up.Index2 != nil {
+				t.Fatalf("expected 2-arg UpdateExpr for 'update xs 1 a + b', got %+v", as.Value)
+			}
+		case "e":
+			gotE = true
+			up, ok := as.Value.(*UpdateExpr)
+			if !ok || up.Index2 == nil {
+				t.Fatalf("expected 3-arg UpdateExpr for 'update board x y (a + 1)', got %+v", as.Value)
+			}
+		case "m":
+			gotM = true
+			ge, ok := as.Value.(*GridExpr)
+			if !ok || len(ge.Rows) != 2 || len(ge.Rows[0]) != 3 {
+				t.Fatalf("expected 2x3 GridExpr, got %+v", as.Value)
+			}
+		}
+	}
+	if !gotA || !gotB || !gotD || !gotE || !gotM {
+		t.Fatalf("missing parsed statements: a=%v b=%v d=%v e=%v m=%v", gotA, gotB, gotD, gotE, gotM)
+	}
+
+	badCases := []struct {
+		name string
+		src  string
+		sub  string
+	}{
+		{"ragged row", "m = grid of number\n  1, 2\n  3\nend\n", "expected 2"},
+		{"empty block", "m = grid of number\nend\n", "at least 1 row"},
+		{"single line grid of", "m = grid of number 1\n", "cannot be empty"},
+		{"bare as grid", "x = 1 as grid\n", "Cannot cast to 'grid'"},
+	}
+	for _, tc := range badCases {
+		if _, err := parseOnly(tc.src); err == nil || !strings.Contains(err.Error(), tc.sub) {
+			t.Fatalf("%s: expected error containing %q, got %v", tc.name, tc.sub, err)
+		}
+	}
+}

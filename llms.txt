@@ -24,7 +24,7 @@ Ease is a bracket-free, immutable-by-default language. Every construct has one c
 | **Union `sort by` Order** | Sorting closed literal unions alphabetically | Closed literal unions (`def P = "urgent" \| "routine" \| "low"`) ALWAYS sort in **declaration order** (`"urgent"` first!) |
 | **`` `to` `` Action Naming** | Nouns or `-er` agents (`ticket_summary`, `validator`, `total_price`) | Verb-first domain actions (`summarize_ticket`, `validate_entry`, `calculate_total`) |
 
-Reserved names (FORBIDDEN as vars/params/`to` names): `ask`, `size`, `count`, `type`, `fields`, `abs`, `floor`, `round`, `min`, `max`, `range`, `append`, `concat`, `include`, `exclude`, `merge`, `insert`, `keys`, `slice`, `split`, `join`, `trim`, `upper`, `lower`, `replace`, `contains`, `sum`, `avg`, `sort`, `load`, `save`, `put`, `close`, `of`, `returns`, `it`, `for`, `in`, `first`, `last`, `get`, `filter`, `map` (`def` fields cannot be `index`; `first`/`last`/`get`/`size`/`map` are ok as `def` fields). Unused locals or discarded non-void returns are static TypeErrors.
+Reserved names (FORBIDDEN as vars/params/`to` names): `ask`, `size`, `count`, `type`, `fields`, `abs`, `floor`, `round`, `min`, `max`, `range`, `append`, `concat`, `include`, `exclude`, `merge`, `insert`, `keys`, `slice`, `split`, `join`, `trim`, `upper`, `lower`, `replace`, `contains`, `sum`, `avg`, `sort`, `load`, `save`, `put`, `close`, `of`, `returns`, `it`, `for`, `in`, `first`, `last`, `get`, `filter`, `map`, `grid` (`def` fields cannot be `index`; `first`/`last`/`get`/`size`/`map`/`grid` are ok as `def` fields). Unused locals or discarded non-void returns are static TypeErrors.
 
 ## 2. VERIFIED EXAMPLE
 

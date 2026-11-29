@@ -215,6 +215,23 @@ func (p *Parser) collectSignatures(seen map[string]bool, activeStack []string, e
 					blockDepth++
 				}
 			}
+		case TOK_GRID_KW:
+			if i+1 < len(p.tokens) && p.tokens[i+1].Type == TOK_OF {
+				sameLinePrefix := false
+				for k := i - 1; k >= 0; k-- {
+					tk := p.tokens[k]
+					if tk.Type == TOK_NEWLINE {
+						break
+					}
+					if tk.Type == TOK_ARROW || tk.Type == TOK_RETURNS || tk.Type == TOK_OF || tk.Type == TOK_AS || tk.Type == TOK_DOT || (tk.Type == TOK_IDENT && tk.Lexeme == "by") {
+						sameLinePrefix = true
+						break
+					}
+				}
+				if !sameLinePrefix {
+					blockDepth++
+				}
+			}
 		case TOK_END:
 			if i == 0 || p.tokens[i-1].Type != TOK_ARROW {
 				if blockDepth > 0 {
@@ -393,7 +410,7 @@ func (p *Parser) parseFuncDecl() (*FuncDecl, error) {
 		)
 	}
 	if p.match(TOK_RETURNS) {
-		if p.check(TOK_SEQUENCE_KW) || p.check(TOK_SET_KW) || p.check(TOK_BAG_KW) {
+		if p.check(TOK_SEQUENCE_KW) || p.check(TOK_SET_KW) || p.check(TOK_BAG_KW) || p.check(TOK_GRID_KW) {
 			cTok := p.advance()
 			cKind := cTok.Lexeme
 			if !p.match(TOK_OF) {
@@ -567,7 +584,7 @@ func formatReturnTypeDisplay(retType, elemType, keyType string) string {
 		return "map of " + elemType + " by " + keyType
 	}
 	if elemType != "" {
-		for _, kind := range []string{"set", "bag", "sequence"} {
+		for _, kind := range []string{"set", "bag", "sequence", "grid"} {
 			if strings.HasPrefix(retType, kind+"<") {
 				return kind + " of " + elemType
 			}
@@ -951,7 +968,7 @@ func (p *Parser) parseExpectStmt() (Stmt, error) {
 				Negated:    negated,
 			}, nil
 		}
-		isBareContainerType := (p.check(TOK_SEQUENCE_KW) || p.check(TOK_SET_KW) || p.check(TOK_BAG_KW) || p.check(TOK_MAP_KW)) && p.isTypeAssertionEnd(p.peekNext().Type)
+		isBareContainerType := (p.check(TOK_SEQUENCE_KW) || p.check(TOK_SET_KW) || p.check(TOK_BAG_KW) || p.check(TOK_MAP_KW) || p.check(TOK_GRID_KW)) && p.isTypeAssertionEnd(p.peekNext().Type)
 		if p.check(TOK_TEXT) || p.check(TOK_NUMBER_KW) || isBareContainerType {
 			typeTok := p.advance()
 			if err := p.expectStmtEnd("'is' type assertion"); err != nil {

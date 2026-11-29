@@ -407,6 +407,20 @@ type MapExpr struct {
 
 func (*MapExpr) exprNode() {}
 
+// GridExpr represents `grid width <W> height <H> of <Fill>` or multi-line `grid of <T>\n  r1\nend`.
+type GridExpr struct {
+	posInfo
+	WidthExpr    Expr
+	HeightExpr   Expr
+	FillExpr     Expr
+	ElemType     string
+	ElemTypeLine int
+	ElemTypeCol  int
+	Rows         [][]Expr
+}
+
+func (*GridExpr) exprNode() {}
+
 type UnaryExpr struct {
 	posInfo
 	Op    string
@@ -506,13 +520,14 @@ type QuantifierExpr struct {
 func (*QuantifierExpr) exprNode() {}
 
 // UpdateExpr represents either record bulk field updates (`update <c> [where <cond>] with <f> = <v>`)
-// or a positional sequence update (`update <seq> <pos> <val>` when Index != nil).
+// or a positional sequence/map/grid update (`update <seq|map> <pos_or_key> <val>`, or `update <grid> <x> <y> <val>`).
 type UpdateExpr struct {
 	posInfo
 	Target  Expr
 	Where   Expr
 	Updates []WithFieldUpdate
 	Index   Expr
+	Index2  Expr
 	Val     Expr
 }
 
@@ -537,11 +552,12 @@ type CallExpr struct {
 func (*CallExpr) exprNode() {}
 
 // LookupExpr represents `first <target> [or <fb>]`, `last <target> [or <fb>]`,
-// or `get <target> <pos_or_key> [or <fb>]`.
+// or `get <target> <pos_or_key> [<y>] [or <fb>]`.
 type LookupExpr struct {
 	posInfo
 	Kind     string // "first", "last", "get"
 	Index    Expr   // nil for "first"/"last"
+	Index2   Expr   // optional second coordinate for 2D `get <grid> <x> <y>`
 	Target   Expr
 	Fallback Expr
 	OrLine   int

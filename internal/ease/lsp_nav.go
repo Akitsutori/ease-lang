@@ -812,6 +812,11 @@ func lspInferExprType(e Expr, sc *lspScopeInfo) string {
 		return ex.ContainerKind() + "<" + ex.ElemType + ">"
 	case *MapExpr:
 		return "map<" + ex.KeyType + "," + ex.ValType + ">"
+	case *GridExpr:
+		if ex.ElemType != "" {
+			return "grid<" + ex.ElemType + ">"
+		}
+		return "grid<" + lspInferExprType(ex.FillExpr, sc) + ">"
 	case *InboxExpr:
 		return "inbox<" + ex.ElemType + ">"
 	case *FieldExpr:
@@ -1682,7 +1687,17 @@ func walkExprTree(e Expr, onExpr func(Expr)) {
 	case *LookupExpr:
 		walkExprTree(ex.Target, onExpr)
 		walkExprTree(ex.Index, onExpr)
+		walkExprTree(ex.Index2, onExpr)
 		walkExprTree(ex.Fallback, onExpr)
+	case *GridExpr:
+		walkExprTree(ex.WidthExpr, onExpr)
+		walkExprTree(ex.HeightExpr, onExpr)
+		walkExprTree(ex.FillExpr, onExpr)
+		for _, row := range ex.Rows {
+			for _, cell := range row {
+				walkExprTree(cell, onExpr)
+			}
+		}
 	case *SequenceExpr:
 		for _, el := range ex.Elements {
 			walkExprTree(el, onExpr)
@@ -1713,6 +1728,7 @@ func walkExprTree(e Expr, onExpr func(Expr)) {
 		walkExprTree(ex.Target, onExpr)
 		walkExprTree(ex.Where, onExpr)
 		walkExprTree(ex.Index, onExpr)
+		walkExprTree(ex.Index2, onExpr)
 		walkExprTree(ex.Val, onExpr)
 		for _, u := range ex.Updates {
 			walkExprTree(u.Value, onExpr)

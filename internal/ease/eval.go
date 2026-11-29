@@ -277,6 +277,18 @@ func (ev *Evaluator) RegisterDeclarations(prog *Program) error {
 				collectDeps(ent.Key, ownerIdx)
 				collectDeps(ent.Value, ownerIdx)
 			}
+		case *GridExpr:
+			if depIdx, ok := localByName[ex.ElemType]; ok {
+				addEdge(ownerIdx, depIdx)
+			}
+			collectDeps(ex.WidthExpr, ownerIdx)
+			collectDeps(ex.HeightExpr, ownerIdx)
+			collectDeps(ex.FillExpr, ownerIdx)
+			for _, row := range ex.Rows {
+				for _, cell := range row {
+					collectDeps(cell, ownerIdx)
+				}
+			}
 		case *WithExpr:
 			collectDeps(ex.Base, ownerIdx)
 			for _, u := range ex.Updates {
@@ -284,10 +296,12 @@ func (ev *Evaluator) RegisterDeclarations(prog *Program) error {
 			}
 		case *LookupExpr:
 			collectDeps(ex.Index, ownerIdx)
+			collectDeps(ex.Index2, ownerIdx)
 			collectDeps(ex.Target, ownerIdx)
 			collectDeps(ex.Fallback, ownerIdx)
 		case *UpdateExpr:
 			collectDeps(ex.Target, ownerIdx)
+			collectDeps(ex.Index2, ownerIdx)
 			collectDeps(ex.Where, ownerIdx)
 			collectDeps(ex.Index, ownerIdx)
 			collectDeps(ex.Val, ownerIdx)

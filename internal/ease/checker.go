@@ -526,6 +526,15 @@ func (r *testRunner) buildVarsDetail(exprs []Expr, suffix string, env *Env) stri
 				walk(ent.Key)
 				walk(ent.Value)
 			}
+		case *GridExpr:
+			walk(ex.WidthExpr)
+			walk(ex.HeightExpr)
+			walk(ex.FillExpr)
+			for _, row := range ex.Rows {
+				for _, cell := range row {
+					walk(cell)
+				}
+			}
 		case *InterpStringExpr:
 			for _, p := range ex.Parts {
 				if p.IsExpr {
