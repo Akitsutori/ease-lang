@@ -1132,6 +1132,9 @@ func (v *typeValidator) inferExprTypeState(e Expr) varTypeState {
 		return tSt
 	case *ProjectExpr:
 		srcSt := v.inferExprTypeState(ex.Source)
+		if !hasConcreteTypeInfo(srcSt) && v.exprDependsOnUnspecializedParam(ex.Source) {
+			return varTypeState{fromParam: true}
+		}
 		outKind := "sequence"
 		if srcSt.isGrid() {
 			outKind = "grid"
@@ -2337,7 +2340,7 @@ func (v *typeValidator) checkExpr(e Expr) error {
 						"Write: get <grid> <x> <y> [or <fallback>]",
 					)
 				}
-			} else if ex.Index2 != nil {
+			} else if ex.Index2 != nil && hasConcreteTypeInfo(tSt) {
 				targetKind := v.staticConcreteType(tSt)
 				if targetKind == "" {
 					targetKind = "non-grid value"
@@ -2597,6 +2600,9 @@ func (v *typeValidator) checkExpr(e Expr) error {
 					return nil
 				}
 				if ex.Index2 != nil {
+					if !hasConcreteTypeInfo(targetSt) {
+						return nil
+					}
 					return newError(
 						"TypeError",
 						ex.Line,
@@ -4711,7 +4717,7 @@ func (v *typeValidator) exprDependsOnUnspecializedParam(e Expr) bool {
 	case *WithExpr:
 		return v.exprDependsOnUnspecializedParam(ex.Base)
 	case *UpdateExpr:
-		return v.exprDependsOnUnspecializedParam(ex.Target) || v.exprDependsOnUnspecializedParam(ex.Index) || v.exprDependsOnUnspecializedParam(ex.Val)
+		return v.exprDependsOnUnspecializedParam(ex.Target) || v.exprDependsOnUnspecializedParam(ex.Index) || v.exprDependsOnUnspecializedParam(ex.Index2) || v.exprDependsOnUnspecializedParam(ex.Val)
 	case *WhereExpr:
 		return v.exprDependsOnUnspecializedParam(ex.Target)
 	case *ProjectExpr:
@@ -4723,7 +4729,7 @@ func (v *typeValidator) exprDependsOnUnspecializedParam(e Expr) bool {
 	case *FieldExpr:
 		return v.exprDependsOnUnspecializedParam(ex.Target)
 	case *LookupExpr:
-		return v.exprDependsOnUnspecializedParam(ex.Target) || v.exprDependsOnUnspecializedParam(ex.Index) || v.exprDependsOnUnspecializedParam(ex.Fallback)
+		return v.exprDependsOnUnspecializedParam(ex.Target) || v.exprDependsOnUnspecializedParam(ex.Index) || v.exprDependsOnUnspecializedParam(ex.Index2) || v.exprDependsOnUnspecializedParam(ex.Fallback)
 	case *BinaryExpr:
 		return v.exprDependsOnUnspecializedParam(ex.Left) || v.exprDependsOnUnspecializedParam(ex.Right)
 	case *UnaryExpr:
