@@ -1162,7 +1162,7 @@ func (v *typeValidator) inferExprTypeState(e Expr) varTypeState {
 		if kind := v.staticTypeKind(bodySt, false); kind != "" {
 			return varTypeState{containerKind: outKind, listElemType: kind}
 		}
-		return varTypeState{containerKind: outKind, listElemType: "any"}
+		return varTypeState{containerKind: outKind, listElemType: "any", fromParam: v.exprDependsOnUnspecializedParam(ex.Source)}
 	case *UpdateExpr:
 		return v.inferExprTypeState(ex.Target)
 	case *SortByExpr:
@@ -3254,7 +3254,8 @@ func (v *typeValidator) checkExpr(e Expr) error {
 		}
 		if !v.inErrorTestExpr && ex.Module == "" && (ex.Callee == "sum" || ex.Callee == "avg") && len(ex.Args) >= 1 {
 			argSt := v.inferExprTypeState(ex.Args[0])
-			if (argSt.listElemType != "" && argSt.listElemType != "number") || argSt.exactRecord != "" {
+			isParamAny := argSt.listElemType == "any" && v.exprDependsOnUnspecializedParam(ex.Args[0])
+			if (!isParamAny && argSt.listElemType != "" && argSt.listElemType != "number") || argSt.exactRecord != "" {
 				return newError(
 					"TypeError",
 					ex.Line,
@@ -4701,6 +4702,7 @@ func (v *typeValidator) exprDependsOnUnspecializedParam(e Expr) bool {
 		for sc := v.scope; sc != nil; sc = sc.parent {
 			if st, ok := sc.vars[ex.Name]; ok {
 				return (st.isParam || st.fromParam) && (!hasConcreteTypeInfo(st) ||
+					st.listElemType == "any" ||
 					(st.isGridCell && (st.gridCellElemType == "" || st.gridCellElemType == "any")) ||
 					(st.isMapEntry && (st.mapEntryKeyType == "" || st.mapEntryKeyType == "any" || st.mapEntryValType == "" || st.mapEntryValType == "any")))
 			}

@@ -11,13 +11,15 @@ import (
 type wasmValKind int
 
 const (
-	wkVoid  wasmValKind = iota
-	wkNum               // f64
-	wkText              // i64 (packed ptr<<32 | len)
-	wkCond              // i32 (0 or 1)
-	wkRec               // i32 ptr to struct
-	wkList              // i32 ptr to list header
-	wkUnion             // i32 ptr to [tag: i32, pad: i32, payload: i64]
+	wkVoid     wasmValKind = iota
+	wkNum                  // f64
+	wkText                 // i64 (packed ptr<<32 | len)
+	wkCond                 // i32 (0 or 1)
+	wkRec                  // i32 ptr to struct
+	wkList                 // i32 ptr to list header
+	wkUnion                // i32 ptr to [tag: i32, pad: i32, payload: i64]
+	wkGrid                 // i32 ptr to grid header [dataPtr: i32 @0, width: i32 @4, height: i32 @8]
+	wkGridCell             // i32 ptr to 24-byte struct [x: f64 @0, y: f64 @8, val: i64 @16]
 )
 
 type wasmTypeInfo struct {
@@ -32,7 +34,7 @@ func (wt wasmTypeInfo) wasmStorageType() byte {
 		return wasmF64
 	case wkText:
 		return wasmI64
-	case wkCond, wkRec, wkList, wkUnion:
+	case wkCond, wkRec, wkList, wkUnion, wkGrid, wkGridCell:
 		return wasmI32
 	default:
 		return wasmI64
@@ -190,7 +192,7 @@ func validateWasmTargetSupported(prog *Program, source string) error {
 		}
 	}
 	for _, fn := range prog.Functions {
-		if strings.HasPrefix(fn.ReturnType, "set<") || strings.HasPrefix(fn.ReturnType, "bag<") || strings.HasPrefix(fn.ReturnType, "map<") || strings.HasPrefix(fn.ReturnType, "grid<") {
+		if strings.HasPrefix(fn.ReturnType, "set<") || strings.HasPrefix(fn.ReturnType, "bag<") || strings.HasPrefix(fn.ReturnType, "map<") {
 			return newError(
 				"CompileError",
 				fn.ReturnTypeLine,
@@ -258,15 +260,6 @@ func validateWasmTargetSupported(prog *Program, source string) error {
 					"Use 'sequence' when targeting browser WASM.",
 				)
 			}
-		case *GridExpr:
-			unsupportedErr = newError(
-				"CompileError",
-				ex.Line,
-				ex.Col,
-				source,
-				"'grid' container is not supported for '--target wasm'",
-				"Use 'sequence' when targeting browser WASM.",
-			)
 		case *CastExpr:
 			if ex.TypeName == "set" || ex.TypeName == "bag" || ex.MapKeyType != "" {
 				unsupportedErr = newError(
@@ -502,7 +495,11 @@ func (wc *wasmCompiler) inferFuncSig(fi *wasmFuncInfo, finalize bool) {
 		}
 		if fi.decl.ReturnElemType != "" {
 			elemName := qualify(fi.decl.ReturnElemType)
-			fi.retType = wasmTypeInfo{kind: wkList, name: elemName, elemKind: wc.typeKindForName(elemName)}
+			if strings.HasPrefix(fi.decl.ReturnType, "grid<") {
+				fi.retType = wasmTypeInfo{kind: wkGrid, name: elemName, elemKind: wc.typeKindForName(elemName)}
+			} else {
+				fi.retType = wasmTypeInfo{kind: wkList, name: elemName, elemKind: wc.typeKindForName(elemName)}
+			}
 			return
 		}
 		retName := qualify(fi.decl.ReturnType)
@@ -603,6 +600,9 @@ func (wc *wasmCompiler) guessParamType(fn *FuncDecl, param string) wasmTypeInfo 
 			if pe, ok := e.(*ProjectExpr); ok {
 				lt := wc.inferExprTypeWithEnv(pe.Source, curEnv, "")
 				srcElem := wasmTypeInfo{kind: lt.elemKind, name: lt.name}
+				if lt.kind == wkGrid {
+					srcElem = wasmTypeInfo{kind: wkGridCell, name: "grid_cell<" + lt.name + ">"}
+				}
 				if srcElem.kind != wkVoid {
 					pEnv := make(map[string]wasmTypeInfo, len(curEnv)+2)
 					for k, v := range curEnv {
@@ -791,6 +791,11 @@ func (wc *wasmCompiler) inferExprTypeWithEnv(e Expr, env map[string]wasmTypeInfo
 		if id, ok := ex.Target.(*IdentExpr); ok && id.Name == "it" && ex.Field == "index" {
 			return wasmTypeInfo{kind: wkNum}
 		}
+		if id, ok := ex.Target.(*IdentExpr); ok && id.Name == "it" {
+			if ft, has := env["it."+ex.Field]; has {
+				return ft
+			}
+		}
 		if id, ok := ex.Target.(*IdentExpr); ok {
 			if wc.modules[id.Name] != nil {
 				qual := id.Name + "." + ex.Field
@@ -810,6 +815,21 @@ func (wc *wasmCompiler) inferExprTypeWithEnv(e Expr, env map[string]wasmTypeInfo
 				}
 			}
 		}
+		if t.kind == wkGrid && (ex.Field == "width" || ex.Field == "height") {
+			return wasmTypeInfo{kind: wkNum}
+		}
+		if t.kind == wkGridCell {
+			switch ex.Field {
+			case "x", "y":
+				return wasmTypeInfo{kind: wkNum}
+			case "value":
+				innerName := t.name
+				if strings.HasPrefix(innerName, "grid_cell<") && strings.HasSuffix(innerName, ">") {
+					innerName = innerName[10 : len(innerName)-1]
+				}
+				return wasmTypeInfo{kind: wc.typeKindForName(innerName), name: innerName}
+			}
+		}
 	case *WithExpr:
 		return wc.inferExprTypeWithEnv(ex.Base, env, modPrefix)
 	case *TypedSequenceExpr:
@@ -820,9 +840,30 @@ func (wc *wasmCompiler) inferExprTypeWithEnv(e Expr, env map[string]wasmTypeInfo
 			return wasmTypeInfo{kind: wkList, name: et.name, elemKind: et.kind}
 		}
 		return wasmTypeInfo{kind: wkList, elemKind: wkNum}
+	case *GridExpr:
+		elemName := ex.ElemType
+		if elemName == "" && ex.FillExpr != nil {
+			ft := wc.inferExprTypeWithEnv(ex.FillExpr, env, modPrefix)
+			elemName = ft.name
+			if ft.kind == wkNum {
+				elemName = "number"
+			} else if ft.kind == wkText {
+				elemName = "text"
+			}
+		}
+		if elemName == "" && len(ex.Rows) > 0 && len(ex.Rows[0]) > 0 {
+			ft := wc.inferExprTypeWithEnv(ex.Rows[0][0], env, modPrefix)
+			elemName = ft.name
+			if ft.kind == wkNum {
+				elemName = "number"
+			} else if ft.kind == wkText {
+				elemName = "text"
+			}
+		}
+		return wasmTypeInfo{kind: wkGrid, name: elemName, elemKind: wc.typeKindForName(elemName)}
 	case *LookupExpr:
 		lt := wc.inferExprTypeWithEnv(ex.Target, env, modPrefix)
-		if lt.kind == wkList {
+		if lt.kind == wkList || lt.kind == wkGrid {
 			return wasmTypeInfo{kind: lt.elemKind, name: lt.name}
 		}
 		if lt.kind == wkText {
@@ -851,6 +892,12 @@ func (wc *wasmCompiler) inferExprTypeWithEnv(e Expr, env map[string]wasmTypeInfo
 		case "+", "-", "*", "/", "%":
 			lt := wc.inferExprTypeWithEnv(ex.Left, env, modPrefix)
 			rt := wc.inferExprTypeWithEnv(ex.Right, env, modPrefix)
+			if lt.kind == wkGrid || rt.kind == wkGrid {
+				if lt.kind == wkGrid {
+					return lt
+				}
+				return rt
+			}
 			if lt.kind == wkList || rt.kind == wkList {
 				return wasmTypeInfo{kind: wkList, name: "number", elemKind: wkNum}
 			}
@@ -875,9 +922,33 @@ func (wc *wasmCompiler) inferExprTypeWithEnv(e Expr, env map[string]wasmTypeInfo
 	case *QuantifierExpr:
 		return wasmTypeInfo{kind: wkCond}
 	case *WhereExpr:
-		return wc.inferExprTypeWithEnv(ex.Target, env, modPrefix)
+		wt := wc.inferExprTypeWithEnv(ex.Target, env, modPrefix)
+		if wt.kind == wkGrid {
+			return wasmTypeInfo{kind: wkList, name: "grid_cell<" + wt.name + ">", elemKind: wkGridCell}
+		}
+		return wt
 	case *ProjectExpr:
 		lt := wc.inferExprTypeWithEnv(ex.Source, env, modPrefix)
+		if lt.kind == wkGrid {
+			projEnv := make(map[string]wasmTypeInfo, len(env)+2)
+			for k, v := range env {
+				projEnv[k] = v
+			}
+			projEnv["it"] = wasmTypeInfo{kind: wkGridCell, name: "grid_cell<" + lt.name + ">"}
+			projEnv["it.index"] = wasmTypeInfo{kind: wkNum}
+			bt := wc.inferExprTypeWithEnv(ex.Body, projEnv, modPrefix)
+			if bt.kind == wkVoid {
+				bt.kind = wkNum
+			}
+			ek := bt.kind
+			ename := bt.name
+			if ek == wkNum {
+				ename = "number"
+			} else if ek == wkText {
+				ename = "text"
+			}
+			return wasmTypeInfo{kind: wkGrid, name: ename, elemKind: ek}
+		}
 		srcElem := wasmTypeInfo{kind: lt.elemKind, name: lt.name}
 		if srcElem.kind == wkList && strings.HasPrefix(lt.name, "list<") && strings.HasSuffix(lt.name, ">") {
 			inner := lt.name[5 : len(lt.name)-1]
@@ -975,6 +1046,12 @@ func (wc *wasmCompiler) typeKindForName(name string) wasmValKind {
 	case "text":
 		return wkText
 	default:
+		if strings.HasPrefix(name, "grid<") {
+			return wkGrid
+		}
+		if strings.HasPrefix(name, "grid_cell<") {
+			return wkGridCell
+		}
 		if wc.records[name] != nil {
 			return wkRec
 		}

@@ -103,6 +103,15 @@ type nodeWasmResult struct {
 
 func runWasmInNode(t *testing.T, wasmBytes []byte, eventsJSON string, maxSteps int) nodeWasmResult {
 	t.Helper()
+	res, rawOut, err := tryRunWasmInNode(t, wasmBytes, eventsJSON, maxSteps)
+	if err != nil {
+		t.Fatalf("node execution failed: %v\noutput:\n%s", err, rawOut)
+	}
+	return res
+}
+
+func tryRunWasmInNode(t *testing.T, wasmBytes []byte, eventsJSON string, maxSteps int) (nodeWasmResult, string, error) {
+	t.Helper()
 	nodePath, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("node not installed; skipping WebAssembly execution test")
@@ -307,19 +316,17 @@ const maxSteps = parseInt(process.argv[4], 10);
 		t.Fatal(err)
 	}
 
-	cmd := exec.Command(nodePath, harnessPath, wasmPath, eventsJSON, string(rune('0'+maxSteps)))
-	// Use proper integer formatting for maxSteps:
-	cmd = exec.Command(nodePath, harnessPath, wasmPath, eventsJSON, jsonInt(maxSteps))
+	cmd := exec.Command(nodePath, harnessPath, wasmPath, eventsJSON, jsonInt(maxSteps))
 	out, err := cmd.CombinedOutput()
 	if err != nil {
-		t.Fatalf("node execution failed: %v\noutput:\n%s", err, string(out))
+		return nodeWasmResult{}, string(out), err
 	}
 
 	var res nodeWasmResult
 	if err := json.Unmarshal(out, &res); err != nil {
 		t.Fatalf("failed to parse node JSON output: %v\nraw:\n%s", err, string(out))
 	}
-	return res
+	return res, string(out), nil
 }
 
 func jsonInt(n int) string {
@@ -928,4 +935,140 @@ func TestWasmRejectsSetAndBagWithCompileError(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestWasmGridOperationsAndParity(t *testing.T) {
+	src := `
+def BoardState
+    board = grid width 3 height 2 of ""
+    score = 0
+end
+
+st = BoardState
+say st.board.width
+say st.board.height
+say size st.board
+say get st.board 2 2
+
+g = grid of number
+    1, 2, 3
+    4, 5, 6
+end
+if g is grid
+    say "g_is_grid"
+end
+say g.width
+say g.height
+say size g
+say count g 5
+if contains g 4
+    say "contains_4"
+end
+if not (contains g 99)
+    say "not_contains_99"
+end
+say sum g
+say avg g
+say get g 3 2
+say get g 99 99 or -1
+
+g2 = update g 2 2 50
+say get g 2 2
+say get g2 2 2
+
+g_plus = g + 10
+g_sub = 255 - g
+g_add = g + g_plus
+say get g_plus 1 1
+say get g_sub 3 2
+say get g_add 2 2
+
+mapped = for each in g -> it.value * 2 + it.x
+if mapped is grid
+    say "mapped_is_grid"
+end
+say mapped.width
+say mapped.height
+say get mapped 3 2
+
+diag = filter g where it.x is it.y
+if diag is sequence
+    say "diag_is_sequence"
+end
+diag_vals = for each in diag -> it.value
+say size diag_vals
+say get diag_vals 1
+say get diag_vals 2
+
+if any g where it.value is 5
+    say "any_5"
+end
+if none g where it.value > 10
+    say "none_gt_10"
+end
+
+g_same = grid of number
+    1, 2, 3
+    4, 5, 6
+end
+if g is g_same
+    say "g_eq_g_same"
+end
+if not (g is g2)
+    say "g_neq_g2"
+end
+`
+
+	var goOut bytes.Buffer
+	if _, err := EvalProgram(src, &goOut); err != nil {
+		t.Fatalf("EvalProgram failed: %v", err)
+	}
+	want := strings.Split(strings.TrimRight(strings.ReplaceAll(goOut.String(), "\r\n", "\n"), "\n"), "\n")
+
+	wasmBytes, err := CompileProgramToWasm(src, "")
+	if err != nil {
+		t.Fatalf("CompileProgramToWasm failed: %v", err)
+	}
+	res := runWasmInNode(t, wasmBytes, `[]`, 1)
+
+	if len(res.Prints) != len(want) {
+		t.Fatalf("parity line count mismatch:\nGo (%d):   %v\nWASM (%d): %v", len(want), want, len(res.Prints), res.Prints)
+	}
+	for i := range want {
+		if res.Prints[i] != want[i] {
+			t.Errorf("parity mismatch at line %d: WASM=%q, Go=%q", i, res.Prints[i], want[i])
+		}
+	}
+
+	t.Run("panic_on_float_coords_even_with_or", func(t *testing.T) {
+		panicSrc := `
+g = grid width 2 height 2 of 7
+say get g 1.5 1 or -1
+`
+		wb, err := CompileProgramToWasm(panicSrc, "")
+		if err != nil {
+			t.Fatalf("CompileProgramToWasm failed: %v", err)
+		}
+		_, out, err := tryRunWasmInNode(t, wb, `[]`, 1)
+		if err == nil {
+			t.Fatalf("expected WASM panic for float grid coordinates, got success: %s", out)
+		}
+	})
+
+	t.Run("panic_on_dimension_mismatch", func(t *testing.T) {
+		panicSrc := `
+a = grid width 2 height 2 of 1
+b = grid width 3 height 2 of 2
+c = a + b
+say size c
+`
+		wb, err := CompileProgramToWasm(panicSrc, "")
+		if err != nil {
+			t.Fatalf("CompileProgramToWasm failed: %v", err)
+		}
+		_, out, err := tryRunWasmInNode(t, wb, `[]`, 1)
+		if err == nil {
+			t.Fatalf("expected WASM panic for grid dimension mismatch, got success: %s", out)
+		}
+	})
 }
