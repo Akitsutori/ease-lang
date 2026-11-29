@@ -381,7 +381,10 @@ func (v *typeValidator) inferSwarmLoopTypeState(ex *SwarmLoopExpr) varTypeState 
 	walkBody(ex.Body, workerScope)
 
 	outKind := "sequence"
-	if v.inferExprTypeState(ex.Iterable).isUnorderedContainer() {
+	iterSt := v.inferExprTypeState(ex.Iterable)
+	if iterSt.isGrid() {
+		outKind = "grid"
+	} else if iterSt.isUnorderedContainer() {
 		outKind = "bag"
 	}
 	if len(states) == 0 {

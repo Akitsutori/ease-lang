@@ -827,6 +827,12 @@ func (ev *Evaluator) execStmt(stmt Stmt, env *Env) (Value, *reportSignal, error)
 			for i, ent := range entries {
 				iterItems[i] = &MapEntryValue{Key: ent.Key, Val: ent.Value}
 			}
+		case *GridValue:
+			iterItems = make([]Value, 0, c.Len())
+			c.ForEachRowMajor(func(x, y int, v Value) bool {
+				iterItems = append(iterItems, &GridCellValue{X: float64(x), Y: float64(y), Val: v})
+				return true
+			})
 		default:
 			line, col := s.Iterable.Pos()
 			if nFloat, isNum := iterVal.(float64); isNum {
@@ -1182,6 +1188,68 @@ func (ev *Evaluator) EvalExpr(expr Expr, env *Env) (Value, error) {
 		}
 		return m, nil
 
+	case *GridExpr:
+		if e.WidthExpr != nil && e.HeightExpr != nil {
+			wVal, err := ev.EvalExpr(e.WidthExpr, env)
+			if err != nil {
+				return nil, err
+			}
+			wFloat, ok := wVal.(float64)
+			if !ok || math.IsNaN(wFloat) || math.IsInf(wFloat, 0) || math.Trunc(wFloat) != wFloat {
+				return nil, newError("RuntimeError", e.Line, e.Col, ev.source, fmt.Sprintf("Grid width must be an integer, got %s", FormatValue(wVal)), "Use an integer >= 1 for grid width.")
+			}
+			hVal, err := ev.EvalExpr(e.HeightExpr, env)
+			if err != nil {
+				return nil, err
+			}
+			hFloat, ok := hVal.(float64)
+			if !ok || math.IsNaN(hFloat) || math.IsInf(hFloat, 0) || math.Trunc(hFloat) != hFloat {
+				return nil, newError("RuntimeError", e.Line, e.Col, ev.source, fmt.Sprintf("Grid height must be an integer, got %s", FormatValue(hVal)), "Use an integer >= 1 for grid height.")
+			}
+			fillVal, err := ev.EvalExpr(e.FillExpr, env)
+			if err != nil {
+				return nil, err
+			}
+			if err := ev.checkNotConditionValue(fillVal, e.Line, e.Col); err != nil {
+				return nil, err
+			}
+			elemType := e.ElemType
+			if elemType == "" {
+				elemType = structuredTypeName(fillVal)
+				if elemType == "none" {
+					elemType = ""
+				}
+			}
+			gv, err := NewGridFill(elemType, int(wFloat), int(hFloat), fillVal)
+			if err != nil {
+				return nil, newError("RuntimeError", e.Line, e.Col, ev.source, err.Error(), "Grid dimensions must be >= 1 and total cells <= 1000000.")
+			}
+			return gv, nil
+		}
+		rows := make([][]Value, len(e.Rows))
+		for rIdx, rowExprs := range e.Rows {
+			rowVals := make([]Value, len(rowExprs))
+			for cIdx, cellExpr := range rowExprs {
+				cellVal, err := ev.EvalExpr(cellExpr, env)
+				if err != nil {
+					return nil, err
+				}
+				if err := ev.checkNotConditionValue(cellVal, e.Line, e.Col); err != nil {
+					return nil, err
+				}
+				if !matchesListElemType(cellVal, e.ElemType, env) {
+					return nil, newError("TypeError", e.Line, e.Col, ev.source, fmt.Sprintf("Grid element expected %s, got %s (%s)", e.ElemType, TypeName(cellVal), FormatValue(cellVal)), fmt.Sprintf("Use values of type %s in 'grid of %s'.", e.ElemType, e.ElemType))
+				}
+				rowVals[cIdx] = cellVal
+			}
+			rows[rIdx] = rowVals
+		}
+		gv, err := NewGridFromRows(e.ElemType, rows)
+		if err != nil {
+			return nil, newError("RuntimeError", e.Line, e.Col, ev.source, err.Error(), "Ensure every row in the grid has the same number of elements.")
+		}
+		return gv, nil
+
 	case *TypedSequenceExpr:
 		cKind := e.ContainerKind()
 		if len(e.Rows) == 0 {
@@ -1442,6 +1510,42 @@ func (ev *Evaluator) EvalExpr(expr Expr, env *Env) (Value, error) {
 			}
 			return mv.Fields[mv.Order[idx-1]], nil
 		}
+		if gv, ok := targetVal.(*GridValue); ok {
+			if e.Index2 == nil {
+				return nil, newError("TypeError", e.Line, e.Col, ev.source, "'get' on a grid requires two coordinates: x and y", "Write: get <grid> <x> <y> [or <fallback>]")
+			}
+			xFloat, ok := idxVal.(float64)
+			if !ok || math.IsNaN(xFloat) || math.IsInf(xFloat, 0) || math.Trunc(xFloat) != xFloat {
+				return nil, newError("RuntimeError", e.Line, e.Col, ev.source, fmt.Sprintf("Grid x coordinate must be an integer, got %s", FormatValue(idxVal)), "Use 1-based integer coordinates: get <grid> <x> <y>.")
+			}
+			yVal, err := ev.EvalExpr(e.Index2, env)
+			if err != nil {
+				return nil, err
+			}
+			yFloat, ok := yVal.(float64)
+			if !ok || math.IsNaN(yFloat) || math.IsInf(yFloat, 0) || math.Trunc(yFloat) != yFloat {
+				return nil, newError("RuntimeError", e.Line, e.Col, ev.source, fmt.Sprintf("Grid y coordinate must be an integer, got %s", FormatValue(yVal)), "Use 1-based integer coordinates: get <grid> <x> <y>.")
+			}
+			x, y := int(xFloat), int(yFloat)
+			val, inBounds := gv.At(x, y)
+			if !inBounds {
+				if e.Fallback != nil {
+					return evalFallback()
+				}
+				return nil, newError(
+					"RuntimeError",
+					e.Line,
+					e.Col,
+					ev.source,
+					fmt.Sprintf("Grid coordinates (%d, %d) out of range for %dx%d grid", x, y, gv.Width, gv.Height),
+					"Grid coordinates are 1-based: x in 1..width, y in 1..height.",
+				)
+			}
+			return val, nil
+		}
+		if e.Index2 != nil {
+			return nil, newError("TypeError", e.Line, e.Col, ev.source, fmt.Sprintf("Cannot use 2D coordinates with 'get' on %s", TypeName(targetVal)), "Two-coordinate lookup 'get <grid> <x> <y>' is only supported on grids.")
+		}
 		idxFloat, ok := idxVal.(float64)
 		if !ok || math.IsNaN(idxFloat) || math.IsInf(idxFloat, 0) || math.Trunc(idxFloat) != idxFloat {
 			return nil, newError("RuntimeError", e.Line, e.Col, ev.source, fmt.Sprintf("Index must be an integer, got %s", FormatValue(idxVal)), "Use 1-based integer indices starting at 1, e.g. get xs 1.")
@@ -1578,6 +1682,28 @@ func (ev *Evaluator) EvalExpr(expr Expr, env *Env) (Value, error) {
 			}
 			return val, nil
 		}
+		if gv, ok := targetVal.(*GridValue); ok {
+			switch e.Field {
+			case "width":
+				return float64(gv.Width), nil
+			case "height":
+				return float64(gv.Height), nil
+			default:
+				return nil, newError("TypeError", e.Line, e.Col, ev.source, fmt.Sprintf("Grid has no field '.%s'", e.Field), "Grids only have '.width' and '.height' fields.")
+			}
+		}
+		if gc, ok := targetVal.(*GridCellValue); ok {
+			switch e.Field {
+			case "x":
+				return gc.X, nil
+			case "y":
+				return gc.Y, nil
+			case "value":
+				return gc.Val, nil
+			default:
+				return nil, newError("TypeError", e.Line, e.Col, ev.source, fmt.Sprintf("Grid cell 'it' has no field %q", e.Field), "Available fields on grid cell 'it': x, y, value.")
+			}
+		}
 		if me, ok := targetVal.(*MapEntryValue); ok {
 			switch e.Field {
 			case "key":
@@ -1713,6 +1839,43 @@ func (ev *Evaluator) EvalExpr(expr Expr, env *Env) (Value, error) {
 				}
 				return updated, nil
 			}
+			if gv, ok := targetVal.(*GridValue); ok {
+				if e.Index2 == nil {
+					return nil, newError("TypeError", e.Line, e.Col, ev.source, "'update' on a grid requires two coordinates: x and y", "Write: update <grid> <x> <y> <val>")
+				}
+				xVal, err := ev.EvalExpr(e.Index, env)
+				if err != nil {
+					return nil, err
+				}
+				xFloat, ok := xVal.(float64)
+				if !ok || math.IsNaN(xFloat) || math.IsInf(xFloat, 0) || math.Trunc(xFloat) != xFloat {
+					return nil, newError("RuntimeError", e.Line, e.Col, ev.source, fmt.Sprintf("Grid x coordinate must be an integer, got %s", FormatValue(xVal)), "Use 1-based integer coordinates: update <grid> <x> <y> <val>.")
+				}
+				yVal, err := ev.EvalExpr(e.Index2, env)
+				if err != nil {
+					return nil, err
+				}
+				yFloat, ok := yVal.(float64)
+				if !ok || math.IsNaN(yFloat) || math.IsInf(yFloat, 0) || math.Trunc(yFloat) != yFloat {
+					return nil, newError("RuntimeError", e.Line, e.Col, ev.source, fmt.Sprintf("Grid y coordinate must be an integer, got %s", FormatValue(yVal)), "Use 1-based integer coordinates: update <grid> <x> <y> <val>.")
+				}
+				newVal, err := ev.EvalExpr(e.Val, env)
+				if err != nil {
+					return nil, err
+				}
+				if err := ev.checkNotConditionValue(newVal, e.Line, e.Col); err != nil {
+					return nil, err
+				}
+				if gv.ElemType != "" && gv.ElemType != "any" && !matchesListElemType(newVal, gv.ElemType, env) {
+					return nil, newError("TypeError", e.Line, e.Col, ev.source, fmt.Sprintf("Grid element expected %s, got %s", gv.ElemType, TypeName(newVal)), fmt.Sprintf("Use a value of type %s.", gv.ElemType))
+				}
+				x, y := int(xFloat), int(yFloat)
+				updated, inBounds := gv.Set(x, y, newVal)
+				if !inBounds {
+					return nil, newError("RuntimeError", e.Line, e.Col, ev.source, fmt.Sprintf("Grid coordinates (%d, %d) out of range for %dx%d grid", x, y, gv.Width, gv.Height), "Grid coordinates are 1-based: x in 1..width, y in 1..height.")
+				}
+				return updated, nil
+			}
 			lv, ok := targetVal.(*SequenceValue)
 			if !ok {
 				return nil, newError(
@@ -1800,6 +1963,14 @@ func (ev *Evaluator) EvalExpr(expr Expr, env *Env) (Value, error) {
 			cKind = "bag"
 			elemType = c.ElemType
 			iterItems = c.ToSortedSlice()
+		case *GridValue:
+			cKind = "grid"
+			elemType = "grid_cell<" + c.ElemType + ">"
+			iterItems = make([]Value, 0, c.Len())
+			c.ForEachRowMajor(func(x, y int, v Value) bool {
+				iterItems = append(iterItems, &GridCellValue{X: float64(x), Y: float64(y), Val: v})
+				return true
+			})
 		case *MapValue:
 			res := NewMap(c.KeyType, c.ValType)
 			res.ValIsBoolUnion = c.ValIsBoolUnion
@@ -1895,6 +2066,8 @@ func (ev *Evaluator) EvalExpr(expr Expr, env *Env) (Value, error) {
 		var iterItems []Value
 		var isSeq bool
 		var isUnordered bool
+		var isGrid bool
+		var gridW, gridH int
 		switch c := srcVal.(type) {
 		case *SequenceValue:
 			isSeq = true
@@ -1912,6 +2085,14 @@ func (ev *Evaluator) EvalExpr(expr Expr, env *Env) (Value, error) {
 			for i, ent := range entries {
 				iterItems[i] = &MapEntryValue{Key: ent.Key, Val: ent.Value}
 			}
+		case *GridValue:
+			isGrid = true
+			gridW, gridH = c.Width, c.Height
+			iterItems = make([]Value, 0, c.Len())
+			c.ForEachRowMajor(func(x, y int, v Value) bool {
+				iterItems = append(iterItems, &GridCellValue{X: float64(x), Y: float64(y), Val: v})
+				return true
+			})
 		default:
 			return nil, newError(
 				"TypeError",
@@ -1945,6 +2126,9 @@ func (ev *Evaluator) EvalExpr(expr Expr, env *Env) (Value, error) {
 			}
 			out = append(out, projVal)
 		}
+		if isGrid {
+			return &GridValue{ElemType: elemType, Width: gridW, Height: gridH, Cells: NewSequence(elemType, out...)}, nil
+		}
 		if isUnordered {
 			return NewBag(elemType, out...), nil
 		}
@@ -1971,6 +2155,12 @@ func (ev *Evaluator) EvalExpr(expr Expr, env *Env) (Value, error) {
 			for i, ent := range entries {
 				iterItems[i] = &MapEntryValue{Key: ent.Key, Val: ent.Value}
 			}
+		case *GridValue:
+			iterItems = make([]Value, 0, c.Len())
+			c.ForEachRowMajor(func(x, y int, v Value) bool {
+				iterItems = append(iterItems, &GridCellValue{X: float64(x), Y: float64(y), Val: v})
+				return true
+			})
 		default:
 			return nil, newError(
 				"TypeError",
@@ -2270,7 +2460,7 @@ func (ev *Evaluator) checkReturnContractRuntime(fn *FuncDecl, val Value, line, c
 	}
 	if fn.ReturnElemType != "" {
 		wantKind := "sequence"
-		for _, k := range []string{"set", "bag", "sequence"} {
+		for _, k := range []string{"set", "bag", "sequence", "grid"} {
 			if strings.HasPrefix(fn.ReturnType, k+"<") {
 				wantKind = k
 				break
@@ -2278,6 +2468,19 @@ func (ev *Evaluator) checkReturnContractRuntime(fn *FuncDecl, val Value, line, c
 		}
 		var elems []Value
 		switch wantKind {
+		case "grid":
+			gv, ok := val.(*GridValue)
+			if !ok {
+				return newError(
+					"TypeError",
+					line,
+					col,
+					ev.source,
+					fmt.Sprintf("Function '%s' declares return type '%s', got %s", fn.Name, retDisplay, TypeName(val)),
+					fmt.Sprintf("Return a grid of %s.", fn.ReturnElemType),
+				)
+			}
+			elems = gv.Cells.ToSlice()
 		case "set":
 			sv, ok := val.(*SetValue)
 			if !ok {

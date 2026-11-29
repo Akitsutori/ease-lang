@@ -190,7 +190,7 @@ func validateWasmTargetSupported(prog *Program, source string) error {
 		}
 	}
 	for _, fn := range prog.Functions {
-		if strings.HasPrefix(fn.ReturnType, "set<") || strings.HasPrefix(fn.ReturnType, "bag<") || strings.HasPrefix(fn.ReturnType, "map<") {
+		if strings.HasPrefix(fn.ReturnType, "set<") || strings.HasPrefix(fn.ReturnType, "bag<") || strings.HasPrefix(fn.ReturnType, "map<") || strings.HasPrefix(fn.ReturnType, "grid<") {
 			return newError(
 				"CompileError",
 				fn.ReturnTypeLine,
@@ -258,6 +258,15 @@ func validateWasmTargetSupported(prog *Program, source string) error {
 					"Use 'sequence' when targeting browser WASM.",
 				)
 			}
+		case *GridExpr:
+			unsupportedErr = newError(
+				"CompileError",
+				ex.Line,
+				ex.Col,
+				source,
+				"'grid' container is not supported for '--target wasm'",
+				"Use 'sequence' when targeting browser WASM.",
+			)
 		case *CastExpr:
 			if ex.TypeName == "set" || ex.TypeName == "bag" || ex.MapKeyType != "" {
 				unsupportedErr = newError(

@@ -581,6 +581,12 @@ func (ev *Evaluator) evalBinaryOp(op string, left, right Value, line, col int) (
 		if _, isRightList := right.(*SequenceValue); isRightList {
 			return ev.evalVectorArithmetic("+", left, right, line, col)
 		}
+		if _, isLeftGrid := left.(*GridValue); isLeftGrid {
+			return ev.evalGridArithmetic("+", left, right, line, col)
+		}
+		if _, isRightGrid := right.(*GridValue); isRightGrid {
+			return ev.evalGridArithmetic("+", left, right, line, col)
+		}
 		if ls, lok := left.(string); lok {
 			if rs, rok := right.(string); rok {
 				return norm.NFC.String(ls + rs), nil
@@ -624,6 +630,12 @@ func (ev *Evaluator) evalBinaryOp(op string, left, right Value, line, col int) (
 		}
 		if _, isRightList := right.(*SequenceValue); isRightList {
 			return ev.evalVectorArithmetic(op, left, right, line, col)
+		}
+		if _, isLeftGrid := left.(*GridValue); isLeftGrid {
+			return ev.evalGridArithmetic(op, left, right, line, col)
+		}
+		if _, isRightGrid := right.(*GridValue); isRightGrid {
+			return ev.evalGridArithmetic(op, left, right, line, col)
 		}
 		ln, lok := left.(float64)
 		rn, rok := right.(float64)
@@ -673,6 +685,80 @@ func (ev *Evaluator) evalNumericScalarOp(op string, ln, rn float64, line, col in
 	default:
 		return 0, newError("RuntimeError", line, col, ev.source, fmt.Sprintf("Unknown operator %q", op), "")
 	}
+}
+
+func (ev *Evaluator) evalGridArithmetic(op string, left, right Value, line, col int) (Value, error) {
+	lg, leftIsGrid := left.(*GridValue)
+	rg, rightIsGrid := right.(*GridValue)
+	if leftIsGrid && !isNumericList(lg.Cells) {
+		return nil, newError(
+			"TypeError",
+			line,
+			col,
+			ev.source,
+			fmt.Sprintf("Operator %q requires numeric grids, got grid of %s", op, lg.ElemType),
+			"Grid arithmetic only supports grids of numbers.",
+		)
+	}
+	if rightIsGrid && !isNumericList(rg.Cells) {
+		return nil, newError(
+			"TypeError",
+			line,
+			col,
+			ev.source,
+			fmt.Sprintf("Operator %q requires numeric grids, got grid of %s", op, rg.ElemType),
+			"Grid arithmetic only supports grids of numbers.",
+		)
+	}
+	if leftIsGrid && rightIsGrid {
+		if lg.Width != rg.Width || lg.Height != rg.Height {
+			return nil, newError(
+				"RuntimeError",
+				line,
+				col,
+				ev.source,
+				fmt.Sprintf("Grid dimension mismatch for operator %q: left is %dx%d, right is %dx%d", op, lg.Width, lg.Height, rg.Width, rg.Height),
+				"Both grids in element-wise arithmetic must have identical width and height.",
+			)
+		}
+		out := make([]Value, lg.Len())
+		for i := 0; i < lg.Len(); i++ {
+			res, err := ev.evalNumericScalarOp(op, lg.Cells.At(i).(float64), rg.Cells.At(i).(float64), line, col)
+			if err != nil {
+				return nil, err
+			}
+			out[i] = res
+		}
+		return &GridValue{ElemType: "number", Width: lg.Width, Height: lg.Height, Cells: NewSequence("number", out...)}, nil
+	}
+	if leftIsGrid {
+		rn, ok := right.(float64)
+		if !ok {
+			return nil, newError("TypeError", line, col, ev.source, fmt.Sprintf("Operator %q requires a number or numeric grid, got %s", op, TypeName(right)), "Grid arithmetic only supports grid-with-grid or grid-with-number.")
+		}
+		out := make([]Value, lg.Len())
+		for i := 0; i < lg.Len(); i++ {
+			res, err := ev.evalNumericScalarOp(op, lg.Cells.At(i).(float64), rn, line, col)
+			if err != nil {
+				return nil, err
+			}
+			out[i] = res
+		}
+		return &GridValue{ElemType: "number", Width: lg.Width, Height: lg.Height, Cells: NewSequence("number", out...)}, nil
+	}
+	ln, ok := left.(float64)
+	if !ok {
+		return nil, newError("TypeError", line, col, ev.source, fmt.Sprintf("Operator %q requires a number or numeric grid, got %s", op, TypeName(left)), "Grid arithmetic only supports grid-with-grid or grid-with-number.")
+	}
+	out := make([]Value, rg.Len())
+	for i := 0; i < rg.Len(); i++ {
+		res, err := ev.evalNumericScalarOp(op, ln, rg.Cells.At(i).(float64), line, col)
+		if err != nil {
+			return nil, err
+		}
+		out[i] = res
+	}
+	return &GridValue{ElemType: "number", Width: rg.Width, Height: rg.Height, Cells: NewSequence("number", out...)}, nil
 }
 
 func (ev *Evaluator) evalVectorArithmetic(op string, left, right Value, line, col int) (Value, error) {

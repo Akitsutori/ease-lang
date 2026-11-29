@@ -243,6 +243,9 @@ func (v *typeValidator) checkStmts(stmts []Stmt, inFunction bool) error {
 		switch st := s.(type) {
 		case *CheckGuardStmt:
 			err = v.checkCheckGuardStmt(stmts, i, st, inFunction)
+			if err == nil && v.callSpecDepth > 0 && v.checkGuardAlwaysExitsStatically(st, inFunction) {
+				return nil
+			}
 		default:
 			err = v.checkStmt(s, inFunction)
 		}
@@ -708,6 +711,78 @@ func (v *typeValidator) checkMustBeCondition(cond Expr, ctx string) error {
 	)
 }
 
+func (v *typeValidator) evalStaticTypeCheckCond(cond Expr) (bool, bool) {
+	if cond == nil {
+		return false, false
+	}
+	switch c := cond.(type) {
+	case *UnaryExpr:
+		if c.Op == "not" {
+			if known, res := v.evalStaticTypeCheckCond(c.Right); known {
+				return true, !res
+			}
+		}
+	case *TypeCheckExpr:
+		targetSt := v.inferExprTypeState(c.Target)
+		if !hasConcreteTypeInfo(targetSt) {
+			return false, false
+		}
+		var matched bool
+		var decided bool
+		switch c.TypeName {
+		case "grid", "sequence", "set", "bag", "map":
+			if targetSt.listElemType != "" || targetSt.isMap() {
+				matched = targetSt.effectiveContainerKind() == c.TypeName
+				decided = true
+			} else if targetSt.exactBaseType != "" || targetSt.exactRecord != "" || targetSt.inboxElemType != "" {
+				matched = false
+				decided = true
+			}
+		case "text", "number":
+			if targetSt.exactBaseType != "" {
+				matched = targetSt.exactBaseType == c.TypeName
+				decided = true
+			} else if targetSt.exactRecord != "" || targetSt.listElemType != "" || targetSt.isMap() || targetSt.inboxElemType != "" {
+				matched = false
+				decided = true
+			}
+		case "list":
+			if targetSt.listElemType != "" {
+				matched = true
+				decided = true
+			} else if targetSt.exactBaseType != "" || targetSt.exactRecord != "" || targetSt.isMap() || targetSt.inboxElemType != "" {
+				matched = false
+				decided = true
+			}
+		}
+		if decided {
+			if c.Negated {
+				matched = !matched
+			}
+			return true, matched
+		}
+	}
+	return false, false
+}
+
+func (v *typeValidator) checkGuardAlwaysExitsStatically(st *CheckGuardStmt, inFunction bool) bool {
+	if st.IsEffectBlock {
+		if known, res := v.evalStaticTypeCheckCond(st.Cond); known {
+			if res {
+				return v.stmtAlwaysExitsBlock(st.Body, inFunction)
+			}
+			return len(st.ElseBody) > 0 && v.stmtAlwaysExitsBlock(st.ElseBody, inFunction)
+		}
+		return false
+	}
+	for _, r := range st.Rules {
+		if known, res := v.evalStaticTypeCheckCond(r.Cond); known && res {
+			return v.stmtAlwaysExitsStmt(r.Action, inFunction)
+		}
+	}
+	return false
+}
+
 func (v *typeValidator) checkCheckGuardStmt(blockStmts []Stmt, idx int, st *CheckGuardStmt, inFunction bool) error {
 	if st.IsEffectBlock {
 		if err := v.checkExpr(st.Cond); err != nil {
@@ -715,6 +790,25 @@ func (v *typeValidator) checkCheckGuardStmt(blockStmts []Stmt, idx int, st *Chec
 		}
 		if err := v.checkMustBeCondition(st.Cond, "if"); err != nil {
 			return err
+		}
+		if v.callSpecDepth > 0 {
+			if known, res := v.evalStaticTypeCheckCond(st.Cond); known {
+				if res {
+					bodyScope := v.pushScope()
+					v.applyCondNarrowing(bodyScope, st.Cond, true)
+					err := v.checkStmts(st.Body, inFunction)
+					v.popScope()
+					return err
+				}
+				if len(st.ElseBody) > 0 {
+					elseScope := v.pushScope()
+					v.applyCondNarrowing(elseScope, st.Cond, false)
+					err := v.checkStmts(st.ElseBody, inFunction)
+					v.popScope()
+					return err
+				}
+				return nil
+			}
 		}
 		bodyScope := v.pushScope()
 		v.applyCondNarrowing(bodyScope, st.Cond, true)
@@ -748,6 +842,11 @@ func (v *typeValidator) checkCheckGuardStmt(blockStmts []Stmt, idx int, st *Chec
 			return err
 		}
 		if r.Action != nil {
+			if v.callSpecDepth > 0 {
+				if known, res := v.evalStaticTypeCheckCond(r.Cond); known && !res {
+					continue
+				}
+			}
 			actionScope := v.pushScope()
 			v.applyCondNarrowing(actionScope, r.Cond, true)
 			err := v.checkStmt(r.Action, inFunction)
@@ -755,6 +854,12 @@ func (v *typeValidator) checkCheckGuardStmt(blockStmts []Stmt, idx int, st *Chec
 			if err != nil {
 				v.popScope()
 				return err
+			}
+			if v.callSpecDepth > 0 {
+				if known, res := v.evalStaticTypeCheckCond(r.Cond); known && res && v.stmtAlwaysExitsStmt(r.Action, inFunction) {
+					v.popScope()
+					return nil
+				}
 			}
 			v.applyCondNarrowing(inCheckScope, r.Cond, false)
 		}
@@ -1020,15 +1125,25 @@ func (v *typeValidator) applyCondNarrowing(scope *typeScope, cond Expr, truthy b
 		if id, ok := c.Target.(*IdentExpr); ok {
 			cur, _ := v.lookupVar(id.Name)
 			next := cur.clone()
-			if effective && (c.TypeName == "text" || c.TypeName == "number" || c.TypeName == "list") {
+			if effective && (c.TypeName == "text" || c.TypeName == "number" || c.TypeName == "list" || c.TypeName == "grid" || c.TypeName == "sequence" || c.TypeName == "set" || c.TypeName == "bag" || c.TypeName == "map") {
 				next.exactRecord = ""
 				next.exactNonRecord = true
 				next.unionName = ""
 				if c.TypeName == "text" || c.TypeName == "number" {
 					next.exactBaseType = c.TypeName
 					next.listElemType = ""
+					next.containerKind = ""
 				} else {
 					next.exactBaseType = ""
+					if c.TypeName != "list" {
+						next.containerKind = c.TypeName
+						if next.listElemType == "" {
+							next.listElemType = "any"
+						}
+						if c.TypeName == "map" && next.mapKeyType == "" {
+							next.mapKeyType = "any"
+						}
+					}
 				}
 				scope.vars[id.Name] = next
 			} else if !effective && (c.TypeName == "text" || c.TypeName == "number") {

@@ -143,6 +143,8 @@ func (ev *Evaluator) callBuiltin(name string, args []Value, line, col int) (Valu
 			return float64(v.Len()), true, nil
 		case *RawMapValue:
 			return float64(len(v.Order)), true, nil
+		case *GridValue:
+			return float64(v.Len()), true, nil
 		case string:
 			return float64(len([]rune(v))), true, nil
 		default:
@@ -155,6 +157,8 @@ func (ev *Evaluator) callBuiltin(name string, args []Value, line, col int) (Valu
 		}
 		switch v := args[0].(type) {
 		case *BagValue:
+			return float64(v.CountOf(args[1])), true, nil
+		case *GridValue:
 			return float64(v.CountOf(args[1])), true, nil
 		case *SequenceValue:
 			n := 0
@@ -616,6 +620,19 @@ func (ev *Evaluator) callBuiltin(name string, args []Value, line, col int) (Valu
 				total += n * float64(ent.Count)
 			}
 			return total, true, nil
+		case *GridValue:
+			if c.ElemType != "" && c.ElemType != "number" {
+				return nil, true, newError("TypeError", line, col, ev.source, fmt.Sprintf("sum requires a grid of numbers, got grid of %s", c.ElemType), "Pass a numeric grid to 'sum'.")
+			}
+			if !isNumericList(c.Cells) {
+				return nil, true, newError("TypeError", line, col, ev.source, "sum requires a grid of numbers", "Pass a numeric grid to 'sum'.")
+			}
+			total := 0.0
+			c.Cells.ForEach(func(_ int, el Value) bool {
+				total += el.(float64)
+				return true
+			})
+			return total, true, nil
 		default:
 			return nil, true, newError(
 				"TypeError",
@@ -676,6 +693,19 @@ func (ev *Evaluator) callBuiltin(name string, args []Value, line, col int) (Valu
 				}
 				total += n * float64(ent.Count)
 			}
+			return total / float64(c.Len()), true, nil
+		case *GridValue:
+			if c.ElemType != "" && c.ElemType != "number" {
+				return nil, true, newError("TypeError", line, col, ev.source, fmt.Sprintf("avg requires a grid of numbers, got grid of %s", c.ElemType), "Pass a numeric grid to 'avg'.")
+			}
+			if !isNumericList(c.Cells) {
+				return nil, true, newError("TypeError", line, col, ev.source, "avg requires a grid of numbers", "Pass a numeric grid to 'avg'.")
+			}
+			total := 0.0
+			c.Cells.ForEach(func(_ int, el Value) bool {
+				total += el.(float64)
+				return true
+			})
 			return total / float64(c.Len()), true, nil
 		default:
 			return nil, true, newError(
@@ -996,6 +1026,8 @@ func (ev *Evaluator) callBuiltin(name string, args []Value, line, col int) (Valu
 		case *BagValue:
 			return container.Contains(args[1]), true, nil
 		case *MapValue:
+			return container.Contains(args[1]), true, nil
+		case *GridValue:
 			return container.Contains(args[1]), true, nil
 		default:
 			return nil, true, newError("TypeError", line, col, ev.source, fmt.Sprintf("contains requires text or a list of atomic values, got %s", TypeName(args[0])), "Example: check contains roles \"admin\" -> ...")

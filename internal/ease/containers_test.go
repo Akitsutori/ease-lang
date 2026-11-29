@@ -1,6 +1,7 @@
 package ease
 
 import (
+	"bytes"
 	"fmt"
 	"math"
 	"strings"
@@ -589,5 +590,415 @@ ok = m is grid
 		if _, err := parseOnly(tc.src); err == nil || !strings.Contains(err.Error(), tc.sub) {
 			t.Fatalf("%s: expected error containing %q, got %v", tc.name, tc.sub, err)
 		}
+	}
+}
+
+// TestGridM43 is the M4.3 end-to-end test for grid as a first-class container.
+func TestGridM43(t *testing.T) {
+	t.Run("form1 fill grid width height", func(t *testing.T) {
+		src := `
+g = grid width 3 height 2 of 0
+say g
+say g.width
+say g.height
+say size g
+`
+		var out bytes.Buffer
+		if _, err := EvalProgram(src, &out); err != nil {
+			t.Fatalf("EvalProgram failed: %v", err)
+		}
+		got := out.String()
+		if !strings.Contains(got, "grid(3x2:") {
+			t.Fatalf("expected grid(3x2: ...) in output, got: %q", got)
+		}
+		if !strings.Contains(got, "3\n") {
+			t.Fatalf("expected width 3, got: %q", got)
+		}
+		if !strings.Contains(got, "2\n") {
+			t.Fatalf("expected height 2, got: %q", got)
+		}
+		if !strings.Contains(got, "6\n") {
+			t.Fatalf("expected size 6, got: %q", got)
+		}
+	})
+
+	t.Run("form2 literal grid of number", func(t *testing.T) {
+		src := `
+g = grid of number
+  1, 2, 3
+  4, 5, 6
+end
+say g
+say g.width
+say g.height
+`
+		var out bytes.Buffer
+		if _, err := EvalProgram(src, &out); err != nil {
+			t.Fatalf("EvalProgram failed: %v", err)
+		}
+		got := out.String()
+		if !strings.Contains(got, "grid(3x2:") {
+			t.Fatalf("expected grid(3x2: ...), got: %q", got)
+		}
+		if !strings.Contains(got, "3\n") {
+			t.Fatalf("expected width 3, got: %q", got)
+		}
+		if !strings.Contains(got, "2\n") {
+			t.Fatalf("expected height 2, got: %q", got)
+		}
+	})
+
+	t.Run("get with or fallback and update", func(t *testing.T) {
+		src := `
+g = grid of number
+  10, 20
+  30, 40
+end
+say get g 1 1
+say get g 2 2
+say get g 99 99 or -1
+g2 = update g 1 2 99
+say get g2 1 2
+say get g 1 2
+`
+		var out bytes.Buffer
+		if _, err := EvalProgram(src, &out); err != nil {
+			t.Fatalf("EvalProgram failed: %v", err)
+		}
+		got := out.String()
+		want := "10\n40\n-1\n99\n30\n"
+		if got != want {
+			t.Fatalf("output mismatch:\ngot:  %q\nwant: %q", got, want)
+		}
+	})
+
+	t.Run("sum avg count contains", func(t *testing.T) {
+		src := `
+g = grid of number
+  1, 2, 3
+  4, 5, 6
+end
+say sum g
+say avg g
+say count g 3
+if contains g 5
+  say "has5"
+end
+if not (contains g 99)
+  say "no99"
+end
+`
+		var out bytes.Buffer
+		if _, err := EvalProgram(src, &out); err != nil {
+			t.Fatalf("EvalProgram failed: %v", err)
+		}
+		got := out.String()
+		want := "21\n3.5\n1\nhas5\nno99\n"
+		if got != want {
+			t.Fatalf("output mismatch:\ngot:  %q\nwant: %q", got, want)
+		}
+	})
+
+	t.Run("SIMD arithmetic grid+number grid*grid", func(t *testing.T) {
+		src := `
+g = grid of number
+  1, 2
+  3, 4
+end
+say g + 10
+say g * 2
+g2 = grid of number
+  10, 20
+  30, 40
+end
+say g + g2
+`
+		var out bytes.Buffer
+		if _, err := EvalProgram(src, &out); err != nil {
+			t.Fatalf("EvalProgram failed: %v", err)
+		}
+		got := out.String()
+		if !strings.Contains(got, "11 12") {
+			t.Fatalf("expected 11 12 in first grid row: %q", got)
+		}
+		if !strings.Contains(got, "2 4") {
+			t.Fatalf("expected 2 4 in doubled grid: %q", got)
+		}
+		if !strings.Contains(got, "11 22") {
+			t.Fatalf("expected 11 22 in grid+grid result: %q", got)
+		}
+	})
+
+	t.Run("for each in grid it.x it.y it.value", func(t *testing.T) {
+		src := `
+g = grid of number
+  7, 8
+  9, 10
+end
+for each in g
+  say "({it.x},{it.y})={it.value}"
+end
+`
+		var out bytes.Buffer
+		if _, err := EvalProgram(src, &out); err != nil {
+			t.Fatalf("EvalProgram failed: %v", err)
+		}
+		got := out.String()
+		if !strings.Contains(got, "(1,1)=7") {
+			t.Fatalf("expected (1,1)=7 in output: %q", got)
+		}
+		if !strings.Contains(got, "(2,2)=10") {
+			t.Fatalf("expected (2,2)=10 in output: %q", got)
+		}
+	})
+
+	t.Run("project arrow grid stays grid same dimensions", func(t *testing.T) {
+		src := `
+g = grid of number
+  1, 2, 3
+  4, 5, 6
+end
+doubled = for each in g -> it.value * 2
+say doubled
+say doubled.width
+say doubled.height
+`
+		var out bytes.Buffer
+		if _, err := EvalProgram(src, &out); err != nil {
+			t.Fatalf("EvalProgram failed: %v", err)
+		}
+		got := out.String()
+		if !strings.Contains(got, "grid(3x2:") {
+			t.Fatalf("expected grid(3x2: ...) after projection, got: %q", got)
+		}
+		if !strings.Contains(got, "2 4 6") {
+			t.Fatalf("expected first row 2 4 6, got: %q", got)
+		}
+	})
+
+	t.Run("filter grid where returns sequence of grid_cell", func(t *testing.T) {
+		src := `
+g = grid of number
+  1, 2, 3
+  4, 5, 6
+end
+diag = filter g where it.x is it.y
+say size diag
+for each in diag
+  say "{it.x},{it.y}:{it.value}"
+end
+`
+		var out bytes.Buffer
+		if _, err := EvalProgram(src, &out); err != nil {
+			t.Fatalf("EvalProgram failed: %v", err)
+		}
+		want := "2\n1,1:1\n2,2:5\n"
+		if out.String() != want {
+			t.Fatalf("output mismatch:\ngot:  %q\nwant: %q", out.String(), want)
+		}
+	})
+
+	t.Run("any none quantifiers on grid", func(t *testing.T) {
+		src := `
+g = grid of number
+  1, 2
+  3, 4
+end
+if any g where it.value > 3
+  say "any_gt_3"
+end
+if none g where it.value > 10
+  say "none_gt_10"
+end
+`
+		var out bytes.Buffer
+		if _, err := EvalProgram(src, &out); err != nil {
+			t.Fatalf("EvalProgram failed: %v", err)
+		}
+		want := "any_gt_3\nnone_gt_10\n"
+		if out.String() != want {
+			t.Fatalf("output mismatch:\ngot:  %q\nwant: %q", out.String(), want)
+		}
+	})
+
+	t.Run("as bag and as set", func(t *testing.T) {
+		src := `
+g = grid of number
+  1, 2
+  2, 3
+end
+b = g as bag
+s = g as set
+say size b
+say size s
+if contains b 2
+  say "b_has_2"
+end
+if contains s 2
+  say "s_has_2"
+end
+`
+		var out bytes.Buffer
+		if _, err := EvalProgram(src, &out); err != nil {
+			t.Fatalf("EvalProgram failed: %v", err)
+		}
+		want := "4\n3\nb_has_2\ns_has_2\n"
+		if out.String() != want {
+			t.Fatalf("output mismatch:\ngot:  %q\nwant: %q", out.String(), want)
+		}
+	})
+
+	t.Run("swarm for each in grid returns grid", func(t *testing.T) {
+		src := `
+g = grid of number
+  1, 2
+  3, 4
+end
+result = swarm for each in g
+  -> it.value * 10
+end
+say result
+say result.width
+say result.height
+`
+		var out bytes.Buffer
+		if _, err := EvalProgram(src, &out); err != nil {
+			t.Fatalf("EvalProgram failed: %v", err)
+		}
+		got := out.String()
+		if !strings.Contains(got, "grid(2x2:") {
+			t.Fatalf("expected grid(2x2: ...) from swarm, got: %q", got)
+		}
+		if !strings.Contains(got, "10 20") {
+			t.Fatalf("expected first row 10 20 in swarm result, got: %q", got)
+		}
+	})
+
+	t.Run("polymorphic my_sum with if items is grid narrowing", func(t *testing.T) {
+		src := `
+to my_sum items returns number
+  total = 0
+  if items is grid
+    for each in items
+      total = total + it.value
+    end
+  end
+  if items is sequence
+    for each in items
+      total = total + it
+    end
+  end
+  -> total
+end
+
+g = grid of number
+  1, 2
+  3, 4
+end
+say my_sum g
+
+xs = sequence 10, 20, 30
+say my_sum xs
+`
+		var out bytes.Buffer
+		if _, err := EvalProgram(src, &out); err != nil {
+			t.Fatalf("EvalProgram failed: %v", err)
+		}
+		want := "10\n60\n"
+		if out.String() != want {
+			t.Fatalf("output mismatch:\ngot:  %q\nwant: %q", out.String(), want)
+		}
+	})
+
+	t.Run("is grid type check in test block", func(t *testing.T) {
+		src := `
+g = grid width 2 height 2 of 1
+test "grid type checks"
+  expect g is grid
+  expect g is not sequence
+  expect g.width is 2
+  expect g.height is 2
+  expect sum g is 4
+end
+`
+		report, err := RunChecks(src)
+		if err != nil {
+			t.Fatalf("RunChecks failed: %v", err)
+		}
+		if report.Failed != 0 {
+			t.Fatalf("test failures: %+v", report)
+		}
+	})
+}
+
+// TestGridM43Errors verifies that forbidden operations on grids produce proper errors.
+func TestGridM43Errors(t *testing.T) {
+	cases := []struct {
+		name string
+		src  string
+		want string
+	}{
+		{
+			name: "sort grid rejected",
+			src:  "g = grid width 2 height 2 of 0\nsay sort g\n",
+			want: "TypeError",
+		},
+		{
+			name: "append to grid rejected",
+			src:  "g = grid width 2 height 2 of 0\nsay append g 1\n",
+			want: "TypeError",
+		},
+		{
+			name: "concat grid rejected",
+			src:  "g = grid width 2 height 2 of 0\ng2 = grid width 2 height 2 of 1\nsay concat g g2\n",
+			want: "TypeError",
+		},
+		{
+			name: "grid as json rejected",
+			src:  "g = grid width 2 height 2 of 0\nsay g as json\n",
+			want: "TypeError",
+		},
+		{
+			name: "get grid needs 2 indices",
+			src:  "g = grid width 2 height 2 of 0\nsay get g 1\n",
+			want: "TypeError",
+		},
+		{
+			name: "get sequence with 2 indices rejected",
+			src:  "xs = sequence 1, 2, 3\nsay get xs 1 2\n",
+			want: "TypeError",
+		},
+		{
+			name: "float coordinate is runtime error",
+			src:  "g = grid width 2 height 2 of 0\nsay get g 1.5 1\n",
+			want: "RuntimeError",
+		},
+		{
+			name: "grid size mismatch arithmetic",
+			src:  "g1 = grid width 2 height 2 of 1\ng2 = grid width 3 height 2 of 1\nsay g1 + g2\n",
+			want: "RuntimeError",
+		},
+		{
+			name: ".index on grid cell rejected with hint",
+			src:  "g = grid width 2 height 2 of 0\nfor each in g\n  say it.index\nend\n",
+			want: "TypeError",
+		},
+		{
+			name: "with on grid rejected",
+			src:  "g = grid width 2 height 2 of 0\nsay g with width = 5\n",
+			want: "TypeError",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := EvalProgram(tc.src, &bytes.Buffer{})
+			if err == nil {
+				t.Fatalf("expected error containing %q, got nil", tc.want)
+			}
+			if !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("expected error containing %q, got: %v", tc.want, err)
+			}
+		})
 	}
 }

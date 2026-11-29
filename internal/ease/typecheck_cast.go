@@ -512,6 +512,16 @@ func (v *typeValidator) checkSaveCastExpr(ex *CastExpr, call *CallExpr) error {
 				"Convert the number with 'as text' and save as text, or pass a record, list, or map with 'as json'.",
 			)
 		}
+		if dataSt.isGrid() {
+			return newError(
+				"TypeError",
+				ex.TypeLine,
+				ex.TypeCol,
+				v.source,
+				"Cannot save grid with 'as json'",
+				"Convert cells with 'filter <grid> where ...' or 'for each in <grid>' if you need JSON output.",
+			)
+		}
 		return nil
 	case "csv":
 		return v.checkCSVFormatArg(dataExpr, ex.TypeLine, ex.TypeCol)
@@ -567,6 +577,16 @@ func (v *typeValidator) checkCSVFormatArg(target Expr, line, col int) error {
 			"CSV tables require a sequence of flat records.",
 		)
 	}
+	if st.isGrid() {
+		return newError(
+			"TypeError",
+			line,
+			col,
+			v.source,
+			"Cannot format grid as csv; 'as csv' requires CSV text or a list of flat records/maps",
+			"CSV tables require a sequence of flat records.",
+		)
+	}
 	if st.listElemType != "" {
 		if st.listElemType == "map" || st.listElemType == "any" {
 			return nil
@@ -611,6 +631,9 @@ func (v *typeValidator) checkCSVFormatArg(target Expr, line, col int) error {
 func (v *typeValidator) nonFlatCSVFieldType(f DefField) (string, bool) {
 	if _, isMap := f.Default.(*MapExpr); isMap {
 		return "map", true
+	}
+	if _, isGrid := f.Default.(*GridExpr); isGrid {
+		return "grid", true
 	}
 	if ts, isList := f.Default.(*TypedSequenceExpr); isList {
 		return ts.ContainerKind(), true

@@ -40,7 +40,7 @@ type varTypeState struct {
 	exactRecord          string
 	exactNonRecord       bool
 	exactBaseType        string
-	containerKind        string // "", "sequence", "set", "bag", "map"
+	containerKind        string // "", "sequence", "set", "bag", "map", "grid"
 	listElemType         string // for map: value type
 	mapKeyType           string // for map: key type
 	listElemVariants     []resolvedUnionVariant
@@ -48,6 +48,8 @@ type varTypeState struct {
 	isMapEntry           bool
 	mapEntryKeyType      string
 	mapEntryValType      string
+	isGridCell           bool
+	gridCellElemType     string
 	isParam              bool
 	fromParam            bool
 	excludedRecords      map[string]bool
@@ -75,6 +77,10 @@ func (s varTypeState) isSetOrBag() bool {
 
 func (s varTypeState) isMap() bool {
 	return s.containerKind == "map" && s.mapKeyType != "" && s.listElemType != ""
+}
+
+func (s varTypeState) isGrid() bool {
+	return s.containerKind == "grid" && s.listElemType != ""
 }
 
 func (s varTypeState) isUnorderedContainer() bool {
@@ -931,6 +937,12 @@ func (v *typeValidator) typeStateFromName(name string) varTypeState {
 	if strings.HasPrefix(name, "bag<") && strings.HasSuffix(name, ">") {
 		return varTypeState{containerKind: "bag", listElemType: name[4 : len(name)-1]}
 	}
+	if strings.HasPrefix(name, "grid<") && strings.HasSuffix(name, ">") {
+		return varTypeState{containerKind: "grid", listElemType: name[5 : len(name)-1]}
+	}
+	if strings.HasPrefix(name, "grid_cell<") && strings.HasSuffix(name, ">") {
+		return varTypeState{isGridCell: true, gridCellElemType: name[10 : len(name)-1]}
+	}
 	if strings.HasPrefix(name, "list<") && strings.HasSuffix(name, ">") {
 		return varTypeState{containerKind: "sequence", listElemType: name[5 : len(name)-1]}
 	}
@@ -1060,6 +1072,28 @@ func (v *typeValidator) inferExprTypeState(e Expr) varTypeState {
 		}
 	case *MapExpr:
 		return varTypeState{containerKind: "map", mapKeyType: ex.KeyType, listElemType: ex.ValType}
+	case *GridExpr:
+		elemType := ex.ElemType
+		if elemType == "" && ex.FillExpr != nil {
+			fillSt := v.inferExprTypeState(ex.FillExpr)
+			if fillSt.exactBaseType != "" {
+				elemType = fillSt.exactBaseType
+			} else if fillSt.exactRecord != "" {
+				elemType = fillSt.exactRecord
+			} else if fillSt.unionName != "" {
+				elemType = fillSt.unionName
+			} else if fillSt.isMap() {
+				elemType = "map<" + fillSt.mapKeyType + "," + fillSt.listElemType + ">"
+			} else if fillSt.listElemType != "" {
+				elemType = fillSt.effectiveContainerKind() + "<" + fillSt.listElemType + ">"
+			} else if kind := v.staticTypeKind(fillSt, false); kind != "" {
+				elemType = kind
+			}
+		}
+		if elemType == "" {
+			elemType = "any"
+		}
+		return varTypeState{containerKind: "grid", listElemType: elemType}
 	case *TypedSequenceExpr:
 		return varTypeState{containerKind: ex.ContainerKind(), listElemType: ex.ElemType}
 	case *SequenceExpr:
@@ -1091,11 +1125,17 @@ func (v *typeValidator) inferExprTypeState(e Expr) varTypeState {
 			return varTypeState{exactRecord: baseSt.exactRecord}
 		}
 	case *WhereExpr:
-		return v.inferExprTypeState(ex.Target)
+		tSt := v.inferExprTypeState(ex.Target)
+		if tSt.isGrid() {
+			return varTypeState{containerKind: "sequence", listElemType: "grid_cell<" + tSt.listElemType + ">"}
+		}
+		return tSt
 	case *ProjectExpr:
 		srcSt := v.inferExprTypeState(ex.Source)
 		outKind := "sequence"
-		if srcSt.isUnorderedContainer() {
+		if srcSt.isGrid() {
+			outKind = "grid"
+		} else if srcSt.isUnorderedContainer() {
 			outKind = "bag"
 		}
 		projScope := v.pushScope()
@@ -1158,6 +1198,21 @@ func (v *typeValidator) inferExprTypeState(e Expr) varTypeState {
 			}
 		}
 		targetSt := v.inferExprTypeState(ex.Target)
+		if targetSt.isGrid() {
+			if ex.Field == "width" || ex.Field == "height" {
+				return varTypeState{exactNonRecord: true, exactBaseType: "number"}
+			}
+			return varTypeState{}
+		}
+		if targetSt.isGridCell {
+			if ex.Field == "x" || ex.Field == "y" {
+				return varTypeState{exactNonRecord: true, exactBaseType: "number"}
+			}
+			if ex.Field == "value" {
+				return v.typeStateFromName(targetSt.gridCellElemType)
+			}
+			return varTypeState{}
+		}
 		if targetSt.isMapEntry {
 			if ex.Field == "key" {
 				return v.typeStateFromName(targetSt.mapEntryKeyType)
@@ -1222,6 +1277,9 @@ func (v *typeValidator) inferExprTypeState(e Expr) varTypeState {
 		case "+", "-", "*", "/", "%":
 			leftSt := v.inferExprTypeState(ex.Left)
 			rightSt := v.inferExprTypeState(ex.Right)
+			if (leftSt.isGrid() && leftSt.listElemType == "number") || (rightSt.isGrid() && rightSt.listElemType == "number") {
+				return varTypeState{containerKind: "grid", listElemType: "number"}
+			}
 			if leftSt.listElemType == "number" || rightSt.listElemType == "number" {
 				return varTypeState{listElemType: "number"}
 			}
@@ -1230,6 +1288,10 @@ func (v *typeValidator) inferExprTypeState(e Expr) varTypeState {
 					return varTypeState{exactNonRecord: true, exactBaseType: "text"}
 				}
 				if leftSt.exactBaseType == "number" && rightSt.exactBaseType == "number" {
+					return varTypeState{exactNonRecord: true, exactBaseType: "number"}
+				}
+				if (leftSt.exactBaseType == "number" && !hasConcreteTypeInfo(rightSt)) ||
+					(rightSt.exactBaseType == "number" && !hasConcreteTypeInfo(leftSt)) {
 					return varTypeState{exactNonRecord: true, exactBaseType: "number"}
 				}
 				return varTypeState{exactNonRecord: true}
@@ -1424,6 +1486,12 @@ func (v *typeValidator) inferExprTypeState(e Expr) varTypeState {
 
 func (v *typeValidator) inferIterableElemState(iter Expr) varTypeState {
 	st := v.inferExprTypeState(iter)
+	if st.isGrid() {
+		return varTypeState{
+			isGridCell:       true,
+			gridCellElemType: st.listElemType,
+		}
+	}
 	if st.isMap() {
 		return varTypeState{
 			isMapEntry:      true,
@@ -1761,6 +1829,16 @@ func (v *typeValidator) checkExpr(e Expr) error {
 						"Pass JSON text to parse, or a record, list, or map to serialize with 'as json'.",
 					)
 				}
+				if targetSt.isGrid() {
+					return newError(
+						"TypeError",
+						ex.TypeLine,
+						ex.TypeCol,
+						v.source,
+						"Cannot format grid with 'as json'",
+						"Convert cells with 'filter <grid> where ...' or 'for each in <grid>' if you need JSON output.",
+					)
+				}
 				if targetSt.isMap() {
 					if err := v.checkJSONMapKeyType(targetSt.mapKeyType, ex.TypeLine, ex.TypeCol, "as json"); err != nil {
 						return err
@@ -1845,6 +1923,74 @@ func (v *typeValidator) checkExpr(e Expr) error {
 						)
 					}
 					seenKeys[litSig] = ent.Line
+				}
+			}
+		}
+		return nil
+
+	case *GridExpr:
+		if ex.WidthExpr != nil && ex.HeightExpr != nil {
+			if err := v.checkExpr(ex.WidthExpr); err != nil {
+				return err
+			}
+			if err := v.checkNotCondition(ex.WidthExpr); err != nil {
+				return err
+			}
+			if err := v.checkNotVoidValue(ex.WidthExpr); err != nil {
+				return err
+			}
+			if err := v.checkExpr(ex.HeightExpr); err != nil {
+				return err
+			}
+			if err := v.checkNotCondition(ex.HeightExpr); err != nil {
+				return err
+			}
+			if err := v.checkNotVoidValue(ex.HeightExpr); err != nil {
+				return err
+			}
+			if err := v.checkExpr(ex.FillExpr); err != nil {
+				return err
+			}
+			if err := v.checkNotCondition(ex.FillExpr); err != nil {
+				return err
+			}
+			if err := v.checkNotVoidValue(ex.FillExpr); err != nil {
+				return err
+			}
+			if err := v.checkNotBareMapEntry(ex.FillExpr); err != nil {
+				return err
+			}
+			if !v.inErrorTestExpr {
+				if err := v.checkTypedElementValue("number", ex.WidthExpr, "set width of", "grid"); err != nil {
+					return err
+				}
+				if err := v.checkTypedElementValue("number", ex.HeightExpr, "set height of", "grid"); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+		if err := v.validateTypeTarget(ex.ElemType, ex.ElemTypeLine, ex.ElemTypeCol, "grid of", false); err != nil {
+			return err
+		}
+		for _, row := range ex.Rows {
+			for _, cell := range row {
+				if err := v.checkExpr(cell); err != nil {
+					return err
+				}
+				if err := v.checkNotCondition(cell); err != nil {
+					return err
+				}
+				if err := v.checkNotVoidValue(cell); err != nil {
+					return err
+				}
+				if err := v.checkNotBareMapEntry(cell); err != nil {
+					return err
+				}
+				if !v.inErrorTestExpr {
+					if err := v.checkTypedElementValue(ex.ElemType, cell, "store in", "grid"); err != nil {
+						return err
+					}
 				}
 			}
 		}
@@ -2014,7 +2160,10 @@ func (v *typeValidator) checkExpr(e Expr) error {
 						(lt == "number" && rt == "number") ||
 						(lt == "sequence" && rt == "sequence") ||
 						(lt == "sequence" && rt == "number") ||
-						(lt == "number" && rt == "sequence")
+						(lt == "number" && rt == "sequence") ||
+						(lt == "grid" && rt == "grid") ||
+						(lt == "grid" && rt == "number") ||
+						(lt == "number" && rt == "grid")
 					if !allowed {
 						return newError(
 							"TypeError",
@@ -2026,6 +2175,15 @@ func (v *typeValidator) checkExpr(e Expr) error {
 						)
 					}
 				}
+			} else if (leftSt.isGrid() && rightSt.effectiveContainerKind() == "sequence") || (rightSt.isGrid() && leftSt.effectiveContainerKind() == "sequence") {
+				return newError(
+					"TypeError",
+					ex.Line,
+					ex.Col,
+					v.source,
+					fmt.Sprintf("Cannot apply %q between grid and sequence", ex.Op),
+					"Grid arithmetic only supports grid-with-grid or grid-with-number.",
+				)
 			}
 		}
 		return nil
@@ -2065,6 +2223,16 @@ func (v *typeValidator) checkExpr(e Expr) error {
 				return nil
 			}
 			if id.Name == "it" && ex.Field == "index" && v.loopDepth > 0 {
+				if st, ok := v.lookupVar("it"); ok && st.isGridCell {
+					return newError(
+						"TypeError",
+						ex.Line,
+						ex.Col,
+						v.source,
+						"'it.index' is not available on grids",
+						"Use 'it.x' and 'it.y' for 1-based cell coordinates.",
+					)
+				}
 				if v.unorderedIterDepth > 0 {
 					return newError(
 						"TypeError",
@@ -2145,6 +2313,41 @@ func (v *typeValidator) checkExpr(e Expr) error {
 					"Use 'get <map> <key> [or <fallback>]' to look up a key, or 'keys <map>' / 'values <map>'.",
 				)
 			}
+			if tSt.isGrid() {
+				if ex.Kind == "first" || ex.Kind == "last" {
+					return newError(
+						"TypeError",
+						ex.Line,
+						ex.Col,
+						v.source,
+						fmt.Sprintf("Cannot use '%s' on a grid", ex.Kind),
+						"Use 'get <grid> <x> <y> [or <fallback>]' to look up a cell by 1-based coordinates.",
+					)
+				}
+				if ex.Index2 == nil {
+					return newError(
+						"TypeError",
+						ex.Line,
+						ex.Col,
+						v.source,
+						"'get' on a grid requires two coordinates: x and y",
+						"Write: get <grid> <x> <y> [or <fallback>]",
+					)
+				}
+			} else if ex.Index2 != nil {
+				targetKind := v.staticConcreteType(tSt)
+				if targetKind == "" {
+					targetKind = "non-grid value"
+				}
+				return newError(
+					"TypeError",
+					ex.Line,
+					ex.Col,
+					v.source,
+					fmt.Sprintf("Cannot use 2D coordinates with 'get' on %s", targetKind),
+					"Two-coordinate lookup 'get <grid> <x> <y>' is only supported on grids.",
+				)
+			}
 		}
 		if ex.Index != nil {
 			if err := v.checkExpr(ex.Index); err != nil {
@@ -2162,6 +2365,26 @@ func (v *typeValidator) checkExpr(e Expr) error {
 					if err := v.checkTypedElementValue(tSt.mapKeyType, ex.Index, "look up in", "map"); err != nil {
 						return err
 					}
+				} else if tSt.isGrid() {
+					if err := v.checkTypedElementValue("number", ex.Index, "use as x coordinate in", "grid"); err != nil {
+						return err
+					}
+				}
+			}
+		}
+		if ex.Index2 != nil {
+			if err := v.checkExpr(ex.Index2); err != nil {
+				return err
+			}
+			if err := v.checkNotCondition(ex.Index2); err != nil {
+				return err
+			}
+			if err := v.checkNotVoidValue(ex.Index2); err != nil {
+				return err
+			}
+			if !v.inErrorTestExpr {
+				if err := v.checkTypedElementValue("number", ex.Index2, "use as y coordinate in", "grid"); err != nil {
+					return err
 				}
 			}
 		}
@@ -2221,6 +2444,16 @@ func (v *typeValidator) checkExpr(e Expr) error {
 				"'with' is exclusively for 'def' records; access 'it.key' and 'it.value' instead.",
 			)
 		}
+		if !v.inErrorTestExpr && baseSt.isGridCell {
+			return newError(
+				"TypeError",
+				ex.Line,
+				ex.Col,
+				v.source,
+				"Cannot use 'with' on grid cell 'it'",
+				"'with' is exclusively for 'def' records; access 'it.x', 'it.y', and 'it.value' instead.",
+			)
+		}
 		if !v.inErrorTestExpr && baseSt.listElemType != "" {
 			cKind := baseSt.effectiveContainerKind()
 			hint := "Use 'update <seq> <pos> <val>' for positional sequence updates; 'with' is exclusively for 'def' records."
@@ -2228,6 +2461,8 @@ func (v *typeValidator) checkExpr(e Expr) error {
 				hint = "Use 'include' or 'exclude' to modify a set or bag, or 'update <c> [where ...] with ...' for record fields."
 			} else if cKind == "map" {
 				hint = "Use 'insert <map> <key> <val>' or 'update <map> <key> <val>' to modify a map; 'with' is exclusively for 'def' records."
+			} else if cKind == "grid" {
+				hint = "Use 'update <grid> <x> <y> <val>' to update a cell; 'with' is exclusively for 'def' records."
 			}
 			return newError(
 				"TypeError",
@@ -2274,6 +2509,17 @@ func (v *typeValidator) checkExpr(e Expr) error {
 			if err := v.checkNotVoidValue(ex.Index); err != nil {
 				return err
 			}
+			if ex.Index2 != nil {
+				if err := v.checkExpr(ex.Index2); err != nil {
+					return err
+				}
+				if err := v.checkNotCondition(ex.Index2); err != nil {
+					return err
+				}
+				if err := v.checkNotVoidValue(ex.Index2); err != nil {
+					return err
+				}
+			}
 			if err := v.checkExpr(ex.Val); err != nil {
 				return err
 			}
@@ -2305,6 +2551,16 @@ func (v *typeValidator) checkExpr(e Expr) error {
 					)
 				}
 				if targetSt.isMap() {
+					if ex.Index2 != nil {
+						return newError(
+							"TypeError",
+							ex.Line,
+							ex.Col,
+							v.source,
+							"Cannot use 2D coordinates with 'update' on a map",
+							"Use 'update <map> <key> <val>' for maps.",
+						)
+					}
 					if err := v.checkTypedElementValue(targetSt.mapKeyType, ex.Index, "update key in", "map"); err != nil {
 						return err
 					}
@@ -2312,6 +2568,40 @@ func (v *typeValidator) checkExpr(e Expr) error {
 						return err
 					}
 					return nil
+				}
+				if targetSt.isGrid() {
+					if ex.Index2 == nil {
+						return newError(
+							"TypeError",
+							ex.Line,
+							ex.Col,
+							v.source,
+							"'update' on a grid requires two coordinates: x and y",
+							"Write: update <grid> <x> <y> <val>",
+						)
+					}
+					if err := v.checkTypedElementValue("number", ex.Index, "use as x coordinate in", "grid"); err != nil {
+						return err
+					}
+					if err := v.checkTypedElementValue("number", ex.Index2, "use as y coordinate in", "grid"); err != nil {
+						return err
+					}
+					if targetSt.listElemType != "" && targetSt.listElemType != "any" {
+						if err := v.checkTypedElementValue(targetSt.listElemType, ex.Val, "assign", "grid"); err != nil {
+							return err
+						}
+					}
+					return nil
+				}
+				if ex.Index2 != nil {
+					return newError(
+						"TypeError",
+						ex.Line,
+						ex.Col,
+						v.source,
+						"2D coordinate 'update <target> <x> <y> <val>' is only supported on grids",
+						"Use 'update <seq> <pos> <val>' for sequences.",
+					)
 				}
 				idxSt := v.inferExprTypeState(ex.Index)
 				badIdx := (idxSt.exactBaseType != "" && idxSt.exactBaseType != "number") ||
@@ -2359,6 +2649,16 @@ func (v *typeValidator) checkExpr(e Expr) error {
 					v.source,
 					"Cannot use bulk 'update ... with' on a map",
 					"Use 'update <map> <key> <val>' to update an existing key in a map.",
+				)
+			}
+			if targetSt.isGrid() {
+				return newError(
+					"TypeError",
+					ex.Line,
+					ex.Col,
+					v.source,
+					"Cannot use bulk 'update ... with' on a grid",
+					"Use 'update <grid> <x> <y> <val>' to update a cell, or 'for each in <grid> -> ...' to transform a grid.",
 				)
 			}
 			if targetSt.listElemType != "" && v.defs[targetSt.listElemType] == nil {
@@ -2439,6 +2739,16 @@ func (v *typeValidator) checkExpr(e Expr) error {
 					v.source,
 					"Cannot sort an unordered map directly",
 					"Use 'sort (keys <map>)' or 'sort (<map> as bag)' instead.",
+				)
+			}
+			if targetSt.isGrid() {
+				return newError(
+					"TypeError",
+					ex.Line,
+					ex.Col,
+					v.source,
+					"Cannot sort a grid directly",
+					"Use 'filter <grid> where ...' or '<grid> as bag' first.",
 				)
 			}
 			if targetSt.exactRecord != "" || targetSt.exactNonRecord || targetSt.unionName != "" || targetSt.inboxElemType != "" {
@@ -3016,6 +3326,16 @@ func (v *typeValidator) checkExpr(e Expr) error {
 					"Use 'append <seq> <item>' for sequences; 'include'/'exclude' are for sets and bags.",
 				)
 			}
+			if cSt.isGrid() {
+				return newError(
+					"TypeError",
+					ex.Line,
+					ex.Col,
+					v.source,
+					fmt.Sprintf("Cannot use '%s' on a grid", ex.Callee),
+					"Grids have fixed dimensions; use 'update <grid> <x> <y> <val>' to replace a cell.",
+				)
+			}
 			if cSt.isMap() {
 				if ex.Callee == "include" {
 					return newError(
@@ -3095,6 +3415,16 @@ func (v *typeValidator) checkExpr(e Expr) error {
 					"Use 'keys <map>' to get the set of keys of a map.",
 				)
 			}
+			if cSt.isGrid() {
+				return newError(
+					"TypeError",
+					ex.Line,
+					ex.Col,
+					v.source,
+					"'fields' cannot be used on a grid",
+					"Grids have '.width' and '.height' properties; use 'get <grid> <x> <y>' to access cells.",
+				)
+			}
 		}
 		if !v.inErrorTestExpr && ex.Module == "" && ex.Callee == "sort" && len(ex.Args) == 1 {
 			cSt := v.inferExprTypeState(ex.Args[0])
@@ -3108,12 +3438,32 @@ func (v *typeValidator) checkExpr(e Expr) error {
 					"Use 'sort (keys <map>)' or 'sort (<map> as bag)' instead.",
 				)
 			}
+			if cSt.isGrid() {
+				return newError(
+					"TypeError",
+					ex.Line,
+					ex.Col,
+					v.source,
+					"Cannot sort a grid directly",
+					"Use 'filter <grid> where ...' or '<grid> as bag' first.",
+				)
+			}
 		}
 		if !v.inErrorTestExpr && ex.Module == "" && ex.Callee == "merge" && len(ex.Args) == 2 {
 			s0 := v.inferExprTypeState(ex.Args[0])
 			s1 := v.inferExprTypeState(ex.Args[1])
 			k0 := s0.effectiveContainerKind()
 			k1 := s1.effectiveContainerKind()
+			if k0 == "grid" || k1 == "grid" {
+				return newError(
+					"TypeError",
+					ex.Line,
+					ex.Col,
+					v.source,
+					"Cannot use 'merge' on a grid",
+					"Grids have fixed dimensions; use 'for each in <grid> -> ...' or arithmetic operators to combine grids.",
+				)
+			}
 			if k0 == "sequence" || k1 == "sequence" {
 				return newError(
 					"TypeError",
@@ -3168,10 +3518,12 @@ func (v *typeValidator) checkExpr(e Expr) error {
 			}
 		}
 		if !v.inErrorTestExpr && ex.Module == "" && ex.Callee == "append" && len(ex.Args) >= 1 {
-			if cSt := v.inferExprTypeState(ex.Args[0]); cSt.isSetOrBag() || cSt.isMap() {
+			if cSt := v.inferExprTypeState(ex.Args[0]); cSt.isSetOrBag() || cSt.isMap() || cSt.isGrid() {
 				hint := "Use 'include <c> <item>' to add an element to a set or bag."
 				if cSt.isMap() {
 					hint = "Use 'insert <map> <key> <val>' to add a new key-value pair to a map."
+				} else if cSt.isGrid() {
+					hint = "Grids have fixed dimensions; use 'update <grid> <x> <y> <val>' to replace a cell."
 				}
 				return newError(
 					"TypeError",
@@ -3184,39 +3536,49 @@ func (v *typeValidator) checkExpr(e Expr) error {
 			}
 		}
 		if !v.inErrorTestExpr && ex.Module == "" && ex.Callee == "concat" && len(ex.Args) == 2 {
-			if s0 := v.inferExprTypeState(ex.Args[0]); s0.isSetOrBag() || s0.isMap() {
-				return newError(
-					"TypeError",
-					ex.Line,
-					ex.Col,
-					v.source,
-					fmt.Sprintf("Cannot use 'concat' on %s", s0.effectiveContainerKind()),
-					"Use 'merge <c1> <c2>' to combine two sets, bags, or maps.",
-				)
-			}
-			if s1 := v.inferExprTypeState(ex.Args[1]); s1.isSetOrBag() || s1.isMap() {
-				return newError(
-					"TypeError",
-					ex.Line,
-					ex.Col,
-					v.source,
-					fmt.Sprintf("Cannot use 'concat' on %s", s1.effectiveContainerKind()),
-					"Use 'merge <c1> <c2>' to combine two sets, bags, or maps.",
-				)
-			}
-		}
-		if !v.inErrorTestExpr && ex.Module == "" && (ex.Callee == "slice" || ex.Callee == "join") && len(ex.Args) >= 1 {
-			if cSt := v.inferExprTypeState(ex.Args[0]); cSt.isUnorderedContainer() {
-				hint := fmt.Sprintf("Convert to an ordered sequence with 'sort <c>' before calling '%s'.", ex.Callee)
-				if cSt.isMap() {
-					hint = fmt.Sprintf("Maps are unordered; '%s' is only supported on sequences (or text for 'slice').", ex.Callee)
+			if s0 := v.inferExprTypeState(ex.Args[0]); s0.isSetOrBag() || s0.isMap() || s0.isGrid() {
+				hint := "Use 'merge <c1> <c2>' to combine two sets, bags, or maps."
+				if s0.isGrid() {
+					hint = "Grids have fixed dimensions and cannot be concatenated."
 				}
 				return newError(
 					"TypeError",
 					ex.Line,
 					ex.Col,
 					v.source,
-					fmt.Sprintf("Cannot use '%s' on unordered %s", ex.Callee, cSt.effectiveContainerKind()),
+					fmt.Sprintf("Cannot use 'concat' on %s", s0.effectiveContainerKind()),
+					hint,
+				)
+			}
+			if s1 := v.inferExprTypeState(ex.Args[1]); s1.isSetOrBag() || s1.isMap() || s1.isGrid() {
+				hint := "Use 'merge <c1> <c2>' to combine two sets, bags, or maps."
+				if s1.isGrid() {
+					hint = "Grids have fixed dimensions and cannot be concatenated."
+				}
+				return newError(
+					"TypeError",
+					ex.Line,
+					ex.Col,
+					v.source,
+					fmt.Sprintf("Cannot use 'concat' on %s", s1.effectiveContainerKind()),
+					hint,
+				)
+			}
+		}
+		if !v.inErrorTestExpr && ex.Module == "" && (ex.Callee == "slice" || ex.Callee == "join") && len(ex.Args) >= 1 {
+			if cSt := v.inferExprTypeState(ex.Args[0]); cSt.isUnorderedContainer() || cSt.isGrid() {
+				hint := fmt.Sprintf("Convert to an ordered sequence with 'sort <c>' before calling '%s'.", ex.Callee)
+				if cSt.isMap() {
+					hint = fmt.Sprintf("Maps are unordered; '%s' is only supported on sequences (or text for 'slice').", ex.Callee)
+				} else if cSt.isGrid() {
+					hint = fmt.Sprintf("Cannot use '%s' on a grid; use 'get <grid> <x> <y>' or 'filter <grid> where ...' instead.", ex.Callee)
+				}
+				return newError(
+					"TypeError",
+					ex.Line,
+					ex.Col,
+					v.source,
+					fmt.Sprintf("Cannot use '%s' on %s", ex.Callee, cSt.effectiveContainerKind()),
 					hint,
 				)
 			}
@@ -3343,11 +3705,16 @@ func hasConcreteTypeInfo(st varTypeState) bool {
 		st.mapKeyType != "" ||
 		st.inboxElemType != "" ||
 		st.inlineUnionLabel != "" ||
-		st.isMapEntry
+		st.isMapEntry ||
+		st.isGridCell
 }
 
 func varTypeStateSig(st varTypeState) string {
-	return st.exactBaseType + "|" + st.exactRecord + "|" + st.unionName + "|" + st.containerKind + "|" + st.mapKeyType + "|" + st.listElemType + "|" + st.inboxElemType + "|" + st.inlineUnionLabel
+	gridCell := ""
+	if st.isGridCell {
+		gridCell = "cell:" + st.gridCellElemType
+	}
+	return st.exactBaseType + "|" + st.exactRecord + "|" + st.unionName + "|" + st.containerKind + "|" + st.mapKeyType + "|" + st.listElemType + "|" + st.inboxElemType + "|" + st.inlineUnionLabel + "|" + gridCell
 }
 
 func (v *typeValidator) buildModuleValidator(mod modTypeInfo) *typeValidator {
@@ -3441,6 +3808,7 @@ func unprefixVarTypeState(st varTypeState, modAlias string) varTypeState {
 	out.mapKeyType = stripNestedTypePrefix(out.mapKeyType, prefix)
 	out.mapEntryKeyType = stripNestedTypePrefix(out.mapEntryKeyType, prefix)
 	out.mapEntryValType = stripNestedTypePrefix(out.mapEntryValType, prefix)
+	out.gridCellElemType = stripNestedTypePrefix(out.gridCellElemType, prefix)
 	out.inboxElemType = strip(out.inboxElemType)
 	out.inlineUnionLabel = strip(out.inlineUnionLabel)
 	if len(out.excludedRecords) > 0 {
@@ -3491,6 +3859,7 @@ func prefixVarTypeState(st varTypeState, modAlias string, modDefs map[string]*De
 	out.mapKeyType = qualifyNestedTypeName(out.mapKeyType, qualify)
 	out.mapEntryKeyType = qualifyNestedTypeName(out.mapEntryKeyType, qualify)
 	out.mapEntryValType = qualifyNestedTypeName(out.mapEntryValType, qualify)
+	out.gridCellElemType = qualifyNestedTypeName(out.gridCellElemType, qualify)
 	out.inboxElemType = qualify(out.inboxElemType)
 	if out.inlineUnionLabel != "" && !strings.HasPrefix(out.inlineUnionLabel, prefix) {
 		out.inlineUnionLabel = prefix + out.inlineUnionLabel
@@ -3881,6 +4250,40 @@ func (v *typeValidator) staticConcreteType(st varTypeState) string {
 }
 
 func (v *typeValidator) checkFieldAccessOnState(st varTypeState, varName string, ex *FieldExpr) error {
+	if st.isGridCell {
+		if ex.Field == "x" || ex.Field == "y" || ex.Field == "value" {
+			return nil
+		}
+		hint := "Grid cell 'it' only has fields 'it.x', 'it.y', and 'it.value'."
+		if ex.Field == "index" {
+			hint = "'it.index' is not available on grids; use 'it.x' and 'it.y' for 1-based cell coordinates."
+		}
+		return newError(
+			"TypeError",
+			ex.Line,
+			ex.Col,
+			v.source,
+			fmt.Sprintf("Grid cell 'it' has no field %q", ex.Field),
+			hint,
+		)
+	}
+	if st.isGrid() {
+		if ex.Field == "width" || ex.Field == "height" {
+			return nil
+		}
+		hint := "Grids only have '.width' and '.height' fields; use 'get <grid> <x> <y>' to read a cell."
+		if ex.Field == "index" {
+			hint = "'.index' is not available on grids; use 'it.x' and 'it.y' inside a grid loop."
+		}
+		return newError(
+			"TypeError",
+			ex.Line,
+			ex.Col,
+			v.source,
+			fmt.Sprintf("Grid has no field '.%s'", ex.Field),
+			hint,
+		)
+	}
 	if st.isMapEntry {
 		if ex.Field == "key" || ex.Field == "value" {
 			return nil
@@ -4383,7 +4786,7 @@ func (v *typeValidator) checkHashableElemType(elemType string, line, col int, ct
 			return v.checkHashableElemType(val, line, col, ctx, visited)
 		}
 	}
-	for _, prefix := range []string{"sequence<", "set<", "bag<"} {
+	for _, prefix := range []string{"sequence<", "set<", "bag<", "grid<"} {
 		if strings.HasPrefix(elemType, prefix) && strings.HasSuffix(elemType, ">") {
 			inner := elemType[len(prefix) : len(elemType)-1]
 			return v.checkHashableElemType(inner, line, col, ctx, visited)
@@ -4832,6 +5235,15 @@ func toposortConsts(stmts []Stmt, source string) ([]*ConstDeclStmt, error) {
 				collectDeps(ent.Key, deps)
 				collectDeps(ent.Value, deps)
 			}
+		case *GridExpr:
+			collectDeps(ex.WidthExpr, deps)
+			collectDeps(ex.HeightExpr, deps)
+			collectDeps(ex.FillExpr, deps)
+			for _, row := range ex.Rows {
+				for _, cell := range row {
+					collectDeps(cell, deps)
+				}
+			}
 		case *TypedSequenceExpr:
 			for _, row := range ex.Rows {
 				for _, upd := range row {
@@ -4847,6 +5259,7 @@ func toposortConsts(stmts []Stmt, source string) ([]*ConstDeclStmt, error) {
 			collectDeps(ex.Target, deps)
 			collectDeps(ex.Where, deps)
 			collectDeps(ex.Index, deps)
+			collectDeps(ex.Index2, deps)
 			collectDeps(ex.Val, deps)
 			for _, u := range ex.Updates {
 				collectDeps(u.Value, deps)
@@ -4858,6 +5271,7 @@ func toposortConsts(stmts []Stmt, source string) ([]*ConstDeclStmt, error) {
 		case *LookupExpr:
 			collectDeps(ex.Target, deps)
 			collectDeps(ex.Index, deps)
+			collectDeps(ex.Index2, deps)
 			collectDeps(ex.Fallback, deps)
 		case *FieldExpr:
 			collectDeps(ex.Target, deps)
@@ -4981,6 +5395,30 @@ func (v *typeValidator) checkPureConstExpr(e Expr) error {
 			}
 		}
 		return nil
+	case *GridExpr:
+		if ex.WidthExpr != nil {
+			if err := v.checkPureConstExpr(ex.WidthExpr); err != nil {
+				return err
+			}
+		}
+		if ex.HeightExpr != nil {
+			if err := v.checkPureConstExpr(ex.HeightExpr); err != nil {
+				return err
+			}
+		}
+		if ex.FillExpr != nil {
+			if err := v.checkPureConstExpr(ex.FillExpr); err != nil {
+				return err
+			}
+		}
+		for _, row := range ex.Rows {
+			for _, cell := range row {
+				if err := v.checkPureConstExpr(cell); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
 	case *WithExpr:
 		if err := v.checkPureConstExpr(ex.Base); err != nil {
 			return err
@@ -5006,6 +5444,11 @@ func (v *typeValidator) checkPureConstExpr(e Expr) error {
 		}
 		if ex.Index != nil {
 			if err := v.checkPureConstExpr(ex.Index); err != nil {
+				return err
+			}
+		}
+		if ex.Index2 != nil {
+			if err := v.checkPureConstExpr(ex.Index2); err != nil {
 				return err
 			}
 		}
@@ -5125,7 +5568,7 @@ func stripNestedTypePrefix(name, prefix string) string {
 			return "map<" + stripNestedTypePrefix(k, prefix) + "," + stripNestedTypePrefix(val, prefix) + ">"
 		}
 	}
-	for _, k := range []string{"sequence<", "set<", "bag<", "inbox<"} {
+	for _, k := range []string{"sequence<", "set<", "bag<", "inbox<", "grid<", "grid_cell<"} {
 		if strings.HasPrefix(name, k) && strings.HasSuffix(name, ">") {
 			return k + stripNestedTypePrefix(name[len(k):len(name)-1], prefix) + ">"
 		}
@@ -5142,7 +5585,7 @@ func qualifyNestedTypeName(name string, qualify func(string) string) string {
 			return "map<" + qualifyNestedTypeName(k, qualify) + "," + qualifyNestedTypeName(val, qualify) + ">"
 		}
 	}
-	for _, k := range []string{"sequence<", "set<", "bag<", "inbox<"} {
+	for _, k := range []string{"sequence<", "set<", "bag<", "inbox<", "grid<", "grid_cell<"} {
 		if strings.HasPrefix(name, k) && strings.HasSuffix(name, ">") {
 			return k + qualifyNestedTypeName(name[len(k):len(name)-1], qualify) + ">"
 		}

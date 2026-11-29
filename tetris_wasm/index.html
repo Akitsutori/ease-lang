@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Ease App</title>
+  <style>
+    body { margin: 0; background: #0f172a; color: #e2e8f0; font-family: system-ui, sans-serif; display: flex; flex-direction: column; align-items: center; padding: 16px; }
+    canvas { border: 1px solid #334155; border-radius: 6px; background: #000; max-width: 100%; }
+    #ease-debug-panel { display: none; width: 100%; max-width: 820px; margin-top: 12px; background: #1e293b; border: 1px solid #334155; border-radius: 6px; padding: 10px; font-family: monospace; font-size: 12px; white-space: pre-wrap; }
+    #ease-error { color: #f87171; margin-top: 8px; font-family: monospace; white-space: pre-wrap; }
+  </style>
+</head>
+<body>
+  <canvas id="ease-canvas" width="800" height="600"></canvas>
+  <div id="ease-error"></div>
+  <div id="ease-debug-panel">
+    <strong>Ease Debug (?debug=1)</strong>
+    <pre id="ease-frame-state">{}</pre>
+    <pre id="ease-console"></pre>
+  </div>
+  <script src="ease_host.js"></script>
+</body>
+</html>

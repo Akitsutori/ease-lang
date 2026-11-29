@@ -235,6 +235,12 @@ func (r *testRunner) runStmts(items []Stmt, env *Env) bool {
 				for i, ent := range entries {
 					iterItems[i] = &MapEntryValue{Key: ent.Key, Val: ent.Value}
 				}
+			case *GridValue:
+				iterItems = make([]Value, 0, cVal.Len())
+				cVal.ForEachRowMajor(func(x, y int, v Value) bool {
+					iterItems = append(iterItems, &GridCellValue{X: float64(x), Y: float64(y), Val: v})
+					return true
+				})
 			default:
 				r.recordFail(c.Line, fmt.Sprintf("iterable = %s", FormatValue(iterVal)), fmt.Sprintf("'for each in' requires a sequence, set, bag, or map, got %s", TypeName(iterVal)))
 				return false

@@ -121,6 +121,8 @@ func (ev *Evaluator) evalSwarmLoop(e *SwarmLoopExpr, env *Env) (Value, error) {
 	var iterItems []Value
 	var isSeq bool
 	var isUnordered bool
+	var isGrid bool
+	var gridW, gridH int
 	switch c := iterVal.(type) {
 	case *SequenceValue:
 		isSeq = true
@@ -138,6 +140,14 @@ func (ev *Evaluator) evalSwarmLoop(e *SwarmLoopExpr, env *Env) (Value, error) {
 		for i, ent := range entries {
 			iterItems[i] = &MapEntryValue{Key: ent.Key, Val: ent.Value}
 		}
+	case *GridValue:
+		isGrid = true
+		gridW, gridH = c.Width, c.Height
+		iterItems = make([]Value, 0, c.Len())
+		c.ForEachRowMajor(func(x, y int, v Value) bool {
+			iterItems = append(iterItems, &GridCellValue{X: float64(x), Y: float64(y), Val: v})
+			return true
+		})
 	default:
 		return nil, newError(
 			"RuntimeError",
@@ -287,6 +297,9 @@ func (ev *Evaluator) evalSwarmLoop(e *SwarmLoopExpr, env *Env) (Value, error) {
 	elemType := firstType
 	if elemType == "none" {
 		elemType = ""
+	}
+	if isGrid {
+		return &GridValue{ElemType: elemType, Width: gridW, Height: gridH, Cells: NewSequence(elemType, results...)}, nil
 	}
 	if isUnordered {
 		return NewBag(elemType, results...), nil
