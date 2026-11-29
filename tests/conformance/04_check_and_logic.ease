@@ -3,7 +3,7 @@
 
 def tier_flag = "vip" | "std"
 
-to grade score vip as text
+to grade score vip returns text
     if score >= 90 and vip is "vip" -> "gold"
     if score < 0 or score > 100 -> "invalid"
     if not (score >= 50) -> "fail"

@@ -177,12 +177,12 @@ This overview tracks each syntax rule in [`README.md`](../README.md) with **1 ha
   10. Downstream field typo `res where it.missing is 1` or `sum text_res` (`TypeError`)
 
 ## 13. Background Workers & Typed Inboxes (`spawn`, `inbox`, `put`, `take`, `close`)
-- **Happy Path**: `ch = inbox as ClientEvent`, `spawn produce ch`, `spawn mod:emit ch 10`, `put ch val`, `take ch\n say it.kind\n check it.val > 10 -> end\nend`, `close ch` (idempotent)
+- **Happy Path**: `ch = inbox of ClientEvent`, `spawn produce ch`, `spawn mod:emit ch 10`, `put ch val`, `take ch\n say it.kind\n check it.val > 10 -> end\nend`, `close ch` (idempotent)
 - **10 Negative Cases**:
   1. `spawn 1 + 2` / `spawn say "hi"` (non-call `SyntaxError`)
-  2. `ch = inbox number` (missing `as`, `SyntaxError`)
-  3. `ch = inbox as bool` / `inbox as csv` / `inbox as unknown` (`TypeError`)
-  4. `put ch "bad"` on `inbox as number` (`TypeError`)
+  2. `ch = inbox number` (missing `of`, `SyntaxError`)
+  3. `ch = inbox of bool` / `inbox of csv` / `inbox of unknown` (`TypeError`)
+  4. `put ch "bad"` on `inbox of number` (`TypeError`)
   5. `put ch "TYPO"` on union inbox (`TypeError`)
   6. `put xs 1` on non-inbox (`TypeError`)
   7. `close x` / `take xs ... end` on non-inbox (`TypeError`)
@@ -191,7 +191,7 @@ This overview tracks each syntax rule in [`README.md`](../README.md) with **1 ha
   10. `put closed_ch "late"` -> `RuntimeError` (`Cannot 'put' into a closed inbox`)
 
 ## 14. `inbox`-Driven TCP & HTTP Servers (`std/network`, `tests/13_net_sockets.ease`, `examples/07_http_server.ease`)
-- **Happy Path**: `requests = inbox as network.http_request`, `port = network:serve_http 0 requests`, `network:reply_text req 200 "ok"`, `network:reply_json req 200 rec`, `clients = inbox as network.tcp_client`, `network:serve_tcp 0 clients`, `network:tcp_send client "msg\n"`, `close requests` / `close clients` / `close client.lines`
+- **Happy Path**: `requests = inbox of network.http_request`, `port = network:serve_http 0 requests`, `network:reply_text req 200 "ok"`, `network:reply_json req 200 rec`, `clients = inbox of network.tcp_client`, `network:serve_tcp 0 clients`, `network:tcp_send client "msg\n"`, `close requests` / `close clients` / `close client.lines`
 - **Negative / Safety Cases**:
   1. Port out of range (`-1`, `65536`) or non-integer port (`RuntimeError`)
   2. Non-inbox passed to `serve_http` / `serve_tcp` (`TypeError`)

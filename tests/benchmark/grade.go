@@ -753,7 +753,7 @@ func scoreProgramAST(prog *ease.Program, rb rubric) (int, int, []string) {
 
 	if rb.RequireReturnContracts && missingRetContracts > 0 {
 		score -= 20
-		notes = append(notes, fmt.Sprintf("%d value fn missing 'as <type>'", missingRetContracts))
+		notes = append(notes, fmt.Sprintf("%d value fn missing 'returns <type>'", missingRetContracts))
 	}
 	if rb.MaxNesting > 0 && maxNest > rb.MaxNesting {
 		score -= 15

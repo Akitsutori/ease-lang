@@ -30,7 +30,7 @@ to serve_loop requests
 end
 
 test "concurrent HTTP routes respond cleanly via inbox on ephemeral port"
-    requests = inbox as network.http_request
+    requests = inbox of network.http_request
     port = network:serve_http 0 requests
     expect port > 0
     spawn serve_loop requests
@@ -50,7 +50,7 @@ test "concurrent HTTP routes respond cleanly via inbox on ephemeral port"
 end
 
 to start_server port
-    requests = inbox as network.http_request
+    requests = inbox of network.http_request
     bound_port = network:serve_http port requests
     if bound_port is 0
         close requests

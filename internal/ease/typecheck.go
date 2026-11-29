@@ -358,11 +358,17 @@ func validateProgramTypesWithOptions(prog *Program, source string, allowInternal
 		}
 		if fn.ReturnType != "" {
 			if fn.ReturnElemType != "" {
-				if err := v.validateTypeTarget(fn.ReturnElemType, fn.ReturnTypeLine, fn.ReturnTypeCol, "as list of", false); err != nil {
+				cKind := "sequence"
+				if strings.HasPrefix(fn.ReturnType, "set<") {
+					cKind = "set"
+				} else if strings.HasPrefix(fn.ReturnType, "bag<") {
+					cKind = "bag"
+				}
+				if err := v.validateTypeTarget(fn.ReturnElemType, fn.ReturnTypeLine, fn.ReturnTypeCol, "returns "+cKind+" of", false); err != nil {
 					return err
 				}
 			} else {
-				if err := v.validateTypeTarget(fn.ReturnType, fn.ReturnTypeLine, fn.ReturnTypeCol, "as", false); err != nil {
+				if err := v.validateTypeTarget(fn.ReturnType, fn.ReturnTypeLine, fn.ReturnTypeCol, "returns", false); err != nil {
 					return err
 				}
 			}
@@ -375,7 +381,7 @@ func validateProgramTypesWithOptions(prog *Program, source string, allowInternal
 					fn.Col,
 					v.source,
 					fmt.Sprintf("Function '%s' declares return type '%s' but does not return a value", fn.Name, formatReturnTypeDisplay(fn.ReturnType, fn.ReturnElemType)),
-					fmt.Sprintf("Return a value with '-> <expr>' or remove 'as %s' from the function header.", formatReturnTypeDisplay(fn.ReturnType, fn.ReturnElemType)),
+					fmt.Sprintf("Return a value with '-> <expr>' or remove 'returns %s' from the function header.", formatReturnTypeDisplay(fn.ReturnType, fn.ReturnElemType)),
 				)
 			}
 			return newError(
@@ -1683,11 +1689,11 @@ func (v *typeValidator) checkExpr(e Expr) error {
 		}
 		cKind := ex.ContainerKind()
 		requireRecord := len(ex.Rows) > 0
-		if err := v.validateTypeTarget(ex.ElemType, ex.TypeLine, ex.TypeCol, cKind+" as", requireRecord); err != nil {
+		if err := v.validateTypeTarget(ex.ElemType, ex.TypeLine, ex.TypeCol, cKind+" of", requireRecord); err != nil {
 			return err
 		}
 		if !v.inErrorTestExpr && (cKind == "set" || cKind == "bag") {
-			if err := v.checkHashableElemType(ex.ElemType, ex.TypeLine, ex.TypeCol, cKind+" as", make(map[string]bool)); err != nil {
+			if err := v.checkHashableElemType(ex.ElemType, ex.TypeLine, ex.TypeCol, cKind+" of", make(map[string]bool)); err != nil {
 				return err
 			}
 		}
@@ -2502,11 +2508,11 @@ func (v *typeValidator) checkExpr(e Expr) error {
 				ex.TypeLine,
 				ex.TypeCol,
 				v.source,
-				fmt.Sprintf("Type %q cannot be used with 'inbox as'", ex.ElemType),
+				fmt.Sprintf("Type %q cannot be used with 'inbox of'", ex.ElemType),
 				"Use 'text', 'number', a 'def' record, or a union type.",
 			)
 		}
-		return v.validateTypeTarget(ex.ElemType, ex.TypeLine, ex.TypeCol, "inbox as", false)
+		return v.validateTypeTarget(ex.ElemType, ex.TypeLine, ex.TypeCol, "inbox of", false)
 
 	case *IdentExpr:
 		if !v.inErrorTestExpr {
@@ -2928,7 +2934,7 @@ func (v *typeValidator) checkExpr(e Expr) error {
 						ex.Col,
 						v.source,
 						"'put' requires an inbox as first argument",
-						"Create an inbox with 'ch = inbox as <type>' and write 'put ch val'.",
+						"Create an inbox with 'ch = inbox of <type>' and write 'put ch val'.",
 					)
 				}
 			} else if err := v.checkInboxElementType(inSt.inboxElemType, ex.Args[1]); err != nil {
@@ -2945,7 +2951,7 @@ func (v *typeValidator) checkExpr(e Expr) error {
 						ex.Col,
 						v.source,
 						"'close' requires an inbox",
-						"Pass an inbox created with 'inbox as <type>' to 'close'.",
+						"Pass an inbox created with 'inbox of <type>' to 'close'.",
 					)
 				}
 			}

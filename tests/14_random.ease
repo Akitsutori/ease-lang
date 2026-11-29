@@ -32,14 +32,14 @@ test "random:pick selects an element and preserves typed fields"
     expect chosen_room >= 101
     expect chosen_room <= 103
 
-    tickets = sequence as room_ticket with
+    tickets = sequence of room_ticket with
         name = "Maya", room = 101
         name = "Liam", room = 102
     end
     ticket = random:pick tickets
     expect ticket.room >= 101
 
-    empty = sequence as text
+    empty = sequence of text
     expect (random:pick empty) is error
 end
 
@@ -52,12 +52,12 @@ test "random:shuffle returns an immutable shuffled copy"
     expect count shuffled is 5
     expect (sort shuffled) as json is snapshot
 
-    empty = sequence as number
+    empty = sequence of number
     expect count (random:shuffle empty) is 0
 end
 
 test "random verbs work safely inside concurrent spawn workers"
-    box = inbox as number
+    box = inbox of number
     spawn roll_worker box 10
     spawn roll_worker box 10
 

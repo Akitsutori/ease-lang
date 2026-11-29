@@ -26,7 +26,7 @@ end
 def tcp_client
     id     = ""
     remote = ""
-    lines  = inbox as text
+    lines  = inbox of text
 end
 
 to fetch target path

@@ -240,7 +240,7 @@ func parseMelodyRecord(val Value, line, col int, src string) (*synthMelody, erro
 			line,
 			col,
 			src,
-			fmt.Sprintf("synth:play requires melody.notes to be a sequence as text, got %s", TypeName(rec.Fields["notes"])),
+			fmt.Sprintf("synth:play requires melody.notes to be a sequence of text, got %s", TypeName(rec.Fields["notes"])),
 			"Provide 'notes = split \"C4/4 E4/4 G4/4\" \" \"' on synth.melody.",
 		)
 	}

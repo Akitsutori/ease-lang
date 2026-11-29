@@ -131,7 +131,7 @@ func (ev *Evaluator) execSysRun(args []Value, line, col int) (Value, error) {
 			col,
 			ev.source,
 			"system:run requires command.args to be a sequence of text",
-			"Set 'args = sequence \"arg1\", \"arg2\"' (or 'sequence as text').",
+			"Set 'args = sequence \"arg1\", \"arg2\"' (or 'sequence of text').",
 		)
 	}
 	cmdArgs := make([]string, rawArgs.Len())

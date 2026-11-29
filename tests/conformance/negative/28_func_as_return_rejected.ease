@@ -1,0 +1,4 @@
+# expect: SyntaxError: Use 'returns <type>' instead of 'as <type>'
+to double x as number
+    -> x * 2
+end

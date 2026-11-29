@@ -144,7 +144,7 @@ func (ev *Evaluator) evalUpdateRecordList(lv *SequenceValue, whereExpr Expr, upd
 				col,
 				ev.source,
 				"Cannot use 'update' on empty untyped sequence",
-				"'update' requires a sequence of 'def' records (e.g. 'sequence as <def>').",
+				"'update' requires a sequence of 'def' records (e.g. 'sequence of <def>').",
 			)
 		}
 		if lv.ElemType == "number" || lv.ElemType == "text" {
@@ -154,7 +154,7 @@ func (ev *Evaluator) evalUpdateRecordList(lv *SequenceValue, whereExpr Expr, upd
 				col,
 				ev.source,
 				fmt.Sprintf("'update' requires a sequence of 'def' records, got sequence of %s", lv.ElemType),
-				"Construct a record sequence with 'sequence as <def> with ... end' or 'sequence rec1, rec2'.",
+				"Construct a record sequence with 'sequence of <def> with ... end' or 'sequence rec1, rec2'.",
 			)
 		}
 		protoVal, ok := lookupTypeInEnv(env, lv.ElemType)
@@ -169,7 +169,7 @@ func (ev *Evaluator) evalUpdateRecordList(lv *SequenceValue, whereExpr Expr, upd
 				col,
 				ev.source,
 				fmt.Sprintf("'update' requires a sequence of 'def' records, got sequence of %s", lv.ElemType),
-				"Construct a record sequence with 'sequence as <def> with ... end' or 'sequence rec1, rec2'.",
+				"Construct a record sequence with 'sequence of <def> with ... end' or 'sequence rec1, rec2'.",
 			)
 		}
 		for _, upd := range updates {
@@ -199,7 +199,7 @@ func (ev *Evaluator) evalUpdateRecordList(lv *SequenceValue, whereExpr Expr, upd
 				col,
 				ev.source,
 				fmt.Sprintf("'update' requires a sequence of 'def' records, got sequence of %s", structuredTypeName(item)),
-				"Construct a record sequence with 'sequence as <def> with ... end' or 'sequence rec1, rec2'.",
+				"Construct a record sequence with 'sequence of <def> with ... end' or 'sequence rec1, rec2'.",
 			)
 			return false
 		}

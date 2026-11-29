@@ -112,12 +112,12 @@ def task
     title    = ""
 end
 
-to double_all xs as sequence of number
+to double_all xs returns sequence of number
     out = for each in xs -> it * 2
     -> out
 end
 
-to count_to_three as number
+to count_to_three returns number
     n = 0
     loop
         n = n + 1
@@ -142,7 +142,7 @@ test "Milestone 1 end-to-end semantics"
     expect at idx + 1 in nums is 20
     expect at 99 in nums or -1 is -1
     expect at 99 in nums or -1 + 10 is 9
-    empty = sequence as number
+    empty = sequence of number
     expect first in empty or 0 is 0
     expect last in empty or -5 is -5
     expect first in empty is error

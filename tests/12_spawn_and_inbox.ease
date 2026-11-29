@@ -1,4 +1,4 @@
-# Feature 12: Background Workers & Typed Inboxes (`spawn`, `inbox as <type>`, `put`, `take`, `close`)
+# Feature 12: Background Workers & Typed Inboxes (`spawn`, `inbox of <type>`, `put`, `take`, `close`)
 
 def Event
   kind = "ping" | "data" | "quit"
@@ -28,7 +28,7 @@ to close_results done results n
 end
 
 test "spawn, typed inbox, put, take, and close"
-  ch = inbox as Event
+  ch = inbox of Event
   expect type ch is "inbox"
   spawn emit_events ch
 
@@ -47,9 +47,9 @@ test "spawn, typed inbox, put, take, and close"
   expect total is 42
 
   # Pipeline with multiple background workers
-  jobs = inbox as number
-  results = inbox as number
-  done = inbox as number
+  jobs = inbox of number
+  results = inbox of number
+  done = inbox of number
 
   spawn worker_add jobs results done
   spawn worker_add jobs results done
@@ -69,7 +69,7 @@ test "spawn, typed inbox, put, take, and close"
   expect res_sum is 60
 
   # Early exit from take via check -> stop
-  nums = inbox as number
+  nums = inbox of number
   put nums 5
   put nums 10
   put nums 99
@@ -82,7 +82,7 @@ test "spawn, typed inbox, put, take, and close"
   expect acc is 15
 
   # Putting into a closed inbox raises RuntimeError cleanly
-  closed_box = inbox as text
+  closed_box = inbox of text
   close closed_box
   expect put closed_box "late" is error
 end

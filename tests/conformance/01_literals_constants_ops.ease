@@ -4,7 +4,7 @@
 def first_val = second_val + 5
 def second_val = 10
 
-to eval_constants offset as number
+to eval_constants offset returns number
     -> first_val + second_val + offset
 end
 

@@ -1145,7 +1145,7 @@ formatMapRows:
 			col,
 			ev.source,
 			"Cannot format empty untyped sequence as csv without column headers",
-			"Create a typed record sequence (e.g. 'sequence as MyRow') or provide at least one map row.",
+			"Create a typed record sequence (e.g. 'sequence of MyRow') or provide at least one map row.",
 		)
 	}
 	if firstRec, isRec := lvElems[0].(*RecordValue); isRec {

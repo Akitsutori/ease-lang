@@ -8,14 +8,14 @@ def log_entry
     msg = ""
 end
 
-to parse_log line as log_entry
+to parse_log line returns log_entry
     -> match line
         "{lvl as log_level} [{code as number}] {msg}" -> log_entry with level = lvl, code = code, msg = msg
         else -> log_entry with level = "ERROR", code = 0, msg = "bad"
     end
 end
 
-to classify_code raw as text
+to classify_code raw returns text
     kind = "unknown"
     match raw
         "PIN:{pin: 4}:{...}"

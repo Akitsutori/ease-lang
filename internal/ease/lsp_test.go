@@ -549,7 +549,7 @@ func TestLSPReturnTypeHoverDefAndInfer(t *testing.T) {
     x = 0
 end
 
-to make_block v as block
+to make_block v returns block
     -> block with x = v
 end
 
@@ -559,11 +559,11 @@ say b.x
 	uri := "file:///ret.ease"
 	// Hover on `make_block` call at line 8, col 5
 	hov := HoverForURI(uri, src, LSPPosition{Line: 8, Character: 5})
-	if hov == nil || !strings.Contains(hov.Contents.Value, "to make_block v as block") {
-		t.Fatalf("expected hover with 'as block', got: %+v", hov)
+	if hov == nil || !strings.Contains(hov.Contents.Value, "to make_block v returns block") {
+		t.Fatalf("expected hover with 'returns block', got: %+v", hov)
 	}
-	// Go-to-Definition on `block` in `to make_block v as block` (line 4, col 20)
-	locs := DefinitionForURI(uri, src, LSPPosition{Line: 4, Character: 20})
+	// Go-to-Definition on `block` in `to make_block v returns block` (line 4, col 25)
+	locs := DefinitionForURI(uri, src, LSPPosition{Line: 4, Character: 25})
 	if len(locs) != 1 || locs[0].Range.Start.Line != 0 {
 		t.Fatalf("expected definition jump to def block at line 0, got: %+v", locs)
 	}
@@ -575,7 +575,7 @@ say b.x
 }
 
 func TestLSPOrderIndependentDefConstant(t *testing.T) {
-	src := `to get_val as number
+	src := `to get_val returns number
     -> (first in catalog).x
 end
 
@@ -583,7 +583,7 @@ def item
     x = 0
 end
 
-def catalog = sequence as item with
+def catalog = sequence of item with
     x = 42
 end
 `
@@ -599,7 +599,7 @@ func TestLSPListProjectionItFieldDefinition(t *testing.T) {
     name = ""
 end
 
-users = sequence as user
+users = sequence of user
 names = for each in users -> it.name
 say count names
 `
@@ -616,7 +616,7 @@ func TestLSPQuantifierItFieldDefinition(t *testing.T) {
     name = ""
 end
 
-users = sequence as user
+users = sequence of user
 if any users where it.name is "Ada"
     say 1
 end

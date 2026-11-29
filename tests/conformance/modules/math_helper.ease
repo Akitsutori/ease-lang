@@ -5,6 +5,6 @@ def pair
     right = 0
 end
 
-to scaled_sum p as number
+to scaled_sum p returns number
     -> (p.left + p.right) * scale_factor
 end

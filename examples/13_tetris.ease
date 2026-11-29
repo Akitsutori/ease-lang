@@ -16,7 +16,7 @@ def piece_spec
     color  = "#06b6d4"
     cx     = 5
     cy     = 2
-    coords = sequence as number
+    coords = sequence of number
 end
 
 def block
@@ -26,8 +26,8 @@ def block
 end
 
 def tetris_world
-    active     = sequence as block
-    board      = sequence as block
+    active     = sequence of block
+    board      = sequence of block
     spec       = piece_spec
     next_spec  = piece_spec
     cx         = 5
@@ -42,7 +42,7 @@ def tetris_world
     last_event = sound_event
 end
 
-def piece_catalog = sequence as piece_spec with
+def piece_catalog = sequence of piece_spec with
     kind = "I", color = "#06b6d4", cx = 5.5, cy = 1.5, coords = (sequence 4, 1, 5, 1, 6, 1, 7, 1)
     kind = "O", color = "#eab308", cx = 5.5, cy = 1.5, coords = (sequence 5, 1, 6, 1, 5, 2, 6, 2)
     kind = "T", color = "#a855f7", cx = 5,   cy = 2,   coords = (sequence 5, 1, 4, 2, 5, 2, 6, 2)
@@ -60,28 +60,28 @@ def sfx_line = synth.melody with notes = (sequence "C5/16", "E5/16", "G5/16"), b
 def sfx_tet = synth.melody with notes = (sequence "C5/16", "E5/16", "G5/16", "C6/8"), bpm = 200, wave = "triangle", volume = 70
 def sfx_over = synth.melody with notes = (sequence "G4/8", "E4/8", "C4/4"), bpm = 160, wave = "triangle", volume = 65
 
-to spawn_blocks sp as sequence of block
+to spawn_blocks sp returns sequence of block
     c = sp.coords
     out = for each in (sequence 1, 3, 5, 7) -> block with col = at it in c, row = at it + 1 in c, color = sp.color
     -> out
 end
 
-to key_hit keys prev k as hit_state
+to key_hit keys prev k returns hit_state
     if contains keys k and not (contains prev k) -> "hit"
     -> "none"
 end
 
-to toggle_status s as game_status
+to toggle_status s returns game_status
     if s is "playing" -> "paused"
     -> "playing"
 end
 
-to toggle_audio a as audio_mode
+to toggle_audio a returns audio_mode
     if a is "on" -> "muted"
     -> "on"
 end
 
-to valid_pos cand board as pos_status
+to valid_pos cand board returns pos_status
     for each in cand
         c = it.col
         r = it.row
@@ -90,7 +90,7 @@ to valid_pos cand board as pos_status
     -> "valid"
 end
 
-to ghost_blocks w as sequence of block
+to ghost_blocks w returns sequence of block
     cur = w.active
     for each in range 1 22
         nxt = update cur with row = it.row + 1
@@ -100,7 +100,7 @@ to ghost_blocks w as sequence of block
     -> cur
 end
 
-to clear_full_lines board as sequence of block
+to clear_full_lines board returns sequence of block
     cur = board
     for each in range 1 20
         r = it
@@ -111,12 +111,12 @@ to clear_full_lines board as sequence of block
     -> cur
 end
 
-to init_world audio as tetris_world
+to init_world audio returns tetris_world
     s1 = random:pick piece_catalog
     s2 = random:pick piece_catalog
     -> tetris_world with
         active = spawn_blocks s1
-        board = sequence as block
+        board = sequence of block
         spec = s1
         next_spec = s2
         cx = s1.cx
@@ -125,7 +125,7 @@ to init_world audio as tetris_world
     end
 end
 
-to read_action keys prev_keys move_cd tick as player_action
+to read_action keys prev_keys move_cd tick returns player_action
     if key_hit keys prev_keys "r" is "hit" -> "restart"
     if key_hit keys prev_keys "m" is "hit" -> "mute"
     if key_hit keys prev_keys "p" is "hit" -> "pause"
@@ -137,7 +137,7 @@ to read_action keys prev_keys move_cd tick as player_action
     -> "none"
 end
 
-to tick_move_cd keys w as tetris_world
+to tick_move_cd keys w returns tetris_world
     held_lr = "no"
     if contains keys "left" or contains keys "a" or contains keys "right" or contains keys "d"
         held_lr = "yes"
@@ -147,13 +147,13 @@ to tick_move_cd keys w as tetris_world
     -> w
 end
 
-to shift_piece w dx as tetris_world
+to shift_piece w dx returns tetris_world
     cand = update w.active with col = it.col + dx
     if valid_pos cand w.board is "blocked" -> w with move_cd = 7
     -> w with active = cand, cx = w.cx + dx, move_cd = 7
 end
 
-to rotate_piece w as tetris_world
+to rotate_piece w returns tetris_world
     if w.spec.kind is "O" -> w
     rot = update w.active with
         col = w.cx - (it.row - w.cy)
@@ -177,7 +177,7 @@ to rotate_piece w as tetris_world
     -> w
 end
 
-to lock_and_spawn w piece bonus as tetris_world
+to lock_and_spawn w piece bonus returns tetris_world
     merged = concat w.board piece
     after = clear_full_lines merged
     cleared = floor (((count merged) - (count after)) / 10)
@@ -212,13 +212,13 @@ to lock_and_spawn w piece bonus as tetris_world
     end
 end
 
-to hard_drop w as tetris_world
+to hard_drop w returns tetris_world
     dropped = ghost_blocks w
     bonus = ((first in dropped).row - (first in w.active).row) * 2
     -> lock_and_spawn w dropped bonus
 end
 
-to step_fall w soft_pts as tetris_world
+to step_fall w soft_pts returns tetris_world
     nxt = update w.active with row = it.row + 1
     if valid_pos nxt w.board is "valid"
         -> w with
@@ -231,7 +231,7 @@ to step_fall w soft_pts as tetris_world
     -> lock_and_spawn w w.active 0
 end
 
-to handle_action w action as tetris_world
+to handle_action w action returns tetris_world
     if action is "restart" -> init_world w.audio
     if action is "mute" -> w with audio = toggle_audio w.audio
     if action is "pause" and w.status is not "over" -> w with status = toggle_status w.status
@@ -244,13 +244,13 @@ to handle_action w action as tetris_world
     -> w
 end
 
-to step_gravity w as tetris_world
+to step_gravity w returns tetris_world
     if w.status is not "playing" or w.last_event is "locked" or w.last_event is "line" or w.last_event is "tetris" -> w
     if (w.grav_cd + 1) < (max 6 (48 - ((w.level - 1) * 4))) -> w with grav_cd = w.grav_cd + 1
     -> step_fall w 0
 end
 
-to event_sfx ev as synth.melody
+to event_sfx ev returns synth.melody
     if ev is "rotated" -> sfx_rot
     if ev is "locked" -> sfx_lock
     if ev is "line" -> sfx_line
@@ -270,7 +270,7 @@ to sync_audio prev_w w
     spawn synth:play (event_sfx w.last_event)
 end
 
-to cell_box b inset as screen.box
+to cell_box b inset returns screen.box
     -> screen.box with
         x = 24 + ((b.col - 1) * 28) + inset
         y = 52 + ((b.row - 1) * 28) + inset
@@ -282,7 +282,7 @@ end
 
 to draw_game win w
     screen:clear win "#0f172a"
-    screen:draw win (sequence as screen.box with
+    screen:draw win (sequence of screen.box with
         x = 24, y = 52, width = 280, height = 560, color = "#020617"
         x = 332, y = 52, width = 164, height = 132, color = "#1e293b"
         x = 332, y = 52, width = 164, height = 132, color = "#334155", style = "outline", stroke = 2
@@ -304,7 +304,7 @@ to draw_game win w
         height = 20
         color = it.color
     end)
-    screen:draw win (sequence as screen.label with
+    screen:draw win (sequence of screen.label with
         x = 24, y = 16, content = "EASE TETRIS   60 FPS", size = 22, color = "#06b6d4"
         x = 346, y = 64, content = "NEXT", size = 16, color = "#cbd5e1"
         x = 346, y = 218, content = "SCORE  {w.score}", size = 18, color = "#facc15"
@@ -329,7 +329,7 @@ end
 to run_tetris
     win = screen.screen with width = 520, height = 660, title = "Ease Tetris", fps = 60
     w = init_world ("on" as audio_mode)
-    prev_keys = sequence as text
+    prev_keys = sequence of text
     synth:play korobeiniki_bgm
     loop
         draw_game win w
@@ -351,7 +351,7 @@ test "tetris pure intent/action: rotation wall-kick and multi-line clear"
     t = at 3 in piece_catalog
     w0 = tetris_world with
         active = (update (spawn_blocks t) with col = it.col - 3, row = it.row + 2)
-        board = sequence as block
+        board = sequence of block
         spec = t
         next_spec = t
         cx = 2

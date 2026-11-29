@@ -571,7 +571,7 @@ def particle
     state = "active" | "dead"
 end
 
-cloud = sequence as particle with
+cloud = sequence of particle with
     x = 10, vx = 5, state = "active"
     x = 20, vx = 3, state = "dead"
 end
@@ -608,7 +608,7 @@ end
 words = sort (sequence "b", "aa", "a")
 
 # 2. Multi-key sort with named union declaration order, negative numeric tie-breaker, and stability
-tasks = sequence as task with
+tasks = sequence of task with
     name = "Zoe", priority = "low", score = 10
     name = "Bob", priority = "urgent", score = 50
     name = "Ada", priority = "urgent", score = 50
@@ -721,7 +721,7 @@ to draw_helper win items
 end
 
 win = screen.screen with width = 320, height = 240, title = "Immediate", fps = 60
-boxes = sequence as screen.box with
+boxes = sequence of screen.box with
     x = 10, y = 10, width = 20, height = 20, color = "#06b6d4"
     x = 40, y = 10, width = 20, height = 20, color = "#eab308"
 end
@@ -755,11 +755,11 @@ def item
     val = 0
 end
 
-to make_item n as item
+to make_item n returns item
     -> item with val = n
 end
-to make_items a b as sequence of item
-    -> sequence as item with
+to make_items a b returns sequence of item
+    -> sequence of item with
         val = a
         val = b
     end
@@ -785,12 +785,12 @@ def item
     val = 0
 end
 
-def catalog = sequence as item with
+def catalog = sequence of item with
     val = 11
     val = 31
 end
 
-to total as number
+to total returns number
     -> (first in catalog).val + (at 2 in catalog).val
 end
 
@@ -849,11 +849,11 @@ def item
     val = 0
 end
 
-to bump x as item
+to bump x returns item
     -> item with val = x.val + 10
 end
 
-xs = sequence as item with
+xs = sequence of item with
     val = 1
     val = 5
     val = 2
@@ -876,7 +876,7 @@ say (sum doubled) + (first in bumped).val + (at 2 in bumped).val
 func TestWasmQuantifiersAnyAndNone(t *testing.T) {
 	src := `
 nums = sequence 3, 7, 11
-empty = sequence as number
+empty = sequence of number
 if any nums where it is 7
     say "any_hit"
 end

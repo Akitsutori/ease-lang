@@ -5,7 +5,7 @@ import system
 test "system.ok and deterministic empty system.arguments in ease test"
     expect system.ok is 0
     expect count system.arguments is 0
-    expect system.arguments is sequence as text
+    expect system.arguments is sequence of text
 end
 
 test "system:exit produces testable ExitError for codes and messages"

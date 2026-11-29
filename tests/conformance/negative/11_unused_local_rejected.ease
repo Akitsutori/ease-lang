@@ -1,5 +1,5 @@
 # expect: TypeError: is assigned but never used
-to work x as number
+to work x returns number
     scratch = x + 1
     -> x * 2
 end

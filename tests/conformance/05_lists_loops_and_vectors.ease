@@ -15,11 +15,11 @@ vec = (range 1 3) + 10
 sliced = slice vec 2 3
 appended = append (sequence 1, 2) 3
 
-items = sequence as item with
+items = sequence of item with
     id = 1, val = 5
     id = 2, val = 8
 end
-empty_items = sequence as item
+empty_items = sequence of item
 
 sum_idx = 0
 for each in items

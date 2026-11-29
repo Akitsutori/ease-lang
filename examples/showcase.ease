@@ -147,7 +147,7 @@ test "Pattern Matching, Lists, where, contains & Loops"
     expect sum_squares nums is 55
     expect first_over 3 nums is 4
 
-    roster = sequence as account with
+    roster = sequence of account with
         name = "Ada", role = "admin", points = 10
         name = "Bob", role = "member", points = 25
     end
@@ -178,7 +178,7 @@ test "JSON Boundaries, Fallbacks & Concurrency"
     end
     expect doubled is sequence 2, 4, 6, 8
 
-    ch = inbox as number
+    ch = inbox of number
     put ch 10
     put ch 20
     close ch
@@ -196,7 +196,7 @@ ada = account with name = "Ada", role = "admin", points = 50
 announce "greet" (greet ada)
 announce "math" "sum_squares(1..5) = {sum_squares (range 1 5)}, with_tax(100) = {with_tax 100}"
 
-jobs = inbox as number
+jobs = inbox of number
 spawn collect_jobs jobs
 put jobs 7
 put jobs 13

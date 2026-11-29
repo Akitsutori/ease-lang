@@ -125,7 +125,7 @@ func (v *typeValidator) checkFuncReturnConsistency(fn *FuncDecl, fnScope *typeSc
 				fn.Col,
 				v.source,
 				fmt.Sprintf("Function '%s' declares return type '%s' but does not return a value", fn.Name, formatReturnTypeDisplay(fn.ReturnType, fn.ReturnElemType)),
-				fmt.Sprintf("Return a value with '-> <expr>' or remove 'as %s' from the function header.", formatReturnTypeDisplay(fn.ReturnType, fn.ReturnElemType)),
+				fmt.Sprintf("Return a value with '-> <expr>' or remove 'returns %s' from the function header.", formatReturnTypeDisplay(fn.ReturnType, fn.ReturnElemType)),
 			)
 		}
 		return nil
@@ -603,7 +603,7 @@ func (v *typeValidator) checkStmt(s Stmt, inFunction bool) error {
 					st.Col,
 					v.source,
 					"'take' requires an inbox",
-					"Create an inbox with 'ch = inbox as <type>' and pass it to 'take ch ... end'.",
+					"Create an inbox with 'ch = inbox of <type>' and pass it to 'take ch ... end'.",
 				)
 			}
 		}

@@ -1,5 +1,5 @@
 # expect: TypeError: Cannot use '-> end' inside value-returning function
-to calc x as number
+to calc x returns number
     if x < 0 -> end
     -> x
 end

@@ -23,8 +23,8 @@ block_swarm = swarm for each in range 1 4
     -> it
 end
 
-jobs = inbox as work_item
-results = inbox as work_item
+jobs = inbox of work_item
+results = inbox of work_item
 spawn worker jobs results
 put jobs (work_item with val = 2)
 put jobs (work_item with val = 3)
@@ -32,7 +32,7 @@ put jobs (work_item with val = 0)
 put jobs (work_item with val = 99)
 close jobs
 
-collected = sequence as work_item
+collected = sequence of work_item
 take results
     collected = append collected it
 end

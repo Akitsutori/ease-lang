@@ -64,7 +64,7 @@ to serve_loop requests
     end
 end
 
-requests = inbox as network.http_request
+requests = inbox of network.http_request
 port = network:serve_http 0 requests
 spawn serve_loop requests
 say "PORT={port}"
@@ -158,8 +158,8 @@ to serve_loop requests world
     end
 end
 
-world = inbox as world_event
-requests = inbox as network.http_request
+world = inbox of world_event
+requests = inbox of network.http_request
 port = network:serve_http 0 requests
 spawn run_world world
 spawn serve_loop requests world
@@ -295,7 +295,7 @@ to serve_loop requests
     end
 end
 
-requests = inbox as network.http_request
+requests = inbox of network.http_request
 port = network:serve_http 18080 requests
 spawn serve_loop requests
 `

@@ -52,9 +52,9 @@ end
 
 to simulate_clinic arrivals
     rooms = sequence "Room A", "Room B", "Exam 3"
-    waiting = inbox as patient
-    treated = inbox as treatment_record
-    done = inbox as number
+    waiting = inbox of patient
+    treated = inbox of treatment_record
+    done = inbox of number
 
     spawn clinician_worker "Dr. Chen" waiting treated done rooms
     spawn clinician_worker "Dr. Ortiz" waiting treated done rooms
@@ -66,7 +66,7 @@ to simulate_clinic arrivals
     end
     close waiting
 
-    records = sequence as treatment_record
+    records = sequence of treatment_record
     take treated
         records = append records it
     end
@@ -75,7 +75,7 @@ to simulate_clinic arrivals
 end
 
 test "all clinic arrivals finish consultation with valid rooms and durations"
-    arrivals = sequence as patient with
+    arrivals = sequence of patient with
         id = 1, name = "Aria",  symptom = "routine"
         id = 2, name = "Noah",  symptom = "urgent"
         id = 3, name = "Elena", symptom = "routine"
@@ -87,7 +87,7 @@ test "all clinic arrivals finish consultation with valid rooms and durations"
     charts = simulate_clinic arrivals
     expect count charts is 6
 
-    durations = sequence as number
+    durations = sequence of number
     for each in charts
         expect it.minutes >= 5
         expect it.minutes <= 30
@@ -98,7 +98,7 @@ test "all clinic arrivals finish consultation with valid rooms and durations"
     expect avg durations >= 5
 end
 
-patients = sequence as patient with
+patients = sequence of patient with
     id = 101, name = "Aria",  symptom = "routine"
     id = 102, name = "Noah",  symptom = "urgent"
     id = 103, name = "Elena", symptom = "routine"

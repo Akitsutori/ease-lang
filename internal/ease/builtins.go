@@ -435,7 +435,7 @@ func (ev *Evaluator) callBuiltin(name string, args []Value, line, col int) (Valu
 		}
 		ib, ok := args[0].(*InboxValue)
 		if !ok {
-			return nil, true, newError("TypeError", line, col, ev.source, fmt.Sprintf("'put' requires an inbox as first argument, got %s", TypeName(args[0])), "Create an inbox with 'ch = inbox as <type>' first.")
+			return nil, true, newError("TypeError", line, col, ev.source, fmt.Sprintf("'put' requires an inbox as first argument, got %s", TypeName(args[0])), "Create an inbox with 'ch = inbox of <type>' first.")
 		}
 		if !matchesListElemType(args[1], ib.ElemType, ev.global) {
 			return nil, true, newError(
@@ -459,7 +459,7 @@ func (ev *Evaluator) callBuiltin(name string, args []Value, line, col int) (Valu
 		}
 		ib, ok := args[0].(*InboxValue)
 		if !ok {
-			return nil, true, newError("TypeError", line, col, ev.source, fmt.Sprintf("'close' requires an inbox, got %s", TypeName(args[0])), "Pass an inbox created with 'inbox as <type>'.")
+			return nil, true, newError("TypeError", line, col, ev.source, fmt.Sprintf("'close' requires an inbox, got %s", TypeName(args[0])), "Pass an inbox created with 'inbox of <type>'.")
 		}
 		ib.Close()
 		return nil, true, nil

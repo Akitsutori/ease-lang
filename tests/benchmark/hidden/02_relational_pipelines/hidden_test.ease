@@ -1,5 +1,5 @@
 test "arena 02 hidden verification"
-    raw_orders = sequence as order with
+    raw_orders = sequence of order with
         id = 3, customer = "Eve", total = 50, vip = "bronze"
         id = 2, customer = "Bob", total = 100, vip = "gold"
         id = 1, customer = "Ada", total = 200, vip = "gold"
@@ -20,10 +20,10 @@ test "arena 02 hidden verification"
     (at 3 in recs).id is 3
     (at 3 in recs).summary is "Eve:50"
 
-    std_orders = sequence as order with
+    std_orders = sequence of order with
         id = 1, customer = "X", total = 50, vip = "bronze"
     end
-    queue_status (sequence as order) is "empty"
+    queue_status (sequence of order) is "empty"
     queue_status raw_orders is "priority"
     queue_status std_orders is "standard"
 end

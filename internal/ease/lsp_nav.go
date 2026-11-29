@@ -861,7 +861,7 @@ func hoverFromProgram(prog *Program, name, modPrefix string) string {
 				sig += " " + strings.Join(fn.Params, " ")
 			}
 			if fn.ReturnType != "" {
-				sig += " as " + formatReturnTypeDisplay(fn.ReturnType, fn.ReturnElemType)
+				sig += " returns " + formatReturnTypeDisplay(fn.ReturnType, fn.ReturnElemType)
 			}
 			kind := "void procedure"
 			if fn.ReturnType != "" || stmtsHaveReturn(fn.Body) {

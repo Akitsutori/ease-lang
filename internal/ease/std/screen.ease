@@ -71,23 +71,23 @@ def drawable = circle | box | line | triangle | label
 
 def scene
     background = "black"
-    circles    = sequence as circle
-    boxes      = sequence as box
-    lines      = sequence as line
-    triangles  = sequence as triangle
-    labels     = sequence as label
-    shapes     = sequence as shape
+    circles    = sequence of circle
+    boxes      = sequence of box
+    lines      = sequence of line
+    triangles  = sequence of triangle
+    labels     = sequence of label
+    shapes     = sequence of shape
 end
 
 def frame_state
     status  = "open" | "closed"
     key     = ""
-    keys    = sequence as text
+    keys    = sequence of text
     mouse_x = 0
     mouse_y = 0
 end
 
-# Opens the window session bound to a user-owned `events = inbox as screen.event`.
+# Opens the window session bound to a user-owned `events = inbox of screen.event`.
 # Closing `events` from Ease closes the window cleanly on the next tick.
 to open target events
     screen_open target events

@@ -10,11 +10,11 @@ def alert
     retries = 0
 end
 
-to zero_arg as number
+to zero_arg returns number
     -> 42
 end
 
-to route_alert a as act_kind
+to route_alert a returns act_kind
     res = "log"
     if a.sev is "critical"
         res = "page"
@@ -29,12 +29,12 @@ to route_alert a as act_kind
     -> res
 end
 
-to make_alerts n as sequence of alert
+to make_alerts n returns sequence of alert
     items = for each in range 1 n -> alert with id = it, sev = "low", retries = 0
     -> items
 end
 
-to fact n as number
+to fact n returns number
     if n <= 1 -> 1
     -> n * (fact (n - 1))
 end
@@ -46,7 +46,7 @@ to emit_positive xs
     end
 end
 
-to label_ok a as text
+to label_ok a returns text
     -> "#{a.id}:{a.sev}"
 end
 

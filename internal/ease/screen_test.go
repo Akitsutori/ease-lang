@@ -62,7 +62,7 @@ ln = screen.line with x1 = 1, y1 = 2, x2 = 30, y2 = 40, width = 5, color = "gold
 tr = screen.triangle with x1 = 10, y1 = 10, x2 = 20, y2 = 30, x3 = 30, y3 = 10, color = "crimson", style = "solid"
 lb = screen.label with x = 12, y = 14, content = "Room 13", size = 18, color = "cream"
 
-mixed = sequence as screen.shape
+mixed = sequence of screen.shape
 mixed = append mixed c
 mixed = append mixed tr
 mixed = append mixed lb
@@ -118,7 +118,7 @@ func TestScreenHeadlessEventsInboxAndEarlyClose(t *testing.T) {
 	src := `import screen
 
 win = screen.screen with width = 640, height = 480, title = "Event Test", fps = 60
-events = inbox as screen.event
+events = inbox of screen.event
 screen:open win events
 
 to render_loop win
@@ -133,7 +133,7 @@ end
 
 spawn render_loop win
 
-seen = sequence as text
+seen = sequence of text
 take events
     seen = append seen "{it.kind}:{it.key}:{it.x}:{it.y}"
     if it.kind is "close" -> stop
@@ -154,7 +154,7 @@ say (seen as json)
 	earlyCloseSrc := `import screen
 
 win = screen.screen with fps = "unlimited"
-events = inbox as screen.event
+events = inbox of screen.event
 screen:open win events
 close events
 
@@ -190,7 +190,7 @@ func TestScreenFrameStateKeysSerialization(t *testing.T) {
 	src := `import screen
 
 win = screen.screen with fps = "unlimited"
-events = inbox as screen.event
+events = inbox of screen.event
 screen:open win events
 
 raw = screen:present win (screen.scene)
@@ -211,7 +211,7 @@ func TestScreenImmediateClearDrawShowHeadless(t *testing.T) {
 	src := `import screen
 
 win = screen.screen with width = 320, height = 240, fps = 60
-boxes = sequence as screen.box with
+boxes = sequence of screen.box with
     x = 10, y = 20, width = 30, height = 30, color = "#06b6d4"
 end
 

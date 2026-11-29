@@ -487,8 +487,8 @@ func (v *typeValidator) fieldDirectRecordDeps(f DefField) []string {
 				walkExpr(el)
 			}
 		case *TypedSequenceExpr:
-			// An empty `sequence as <def>` has zero element instances and safely breaks cycles;
-			// only `sequence as <def> with ... end` with explicit rows embeds record defaults.
+			// An empty `sequence of <def>` has zero element instances and safely breaks cycles;
+			// only `sequence of <def> with ... end` with explicit rows embeds record defaults.
 			if len(ex.Rows) > 0 {
 				addDep(ex.ElemType)
 				for _, row := range ex.Rows {

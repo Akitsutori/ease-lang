@@ -79,7 +79,7 @@ func (ev *Evaluator) execNetServeHTTP(args []Value, line, col int) (Value, error
 	if !ok {
 		return nil, newError("TypeError", line, col, ev.source,
 			fmt.Sprintf("net_serve_http requires an inbox as second argument, got %s", TypeName(args[1])),
-			"Create an inbox with 'requests = inbox as network.http_request' first.")
+			"Create an inbox with 'requests = inbox of network.http_request' first.")
 	}
 	if ev.headlessNet || requests.IsClosed() || ev.rt.isAborted() {
 		return float64(0), nil
@@ -240,7 +240,7 @@ func (ev *Evaluator) execNetServeTCP(args []Value, line, col int) (Value, error)
 	if !ok {
 		return nil, newError("TypeError", line, col, ev.source,
 			fmt.Sprintf("net_serve_tcp requires an inbox as second argument, got %s", TypeName(args[1])),
-			"Create an inbox with 'clients = inbox as network.tcp_client' first.")
+			"Create an inbox with 'clients = inbox of network.tcp_client' first.")
 	}
 	if ev.headlessNet || clients.IsClosed() || ev.rt.isAborted() {
 		return float64(0), nil

@@ -104,7 +104,7 @@ func FormatValue(v Value) string {
 		}
 		return "bag(" + strings.Join(parts, ", ") + ")"
 	case *InboxValue:
-		return fmt.Sprintf("<inbox as %s>", val.ElemType)
+		return fmt.Sprintf("<inbox of %s>", val.ElemType)
 	case *RecordValue:
 		parts := make([]string, 0, len(val.Order))
 		for _, k := range val.Order {

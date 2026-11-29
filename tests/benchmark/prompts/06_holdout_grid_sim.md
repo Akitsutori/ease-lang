@@ -13,11 +13,11 @@ Output ONLY valid Ease code with no markdown fences and no explanation.
 3. Define a record `def cell_rank`:
    - `x = 0`
    - `rank = 0`
-4. Write a function `to cell_at grid cols x y as cell`:
+4. Write a function `to cell_at grid cols x y returns cell`:
    - Uses 1-based row-major indexing (`idx = (y - 1) * cols + x`) to return the cell at `(x, y)` from `grid`.
-5. Write a function `to alive_ranks grid as list of cell_rank`:
+5. Write a function `to alive_ranks grid returns sequence of cell_rank`:
    - Filters `grid` to cells whose `state` is `"alive"`, then maps each surviving cell to a `cell_rank` record with `x = it.x` and `rank = it.x * 10 + it.index`.
-6. Write a function `to has_safe_ratio nums as text`:
+6. Write a function `to has_safe_ratio nums returns text`:
    - Returns `"found"` if `any` item in `nums` satisfies `(100 / it) is 25`, otherwise returns `"missing"`.
 
-Use idiomatic Ease: explicit `as <return_type>` contracts on all `to` functions, zero `0`/`1` boolean flags, flat guards (max nesting depth <= 2).
+Use idiomatic Ease: explicit `returns <return_type>` contracts on all `to` functions, zero `0`/`1` boolean flags, flat guards (max nesting depth <= 2).

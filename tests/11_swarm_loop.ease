@@ -25,7 +25,7 @@ to double_range n
 end
 
 test "swarm loop transforms, guards, scoping, and downstream type inference"
-  orders = sequence as Order with
+  orders = sequence of Order with
     id = 10, amount = 20
     id = 20, amount = 50
     id = 30, amount = 85
@@ -68,7 +68,7 @@ test "swarm loop transforms, guards, scoping, and downstream type inference"
   expect tags is sequence "fail:disk", "pass:boot"
 
   # Empty list fast path
-  empty = swarm for each in (sequence as number)
+  empty = swarm for each in (sequence of number)
     -> it + 1
   end
   expect count empty is 0

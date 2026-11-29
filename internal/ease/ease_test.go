@@ -463,17 +463,17 @@ def particle
     state = "active" | "dead"
 end
 
-empty_scores = sequence as number
-empty_cloud  = sequence as particle
+empty_scores = sequence of number
+empty_cloud  = sequence of particle
 
 to update_particles items dt
     total = count items
     -> total + dt
 end
 
-stepped = update_particles sequence as particle 1
+stepped = update_particles sequence of particle 1
 
-cloud = sequence as particle with
+cloud = sequence of particle with
     x = 0, vx = 5, life = 20
     x = 10, vx = 2, life = 5
 end
@@ -515,8 +515,8 @@ end
 		t.Fatalf("expected mixed types error, got: %v", err)
 	}
 
-	// Pushing wrong type into `sequence as number` must fail
-	if _, err := EvalProgram("xs = sequence as number\nxs = append xs \"bad\"\n", &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "Cannot append") {
+	// Pushing wrong type into `sequence of number` must fail
+	if _, err := EvalProgram("xs = sequence of number\nxs = append xs \"bad\"\n", &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "Cannot append") {
 		t.Fatalf("expected append type error, got: %v", err)
 	}
 
@@ -585,10 +585,10 @@ to run_window
         pos_x = move_x pos_x state.key
         current = screen.scene with
             background = "slate"
-            circles = sequence as screen.circle with
+            circles = sequence of screen.circle with
                 x = pos_x, y = 300, size = 35, color = "amber"
             end
-            boxes = sequence as screen.box with
+            boxes = sequence of screen.box with
                 x = 120, y = 500, width = 560, height = 24, color = "emerald"
             end
         end
@@ -927,7 +927,7 @@ end
 
 vx = 100
 p = particle with vx = 5
-ps = sequence as particle
+ps = sequence of particle
 ps = append ps p
 
 test "no implicit field injection in loop"
@@ -959,7 +959,7 @@ def particle
 end
 
 p = particle with vx = 5
-ps = sequence as particle
+ps = sequence of particle
 ps = append ps p
 
 for each in ps
@@ -1415,7 +1415,7 @@ def item
     label = ""
 end
 
-items = sequence as item with
+items = sequence of item with
     label = "a"
     label = "b"
 end
@@ -1465,7 +1465,7 @@ end
 xs_in = sequence 1, 8, 12
 say find_first_over 5 xs_in
 
-pairs = sequence as text
+pairs = sequence of text
 for each in range 1 2
     outer = it
     for each in range 10 12
@@ -1687,7 +1687,7 @@ say seq
 say concat (sequence 1, 2) (sequence 3, 4)
 
 say sum prices
-say sum (sequence as number)
+say sum (sequence of number)
 say avg prices
 
 unsorted_nums = sequence 3, 1, 2
@@ -1755,7 +1755,7 @@ end
 		},
 		{
 			name: "avg on empty sequence",
-			src:  "say avg (sequence as number)\n",
+			src:  "say avg (sequence of number)\n",
 			want: "Cannot compute average of an empty sequence",
 		},
 		{
@@ -1765,7 +1765,7 @@ end
 		},
 		{
 			name: "sort on record sequence",
-			src:  "def p\n  x = 0\nend\nxs = sequence as p with\n  x = 1\nend\nsay sort xs\n",
+			src:  "def p\n  x = 0\nend\nxs = sequence of p with\n  x = 1\nend\nsay sort xs\n",
 			want: "sort requires a homogeneous sequence of numbers or text",
 		},
 		{
@@ -1800,7 +1800,7 @@ test "data-driven rules and error blocks"
     expect safe_div 10 2 is not error
     expect safe_div 1 0 is error
 
-    cases = sequence as div_case with
+    cases = sequence of div_case with
         a = 10, b = 2
         a = 1, b = 0
     end
@@ -1844,7 +1844,7 @@ test "Calculator rules"
 end
 
 test "Error handling"
-    cases = sequence as div_case with
+    cases = sequence of div_case with
         a = 1, b = 0
     end
 
@@ -1953,14 +1953,14 @@ def particle
 end
 
 test "where filters and batch-with using it"
-    orders = sequence as order with
+    orders = sequence of order with
         id = 1, status = "open", amount = 120
         id = 2, status = "paid", amount = 40
         id = 3, status = "paid", amount = 80
         id = 4, status = "paid", amount = 150
     end
 
-    expected_orders = sequence as order with
+    expected_orders = sequence of order with
         id = 3, status = "paid", amount = 80
         id = 4, status = "paid", amount = 150
     end
@@ -1979,7 +1979,7 @@ test "where filters and batch-with using it"
     # Union narrowing inside where
     e1 = ErrorMessage with code = 404, message = "Not Found"
     e2 = ErrorMessage with code = 503, message = "Unavailable"
-    items = sequence as outcome
+    items = sequence of outcome
     items = append items "OK"
     items = append items e1
     items = append items e2
@@ -1989,7 +1989,7 @@ test "where filters and batch-with using it"
     expect first in server_errs is e2
 
     # Batch update using it and it.index
-    cloud = sequence as particle with
+    cloud = sequence of particle with
         x = 10, vx = 5
         x = 20, vx = -3
     end
@@ -2028,7 +2028,7 @@ end
 		},
 		{
 			name: "update without it prefix fails",
-			src:  "def particle\n  x = 0\n  vx = 0\nend\ncloud = sequence as particle with\n  x = 1, vx = 2\nend\nmoved = update cloud with x = x + vx\n",
+			src:  "def particle\n  x = 0\n  vx = 0\nend\ncloud = sequence of particle with\n  x = 1, vx = 2\nend\nmoved = update cloud with x = x + vx\n",
 			want: "Unknown variable \"x\"",
 		},
 	}
@@ -2355,7 +2355,7 @@ def Message
 end
 
 def Todo
-    sequence = sequence as number
+    sequence = sequence of number
 end
 
 s = Seat with number = 4, state = "occupied"
@@ -2396,7 +2396,7 @@ end
 func TestCheckEffectBlockAndUnionNarrowingInTestBlocks(t *testing.T) {
 	src := `
 def CinemaHall
-    rows = sequence as number
+    rows = sequence of number
 end
 
 def BookingRejected
@@ -2497,7 +2497,7 @@ end
 func TestReturnTypeRuntimeEnforcement(t *testing.T) {
 	// Uncalled/dynamic-arg function returning mismatched runtime value from dynamic json map must fail with TypeError.
 	src := `
-to extract_age raw as number
+to extract_age raw returns number
     -> raw
 end
 raw = '{"age":"not_a_number"}' as json
@@ -2521,11 +2521,11 @@ def item
     val = 0
 end
 
-to sum_catalog as number
+to sum_catalog returns number
     -> (first in catalog).val + (at 2 in catalog).val + A
 end
 
-def catalog = sequence as item with
+def catalog = sequence of item with
     val = 5
     val = 7
 end
@@ -2590,7 +2590,7 @@ def user
     age  = 0
 end
 
-users = sequence as user with
+users = sequence of user with
     name = "Ada", age = 30
     name = "Bob", age = 15
     name = "Eve", age = 25
@@ -2598,7 +2598,7 @@ end
 
 names = for each in users where it.age >= 18 -> "{it.index}:{it.name}"
 doubled = for each in range 1 4 -> it * 2
-empty_proj = for each in (sequence as user) -> it.name
+empty_proj = for each in (sequence of user) -> it.name
 matrix = sequence (sequence 1, 2), (sequence 3, 4)
 to scale_row row
     out = for each in row -> it * 10 + it.index
@@ -2645,7 +2645,7 @@ else
     say "none_short"
 end
 
-empty = sequence as number
+empty = sequence of number
 if any empty where it > 0
     say "bad_empty_any"
 else

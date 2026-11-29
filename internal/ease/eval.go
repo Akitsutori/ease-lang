@@ -1094,12 +1094,12 @@ func (ev *Evaluator) EvalExpr(expr Expr, env *Env) (Value, error) {
 			if e.ElemType != "number" && e.ElemType != "text" {
 				protoVal, ok := lookupTypeInEnv(ev.global, e.ElemType)
 				if !ok {
-					return nil, newError("TypeError", e.Line, e.Col, ev.source, fmt.Sprintf("Unknown type %q in '%s as %s'", e.ElemType, cKind, e.ElemType), "Define a record with 'def', a union, or use 'number' / 'text'.")
+					return nil, newError("TypeError", e.Line, e.Col, ev.source, fmt.Sprintf("Unknown type %q in '%s of %s'", e.ElemType, cKind, e.ElemType), "Define a record with 'def', a union, or use 'number' / 'text'.")
 				}
 				_, isRec := protoVal.(*RecordValue)
 				_, isUnion := protoVal.(*UnionValue)
 				if !isRec && !isUnion {
-					return nil, newError("TypeError", e.Line, e.Col, ev.source, fmt.Sprintf("%q is not a 'def' record or union type", e.ElemType), fmt.Sprintf("Use '%s as <def_name>' or '%s as number' / '%s as text'.", cKind, cKind, cKind))
+					return nil, newError("TypeError", e.Line, e.Col, ev.source, fmt.Sprintf("%q is not a 'def' record or union type", e.ElemType), fmt.Sprintf("Use '%s of <def_name>' or '%s of number' / '%s of text'.", cKind, cKind, cKind))
 				}
 			}
 			switch cKind {
@@ -1113,11 +1113,11 @@ func (ev *Evaluator) EvalExpr(expr Expr, env *Env) (Value, error) {
 		}
 		protoVal, ok := lookupTypeInEnv(ev.global, e.ElemType)
 		if !ok {
-			return nil, newError("RuntimeError", e.Line, e.Col, ev.source, fmt.Sprintf("Unknown record type %q in '%s as %s with'", e.ElemType, cKind, e.ElemType), "Define it first with 'def "+e.ElemType+" ... end'.")
+			return nil, newError("RuntimeError", e.Line, e.Col, ev.source, fmt.Sprintf("Unknown record type %q in '%s of %s with'", e.ElemType, cKind, e.ElemType), "Define it first with 'def "+e.ElemType+" ... end'.")
 		}
 		rec, isRec := protoVal.(*RecordValue)
 		if !isRec {
-			return nil, newError("RuntimeError", e.Line, e.Col, ev.source, fmt.Sprintf("%q is not a 'def' record", e.ElemType), fmt.Sprintf("Only 'def' records can be used with '%s as ... with'.", cKind))
+			return nil, newError("RuntimeError", e.Line, e.Col, ev.source, fmt.Sprintf("%q is not a 'def' record", e.ElemType), fmt.Sprintf("Only 'def' records can be used with '%s of ... with'.", cKind))
 		}
 		out := make([]Value, 0, len(e.Rows))
 		for _, row := range e.Rows {

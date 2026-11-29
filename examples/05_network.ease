@@ -62,7 +62,7 @@ test "import network, fetch/send interface & form vs. content"
     expect validate_age parse_age "200" is "Alter ist unrealistisch"
     expect validate_age parse_age "25" is 25
 
-    events = sequence as event with
+    events = sequence of event with
         kind = "click", x = 120, y = 240
         kind = "key", key = "Enter"
         kind = "unknown"

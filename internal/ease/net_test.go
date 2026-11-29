@@ -53,7 +53,7 @@ to serve_loop requests
     end
 end
 
-requests = inbox as network.http_request
+requests = inbox of network.http_request
 port = network:serve_http 0 requests
 spawn serve_loop requests
 
@@ -97,7 +97,7 @@ to accept_clients clients
     end
 end
 
-clients = inbox as network.tcp_client
+clients = inbox of network.tcp_client
 port = network:serve_tcp 0 clients
 spawn accept_clients clients
 say "PORT={port}"
@@ -145,7 +145,7 @@ say "PORT={port}"
 func TestNetHeadlessCheckReturnsZeroPort(t *testing.T) {
 	src := `import network
 
-requests = inbox as network.http_request
+requests = inbox of network.http_request
 port = network:serve_http 8080 requests
 say port
 close requests
@@ -172,7 +172,7 @@ to serve_loop requests
     end
 end
 
-requests = inbox as network.http_request
+requests = inbox of network.http_request
 port = network:serve_http 0 requests
 spawn serve_loop requests
 `

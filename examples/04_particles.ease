@@ -7,7 +7,7 @@ def particle
     state = particle_state
 end
 
-to next_particle_state next_life as particle_state
+to next_particle_state next_life returns particle_state
     if next_life <= 0 -> "dead"
     -> "active"
 end
@@ -21,7 +21,7 @@ to update_particles items dt
 end
 
 test
-    cloud = sequence as particle with
+    cloud = sequence of particle with
         x = 0, vx = 5, life = 20
         x = 10, vx = 2, life = 5
     end

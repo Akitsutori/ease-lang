@@ -44,7 +44,7 @@ say log_line handled
 ```
 
 Look closely at the counter beside you:
-- **`def` describes things; `to` describes verbs.** Records (`guest_note`) and closed unions (`RequestKind`, `SlipStatus`) have no methods inside them, `to` functions take space-separated inputs without outer parentheses or commas, and optional return contracts (`to add a b as number ... end`, `as list of guest_note`) are enforced both statically and at runtime.
+- **`def` describes things; `to` describes verbs.** Records (`guest_note`) and closed unions (`RequestKind`, `SlipStatus`) have no methods inside them, `to` functions take space-separated inputs without outer parentheses or commas, and optional return contracts (`to add a b returns number ... end`, `returns sequence of guest_note`) are enforced both statically and at runtime.
 - **`with` always makes a fresh copy; `loop ... ->` projects lists.** Both `slip` (still `"waiting"`) and `handled` (`"done"`) stay alive without locking or cloning boilerplate, and declarative list pipelines like `loop users where it.active -> it.name` transform data without imperative `append` loops.
 - **No `bool`, no `if`, no `null`.** Choices are explicit words checked with `is`, existential list checks read like English (`any items where it.urgent`, `none tasks where it.status is not "done"`), and in `log_line` the compiler makes sure you never forget a status — or misspell `"done"` as `"doen"`.
 
@@ -69,8 +69,8 @@ to cellar_porter chute tray
     close tray
 end
 
-chute = inbox as guest_note
-tray  = inbox as guest_note
+chute = inbox of guest_note
+tray  = inbox of guest_note
 spawn cellar_porter chute tray
 
 put chute (guest_note with room = 104, kind = "towels")
@@ -83,7 +83,7 @@ end
 ```
 
 That pneumatic tube is the whole concurrency model of Ease:
-- **`inbox as guest_note`** is a typed tube. Nothing enters unless it matches `guest_note`, and once dropped inside with `put`, the value is frozen so two goroutines can never race over the same record.
+- **`inbox of guest_note`** is a typed tube. Nothing enters unless it matches `guest_note`, and once dropped inside with `put`, the value is frozen so two goroutines can never race over the same record.
 - **`spawn` starts any normal `to` function** in the background — no `async`/`await` keywords, no split function ecosystem.
 - **`take ... end`** sits at the other end receiving `it` and 1-based `it.index` one slip at a time, then exits the instant `close` shuts the chute and the remaining slips drain out.
 
@@ -121,7 +121,7 @@ say "Room fees in arrival order: {charges as json}, total: {sum charges}"
 
 ## 4. When the Outside World Calls
 
-A thunderstorm knocks out the foyer bell, so guests start booking towels and late checkouts straight from their phones over HTTP. Instead of learning a web framework with callbacks and hidden socket structs, Ease hands you another pneumatic chute: an `inbox as network.http_request`.
+A thunderstorm knocks out the foyer bell, so guests start booking towels and late checkouts straight from their phones over HTTP. Instead of learning a web framework with callbacks and hidden socket structs, Ease hands you another pneumatic chute: an `inbox of network.http_request`.
 
 ```ease
 import network
@@ -149,7 +149,7 @@ to answer_phones requests
 end
 
 test "late-night HTTP switchboard handles parallel callers cleanly"
-    requests = inbox as network.http_request
+    requests = inbox of network.http_request
     port = network:serve_http 0 requests
     expect port > 0
     spawn answer_phones requests
@@ -170,13 +170,13 @@ end
 A few things happen right on the switchboard:
 - **`:` vs `.`:** `network:serve_http` calls a module verb with `:` while `network.http_request` reads a blueprint from the module with `.`. Passing `0` lets the OS assign a free port for the inline `test` block.
 - **`match` replaces regexes:** `"GET /wake/{room}/{mins}"` extracts both `{room}` and `{mins}` cleanly into variables on the left side of `->` (and `{name as number}` or `{z as MyUnion}` skips invalid inputs safely).
-- **`close requests` tears down the listener:** Closing your inbox closes the underlying TCP socket cleanly with zero dangling handles. (`import network` also ships `network:serve_tcp` and `network:tcp_send` following the same `clients = inbox as network.tcp_client` pattern.)
+- **`close requests` tears down the listener:** Closing your inbox closes the underlying TCP socket cleanly with zero dangling handles. (`import network` also ships `network:serve_tcp` and `network:tcp_send` following the same `clients = inbox of network.tcp_client` pattern.)
 
 ---
 
 ## 5. Giving the Hotel a Window
 
-Before the sun comes up, you paint the Midnight Inn itself — a pointed roof against a dark sky, glowing upstairs windows, a porch lantern swaying gently at 60 frames a second, and a window `events = inbox as screen.event` so closing the pane or pressing `Escape` sends the shift home cleanly.
+Before the sun comes up, you paint the Midnight Inn itself — a pointed roof against a dark sky, glowing upstairs windows, a porch lantern swaying gently at 60 frames a second, and a window `events = inbox of screen.event` so closing the pane or pressing `Escape` sends the shift home cleanly.
 
 ```ease
 import screen
@@ -189,7 +189,7 @@ end
 to paint_hotel win
     loop
         lx = lantern_x it.index
-        shapes = list as screen.shape
+        shapes = sequence of screen.shape
         shapes = append shapes (screen.triangle with x1 = 190, y1 = 220, x2 = 400, y2 = 110, x3 = 610, y3 = 220, color = "indigo")
         shapes = append shapes (screen.box with x = 220, y = 220, width = 360, height = 270, color = "slate")
         shapes = append shapes (screen.box with x = 265, y = 265, width = 70, height = 75, color = "amber")
@@ -220,14 +220,14 @@ end
 
 test "window shuts down cleanly on simulated close event"
     win = screen.screen with width = 800, height = 560, title = "Midnight Inn", fps = 60
-    events = inbox as screen.event
+    events = inbox of screen.event
     expect watch_window win events is "Shift ended"
 end
 ```
 
 Notice how nothing new had to be invented for graphics:
 - **`fps = 60` (or `"unlimited"`):** The painter sets `fps = 60` once on `screen.screen`, then advances the lantern directly with `it.index` — no delta-time math, and `"unlimited"` unlocks VSync/FPS whenever needed.
-- **`events = inbox as screen.event`:** Clicking the window close button (`X`) puts `"close"` into `events` and closes it; pressing `Escape` calls `close events`, which closes the OS window on the next tick.
+- **`events = inbox of screen.event`:** Clicking the window close button (`X`) puts `"close"` into `events` and closes it; pressing `Escape` calls `close events`, which closes the OS window on the next tick.
 - **Headless `--ci` & `ease test`:** In CI or headless tests, `screen:open` fires deterministic sample events (`"key"`, `"click"`, `"close"`) and closes `events` after 3 frames so graphics programs never hang automated test suites.
 
 ---

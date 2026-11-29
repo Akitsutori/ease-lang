@@ -12,14 +12,14 @@ Output ONLY valid Ease code with no markdown fences and no explanation.
    - `sev = severity`
    - `retries = 0`
 4. Define a pure immutable constant `def max_retries = 3`.
-5. Write a function `to route_alert a as action_kind`:
+5. Write a function `to route_alert a returns action_kind`:
    - If `a.sev` is `"critical"` -> `"page_oncall"`
    - If `a.sev` is `"high"` and `a.retries >= max_retries` -> `"page_oncall"`
    - If `a.sev` is `"high"` -> `"open_ticket"`
    - If `a.sev` is `"low"` -> `"log_only"`
-6. Write a function `to bump_retry a as alert`:
+6. Write a function `to bump_retry a returns alert`:
    - Returns a new `alert` with `retries = a.retries + 1`.
-7. Write a function `to label_alert a as text`:
+7. Write a function `to label_alert a returns text`:
    - Returns `"#{a.id}:{a.sev}"`.
 
-Use idiomatic Ease: explicit `as <return_type>` contracts on all `to` functions, zero `0`/`1` boolean flags, flat guards (max nesting depth <= 2).
+Use idiomatic Ease: explicit `returns <return_type>` contracts on all `to` functions, zero `0`/`1` boolean flags, flat guards (max nesting depth <= 2).

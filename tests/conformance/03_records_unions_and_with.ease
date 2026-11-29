@@ -13,7 +13,7 @@ end
 def shape_val = circle_shape | box_shape
 def mode_kind = "fast" | "safe"
 
-to describe_shape s as text
+to describe_shape s returns text
     if s is circle_shape -> "circle:{s.radius}"
     if s is box_shape -> "box:{s.width}x{s.height}"
     -> "other"

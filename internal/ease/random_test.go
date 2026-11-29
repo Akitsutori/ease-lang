@@ -65,7 +65,7 @@ test "random:pick and immutable random:shuffle"
     expect count shuffled is 4
     expect ((sort shuffled) as json) is ((sort items) as json)
 
-    empty = sequence as number
+    empty = sequence of number
     expect count (random:shuffle empty) is 0
     expect (random:pick empty) is error
     expect (random:pick 42) is error
@@ -89,7 +89,7 @@ def card
     value = 0
 end
 
-deck = sequence as card with
+deck = sequence of card with
     suit = "hearts", value = 10
     suit = "spades", value = 11
 end

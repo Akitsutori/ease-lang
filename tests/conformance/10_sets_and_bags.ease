@@ -9,7 +9,7 @@ end
 
 s1 = set 10, 20, 10, 30
 s2 = set 30, 10, 20
-s_empty = set as number
+s_empty = set of number
 s_inc = include s1 40
 s_idem = include s1 20
 s_exc = exclude s_inc 10
@@ -17,17 +17,17 @@ s_merged = merge (set 1, 2) (set 2, 3)
 
 b1 = bag "a", "b", "a"
 b2 = bag "b", "a", "a"
-b_empty = bag as text
+b_empty = bag of text
 b_inc = include b1 "a"
 b_exc = exclude b_inc "a"
 b_drop = exclude b1 "b"
 b_merged = merge (bag 2, 4) (bag 4, 6)
 
-tags_set = set as Tag with
+tags_set = set of Tag with
     name = "alpha", score = 1
     name = "beta",  score = 2
 end
-tags_bag = bag as Tag with
+tags_bag = bag of Tag with
     name = "x", score = 5
     name = "x", score = 5
 end

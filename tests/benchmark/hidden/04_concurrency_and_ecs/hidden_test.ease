@@ -5,7 +5,7 @@ test "arena 04 hidden verification"
     expect at 2 in doubled is 10
     expect at 3 in doubled is 16
 
-    items_stop = sequence as job with
+    items_stop = sequence of job with
         id = 1, value = 2
         id = 2, value = 0
         id = 3, value = 5
@@ -15,7 +15,7 @@ test "arena 04 hidden verification"
     (first in r1).id is 1
     (first in r1).value is 20
 
-    items_ret = sequence as job with
+    items_ret = sequence of job with
         id = 1, value = 3
         id = 2, value = -1
         id = 3, value = 7

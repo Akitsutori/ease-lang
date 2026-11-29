@@ -23,7 +23,7 @@ to http_worker requests
 end
 
 test "concurrent HTTP server via inbox handles multiple routes"
-    requests = inbox as network.http_request
+    requests = inbox of network.http_request
     port = network:serve_http 0 requests
     expect port > 0
     spawn http_worker requests
@@ -42,7 +42,7 @@ test "concurrent HTTP server via inbox handles multiple routes"
 end
 
 test "closing tcp_client lines inbox cleanly tears down serve_tcp"
-    clients = inbox as network.tcp_client
+    clients = inbox of network.tcp_client
     port = network:serve_tcp 0 clients
     expect port > 0
     close clients

@@ -358,7 +358,18 @@ func (p *Parser) parseFuncDecl() (*FuncDecl, error) {
 
 	var returnType, returnElemType string
 	var returnTypeLine, returnTypeCol int
-	if p.match(TOK_AS) {
+	if p.check(TOK_AS) {
+		asTok := p.current()
+		return nil, newError(
+			"SyntaxError",
+			asTok.Line,
+			asTok.Col,
+			p.source,
+			"Use 'returns <type>' instead of 'as <type>' to declare a function return type",
+			fmt.Sprintf("Write: to %s ... returns <type> (e.g. to %s ... returns number)", nameTok.Lexeme, nameTok.Lexeme),
+		)
+	}
+	if p.match(TOK_RETURNS) {
 		if p.check(TOK_SEQUENCE_KW) || p.check(TOK_SET_KW) || p.check(TOK_BAG_KW) {
 			cTok := p.advance()
 			cKind := cTok.Lexeme
@@ -369,13 +380,13 @@ func (p *Parser) parseFuncDecl() (*FuncDecl, error) {
 					tok.Line,
 					tok.Col,
 					p.source,
-					fmt.Sprintf("Expected 'of <type>' after 'as %s' in function return type", cKind),
-					fmt.Sprintf("Write: to %s ... as %s of <type> (e.g. as %s of number)", nameTok.Lexeme, cKind, cKind),
+					fmt.Sprintf("Expected 'of <type>' after 'returns %s' in function return type", cKind),
+					fmt.Sprintf("Write: to %s ... returns %s of <type> (e.g. returns %s of number)", nameTok.Lexeme, cKind, cKind),
 				)
 			}
 			elemName, elemLine, elemCol, err := p.parseTypeTarget(
-				fmt.Sprintf("Expected element type ('number', 'text', or a 'def' type) after 'as %s of'", cKind),
-				fmt.Sprintf("Example: to %s ... as %s of number", nameTok.Lexeme, cKind),
+				fmt.Sprintf("Expected element type ('number', 'text', or a 'def' type) after 'returns %s of'", cKind),
+				fmt.Sprintf("Example: to %s ... returns %s of number", nameTok.Lexeme, cKind),
 			)
 			if err != nil {
 				return nil, err
@@ -395,8 +406,8 @@ func (p *Parser) parseFuncDecl() (*FuncDecl, error) {
 			returnTypeLine, returnTypeCol = cTok.Line, cTok.Col
 		} else {
 			tName, tLine, tCol, err := p.parseTypeTarget(
-				"Expected return type ('number', 'text', 'sequence/set/bag of <type>', or a 'def' type) after 'as'",
-				fmt.Sprintf("Example: to %s ... as number", nameTok.Lexeme),
+				"Expected return type ('number', 'text', 'sequence/set/bag of <type>', or a 'def' type) after 'returns'",
+				fmt.Sprintf("Example: to %s ... returns number", nameTok.Lexeme),
 			)
 			if err != nil {
 				return nil, err
@@ -422,7 +433,7 @@ func (p *Parser) parseFuncDecl() (*FuncDecl, error) {
 				tok.Col,
 				p.source,
 				"'or' fallback cannot be used in a function return type declaration",
-				fmt.Sprintf("Declare only the return type: to %s ... as %s", nameTok.Lexeme, formatReturnTypeDisplay(returnType, returnElemType)),
+				fmt.Sprintf("Declare only the return type: to %s ... returns %s", nameTok.Lexeme, formatReturnTypeDisplay(returnType, returnElemType)),
 			)
 		}
 	}

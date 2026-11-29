@@ -193,8 +193,8 @@ to add_ghost_shapes shapes gx gy body_color fright tick
 end
 
 to build_pacman_scene maze st
-    shapes = sequence as screen.shape
-    labels = sequence as screen.label
+    shapes = sequence of screen.shape
+    labels = sequence of screen.label
 
     # Top HUD bar
     shapes = append shapes (screen.box with x = 0, y = 0, width = 600, height = 60, color = "#020617", style = "solid")

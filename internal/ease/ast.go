@@ -44,7 +44,7 @@ type posInfo struct {
 
 func (p posInfo) Pos() (int, int) { return p.Line, p.Col }
 
-// FuncDecl defines a `to <name> <params> [as <return_type>] ... end` function.
+// FuncDecl defines a `to <name> <params> [returns <return_type>] ... end` function.
 type FuncDecl struct {
 	posInfo
 	Name           string
@@ -365,7 +365,7 @@ func (s *SequenceExpr) ContainerKind() string {
 
 func (*SequenceExpr) exprNode() {}
 
-// TypedSequenceExpr represents `sequence|set|bag as <type>` or `sequence|set|bag as <def> with ... end`.
+// TypedSequenceExpr represents `sequence|set|bag of <type>` or `sequence|set|bag of <def> with ... end`.
 type TypedSequenceExpr struct {
 	posInfo
 	Kind     string // "", "sequence", "set", "bag"
@@ -443,7 +443,7 @@ type FieldExpr struct {
 
 func (*FieldExpr) exprNode() {}
 
-// WithFieldUpdate represents one `field = value` override inside `update` or `sequence as <def> with`.
+// WithFieldUpdate represents one `field = value` override inside `update` or `sequence of <def> with`.
 type WithFieldUpdate struct {
 	Line  int
 	Col   int
@@ -570,7 +570,7 @@ type SwarmLoopExpr struct {
 
 func (*SwarmLoopExpr) exprNode() {}
 
-// InboxExpr represents `inbox as <type>` creating a typed concurrent FIFO inbox.
+// InboxExpr represents `inbox of <type>` creating a typed concurrent FIFO inbox.
 type InboxExpr struct {
 	posInfo
 	ElemType string

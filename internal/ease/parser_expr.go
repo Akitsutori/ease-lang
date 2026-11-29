@@ -58,20 +58,31 @@ func (p *Parser) parseQuantifierExpr() (Expr, error) {
 
 func (p *Parser) parseInboxExpr() (Expr, error) {
 	inboxTok := p.advance() // consume `inbox`
-	if !p.match(TOK_AS) {
+	if p.check(TOK_AS) {
 		cur := p.current()
 		return nil, newError(
 			"SyntaxError",
 			cur.Line,
 			cur.Col,
 			p.source,
-			fmt.Sprintf("Expected 'as <type>' after 'inbox', got %q", cur.Lexeme),
-			"Example: jobs = inbox as text or chat = inbox as ClientEvent",
+			"Use 'inbox of <type>' instead of 'inbox as <type>'; 'as' is reserved for value conversions",
+			"Example: jobs = inbox of text or chat = inbox of ClientEvent",
+		)
+	}
+	if !p.match(TOK_OF) {
+		cur := p.current()
+		return nil, newError(
+			"SyntaxError",
+			cur.Line,
+			cur.Col,
+			p.source,
+			fmt.Sprintf("Expected 'of <type>' after 'inbox', got %q", cur.Lexeme),
+			"Example: jobs = inbox of text or chat = inbox of ClientEvent",
 		)
 	}
 	typeName, typeLine, typeCol, err := p.parseTypeTarget(
-		"Expected element type ('text', 'number', a 'def' record, or union) after 'inbox as'",
-		"Example: inbox as number or inbox as ClientEvent",
+		"Expected element type ('text', 'number', a 'def' record, or union) after 'inbox of'",
+		"Example: inbox of number or inbox of ClientEvent",
 	)
 	if err != nil {
 		return nil, err
@@ -1164,10 +1175,21 @@ func (p *Parser) parseLookupExpr() (Expr, error) {
 func (p *Parser) parseTypedOrInlineSequence() (Expr, error) {
 	cTok := p.advance() // consume `sequence`, `set`, or `bag`
 	cKind := cTok.Lexeme
-	if p.match(TOK_AS) {
+	if p.check(TOK_AS) {
+		asTok := p.current()
+		return nil, newError(
+			"SyntaxError",
+			asTok.Line,
+			asTok.Col,
+			p.source,
+			fmt.Sprintf("Use '%s of <type>' instead of '%s as <type>'; 'as' is reserved for value conversions", cKind, cKind),
+			fmt.Sprintf("Example: %s of number or %s of User with ... end", cKind, cKind),
+		)
+	}
+	if p.match(TOK_OF) {
 		typeName, typeLine, typeCol, err := p.parseTypeTarget(
-			fmt.Sprintf("Expected element type ('number', 'text', or a 'def' record) after '%s as'", cKind),
-			fmt.Sprintf("Example: %s as number, or %s as billing.invoice", cKind, cKind),
+			fmt.Sprintf("Expected element type ('number', 'text', or a 'def' record) after '%s of'", cKind),
+			fmt.Sprintf("Example: %s of number, or %s of billing.invoice", cKind, cKind),
 		)
 		if err != nil {
 			return nil, err
@@ -1187,8 +1209,8 @@ func (p *Parser) parseTypedOrInlineSequence() (Expr, error) {
 				typeLine,
 				typeCol,
 				p.source,
-				fmt.Sprintf("Built-in type %q cannot be used with '%s as ... with'", typeName, cKind),
-				fmt.Sprintf("Only a 'def <name> ... end' record blueprint can be used with '%s as <name> with'. To create a populated %s of numbers/text, use '%s 1, 2, 3' or '%s as number'.", cKind, cKind, cKind, cKind),
+				fmt.Sprintf("Built-in type %q cannot be used with '%s of ... with'", typeName, cKind),
+				fmt.Sprintf("Only a 'def <name> ... end' record blueprint can be used with '%s of <name> with'. To create a populated %s of numbers/text, use '%s 1, 2, 3' or '%s of number'.", cKind, cKind, cKind, cKind),
 			)
 		}
 		if !p.match(TOK_NEWLINE) {
@@ -1198,7 +1220,7 @@ func (p *Parser) parseTypedOrInlineSequence() (Expr, error) {
 				tok.Line,
 				tok.Col,
 				p.source,
-				fmt.Sprintf("Expected newline after '%s as ... with'", cKind),
+				fmt.Sprintf("Expected newline after '%s of ... with'", cKind),
 				"Put each record item on its own line and close with 'end'.",
 			)
 		}
@@ -1211,7 +1233,7 @@ func (p *Parser) parseTypedOrInlineSequence() (Expr, error) {
 					cTok.Line,
 					cTok.Col,
 					p.source,
-					fmt.Sprintf("Record %s '%s as ... with' is missing 'end'", cKind, cKind),
+					fmt.Sprintf("Record %s '%s of ... with' is missing 'end'", cKind, cKind),
 					fmt.Sprintf("Close the %s block with 'end'.", cKind),
 				)
 			}

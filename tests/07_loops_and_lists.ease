@@ -16,7 +16,7 @@ to sum_squares xs
 end
 
 to count_down start
-    out = sequence as number
+    out = sequence of number
     cur = start
     for each in range 1 start
         out = append out cur
@@ -40,11 +40,11 @@ test "Listen, Schleifen & Verzweigungen"
     expect updated_scores is sequence 10, 99, 40
     expect at 2 in scores is 25
 
-    empty_nums = sequence as number
+    empty_nums = sequence of number
     expect empty_nums is sequence
     expect count empty_nums is 0
 
-    cloud = sequence as particle with
+    cloud = sequence of particle with
         x = 0, vx = 5, life = 20
         x = 10, vx = 2, life = 5
     end

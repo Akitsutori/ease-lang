@@ -76,7 +76,7 @@ func TestStaticInvariantsAcrossAllContexts(t *testing.T) {
 		},
 		{
 			name:    "void_close_as_value",
-			setup:   "ch = inbox as number",
+			setup:   "ch = inbox of number",
 			stmt:    `x = close ch`,
 			wantSub: "does not return a value",
 		},
@@ -106,7 +106,7 @@ func TestStaticInvariantsAcrossAllContexts(t *testing.T) {
 
 	for _, inv := range invariants {
 		for _, ctx := range contexts {
-			// Note: `ch = inbox as number` / `close ch` inside `swarm loop` is tested
+			// Note: `ch = inbox of number` / `close ch` inside `swarm loop` is tested
 			// via top-level `ch` + `close ch` in worker or skipped if swarm blocks outer inbox;
 			// `close ch` on top-level `ch` is valid to parse, so `x = close ch` must still fail.
 			src := ctx.wrap(inv.setup, inv.stmt)

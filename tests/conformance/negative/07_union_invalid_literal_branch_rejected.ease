@@ -1,7 +1,7 @@
 # expect: TypeError: not statically guaranteed to belong to union
 def act = "allow" | "deny"
 
-to decide n as act
+to decide n returns act
     res = "allow"
     if n < 0
         res = "typo"

@@ -89,7 +89,7 @@ func TestUTF8ValidationNFCAndTextBuiltins(t *testing.T) {
 		"    expect contains \"hello world\" \"world\"\n" +
 		"    expect (contains 123 \"a\") is error\n" +
 		"    expect contains 123 \"a\" is error\n\n" +
-		"    users = sequence as user with\n" +
+		"    users = sequence of user with\n" +
 		"        email = \"ada@example.com\"\n" +
 		"        email = \"bob@other.org\"\n" +
 		"    end\n" +
@@ -238,7 +238,7 @@ test "load, save, bytes, and CSV boundary mapping"
     expect at "Product Name" in (first in raw_rows) is "Mechanical Keyboard"
     expect at "单价 (EUR)" in (first in raw_rows) is "89.50"
 
-    entries = sequence as sales_entry
+    entries = sequence of sales_entry
     for each in raw_rows
         entry = sales_entry with
             product = at 1 in it
@@ -535,7 +535,7 @@ end
   end
 end
 
-box = inbox as text
+box = inbox of text
 spawn drain box
 
 loop

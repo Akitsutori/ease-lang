@@ -1,5 +1,5 @@
 test "arena 06 hidden verification"
-    grid = sequence as cell with
+    grid = sequence of cell with
         x = 1, y = 1, state = "dead"
         x = 2, y = 1, state = "alive"
         x = 1, y = 2, state = "dead"

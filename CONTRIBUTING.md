@@ -165,7 +165,7 @@ Shorthand: `ease <file.ease>` is equivalent to `ease run <file.ease>`.
 Ease intentionally optimizes for cognitive simplicity and syntactic uniformity. Please uphold these invariants across all contributions:
 
 1. **Uniform Bracket-Free, Comma-Free Arity-Based Calls**: Call verbs directly by name (`add 2 3`, `sum_squares range 1 5`) and declare parameters with `to <verb> param1 param2` — never introduce `fn(...)` call syntax, commas between arguments/parameters, or `[params]` parameter lists. Parentheses `(...)` are strictly for expression grouping and compound arguments (e.g., `add (1 + 2) 3`, `fib (n - 1)`). Commas are reserved for `sequence` literals (`sequence 1, 2, 3`) and single-line `with` updates (both record fields and sequence positional updates).
-2. **1-Based Plain-English Lookups for Sequences and Dot Notation for Records**: Index sequences 1-based (`first in xs`, `last in xs`, `at i in xs [or fb]`) and access record fields consistently with `.` (`player.hp`). Build sequences with `sequence 1, 2, 3` or `sequence as <type>`.
+2. **1-Based Plain-English Lookups for Sequences and Dot Notation for Records**: Index sequences 1-based (`first in xs`, `last in xs`, `at i in xs [or fb]`) and access record fields consistently with `.` (`player.hp`). Build sequences with `sequence 1, 2, 3` or `sequence of <type>`.
 3. **Logic-Free Data Blueprints (`def`)**: Keep `def` declarations pure data structures with defaults and union constraints (`"a" | "b"`). Behavior belongs exclusively in verbs (`to ... end`).
 4. **Strict Boundary Between Parsing, Shape & Meaning (Zero Implicit Magic)**:
    - Explicit format conversion (`as json`, `as csv`) is strictly separated from `as <type>` shape validation (and chained `as` is forbidden).

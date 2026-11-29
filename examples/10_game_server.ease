@@ -113,9 +113,9 @@ to start_game_server world http_reqs tcp_clients http_port tcp_port
 end
 
 test "game server handles parallel HTTP chat/status and TCP inbox cleanly"
-    world       = inbox as room_event
-    http_reqs   = inbox as network.http_request
-    tcp_clients = inbox as network.tcp_client
+    world       = inbox of room_event
+    http_reqs   = inbox of network.http_request
+    tcp_clients = inbox of network.tcp_client
 
     http_port = network:serve_http 0 http_reqs
     tcp_port  = network:serve_tcp 0 tcp_clients
@@ -145,8 +145,8 @@ test "game server handles parallel HTTP chat/status and TCP inbox cleanly"
     close world
 end
 
-world       = inbox as room_event
-http_reqs   = inbox as network.http_request
-tcp_clients = inbox as network.tcp_client
+world       = inbox of room_event
+http_reqs   = inbox of network.http_request
+tcp_clients = inbox of network.tcp_client
 
 start_game_server world http_reqs tcp_clients 8080 9000

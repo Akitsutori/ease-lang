@@ -591,7 +591,7 @@ func (ev *Evaluator) evalInboxExpr(e *InboxExpr) (*InboxValue, error) {
 			e.TypeLine,
 			e.TypeCol,
 			ev.source,
-			fmt.Sprintf("Type %q cannot be used with 'inbox as'", e.ElemType),
+			fmt.Sprintf("Type %q cannot be used with 'inbox of'", e.ElemType),
 			"Use 'text', 'number', a 'def' record, or a union type.",
 		)
 	}
@@ -603,7 +603,7 @@ func (ev *Evaluator) evalInboxExpr(e *InboxExpr) (*InboxValue, error) {
 				e.TypeLine,
 				e.TypeCol,
 				ev.source,
-				fmt.Sprintf("Unknown type %q in 'inbox as %s'", e.ElemType, e.ElemType),
+				fmt.Sprintf("Unknown type %q in 'inbox of %s'", e.ElemType, e.ElemType),
 				"Use 'text', 'number', a defined 'def' record, or a union type.",
 			)
 		}
@@ -711,7 +711,7 @@ func (ev *Evaluator) execTakeStmt(s *TakeStmt, env *Env) (Value, *reportSignal, 
 			s.Col,
 			ev.source,
 			fmt.Sprintf("'take' requires an inbox, got %s", TypeName(inboxVal)),
-			"Create an inbox with 'ch = inbox as <type>' first.",
+			"Create an inbox with 'ch = inbox of <type>' first.",
 		)
 	}
 

@@ -115,7 +115,7 @@ to inner_seq_loop items
 end
 
 test "guards, nesting, and fast paths"
-  orders = sequence as Order with
+  orders = sequence of Order with
     id = 1, amount = 20
     id = 2, amount = 75
     id = 3, amount = 50
@@ -130,7 +130,7 @@ test "guards, nesting, and fast paths"
   expect big is sequence 16, 25
 
   # Empty and single-element fast paths
-  empty_res = swarm for each in (sequence as number)
+  empty_res = swarm for each in (sequence of number)
     -> it + 1
   end
   expect count empty_res is 0

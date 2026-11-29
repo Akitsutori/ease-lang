@@ -13,11 +13,11 @@ def badge
     label = ""
 end
 
-to make_badge t as badge
+to make_badge t returns badge
     -> badge with label = "{t.id}:{t.prio}"
 end
 
-tasks = sequence as task with
+tasks = sequence of task with
     id = 3, prio = "low", pts = 10
     id = 1, prio = "urgent", pts = 30
     id = 2, prio = "urgent", pts = 50
@@ -37,7 +37,7 @@ badges = for each in ordered -> make_badge it
 boxes = for each in ordered where it.pts >= 25 -> badge with
     label = "#{it.index}:{it.id}"
 end
-empty_proj = for each in (sequence as task) -> it.id
+empty_proj = for each in (sequence of task) -> it.id
 
 div_pair = sequence 2, 0
 short_circuit_ok = "no"

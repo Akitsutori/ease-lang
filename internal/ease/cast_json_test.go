@@ -357,7 +357,7 @@ end
 
 def team
     title  = ""
-    scores = sequence as number
+    scores = sequence of number
 end
 
 def particle
@@ -402,19 +402,19 @@ end
 test "Rule 3: homogeneous list concatenation with append and vector +"
     combined = concat (sequence 1, 2) (sequence 3, 4)
     expect combined is sequence 1, 2, 3, 4
-    combined2 = concat (sequence as number) (sequence 5, 6)
+    combined2 = concat (sequence of number) (sequence 5, 6)
     expect combined2 is sequence 5, 6
     empty_json = '[]' as json
     combined3 = concat (sequence 7, 8) empty_json
     expect combined3 is sequence 7, 8
     expect ((sequence 1, 2) + (sequence 3, 4)) is sequence 4, 6
     expect concat (sequence 1, 2) (sequence "a", "b") is error
-    expect concat (sequence as number) (sequence as text) is error
+    expect concat (sequence of number) (sequence of text) is error
     expect ((sequence 1, 2) + (sequence "a", "b")) is error
 end
 
 test "Rule 4: batch-with on record lists"
-    cloud = sequence as particle with
+    cloud = sequence of particle with
         x = 0, vx = 5, life = 20
         x = 10, vx = 2, life = 5
     end
@@ -449,7 +449,7 @@ test "Rule 5: append type lock and value semantics under aliasing"
     expect dyn_num is sequence 42
     expect count dyn is 0
     expect append dyn_num "bad" is error
-    bad_empty = sequence as number
+    bad_empty = sequence of number
     expect append bad_empty "bad" is error
 end
 `
@@ -486,7 +486,7 @@ def particle
     x = 0
     vx = 10
 end
-cloud = sequence as particle with
+cloud = sequence of particle with
     x = 1, vx = 2
 end
 moved = update cloud with x = it.x + it.vx
@@ -611,7 +611,7 @@ test "cast fallback comprehensive behavior"
   codes = (sequence "200", "bad", "500") as HttpCode or 404
   expect codes is sequence 200, 404, 500
 
-  empty_out = (sequence as text) as number or 99
+  empty_out = (sequence of text) as number or 99
   expect count empty_out is 0
 
   raw_json_list = '[1, "bad", null, "4"]' as json

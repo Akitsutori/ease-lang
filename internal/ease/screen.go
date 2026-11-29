@@ -799,7 +799,7 @@ func (ev *Evaluator) execScreenOpen(args []Value, line, col int) (Value, error) 
 	if !ok {
 		return nil, newError("TypeError", line, col, ev.source,
 			fmt.Sprintf("screen_open requires an inbox as second argument, got %s", TypeName(args[1])),
-			"Create an inbox with 'events = inbox as screen.event' first.")
+			"Create an inbox with 'events = inbox of screen.event' first.")
 	}
 
 	cfg := parseScreenConfig(winRec)

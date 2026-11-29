@@ -3,7 +3,7 @@ def arguments = sys_args
 
 def command
     program = ""
-    args    = sequence as text
+    args    = sequence of text
     dir     = ""
     timeout = 30
     max_mb  = 10

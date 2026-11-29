@@ -1,5 +1,5 @@
 # expect: TypeError: Cannot reassign function parameter
-to bump x as number
+to bump x returns number
     x = x + 1
     -> x
 end

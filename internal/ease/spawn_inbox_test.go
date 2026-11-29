@@ -25,7 +25,7 @@ to produce chat
   close chat
 end
 
-chat = inbox as ClientEvent
+chat = inbox of ClientEvent
 spawn produce chat
 
 seen = 0
@@ -53,7 +53,7 @@ to worker ch start count_n
   end
 end
 
-ch = inbox as number
+ch = inbox of number
 w1 = spawn worker ch 1 5
 # Wait: spawn is a statement, launch two producers and close after waiting via a coordinator or second inbox
 `
@@ -76,8 +76,8 @@ to coordinator ch done
   end
 end
 
-ch = inbox as number
-done = inbox as number
+ch = inbox of number
+done = inbox of number
 spawn worker ch done 1 5
 spawn worker ch done 10 5
 spawn coordinator ch done
@@ -105,7 +105,7 @@ say "{count_seen}|{total}"
 		src := `
 def Job
   id   = 0
-  nums = sequence as number
+  nums = sequence of number
 end
 
 def Result
@@ -130,9 +130,9 @@ to close_when_done done results n
   close results
 end
 
-jobs = inbox as Job
-results = inbox as Result
-done = inbox as number
+jobs = inbox of Job
+results = inbox of Result
+done = inbox of number
 
 spawn worker_loop jobs results done
 spawn worker_loop jobs results done
@@ -179,7 +179,7 @@ end
 		mainSrc := `
 import "./worker_mod.ease" as wm
 
-ch = inbox as number
+ch = inbox of number
 spawn wm:emit ch 100
 total = 0
 take ch
@@ -205,7 +205,7 @@ to failing_worker ch
   fail "worker-boom"
 end
 
-ch = inbox as number
+ch = inbox of number
 spawn failing_worker ch
 take ch
   say it
@@ -235,8 +235,8 @@ to close_after done ch total_workers
   close ch
 end
 
-ch = inbox as number
-done = inbox as number
+ch = inbox of number
+done = inbox of number
 for each in range 1 16
   spawn sender ch done 50
 end
@@ -264,7 +264,7 @@ to blocked_take ch
     say it
   end
 end
-ch = inbox as number
+ch = inbox of number
 spawn blocked_take ch
 `
 		prog, err := ParseProgram(blockedSrc)
@@ -305,26 +305,26 @@ func TestSpawnAndInboxStaticAndRuntimeErrors(t *testing.T) {
 		{
 			name:    "inbox missing as rejected",
 			src:     "ch = inbox number\n",
-			wantSub: "Expected 'as <type>' after 'inbox'",
+			wantSub: "Expected 'of <type>' after 'inbox'",
 		},
 		{
 			name:    "inbox bool rejected",
-			src:     "ch = inbox as bool\n",
+			src:     "ch = inbox of bool\n",
 			wantSub: `Boolean ("bool") is not a built-in type`,
 		},
 		{
 			name:    "inbox csv rejected",
-			src:     "ch = inbox as csv\n",
-			wantSub: `Type "csv" cannot be used with 'inbox as'`,
+			src:     "ch = inbox of csv\n",
+			wantSub: `Type "csv" cannot be used with 'inbox of'`,
 		},
 		{
 			name:    "put wrong type rejected statically",
-			src:     "ch = inbox as number\nput ch \"oops\"\n",
+			src:     "ch = inbox of number\nput ch \"oops\"\n",
 			wantSub: "Cannot 'put' text into inbox of number",
 		},
 		{
 			name:    "put wrong union literal rejected statically",
-			src:     "def Mode = \"fast\" | \"safe\"\nch = inbox as Mode\nput ch \"turbo\"\n",
+			src:     "def Mode = \"fast\" | \"safe\"\nch = inbox of Mode\nput ch \"turbo\"\n",
 			wantSub: `Value "turbo" is not valid for inbox union "Mode"`,
 		},
 		{
@@ -348,7 +348,7 @@ func TestSpawnAndInboxStaticAndRuntimeErrors(t *testing.T) {
 def Msg
   body = ""
 end
-ch = inbox as Msg
+ch = inbox of Msg
 take ch
   say it.missing
 end
@@ -371,7 +371,7 @@ end
 
 	// Put into closed inbox returns RuntimeError (never panics)
 	closedPutSrc := `
-ch = inbox as number
+ch = inbox of number
 close ch
 put ch 1
 `
@@ -384,7 +384,7 @@ put ch 1
 to send_any ch v
   put ch v
 end
-ch = inbox as number
+ch = inbox of number
 send_any ch "bad"
 `
 	if _, err := EvalProgram(dynPutMismatch, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "Cannot 'put' text into inbox of number") {
