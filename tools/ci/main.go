@@ -126,6 +126,7 @@ func main() {
 		"examples/11_chords_and_melodies.ease",
 		"examples/12_pacman.ease",
 		"examples/13_tetris.ease",
+		"examples/15_image_filters.ease",
 		"examples/fibonacci.ease",
 		"examples/showcase.ease",
 	}
@@ -153,16 +154,19 @@ func main() {
 		fatalf("unexpected standalone executable output: %q", helloOut)
 	}
 
-	wasmDir := filepath.Join(tmpDir, "tetris_wasm")
-	runStream(absOut, "build", "examples/13_tetris.ease", "--target", "wasm", "-o", wasmDir)
-	for _, req := range []string{"index.html", "ease_host.js", "app.wasm"} {
-		p := filepath.Join(wasmDir, req)
-		if info, err := os.Stat(p); err != nil || info.Size() == 0 {
-			fatalf("missing or empty WASM build output: %s", p)
+	for _, wasmEx := range []string{"examples/13_tetris.ease", "examples/15_image_filters.ease"} {
+		wasmDir := filepath.Join(tmpDir, strings.TrimSuffix(filepath.Base(wasmEx), ".ease")+"_wasm")
+		fmt.Printf("  -> wasm smoke build: %s\n", wasmEx)
+		runStream(absOut, "build", wasmEx, "--target", "wasm", "-o", wasmDir)
+		for _, req := range []string{"index.html", "ease_host.js", "app.wasm"} {
+			p := filepath.Join(wasmDir, req)
+			if info, err := os.Stat(p); err != nil || info.Size() == 0 {
+				fatalf("missing or empty WASM build output for %s: %s", wasmEx, p)
+			}
 		}
-	}
-	if _, err := exec.LookPath("node"); err == nil {
-		runStream("node", "--check", filepath.Join(wasmDir, "ease_host.js"))
+		if _, err := exec.LookPath("node"); err == nil {
+			runStream("node", "--check", filepath.Join(wasmDir, "ease_host.js"))
+		}
 	}
 
 	// 7. llms.txt Integrity Gate

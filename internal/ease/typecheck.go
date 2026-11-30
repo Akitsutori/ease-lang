@@ -1286,6 +1286,23 @@ func (v *typeValidator) inferExprTypeState(e Expr) varTypeState {
 			if leftSt.listElemType == "number" || rightSt.listElemType == "number" {
 				return varTypeState{listElemType: "number"}
 			}
+			var isDirectParamArith func(Expr) bool
+			isDirectParamArith = func(node Expr) bool {
+				switch nx := node.(type) {
+				case *IdentExpr:
+					if nx.Name == "it" {
+						return false
+					}
+					st, ok := v.lookupVar(nx.Name)
+					return ok && st.isParam && !hasConcreteTypeInfo(st)
+				case *BinaryExpr:
+					return isDirectParamArith(nx.Left) || isDirectParamArith(nx.Right)
+				}
+				return false
+			}
+			if isDirectParamArith(ex.Left) || isDirectParamArith(ex.Right) {
+				return varTypeState{fromParam: true}
+			}
 			if ex.Op == "+" {
 				if leftSt.exactBaseType == "text" && rightSt.exactBaseType == "text" {
 					return varTypeState{exactNonRecord: true, exactBaseType: "text"}
@@ -1436,7 +1453,7 @@ func (v *typeValidator) inferExprTypeState(e Expr) varTypeState {
 				}
 				return argSt
 			}
-		case "size", "count", "floor", "round", "sum", "avg":
+		case "size", "count", "floor", "round", "abs", "min", "max", "sum", "avg":
 			return varTypeState{exactNonRecord: true, exactBaseType: "number"}
 		case "sort":
 			if len(ex.Args) >= 1 {

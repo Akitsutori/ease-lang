@@ -1,0 +1,200 @@
+import screen
+
+# ==============================================================================
+# Live-SIMD-Pixelstudio & 2D-Bildfilter auf `grid of number` (0..255)
+# Läuft nativ UND kompiliert direkt nach WebAssembly:
+#   ease test examples/15_image_filters.ease
+#   ease run examples/15_image_filters.ease
+#   ease build examples/15_image_filters.ease --target wasm -o dist_filters
+#
+# Steuerung:
+#   1 = Original (Animiertes Plasma-Ringmuster + Stern-Motiv)
+#   2 = Belichtung & Kontrast (Echte SIMD-Grid-Arithmetik: img * 1.35 + 28)
+#   3 = Foto-Negativ (SIMD-Skalar-Subtraktion: 255 - img)
+#   4 = 3x3 Box-Blur Weichzeichner (Rand-frei via `get img x y or it.value`)
+#   5 = Kantenerkennung / Laplace-Relief (Hervorhebung harter Konturen)
+#   SPACE = Animation pausieren / fortsetzen | ESC = Beenden
+# ==============================================================================
+
+def filter_mode = "original" | "contrast" | "invert" | "blur" | "edges"
+def run_state   = "running" | "paused"
+
+def studio_state
+    mode  = filter_mode
+    flow  = run_state
+    phase = 0
+end
+
+# 1. Domänen-Konstanten für Layout & Graustufen-Palette (keine anonymen Zahlen!)
+def img_w     = 28
+def img_h     = 20
+def tile_size = 18
+def canvas_x  = 48
+def canvas_y  = 96
+
+def gray_ramp = sequence "#020617", "#0f172a", "#1e293b", "#334155", "#475569", "#64748b", "#94a3b8", "#cbd5e1", "#e2e8f0", "#f8fafc"
+def hud_panel = screen.box with x = 24, y = 16, width = 552, height = 64, color = "#1e293b"
+def hud_frame = screen.box with x = 24, y = 16, width = 552, height = 64, color = "#38bdf8", style = "outline", stroke = 2
+def img_frame = screen.box with x = 46, y = 94, width = 508, height = 364, color = "#475569", style = "outline", stroke = 2
+
+to clamp_byte v returns number
+    -> min 255 (max 0 (round v))
+end
+
+to clamp_grid g returns grid of number
+    res = for each in g -> clamp_byte it.value
+    -> res
+end
+
+# 2. Prozedurales Testmotiv erzeugen: Pulsierende Ringe + helles Diamant-Emblem
+to synth_frame phase returns grid of number
+    blank = grid width img_w height img_h of 0
+    out = for each in blank -> synth_pixel it.x it.y phase
+    -> out
+end
+
+to synth_pixel x y phase returns number
+    dx = abs (x - 14.5)
+    dy = abs (y - 10.5)
+    manhattan = dx + dy
+    if manhattan <= 4 -> 245
+    if manhattan <= 5.5 -> 30
+    wave = ((floor (manhattan * 2)) + phase) % 8
+    if wave < 4 -> 185 - (manhattan * 6)
+    -> 45 + (wave * 8)
+end
+
+# 3. Die 5 Bildfilter (SIMD-Arithmetik & Nachbarschafts-Kerne ohne Rand-Boilerplate!)
+to box_blur_3x3 img returns grid of number
+    blurred = for each in img -> round (((get img (it.x - 1) (it.y - 1) or it.value) + (get img it.x (it.y - 1) or it.value) + (get img (it.x + 1) (it.y - 1) or it.value) + (get img (it.x - 1) it.y or it.value) + it.value + (get img (it.x + 1) it.y or it.value) + (get img (it.x - 1) (it.y + 1) or it.value) + (get img it.x (it.y + 1) or it.value) + (get img (it.x + 1) (it.y + 1) or it.value)) / 9)
+    -> blurred
+end
+
+to detect_edges img returns grid of number
+    edges = for each in img -> clamp_byte ((abs ((it.value * 4) - ((get img (it.x - 1) it.y or it.value) + (get img (it.x + 1) it.y or it.value) + (get img it.x (it.y - 1) or it.value) + (get img it.x (it.y + 1) or it.value)))) * 2)
+    -> edges
+end
+
+to apply_filter img mode returns grid of number
+    if mode is "contrast" -> clamp_grid ((img * 1.35) + 28)
+    if mode is "invert"   -> 255 - img
+    if mode is "blur"     -> box_blur_3x3 img
+    if mode is "edges"    -> detect_edges img
+    -> img
+end
+
+# 4. Rendering & Tastatursteuerung
+to shade_color lum returns text
+    idx = (min 9 (max 0 (floor ((lum * 10) / 256)))) + 1
+    -> get gray_ramp idx
+end
+
+to mode_title mode returns text
+    if mode is "contrast" -> "2: SIMD CONTRAST (img * 1.35 + 28)"
+    if mode is "invert"   -> "3: SIMD INVERT (255 - img)"
+    if mode is "blur"     -> "4: 3x3 BOX BLUR (9-TAP KERNEL)"
+    if mode is "edges"    -> "5: LAPLACE EDGE DETECTOR"
+    -> "1: ORIGINAL SIGNAL"
+end
+
+to toggle_flow f returns run_state
+    if f is "running" -> "paused"
+    -> "running"
+end
+
+to step_input st held prev returns studio_state
+    next = st
+    if contains held "1" -> next with mode = "original"
+    if contains held "2" -> next with mode = "contrast"
+    if contains held "3" -> next with mode = "invert"
+    if contains held "4" -> next with mode = "blur"
+    if contains held "5" -> next with mode = "edges"
+    if contains held "space" and not (contains prev "space")
+        next = next with flow = toggle_flow st.flow
+    end
+    -> next
+end
+
+to draw_studio win img st
+    mean_lum = round (avg img)
+    bright_px = size (filter img where it.value >= 200)
+
+    # Nur sichtbare Pixel in Zeichen-Boxen projizieren:
+    cells = filter img where it.value >= 0
+    tiles = for each in cells -> screen.box with
+        x      = canvas_x + ((it.x - 1) * tile_size)
+        y      = canvas_y + ((it.y - 1) * tile_size)
+        width  = tile_size - 1
+        height = tile_size - 1
+        color  = shade_color it.value
+    end
+
+    screen:clear win "#020617"
+    screen:draw win hud_panel
+    screen:draw win hud_frame
+    screen:draw win img_frame
+    screen:draw win tiles
+    screen:draw win (sequence of screen.label with
+        x = 40, y = 26, content = mode_title st.mode, size = 17, color = "#38bdf8"
+        x = 40, y = 52, content = "AVG LUM: {mean_lum}   HIGHLIGHTS (>=200): {bright_px}   [{st.flow}]", size = 14, color = "#cbd5e1"
+        x = 24, y = 472, content = "Keys: [1] Orig  [2] Contrast  [3] Invert  [4] Blur  [5] Edges  [Space] Pause  [Esc] Quit", size = 12, color = "#94a3b8"
+    end)
+end
+
+to run_studio
+    win = screen.screen with width = 600, height = 505, title = "Ease 2D SIMD & Image Filter Lab", fps = 30
+    st = studio_state with mode = "original", flow = "running", phase = 0
+    prev_keys = sequence of text
+
+    loop
+        raw_img = synth_frame (floor (st.phase / 4))
+        filtered = apply_filter raw_img st.mode
+        draw_studio win filtered st
+
+        frame = screen:show win
+        if frame.status is "closed" or contains frame.keys "escape" -> stop
+
+        st = step_input st frame.keys prev_keys
+        if st.flow is "running"
+            st = st with phase = st.phase + 1
+        end
+        prev_keys = frame.keys
+    end
+end
+
+test "SIMD image filters, convolution kernels, and edge detection"
+    sample = grid of number
+          0,   0,   0
+          0, 180,   0
+          0,   0,   0
+    end
+
+    # 1. SIMD Invertierung: (255 - g) dreht 0 -> 255 und 180 -> 75
+    inv = apply_filter sample ("invert" as filter_mode)
+    expect get inv 1 1 is 255
+    expect get inv 2 2 is 75
+    expect (apply_filter inv ("invert" as filter_mode)) is sample
+
+    # 2. SIMD Kontrast mit Clamping bei 255
+    bright = apply_filter sample ("contrast" as filter_mode)
+    expect get bright 1 1 is 28
+    expect get bright 2 2 is 255
+
+    # 3. 3x3 Box-Blur verteilt den 180er-Peak gleichmäßig (180 / 9 = 20 im Zentrum!)
+    blurred = apply_filter sample ("blur" as filter_mode)
+    expect get blurred 2 2 is 20
+    expect get blurred 1 1 is 20
+
+    # 4. Laplace-Kantendetektor: homogene Fläche -> 0, harter Peak -> 255
+    flat = grid width 4 height 4 of 120
+    expect sum (apply_filter flat ("edges" as filter_mode)) is 0
+    edges = apply_filter sample ("edges" as filter_mode)
+    expect get edges 2 2 is 255
+
+    # 5. Prozeduraler Generator liefert exakt img_w x img_h
+    f0 = synth_frame 0
+    expect f0.width is 28
+    expect f0.height is 20
+end
+
+run_studio
