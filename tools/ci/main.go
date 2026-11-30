@@ -126,6 +126,7 @@ func main() {
 		"examples/11_chords_and_melodies.ease",
 		"examples/12_pacman.ease",
 		"examples/13_tetris.ease",
+		"examples/14_game_of_life.ease",
 		"examples/15_image_filters.ease",
 		"examples/fibonacci.ease",
 		"examples/showcase.ease",
@@ -154,7 +155,7 @@ func main() {
 		fatalf("unexpected standalone executable output: %q", helloOut)
 	}
 
-	for _, wasmEx := range []string{"examples/13_tetris.ease", "examples/15_image_filters.ease"} {
+	for _, wasmEx := range []string{"examples/13_tetris.ease", "examples/14_game_of_life.ease", "examples/15_image_filters.ease"} {
 		wasmDir := filepath.Join(tmpDir, strings.TrimSuffix(filepath.Base(wasmEx), ".ease")+"_wasm")
 		fmt.Printf("  -> wasm smoke build: %s\n", wasmEx)
 		runStream(absOut, "build", wasmEx, "--target", "wasm", "-o", wasmDir)

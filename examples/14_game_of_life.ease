@@ -1,0 +1,307 @@
+import screen
+
+# ==============================================================================
+# Conways Game of Life — 0-Matrix + benannte Lebendzellen-Listen
+#   ease test examples/14_game_of_life.ease
+#   ease run examples/14_game_of_life.ease
+#   ease build examples/14_game_of_life.ease --target wasm -o dist_life
+# ==============================================================================
+
+def run_state   = "running" | "paused"
+def preset_name = "Gosper Glider Gun" | "R-Pentomino Chaos" | "Pulsar" | "Blank Sandbox"
+
+def cell
+    x = 1
+    y = 1
+end
+
+def life_world
+    cells  = grid width 40 height 26 of 0
+    flow   = run_state
+    preset = preset_name
+    gen    = 0
+    tick   = 0
+end
+
+# 1. Bühnen-Konstanten
+def board_w   = 40
+def board_h   = 26
+def cell_px   = 16
+def board_x   = 20
+def board_y   = 86
+
+def hud_panel = screen.box with x = 20, y = 14, width = 640, height = 58, color = "#0f172a"
+def hud_frame = screen.box with x = 20, y = 14, width = 640, height = 58, color = "#22c55e", style = "outline", stroke = 2
+def sim_frame = screen.box with x = 18, y = 84, width = 644, height = 420, color = "#334155", style = "outline", stroke = 2
+
+# 2. Fachliche Bauteile als lebende Zellen (statt 300 toter Nullen!)
+def gun_left_anchor = sequence of cell with
+    x = 3, y = 9
+    x = 3, y = 10
+    x = 4, y = 9
+    x = 4, y = 10
+end
+
+def gun_left_shuttle = sequence of cell with
+    x = 13, y = 9
+    x = 13, y = 10
+    x = 13, y = 11
+    x = 14, y = 8
+    x = 14, y = 12
+    x = 15, y = 7
+    x = 15, y = 13
+    x = 16, y = 7
+    x = 16, y = 13
+    x = 17, y = 10
+    x = 18, y = 8
+    x = 18, y = 12
+    x = 19, y = 9
+    x = 19, y = 10
+    x = 19, y = 11
+    x = 20, y = 10
+end
+
+def gun_right_prism = sequence of cell with
+    x = 23, y = 7
+    x = 23, y = 8
+    x = 23, y = 9
+    x = 24, y = 7
+    x = 24, y = 8
+    x = 24, y = 9
+    x = 25, y = 6
+    x = 25, y = 10
+    x = 27, y = 5
+    x = 27, y = 6
+    x = 27, y = 10
+    x = 27, y = 11
+end
+
+def gun_right_anchor = sequence of cell with
+    x = 37, y = 7
+    x = 37, y = 8
+    x = 38, y = 7
+    x = 38, y = 8
+end
+
+def r_pentomino_cells = sequence of cell with
+    x = 20, y = 12
+    x = 21, y = 12
+    x = 19, y = 13
+    x = 20, y = 13
+    x = 20, y = 14
+end
+
+def pulsar_quadrant = sequence of cell with
+    x = 2, y = 1
+    x = 3, y = 1
+    x = 4, y = 1
+    x = 1, y = 2
+    x = 1, y = 3
+    x = 1, y = 4
+    x = 6, y = 2
+    x = 6, y = 3
+    x = 6, y = 4
+    x = 2, y = 6
+    x = 3, y = 6
+    x = 4, y = 6
+end
+
+# 3. Erst 0-Matrix anlegen, dann gezielt die lebenden Positionen setzen!
+to place_cells board live_cells returns grid of number
+    next = board
+    for each in live_cells
+        next = update next it.x it.y 1
+    end
+    -> next
+end
+
+to build_glider_gun w h returns grid of number
+    board = grid width w height h of 0
+    board = place_cells board gun_left_anchor
+    board = place_cells board gun_left_shuttle
+    board = place_cells board gun_right_prism
+    board = place_cells board gun_right_anchor
+    -> board
+end
+
+to build_pulsar w h cx cy returns grid of number
+    board = grid width w height h of 0
+    for each in pulsar_quadrant
+        board = update board (cx + it.x) (cy + it.y) 1
+        board = update board (cx - it.x) (cy + it.y) 1
+        board = update board (cx + it.x) (cy - it.y) 1
+        board = update board (cx - it.x) (cy - it.y) 1
+    end
+    -> board
+end
+
+to load_preset kind returns life_world
+    blank = grid width board_w height board_h of 0
+    if kind is "Gosper Glider Gun"
+        -> life_world with cells = build_glider_gun board_w board_h, flow = "running", preset = kind, gen = 0, tick = 0
+    end
+    if kind is "R-Pentomino Chaos"
+        -> life_world with cells = place_cells blank r_pentomino_cells, flow = "running", preset = kind, gen = 0, tick = 0
+    end
+    if kind is "Pulsar"
+        -> life_world with cells = build_pulsar board_w board_h 20 13, flow = "running", preset = kind, gen = 0, tick = 0
+    end
+    -> life_world with cells = blank, flow = "paused", preset = kind, gen = 0, tick = 0
+end
+
+# 4. Conway-Kern: 8 Nachbarn per `or 0` + Grid-zu-Grid-Projektion
+to count_neighbors g x y returns number
+    -> (get g (x - 1) (y - 1) or 0) + (get g x (y - 1) or 0) + (get g (x + 1) (y - 1) or 0) + (get g (x - 1) y or 0) + (get g (x + 1) y or 0) + (get g (x - 1) (y + 1) or 0) + (get g x (y + 1) or 0) + (get g (x + 1) (y + 1) or 0)
+end
+
+to next_cell_state alive neighbors returns number
+    if neighbors is 3 -> 1
+    if alive is 1 and neighbors is 2 -> 1
+    -> 0
+end
+
+to step_generation g returns grid of number
+    next = for each in g -> next_cell_state it.value (count_neighbors g it.x it.y)
+    -> next
+end
+
+# 5. Interaktion & Darstellung
+to toggle_flow f returns run_state
+    if f is "running" -> "paused"
+    -> "running"
+end
+
+to toggle_cell v returns number
+    if v is 1 -> 0
+    -> 1
+end
+
+to handle_cursor_draw w mx my held prev returns life_world
+    if not (contains held "x") or contains prev "x" -> w
+    gx = (floor ((mx - board_x) / cell_px)) + 1
+    gy = (floor ((my - board_y) / cell_px)) + 1
+    if gx < 1 or gx > board_w or gy < 1 or gy > board_h -> w
+    cur = get w.cells gx gy
+    -> w with cells = update w.cells gx gy (toggle_cell cur)
+end
+
+
+to handle_keys w held prev returns life_world
+    if contains held "1" and not (contains prev "1") -> load_preset ("Gosper Glider Gun" as preset_name)
+    if contains held "2" and not (contains prev "2") -> load_preset ("R-Pentomino Chaos" as preset_name)
+    if contains held "3" and not (contains prev "3") -> load_preset ("Pulsar" as preset_name)
+    if contains held "4" and not (contains prev "4") -> load_preset ("Blank Sandbox" as preset_name)
+
+    next = w
+    if contains held "space" and not (contains prev "space")
+        next = next with flow = toggle_flow w.flow
+    end
+    if contains held "n" and not (contains prev "n")
+        next = next with cells = step_generation next.cells, flow = "paused", gen = next.gen + 1
+    end
+    -> next
+end
+
+to cell_shade g x y returns text
+    n = count_neighbors g x y
+    if n >= 4 -> "#4ade80"
+    if n is 3 -> "#22c55e"
+    -> "#16a34a"
+end
+
+to draw_life win w
+    alive_count = count w.cells 1
+    live_cells  = filter w.cells where it.value is 1
+    boxes = for each in live_cells -> screen.box with
+        x      = board_x + ((it.x - 1) * cell_px)
+        y      = board_y + ((it.y - 1) * cell_px)
+        width  = cell_px - 1
+        height = cell_px - 1
+        color  = cell_shade w.cells it.x it.y
+    end
+
+    screen:clear win "#020617"
+    screen:draw win hud_panel
+    screen:draw win hud_frame
+    screen:draw win sim_frame
+    screen:draw win boxes
+    screen:draw win (sequence of screen.label with
+        x = 34, y = 24, content = "CONWAY'S GAME OF LIFE — {w.preset}", size = 16, color = "#4ade80"
+        x = 34, y = 46, content = "GEN: {w.gen}   POPULATION: {alive_count}   STATE: [{w.flow}]", size = 13, color = "#cbd5e1"
+        x = 20, y = 512, content = "[1] Gun  [2] R-Pentomino  [3] Pulsar  [4] Clear  [Click] Draw  [Space] Pause  [N] Step", size = 14, color = "#94a3b8"
+    end)
+end
+
+to run_life
+    win = screen.screen with width = 680, height = 540, title = "Ease Game of Life", fps = 30
+    world = load_preset ("Gosper Glider Gun" as preset_name)
+    prev_keys = sequence of text
+
+    loop
+        draw_life win world
+        frame = screen:show win
+        if frame.status is "closed" or contains frame.keys "escape" -> stop
+
+        world = handle_keys world frame.keys prev_keys
+        world = handle_cursor_draw world frame.mouse_x frame.mouse_y frame.keys prev_keys
+
+        if world.flow is "running"
+            next_tick = world.tick + 1
+            if next_tick >= 3
+                world = world with cells = step_generation world.cells, gen = world.gen + 1, tick = 0
+            else
+                world = world with tick = next_tick
+            end
+        end
+
+        prev_keys = frame.keys
+    end
+end
+
+
+test "Conway's Game of Life: 0-Matrix + Live Positions, Blinker, Glider, and Pulsar"
+    # 1. Gosper Gun aus den 4 benannten Bauteilen hat exakt 36 lebende Zellen
+    gun = build_glider_gun 40 26
+    expect gun.width is 40
+    expect gun.height is 26
+    expect count gun 1 is 36
+
+    # 2. Pulsar ist ein echter Periode-3-Oszillator (nach 3 Generationen identisch!)
+    p0 = build_pulsar 40 26 20 13
+    expect count p0 1 is 48
+    p3 = step_generation (step_generation (step_generation p0))
+    expect p3 is p0
+
+    # 3. Kleines 5x5-Testbrett: 0-Matrix + 3 Blinker-Positionen
+    blinker_pts = sequence of cell with
+        x = 2, y = 3
+        x = 3, y = 3
+        x = 4, y = 3
+    end
+    blinker_h = place_cells (grid width 5 height 5 of 0) blinker_pts
+    blinker_v = step_generation blinker_h
+    expect count blinker_v 1 is 3
+    expect get blinker_v 3 2 is 1
+    expect get blinker_v 3 3 is 1
+    expect get blinker_v 3 4 is 1
+    expect step_generation blinker_v is blinker_h
+
+    # 4. Glider wandert nach 4 Schritten exakt um (+1, +1)
+    glider_pts = sequence of cell with
+        x = 2, y = 1
+        x = 3, y = 2
+        x = 1, y = 3
+        x = 2, y = 3
+        x = 3, y = 3
+    end
+    glider0 = place_cells (grid width 5 height 5 of 0) glider_pts
+    glider4 = step_generation (step_generation (step_generation (step_generation glider0)))
+    expect count glider4 1 is 5
+    expect get glider4 3 2 is 1
+    expect get glider4 4 3 is 1
+    expect get glider4 2 4 is 1
+    expect get glider4 3 4 is 1
+    expect get glider4 4 4 is 1
+end
+
+run_life

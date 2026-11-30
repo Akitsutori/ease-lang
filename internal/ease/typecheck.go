@@ -778,7 +778,7 @@ func (v *typeValidator) inferFuncUnionParams(fn *FuncDecl, fnScope *typeScope) {
 		}
 		switch ex := e.(type) {
 		case *BinaryExpr:
-			if ex.Op == "is" || ex.Op == "is-not" {
+			if ex.Op == "is" || ex.Op == "is not" || ex.Op == "is-not" {
 				if id, ok := ex.Left.(*IdentExpr); ok && paramSet[id.Name] {
 					if variants, ok := v.exprToPatternVariants(ex.Right); ok {
 						testedByVar[id.Name] = append(testedByVar[id.Name], variants...)
@@ -5153,6 +5153,13 @@ func (v *typeValidator) checkNonLiteralMatchesUnion(valExpr Expr, valSt varTypeS
 			fmt.Sprintf("Value is not statically guaranteed to belong to union '%s'", unionName),
 			fmt.Sprintf("Valid values for %s: %s.", unionName, strings.Join(allowed, " | ")),
 		)
+	}
+	if valSt.hasRemainingTracking && len(valSt.remainingVariants) > 0 {
+		if unionVariantsSubset(valSt.remainingVariants, variants) {
+			return nil
+		}
+	} else if valSt.unionName != "" && valSt.unionName == unionName {
+		return nil
 	}
 	if valSt.exactBaseType != "" {
 		for _, vr := range variants {

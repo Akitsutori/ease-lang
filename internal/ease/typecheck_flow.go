@@ -1015,9 +1015,9 @@ func (v *typeValidator) applyCondNarrowing(scope *typeScope, cond Expr, truthy b
 				v.applyCondNarrowing(scope, c.Left, false)
 				v.applyCondNarrowing(scope, c.Right, false)
 			}
-		case "is", "is-not":
+		case "is", "is not", "is-not":
 			effective := truthy
-			if c.Op == "is-not" {
+			if c.Op == "is not" || c.Op == "is-not" {
 				effective = !truthy
 			}
 			id, ok := c.Left.(*IdentExpr)
@@ -1100,9 +1100,17 @@ func (v *typeValidator) applyCondNarrowing(scope *typeScope, cond Expr, truthy b
 				}
 			case *StringExpr, *NumberExpr, *UnaryExpr:
 				if effective {
-					next.exactRecord = ""
-					next.exactNonRecord = true
-					updated = true
+					if matched, ok := v.exprToPatternVariants(c.Right); ok && len(matched) > 0 {
+						next.exactRecord = ""
+						next.exactNonRecord = true
+						next.knownVariants = matched
+						if matched[0].kind == variantStringLit {
+							next.exactBaseType = "text"
+						} else if matched[0].kind == variantNumberLit {
+							next.exactBaseType = "number"
+						}
+						updated = true
+					}
 				}
 			}
 
@@ -1228,6 +1236,7 @@ func (v *typeValidator) checkUnusedLocals(stmts []Stmt, params []string) error {
 		case *LookupExpr:
 			collectReadsExpr(ex.Target)
 			collectReadsExpr(ex.Index)
+			collectReadsExpr(ex.Index2)
 			collectReadsExpr(ex.Fallback)
 		case *UnaryExpr:
 			collectReadsExpr(ex.Right)
@@ -1273,6 +1282,7 @@ func (v *typeValidator) checkUnusedLocals(stmts []Stmt, params []string) error {
 			collectReadsExpr(ex.Target)
 			collectReadsExpr(ex.Where)
 			collectReadsExpr(ex.Index)
+			collectReadsExpr(ex.Index2)
 			collectReadsExpr(ex.Val)
 			for _, u := range ex.Updates {
 				collectReadsExpr(u.Value)
