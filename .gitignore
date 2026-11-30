@@ -23,3 +23,10 @@ tests/benchmark/results/
 Thumbs.db
 .vscode/
 .idea/
+
+# Windows Go-Build-Backups (entstehen bei laufendem LSP) & Scratch-Logs
+*~
+*.exe~
+*.dll~
+*.test
+*.log
