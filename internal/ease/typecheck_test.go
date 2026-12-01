@@ -3994,3 +3994,159 @@ end
 		}
 	}
 }
+
+func TestGridAndMapEdgeCasesUnusedSpawnAndSwarmReturn(t *testing.T) {
+	// 1. Unused-local false positives in MapExpr, GridExpr (both forms), and Index2.
+	unusedSrc := `to build_custom_grid a b c returns grid of number
+	w = a + 1
+	h = b + 1
+	fill = c * 2
+	-> grid width w height h of fill
+end
+
+to build_lit_grid a returns grid of number
+	cell = a * 10
+	g = grid of number
+		cell, 1
+		2, 3
+	end
+	-> g
+end
+
+to build_custom_map a b returns map of number by text
+	k = "k_{a}"
+	val = b + 1
+	m = map of number by text
+		k -> val
+	end
+	-> m
+end
+
+to update_col g row_idx val returns grid of number
+	y = row_idx + 1
+	g2 = update g 1 y val
+	cur = get g2 1 y
+	-> update g2 1 y (cur + 1)
+end
+
+g1 = build_custom_grid 1 1 3
+g2 = build_lit_grid 4
+m = build_custom_map 1 9
+g3 = update_col g1 1 10
+say "{get g1 2 2}|{get g2 1 1}|{get m "k_1"}|{get g3 1 2}"
+`
+	var unusedOut bytes.Buffer
+	if _, err := EvalProgram(unusedSrc, &unusedOut); err != nil {
+		t.Fatalf("unused-local grid/map/index2 program failed: %v", err)
+	}
+	if strings.TrimSpace(unusedOut.String()) != "6|40|10|11" {
+		t.Fatalf("unexpected output for unused-local test: %q", unusedOut.String())
+	}
+
+	// 2. swarm for each in untyped param with `returns grid of number`
+	swarmPosSrc := `to par_step_inline g returns grid of number
+	res = swarm for each in g -> it.value + 1
+	-> res
+end
+
+to par_step_block g returns grid of number
+	res = swarm for each in g
+		v = it.value + 1
+		-> v
+	end
+	-> res
+end
+
+to par_step_direct g returns grid of number
+	-> swarm for each in g
+		-> it.value + 1
+	end
+end
+
+g0 = grid width 2 height 2 of 5
+g1 = par_step_inline g0
+g2 = par_step_block g0
+g3 = par_step_direct g0
+say "{get g1 2 2}|{get g2 2 2}|{get g3 2 2}"
+`
+	var swarmOut bytes.Buffer
+	if _, err := EvalProgram(swarmPosSrc, &swarmOut); err != nil {
+		t.Fatalf("swarm returning grid of number failed: %v", err)
+	}
+	if strings.TrimSpace(swarmOut.String()) != "6|6|6" {
+		t.Fatalf("unexpected swarm grid output: %q", swarmOut.String())
+	}
+
+	swarmNegCases := []struct {
+		name string
+		src  string
+	}{
+		{
+			name: "sequence passed to grid-returning swarm helper",
+			src: `to par_step g returns grid of number
+	res = swarm for each in g -> it.value + 1
+	-> res
+end
+g1 = par_step (sequence 1, 2, 3)
+say g1
+`,
+		},
+		{
+			name: "text grid passed to number-grid-returning swarm helper",
+			src: `to par_step g returns grid of number
+	res = swarm for each in g -> it.value + 1
+	-> res
+end
+g1 = par_step (grid width 2 height 2 of "text")
+say g1
+`,
+		},
+	}
+	for _, tc := range swarmNegCases {
+		if _, err := EvalProgram(tc.src, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "TypeError") {
+			t.Fatalf("%s: expected TypeError, got: %v", tc.name, err)
+		}
+	}
+
+	// 3. Transitive spawn detection in swarm via GridExpr, MapExpr, LookupExpr.Index2, UpdateExpr.Index2
+	spawnCases := []struct {
+		name string
+		body string
+	}{
+		{
+			name: "GridExpr",
+			body: "g = grid width (spawn_helper it) height 1 of 0\n\t-> size g",
+		},
+		{
+			name: "MapExpr",
+			body: "m = map of number by text\n\t\t\"a\" -> spawn_helper it\n\tend\n\t-> size m",
+		},
+		{
+			name: "LookupExpr.Index2",
+			body: "board = grid width 2 height 2 of 0\n\t-> get board 1 (spawn_helper it)",
+		},
+		{
+			name: "UpdateExpr.Index2",
+			body: "board = grid width 2 height 2 of 0\n\tb2 = update board 1 (spawn_helper it) 0\n\t-> get b2 1 1",
+		},
+	}
+	for _, tc := range spawnCases {
+		src := fmt.Sprintf(`to dummy_worker
+	say "hi"
+end
+
+to spawn_helper x returns number
+	spawn dummy_worker
+	-> x
+end
+
+out = swarm for each in range 1 2
+	%s
+end
+say out
+`, tc.body)
+		if _, err := EvalProgram(src, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "TypeError") || !strings.Contains(err.Error(), "because it uses 'spawn'") {
+			t.Fatalf("exprContainsSpawn (%s): expected TypeError mentioning \"because it uses 'spawn'\", got: %v", tc.name, err)
+		}
+	}
+}

@@ -1256,6 +1256,20 @@ func (v *typeValidator) checkUnusedLocals(stmts []Stmt, params []string) error {
 			for _, el := range ex.Elements {
 				collectReadsExpr(el)
 			}
+		case *GridExpr:
+			collectReadsExpr(ex.WidthExpr)
+			collectReadsExpr(ex.HeightExpr)
+			collectReadsExpr(ex.FillExpr)
+			for _, row := range ex.Rows {
+				for _, cell := range row {
+					collectReadsExpr(cell)
+				}
+			}
+		case *MapExpr:
+			for _, ent := range ex.Entries {
+				collectReadsExpr(ent.Key)
+				collectReadsExpr(ent.Value)
+			}
 		case *TypedSequenceExpr:
 			for _, row := range ex.Rows {
 				for _, u := range row {

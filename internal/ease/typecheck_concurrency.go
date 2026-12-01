@@ -111,10 +111,27 @@ func (v *typeValidator) exprContainsSpawn(e Expr, visited map[string]bool) bool 
 	case *FieldExpr:
 		return v.exprContainsSpawn(ex.Target, visited)
 	case *LookupExpr:
-		return v.exprContainsSpawn(ex.Target, visited) || v.exprContainsSpawn(ex.Index, visited) || v.exprContainsSpawn(ex.Fallback, visited)
+		return v.exprContainsSpawn(ex.Target, visited) || v.exprContainsSpawn(ex.Index, visited) || v.exprContainsSpawn(ex.Index2, visited) || v.exprContainsSpawn(ex.Fallback, visited)
 	case *SequenceExpr:
 		for _, el := range ex.Elements {
 			if v.exprContainsSpawn(el, visited) {
+				return true
+			}
+		}
+	case *GridExpr:
+		if v.exprContainsSpawn(ex.WidthExpr, visited) || v.exprContainsSpawn(ex.HeightExpr, visited) || v.exprContainsSpawn(ex.FillExpr, visited) {
+			return true
+		}
+		for _, row := range ex.Rows {
+			for _, cell := range row {
+				if v.exprContainsSpawn(cell, visited) {
+					return true
+				}
+			}
+		}
+	case *MapExpr:
+		for _, ent := range ex.Entries {
+			if v.exprContainsSpawn(ent.Key, visited) || v.exprContainsSpawn(ent.Value, visited) {
 				return true
 			}
 		}
@@ -145,7 +162,7 @@ func (v *typeValidator) exprContainsSpawn(e Expr, visited map[string]bool) bool 
 			return true
 		}
 	case *UpdateExpr:
-		if v.exprContainsSpawn(ex.Target, visited) || v.exprContainsSpawn(ex.Where, visited) || v.exprContainsSpawn(ex.Index, visited) || v.exprContainsSpawn(ex.Val, visited) {
+		if v.exprContainsSpawn(ex.Target, visited) || v.exprContainsSpawn(ex.Where, visited) || v.exprContainsSpawn(ex.Index, visited) || v.exprContainsSpawn(ex.Index2, visited) || v.exprContainsSpawn(ex.Val, visited) {
 			return true
 		}
 		for _, u := range ex.Updates {
@@ -326,6 +343,7 @@ func (v *typeValidator) checkSwarmLoopExpr(ex *SwarmLoopExpr) error {
 }
 
 func (v *typeValidator) inferSwarmLoopTypeState(ex *SwarmLoopExpr) varTypeState {
+	iterSt := v.inferExprTypeState(ex.Iterable)
 	outerScope := v.scope
 	workerScope := v.pushScope()
 	workerScope.isWorkerRoot = true
@@ -381,25 +399,28 @@ func (v *typeValidator) inferSwarmLoopTypeState(ex *SwarmLoopExpr) varTypeState 
 	walkBody(ex.Body, workerScope)
 
 	outKind := "sequence"
-	iterSt := v.inferExprTypeState(ex.Iterable)
-	if iterSt.isGrid() {
+	iterFromParam := false
+	if !hasConcreteTypeInfo(iterSt) && v.exprDependsOnUnspecializedParam(ex.Iterable) {
+		outKind = ""
+		iterFromParam = true
+	} else if iterSt.isGrid() {
 		outKind = "grid"
 	} else if iterSt.isUnorderedContainer() {
 		outKind = "bag"
 	}
 	if len(states) == 0 {
-		return varTypeState{containerKind: outKind, listElemType: "any"}
+		return varTypeState{containerKind: outKind, listElemType: "any", fromParam: iterFromParam}
 	}
 	unified := v.unifyScalarTypeStates(states)
 	switch {
 	case unified.exactRecord != "":
-		return varTypeState{containerKind: outKind, listElemType: unified.exactRecord}
+		return varTypeState{containerKind: outKind, listElemType: unified.exactRecord, fromParam: iterFromParam}
 	case unified.unionName != "":
-		return varTypeState{containerKind: outKind, listElemType: unified.unionName}
+		return varTypeState{containerKind: outKind, listElemType: unified.unionName, fromParam: iterFromParam}
 	case unified.exactBaseType != "":
-		return varTypeState{containerKind: outKind, listElemType: unified.exactBaseType, listElemVariants: unified.knownVariants}
+		return varTypeState{containerKind: outKind, listElemType: unified.exactBaseType, listElemVariants: unified.knownVariants, fromParam: iterFromParam}
 	default:
-		return varTypeState{containerKind: outKind, listElemType: "any"}
+		return varTypeState{containerKind: outKind, listElemType: "any", fromParam: iterFromParam}
 	}
 }
 

@@ -4726,6 +4726,7 @@ func (v *typeValidator) exprDependsOnUnspecializedParam(e Expr) bool {
 			if st, ok := sc.vars[ex.Name]; ok {
 				return (st.isParam || st.fromParam) && (!hasConcreteTypeInfo(st) ||
 					st.listElemType == "any" ||
+					(st.listElemType != "" && st.containerKind == "") ||
 					(st.isGridCell && (st.gridCellElemType == "" || st.gridCellElemType == "any")) ||
 					(st.isMapEntry && (st.mapEntryKeyType == "" || st.mapEntryKeyType == "any" || st.mapEntryValType == "" || st.mapEntryValType == "any")))
 			}
@@ -4754,6 +4755,27 @@ func (v *typeValidator) exprDependsOnUnspecializedParam(e Expr) bool {
 	case *CallExpr:
 		for _, a := range ex.Args {
 			if v.exprDependsOnUnspecializedParam(a) {
+				return true
+			}
+		}
+	case *SwarmLoopExpr:
+		return v.exprDependsOnUnspecializedParam(ex.Iterable)
+	case *MatchExpr:
+		return v.exprDependsOnUnspecializedParam(ex.Target)
+	case *GridExpr:
+		if v.exprDependsOnUnspecializedParam(ex.WidthExpr) || v.exprDependsOnUnspecializedParam(ex.HeightExpr) || v.exprDependsOnUnspecializedParam(ex.FillExpr) {
+			return true
+		}
+		for _, row := range ex.Rows {
+			for _, cell := range row {
+				if v.exprDependsOnUnspecializedParam(cell) {
+					return true
+				}
+			}
+		}
+	case *MapExpr:
+		for _, ent := range ex.Entries {
+			if v.exprDependsOnUnspecializedParam(ent.Key) || v.exprDependsOnUnspecializedParam(ent.Value) {
 				return true
 			}
 		}
@@ -4934,6 +4956,9 @@ func (v *typeValidator) checkReturnValueConforms(fn *FuncDecl, valExpr Expr, lin
 			}
 		}
 		if le, isList := valExpr.(*SequenceExpr); isList && len(le.Elements) == 0 || valSt.listElemType == "any" {
+			if !(isList && len(le.Elements) == 0) && v.exprDependsOnUnspecializedParam(valExpr) {
+				return nil
+			}
 			return newError(
 				"TypeError",
 				line,
@@ -4944,16 +4969,18 @@ func (v *typeValidator) checkReturnValueConforms(fn *FuncDecl, valExpr Expr, lin
 			)
 		}
 		if valSt.listElemType != "" && valSt.listElemType != "any" {
-			gotKind := valSt.effectiveContainerKind()
-			if gotKind != wantKind {
-				return newError(
-					"TypeError",
-					line,
-					col,
-					v.source,
-					fmt.Sprintf("Function '%s' declares return type '%s', got '%s of %s'", fn.Name, retDisplay, gotKind, valSt.listElemType),
-					fmt.Sprintf("Return a %s.", retDisplay),
-				)
+			if !(valSt.containerKind == "" && valSt.fromParam && v.exprDependsOnUnspecializedParam(valExpr)) {
+				gotKind := valSt.effectiveContainerKind()
+				if gotKind != wantKind {
+					return newError(
+						"TypeError",
+						line,
+						col,
+						v.source,
+						fmt.Sprintf("Function '%s' declares return type '%s', got '%s of %s'", fn.Name, retDisplay, gotKind, valSt.listElemType),
+						fmt.Sprintf("Return a %s.", retDisplay),
+					)
+				}
 			}
 			if valSt.listElemType == fn.ReturnElemType {
 				return nil
