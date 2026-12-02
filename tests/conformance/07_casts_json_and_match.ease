@@ -40,6 +40,15 @@ json_map = '{"level": "INFO", "code": 201, "msg": "created"}' as json
 json_entry = json_map as log_entry
 
 test "casts, fallback or, json two-step, and match forms"
+    entries = match (sequence "INFO [200] up", "skip me", "WARN [503] slow")
+        "{lvl as log_level} [{code as number}] {msg}" -> log_entry with level = lvl, code = code, msg = msg
+    end
+
+    port = "not_num" as number or 8080
+    parsed_lvl = "BAD" as log_level or "WARN"
+    json_map = '{"level": "INFO", "code": 201, "msg": "created"}' as json
+    json_entry = json_map as log_entry
+
     expect parse_log "INFO [42] ok" is (log_entry with level = "INFO", code = 42, msg = "ok")
     expect parse_log "broken" is (log_entry with level = "ERROR", code = 0, msg = "bad")
     expect classify_code "PIN:1234:rest" is "pin:1234"

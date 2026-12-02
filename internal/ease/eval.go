@@ -184,9 +184,6 @@ func (ev *Evaluator) RegisterDeclarations(prog *Program) error {
 		if modEv.initErr != nil {
 			return modEv.initErr
 		}
-		if _, err := modEv.ExecStatements(imp.ModuleProg.Body, modEv.global); err != nil {
-			return err
-		}
 		modVal := &ModuleValue{
 			Name:   alias,
 			Env:    modEv.global,
@@ -446,17 +443,19 @@ func (ev *Evaluator) RegisterDeclarations(prog *Program) error {
 			}, false)
 		}
 	}
-	if orderedConsts, err := toposortConsts(prog.Body, ev.source); err == nil {
-		for _, cs := range orderedConsts {
-			val, err := ev.EvalExpr(cs.Value, ev.global)
-			if err != nil {
-				return err
-			}
-			if err := ev.checkNotConditionValue(val, cs.Line, cs.Col); err != nil {
-				return err
-			}
-			ev.global.Define(cs.Name, val, false)
+	orderedConsts, err := toposortConsts(prog.Body, ev.source)
+	if err != nil {
+		return err
+	}
+	for _, cs := range orderedConsts {
+		val, err := ev.EvalExpr(cs.Value, ev.global)
+		if err != nil {
+			return err
 		}
+		if err := ev.checkNotConditionValue(val, cs.Line, cs.Col); err != nil {
+			return err
+		}
+		ev.global.Define(cs.Name, val, false)
 	}
 	return nil
 }

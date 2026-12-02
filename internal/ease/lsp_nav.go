@@ -368,7 +368,7 @@ func collectLSPScope(prog *Program, cursorLine int) *lspScopeInfo {
 		sc.funcs[fn.Name] = fn
 	}
 
-	// Collect top-level constants (order-independent) and variables.
+	// Collect top-level constants (order-independent) and variables (outside hermetic `test` blocks).
 	for _, st := range prog.Body {
 		if cs, ok := st.(*ConstDeclStmt); ok {
 			sc.vars[cs.Name] = posInfo{Line: cs.Line, Col: cs.Col}
@@ -376,7 +376,16 @@ func collectLSPScope(prog *Program, cursorLine int) *lspScopeInfo {
 			sc.varTypes[cs.Name] = lspInferExprType(cs.Value, sc)
 		}
 	}
-	collectVarsFromStmts(prog.Body, sc, cursorLine, false)
+	inTestBlock := false
+	for _, chk := range prog.Checks {
+		if chk.Line <= cursorLine && cursorLine <= stmtsMaxLine(chk.Body, chk.Line)+1 {
+			inTestBlock = true
+			break
+		}
+	}
+	if !inTestBlock {
+		collectVarsFromStmts(prog.Body, sc, cursorLine, false)
+	}
 
 	// Find enclosing function (highest fn.Line <= cursorLine whose body spans cursorLine).
 	var bestFn *FuncDecl

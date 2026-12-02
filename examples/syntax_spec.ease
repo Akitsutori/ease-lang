@@ -35,8 +35,8 @@ def api_user
     role = "guest" | "admin"
 end
 
-hero = player with name = "Aria", hp = 80
-ko   = hero with hp = 0, state = "KO"
+def hero = player with name = "Aria", hp = 80
+def ko   = hero with hp = 0, state = "KO"
 
 # 4. Guards & Verzweigung (`if` / `else`)
 to classify n returns text
@@ -76,6 +76,10 @@ end
 # HAPPY PATHS (1 pro README-Abschnitt)
 # ============================================================================
 test "Happy Paths gemäß README"
+    counter = 10
+    counter = counter + 5
+    greeting = "Hallo \{Ease\}: {counter}"
+
     expect pi is 3.14
     expect counter is 15
     expect greeting is "Hallo \{Ease\}: 15"

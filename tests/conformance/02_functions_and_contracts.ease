@@ -59,6 +59,12 @@ built = make_alerts 2
 emit_positive (sequence 7, -1, 9)
 
 test "functions, return contracts, void early return, and recursion"
+    a1 = alert with id = 1, sev = "critical", retries = 0
+    a2 = alert with id = 2, sev = "high", retries = 1
+    a3 = alert with id = 3, sev = "high", retries = 3
+    a4 = alert with id = 4, sev = "low", retries = 0
+    built = make_alerts 2
+
     expect zero_arg is 42
     expect route_alert a1 is "page"
     expect route_alert a2 is "ticket"

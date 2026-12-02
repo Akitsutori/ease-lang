@@ -112,6 +112,7 @@ type typeScope struct {
 	parent       *typeScope
 	vars         map[string]varTypeState
 	isWorkerRoot bool
+	isTestRoot   bool
 }
 
 func newTypeScope(parent *typeScope) *typeScope {
@@ -442,7 +443,10 @@ func validateProgramTypesWithOptions(prog *Program, source string, allowInternal
 	}
 
 	for _, chk := range prog.Checks {
-		v.pushScope()
+		ts := v.pushScope()
+		if !v.allowTrailingValueExpr {
+			ts.isTestRoot = true
+		}
 		v.inTestBlock = true
 		err := v.checkStmts(chk.Body, false)
 		v.inTestBlock = false
@@ -677,9 +681,16 @@ func (v *typeValidator) popScope() {
 }
 
 func (v *typeValidator) lookupVar(name string) (varTypeState, bool) {
+	crossedTestRoot := false
 	for cur := v.scope; cur != nil; cur = cur.parent {
+		if cur == v.globalScope && crossedTestRoot && !v.allowTrailingValueExpr && v.consts[name] == 0 {
+			return varTypeState{}, false
+		}
 		if st, ok := cur.vars[name]; ok {
 			return st, true
+		}
+		if cur.isTestRoot {
+			crossedTestRoot = true
 		}
 	}
 	return varTypeState{}, false
@@ -752,7 +763,7 @@ func (v *typeValidator) setVarInCurrentOrExisting(name string, st varTypeState) 
 			cur.vars[name] = st
 			return
 		}
-		if cur.isWorkerRoot {
+		if cur.isWorkerRoot || cur.isTestRoot {
 			break
 		}
 	}
@@ -3020,6 +3031,33 @@ func (v *typeValidator) checkExpr(e Expr) error {
 		return v.validateTypeTarget(ex.ElemType, ex.TypeLine, ex.TypeCol, "inbox of", false)
 
 	case *IdentExpr:
+		if v.inTestBlock && !v.allowTrailingValueExpr && v.consts[ex.Name] == 0 {
+			if _, isType := v.known[ex.Name]; !isType {
+				if _, isMod := v.modules[ex.Name]; !isMod {
+					if _, isFn := v.funcDecls[ex.Name]; !isFn {
+						foundLocal := false
+						for cur := v.scope; cur != nil && cur != v.globalScope; cur = cur.parent {
+							if _, ok := cur.vars[ex.Name]; ok {
+								foundLocal = true
+								break
+							}
+						}
+						if !foundLocal {
+							if _, inGlobal := v.globalScope.vars[ex.Name]; inGlobal {
+								return newError(
+									"TypeError",
+									ex.Line,
+									ex.Col,
+									v.source,
+									fmt.Sprintf("Cannot access top-level script variable %q inside a 'test' block", ex.Name),
+									fmt.Sprintf("Define test setup variables inside the 'test ... end' block, or declare shared immutable values with 'def %s = ...'.", ex.Name),
+								)
+							}
+						}
+					}
+				}
+			}
+		}
 		if !v.inErrorTestExpr {
 			if ex.Name == "decode_json" {
 				return newError(

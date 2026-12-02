@@ -15,6 +15,18 @@ p_type = type p
 p_fields = fields p
 
 test "file imports and text/reflection builtins"
+    p = mh.pair with left = 4, right = 6
+    raw = "  alpha, beta, alpha  "
+    trimmed = trim raw
+    parts = split trimmed ", "
+    joined = join parts "-"
+    replaced = replace joined "ALPHA" "x"
+    uppered = upper replaced
+    lowered = lower uppered
+
+    p_type = type p
+    p_fields = fields p
+
     expect mh.scale_factor is 3
     expect mh:scaled_sum p is 30
     expect trimmed is "alpha, beta, alpha"

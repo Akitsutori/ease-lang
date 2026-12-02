@@ -1,18 +1,19 @@
 # Feature 01: Variablen, def-Konstanten & String-Interpolation
 
-x = 10
-y = 2.5
-x = x + 5
-
 def pi = 3.14
-counter = 0
-counter = counter + 1
-
-name = "Ease"
-msg = "Hallo {name}: {x} + {y} = {x + y}, \{literal\}"
-raw_text = 'Rohtext: {keine_interp}, C:\temp\data, {"id": 1}'
 
 test "Variablen & String-Interpolation"
+    x = 10
+    y = 2.5
+    x = x + 5
+
+    counter = 0
+    counter = counter + 1
+
+    name = "Ease"
+    msg = "Hallo {name}: {x} + {y} = {x + y}, \{literal\}"
+    raw_text = 'Rohtext: {keine_interp}, C:\temp\data, {"id": 1}'
+
     expect x is 15
     expect pi is 3.14
     expect counter is 1

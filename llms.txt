@@ -19,6 +19,7 @@ Ease is a bracket-free, immutable-by-default language. Every construct has one c
 | **No `else if`** | `else if cond` on one line; multi-line `if cond ->` | Sequential `if` blocks, or `else` + newline + indented `if` + `end` |
 | **Block Scoping** | Reading vars first assigned inside `if`/`for`/`loop` after `end` | Initialize `acc = 0` BEFORE `if`/`for`/`loop`; params & globals are read-only inside `to` |
 | **No Booleans & `expect`** | `bool`, `true`, `false`, `==`, `!=`, bare test assertions | `is`, `is not`, `contains`, `<`, `<=`, `>`, `>=`, `and`, `or`, `not` only in `if`/`where`/`expect`; prefix every assertion inside `test` with `expect` |
+| **Hermetic `test` Blocks** | Reading top-level script vars (`x = 1`) inside `test` | Define test fixtures inside `test ... end`, or share pure constants via `def x = ...` (`ease test` & `import` skip top-level script statements) |
 | **`where` Re-Indexing** | Assuming `it.index` keeps original positions after `filter ... where` | `filter` creates a NEW `1..M` sequence FIRST! In `for each in (filter (sequence 10, 30, 5) where it > 10) -> it.index`, `it.index` is **`1`**, NOT `2`! |
 | **Short-Circuit Predicates** | Storing `any`/`none` in a var or evaluating all items eagerly | `any`/`none` live ONLY in conditions (`if`/`expect`), never in vars (`x = any ...` is `TypeError`); `any` stops on the **first match** (later items never run!). |
 | **Union `sort by` Order** | Sorting closed literal unions alphabetically | Closed literal unions (`def P = "urgent" \| "routine" \| "low"`) ALWAYS sort in **declaration order** (`"urgent"` first!) |
@@ -105,37 +106,37 @@ to batch_scores nums returns sequence of number
     -> scaled
 end
 
-slots = (range 1 4) * 0
-bumped = update slots 2 ((get slots 2) + 1)
-joined = concat (sequence 1, 2) (sequence 3, 4)
-tickets = sequence of Ticket with
-    id = 1, name = "Bram", prio = "low"
-    id = 2, name = "Aria", prio = "urgent"
-end
-escalated = update tickets where it.name is "Bram" with prio = "routine"
-ordered = sort escalated by it.prio, it.id
-renamed = (first ordered) with name = "Aria!"
-rolled = random:roll 1 1
-
-raw_json = '{"id": 9, "label": "ok"}'
-m = raw_json as json
-parsed_summary = m as Summary
-
-tags = include (set "b", "a", "a") "c"
-unique_nums = (sequence 3, 1, 3) as set
-counts = merge (bag "a", "b") (bag "a")
-scores = map of number by text
-    "Ada" -> 10
-    "Bob" -> 25
-end
-scores = insert scores "Cy" 30
-scores = update scores "Ada" 12
-score_labels = for each in scores -> "{it.key}:{it.value}"
-board = grid width 2 height 2 of 1
-board = update board 2 1 5
-board2 = for each in board -> it.value + it.x
-
 test "sandwich_reference"
+    slots = (range 1 4) * 0
+    bumped = update slots 2 ((get slots 2) + 1)
+    joined = concat (sequence 1, 2) (sequence 3, 4)
+    tickets = sequence of Ticket with
+        id = 1, name = "Bram", prio = "low"
+        id = 2, name = "Aria", prio = "urgent"
+    end
+    escalated = update tickets where it.name is "Bram" with prio = "routine"
+    ordered = sort escalated by it.prio, it.id
+    renamed = (first ordered) with name = "Aria!"
+    rolled = random:roll 1 1
+
+    raw_json = '{"id": 9, "label": "ok"}'
+    m = raw_json as json
+    parsed_summary = m as Summary
+
+    tags = include (set "b", "a", "a") "c"
+    unique_nums = (sequence 3, 1, 3) as set
+    counts = merge (bag "a", "b") (bag "a")
+    scores = map of number by text
+        "Ada" -> 10
+        "Bob" -> 25
+    end
+    scores = insert scores "Cy" 30
+    scores = update scores "Ada" 12
+    score_labels = for each in scores -> "{it.key}:{it.value}"
+    board = grid width 2 height 2 of 1
+    board = update board 2 1 5
+    board2 = for each in board -> it.value + it.x
+
     expect size bumped is 4
     expect tags is set "a", "b", "c"
     expect sort unique_nums is sequence 1, 3
@@ -175,7 +176,7 @@ end
 
 ## 3. Grammar, Precedence & Built-ins
 
-- **Contracts & narrowing**: `to fn p returns <type>` (`number`, `text`, `<Def>`, `<mod>.<Def>`, `sequence|set|bag|grid of <type>`, `map of <Val> by <Key>`). `def U = A | B` (2+ unique variants; union records differ in mandatory field/type/disjoint union). `if x is Variant` narrows `x`; `<val> is <type>` checks membership (`text`, `number`, `sequence`, `set`, `bag`, `map`, `grid`; no type on left of `is`). `any xs where cond` / `none xs where cond` are short-circuit conditions only (never storable). Inside `test ... end`, prefix assertions with `expect` (`expect x is 5`, `expect f 1 is error`, `expect f 1 -> ... end`).
+- **Contracts & narrowing**: `to fn p returns <type>` (`number`, `text`, `<Def>`, `<mod>.<Def>`, `sequence|set|bag|grid of <type>`, `map of <Val> by <Key>`). `def U = A | B` (2+ unique variants; union records differ in mandatory field/type/disjoint union). `if x is Variant` narrows `x`; `<val> is <type>` checks membership (`text`, `number`, `sequence`, `set`, `bag`, `map`, `grid`; no type on left of `is`). `any xs where cond` / `none xs where cond` are short-circuit conditions only (never storable). Inside `test ... end` (hermetic: `def` constants allowed, top-level script vars forbidden), prefix assertions with `expect` (`expect x is 5`, `expect f 1 is error`, `expect f 1 -> ... end`).
 - **Containers (`sequence`, `set`, `bag`, `map`, `grid`)**: `set` (unique hashable items: `number`, `text`, scalar unions, transitive hashable `def` records without `inbox`/`module`) and `bag` (multiset) use `set a, b`, `set of T`, `set of Rec with ... end`, `include`, `exclude`, `merge`, `count bag_or_seq item`, `as set`, `as bag`. `map` (persistent key-value HAMT, hashable keys) uses empty `map of <Val> by <Key>` or multi-line `map of <Val> by <Key>\n k -> v\nend` (no single-line populated map literal!), `insert m k v` (fail-fast if key exists), `update m k v` (fail-fast if key missing), `exclude m k` (fail-fast if missing), `merge m1 m2` (fail-fast on key collision), `get m k [or fb]`, `contains m k`, `size m`, `keys m` (`set`), `m as bag` / `m as set` (values; hashable value type required). No `first`/`last`/`slice`/`count`/`sort`/`fields` on `map`, and no `it.index` (`for each`/`swarm`/`filter`/`any`/`none` bind `it.key` and `it.value`; projection yields `bag`). `grid` (2D immutable 1-based `(x, y)` container): `grid width W height H of val` or multi-line `grid of T\n  r1\nend`, `.width`/`.height`, `get g x y [or fb]`, `update g x y val`, `size`/`count`/`contains`/`sum`/`avg`, SIMD `+ - * / %`, `as bag`/`as set` (no `as json`/`csv`, no `first`/`last`/`slice`/`append`/`concat`/`sort`/`with`); `for each`/`swarm`/`filter`/`any`/`none` bind `it.x`, `it.y`, `it.value` (no `it.index`; `for each`/`swarm` -> `grid`, `filter` -> `sequence` of cells).
 - **Lookups, `filter` & updates**: `first target [or fb]`, `last target [or fb]`, `get target pos_or_key [or fb]` work on `sequence` (1-based int), `text` (1-based rune), `map` (`get m key`), and JSON/CSV `map` (`get row "Key"` / `get row 1`). `or fb` handles out-of-bounds/empty/missing key lazily; invalid index types stay errors. Filter with `filter c where cond` (or `where\n...\nend`). Immutable updates: `rec with field = v` (records only!), `update seq pos val`, `update map key val`, `update recs [where cond] with f = v`.
 - **Casts & `match`**: Two-step JSON cast: `m = raw as json` then `m as User` or `m as map of <Val> by text` (strict: rejects `null`/mismatched values). `<expr> as <type> or <fallback>` works on `number`, `text`, scalar unions (without `or`, invalid casts yield `error`). `match <txt_or_seq> ... end` supports `{...}`, `{name}`, `{name: N}`, `{name as number|Union}`, `'raw'`; text expression `match` requires `else`.

@@ -19,6 +19,16 @@ esc_txt = "line1\t\"ok\"\\\{1\}"
 interp_txt = "v={first_val}:{mod_res}"
 
 test "literals, constants, ops, and strings"
+    neg_num = -7
+    sub_res = 20 - 7
+    mod_res = 17 % 5
+    div_res = 9 / 2
+    math_sum = (abs neg_num) + (floor 3.9) + (round 2.6) + (min 4 9) + (max 4 9)
+
+    raw_txt = 'raw\n\{stay\}'
+    esc_txt = "line1\t\"ok\"\\\{1\}"
+    interp_txt = "v={first_val}:{mod_res}"
+
     expect eval_constants 3 is 28
     expect neg_num + sub_res is 6
     expect mod_res is 2

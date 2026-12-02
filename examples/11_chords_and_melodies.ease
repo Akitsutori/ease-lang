@@ -4,19 +4,19 @@ import synth
 # running multiple voices via `spawn synth:play ...` naturally gives both
 # polyphony/chords and non-blocking game sound effects.
 
-lead_voice = synth.melody with
+def lead_voice = synth.melody with
     notes = split "E4/8 G4/8 C5/4 REST/8 B4/8 C5/2" " "
     bpm   = 160
     wave  = "square"
 end
 
-bass_voice = synth.melody with
+def bass_voice = synth.melody with
     notes = split "C3/2 G2/2 C3/2 REST/8" " "
     bpm   = 160
     wave  = "triangle"
 end
 
-coin_sfx = synth.melody with
+def coin_sfx = synth.melody with
     notes = split "B5/16 E6/8" " "
     bpm   = 160
     wave  = "sine"

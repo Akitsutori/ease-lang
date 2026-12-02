@@ -61,40 +61,19 @@ func runChecksWithOptions(source string, filePath string, trace io.Writer) (*Che
 		return nil, err
 	}
 
-	// Evaluate top-level bindings silently with non-blocking empty stdin so `test` blocks
-	// can reference module constants without hanging on interactive `ask`.
+	// Hermetic test execution: RegisterDeclarations already evaluated `def` constants;
+	// top-level script statements (`prog.Body` non-const statements) are not executed.
 	ev := NewEvaluatorWithInput(source, prog, strings.NewReader(""), io.Discard)
 	defer ev.Close()
+	if ev.initErr != nil {
+		return nil, ev.initErr
+	}
 	ev.SetHeadlessScreen(true)
 	ev.SetHeadlessNet(true)
 	ev.SetHeadlessAudio(true)
 	ev.SetTrace(trace)
 	ev.logTrace("parsed %d def(s), %d function(s), %d test block(s), %d top-level statement(s)",
 		len(prog.Defs), len(prog.Functions), len(prog.Checks), len(prog.Body))
-	ev.logTrace("running top-level setup (%d statement(s))", len(prog.Body))
-	stoppedOnAskEOF := false
-	for i, stmt := range prog.Body {
-		if _, _, err := ev.execStmt(stmt, ev.global); err != nil {
-			if isAskEOFError(err) {
-				ev.logTrace("top-level setup stopped on interactive 'ask' (EOF)")
-				stoppedOnAskEOF = true
-				for _, rem := range prog.Body[i+1:] {
-					if cs, ok := rem.(*ConstDeclStmt); ok {
-						if _, _, cErr := ev.execStmt(cs, ev.global); cErr != nil {
-							return nil, cErr
-						}
-					}
-				}
-				break
-			}
-			return nil, err
-		}
-	}
-	if !stoppedOnAskEOF {
-		if err := ev.WaitWorkers(); err != nil {
-			return nil, err
-		}
-	}
 	ev.SetHeadlessNet(false)
 
 	report := &CheckReport{TestBlocks: len(prog.Checks)}
@@ -115,10 +94,8 @@ func runChecksWithOptions(source string, filePath string, trace io.Writer) (*Che
 		runner.runStmts(blk.Body, scopeEnv)
 	}
 
-	if !stoppedOnAskEOF {
-		if err := ev.WaitWorkers(); err != nil {
-			return nil, err
-		}
+	if err := ev.WaitWorkers(); err != nil {
+		return nil, err
 	}
 
 	return report, nil

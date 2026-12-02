@@ -16,12 +16,12 @@ to review_article title words
     -> "published"
 end
 
-status_msg = "init"
-if status_msg is text
-    status_msg = "checked"
-end
-
 test "if-Guards"
+    status_msg = "init"
+    if status_msg is text
+        status_msg = "checked"
+    end
+
     expect validate_score 42 10 is "Name muss Text sein"
     expect validate_score "" 10 is "Name fehlt"
     expect validate_score "Ada" "ten" is "Punktzahl muss Zahl sein"

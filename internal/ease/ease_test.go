@@ -261,13 +261,19 @@ end
 say "{greg.x},{greg.speed}|{moved.x},{moved.speed}|{boss.x},{boss.speed}"
 
 test
-    expect greg.x is 10
-    expect greg.speed is 400
-    expect moved.x is 20
-    expect boss.x is 500
-    expect boss.speed is 150
-    expect greg is player
-    expect greg is not moved
+    greg_t = player with x = 10
+    moved_t = greg_t with x = 20
+    boss_t = player with
+        x = 500
+        speed = 150
+    end
+    expect greg_t.x is 10
+    expect greg_t.speed is 400
+    expect moved_t.x is 20
+    expect boss_t.x is 500
+    expect boss_t.speed is 150
+    expect greg_t is player
+    expect greg_t is not moved_t
 end
 `
 	var out bytes.Buffer
@@ -463,30 +469,26 @@ def particle
     state = "active" | "dead"
 end
 
-empty_scores = sequence of number
-empty_cloud  = sequence of particle
-
 to update_particles items dt
     total = size items
     -> total + dt
 end
 
-stepped = update_particles sequence of particle 1
-
-cloud = sequence of particle with
-    x = 0, vx = 5, life = 20
-    x = 10, vx = 2, life = 5
-end
-
-scores = sequence 10, 25, 40
-names  = sequence "Aria", "Ben", "Cid"
-
-sum_x = 0
-for each in cloud
-    sum_x = sum_x + it.x
-end
-
 test
+    empty_scores = sequence of number
+    empty_cloud  = sequence of particle
+    stepped = update_particles sequence of particle 1
+    cloud = sequence of particle with
+        x = 0, vx = 5, life = 20
+        x = 10, vx = 2, life = 5
+    end
+    scores = sequence 10, 25, 40
+    names  = sequence "Aria", "Ben", "Cid"
+    sum_x = 0
+    for each in cloud
+        sum_x = sum_x + it.x
+    end
+
     expect empty_scores is sequence
     expect size empty_scores is 0
     expect size empty_cloud is 0
@@ -630,10 +632,9 @@ for each in range 1 10 say it end
 	}
 
 	srcNamed := `
-total = 0
-for each in range 1 4 total = total + it end
-
 test "single-line loop"
+    total = 0
+    for each in range 1 4 total = total + it end
     expect total is 10
 end
 `
@@ -656,10 +657,9 @@ to add_three a b c
   -> a + b + c
 end
 
-total = 0
-for each in range 1 3 total = total + it end
-
 test "comma-free parameters and calls"
+    total = 0
+    for each in range 1 3 total = total + it end
     expect greet "Welt" "!" is "Hallo Welt!"
     expect greet "Welt" "" is "Hallo Welt"
     expect add_three 2 3 4 is 9
@@ -709,9 +709,8 @@ to add a b
   -> a + b
 end
 
-a = 10
-
 test "atomic negative literal vs binary subtraction"
+    a = 10
     expect classify -2 is "non-positive"
     expect classify -0.5 is "non-positive"
     expect add 10 -4 is 6
@@ -753,8 +752,8 @@ end
 
 func TestRawSingleQuotedStrings(t *testing.T) {
 	src := `
-raw_json = '{"id": 7, "msg": "hi\n{not_interp}"}'
 test "raw single quotes preserve braces and backslashes literally"
+    raw_json = '{"id": 7, "msg": "hi\n{not_interp}"}'
     expect raw_json is "\{\"id\": 7, \"msg\": \"hi\\n\{not_interp\}\"\}"
     expect '{x}' is "\{x\}"
 end
@@ -925,12 +924,11 @@ to check_param_and_field vx items
     -> outer_seen * 10 + field_seen
 end
 
-vx = 100
-p = particle with vx = 5
-ps = sequence of particle
-ps = append ps p
-
 test "no implicit field injection in loop"
+    vx = 100
+    p = particle with vx = 5
+    ps = sequence of particle
+    ps = append ps p
     outer_seen = 0
     field_seen = 0
     for each in ps
@@ -2117,10 +2115,10 @@ end
 }
 
 func TestBuiltinsFloorRoundUpperLowerSliceAndDidYouMean(t *testing.T) {
-	src := `nums = sequence 10, 20, 30, 40
-txt = "äöü€!"
-
+	src := `
 test "math, text, and slice built-ins"
+  nums = sequence 10, 20, 30, 40
+  txt = "äöü€!"
   expect (floor 3.9) is 3
   expect (floor -1.2) is -2
   expect (round 3.5) is 4
@@ -2358,16 +2356,16 @@ def Todo
     sequence = sequence of number
 end
 
-s = Seat with number = 4, state = "occupied"
-m = Message with text = "hello"
-td = Todo with sequence = sequence 10, 20
-
-raw_seat = '{"number": 7, "state": "free"}' as json
-decoded_seat = raw_seat as Seat
-raw_msg = '{"text": "from json"}' as json
-decoded_msg = raw_msg as Message
-
 test "number, text, list work as record field names"
+    s = Seat with number = 4, state = "occupied"
+    m = Message with text = "hello"
+    td = Todo with sequence = sequence 10, 20
+
+    raw_seat = '{"number": 7, "state": "free"}' as json
+    decoded_seat = raw_seat as Seat
+    raw_msg = '{"text": "from json"}' as json
+    decoded_msg = raw_msg as Message
+
     expect s.number is 4
     expect s.state is "occupied"
     expect m.text is "hello"
@@ -2463,10 +2461,6 @@ func TestElseAfterSingleLineCheckAndContinueHints(t *testing.T) {
 func TestContainsOnAtomicListsRuntime(t *testing.T) {
 	src := `
 def Role = "admin" | "guest"
-roles = (sequence "admin", "guest") as Role
-nums = sequence 13, 16
-empty_json = '[]' as json
-
 to check_dynamic_bad xs item
   if contains xs item
     -> "yes"
@@ -2475,6 +2469,9 @@ to check_dynamic_bad xs item
 end
 
 test "runtime contains on atomic lists and error tests"
+  roles = (sequence "admin", "guest") as Role
+  nums = sequence 13, 16
+  empty_json = '[]' as json
   expect contains nums 16
   expect not (contains nums 99)
   expect contains roles "guest"

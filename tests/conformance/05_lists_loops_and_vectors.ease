@@ -6,6 +6,15 @@ def item
     val = 0
 end
 
+to count_to_four returns number
+    c = 0
+    loop
+        c = c + 1
+        if c is 4 -> stop
+    end
+    -> c
+end
+
 nums = sequence 10, 20, 30
 idx = 2
 bumped = update nums 1 99
@@ -33,6 +42,28 @@ loop
 end
 
 test "lists, 1-based indexing, vectors, and loops"
+    nums = sequence 10, 20, 30
+    idx = 2
+    bumped = update nums 1 99
+    dyn_bumped = update bumped idx ((get bumped idx) + 5)
+    zeros = (range 1 3) * 0
+    vec = (range 1 3) + 10
+    sliced = slice vec 2 3
+    appended = append (sequence 1, 2) 3
+
+    items = sequence of item with
+        id = 1, val = 5
+        id = 2, val = 8
+    end
+    empty_items = sequence of item
+
+    sum_idx = 0
+    for each in items
+        sum_idx = sum_idx + it.index + it.val
+    end
+
+    counter = count_to_four
+
     expect dyn_bumped is sequence 99, 25, 30
     expect zeros is sequence 0, 0, 0
     expect vec is sequence 11, 12, 13

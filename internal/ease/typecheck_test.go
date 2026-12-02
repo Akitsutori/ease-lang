@@ -176,6 +176,7 @@ log_only_success "FEHLER"
 log_only_success err_rec
 
 test "orthogonal union building blocks, flattening, JSON as, narrowing, and else ->"
+    err_rec = ErrorMessage with code = 404, message = "Not Found"
     expect "OK" is outcome
     expect "FEHLER" is outcome
     expect err_rec is outcome
@@ -527,15 +528,15 @@ def line
     a = pt
 end
 
-a = user with id = 1
-b = user with id = 2
-c = user with id = 1
-
-l_default = line with a = pt
-l_x0      = line with a = (pt with x = 0)
-l_x9      = line with a = (pt with x = 9)
-
 test "strict asymmetric is and instantiated nested record defaults"
+    a = user with id = 1
+    b = user with id = 2
+    c = user with id = 1
+
+    l_default = line with a = pt
+    l_x0      = line with a = (pt with x = 0)
+    l_x9      = line with a = (pt with x = 9)
+
     expect a is user
     expect b is user
     expect a is not b
@@ -1515,26 +1516,26 @@ func TestOneBasedIndexingAndListWithUpdates(t *testing.T) {
 	// 3. Runtime checks: 1-based indexing, out-of-range hints, immutable `update <seq> <pos> <val>`, computed expr, vector arithmetic
 	src := `def Seat = "free" | "taken"
 
-seats = sequence "free", "free", "free", "free"
-pos = 2
-row = 0
-seat = 4
-updated = update (update seats 1 "taken") pos "taken"
-computed = update updated (row * 8 + seat) "taken"
-
-typed_seats = seats as Seat
-typed_next = update typed_seats 3 "taken"
-
-multi = update (update seats 1 "taken") 4 "taken"
-
-listA = sequence 1, 2, 3
-listB = sequence 4, 0, 6
-avg_vec = (listA + (update listB 2 8)) / 2
-
-empty_nums = sequence of number
-zero_idx = 0
-
 test "1-based indexing and immutable sequence updates"
+    seats = sequence "free", "free", "free", "free"
+    pos = 2
+    row = 0
+    seat = 4
+    updated = update (update seats 1 "taken") pos "taken"
+    computed = update updated (row * 8 + seat) "taken"
+
+    typed_seats = seats as Seat
+    typed_next = update typed_seats 3 "taken"
+
+    multi = update (update seats 1 "taken") 4 "taken"
+
+    listA = sequence 1, 2, 3
+    listB = sequence 4, 0, 6
+    avg_vec = (listA + (update listB 2 8)) / 2
+
+    empty_nums = sequence of number
+    zero_idx = 0
+
     expect first seats is "free"
     expect first updated is "taken"
     expect get updated 2 is "taken"
@@ -1618,15 +1619,11 @@ to dispatch cmd
     -> out
 end
 
-doubled = swarm for each in range 1 3
-    -> it * 2
-end
-
-swarm for each in (sequence "a", "b")
-    say "item:{it}"
-end
-
 test "arrow law and effect blocks"
+    doubled = swarm for each in range 1 3
+        -> it * 2
+    end
+
     expect add 2 3 is 5
     expect shipping 12 is 9
     expect shipping 4 is 5
@@ -1963,10 +1960,12 @@ h = book_hall
 say describe_outcome h
 
 test "top-down defs and unions work in any declaration order"
-    expect p.child.label is "nested"
-    expect h is Hall
-    expect (get (get h.rows 2).chairs 3).state is "reserved"
-    expect describe_outcome h is "reserved"
+    p_t = Parent
+    h_t = book_hall
+    expect p_t.child.label is "nested"
+    expect h_t is Hall
+    expect (get (get h_t.rows 2).chairs 3).state is "reserved"
+    expect describe_outcome h_t is "reserved"
     expect describe_outcome (BookingRejected with reason = "out_of_bounds") is "out_of_bounds"
 end
 `
@@ -2018,15 +2017,15 @@ func TestContainsOnAtomicListsStaticAndRuntime(t *testing.T) {
 def Role = "admin" | "guest"
 def Scalar = number | text
 
-nums = sequence 13, 16
-words = sequence "alpha", "beta"
-roles = (sequence "admin", "guest") as Role
-mixed = sequence of Scalar
-mixed = append mixed 13
-mixed = append mixed "b"
-empty_json = '[]' as json
-
 test "contains on atomic lists"
+  nums = sequence 13, 16
+  words = sequence "alpha", "beta"
+  roles = (sequence "admin", "guest") as Role
+  mixed = sequence of Scalar
+  mixed = append mixed 13
+  mixed = append mixed "b"
+  empty_json = '[]' as json
+
   expect contains nums 16
   expect not (contains nums 0)
   expect contains words "beta"
@@ -2610,10 +2609,10 @@ def pouch
     items = sequence 1, 2
 end
 
-b = pouch with items = append pouch.items 4
-xs = sequence 10, 20
-
 test "append in with value and postfix chaining on update"
+    b = pouch with items = append pouch.items 4
+    xs = sequence 10, 20
+
     expect b.items is sequence 1, 2, 4
     expect first (update xs 1 99) is 99
     expect get (b with items = sequence 7, 8).items 2 is 8
@@ -3456,6 +3455,10 @@ end
 say check_done tasks
 
 test "quantifier assertions"
+    tasks = sequence of task with
+        id = 1, status = "done"
+        id = 2, status = "open"
+    end
     expect any tasks where it.status is "open"
     expect none tasks where it.id > 10
     expect not (any (sequence of task) where it.id > 0)
@@ -3939,19 +3942,19 @@ say out
 }
 
 func TestMilestone29VerbContainerPrecedenceAndGuards(t *testing.T) {
-	src := `xs = sequence 10, 20, 30
-x = 1
-expected = sequence 10, 99, 30
-ok = "no"
-if update xs 2 (98 + x) is expected
-    ok = "yes"
-end
-sum_val = sum (update xs 2 x + 5)
+	src := `test "update parseTerm inside if and 2-arg count"
+    xs = sequence 10, 20, 30
+    x = 1
+    expected = sequence 10, 99, 30
+    ok = "no"
+    if update xs 2 (98 + x) is expected
+        ok = "yes"
+    end
+    sum_val = sum (update xs 2 x + 5)
 
-bag_vals = bag "a", "b", "a"
-scores = sequence 10, 20, 10
+    bag_vals = bag "a", "b", "a"
+    scores = sequence 10, 20, 10
 
-test "update parseTerm inside if and 2-arg count"
     expect ok is "yes"
     expect sum_val is 46
     expect count bag_vals "a" is 2
@@ -4148,5 +4151,166 @@ say out
 		if _, err := EvalProgram(src, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "TypeError") || !strings.Contains(err.Error(), "because it uses 'spawn'") {
 			t.Fatalf("exprContainsSpawn (%s): expected TypeError mentioning \"because it uses 'spawn'\", got: %v", tc.name, err)
 		}
+	}
+}
+
+func TestHermeticTestBlocksAndImports(t *testing.T) {
+	// 1. Static TypeError negative cases: top-level script variable accessed inside `test`
+	negCases := []struct {
+		name    string
+		src     string
+		wantSub string
+	}{
+		{
+			name: "direct read in expect",
+			src: `x = 10
+test "reads x"
+    expect x is 10
+end
+`,
+			wantSub: `Cannot access top-level script variable "x" inside a 'test' block`,
+		},
+		{
+			name: "string interpolation in expect",
+			src: `name = "Ada"
+test "interpolates name"
+    expect "{name}" is "Ada"
+end
+`,
+			wantSub: `Cannot access top-level script variable "name" inside a 'test' block`,
+		},
+		{
+			name: "container access in expect",
+			src: `xs = sequence 1, 2
+test "reads xs"
+    expect first xs is 1
+end
+`,
+			wantSub: `Cannot access top-level script variable "xs" inside a 'test' block`,
+		},
+		{
+			name: "reassignment reading uninitialized top-level var",
+			src: `x = 10
+test "mutates x"
+    x = x + 1
+    expect x is 11
+end
+`,
+			wantSub: `Cannot access top-level script variable "x" inside a 'test' block`,
+		},
+		{
+			name: "access inside is error expression",
+			src: `x = 10
+test "reads x in is error"
+    expect x is error
+end
+`,
+			wantSub: `Cannot access top-level script variable "x" inside a 'test' block`,
+		},
+	}
+	for _, tc := range negCases {
+		if _, err := ParseProgram(tc.src); err == nil || !strings.Contains(err.Error(), "TypeError") || !strings.Contains(err.Error(), tc.wantSub) {
+			t.Fatalf("%s: expected TypeError containing %q, got: %v", tc.name, tc.wantSub, err)
+		}
+	}
+
+	// 2. Allowed positive cases: def constants, records, unions, functions, local shadowing
+	posSrc := `import random
+
+def base = 10
+def Status = "ok" | "err"
+def Item
+    val = 0
+    st  = Status
+end
+
+to add_base n returns number
+    -> n + base
+end
+
+x = 10
+say x
+
+test "hermetic test allows defs, functions, modules, and local shadowing"
+    expect base is 10
+    expect add_base 5 is 15
+    it_rec = Item with val = base, st = "ok"
+    expect it_rec.val is 10
+    expect (random:roll 1 1) is 1
+    x = 20
+    expect x is 20
+end
+`
+	rep, err := RunChecks(posSrc)
+	if err != nil {
+		t.Fatalf("RunChecks positive hermetic test failed: %v", err)
+	}
+	if rep.Passed != 5 || rep.Failed != 0 {
+		t.Fatalf("expected 5 passed, 0 failed, got %+v", rep)
+	}
+
+	// 3a. Hermetic runtime in RunChecks: top-level side effects / system:exit / div-by-zero are NOT executed
+	hermeticRunSrc := `import system
+
+say "SIDE_EFFECT"
+boom = 1 / 0
+system:exit "CLI requires args"
+
+to double n returns number
+    -> n * 2
+end
+
+test "top-level script body does not run during RunChecks"
+    expect double 21 is 42
+end
+`
+	rep2, err := RunChecks(hermeticRunSrc)
+	if err != nil {
+		t.Fatalf("RunChecks should ignore top-level script body, got error: %v", err)
+	}
+	if rep2.Passed != 1 || rep2.Failed != 0 {
+		t.Fatalf("expected 1 passed, 0 failed, got %+v", rep2)
+	}
+
+	// 3b. Hermetic import: importing a CLI script only evaluates its declarations and def constants
+	tmpDir := t.TempDir()
+	cliModPath := filepath.Join(tmpDir, "cli_tool.ease")
+	cliModSrc := `import system
+
+def version = "1.0"
+
+to helper x returns number
+    -> x * 2
+end
+
+say "CLI_BANNER"
+system:exit 2
+`
+	if err := os.WriteFile(cliModPath, []byte(cliModSrc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mainPath := filepath.Join(tmpDir, "app.ease")
+	mainSrc := `import "./cli_tool.ease" as cli
+
+say "{cli.version}:{cli:helper 21}"
+
+test "imported CLI script declarations work without running module body"
+    expect cli.version is "1.0"
+    expect cli:helper 21 is 42
+end
+`
+	var evalOut bytes.Buffer
+	if _, err := EvalProgramFromFile(mainSrc, mainPath, &evalOut); err != nil {
+		t.Fatalf("EvalProgramFromFile with imported CLI script failed: %v", err)
+	}
+	if strings.TrimSpace(evalOut.String()) != "1.0:42" {
+		t.Fatalf("expected only '1.0:42' (no module CLI_BANNER), got %q", evalOut.String())
+	}
+	rep3, err := RunChecksFromFile(mainSrc, mainPath)
+	if err != nil {
+		t.Fatalf("RunChecksFromFile with imported CLI script failed: %v", err)
+	}
+	if rep3.Passed != 2 || rep3.Failed != 0 {
+		t.Fatalf("expected 2 passed, 0 failed, got %+v", rep3)
 	}
 }

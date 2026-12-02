@@ -30,6 +30,16 @@ b_union = b as shape_val
 mode = "safe" as mode_kind
 
 test "records, with forms, unions, and narrowing"
+    c = circle_shape with radius = 9
+    b = box_shape with
+        width = 12
+        height = 3
+    end
+    b_orig = box_shape
+    c_union = c as shape_val
+    b_union = b as shape_val
+    mode = "safe" as mode_kind
+
     expect b_orig.width is 10
     expect b.width is 12
     expect b.height is 3

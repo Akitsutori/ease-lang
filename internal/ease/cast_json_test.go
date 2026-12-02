@@ -211,8 +211,18 @@ x = make_pair "a" "b" as my_record
 		t.Fatalf("expected CastExpr.Target to be CallExpr(make_pair, 2 args), got %#v", cast.Target)
 	}
 
-	evalSrc := src + `
+	evalSrc := `
+def my_record
+    first  = ""
+    second = ""
+end
+
+to make_pair a b
+    -> ("\{\"first\": \"{a}\", \"second\": \"{b}\"\}") as json
+end
+
 test "as binds to whole do-call"
+    x = make_pair "a" "b" as my_record
     expect x is my_record
     expect x.first is "a"
     expect x.second is "b"
@@ -742,14 +752,14 @@ def Snapshot
     flags   = map of Flag by text
 end
 
-raw = '{"tags": ["a", "b", "a"], "counts": [1, 2, 1], "players": {"ada": {"x": 14, "y": 28}}, "flags": {"dark": true, "beta": false}}'
-parsed = raw as json
-snap = parsed as Snapshot
-encoded = snap as json
-encoded_map = encoded as json
-reparsed = encoded_map as Snapshot
-
 test "embedded map, set, and bag fields roundtrip via JSON"
+    raw = '{"tags": ["a", "b", "a"], "counts": [1, 2, 1], "players": {"ada": {"x": 14, "y": 28}}, "flags": {"dark": true, "beta": false}}'
+    parsed = raw as json
+    snap = parsed as Snapshot
+    encoded = snap as json
+    encoded_map = encoded as json
+    reparsed = encoded_map as Snapshot
+
     expect size snap.tags is 2
     expect contains snap.tags "a"
     expect count snap.counts 1 is 2

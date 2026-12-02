@@ -8,16 +8,16 @@ import (
 // Milestone 4 / Phase A: the `values` built-in is gone; map values are extracted with `as bag` / `as set`.
 func TestMapValuesViaAsBagAndAsSet(t *testing.T) {
 	valid := `
-scores = map of number by text
-    "Ada" -> 10
-    "Bob" -> 10
-    "Cy" -> 30
-end
-
-values = scores as bag
-uniq = scores as set
-
 test "map as bag and as set"
+    scores = map of number by text
+        "Ada" -> 10
+        "Bob" -> 10
+        "Cy" -> 30
+    end
+
+    values = scores as bag
+    uniq = scores as set
+
     expect size values is 3
     expect count values 10 is 2
     expect size uniq is 2

@@ -404,6 +404,11 @@ say a.rate + b.rate
 say helper:double_rate
 
 test "main checks pass without running billing's failing test"
+  inv = billing.invoice with id = "INV-1", net = 100
+  inv2 = billing.invoice with id = "INV-1", net = 100
+  raw = '[{"id": "INV-2", "net": 200, "state": "paid"}]' as json
+  typed_list = raw as billing.invoice
+  first_item = first typed_list
   expect inv is billing.invoice
   expect inv is inv2
   expect first_item.state is "paid"
@@ -603,7 +608,7 @@ func TestStandaloneBundleMultiFileRoundTrip(t *testing.T) {
 	}
 
 	mainPath := filepath.Join(subDir, "main.ease")
-	mainSrc := "import \"./combat.ease\" as combat\ng = combat.fighter with hp = 30\nhit = combat:strike g 10\nsay hit.hp\ntest \"bundled\"\n  expect hit.hp is 10\nend\n"
+	mainSrc := "import \"./combat.ease\" as combat\ng = combat.fighter with hp = 30\nhit = combat:strike g 10\nsay hit.hp\ntest \"bundled\"\n  g_t = combat.fighter with hp = 30\n  hit_t = combat:strike g_t 10\n  expect hit_t.hp is 10\nend\n"
 	if err := os.WriteFile(mainPath, []byte(mainSrc), 0o644); err != nil {
 		t.Fatal(err)
 	}

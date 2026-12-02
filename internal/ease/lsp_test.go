@@ -1292,3 +1292,29 @@ func TestGridLSPCompletions(t *testing.T) {
 		}
 	}
 }
+
+func TestHermeticTestBlockLSPCompletions(t *testing.T) {
+	hasLabel := func(items []LSPCompletionItem, label string) bool {
+		for _, it := range items {
+			if it.Label == label {
+				return true
+			}
+		}
+		return false
+	}
+
+	src := "def shared_const = 42\nscript_var = 10\nto helper x returns number\n    -> x + 1\nend\ntest \"hermetic\"\n    local_var = 5\n    expect \nend\n"
+	items := CompletionItemsForURIAt("file:///hermetic_test.ease", src, LSPPosition{Line: 7, Character: 11})
+	if !hasLabel(items, "shared_const") {
+		t.Fatalf("expected def constant 'shared_const' in test completions, got %+v", items)
+	}
+	if !hasLabel(items, "local_var") {
+		t.Fatalf("expected local test variable 'local_var' in test completions, got %+v", items)
+	}
+	if !hasLabel(items, "helper") {
+		t.Fatalf("expected function 'helper' in test completions, got %+v", items)
+	}
+	if hasLabel(items, "script_var") {
+		t.Fatalf("did NOT expect top-level script variable 'script_var' in test completions, got %+v", items)
+	}
+}

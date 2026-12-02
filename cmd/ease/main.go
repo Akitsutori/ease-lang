@@ -110,18 +110,8 @@ func runCLI() (exitCode int) {
 }
 
 func runEmbeddedBundle(bundle *ease.EmbeddedBundle, args []string) int {
-	testMode := false
-	for _, a := range args {
-		if a == "--test" || a == "-t" {
-			testMode = true
-			break
-		}
-	}
 	if len(bundle.Files) == 1 && !strings.Contains(bundle.Entry, "/") {
 		src := bundle.Files[bundle.Entry]
-		if testMode {
-			return executeChecks(src, "<embedded>", false)
-		}
 		if _, err := ease.EvalProgramWithOptions(src, "", ease.EvalOptions{In: os.Stdin, Out: os.Stdout, Args: args}); err != nil {
 			var exitErr *ease.ExitError
 			if errors.As(err, &exitErr) {
@@ -162,9 +152,6 @@ func runEmbeddedBundle(bundle *ease.EmbeddedBundle, args []string) int {
 
 	entryFile := filepath.Join(tmpDir, filepath.FromSlash(bundle.Entry))
 	entrySrc := bundle.Files[bundle.Entry]
-	if testMode {
-		return executeChecksWithWriters(entrySrc, entryFile, false, false, false, os.Stdout, os.Stderr)
-	}
 	if _, err := ease.EvalProgramWithOptions(entrySrc, entryFile, ease.EvalOptions{In: os.Stdin, Out: os.Stdout, Args: args}); err != nil {
 		var exitErr *ease.ExitError
 		if errors.As(err, &exitErr) {
@@ -635,10 +622,6 @@ func cmdTestWithWriters(args []string, out, errOut io.Writer) int {
 		return 1
 	}
 	return executeChecksWithWriters(string(src), file, traceMode, verbose, jsonMode, out, errOut)
-}
-
-func executeChecks(source, label string, traceMode bool) int {
-	return executeChecksWithWriters(source, label, traceMode, false, false, os.Stdout, os.Stderr)
 }
 
 func executeChecksWithWriters(source, label string, traceMode, verbose, jsonMode bool, out, errOut io.Writer) int {

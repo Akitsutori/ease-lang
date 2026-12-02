@@ -24,6 +24,13 @@ if contains words "beta" and contains phrase "rocks"
 end
 
 test "check forms, and/or/not, contains, and scoping"
+    words = sequence "alpha", "beta", "gamma"
+    phrase = "ease language rocks"
+    has_beta = "no"
+    if contains words "beta" and contains phrase "rocks"
+        has_beta = "yes"
+    end
+
     expect grade 95 "vip" is "gold"
     expect grade 101 "std" is "invalid"
     expect grade 30 "std" is "fail"

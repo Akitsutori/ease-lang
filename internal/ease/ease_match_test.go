@@ -140,21 +140,21 @@ to extract_errors lines
   end
 end
 
-raw_lines = sequence "INFO: booted", "noise line", "ERR: disk full", "WARN: low mem"
-entries = extract_errors raw_lines
-errs = filter entries where it.level is "ERR"
-bumped = update errs with idx = it.idx + 100
-
-labeled = match raw_lines
-  "ERR: {body}" -> "{it.index}:{it}=>{body}"
-  else -> "skip:{it.index}"
-end
-
-only_missing = match raw_lines
-  "NOMATCH:{x}" -> x
-end
-
 test "list extraction and transformations"
+  raw_lines = sequence "INFO: booted", "noise line", "ERR: disk full", "WARN: low mem"
+  entries = extract_errors raw_lines
+  errs = filter entries where it.level is "ERR"
+  bumped = update errs with idx = it.idx + 100
+
+  labeled = match raw_lines
+    "ERR: {body}" -> "{it.index}:{it}=>{body}"
+    else -> "skip:{it.index}"
+  end
+
+  only_missing = match raw_lines
+    "NOMATCH:{x}" -> x
+  end
+
   expect size entries is 3
   expect (first entries).idx is 1
   expect (get entries 2).idx is 3

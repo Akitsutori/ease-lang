@@ -6,16 +6,16 @@ def player
     role = "hero"
 end
 
-greg = player with x = 10
-moved = greg with x = 20
-
-boss = player with
-    x = 500
-    speed = 150
-    role = "boss"
-end
-
 test "Records, with-Kopien & fields"
+    greg = player with x = 10
+    moved = greg with x = 20
+
+    boss = player with
+        x = 500
+        speed = 150
+        role = "boss"
+    end
+
     expect greg.x is 10
     expect greg.speed is 400
     expect moved.x is 20

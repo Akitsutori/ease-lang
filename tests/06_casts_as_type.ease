@@ -18,15 +18,15 @@ to bad_interp val
     -> "Wert: {val}"
 end
 
-raw_ok = "42" as number
-num_as_text = 123 as text
-vip_ticket = "vip" as ticket
-
-parsed_map = '{"id": 7, "name": "Aria", "role": "admin", "ignored": true}' as json
-valid_user = parsed_map as api_user
-default_user = api_user with id = 9
-
 test "Explizites JSON-Parsing & striktes as (Ausgang A: gültige Daten)"
+    raw_ok = "42" as number
+    num_as_text = 123 as text
+    vip_ticket = "vip" as ticket
+
+    parsed_map = '{"id": 7, "name": "Aria", "role": "admin", "ignored": true}' as json
+    valid_user = parsed_map as api_user
+    default_user = api_user with id = 9
+
     expect raw_ok is number
     expect raw_ok + 8 is 50
     expect num_as_text is text
@@ -80,6 +80,8 @@ test "Striktes as, Pflichtfelder & atomare Textgrenze (Ausgang B: Fehlerabbruch)
     expect 42 as api_user is error
 
     # Symmetrie: strukturierte Werte nicht in `as text` oder `{...}` Interpolation
+    parsed_map = '{"id": 7, "name": "Aria", "role": "admin"}' as json
+    valid_user = parsed_map as api_user
     expect valid_user as text is error
     expect (sequence 1, 2) as text is error
     expect bad_interp valid_user is error

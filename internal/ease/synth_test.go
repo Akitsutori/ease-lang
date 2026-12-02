@@ -212,8 +212,7 @@ func TestRenderMelodyPCMWaveformsAndAntiClickEnvelope(t *testing.T) {
 func TestSynthHeadlessEvalChecksAndVoidRules(t *testing.T) {
 	src := `import synth
 
-notes = split "E4/8 G4/8 C5/4 REST/8 B4/8 C5/2" " "
-mel   = synth.melody with notes = notes, bpm = 160, wave = "square"
+def mel = synth.melody with notes = (split "E4/8 G4/8 C5/4 REST/8 B4/8 C5/2" " "), bpm = 160, wave = "square"
 synth:play mel
 spawn synth:play mel
 say "done"

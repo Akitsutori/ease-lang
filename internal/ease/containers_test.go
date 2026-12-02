@@ -912,8 +912,8 @@ say my_sum xs
 
 	t.Run("is grid type check in test block", func(t *testing.T) {
 		src := `
-g = grid width 2 height 2 of 1
 test "grid type checks"
+  g = grid width 2 height 2 of 1
   expect g is grid
   expect g is not sequence
   expect g.width is 2
