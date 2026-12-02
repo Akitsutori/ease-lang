@@ -20,6 +20,13 @@ type reportSignal struct {
 	voidReturn bool
 }
 
+type lookupMissError struct {
+	err error
+}
+
+func (e *lookupMissError) Error() string { return e.err.Error() }
+func (e *lookupMissError) Unwrap() error { return e.err }
+
 const (
 	maxCallDepth     = 256
 	maxListSize      = 1_000_000
@@ -1420,14 +1427,14 @@ func (ev *Evaluator) EvalExpr(expr Expr, env *Env) (Value, error) {
 					if e.Fallback != nil {
 						return evalFallback()
 					}
-					return nil, newError(
+					return nil, &lookupMissError{err: newError(
 						"RuntimeError",
 						e.Line,
 						e.Col,
 						ev.source,
 						fmt.Sprintf("Cannot read '%s' from an empty sequence", e.Kind),
 						fmt.Sprintf("Check 'size xs > 0' or provide a fallback: %s xs or <default>", e.Kind),
-					)
+					)}
 				}
 				if e.Kind == "first" {
 					return container.At(0), nil
@@ -1439,14 +1446,14 @@ func (ev *Evaluator) EvalExpr(expr Expr, env *Env) (Value, error) {
 					if e.Fallback != nil {
 						return evalFallback()
 					}
-					return nil, newError(
+					return nil, &lookupMissError{err: newError(
 						"RuntimeError",
 						e.Line,
 						e.Col,
 						ev.source,
 						fmt.Sprintf("Cannot read '%s' from an empty text", e.Kind),
 						fmt.Sprintf("Check 'size s > 0' or provide a fallback: %s s or \"\"", e.Kind),
-					)
+					)}
 				}
 				if e.Kind == "first" {
 					return string(runes[0]), nil
@@ -1471,14 +1478,18 @@ func (ev *Evaluator) EvalExpr(expr Expr, env *Env) (Value, error) {
 				if e.Fallback != nil {
 					return evalFallback()
 				}
-				return nil, newError(
+				keyDisp := FormatValue(idxVal)
+				if keyStr, isStr := idxVal.(string); isStr {
+					keyDisp = fmt.Sprintf("%q", keyStr)
+				}
+				return nil, &lookupMissError{err: newError(
 					"RuntimeError",
 					e.Line,
 					e.Col,
 					ev.source,
-					fmt.Sprintf("Map has no key %s", FormatValue(idxVal)),
+					fmt.Sprintf("Map has no key %s", keyDisp),
 					"Use 'get <map> <key> or <fallback>' or check with 'contains <map> <key>'.",
-				)
+				)}
 			}
 			return val, nil
 		}
@@ -1489,14 +1500,14 @@ func (ev *Evaluator) EvalExpr(expr Expr, env *Env) (Value, error) {
 					if e.Fallback != nil {
 						return evalFallback()
 					}
-					return nil, newError(
+					return nil, &lookupMissError{err: newError(
 						"RuntimeError",
 						e.Line,
 						e.Col,
 						ev.source,
 						fmt.Sprintf("Map has no key %q", keyStr),
 						fmt.Sprintf("Available keys: %s.", strings.Join(mv.Order, ", ")),
-					)
+					)}
 				}
 				return val, nil
 			}
@@ -1509,7 +1520,7 @@ func (ev *Evaluator) EvalExpr(expr Expr, env *Env) (Value, error) {
 				if e.Fallback != nil {
 					return evalFallback()
 				}
-				return nil, indexOutOfRangeError("Column", "no columns", idx, len(mv.Order), e.Line, e.Col, ev.source)
+				return nil, &lookupMissError{err: indexOutOfRangeError("Column", "no columns", idx, len(mv.Order), e.Line, e.Col, ev.source)}
 			}
 			return mv.Fields[mv.Order[idx-1]], nil
 		}
@@ -1535,14 +1546,14 @@ func (ev *Evaluator) EvalExpr(expr Expr, env *Env) (Value, error) {
 				if e.Fallback != nil {
 					return evalFallback()
 				}
-				return nil, newError(
+				return nil, &lookupMissError{err: newError(
 					"RuntimeError",
 					e.Line,
 					e.Col,
 					ev.source,
 					fmt.Sprintf("Grid coordinates (%d, %d) out of range for %dx%d grid", x, y, gv.Width, gv.Height),
 					"Grid coordinates are 1-based: x in 1..width, y in 1..height.",
-				)
+				)}
 			}
 			return val, nil
 		}
@@ -1560,7 +1571,7 @@ func (ev *Evaluator) EvalExpr(expr Expr, env *Env) (Value, error) {
 				if e.Fallback != nil {
 					return evalFallback()
 				}
-				return nil, indexOutOfRangeError("Sequence", "sequence is empty", idx, container.Len(), e.Line, e.Col, ev.source)
+				return nil, &lookupMissError{err: indexOutOfRangeError("Sequence", "sequence is empty", idx, container.Len(), e.Line, e.Col, ev.source)}
 			}
 			return container.At(idx - 1), nil
 		case string:
@@ -1569,7 +1580,7 @@ func (ev *Evaluator) EvalExpr(expr Expr, env *Env) (Value, error) {
 				if e.Fallback != nil {
 					return evalFallback()
 				}
-				return nil, indexOutOfRangeError("String", "string is empty", idx, len(runes), e.Line, e.Col, ev.source)
+				return nil, &lookupMissError{err: indexOutOfRangeError("String", "string is empty", idx, len(runes), e.Line, e.Col, ev.source)}
 			}
 			return string(runes[idx-1]), nil
 		default:
@@ -1675,6 +1686,21 @@ func (ev *Evaluator) EvalExpr(expr Expr, env *Env) (Value, error) {
 		}
 		targetVal, err := ev.EvalExpr(e.Target, env)
 		if err != nil {
+			if e.Fallback != nil {
+				if lookupExpr, isLookup := e.Target.(*LookupExpr); isLookup && lookupExpr.Fallback == nil {
+					var missErr *lookupMissError
+					if errors.As(err, &missErr) {
+						line, col := e.TypeLine, e.TypeCol
+						if line == 0 {
+							line, col = e.Line, e.Col
+						}
+						if _, typeErr := ev.validateCastFallbackType(e, env, line, col); typeErr != nil {
+							return nil, typeErr
+						}
+						return ev.evalValidatedCastFallback(e, env)
+					}
+				}
+			}
 			return nil, err
 		}
 		return ev.castValue(e, targetVal, env)

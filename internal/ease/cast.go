@@ -500,7 +500,10 @@ func (ev *Evaluator) castScalarForFallback(item Value, targetType string, union 
 	}
 }
 
-func (ev *Evaluator) castWithFallback(e *CastExpr, targetVal Value, env *Env, line, col int) (Value, error) {
+func (ev *Evaluator) validateCastFallbackType(e *CastExpr, env *Env, line, col int) (*UnionValue, error) {
+	if e.MapKeyType != "" && e.MapValType != "" {
+		return nil, newError("TypeError", e.OrLine, e.OrCol, ev.source, "'or' fallback cannot be used with 'as map of ...'", "Convert directly with '<expr> as map of <Val> by text'.")
+	}
 	if e.TypeName == "csv" || e.TypeName == "bytes" {
 		return nil, newError(
 			"TypeError",
@@ -511,51 +514,73 @@ func (ev *Evaluator) castWithFallback(e *CastExpr, targetVal Value, env *Env, li
 			"Target types 'csv' and 'bytes' only work with 'load <path> as ...' without 'or'.",
 		)
 	}
-	var union *UnionValue
-	if e.TypeName != "number" && e.TypeName != "text" {
-		protoVal, ok := lookupTypeInEnv(env, e.TypeName)
-		if !ok {
-			return nil, newError(
-				"TypeError",
-				line,
-				col,
-				ev.source,
-				fmt.Sprintf("Unknown type %q after 'as'", e.TypeName),
-				"Only built-in types (text, number) or a previously defined/imported 'def' blueprint are allowed after 'as'.",
-			)
-		}
-		if rec, isRec := protoVal.(*RecordValue); isRec && rec.IsPrototype {
-			return nil, newError(
-				"TypeError",
-				line,
-				col,
-				ev.source,
-				fmt.Sprintf("'or' fallback cannot be used with record type %q", e.TypeName),
-				"Record contracts ('as <def>') must remain strict; use '<def> with ...' for default instances.",
-			)
-		}
-		u, isUnion := protoVal.(*UnionValue)
-		if !isUnion {
-			return nil, newError(
-				"TypeError",
-				line,
-				col,
-				ev.source,
-				fmt.Sprintf("%q is not a 'def' blueprint or built-in type", e.TypeName),
-				"Use 'number', 'text', or a scalar union type with 'or' fallbacks.",
-			)
-		}
-		if !unionHasScalarOption(u) {
-			return nil, newError(
-				"TypeError",
-				line,
-				col,
-				ev.source,
-				fmt.Sprintf("'or' fallback cannot be used with record-only union %q", e.TypeName),
-				"Unions containing only 'def' records must remain strict; 'or' fallbacks support number, text, or scalar unions.",
-			)
-		}
-		union = u
+	if e.TypeName == "number" || e.TypeName == "text" {
+		return nil, nil
+	}
+	protoVal, ok := lookupTypeInEnv(env, e.TypeName)
+	if !ok {
+		return nil, newError(
+			"TypeError",
+			line,
+			col,
+			ev.source,
+			fmt.Sprintf("Unknown type %q after 'as'", e.TypeName),
+			"Only built-in types (text, number) or a previously defined/imported 'def' blueprint are allowed after 'as'.",
+		)
+	}
+	if rec, isRec := protoVal.(*RecordValue); isRec && rec.IsPrototype {
+		return nil, newError(
+			"TypeError",
+			line,
+			col,
+			ev.source,
+			fmt.Sprintf("'or' fallback cannot be used with record type %q", e.TypeName),
+			"Record contracts ('as <def>') must remain strict; use '<def> with ...' for default instances.",
+		)
+	}
+	u, isUnion := protoVal.(*UnionValue)
+	if !isUnion {
+		return nil, newError(
+			"TypeError",
+			line,
+			col,
+			ev.source,
+			fmt.Sprintf("%q is not a 'def' blueprint or built-in type", e.TypeName),
+			"Use 'number', 'text', or a scalar union type with 'or' fallbacks.",
+		)
+	}
+	if !unionHasScalarOption(u) {
+		return nil, newError(
+			"TypeError",
+			line,
+			col,
+			ev.source,
+			fmt.Sprintf("'or' fallback cannot be used with record-only union %q", e.TypeName),
+			"Unions containing only 'def' records must remain strict; 'or' fallbacks support number, text, or scalar unions.",
+		)
+	}
+	return u, nil
+}
+
+func (ev *Evaluator) evalValidatedCastFallback(e *CastExpr, env *Env) (Value, error) {
+	fbVal, err := ev.EvalExpr(e.Fallback, env)
+	if err != nil {
+		return nil, err
+	}
+	fbLine, fbCol := e.Fallback.Pos()
+	if err := ev.checkNotConditionValue(fbVal, fbLine, fbCol); err != nil {
+		return nil, err
+	}
+	if err := ev.validateCastFallbackValue(fbVal, e.TypeName, env, fbLine, fbCol); err != nil {
+		return nil, err
+	}
+	return fbVal, nil
+}
+
+func (ev *Evaluator) castWithFallback(e *CastExpr, targetVal Value, env *Env, line, col int) (Value, error) {
+	union, err := ev.validateCastFallbackType(e, env, line, col)
+	if err != nil {
+		return nil, err
 	}
 
 	var fbCached Value
@@ -564,27 +589,13 @@ func (ev *Evaluator) castWithFallback(e *CastExpr, targetVal Value, env *Env, li
 		if fbLoaded {
 			return fbCached, nil
 		}
-		fbVal, err := ev.EvalExpr(e.Fallback, env)
+		fbVal, err := ev.evalValidatedCastFallback(e, env)
 		if err != nil {
-			return nil, err
-		}
-		fbLine, fbCol := e.Fallback.Pos()
-		if err := ev.checkNotConditionValue(fbVal, fbLine, fbCol); err != nil {
-			return nil, err
-		}
-		if err := ev.validateCastFallbackValue(fbVal, e.TypeName, env, fbLine, fbCol); err != nil {
 			return nil, err
 		}
 		fbCached = fbVal
 		fbLoaded = true
 		return fbCached, nil
-	}
-
-	if e.MapKeyType != "" && e.MapValType != "" {
-		if e.Fallback != nil {
-			return nil, newError("TypeError", e.OrLine, e.OrCol, ev.source, "'or' fallback cannot be used with 'as map of ...'", "Convert directly with '<expr> as map of <Val> by text'.")
-		}
-		return ev.castToTypedMap(targetVal, e.MapKeyType, e.MapValType, line, col, env)
 	}
 
 	if lv, isList := targetVal.(*SequenceValue); isList {

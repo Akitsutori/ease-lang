@@ -763,27 +763,33 @@ func cmdBuild(args []string) int {
 			fmt.Fprintln(os.Stderr, err)
 			return 1
 		}
-		fmt.Printf("Built standalone Wasm executable: %s\n", outFile)
+		fmt.Printf("Built native executable (wasm-host): %s\n", outFile)
 		return 0
 	}
+	reason := "--target bundle"
 	if target == "exe" {
 		prog, err := ease.ParseProgramFromFile(string(src), inputFile)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			return 1
 		}
-		if ok, _ := ease.CanCompileToWasmExe(prog); ok {
-			if err := ease.BuildWasmExeFromFile(string(src), inputFile, outFile); err == nil {
-				fmt.Printf("Built standalone executable: %s\n", outFile)
+		var ok bool
+		ok, reason = ease.CanCompileToWasmExe(prog)
+		if ok {
+			err := ease.BuildWasmExeFromFile(string(src), inputFile, outFile)
+			if err == nil {
+				fmt.Printf("Built native executable (wasm-host): %s\n", outFile)
 				return 0
 			}
+			reason = fmt.Sprintf("wasm-exe fallback: %v", err)
+			fmt.Fprintf(os.Stderr, "Note: wasm-exe build fell back to full runtime (%v)\n", err)
 		}
 	}
 	if err := ease.BuildStandaloneExeFromFile("", string(src), inputFile, outFile); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
-	fmt.Printf("Built standalone executable: %s\n", outFile)
+	fmt.Printf("Built standalone bundle (%s): %s\n", reason, outFile)
 	return 0
 }
 

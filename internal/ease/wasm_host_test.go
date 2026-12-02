@@ -1063,3 +1063,419 @@ say (fib 28)
 			strings.TrimSpace(wasmOut.String()), interpDur, wasmDur, speedup)
 	})
 }
+
+func TestWasmExeLookupCastFallbackAndYtclipV2Profile(t *testing.T) {
+	ext := ""
+	if runtime.GOOS == "windows" {
+		ext = ".exe"
+	}
+	tmpDir := t.TempDir()
+
+	t.Run("lookup_cast_fallback_parity_and_traps", func(t *testing.T) {
+		src := `
+def LogLevel = "INFO" | "WARN" | "ERROR"
+
+m = map of text by text
+  "PORT" -> "9090"
+  "BAD" -> "bad"
+end
+empty_seq = sequence of text
+seq = sequence "WARN", "bad"
+grid_str = grid width 2 height 2 of "42"
+
+v1 = get m "MISSING" as number or 30
+v2 = get m "PORT" as number or 30
+v3 = get m "BAD" as number or 30
+v4 = first empty_seq as number or 99
+v5 = get seq 99 as LogLevel or "INFO"
+v6 = get grid_str 9 9 as number or -1
+say "{v1}|{v2}|{v3}|{v4}|{v5}|{v6}"
+`
+		var interpOut bytes.Buffer
+		if _, err := EvalProgram(src, &interpOut); err != nil {
+			t.Fatalf("EvalProgram failed: %v", err)
+		}
+		outExe := filepath.Join(tmpDir, "lookup_cast"+ext)
+		if err := BuildWasmExeFromFile(src, "", outExe); err != nil {
+			t.Fatalf("BuildWasmExeFromFile failed: %v", err)
+		}
+		var wasmOut, wasmErr bytes.Buffer
+		cmd := exec.Command(outExe)
+		cmd.Stdout = &wasmOut
+		cmd.Stderr = &wasmErr
+		if err := cmd.Run(); err != nil {
+			t.Fatalf("wasm-exe failed: %v\nstderr:\n%s", err, wasmErr.String())
+		}
+		if strings.ReplaceAll(wasmOut.String(), "\r\n", "\n") != strings.ReplaceAll(interpOut.String(), "\r\n", "\n") {
+			t.Fatalf("wasm vs interp mismatch:\nwasm:\n%s\ninterp:\n%s", wasmOut.String(), interpOut.String())
+		}
+
+		// Negative traps in wasm-exe: float index / float grid coord must still panic!
+		for _, tc := range []struct {
+			name string
+			src  string
+		}{
+			{"float_seq", "xs = sequence \"10\"\nsay (get xs 1.5 as number or 0)\n"},
+			{"float_grid", "g = grid width 2 height 2 of \"10\"\nsay (get g 1.5 1 as number or 0)\n"},
+		} {
+			trapExe := filepath.Join(tmpDir, tc.name+ext)
+			if err := BuildWasmExeFromFile(tc.src, "", trapExe); err != nil {
+				t.Fatalf("BuildWasmExeFromFile %s failed: %v", tc.name, err)
+			}
+			var tOut, tErr bytes.Buffer
+			c := exec.Command(trapExe)
+			c.Stdout = &tOut
+			c.Stderr = &tErr
+			if err := c.Run(); err == nil || !strings.Contains(tErr.String(), "RuntimeError:") {
+				t.Fatalf("%s: expected RuntimeError trap, err=%v, stderr=%q", tc.name, err, tErr.String())
+			}
+		}
+	})
+
+	t.Run("ytclip_v2_profile_routes_to_wasm_exe", func(t *testing.T) {
+		inPath := filepath.ToSlash(filepath.Join(tmpDir, "yt.srt"))
+		if err := os.WriteFile(inPath, []byte("1\n00:00:01,000 --> 00:00:02,000\nClip A\n"), 0o644); err != nil {
+			t.Fatalf("write yt.srt: %v", err)
+		}
+
+		src := `
+import system
+
+def ParserState
+  seen = set of text
+  lines = sequence of text
+end
+
+interval = get system.environment "YTCLIP_INTERVAL" as number or 30
+prompt_ans = ask ""
+raw = load "` + inPath + `" or ""
+st = ParserState
+for each in (split raw "\n")
+  t = trim it
+  if t is not ""
+    match t
+      "{... as number}"
+        t = t
+      "{... as number}:{... as number}:{... as number},{...:3 as number} --> {...}"
+        t = t
+      else
+        if not (contains st.seen t)
+          st = st with seen = (include st.seen t), lines = (append st.lines t)
+        end
+    end
+  end
+end
+
+out = swarm for each in st.lines -> "{interval}:{prompt_ans}:{it}"
+joined = join out "|"
+cmd = system.command with
+  program = "go"
+  args = sequence "version"
+  stdin = "ignored-stdin"
+end
+if 1 is 0
+  rep = system:run cmd
+  say rep.stdout
+end
+say joined
+`
+		prog, err := ParseProgram(src)
+		if err != nil {
+			t.Fatalf("ParseProgram failed: %v", err)
+		}
+		if ok, reason := CanCompileToWasmExe(prog); !ok {
+			t.Fatalf("expected CanCompileToWasmExe=true for ytclip_v2 profile, got false (%s)", reason)
+		}
+
+		outExe := filepath.Join(tmpDir, "ytclip_v2"+ext)
+		if err := BuildWasmExeFromFile(src, "", outExe); err != nil {
+			t.Fatalf("BuildWasmExeFromFile failed: %v", err)
+		}
+		info, err := os.Stat(outExe)
+		if err != nil {
+			t.Fatalf("stat %s: %v", outExe, err)
+		}
+		if info.Size() >= 8*1024*1024 {
+			t.Fatalf("expected slim wasm-exe (< 8 MiB), got %d bytes", info.Size())
+		}
+		rawExe, err := os.ReadFile(outExe)
+		if err != nil {
+			t.Fatalf("read %s: %v", outExe, err)
+		}
+		if !bytes.HasSuffix(rawExe, []byte(wasmExeMagic)) {
+			t.Fatalf("expected %q trailer on %s", wasmExeMagic, outExe)
+		}
+
+		var stdout, stderr bytes.Buffer
+		cmd := exec.Command(outExe)
+		cmd.Stdin = strings.NewReader("go\n")
+		cmd.Stdout = &stdout
+		cmd.Stderr = &stderr
+		if err := cmd.Run(); err != nil {
+			t.Fatalf("ytclip_v2 wasm-exe failed: %v\nstderr:\n%s", err, stderr.String())
+		}
+		if got := strings.TrimSpace(stdout.String()); got != "30:go:Clip A" {
+			t.Fatalf("got %q, want %q", got, "30:go:Clip A")
+		}
+	})
+}
+
+func TestWasmExeExactYtclipV2AndRecordSeqInference(t *testing.T) {
+	ext := ""
+	if runtime.GOOS == "windows" {
+		ext = ".exe"
+	}
+	tmpDir := t.TempDir()
+
+	t.Run("exact_ytclip_v2_source", func(t *testing.T) {
+		src := `import system
+
+def Block
+    ts   = ""
+    body = ""
+end
+
+def ParserState
+    sec        = 0
+    last_stamp = -999
+    cur_ts     = ""
+    buf        = ""
+    seen       = set of text
+    blocks     = sequence of Block
+end
+
+def LineKind = "skip" | "timestamp" | "caption"
+
+def ParsedLine
+    kind = LineKind
+    sec  = 0
+    text = ""
+end
+
+to pad_two n returns text
+    if n < 10 -> "0{n}"
+    -> "{n}"
+end
+
+to format_timestamp total_sec returns text
+    hrs  = floor (total_sec / 3600)
+    rem  = total_sec - (hrs * 3600)
+    mins = floor (rem / 60)
+    secs = rem - (mins * 60)
+    -> "[{pad_two hrs}:{pad_two mins}:{pad_two secs}]"
+end
+
+to classify_line raw returns ParsedLine
+    clean = trim raw
+    if clean is "" -> ParsedLine with kind = "skip"
+
+    idx = clean as number or -1
+    if idx >= 0 -> ParsedLine with kind = "skip"
+
+    -> match clean
+        "{h as number}:{m as number}:{s as number},{...:3 as number} --> {...}" -> ParsedLine with
+            kind = "timestamp"
+            sec  = (h * 3600) + (m * 60) + s
+        end
+        else -> ParsedLine with kind = "caption", text = clean
+    end
+end
+
+to append_caption st line interval returns ParserState
+    if contains st.seen line -> st
+
+    next_seen = include st.seen line
+    if (st.sec - st.last_stamp) < interval -> st with
+        seen = next_seen
+        buf  = "{st.buf}{line} "
+    end
+
+    next_blocks = st.blocks
+    if st.buf is not ""
+        next_blocks = append next_blocks (Block with ts = st.cur_ts, body = trim st.buf)
+    end
+
+    -> st with
+        seen       = next_seen
+        blocks     = next_blocks
+        cur_ts     = format_timestamp st.sec
+        buf        = "{line} "
+        last_stamp = st.sec
+    end
+end
+
+to step_parser st line interval returns ParserState
+    if line.kind is "skip"      -> st
+    if line.kind is "timestamp" -> st with sec = line.sec
+    -> append_caption st line.text interval
+end
+
+to compact_srt raw_text interval returns text
+    lines  = split raw_text "\n"
+    parsed = for each in lines -> classify_line it
+
+    st = ParserState
+    for each in parsed
+        st = step_parser st it interval
+    end
+
+    final_blocks = st.blocks
+    if st.buf is not ""
+        final_blocks = append final_blocks (Block with ts = st.cur_ts, body = trim st.buf)
+    end
+
+    formatted = for each in final_blocks -> "{it.ts} {it.body}"
+    -> join formatted "\n\n"
+end
+
+to resolve_url returns text
+    arg_url = trim (first system.arguments or "")
+    if arg_url is not "" -> arg_url
+    -> trim (ask "")
+end
+
+to run_ytclip
+    url = resolve_url
+    if url is ""
+        system:exit "Verwendung: ytclipv2 <YOUTUBE_URL> [sprache]  oder  Get-Clipboard | .\\ytclipv2.exe"
+    end
+
+    lang     = get system.arguments 2 or (get system.environment "YTCLIP_LANG" or "en")
+    interval = get system.environment "YTCLIP_INTERVAL" as number or 30
+
+    tmp_prefix = ".ytclip_tmp"
+    srt_file   = "{tmp_prefix}.{lang}.srt"
+
+    dl_cmd = system.command with
+        program = "yt-dlp"
+        args    = sequence "--quiet", "--skip-download", "--write-subs", "--write-auto-subs", "--sub-langs", lang, "--convert-subs", "srt", "-o", "{tmp_prefix}.%(ext)s", url
+    end
+    dl_rep = system:run dl_cmd
+    if dl_rep.code is not 0
+        system:remove srt_file
+        system:exit "yt-dlp Fehler: {dl_rep.stderr}"
+    end
+
+    raw_srt = load srt_file or ""
+    system:remove srt_file
+    if raw_srt is ""
+        system:exit "Keine Untertitel für Sprache '{lang}' gefunden."
+    end
+
+    clean_text = compact_srt raw_srt interval
+    clip_rep   = system:run (system.command with program = "clip", stdin = clean_text)
+    if clip_rep.code is not 0
+        system:exit "Clipboard-Fehler: {clip_rep.stderr}"
+    end
+
+    say "Fertig! Transkript ({size clean_text} Zeichen) in die Zwischenablage kopiert."
+end
+
+test "idiomatic_compact_srt"
+    sample = "1\n00:00:04,480 --> 00:00:06,789\nhello world\n\n2\n00:00:06,799 --> 00:00:08,549\nhello world\nmy name is Stone\n\n3\n00:00:35,000 --> 00:00:38,000\nnext topic"
+    expect (compact_srt sample 30) is "[00:00:04] hello world my name is Stone\n\n[00:00:35] next topic"
+end
+
+run_ytclip`
+
+		prog, err := ParseProgram(src)
+		if err != nil {
+			t.Fatalf("ParseProgram failed: %v", err)
+		}
+		if ok, reason := CanCompileToWasmExe(prog); !ok {
+			t.Fatalf("expected CanCompileToWasmExe=true, got false (%s)", reason)
+		}
+		if _, err := CompileProgramToWasmForHost(src, ""); err != nil {
+			t.Fatalf("CompileProgramToWasmForHost failed: %v", err)
+		}
+
+		outExe := filepath.Join(tmpDir, "ytclipv2_exact"+ext)
+		if err := BuildWasmExeFromFile(src, "", outExe); err != nil {
+			t.Fatalf("BuildWasmExeFromFile failed: %v", err)
+		}
+		info, err := os.Stat(outExe)
+		if err != nil {
+			t.Fatalf("stat %s: %v", outExe, err)
+		}
+		if info.Size() >= 8*1024*1024 {
+			t.Fatalf("expected slim wasm-exe (< 8 MiB), got %d bytes", info.Size())
+		}
+		rawExe, err := os.ReadFile(outExe)
+		if err != nil {
+			t.Fatalf("read %s: %v", outExe, err)
+		}
+		if !bytes.HasSuffix(rawExe, []byte(wasmExeMagic)) {
+			t.Fatalf("expected %q trailer on %s", wasmExeMagic, outExe)
+		}
+	})
+
+	t.Run("record_sequence_projections_to_untyped_params", func(t *testing.T) {
+		src := `
+def Item
+  tag = ""
+  val = 0
+end
+
+to make_item s returns Item
+  -> Item with tag = s, val = (size s)
+end
+
+to leaf_label item returns text
+  -> "{item.tag}:{item.val}"
+end
+
+to mid_label item returns text
+  -> leaf_label item
+end
+
+xs = sequence "a", "bb", "ccc"
+
+mapped = for each in xs -> make_item it
+acc1 = ""
+for each in mapped
+  acc1 = "{acc1}{mid_label it}|"
+end
+
+filtered = filter mapped where it.val >= 2
+acc2 = ""
+for each in filtered
+  acc2 = "{acc2}{mid_label it}|"
+end
+
+matched = match xs
+  "a" -> make_item "A"
+  "bb" -> make_item "BB"
+  else -> make_item "OTHER"
+end
+acc3 = ""
+for each in matched
+  acc3 = "{acc3}{mid_label it}|"
+end
+
+swarmed = swarm for each in xs -> make_item it
+f = mid_label (first swarmed)
+l = mid_label (last swarmed)
+g = mid_label (get swarmed 2)
+
+say "{acc1}#{acc2}#{acc3}#{f},{l},{g}"
+`
+		var interpOut bytes.Buffer
+		if _, err := EvalProgram(src, &interpOut); err != nil {
+			t.Fatalf("EvalProgram failed: %v", err)
+		}
+		outExe := filepath.Join(tmpDir, "rec_seq_infer"+ext)
+		if err := BuildWasmExeFromFile(src, "", outExe); err != nil {
+			t.Fatalf("BuildWasmExeFromFile failed: %v", err)
+		}
+		var wasmOut, wasmErr bytes.Buffer
+		cmd := exec.Command(outExe)
+		cmd.Stdout = &wasmOut
+		cmd.Stderr = &wasmErr
+		if err := cmd.Run(); err != nil {
+			t.Fatalf("wasm-exe failed: %v\nstderr:\n%s", err, wasmErr.String())
+		}
+		if got, want := strings.TrimSpace(wasmOut.String()), strings.TrimSpace(interpOut.String()); got != want {
+			t.Fatalf("parity mismatch: wasm=%q interp=%q", got, want)
+		}
+	})
+}

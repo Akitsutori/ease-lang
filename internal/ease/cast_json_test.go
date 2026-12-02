@@ -734,6 +734,66 @@ say dyn_lvl "nope" "TYPO"
 			t.Fatalf("expected runtime TypeError for bad dynamic union fallback, got: %v", err)
 		}
 	})
+
+	t.Run("lookup with cast fallback catches lookup miss but not invalid index", func(t *testing.T) {
+		src := `
+def LogLevel = "INFO" | "WARN" | "ERROR"
+
+m = map of text by text
+  "PORT" -> "9090"
+  "BAD" -> "bad"
+end
+empty_seq = sequence of text
+seq = sequence "WARN", "bad"
+grid_str = grid width 2 height 2 of "42"
+
+v1 = get m "MISSING" as number or 30
+v2 = get m "PORT" as number or 30
+v3 = get m "BAD" as number or 30
+v4 = first empty_seq as number or 99
+v5 = get seq 99 as LogLevel or "INFO"
+v6 = get grid_str 9 9 as number or -1
+say "{v1}|{v2}|{v3}|{v4}|{v5}|{v6}"
+`
+		var out bytes.Buffer
+		if _, err := EvalProgram(src, &out); err != nil {
+			t.Fatalf("EvalProgram failed: %v", err)
+		}
+		if out.String() != "30|9090|30|99|INFO|-1\n" {
+			t.Fatalf("unexpected output: got %q, want %q", out.String(), "30|9090|30|99|INFO|-1\n")
+		}
+
+		// Negative boundaries: non-integer index / coord or div-by-zero must STILL fail!
+		negCases := []struct {
+			name string
+			src  string
+		}{
+			{
+				name: "float_seq_index",
+				src:  "xs = sequence \"10\", \"20\"\nsay (get xs 1.5 as number or 0)\n",
+			},
+			{
+				name: "float_grid_coord",
+				src:  "g = grid width 2 height 2 of \"10\"\nsay (get g 1.5 1 as number or 0)\n",
+			},
+			{
+				name: "div_zero_index",
+				src:  "xs = sequence \"10\"\nsay (get xs (1 / 0) as number or 0)\n",
+			},
+		}
+		for _, tc := range negCases {
+			t.Run(tc.name, func(t *testing.T) {
+				if _, err := EvalProgram(tc.src, &bytes.Buffer{}); err == nil {
+					t.Fatalf("expected runtime error for %s, got nil", tc.name)
+				}
+			})
+		}
+
+		// Verify formatted missing string key in MapValue error
+		if _, err := EvalProgram("m = map of text by text\nsay (get m \"YTCLIP_INTERVAL\")\n", &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), `Map has no key "YTCLIP_INTERVAL"`) {
+			t.Fatalf("expected quoted missing key error, got: %v", err)
+		}
+	})
 }
 
 func TestJSONRecordWithEmbeddedContainers(t *testing.T) {

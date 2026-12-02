@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -259,5 +260,57 @@ func TestCLIRejectsEmptyAndCommentOnlyFiles(t *testing.T) {
 				t.Fatalf("%s %v: expected 'File contains no Ease code', got:\n%s", f.name, sub, out)
 			}
 		}
+	}
+}
+
+func TestBuildRoutingOutputMessages(t *testing.T) {
+	bin := filepath.Join(t.TempDir(), "ease")
+	if runtime.GOOS == "windows" {
+		bin += ".exe"
+	}
+	buildCmd := exec.Command("go", "build", "-o", bin, ".")
+	if out, err := buildCmd.CombinedOutput(); err != nil {
+		t.Fatalf("failed to build ease binary: %v\n%s", err, out)
+	}
+
+	tmpDir := t.TempDir()
+	ext := ""
+	if runtime.GOOS == "windows" {
+		ext = ".exe"
+	}
+	cliSrc := filepath.Join(tmpDir, "cli.ease")
+	if err := os.WriteFile(cliSrc, []byte("import system\nsay \"ok\"\n"), 0o644); err != nil {
+		t.Fatalf("write cli.ease: %v", err)
+	}
+	bagSrc := filepath.Join(tmpDir, "bag.ease")
+	if err := os.WriteFile(bagSrc, []byte("b = bag \"a\", \"a\"\nsay size b\n"), 0o644); err != nil {
+		t.Fatalf("write bag.ease: %v", err)
+	}
+
+	outWasmExe := filepath.Join(tmpDir, "cli_default"+ext)
+	out, err := exec.Command(bin, "build", cliSrc, "-o", outWasmExe).CombinedOutput()
+	if err != nil {
+		t.Fatalf("build cli default failed: %v\n%s", err, out)
+	}
+	if !strings.Contains(string(out), "Built native executable (wasm-host): "+outWasmExe) {
+		t.Fatalf("expected wasm-host build message, got:\n%s", out)
+	}
+
+	outBundleFlag := filepath.Join(tmpDir, "cli_bundle"+ext)
+	out, err = exec.Command(bin, "build", "--target", "bundle", cliSrc, "-o", outBundleFlag).CombinedOutput()
+	if err != nil {
+		t.Fatalf("build cli --target bundle failed: %v\n%s", err, out)
+	}
+	if !strings.Contains(string(out), "Built standalone bundle (--target bundle): "+outBundleFlag) {
+		t.Fatalf("expected bundle build message, got:\n%s", out)
+	}
+
+	outBagBundle := filepath.Join(tmpDir, "bag_default"+ext)
+	out, err = exec.Command(bin, "build", bagSrc, "-o", outBagBundle).CombinedOutput()
+	if err != nil {
+		t.Fatalf("build bag default failed: %v\n%s", err, out)
+	}
+	if !strings.Contains(string(out), "Built standalone bundle (") || !strings.Contains(string(out), "): "+outBagBundle) {
+		t.Fatalf("expected bundle fallback message with reason, got:\n%s", out)
 	}
 }

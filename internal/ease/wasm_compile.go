@@ -654,35 +654,327 @@ func findFirstReturnExpr(stmts []Stmt) Expr {
 	return nil
 }
 
+func cloneTypeEnv(env map[string]wasmTypeInfo, extraCap int) map[string]wasmTypeInfo {
+	out := make(map[string]wasmTypeInfo, len(env)+extraCap)
+	for k, v := range env {
+		out[k] = v
+	}
+	return out
+}
+
+func (wc *wasmCompiler) bindIterableEnv(source Expr, curEnv, childEnv map[string]wasmTypeInfo) {
+	lt := wc.inferExprTypeWithEnv(source, curEnv, "")
+	childEnv["it.index"] = wasmTypeInfo{kind: wkNum}
+	switch lt.kind {
+	case wkGrid:
+		childEnv["it.x"] = wasmTypeInfo{kind: wkNum}
+		childEnv["it.y"] = wasmTypeInfo{kind: wkNum}
+		childEnv["it.value"] = wasmTypeInfo{kind: lt.elemKind, name: lt.name}
+	case wkMap:
+		keyT := wasmTypeInfo{kind: lt.keyKind, name: lt.keyName}
+		if keyT.kind == wkVoid {
+			keyT = wasmTypeInfo{kind: wkText}
+		}
+		valT := wasmTypeInfo{kind: lt.elemKind, name: lt.name}
+		childEnv["it.key"] = keyT
+		childEnv["it.value"] = valT
+	case wkText:
+		childEnv["it"] = wasmTypeInfo{kind: wkText}
+	default:
+		srcElem := wasmTypeInfo{kind: lt.elemKind, name: lt.name}
+		if srcElem.kind != wkVoid {
+			childEnv["it"] = srcElem
+		}
+	}
+}
+
+func (wc *wasmCompiler) bindMatchArmEnv(pat MatchPattern, curEnv map[string]wasmTypeInfo, bindIt bool) map[string]wasmTypeInfo {
+	armEnv := cloneTypeEnv(curEnv, len(pat.Segments)+2)
+	if bindIt {
+		armEnv["it"] = wasmTypeInfo{kind: wkText}
+		armEnv["it.index"] = wasmTypeInfo{kind: wkNum}
+	}
+	for _, seg := range pat.Segments {
+		if seg.Kind == MatchSegCapture {
+			ct := wasmTypeInfo{kind: wkText}
+			if seg.CastType != "" {
+				ct = wasmTypeInfo{kind: wc.typeKindForName(seg.CastType), name: seg.CastType}
+			}
+			armEnv[seg.VarName] = ct
+		}
+	}
+	return armEnv
+}
+
+func (wc *wasmCompiler) walkScopedStmts(stmts []Stmt, env map[string]wasmTypeInfo, onExpr func(Expr, map[string]wasmTypeInfo) bool) bool {
+	for _, st := range stmts {
+		switch s := st.(type) {
+		case *ConstDeclStmt:
+			if !wc.walkScopedExpr(s.Value, env, onExpr) {
+				return false
+			}
+			if t := wc.inferExprTypeWithEnv(s.Value, env, ""); t.kind != wkVoid {
+				env[s.Name] = t
+			}
+		case *AssignStmt:
+			if !wc.walkScopedExpr(s.Value, env, onExpr) {
+				return false
+			}
+			if t := wc.inferExprTypeWithEnv(s.Value, env, ""); t.kind != wkVoid {
+				env[s.Name] = t
+			}
+		case *SayStmt:
+			if !wc.walkScopedExpr(s.Value, env, onExpr) {
+				return false
+			}
+		case *ExprStmt:
+			if !wc.walkScopedExpr(s.Expression, env, onExpr) {
+				return false
+			}
+		case *ReturnStmt:
+			if !wc.walkScopedExpr(s.Value, env, onExpr) {
+				return false
+			}
+		case *SpawnStmt:
+			if s.Call != nil && !wc.walkScopedExpr(s.Call, env, onExpr) {
+				return false
+			}
+		case *LoopStmt:
+			if !wc.walkScopedExpr(s.Iterable, env, onExpr) {
+				return false
+			}
+			loopEnv := cloneTypeEnv(env, 4)
+			if s.Iterable != nil {
+				wc.bindIterableEnv(s.Iterable, env, loopEnv)
+			}
+			if !wc.walkScopedStmts(s.Body, loopEnv, onExpr) {
+				return false
+			}
+		case *TakeStmt:
+			if !wc.walkScopedExpr(s.Inbox, env, onExpr) {
+				return false
+			}
+			if !wc.walkScopedStmts(s.Body, cloneTypeEnv(env, 2), onExpr) {
+				return false
+			}
+		case *CheckGuardStmt:
+			if !wc.walkScopedExpr(s.Cond, env, onExpr) {
+				return false
+			}
+			for _, r := range s.Rules {
+				if !wc.walkScopedExpr(r.Cond, env, onExpr) {
+					return false
+				}
+				if r.Action != nil && !wc.walkScopedStmts([]Stmt{r.Action}, env, onExpr) {
+					return false
+				}
+			}
+			if !wc.walkScopedStmts(s.Body, cloneTypeEnv(env, 2), onExpr) {
+				return false
+			}
+			if !wc.walkScopedStmts(s.ElseBody, cloneTypeEnv(env, 2), onExpr) {
+				return false
+			}
+		case *MatchStmt:
+			if !wc.walkScopedExpr(s.Target, env, onExpr) {
+				return false
+			}
+			for _, arm := range s.Arms {
+				armEnv := wc.bindMatchArmEnv(arm.Pattern, env, false)
+				if arm.Action != nil && !wc.walkScopedStmts([]Stmt{arm.Action}, armEnv, onExpr) {
+					return false
+				}
+				if !wc.walkScopedStmts(arm.Body, armEnv, onExpr) {
+					return false
+				}
+			}
+			if !wc.walkScopedStmts(s.ElseBody, cloneTypeEnv(env, 2), onExpr) {
+				return false
+			}
+		case *CheckIsStmt:
+			if !wc.walkScopedExpr(s.Actual, env, onExpr) || !wc.walkScopedExpr(s.Expected, env, onExpr) {
+				return false
+			}
+		case *CheckIsNotStmt:
+			if !wc.walkScopedExpr(s.Actual, env, onExpr) || !wc.walkScopedExpr(s.Unexpected, env, onExpr) {
+				return false
+			}
+		case *CheckCondStmt:
+			if !wc.walkScopedExpr(s.Condition, env, onExpr) {
+				return false
+			}
+		case *CheckIsErrorStmt:
+			if !wc.walkScopedExpr(s.Expression, env, onExpr) {
+				return false
+			}
+		case *CheckErrorBlockStmt:
+			if !wc.walkScopedExpr(s.Expression, env, onExpr) {
+				return false
+			}
+			if !wc.walkScopedStmts(s.Body, cloneTypeEnv(env, 2), onExpr) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func (wc *wasmCompiler) walkScopedExpr(e Expr, env map[string]wasmTypeInfo, onExpr func(Expr, map[string]wasmTypeInfo) bool) bool {
+	if e == nil {
+		return true
+	}
+	if !onExpr(e, env) {
+		return false
+	}
+	switch ex := e.(type) {
+	case *UnaryExpr:
+		return wc.walkScopedExpr(ex.Right, env, onExpr)
+	case *BinaryExpr:
+		return wc.walkScopedExpr(ex.Left, env, onExpr) && wc.walkScopedExpr(ex.Right, env, onExpr)
+	case *CallExpr:
+		for _, a := range ex.Args {
+			if !wc.walkScopedExpr(a, env, onExpr) {
+				return false
+			}
+		}
+	case *FieldExpr:
+		return wc.walkScopedExpr(ex.Target, env, onExpr)
+	case *LookupExpr:
+		return wc.walkScopedExpr(ex.Target, env, onExpr) &&
+			wc.walkScopedExpr(ex.Index, env, onExpr) &&
+			wc.walkScopedExpr(ex.Index2, env, onExpr) &&
+			wc.walkScopedExpr(ex.Fallback, env, onExpr)
+	case *GridExpr:
+		if !wc.walkScopedExpr(ex.WidthExpr, env, onExpr) ||
+			!wc.walkScopedExpr(ex.HeightExpr, env, onExpr) ||
+			!wc.walkScopedExpr(ex.FillExpr, env, onExpr) {
+			return false
+		}
+		for _, row := range ex.Rows {
+			for _, cell := range row {
+				if !wc.walkScopedExpr(cell, env, onExpr) {
+					return false
+				}
+			}
+		}
+	case *SequenceExpr:
+		for _, el := range ex.Elements {
+			if !wc.walkScopedExpr(el, env, onExpr) {
+				return false
+			}
+		}
+	case *TypedSequenceExpr:
+		for _, row := range ex.Rows {
+			for _, u := range row {
+				if !wc.walkScopedExpr(u.Value, env, onExpr) {
+					return false
+				}
+			}
+		}
+	case *WithExpr:
+		if !wc.walkScopedExpr(ex.Base, env, onExpr) {
+			return false
+		}
+		for _, u := range ex.Updates {
+			if !wc.walkScopedExpr(u.Value, env, onExpr) {
+				return false
+			}
+		}
+	case *WhereExpr:
+		if !wc.walkScopedExpr(ex.Target, env, onExpr) {
+			return false
+		}
+		wEnv := cloneTypeEnv(env, 4)
+		wc.bindIterableEnv(ex.Target, env, wEnv)
+		for _, c := range ex.Conditions {
+			if !wc.walkScopedExpr(c, wEnv, onExpr) {
+				return false
+			}
+		}
+	case *ProjectExpr:
+		if !wc.walkScopedExpr(ex.Source, env, onExpr) {
+			return false
+		}
+		pEnv := cloneTypeEnv(env, 4)
+		wc.bindIterableEnv(ex.Source, env, pEnv)
+		return wc.walkScopedExpr(ex.Body, pEnv, onExpr)
+	case *QuantifierExpr:
+		if !wc.walkScopedExpr(ex.Source, env, onExpr) {
+			return false
+		}
+		qEnv := cloneTypeEnv(env, 4)
+		wc.bindIterableEnv(ex.Source, env, qEnv)
+		return wc.walkScopedExpr(ex.Cond, qEnv, onExpr)
+	case *UpdateExpr:
+		if !wc.walkScopedExpr(ex.Target, env, onExpr) ||
+			!wc.walkScopedExpr(ex.Index, env, onExpr) ||
+			!wc.walkScopedExpr(ex.Index2, env, onExpr) ||
+			!wc.walkScopedExpr(ex.Val, env, onExpr) {
+			return false
+		}
+		uEnv := cloneTypeEnv(env, 4)
+		wc.bindIterableEnv(ex.Target, env, uEnv)
+		if !wc.walkScopedExpr(ex.Where, uEnv, onExpr) {
+			return false
+		}
+		for _, u := range ex.Updates {
+			if !wc.walkScopedExpr(u.Value, uEnv, onExpr) {
+				return false
+			}
+		}
+	case *SortByExpr:
+		if !wc.walkScopedExpr(ex.Target, env, onExpr) {
+			return false
+		}
+		sEnv := cloneTypeEnv(env, 4)
+		wc.bindIterableEnv(ex.Target, env, sEnv)
+		for _, k := range ex.Keys {
+			if !wc.walkScopedExpr(k, sEnv, onExpr) {
+				return false
+			}
+		}
+	case *CastExpr:
+		return wc.walkScopedExpr(ex.Target, env, onExpr) && wc.walkScopedExpr(ex.Fallback, env, onExpr)
+	case *TypeCheckExpr:
+		return wc.walkScopedExpr(ex.Target, env, onExpr)
+	case *InterpStringExpr:
+		for _, p := range ex.Parts {
+			if p.IsExpr && !wc.walkScopedExpr(p.Expr, env, onExpr) {
+				return false
+			}
+		}
+	case *MatchExpr:
+		if !wc.walkScopedExpr(ex.Target, env, onExpr) {
+			return false
+		}
+		lt := wc.inferExprTypeWithEnv(ex.Target, env, "")
+		isList := lt.kind == wkList || lt.kind == wkSet
+		for _, arm := range ex.Arms {
+			armEnv := wc.bindMatchArmEnv(arm.Pattern, env, isList)
+			if !wc.walkScopedExpr(arm.Value, armEnv, onExpr) {
+				return false
+			}
+		}
+		return wc.walkScopedStmts(ex.ElseBody, cloneTypeEnv(env, 2), onExpr) &&
+			wc.walkScopedExpr(ex.ElseValue, env, onExpr)
+	case *SwarmLoopExpr:
+		if !wc.walkScopedExpr(ex.Iterable, env, onExpr) {
+			return false
+		}
+		swEnv := cloneTypeEnv(env, 4)
+		wc.bindIterableEnv(ex.Iterable, env, swEnv)
+		return wc.walkScopedStmts(ex.Body, swEnv, onExpr)
+	}
+	return true
+}
+
 func (wc *wasmCompiler) guessParamType(fn *FuncDecl, param string) wasmTypeInfo {
-	// Check call sites across program (including caller local variable types) for argument types first.
+	// Check call sites across program (including caller local variable types and loop/match scopes) first.
 	var guessed wasmTypeInfo
 	checkStmts := func(stmts []Stmt, env map[string]wasmTypeInfo) {
-		var checkExpr func(e Expr, curEnv map[string]wasmTypeInfo)
-		checkExpr = func(e Expr, curEnv map[string]wasmTypeInfo) {
-			if guessed.kind != wkVoid || e == nil {
-				return
-			}
-			if pe, ok := e.(*ProjectExpr); ok {
-				lt := wc.inferExprTypeWithEnv(pe.Source, curEnv, "")
-				srcElem := wasmTypeInfo{kind: lt.elemKind, name: lt.name}
-				if lt.kind == wkGrid {
-					srcElem = wasmTypeInfo{kind: wkGridCell, name: "grid_cell<" + lt.name + ">"}
-				}
-				if srcElem.kind != wkVoid {
-					pEnv := make(map[string]wasmTypeInfo, len(curEnv)+2)
-					for k, v := range curEnv {
-						pEnv[k] = v
-					}
-					pEnv["it"] = srcElem
-					pEnv["it.index"] = wasmTypeInfo{kind: wkNum}
-					walkExprTree(pe.Body, func(sub Expr) {
-						if guessed.kind == wkVoid {
-							checkExpr(sub, pEnv)
-						}
-					})
-				}
-				return
+		wc.walkScopedStmts(stmts, env, func(e Expr, curEnv map[string]wasmTypeInfo) bool {
+			if guessed.kind != wkVoid {
+				return false
 			}
 			if ce, ok := e.(*CallExpr); ok && ce.Callee == fn.Name {
 				for i, p := range fn.Params {
@@ -690,13 +982,12 @@ func (wc *wasmCompiler) guessParamType(fn *FuncDecl, param string) wasmTypeInfo 
 						t := wc.inferExprTypeWithEnv(ce.Args[i], curEnv, "")
 						if t.kind != wkVoid {
 							guessed = t
+							return false
 						}
 					}
 				}
 			}
-		}
-		walkStmtsAndExprs(stmts, nil, func(e Expr) {
-			checkExpr(e, env)
+			return true
 		})
 	}
 	topEnv := make(map[string]wasmTypeInfo)
