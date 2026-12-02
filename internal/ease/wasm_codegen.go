@@ -1709,7 +1709,7 @@ func (wc *wasmCompiler) emitExpr(c *wasmCodeBuf, e Expr, targetType wasmTypeInfo
 			c.localSet(strLocal)
 			lenLocal := wc.allocLocal(wasmF64)
 			c.localGet(strLocal)
-			emitUnpackLen(c)
+			c.call(wc.rt.fnUtf8RuneLen)
 			c.op(opF64ConvertI32U)
 			c.localSet(lenLocal)
 
@@ -1717,27 +1717,37 @@ func (wc *wasmCompiler) emitExpr(c *wasmCodeBuf, e Expr, targetType wasmTypeInfo
 			switch ex.Kind {
 			case "first":
 				c.f64Const(1)
+				c.localSet(idxLocal)
 			case "last":
 				c.localGet(lenLocal)
+				c.localSet(idxLocal)
 			default:
 				if err := wc.emitExpr(c, ex.Index, wasmTypeInfo{kind: wkNum}); err != nil {
 					return err
 				}
+				c.localSet(idxLocal)
+				c.localGet(idxLocal)
+				c.localGet(idxLocal)
+				c.op(opF64Trunc)
+				c.op(opF64Ne)
+				c.ifOp(wasmBlockVoid)
+				wc.rt.emitPanicConst(c, "Index must be an integer")
+				c.op(opEnd)
 			}
-			c.localSet(idxLocal)
+
+			// Out of bounds if len == 0 || idx < 1 || idx > len
+			c.localGet(lenLocal)
+			c.f64Const(0)
+			c.op(opF64Le)
+			c.localGet(idxLocal)
+			c.f64Const(1)
+			c.op(opF64Lt)
+			c.op(opI32Or)
+			c.localGet(idxLocal)
+			c.localGet(lenLocal)
+			c.op(opF64Gt)
+			c.op(opI32Or)
 			if ex.Fallback != nil {
-				// Out of bounds if len == 0 || idx < 1 || idx > len
-				c.localGet(lenLocal)
-				c.f64Const(0)
-				c.op(opF64Le)
-				c.localGet(idxLocal)
-				c.f64Const(1)
-				c.op(opF64Lt)
-				c.op(opI32Or)
-				c.localGet(idxLocal)
-				c.localGet(lenLocal)
-				c.op(opF64Gt)
-				c.op(opI32Or)
 				c.ifOp(wasmI64)
 				if err := wc.emitExpr(c, ex.Fallback, wasmTypeInfo{kind: wkText}); err != nil {
 					return err
@@ -1750,6 +1760,9 @@ func (wc *wasmCompiler) emitExpr(c *wasmCodeBuf, e Expr, targetType wasmTypeInfo
 				c.op(opEnd)
 				return nil
 			}
+			c.ifOp(wasmBlockVoid)
+			wc.rt.emitPanicConst(c, "String index out of bounds")
+			c.op(opEnd)
 			c.localGet(strLocal)
 			c.localGet(idxLocal)
 			c.localGet(idxLocal)
@@ -2643,6 +2656,11 @@ func (wc *wasmCompiler) emitExpr(c *wasmCodeBuf, e Expr, targetType wasmTypeInfo
 		c.localGet(outList)
 		c.localGet(nLocal)
 		c.memOp(opI32Store, 2, 4)
+		c.localGet(outData)
+		c.i32Const(8)
+		c.op(opI32Sub)
+		c.localGet(nLocal)
+		c.memOp(opI32Store, 2, 0)
 
 		elemType := wasmTypeInfo{kind: lt.elemKind, name: lt.name}
 		if elemType.kind == wkVoid {
@@ -4143,7 +4161,7 @@ func (wc *wasmCompiler) emitCallExpr(c *wasmCodeBuf, ex *CallExpr) error {
 				return err
 			}
 			if at.kind == wkText {
-				emitUnpackLen(c)
+				c.call(wc.rt.fnUtf8RuneLen)
 				c.op(opF64ConvertI32U)
 			} else if at.kind == wkGrid {
 				c.call(wc.rt.fnGridSize)
