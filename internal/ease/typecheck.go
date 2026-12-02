@@ -50,6 +50,7 @@ type varTypeState struct {
 	mapEntryValType      string
 	isGridCell           bool
 	gridCellElemType     string
+	isNumericOrVector    bool
 	isParam              bool
 	fromParam            bool
 	excludedRecords      map[string]bool
@@ -1315,8 +1316,17 @@ func (v *typeValidator) inferExprTypeState(e Expr) varTypeState {
 				}
 				return false
 			}
-			if isDirectParamArith(ex.Left) || isDirectParamArith(ex.Right) {
-				return varTypeState{fromParam: true}
+			if leftSt.isNumericOrVector || rightSt.isNumericOrVector || isDirectParamArith(ex.Left) || isDirectParamArith(ex.Right) {
+				if ex.Op == "+" {
+					if leftSt.exactBaseType == "text" || rightSt.exactBaseType == "text" {
+						return varTypeState{exactNonRecord: true, exactBaseType: "text", fromParam: true}
+					}
+					if leftSt.exactBaseType == "number" || rightSt.exactBaseType == "number" || leftSt.isNumericOrVector || rightSt.isNumericOrVector {
+						return varTypeState{exactNonRecord: true, isNumericOrVector: true, fromParam: true}
+					}
+					return varTypeState{fromParam: true}
+				}
+				return varTypeState{exactNonRecord: true, isNumericOrVector: true, fromParam: true}
 			}
 			if ex.Op == "+" {
 				if leftSt.exactBaseType == "text" && rightSt.exactBaseType == "text" {
@@ -4993,10 +5003,13 @@ func (v *typeValidator) checkReturnValueConforms(fn *FuncDecl, valExpr Expr, lin
 
 	if fn.ReturnKeyType != "" && fn.ReturnElemType != "" {
 		if !valSt.isMap() {
-			if !hasConcreteTypeInfo(valSt) && v.exprDependsOnUnspecializedParam(valExpr) {
+			if !hasConcreteTypeInfo(valSt) && !valSt.isNumericOrVector && v.exprDependsOnUnspecializedParam(valExpr) {
 				return nil
 			}
 			gotLabel := v.staticConcreteType(valSt)
+			if gotLabel == "" && valSt.isNumericOrVector {
+				gotLabel = "number"
+			}
 			if gotLabel == "" {
 				gotLabel = "incompatible value"
 			}
@@ -5094,6 +5107,19 @@ func (v *typeValidator) checkReturnValueConforms(fn *FuncDecl, valExpr Expr, lin
 			)
 		}
 		if !hasConcreteTypeInfo(valSt) {
+			if valSt.isNumericOrVector {
+				if (wantKind == "sequence" || wantKind == "grid") && fn.ReturnElemType == "number" {
+					return nil
+				}
+				return newError(
+					"TypeError",
+					line,
+					col,
+					v.source,
+					fmt.Sprintf("Function '%s' declares return type '%s', got number", fn.Name, retDisplay),
+					fmt.Sprintf("Return a value of type '%s'.", retDisplay),
+				)
+			}
 			if v.exprDependsOnUnspecializedParam(valExpr) {
 				return nil
 			}
@@ -5122,6 +5148,19 @@ func (v *typeValidator) checkReturnValueConforms(fn *FuncDecl, valExpr Expr, lin
 
 	if fn.ReturnType == "number" || fn.ReturnType == "text" {
 		if !hasConcreteTypeInfo(valSt) {
+			if valSt.isNumericOrVector {
+				if fn.ReturnType == "number" {
+					return nil
+				}
+				return newError(
+					"TypeError",
+					line,
+					col,
+					v.source,
+					fmt.Sprintf("Function '%s' declares return type '%s', got number", fn.Name, fn.ReturnType),
+					fmt.Sprintf("Return a %s value from '%s'.", fn.ReturnType, fn.Name),
+				)
+			}
 			if v.exprDependsOnUnspecializedParam(valExpr) {
 				return nil
 			}
@@ -5156,6 +5195,16 @@ func (v *typeValidator) checkReturnValueConforms(fn *FuncDecl, valExpr Expr, lin
 
 	if v.isKnownRecordName(fn.ReturnType) {
 		if !hasConcreteTypeInfo(valSt) {
+			if valSt.isNumericOrVector {
+				return newError(
+					"TypeError",
+					line,
+					col,
+					v.source,
+					fmt.Sprintf("Function '%s' declares return type '%s', got number", fn.Name, fn.ReturnType),
+					fmt.Sprintf("Return a '%s' record from '%s'.", fn.ReturnType, fn.Name),
+				)
+			}
 			if v.exprDependsOnUnspecializedParam(valExpr) {
 				return nil
 			}
@@ -5190,6 +5239,25 @@ func (v *typeValidator) checkReturnValueConforms(fn *FuncDecl, valExpr Expr, lin
 			return nil
 		}
 		if !hasConcreteTypeInfo(valSt) {
+			if valSt.isNumericOrVector {
+				hasNum := false
+				for _, vr := range variants {
+					if vr.kind == variantNumberLit {
+						hasNum = true
+						break
+					}
+				}
+				if !hasNum {
+					return newError(
+						"TypeError",
+						line,
+						col,
+						v.source,
+						fmt.Sprintf("Function '%s' declares return type '%s', got number", fn.Name, fn.ReturnType),
+						fmt.Sprintf("Return a valid '%s' variant.", fn.ReturnType),
+					)
+				}
+			}
 			if v.exprDependsOnUnspecializedParam(valExpr) {
 				return nil
 			}

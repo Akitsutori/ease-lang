@@ -4543,3 +4543,102 @@ end
 		t.Fatalf("expected 2 passed, 0 failed, got %+v", rep3)
 	}
 }
+
+func TestTypecheckReturnContractWithUntypedParams(t *testing.T) {
+	t.Run("exact error line on first offending return in pass_delta", func(t *testing.T) {
+		src := `to pass_delta sell_in q returns text
+    if sell_in <= 0  -> 0 - q
+    if sell_in <= 5  -> 3
+    -> 1
+end
+`
+		_, err := ParseProgram(src)
+		if err == nil {
+			t.Fatalf("expected TypeError, got nil")
+		}
+		var ee *EaseError
+		if !errors.As(err, &ee) {
+			t.Fatalf("expected *EaseError, got %T: %v", err, err)
+		}
+		if ee.Stage != "TypeError" {
+			t.Fatalf("expected TypeError, got %q", ee.Stage)
+		}
+		if ee.Line != 2 {
+			t.Fatalf("expected error on line 2 (first offending return '-> 0 - q'), got line %d:\n%s", ee.Line, err.Error())
+		}
+		if !strings.Contains(ee.Message, "declares return type 'text', got number") {
+			t.Fatalf("unexpected error message: %q", ee.Message)
+		}
+	})
+
+	rejectCases := []struct {
+		name    string
+		src     string
+		wantSub string
+	}{
+		{
+			name:    "single return 0 - q against returns text",
+			src:     "to neg q returns text\n    -> 0 - q\nend\n",
+			wantSub: "declares return type 'text', got number",
+		},
+		{
+			name:    "unary -q against returns text",
+			src:     "to neg_u q returns text\n    -> -q\nend\n",
+			wantSub: "declares return type 'text', got number",
+		},
+		{
+			name:    "q + 1 against returns text",
+			src:     "to inc q returns text\n    -> q + 1\nend\n",
+			wantSub: "declares return type 'text', got number",
+		},
+		{
+			name:    "floor q against returns text",
+			src:     "to fl q returns text\n    -> floor q\nend\n",
+			wantSub: "declares return type 'text', got number",
+		},
+		{
+			name:    "interpolated string against returns number",
+			src:     "to greet q returns number\n    -> \"hi {q}\"\nend\n",
+			wantSub: "declares return type 'number', got text",
+		},
+		{
+			name:    "trim q against returns number",
+			src:     "to clean q returns number\n    -> trim q\nend\n",
+			wantSub: "declares return type 'number', got text",
+		},
+	}
+
+	for _, tc := range rejectCases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := ParseProgram(tc.src)
+			if err == nil {
+				t.Fatalf("expected TypeError, got nil")
+			}
+			if !strings.Contains(err.Error(), "TypeError") || !strings.Contains(err.Error(), tc.wantSub) {
+				t.Fatalf("expected TypeError containing %q, got:\n%s", tc.wantSub, err.Error())
+			}
+		})
+	}
+
+	acceptCases := []struct {
+		name string
+		src  string
+	}{
+		{
+			name: "valid vector arithmetic sequence of number",
+			src:  "to scale v returns sequence of number\n    -> v * 2\nend\n",
+		},
+		{
+			name: "valid scalar arithmetic number",
+			src:  "to double x returns number\n    -> x * 2\nend\n",
+		},
+	}
+
+	for _, tc := range acceptCases {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := ParseProgram(tc.src); err != nil {
+				t.Fatalf("expected valid program, got error:\n%v", err)
+			}
+		})
+	}
+}
