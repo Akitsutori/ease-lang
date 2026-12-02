@@ -5,7 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"os"
 	"os/exec"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -163,6 +166,111 @@ func (ev *Evaluator) execSysRun(args []Value, line, col int) (Value, error) {
 		)
 	}
 
+	stdinText, ok := rec.Fields["stdin"].(string)
+	if !ok {
+		return nil, newError(
+			"RuntimeError",
+			line,
+			col,
+			ev.source,
+			"system:run requires command.stdin to be text",
+			"Set 'stdin = \"\"' or a text input string.",
+		)
+	}
+	if !utf8.ValidString(stdinText) {
+		return nil, newError(
+			"RuntimeError",
+			line,
+			col,
+			ev.source,
+			"system:run command.stdin is not valid UTF-8",
+			"Pass valid UTF-8 text in command.stdin.",
+		)
+	}
+
+	envMap, ok := rec.Fields["env"].(*MapValue)
+	if !ok || envMap == nil {
+		return nil, newError(
+			"RuntimeError",
+			line,
+			col,
+			ev.source,
+			"system:run requires command.env to be a map of text by text",
+			"Set 'env = map of text by text' or populate key -> value entries.",
+		)
+	}
+	var mergedEnv []string
+	if envMap.Len() > 0 {
+		baseEnv := ev.programEnv
+		if len(baseEnv) == 0 {
+			baseEnv = os.Environ()
+		}
+		mergedEnv = make([]string, len(baseEnv))
+		copy(mergedEnv, baseEnv)
+		var validationErr error
+		envMap.ForEachSorted(func(kVal, vVal Value) bool {
+			kStr, kOk := kVal.(string)
+			vStr, vOk := vVal.(string)
+			if !kOk || !vOk {
+				validationErr = newError(
+					"RuntimeError",
+					line,
+					col,
+					ev.source,
+					"system:run command.env must be a map of text by text",
+					"Use text keys and text values in command.env.",
+				)
+				return false
+			}
+			if kStr == "" || strings.ContainsRune(kStr, '=') || strings.ContainsRune(kStr, 0) {
+				validationErr = newError(
+					"RuntimeError",
+					line,
+					col,
+					ev.source,
+					fmt.Sprintf("Invalid environment variable name %q in command.env", kStr),
+					"Environment variable names must be non-empty and cannot contain '=' or NUL bytes.",
+				)
+				return false
+			}
+			if strings.ContainsRune(vStr, 0) {
+				validationErr = newError(
+					"RuntimeError",
+					line,
+					col,
+					ev.source,
+					fmt.Sprintf("Environment variable %q value contains NUL byte", kStr),
+					"Environment variable values cannot contain NUL bytes.",
+				)
+				return false
+			}
+			entry := kStr + "=" + vStr
+			replaced := false
+			for i, existing := range mergedEnv {
+				exKey, _, hasEq := strings.Cut(existing, "=")
+				if !hasEq {
+					continue
+				}
+				match := exKey == kStr
+				if runtime.GOOS == "windows" {
+					match = strings.EqualFold(exKey, kStr)
+				}
+				if match {
+					mergedEnv[i] = entry
+					replaced = true
+					break
+				}
+			}
+			if !replaced {
+				mergedEnv = append(mergedEnv, entry)
+			}
+			return true
+		})
+		if validationErr != nil {
+			return nil, validationErr
+		}
+	}
+
 	timeoutSec, ok := rec.Fields["timeout"].(float64)
 	if !ok || math.IsNaN(timeoutSec) || math.IsInf(timeoutSec, 0) || timeoutSec <= 0 {
 		return nil, newError(
@@ -209,7 +317,10 @@ func (ev *Evaluator) execSysRun(args []Value, line, col int) (Value, error) {
 	if dir != "" {
 		execCmd.Dir = dir
 	}
-	execCmd.Stdin = strings.NewReader("")
+	if len(mergedEnv) > 0 {
+		execCmd.Env = mergedEnv
+	}
+	execCmd.Stdin = strings.NewReader(stdinText)
 	execCmd.Stdout = stdoutBuf
 	execCmd.Stderr = stderrBuf
 
@@ -283,4 +394,84 @@ func (ev *Evaluator) execSysRun(args []Value, line, col int) (Value, error) {
 		},
 		Order: []string{"code", "stdout", "stderr"},
 	}, nil
+}
+
+func (ev *Evaluator) execSysRemove(args []Value, line, col int) (Value, error) {
+	pathStr, ok := args[0].(string)
+	if !ok {
+		return nil, newError(
+			"TypeError",
+			line,
+			col,
+			ev.source,
+			fmt.Sprintf("system:remove requires a text path, got %s", TypeName(args[0])),
+			"Example: system:remove \"./tmp/out.txt\"",
+		)
+	}
+	trimmed := strings.TrimSpace(pathStr)
+	if trimmed == "" {
+		return nil, newError(
+			"RuntimeError",
+			line,
+			col,
+			ev.source,
+			"system:remove requires a non-empty path",
+			"Pass a valid file or directory path.",
+		)
+	}
+	cleaned := filepath.Clean(pathStr)
+	if pathStr == "." || pathStr == ".." || cleaned == "." || cleaned == ".." {
+		return nil, newError(
+			"RuntimeError",
+			line,
+			col,
+			ev.source,
+			fmt.Sprintf("system:remove refuses unsafe relative path %q", pathStr),
+			"Pass a specific file or subdirectory path instead of '.' or '..'.",
+		)
+	}
+	if pathStr == "/" || pathStr == "\\" || (len(trimmed) == 2 && trimmed[1] == ':') {
+		return nil, newError(
+			"RuntimeError",
+			line,
+			col,
+			ev.source,
+			fmt.Sprintf("system:remove refuses root path %q", pathStr),
+			"Pass a specific file or subdirectory path.",
+		)
+	}
+	abs, err := filepath.Abs(pathStr)
+	if err == nil {
+		if filepath.Dir(abs) == abs {
+			return nil, newError(
+				"RuntimeError",
+				line,
+				col,
+				ev.source,
+				fmt.Sprintf("system:remove refuses root path %q", pathStr),
+				"Pass a specific file or subdirectory path.",
+			)
+		}
+		if cwd, wdErr := os.Getwd(); wdErr == nil && pathsEqual(abs, cwd) {
+			return nil, newError(
+				"RuntimeError",
+				line,
+				col,
+				ev.source,
+				fmt.Sprintf("system:remove refuses current working directory %q", pathStr),
+				"Pass a specific file or subdirectory path inside the workspace.",
+			)
+		}
+	}
+	if err := os.RemoveAll(pathStr); err != nil {
+		return nil, newError(
+			"RuntimeError",
+			line,
+			col,
+			ev.source,
+			fmt.Sprintf("system:remove failed for %q: %v", pathStr, err),
+			"Check file permissions and ensure the target is not locked.",
+		)
+	}
+	return nil, nil
 }

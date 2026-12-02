@@ -53,7 +53,7 @@ var stdModuleDocs = map[string]string{
 	"screen":  "Standard `screen` module: 2D window & event loop (`screen.screen`, `screen.scene`, `screen:open`, `screen:present`).",
 	"random":  "Standard `random` module: goroutine-safe randomness (`random:roll`, `random:pick`, `random:shuffle`).",
 	"synth":   "Standard `synth` module: retro chiptune waveform synthesizer (`synth.melody`, `synth.wave_kind`, `synth:play`).",
-	"system":  "Standard `system` module: CLI arguments (`system.arguments`), success code (`system.ok`), and termination (`system:exit`).",
+	"system":  "Standard `system` module: CLI arguments (`system.arguments`), environment (`system.environment`), subprocesses (`system:run`, `system.command`), file removal (`system:remove`), and termination (`system:exit`).",
 }
 
 func splitLinesNormalized(src string) []string {
@@ -1029,12 +1029,14 @@ func lspInferExprType(e Expr, sc *lspScopeInfo) string {
 			switch ex.Callee {
 			case "ask", "trim", "upper", "lower", "replace", "join", "type":
 				return "text"
+			case "sys_args", "split", "fields":
+				return "sequence<text>"
+			case "sys_env":
+				return "map<text,text>"
 			case "size", "count", "sum", "avg", "abs", "floor", "round", "min", "max":
 				return "number"
 			case "range":
 				return "sequence<number>"
-			case "split", "fields":
-				return "sequence<text>"
 			case "insert":
 				if len(ex.Args) >= 1 {
 					return lspInferExprType(ex.Args[0], sc)

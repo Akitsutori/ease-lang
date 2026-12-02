@@ -1306,9 +1306,19 @@ res = raw as Both or (A with x = 2)
 			wantSub: "'or' fallback cannot be used with 'load ... as csv'",
 		},
 		{
-			name:    "load text with or fallback rejected",
-			src:     "txt = load \"./f.txt\" as text or \"\"\n",
-			wantSub: "'or' fallback cannot be used with 'load ... as text'",
+			name:    "load json with or fallback rejected",
+			src:     "doc = load \"./f.json\" as json or '{}'\n",
+			wantSub: "'or' fallback cannot be used with 'load ... as json'",
+		},
+		{
+			name:    "load text with non-text fallback rejected",
+			src:     "txt = load \"./f.txt\" or 0\n",
+			wantSub: "text",
+		},
+		{
+			name:    "load bytes with non-number-sequence fallback rejected",
+			src:     "bs = load \"./f.bin\" as bytes or \"fallback\"\n",
+			wantSub: "sequence of number",
 		},
 		{
 			name: "record target cannot cast to scalar with or fallback",

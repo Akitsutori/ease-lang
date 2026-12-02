@@ -112,7 +112,7 @@ func runCLI() (exitCode int) {
 func runEmbeddedBundle(bundle *ease.EmbeddedBundle, args []string) int {
 	if len(bundle.Files) == 1 && !strings.Contains(bundle.Entry, "/") {
 		src := bundle.Files[bundle.Entry]
-		if _, err := ease.EvalProgramWithOptions(src, "", ease.EvalOptions{In: os.Stdin, Out: os.Stdout, Args: args}); err != nil {
+		if _, err := ease.EvalProgramWithOptions(src, "", ease.EvalOptions{In: os.Stdin, Out: os.Stdout, Args: args, Env: os.Environ()}); err != nil {
 			var exitErr *ease.ExitError
 			if errors.As(err, &exitErr) {
 				if exitErr.Message != "" {
@@ -152,7 +152,7 @@ func runEmbeddedBundle(bundle *ease.EmbeddedBundle, args []string) int {
 
 	entryFile := filepath.Join(tmpDir, filepath.FromSlash(bundle.Entry))
 	entrySrc := bundle.Files[bundle.Entry]
-	if _, err := ease.EvalProgramWithOptions(entrySrc, entryFile, ease.EvalOptions{In: os.Stdin, Out: os.Stdout, Args: args}); err != nil {
+	if _, err := ease.EvalProgramWithOptions(entrySrc, entryFile, ease.EvalOptions{In: os.Stdin, Out: os.Stdout, Args: args, Env: os.Environ()}); err != nil {
 		var exitErr *ease.ExitError
 		if errors.As(err, &exitErr) {
 			if exitErr.Message != "" {
@@ -405,6 +405,7 @@ func cmdRunWithWriters(args []string, out, errOut io.Writer) int {
 			Trace:    traceOut,
 			Headless: false,
 			Args:     progArgs,
+			Env:      os.Environ(),
 		})
 	}
 	if errEval != nil {

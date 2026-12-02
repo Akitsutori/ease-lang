@@ -1,10 +1,13 @@
 def ok = 0
 def arguments = sys_args
+def environment = sys_env
 
 def command
     program = ""
     args    = sequence of text
     dir     = ""
+    stdin   = ""
+    env     = map of text by text
     timeout = 30
     max_mb  = 10
 end
@@ -21,4 +24,8 @@ end
 
 to run cmd
     -> sys_run cmd
+end
+
+to remove path
+    sys_remove path
 end

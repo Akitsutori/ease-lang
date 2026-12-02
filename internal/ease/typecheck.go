@@ -477,7 +477,9 @@ var internalStdlibBuiltins = map[string]string{
 	"synth_play":     "synth:play",
 	"synth_stop":     "synth:stop",
 	"sys_args":       "system.arguments",
+	"sys_env":        "system.environment",
 	"sys_exit":       "system:exit",
+	"sys_remove":     "system:remove",
 	"sys_run":        "system:run",
 }
 
@@ -514,6 +516,8 @@ func (v *typeValidator) voidBuiltinCallName(e Expr) (string, bool) {
 			return "network:tcp_send", true
 		case "sys_exit":
 			return "system:exit", true
+		case "sys_remove":
+			return "system:remove", true
 		default:
 			if fn, ok := v.funcDecls[ce.Callee]; ok && !stmtsHaveReturn(fn.Body) {
 				return ce.Callee, true
@@ -1363,6 +1367,8 @@ func (v *typeValidator) inferExprTypeState(e Expr) varTypeState {
 		switch ex.Callee {
 		case "sys_args":
 			return varTypeState{listElemType: "text"}
+		case "sys_env":
+			return varTypeState{containerKind: "map", mapKeyType: "text", listElemType: "text"}
 		case "sys_run":
 			return varTypeState{exactRecord: "process_report"}
 		case "screen_show":
@@ -1791,6 +1797,37 @@ func (v *typeValidator) checkExpr(e Expr) error {
 		isLoadCall := false
 		if call, isCall := ex.Target.(*CallExpr); isCall && call.Module == "" && call.Callee == "load" {
 			isLoadCall = true
+		}
+		if ex.Fallback != nil && isLoadCall && (ex.TypeName == "text" || ex.TypeName == "bytes") {
+			if err := v.checkExpr(ex.Fallback); err != nil {
+				return err
+			}
+			if err := v.checkNotCondition(ex.Fallback); err != nil {
+				return err
+			}
+			if err := v.checkNotVoidValue(ex.Fallback); err != nil {
+				return err
+			}
+			if !v.inErrorTestExpr {
+				if ex.TypeName == "text" {
+					if err := v.checkTypedElementValue("text", ex.Fallback, "use as fallback in", "load"); err != nil {
+						return err
+					}
+				} else {
+					fbSt := v.inferExprTypeState(ex.Fallback)
+					if fbSt.effectiveContainerKind() != "sequence" || fbSt.listElemType != "number" {
+						return newError(
+							"TypeError",
+							ex.OrLine,
+							ex.OrCol,
+							v.source,
+							"'load ... as bytes or' fallback must be a sequence of numbers",
+							"Example: load \"./blob.bin\" as bytes or sequence of number",
+						)
+					}
+				}
+			}
+			return nil
 		}
 		if ex.Fallback != nil && (ex.TypeName == "json" || ex.TypeName == "csv" || ex.TypeName == "bytes" || isLoadCall) {
 			if err := v.checkExpr(ex.Fallback); err != nil {
@@ -5570,7 +5607,7 @@ func (v *typeValidator) checkPureConstExpr(e Expr) error {
 					}
 				}
 				return nil
-			case "sys_args":
+			case "sys_args", "sys_env":
 				if v.allowInternalBuiltins {
 					return nil
 				}

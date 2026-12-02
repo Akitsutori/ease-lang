@@ -2,6 +2,7 @@ package ease
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -44,6 +45,7 @@ type Evaluator struct {
 	headlessAudio  bool
 	httpClient     *http.Client
 	programArgs    []string
+	programEnv     []string
 	filePath       string
 	debug          *DebugController
 }
@@ -122,10 +124,10 @@ func NewEvaluator(source string, prog *Program, out io.Writer) *Evaluator {
 
 // NewEvaluatorWithInput creates an Evaluator reading `ask` input from `in` and writing `say` output to `out`.
 func NewEvaluatorWithInput(source string, prog *Program, in io.Reader, out io.Writer) *Evaluator {
-	return newEvaluatorWithOptions(source, prog, in, out, nil, "", nil)
+	return newEvaluatorWithOptions(source, prog, in, out, nil, nil, "", nil)
 }
 
-func newEvaluatorWithOptions(source string, prog *Program, in io.Reader, out io.Writer, args []string, filePath string, dbg *DebugController) *Evaluator {
+func newEvaluatorWithOptions(source string, prog *Program, in io.Reader, out io.Writer, args []string, env []string, filePath string, dbg *DebugController) *Evaluator {
 	if out == nil {
 		out = os.Stdout
 	}
@@ -142,6 +144,7 @@ func newEvaluatorWithOptions(source string, prog *Program, in io.Reader, out io.
 		global:      NewEnv(nil),
 		httpClient:  &http.Client{},
 		programArgs: slices.Clone(args),
+		programEnv:  slices.Clone(env),
 		filePath:    filePath,
 		debug:       dbg,
 	}
@@ -172,7 +175,7 @@ func (ev *Evaluator) RegisterDeclarations(prog *Program) error {
 		if imp.IsFileImport && ev.filePath != "" && imp.Path != "" {
 			modPath = filepath.Join(filepath.Dir(ev.filePath), filepath.FromSlash(imp.Path))
 		}
-		modEv := newEvaluatorWithOptions(imp.ModuleSource, imp.ModuleProg, ev.inReader, ev.out, ev.programArgs, modPath, ev.debug)
+		modEv := newEvaluatorWithOptions(imp.ModuleSource, imp.ModuleProg, ev.inReader, ev.out, ev.programArgs, ev.programEnv, modPath, ev.debug)
 		modEv.ioMu = ev.ioMu
 		modEv.rt = ev.rt
 		modEv.isChild = true
@@ -564,35 +567,36 @@ type EvalOptions struct {
 	Trace    io.Writer
 	Headless bool
 	Args     []string
+	Env      []string
 	Debug    *DebugController
 }
 
 // EvalProgramWithOptions parses and executes `source` resolved relative to `filePath` with `opts`.
 func EvalProgramWithOptions(source string, filePath string, opts EvalOptions) (Value, error) {
-	return evalProgramWithOptions(source, filePath, opts.In, opts.Out, opts.Trace, opts.Headless, opts.Args, opts.Debug)
+	return evalProgramWithOptions(source, filePath, opts.In, opts.Out, opts.Trace, opts.Headless, opts.Args, opts.Env, opts.Debug)
 }
 
 // EvalProgramWithTrace parses and executes `source` with custom stdin, stdout, and optional trace output.
 func EvalProgramWithTrace(source string, in io.Reader, out io.Writer, trace io.Writer) (Value, error) {
-	return evalProgramWithOptions(source, "", in, out, trace, false, nil, nil)
+	return evalProgramWithOptions(source, "", in, out, trace, false, nil, nil, nil)
 }
 
 // EvalProgramWithTraceFromFile parses and executes `source` resolved relative to `filePath`.
 func EvalProgramWithTraceFromFile(source string, filePath string, in io.Reader, out io.Writer, trace io.Writer) (Value, error) {
-	return evalProgramWithOptions(source, filePath, in, out, trace, false, nil, nil)
+	return evalProgramWithOptions(source, filePath, in, out, trace, false, nil, nil, nil)
 }
 
 // EvalProgramHeadlessWithTrace parses and executes `source` with headless screen simulation.
 func EvalProgramHeadlessWithTrace(source string, in io.Reader, out io.Writer, trace io.Writer) (Value, error) {
-	return evalProgramWithOptions(source, "", in, out, trace, true, nil, nil)
+	return evalProgramWithOptions(source, "", in, out, trace, true, nil, nil, nil)
 }
 
 // EvalProgramHeadlessWithTraceFromFile parses and executes `source` resolved relative to `filePath` with headless screen simulation.
 func EvalProgramHeadlessWithTraceFromFile(source string, filePath string, in io.Reader, out io.Writer, trace io.Writer) (Value, error) {
-	return evalProgramWithOptions(source, filePath, in, out, trace, true, nil, nil)
+	return evalProgramWithOptions(source, filePath, in, out, trace, true, nil, nil, nil)
 }
 
-func evalProgramWithOptions(source string, filePath string, in io.Reader, out io.Writer, trace io.Writer, headless bool, args []string, dbg *DebugController) (Value, error) {
+func evalProgramWithOptions(source string, filePath string, in io.Reader, out io.Writer, trace io.Writer, headless bool, args []string, env []string, dbg *DebugController) (Value, error) {
 	var prog *Program
 	var err error
 	if filePath != "" {
@@ -603,7 +607,7 @@ func evalProgramWithOptions(source string, filePath string, in io.Reader, out io
 	if err != nil {
 		return nil, err
 	}
-	ev := newEvaluatorWithOptions(source, prog, in, out, args, filePath, dbg)
+	ev := newEvaluatorWithOptions(source, prog, in, out, args, env, filePath, dbg)
 	if dbg != nil {
 		dbg.setProgramContext(prog, source, ev)
 		dbg.PushFrame("<main>", filePath, 1, 1, ev.global)
@@ -634,12 +638,12 @@ func evalProgramWithOptions(source string, filePath string, in io.Reader, out io
 
 // EvalProgram parses and executes `source`, writing `say` output to `out`.
 func EvalProgram(source string, out io.Writer) (Value, error) {
-	return evalProgramWithOptions(source, "", os.Stdin, out, nil, false, nil, nil)
+	return evalProgramWithOptions(source, "", os.Stdin, out, nil, false, nil, nil, nil)
 }
 
 // EvalProgramFromFile parses and executes `source` resolved relative to `filePath`, writing `say` output to `out`.
 func EvalProgramFromFile(source string, filePath string, out io.Writer) (Value, error) {
-	return evalProgramWithOptions(source, filePath, os.Stdin, out, nil, false, nil, nil)
+	return evalProgramWithOptions(source, filePath, os.Stdin, out, nil, false, nil, nil, nil)
 }
 
 // ExecTopLevel runs a sequence of top-level statements in the evaluator's global environment.
@@ -1588,7 +1592,7 @@ func (ev *Evaluator) EvalExpr(expr Expr, env *Env) (Value, error) {
 
 	case *CastExpr:
 		if call, isCall := e.Target.(*CallExpr); isCall && call.Module == "" && call.Callee == "load" && (e.TypeName == "csv" || e.TypeName == "bytes" || e.TypeName == "text" || e.TypeName == "json") {
-			if e.Fallback != nil {
+			if e.Fallback != nil && e.TypeName != "text" && e.TypeName != "bytes" {
 				return nil, newError(
 					"TypeError",
 					e.OrLine,
@@ -1607,7 +1611,35 @@ func (ev *Evaluator) EvalExpr(expr Expr, env *Env) (Value, error) {
 				if !ok {
 					return nil, newError("TypeError", e.Line, e.Col, ev.source, fmt.Sprintf("load requires a text file path, got %s", TypeName(pathVal)), "Example: load \"./data.csv\" as csv")
 				}
-				return ev.evalLoad(pathStr, e.TypeName, e.Line, e.Col)
+				loaded, loadErr := ev.evalLoad(pathStr, e.TypeName, e.Line, e.Col)
+				if loadErr == nil {
+					return loaded, nil
+				}
+				var ioErr *loadIOError
+				if e.Fallback != nil && errors.As(loadErr, &ioErr) {
+					fbVal, fbErr := ev.EvalExpr(e.Fallback, env)
+					if fbErr != nil {
+						return nil, fbErr
+					}
+					if e.TypeName == "text" {
+						if _, isStr := fbVal.(string); !isStr {
+							return nil, newError("TypeError", e.OrLine, e.OrCol, ev.source, fmt.Sprintf("'load ... or' fallback must be text, got %s", TypeName(fbVal)), "Example: load \"./config.txt\" or \"\"")
+						}
+						return fbVal, nil
+					}
+					seq, isSeq := fbVal.(*SequenceValue)
+					if !isSeq {
+						return nil, newError("TypeError", e.OrLine, e.OrCol, ev.source, fmt.Sprintf("'load ... as bytes or' fallback must be a sequence of numbers (0..255), got %s", TypeName(fbVal)), "Example: load \"./blob.bin\" as bytes or sequence of number")
+					}
+					for i := 0; i < seq.Len(); i++ {
+						n, isNum := seq.At(i).(float64)
+						if !isNum || math.IsNaN(n) || math.IsInf(n, 0) || math.Trunc(n) != n || n < 0 || n > 255 {
+							return nil, newError("RuntimeError", e.OrLine, e.OrCol, ev.source, fmt.Sprintf("'load ... as bytes or' fallback element %d must be an integer byte in 0..255", i+1), "Provide integer byte values 0..255.")
+						}
+					}
+					return fbVal, nil
+				}
+				return nil, loadErr
 			}
 		}
 		if call, isCall := e.Target.(*CallExpr); isCall && call.Module == "" && call.Callee == "save" {

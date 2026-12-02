@@ -36,6 +36,9 @@ test "file imports and text/reflection builtins"
     expect lowered is "alpha-beta-alpha"
     expect p_type is "pair"
     expect size p_fields is 2
+    expect (load "./nonexistent_conformance_5b.txt" or "fallback") is "fallback"
+    expect (load "./nonexistent_conformance_5b.txt" as text or "fallback") is "fallback"
+    expect (load "./nonexistent_conformance_5b.bin" as bytes or sequence 1, 2) is sequence 1, 2
 end
 
 say "{mh:scaled_sum p}|{lowered}|{p_type}"

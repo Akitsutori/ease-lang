@@ -81,7 +81,7 @@ func StartService(opts ServiceOptions) (*Service, error) {
 		return nil, err
 	}
 
-	ev := NewEvaluatorWithInput(src, prog, strings.NewReader(""), opts.Out)
+	ev := newEvaluatorWithOptions(src, prog, strings.NewReader(""), opts.Out, nil, os.Environ(), absEntry, nil)
 	if ev.initErr != nil {
 		ev.Close()
 		return nil, ev.initErr
@@ -712,6 +712,8 @@ func (s *Service) EvalDebugChunk(chunk string) (string, error) {
 		headlessNet:    s.ev.headlessNet,
 		headlessAudio:  s.ev.headlessAudio,
 		httpClient:     s.ev.httpClient,
+		programArgs:    s.ev.programArgs,
+		programEnv:     s.ev.programEnv,
 	}
 
 	var lastVal Value

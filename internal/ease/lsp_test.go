@@ -1318,3 +1318,28 @@ func TestHermeticTestBlockLSPCompletions(t *testing.T) {
 		t.Fatalf("did NOT expect top-level script variable 'script_var' in test completions, got %+v", items)
 	}
 }
+
+func TestSystem5BLSPCompletions(t *testing.T) {
+	hasLabel := func(items []LSPCompletionItem, label string) bool {
+		for _, it := range items {
+			if it.Label == label {
+				return true
+			}
+		}
+		return false
+	}
+
+	src := "import system\ncmd = system.command with \np = get system.environment \"PORT\"\nk = keys system.environment\nsys_items = system.\nsys_call = system:\n"
+	withItems := CompletionItemsForURIAt("file:///sys5b.ease", src, LSPPosition{Line: 1, Character: 26})
+	if !hasLabel(withItems, "stdin") || !hasLabel(withItems, "env") {
+		t.Fatalf("expected 'stdin' and 'env' in system.command with completions, got %+v", withItems)
+	}
+	modItems := CompletionItemsForURIAt("file:///sys5b.ease", src, LSPPosition{Line: 4, Character: 19})
+	if !hasLabel(modItems, "environment") {
+		t.Fatalf("expected 'environment' in system. completions, got %+v", modItems)
+	}
+	colonItems := CompletionItemsForURIAt("file:///sys5b.ease", src, LSPPosition{Line: 5, Character: 18})
+	if !hasLabel(colonItems, "remove") {
+		t.Fatalf("expected 'remove' in system: completions, got %+v", colonItems)
+	}
+}

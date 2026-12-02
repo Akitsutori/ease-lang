@@ -103,6 +103,8 @@ func (ev *Evaluator) forkWorker(outBuf io.Writer) *Evaluator {
 		headlessNet:    ev.headlessNet,
 		headlessAudio:  ev.headlessAudio,
 		httpClient:     ev.httpClient,
+		programArgs:    ev.programArgs,
+		programEnv:     ev.programEnv,
 	}
 	for alias, modEv := range ev.modules {
 		w.modules[alias] = modEv.forkWorker(outBuf)

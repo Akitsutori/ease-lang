@@ -810,3 +810,193 @@ end
 		t.Fatalf("expected 14 passed / 0 failed, got passed=%d failed=%d results=%+v", report.Passed, report.Failed, report.Results)
 	}
 }
+
+func TestSystemEnvironmentCommandStdinEnvAndRemove(t *testing.T) {
+	// 1. Hermetic `ease test`: system.environment is deterministically empty
+	hermeticSrc := `import system
+
+test "system.environment is empty in ease test"
+    expect system.environment is map
+    expect size system.environment is 0
+    expect ((get system.environment "PORT" or "8080") as number or 8080) is 8080
+    expect (get system.environment "REGION" or "eu-central-1") is "eu-central-1"
+end
+`
+	rep, err := RunChecks(hermeticSrc)
+	if err != nil || rep.Failed != 0 || rep.Passed != 4 {
+		t.Fatalf("hermetic system.environment failed: err=%v rep=%+v", err, rep)
+	}
+
+	// 2. EvalOptions{Env: ...}: valid entries NFC-normalized, invalid UTF-8 entries skipped, no extra parens needed
+	envSrc := `import system
+
+p = get system.environment "PORT" as number or 8080
+r = get system.environment "REGION" or "eu-central-1"
+u = get system.environment "GREET" or ""
+pos = filter system.environment where (it.value as number or -1) >= 1
+say "{p}|{r}|{u}|{size pos}"
+`
+	var envOut bytes.Buffer
+	_, err = EvalProgramWithOptions(envSrc, "", EvalOptions{
+		Out: &envOut,
+		Env: []string{
+			"PORT=9090",
+			"REGION=us-east-1",
+			"GREET=a\u0308", // NFD ä -> NFC ä
+			"=emptykey",
+			"BAD_UTF8=\xff\xfe",
+			"BAD_\xff_KEY=val",
+		},
+	})
+	if err != nil {
+		t.Fatalf("EvalProgramWithOptions with Env failed: %v", err)
+	}
+	if strings.TrimSpace(envOut.String()) != "9090|us-east-1|ä|1" {
+		t.Fatalf("unexpected system.environment output: %q", envOut.String())
+	}
+
+	// 3. Direct sys_env and sys_remove calls are statically forbidden
+	for _, bad := range []string{"say sys_env\n", "sys_remove \"./x\"\n", "import system\nx = system:remove \"./x\"\n"} {
+		if _, err := ParseProgram(bad); err == nil {
+			t.Fatalf("expected TypeError for %q, got nil", bad)
+		}
+	}
+
+	// 4. system.command with stdin & env (using `go env` / `gofmt` or `go version` — let's use `gofmt` for stdin piping!)
+	cmdSrc := `import system
+
+test "system.command stdin and env"
+    fmt_cmd = system.command with
+        program = "gofmt"
+        stdin   = "package main\nfunc main()\{x:=1\}\n"
+    end
+    rep = system:run fmt_cmd
+    expect rep.code is 0
+    expect contains rep.stdout "x := 1"
+
+    env_cmd = system.command with
+        program = "go"
+        args    = sequence "env", "GOPROXY"
+        env     = map of text by text
+            "GOPROXY" -> "https://example.invalid"
+        end
+    end
+    rep2 = system:run env_cmd
+    expect rep2.code is 0
+    expect (trim rep2.stdout) is "https://example.invalid"
+
+    bad_env = system.command with
+        program = "go"
+        args    = sequence "version"
+        env     = map of text by text
+            "BAD=KEY" -> "1"
+        end
+    end
+    expect system:run bad_env is error
+end
+`
+	repCmd, err := RunChecks(cmdSrc)
+	if err != nil {
+		t.Fatalf("RunChecks command stdin/env failed: %v", err)
+	}
+	if repCmd.Failed != 0 || repCmd.Passed != 5 {
+		t.Fatalf("expected 5 passed / 0 failed, got %+v", repCmd)
+	}
+
+	// 5. system:remove (file, recursive dir, idempotent, safety guards)
+	tmpDir := t.TempDir()
+	targetFile := filepath.Join(tmpDir, "temp.txt")
+	targetDir := filepath.Join(tmpDir, "sub", "nested")
+	if err := os.WriteFile(targetFile, []byte("hi"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(targetDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(targetDir, "a.txt"), []byte("1"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	subDir := filepath.Join(tmpDir, "sub")
+	missingPath := filepath.Join(tmpDir, "does_not_exist.txt")
+
+	remSrc := fmt.Sprintf(`import system
+
+test "system:remove file, dir, idempotency, and safety guards"
+    system:remove %q
+    expect (load %q or "gone") is "gone"
+
+    system:remove %q
+    expect (load %q or "gone") is "gone"
+
+    # Idempotent on non-existent path
+    system:remove %q
+
+    # Safety guards
+    expect (system:remove "") is error
+    expect (system:remove "   ") is error
+    expect (system:remove ".") is error
+    expect (system:remove "..") is error
+    expect (system:remove "/") is error
+end
+`, targetFile, targetFile, subDir, filepath.Join(targetDir, "a.txt"), missingPath)
+	repRem, err := RunChecks(remSrc)
+	if err != nil {
+		t.Fatalf("RunChecks system:remove failed: %v", err)
+	}
+	if repRem.Failed != 0 || repRem.Passed != 7 {
+		t.Fatalf("expected 7 passed / 0 failed, got %+v", repRem)
+	}
+}
+
+func TestLoadOrFallbackRuntime(t *testing.T) {
+	tmpDir := t.TempDir()
+	okTxt := filepath.Join(tmpDir, "ok.txt")
+	okBin := filepath.Join(tmpDir, "ok.bin")
+	badUTF8 := filepath.Join(tmpDir, "bad.bin")
+	subDir := filepath.Join(tmpDir, "dir")
+	missing := filepath.Join(tmpDir, "missing.txt")
+
+	if err := os.WriteFile(okTxt, []byte("hello"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(okBin, []byte{1, 2, 255}, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(badUTF8, []byte{0xff, 0xfe, 0xfd}, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(subDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	src := fmt.Sprintf(`to panic_if_eval
+    x = 1 / 0
+    -> "never:{x}"
+end
+
+test "load ... [as text|bytes] or fallback"
+    expect (load %q or "fb") is "hello"
+    expect (load %q or panic_if_eval) is "hello"
+    expect (load %q as text or "fb") is "hello"
+    expect (load %q or "missing") is "missing"
+    expect (load %q as text or "missing") is "missing"
+    expect (load %q or "is_dir") is "is_dir"
+
+    expect (load %q as bytes or sequence 9) is sequence 1, 2, 255
+    expect (load %q as bytes or sequence 9, 8) is sequence 9, 8
+    expect (load %q as bytes or sequence of number) is sequence of number
+
+    # Hard contract errors must NOT be swallowed by 'or'
+    expect (load "" or "x") is error
+    expect (load %q or "x") is error
+end
+`, okTxt, okTxt, okTxt, missing, missing, subDir, okBin, missing, missing, badUTF8)
+
+	rep, err := RunChecks(src)
+	if err != nil {
+		t.Fatalf("RunChecks TestLoadOrFallbackRuntime failed: %v", err)
+	}
+	if rep.Failed != 0 || rep.Passed != 11 {
+		t.Fatalf("expected 11 passed / 0 failed, got %+v", rep)
+	}
+}

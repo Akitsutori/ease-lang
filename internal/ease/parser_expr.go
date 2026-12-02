@@ -534,6 +534,26 @@ func (p *Parser) parsePostfix() (Expr, error) {
 					continue
 				}
 				expr = &CallExpr{posInfo: posInfo{Line: line, Col: col}, Callee: id.Name, Args: args}
+				if id.Name == "load" && !p.check(TOK_AS) && !p.inCallArg && p.match(TOK_OR) {
+					orTok := p.tokens[p.pos-1]
+					prevDisallowWhere := p.disallowWhere
+					p.disallowWhere = true
+					fallback, err := p.parseUnary()
+					p.disallowWhere = prevDisallowWhere
+					if err != nil {
+						return nil, err
+					}
+					expr = &CastExpr{
+						posInfo:  posInfo{Line: line, Col: col},
+						Target:   expr,
+						TypeName: "text",
+						TypeLine: orTok.Line,
+						TypeCol:  orTok.Col,
+						Fallback: fallback,
+						OrLine:   orTok.Line,
+						OrCol:    orTok.Col,
+					}
+				}
 				continue
 			}
 		}

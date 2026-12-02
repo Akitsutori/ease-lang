@@ -47,3 +47,20 @@ test "system.command defaults and system:run error validation"
     expect system:run (system.command with program = "demo", max_mb = 0) is error
     expect system:run (system.command with program = "definitely_missing_binary_ease_999") is error
 end
+
+test "system.environment, command stdin/env defaults, and system:remove guards"
+    expect system.environment is map
+    expect size system.environment is 0
+    expect ((get system.environment "PORT" or "8080") as number or 8080) is 8080
+    expect (get system.environment "REGION" or "eu-central-1") is "eu-central-1"
+
+    cmd = system.command with program = "demo", stdin = "hello"
+    expect cmd.stdin is "hello"
+    expect size cmd.env is 0
+
+    system:remove "./nonexistent_ease_5b_probe.txt"
+    expect (system:remove "") is error
+    expect (system:remove ".") is error
+    expect (system:remove "..") is error
+    expect (system:remove "/") is error
+end

@@ -70,7 +70,9 @@ var builtinArities = map[string]int{
 	"synth_play":     1,
 	"synth_stop":     0,
 	"sys_args":       0,
+	"sys_env":        0,
 	"sys_exit":       1,
+	"sys_remove":     1,
 	"sys_run":        1,
 }
 
@@ -1153,6 +1155,27 @@ func (ev *Evaluator) callBuiltin(name string, args []Value, line, col int) (Valu
 		v, err := ev.execSysRun(args, line, col)
 		return v, true, err
 
+	case "sys_remove":
+		v, err := ev.execSysRemove(args, line, col)
+		return v, true, err
+
+	case "sys_env":
+		m := NewMap("text", "text")
+		for _, entry := range ev.programEnv {
+			k, val, ok := strings.Cut(entry, "=")
+			if !ok || k == "" || !utf8.ValidString(k) || !utf8.ValidString(val) {
+				continue
+			}
+			nk := norm.NFC.String(k)
+			nv := norm.NFC.String(val)
+			if m.Contains(nk) {
+				m, _ = m.Update(nk, nv)
+			} else {
+				m, _ = m.Insert(nk, nv)
+			}
+		}
+		return m, true, nil
+
 	case "sys_args":
 		elems := make([]Value, len(ev.programArgs))
 		for i, a := range ev.programArgs {
@@ -1570,23 +1593,35 @@ func describeListOrType(v Value) string {
 	return TypeName(v)
 }
 
+type loadIOError struct {
+	err *EaseError
+}
+
+func (e *loadIOError) Error() string { return e.err.Error() }
+func (e *loadIOError) Unwrap() error { return e.err }
+
 func (ev *Evaluator) evalLoad(pathStr, mode string, line, col int) (Value, error) {
 	if strings.TrimSpace(pathStr) == "" {
 		return nil, newError("RuntimeError", line, col, ev.source, "load requires a non-empty file path", "Example: load \"./notes.txt\"")
 	}
 	f, err := os.Open(pathStr)
 	if err != nil {
-		return nil, newError("RuntimeError", line, col, ev.source, fmt.Sprintf("Failed to read file %q: %v", pathStr, err), "Check that the file path exists and is readable.")
+		return nil, &loadIOError{err: newError("RuntimeError", line, col, ev.source, fmt.Sprintf("Failed to read file %q: %v", pathStr, err), "Check that the file path exists and is readable.")}
 	}
 	defer f.Close()
 
-	if info, err := f.Stat(); err == nil && info.Size() > maxFileSize {
-		return nil, newError("RuntimeError", line, col, ev.source, fmt.Sprintf("File %q exceeds %d MB limit", pathStr, maxFileSize/(1024*1024)), "Keep loaded files within the 50 MB size limit.")
+	if info, err := f.Stat(); err == nil {
+		if info.IsDir() {
+			return nil, &loadIOError{err: newError("RuntimeError", line, col, ev.source, fmt.Sprintf("Cannot load %q: path is a directory", pathStr), "Pass a file path to 'load'.")}
+		}
+		if info.Size() > maxFileSize {
+			return nil, newError("RuntimeError", line, col, ev.source, fmt.Sprintf("File %q exceeds %d MB limit", pathStr, maxFileSize/(1024*1024)), "Keep loaded files within the 50 MB size limit.")
+		}
 	}
 
 	raw, err := io.ReadAll(io.LimitReader(f, maxFileSize+1))
 	if err != nil {
-		return nil, newError("RuntimeError", line, col, ev.source, fmt.Sprintf("Failed to read file %q: %v", pathStr, err), "")
+		return nil, &loadIOError{err: newError("RuntimeError", line, col, ev.source, fmt.Sprintf("Failed to read file %q: %v", pathStr, err), "")}
 	}
 	if len(raw) > maxFileSize {
 		return nil, newError("RuntimeError", line, col, ev.source, fmt.Sprintf("File %q exceeds %d MB limit", pathStr, maxFileSize/(1024*1024)), "Keep loaded files within the 50 MB size limit.")

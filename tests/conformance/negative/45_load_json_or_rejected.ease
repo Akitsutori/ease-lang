@@ -1,0 +1,2 @@
+# expect: TypeError: 'or' fallback cannot be used with 'load ... as json'
+doc = load "./missing.json" as json or '{}'
