@@ -23,6 +23,17 @@ type wasmRuntime struct {
 	impPlayMelody   uint32
 	impStopMelody   uint32
 
+	// CLI / Native host imports (only registered when allowHostCLI is true)
+	impAsk         uint32
+	impLoadFile    uint32
+	impSaveFile    uint32
+	impSysArgs     uint32
+	impSysEnv      uint32
+	impSysRun      uint32
+	impSysRemove   uint32
+	impSysExitCode uint32
+	impSysExitMsg  uint32
+
 	// Runtime functions
 	fnAlloc            uint32
 	fnMemcpy           uint32
@@ -68,10 +79,16 @@ type wasmRuntime struct {
 	fnGridEqNum        uint32
 	fnGridEqText       uint32
 	fnGridEqRec        uint32
+	fnMapNew           uint32
+	fnMapFindIdx       uint32
+	fnMapInsert        uint32
+	fnMapUpdate        uint32
+	fnMapExclude       uint32
+	fnMapMerge         uint32
 	fnPresentScene     uint32
 }
 
-func newWasmRuntime(mod *wasmModule) *wasmRuntime {
+func newWasmRuntime(mod *wasmModule, allowHostCLI bool) *wasmRuntime {
 	rt := &wasmRuntime{mod: mod}
 
 	// Register host imports first (indices 0..6).
@@ -86,6 +103,17 @@ func newWasmRuntime(mod *wasmModule) *wasmRuntime {
 	rt.impRandomInt = mod.addImportFunc("env", "random_int", []byte{wasmI64, wasmI64}, []byte{wasmI64})
 	rt.impPlayMelody = mod.addImportFunc("env", "play_melody", []byte{wasmI32, wasmF64, wasmI32, wasmI32, wasmF64, wasmI32}, nil)
 	rt.impStopMelody = mod.addImportFunc("env", "stop_melody", nil, nil)
+	if allowHostCLI {
+		rt.impAsk = mod.addImportFunc("env", "ask", []byte{wasmI32, wasmI32}, []byte{wasmI64})
+		rt.impLoadFile = mod.addImportFunc("env", "load_file", []byte{wasmI32, wasmI32, wasmI32, wasmI32}, []byte{wasmI64})
+		rt.impSaveFile = mod.addImportFunc("env", "save_file", []byte{wasmI32, wasmI32, wasmI64, wasmI32}, nil)
+		rt.impSysArgs = mod.addImportFunc("env", "sys_args", nil, []byte{wasmI32})
+		rt.impSysEnv = mod.addImportFunc("env", "sys_env", nil, []byte{wasmI32})
+		rt.impSysRun = mod.addImportFunc("env", "sys_run", []byte{wasmI32, wasmI32}, nil)
+		rt.impSysRemove = mod.addImportFunc("env", "sys_remove", []byte{wasmI32, wasmI32}, nil)
+		rt.impSysExitCode = mod.addImportFunc("env", "sys_exit_code", []byte{wasmF64}, nil)
+		rt.impSysExitMsg = mod.addImportFunc("env", "sys_exit_msg", []byte{wasmI32, wasmI32}, nil)
+	}
 
 	// Globals (heapPtr initialized after static data is finalized).
 	rt.heapPtrGlobal = mod.addGlobal(wasmI32, true, opI32Const, 0)
@@ -136,11 +164,18 @@ func newWasmRuntime(mod *wasmModule) *wasmRuntime {
 	rt.fnGridEqNum = mod.reserveFunc([]byte{wasmI32, wasmI32}, []byte{wasmI32})
 	rt.fnGridEqText = mod.reserveFunc([]byte{wasmI32, wasmI32}, []byte{wasmI32})
 	rt.fnGridEqRec = mod.reserveFunc([]byte{wasmI32, wasmI32}, []byte{wasmI32})
+	rt.fnMapNew = mod.reserveFunc(nil, []byte{wasmI32})
+	rt.fnMapFindIdx = mod.reserveFunc([]byte{wasmI32, wasmI64, wasmI32}, []byte{wasmI32})
+	rt.fnMapInsert = mod.reserveFunc([]byte{wasmI32, wasmI64, wasmI64, wasmI32}, []byte{wasmI32})
+	rt.fnMapUpdate = mod.reserveFunc([]byte{wasmI32, wasmI64, wasmI64, wasmI32}, []byte{wasmI32})
+	rt.fnMapExclude = mod.reserveFunc([]byte{wasmI32, wasmI64, wasmI32}, []byte{wasmI32})
+	rt.fnMapMerge = mod.reserveFunc([]byte{wasmI32, wasmI32, wasmI32}, []byte{wasmI32})
 	rt.fnPresentScene = mod.reserveFunc([]byte{wasmI32}, nil)
 
-	// Export ease_alloc and memory
+	// Export ease_alloc, ease_list_new, and memory
 	mod.addExport("memory", wasmKindMem, 0)
 	mod.addExport("ease_alloc", wasmKindFunc, rt.fnAlloc)
+	mod.addExport("ease_list_new", wasmKindFunc, rt.fnListNew)
 
 	return rt
 }
@@ -218,6 +253,7 @@ func (rt *wasmRuntime) emitAllBodies() {
 	rt.emitGridEq(rt.fnGridEqNum, 0)
 	rt.emitGridEq(rt.fnGridEqText, 1)
 	rt.emitGridEq(rt.fnGridEqRec, 2)
+	rt.emitMapOps()
 }
 
 func (rt *wasmRuntime) emitAlloc() {
@@ -2748,4 +2784,296 @@ func (rt *wasmRuntime) emitGridEq(fnIdx uint32, mode int) {
 
 	c.i32Const(1)
 	rt.mod.setFuncBody(fnIdx, []byte{wasmI32, wasmI32, wasmI32, wasmI32, wasmI32}, c.b)
+}
+
+func (rt *wasmRuntime) emitMapOps() {
+	// 1. fnMapNew() -> i32 ([keysListPtr: i32 @0, valsListPtr: i32 @4])
+	{
+		var c wasmCodeBuf
+		c.i32Const(8)
+		c.call(rt.fnAlloc)
+		c.localTee(0)
+		c.i32Const(4)
+		c.call(rt.fnListNew)
+		c.memOp(opI32Store, 2, 0)
+		c.localGet(0)
+		c.i32Const(4)
+		c.call(rt.fnListNew)
+		c.memOp(opI32Store, 2, 4)
+		c.localGet(0)
+		rt.mod.setFuncBody(rt.fnMapNew, []byte{wasmI32}, c.b)
+	}
+
+	// 2. fnMapFindIdx(mapPtr: i32, key: i64, isTextKey: i32) -> i32 (-1 if not found)
+	// locals: 3=keysList, 4=len, 5=dataPtr, 6=i, 7=curKey(i64)
+	{
+		var c wasmCodeBuf
+		c.localGet(0)
+		c.memOp(opI32Load, 2, 0)
+		c.localTee(3)
+		c.memOp(opI32Load, 2, 4)
+		c.localSet(4)
+		c.localGet(3)
+		c.memOp(opI32Load, 2, 0)
+		c.localSet(5)
+
+		c.i32Const(0)
+		c.localSet(6)
+		c.block(wasmBlockVoid)
+		c.loop(wasmBlockVoid)
+		c.localGet(6)
+		c.localGet(4)
+		c.op(opI32GeS)
+		c.brIf(1)
+
+		c.localGet(5)
+		c.localGet(6)
+		c.i32Const(8)
+		c.op(opI32Mul)
+		c.op(opI32Add)
+		c.memOp(opI64Load, 3, 0)
+		c.localSet(7)
+
+		c.localGet(2)
+		c.ifOp(wasmI32)
+		c.localGet(7)
+		c.localGet(1)
+		c.call(rt.fnStrEq)
+		c.op(opElse)
+		c.localGet(7)
+		c.op(opF64ReinterpretI64)
+		c.localGet(1)
+		c.op(opF64ReinterpretI64)
+		c.op(opF64Eq)
+		c.op(opEnd)
+
+		c.ifOp(wasmBlockVoid)
+		c.localGet(6)
+		c.op(opReturn)
+		c.op(opEnd)
+
+		c.localGet(6)
+		c.i32Const(1)
+		c.op(opI32Add)
+		c.localSet(6)
+		c.br(0)
+		c.op(opEnd)
+		c.op(opEnd)
+
+		c.i32Const(-1)
+		rt.mod.setFuncBody(rt.fnMapFindIdx, []byte{wasmI32, wasmI32, wasmI32, wasmI32, wasmI64}, c.b)
+	}
+
+	// 3. fnMapInsert(mapPtr: i32, key: i64, val: i64, isTextKey: i32) -> i32
+	// locals: 4=outMap
+	{
+		var c wasmCodeBuf
+		c.localGet(0)
+		c.localGet(1)
+		c.localGet(3)
+		c.call(rt.fnMapFindIdx)
+		c.i32Const(0)
+		c.op(opI32GeS)
+		c.ifOp(wasmBlockVoid)
+		rt.emitPanicConst(&c, "Map already contains key")
+		c.op(opEnd)
+
+		c.i32Const(8)
+		c.call(rt.fnAlloc)
+		c.localTee(4)
+		c.localGet(0)
+		c.memOp(opI32Load, 2, 0)
+		c.localGet(1)
+		c.call(rt.fnListPush)
+		c.memOp(opI32Store, 2, 0)
+
+		c.localGet(4)
+		c.localGet(0)
+		c.memOp(opI32Load, 2, 4)
+		c.localGet(2)
+		c.call(rt.fnListPush)
+		c.memOp(opI32Store, 2, 4)
+
+		c.localGet(4)
+		rt.mod.setFuncBody(rt.fnMapInsert, []byte{wasmI32}, c.b)
+	}
+
+	// 4. fnMapUpdate(mapPtr: i32, key: i64, val: i64, isTextKey: i32) -> i32
+	// locals: 4=idx, 5=outMap
+	{
+		var c wasmCodeBuf
+		c.localGet(0)
+		c.localGet(1)
+		c.localGet(3)
+		c.call(rt.fnMapFindIdx)
+		c.localTee(4)
+		c.i32Const(0)
+		c.op(opI32LtS)
+		c.ifOp(wasmBlockVoid)
+		rt.emitPanicConst(&c, "Map key not found")
+		c.op(opEnd)
+
+		c.i32Const(8)
+		c.call(rt.fnAlloc)
+		c.localTee(5)
+		c.localGet(0)
+		c.memOp(opI32Load, 2, 0)
+		c.memOp(opI32Store, 2, 0)
+
+		c.localGet(5)
+		c.localGet(0)
+		c.memOp(opI32Load, 2, 4)
+		c.localGet(4)
+		c.i32Const(1)
+		c.op(opI32Add)
+		c.op(opF64ConvertI32S)
+		c.localGet(2)
+		c.call(rt.fnListSet)
+		c.memOp(opI32Store, 2, 4)
+
+		c.localGet(5)
+		rt.mod.setFuncBody(rt.fnMapUpdate, []byte{wasmI32, wasmI32}, c.b)
+	}
+
+	// 5. fnMapExclude(mapPtr: i32, key: i64, isTextKey: i32) -> i32
+	// locals: 3=idx, 4=keysList, 5=valsList, 6=len, 7=newKeys, 8=newVals, 9=i
+	{
+		var c wasmCodeBuf
+		c.localGet(0)
+		c.localGet(1)
+		c.localGet(2)
+		c.call(rt.fnMapFindIdx)
+		c.localTee(3)
+		c.i32Const(0)
+		c.op(opI32LtS)
+		c.ifOp(wasmBlockVoid)
+		rt.emitPanicConst(&c, "Map key not found")
+		c.op(opEnd)
+
+		c.localGet(0)
+		c.memOp(opI32Load, 2, 0)
+		c.localTee(4)
+		c.memOp(opI32Load, 2, 4)
+		c.localSet(6)
+		c.localGet(0)
+		c.memOp(opI32Load, 2, 4)
+		c.localSet(5)
+
+		c.localGet(6)
+		c.call(rt.fnListNew)
+		c.localSet(7)
+		c.localGet(6)
+		c.call(rt.fnListNew)
+		c.localSet(8)
+
+		c.i32Const(0)
+		c.localSet(9)
+		c.block(wasmBlockVoid)
+		c.loop(wasmBlockVoid)
+		c.localGet(9)
+		c.localGet(6)
+		c.op(opI32GeS)
+		c.brIf(1)
+
+		c.localGet(9)
+		c.localGet(3)
+		c.op(opI32Ne)
+		c.ifOp(wasmBlockVoid)
+		c.localGet(7)
+		c.localGet(4)
+		c.memOp(opI32Load, 2, 0)
+		c.localGet(9)
+		c.i32Const(8)
+		c.op(opI32Mul)
+		c.op(opI32Add)
+		c.memOp(opI64Load, 3, 0)
+		c.call(rt.fnListPush)
+		c.localSet(7)
+
+		c.localGet(8)
+		c.localGet(5)
+		c.memOp(opI32Load, 2, 0)
+		c.localGet(9)
+		c.i32Const(8)
+		c.op(opI32Mul)
+		c.op(opI32Add)
+		c.memOp(opI64Load, 3, 0)
+		c.call(rt.fnListPush)
+		c.localSet(8)
+		c.op(opEnd)
+
+		c.localGet(9)
+		c.i32Const(1)
+		c.op(opI32Add)
+		c.localSet(9)
+		c.br(0)
+		c.op(opEnd)
+		c.op(opEnd)
+
+		c.i32Const(8)
+		c.call(rt.fnAlloc)
+		c.localTee(9)
+		c.localGet(7)
+		c.memOp(opI32Store, 2, 0)
+		c.localGet(9)
+		c.localGet(8)
+		c.memOp(opI32Store, 2, 4)
+		c.localGet(9)
+		rt.mod.setFuncBody(rt.fnMapExclude, []byte{wasmI32, wasmI32, wasmI32, wasmI32, wasmI32, wasmI32, wasmI32}, c.b)
+	}
+
+	// 6. fnMapMerge(m1: i32, m2: i32, isTextKey: i32) -> i32
+	// locals: 3=out, 4=k2, 5=v2, 6=len2, 7=i
+	{
+		var c wasmCodeBuf
+		c.localGet(0)
+		c.localSet(3)
+		c.localGet(1)
+		c.memOp(opI32Load, 2, 0)
+		c.localTee(4)
+		c.memOp(opI32Load, 2, 4)
+		c.localSet(6)
+		c.localGet(1)
+		c.memOp(opI32Load, 2, 4)
+		c.localSet(5)
+
+		c.i32Const(0)
+		c.localSet(7)
+		c.block(wasmBlockVoid)
+		c.loop(wasmBlockVoid)
+		c.localGet(7)
+		c.localGet(6)
+		c.op(opI32GeS)
+		c.brIf(1)
+
+		c.localGet(3)
+		c.localGet(4)
+		c.memOp(opI32Load, 2, 0)
+		c.localGet(7)
+		c.i32Const(8)
+		c.op(opI32Mul)
+		c.op(opI32Add)
+		c.memOp(opI64Load, 3, 0)
+		c.localGet(5)
+		c.memOp(opI32Load, 2, 0)
+		c.localGet(7)
+		c.i32Const(8)
+		c.op(opI32Mul)
+		c.op(opI32Add)
+		c.memOp(opI64Load, 3, 0)
+		c.localGet(2)
+		c.call(rt.fnMapInsert)
+		c.localSet(3)
+
+		c.localGet(7)
+		c.i32Const(1)
+		c.op(opI32Add)
+		c.localSet(7)
+		c.br(0)
+		c.op(opEnd)
+		c.op(opEnd)
+
+		c.localGet(3)
+		rt.mod.setFuncBody(rt.fnMapMerge, []byte{wasmI32, wasmI32, wasmI32, wasmI32, wasmI32}, c.b)
+	}
 }

@@ -105,7 +105,7 @@ func ensureWasmHostStub() ([]byte, error) {
 // BuildWasmExeFromFile compiles an Ease program to Wasm 1.0 and packages it
 // with the minimal wazero host stub into a self-contained native executable.
 func BuildWasmExeFromFile(source, sourcePath, outExePath string) error {
-	wasmBytes, err := CompileProgramToWasm(source, sourcePath)
+	wasmBytes, err := CompileProgramToWasmForHost(source, sourcePath)
 	if err != nil {
 		return err
 	}

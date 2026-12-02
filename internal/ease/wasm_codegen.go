@@ -114,6 +114,41 @@ func (wc *wasmCompiler) pushLoopGridItVars(elemType wasmTypeInfo) (xSlot, ySlot,
 	}
 }
 
+func (wc *wasmCompiler) pushLoopMapItVars(keyType, valType wasmTypeInfo) (keySlot, valSlot, idxSlot wasmVarSlot, restore func()) {
+	scopeMap := wc.globals
+	if wc.curFn != nil {
+		scopeMap = wc.locals
+	}
+	saveKey := func(k string) (wasmVarSlot, bool) {
+		v, ok := scopeMap[k]
+		return v, ok
+	}
+	prevK, hadK := saveKey("it.key")
+	prevV, hadV := saveKey("it.value")
+	prevI, hadI := saveKey("it.index")
+	if hadK && prevK.typ != keyType {
+		delete(scopeMap, "it.key")
+	}
+	if hadV && prevV.typ != valType {
+		delete(scopeMap, "it.value")
+	}
+	keySlot = wc.ensureVar("it.key", keyType)
+	valSlot = wc.ensureVar("it.value", valType)
+	idxSlot = wc.ensureVar("it.index", wasmTypeInfo{kind: wkNum})
+	restoreKey := func(k string, prev wasmVarSlot, had bool) {
+		if had {
+			scopeMap[k] = prev
+		} else {
+			delete(scopeMap, k)
+		}
+	}
+	return keySlot, valSlot, idxSlot, func() {
+		restoreKey("it.key", prevK, hadK)
+		restoreKey("it.value", prevV, hadV)
+		restoreKey("it.index", prevI, hadI)
+	}
+}
+
 func (wc *wasmCompiler) emitGetVar(c *wasmCodeBuf, s wasmVarSlot) {
 	if s.isGlobal {
 		c.globalGet(s.idx)
@@ -1013,6 +1048,93 @@ func (wc *wasmCompiler) emitLoopStmt(c *wasmCodeBuf, s *LoopStmt) error {
 	}
 
 	lt := wc.inferExprTypeWithEnv(s.Iterable, wc.curEnvTypes(), "")
+	if lt.kind == wkMap {
+		mapL := wc.allocLocal(wasmI32)
+		if err := wc.emitExpr(c, s.Iterable, lt); err != nil {
+			return err
+		}
+		c.localTee(mapL)
+		c.memOp(opI32Load, 2, 0)
+		keysListL := wc.allocLocal(wasmI32)
+		c.localTee(keysListL)
+		c.memOp(opI32Load, 2, 4)
+		lenL := wc.allocLocal(wasmI32)
+		c.localSet(lenL)
+		keysDataL := wc.allocLocal(wasmI32)
+		c.localGet(keysListL)
+		c.memOp(opI32Load, 2, 0)
+		c.localSet(keysDataL)
+		valsDataL := wc.allocLocal(wasmI32)
+		c.localGet(mapL)
+		c.memOp(opI32Load, 2, 4)
+		c.memOp(opI32Load, 2, 0)
+		c.localSet(valsDataL)
+
+		kType := wasmTypeInfo{kind: lt.keyKind, name: lt.keyName}
+		if kType.kind == wkVoid {
+			kType = wasmTypeInfo{kind: wkText}
+		}
+		vType := wasmTypeInfo{kind: lt.elemKind, name: lt.name}
+		if vType.kind == wkVoid {
+			vType = wasmTypeInfo{kind: wkText}
+		}
+		keySlot, valSlot, loopIdxSlot, restoreIt := wc.pushLoopMapItVars(kType, vType)
+		defer restoreIt()
+
+		iL := wc.allocLocal(wasmI32)
+		c.i32Const(0)
+		c.localSet(iL)
+		c.block(wasmBlockVoid)
+		c.loop(wasmBlockVoid)
+		c.localGet(iL)
+		c.localGet(lenL)
+		c.op(opI32GeS)
+		c.brIf(1)
+
+		c.localGet(iL)
+		c.i32Const(1)
+		c.op(opI32Add)
+		c.op(opF64ConvertI32S)
+		wc.emitSetVar(c, loopIdxSlot)
+
+		loadI64At := func(dataL uint32, typ wasmTypeInfo) {
+			c.localGet(dataL)
+			c.localGet(iL)
+			c.i32Const(8)
+			c.op(opI32Mul)
+			c.op(opI32Add)
+			switch typ.wasmStorageType() {
+			case wasmF64:
+				c.memOp(opF64Load, 3, 0)
+			case wasmI64:
+				c.memOp(opI64Load, 3, 0)
+			default:
+				c.memOp(opI32Load, 2, 0)
+			}
+		}
+		loadI64At(keysDataL, kType)
+		wc.emitSetVar(c, keySlot)
+		loadI64At(valsDataL, vType)
+		wc.emitSetVar(c, valSlot)
+
+		wc.loopDepth++
+		prevBD := wc.breakDepth
+		wc.breakDepth = 0
+		if err := wc.emitStmts(c, s.Body); err != nil {
+			return err
+		}
+		wc.breakDepth = prevBD
+		wc.loopDepth--
+
+		c.localGet(iL)
+		c.i32Const(1)
+		c.op(opI32Add)
+		c.localSet(iL)
+		c.br(0)
+		c.op(opEnd)
+		c.op(opEnd)
+		return nil
+	}
 	if lt.kind == wkGrid {
 		gridL := wc.allocLocal(wasmI32)
 		if err := wc.emitExpr(c, s.Iterable, lt); err != nil {
@@ -1306,9 +1428,39 @@ func (wc *wasmCompiler) emitExpr(c *wasmCodeBuf, e Expr, targetType wasmTypeInfo
 					wc.emitGetVar(c, s)
 					return nil
 				}
+			case "key":
+				if s, ok := wc.resolveVar("it.key"); ok {
+					wc.emitGetVar(c, s)
+					return nil
+				}
 			}
 		}
 		if id, ok := ex.Target.(*IdentExpr); ok && wc.modules[id.Name] != nil {
+			if id.Name == "system" {
+				switch ex.Field {
+				case "ok":
+					c.f64Const(0)
+					return nil
+				case "arguments":
+					c.globalGet(wc.sysArgsGlob)
+					c.op(opI32Eqz)
+					c.ifOp(wasmBlockVoid)
+					c.call(wc.rt.impSysArgs)
+					c.globalSet(wc.sysArgsGlob)
+					c.op(opEnd)
+					c.globalGet(wc.sysArgsGlob)
+					return nil
+				case "environment":
+					c.globalGet(wc.sysEnvGlob)
+					c.op(opI32Eqz)
+					c.ifOp(wasmBlockVoid)
+					c.call(wc.rt.impSysEnv)
+					c.globalSet(wc.sysEnvGlob)
+					c.op(opEnd)
+					c.globalGet(wc.sysEnvGlob)
+					return nil
+				}
+			}
 			qual := id.Name + "." + ex.Field
 			if lay := wc.records[qual]; lay != nil {
 				return wc.emitDefaultRecord(c, lay)
@@ -1325,6 +1477,29 @@ func (wc *wasmCompiler) emitExpr(c *wasmCodeBuf, e Expr, targetType wasmTypeInfo
 				c.memOp(opI32Load, 2, 8)
 			}
 			c.op(opF64ConvertI32S)
+			return nil
+		}
+		if recT.kind == wkMapEntry {
+			if err := wc.emitExpr(c, ex.Target, recT); err != nil {
+				return err
+			}
+			var fieldTyp wasmTypeInfo
+			var off uint32
+			if ex.Field == "key" {
+				fieldTyp = wasmTypeInfo{kind: recT.keyKind, name: recT.keyName}
+				off = 0
+			} else {
+				fieldTyp = wasmTypeInfo{kind: recT.elemKind, name: recT.name}
+				off = 8
+			}
+			switch fieldTyp.wasmStorageType() {
+			case wasmF64:
+				c.memOp(opF64Load, 3, off)
+			case wasmI64:
+				c.memOp(opI64Load, 3, off)
+			default:
+				c.memOp(opI32Load, 2, off)
+			}
 			return nil
 		}
 		if recT.kind == wkGridCell {
@@ -1485,6 +1660,39 @@ func (wc *wasmCompiler) emitExpr(c *wasmCodeBuf, e Expr, targetType wasmTypeInfo
 			c.localSet(listTmp)
 		}
 		c.localGet(listTmp)
+		return nil
+
+	case *MapExpr:
+		c.call(wc.rt.fnMapNew)
+		mapTmp := wc.allocLocal(wasmI32)
+		c.localSet(mapTmp)
+		keyName := ex.KeyType
+		if keyName == "" {
+			keyName = "text"
+		}
+		valName := ex.ValType
+		if valName == "" {
+			valName = "text"
+		}
+		kT := wasmTypeInfo{kind: wc.typeKindForName(keyName), name: keyName}
+		vT := wasmTypeInfo{kind: wc.typeKindForName(valName), name: valName}
+		isTextKey := int32(0)
+		if kT.kind == wkText {
+			isTextKey = 1
+		}
+		for _, ent := range ex.Entries {
+			c.localGet(mapTmp)
+			if err := wc.emitExprAsI64(c, ent.Key, kT); err != nil {
+				return err
+			}
+			if err := wc.emitExprAsI64(c, ent.Value, vT); err != nil {
+				return err
+			}
+			c.i32Const(isTextKey)
+			c.call(wc.rt.fnMapInsert)
+			c.localSet(mapTmp)
+		}
+		c.localGet(mapTmp)
 		return nil
 
 	case *GridExpr:
@@ -1770,6 +1978,82 @@ func (wc *wasmCompiler) emitExpr(c *wasmCodeBuf, e Expr, targetType wasmTypeInfo
 			return nil
 		}
 
+		if lt.kind == wkMap {
+			mapLocal := wc.allocLocal(wasmI32)
+			if err := wc.emitExpr(c, ex.Target, lt); err != nil {
+				return err
+			}
+			c.localSet(mapLocal)
+
+			kType := wasmTypeInfo{kind: lt.keyKind, name: lt.keyName}
+			if kType.kind == wkVoid {
+				kType = wasmTypeInfo{kind: wkText}
+			}
+			isTextKey := int32(0)
+			if kType.kind == wkText {
+				isTextKey = 1
+			}
+			idxLocal := wc.allocLocal(wasmI32)
+			c.localGet(mapLocal)
+			if err := wc.emitExprAsI64(c, ex.Index, kType); err != nil {
+				return err
+			}
+			c.i32Const(isTextKey)
+			c.call(wc.rt.fnMapFindIdx)
+			c.localSet(idxLocal)
+
+			resWasmType := targetType.wasmStorageType()
+			if resWasmType == 0 {
+				resWasmType = wasmTypeInfo{kind: lt.elemKind, name: lt.name}.wasmStorageType()
+			}
+			c.localGet(idxLocal)
+			c.i32Const(0)
+			c.op(opI32LtS)
+			if ex.Fallback != nil {
+				c.ifOp(resWasmType)
+				if err := wc.emitExpr(c, ex.Fallback, targetType); err != nil {
+					return err
+				}
+				c.op(opElse)
+				c.localGet(mapLocal)
+				c.memOp(opI32Load, 2, 4)
+				c.memOp(opI32Load, 2, 0)
+				c.localGet(idxLocal)
+				c.i32Const(8)
+				c.op(opI32Mul)
+				c.op(opI32Add)
+				switch resWasmType {
+				case wasmF64:
+					c.memOp(opF64Load, 3, 0)
+				case wasmI64:
+					c.memOp(opI64Load, 3, 0)
+				default:
+					c.memOp(opI32Load, 2, 0)
+				}
+				c.op(opEnd)
+				return nil
+			}
+			c.ifOp(wasmBlockVoid)
+			wc.rt.emitPanicConst(c, "Map key not found")
+			c.op(opEnd)
+			c.localGet(mapLocal)
+			c.memOp(opI32Load, 2, 4)
+			c.memOp(opI32Load, 2, 0)
+			c.localGet(idxLocal)
+			c.i32Const(8)
+			c.op(opI32Mul)
+			c.op(opI32Add)
+			switch resWasmType {
+			case wasmF64:
+				c.memOp(opF64Load, 3, 0)
+			case wasmI64:
+				c.memOp(opI64Load, 3, 0)
+			default:
+				c.memOp(opI32Load, 2, 0)
+			}
+			return nil
+		}
+
 		// Sequence lookup
 		seqLocal := wc.allocLocal(wasmI32)
 		if err := wc.emitExpr(c, ex.Target, lt); err != nil {
@@ -1842,6 +2126,133 @@ func (wc *wasmCompiler) emitExpr(c *wasmCodeBuf, e Expr, targetType wasmTypeInfo
 
 	case *WhereExpr:
 		lt := wc.inferExprTypeWithEnv(ex.Target, wc.curEnvTypes(), "")
+		if lt.kind == wkMap {
+			srcMap := wc.allocLocal(wasmI32)
+			if err := wc.emitExpr(c, ex.Target, lt); err != nil {
+				return err
+			}
+			c.localTee(srcMap)
+			c.memOp(opI32Load, 2, 0)
+			keysListL := wc.allocLocal(wasmI32)
+			c.localTee(keysListL)
+			c.memOp(opI32Load, 2, 4)
+			lenL := wc.allocLocal(wasmI32)
+			c.localSet(lenL)
+			keysDataL := wc.allocLocal(wasmI32)
+			c.localGet(keysListL)
+			c.memOp(opI32Load, 2, 0)
+			c.localSet(keysDataL)
+			valsDataL := wc.allocLocal(wasmI32)
+			c.localGet(srcMap)
+			c.memOp(opI32Load, 2, 4)
+			c.memOp(opI32Load, 2, 0)
+			c.localSet(valsDataL)
+
+			outList := wc.allocLocal(wasmI32)
+			c.i32Const(4)
+			c.call(wc.rt.fnListNew)
+			c.localSet(outList)
+
+			kType := wasmTypeInfo{kind: lt.keyKind, name: lt.keyName}
+			if kType.kind == wkVoid {
+				kType = wasmTypeInfo{kind: wkText}
+			}
+			vType := wasmTypeInfo{kind: lt.elemKind, name: lt.name}
+			if vType.kind == wkVoid {
+				vType = wasmTypeInfo{kind: wkText}
+			}
+			keySlot, valSlot, idxSlot, restoreIt := wc.pushLoopMapItVars(kType, vType)
+			defer restoreIt()
+
+			iL := wc.allocLocal(wasmI32)
+			keyRawL := wc.allocLocal(wasmI64)
+			valRawL := wc.allocLocal(wasmI64)
+			c.i32Const(0)
+			c.localSet(iL)
+			c.block(wasmBlockVoid)
+			c.loop(wasmBlockVoid)
+			c.localGet(iL)
+			c.localGet(lenL)
+			c.op(opI32GeS)
+			c.brIf(1)
+
+			c.localGet(iL)
+			c.i32Const(1)
+			c.op(opI32Add)
+			c.op(opF64ConvertI32S)
+			wc.emitSetVar(c, idxSlot)
+
+			c.localGet(keysDataL)
+			c.localGet(iL)
+			c.i32Const(8)
+			c.op(opI32Mul)
+			c.op(opI32Add)
+			c.memOp(opI64Load, 3, 0)
+			c.localTee(keyRawL)
+			switch kType.wasmStorageType() {
+			case wasmF64:
+				c.op(opF64ReinterpretI64)
+			case wasmI32:
+				c.op(opI32WrapI64)
+			}
+			wc.emitSetVar(c, keySlot)
+
+			c.localGet(valsDataL)
+			c.localGet(iL)
+			c.i32Const(8)
+			c.op(opI32Mul)
+			c.op(opI32Add)
+			c.memOp(opI64Load, 3, 0)
+			c.localTee(valRawL)
+			switch vType.wasmStorageType() {
+			case wasmF64:
+				c.op(opF64ReinterpretI64)
+			case wasmI32:
+				c.op(opI32WrapI64)
+			}
+			wc.emitSetVar(c, valSlot)
+
+			c.i32Const(1)
+			condLocal := wc.allocLocal(wasmI32)
+			c.localSet(condLocal)
+			for _, cond := range ex.Conditions {
+				c.localGet(condLocal)
+				c.ifOp(wasmBlockVoid)
+				if err := wc.emitExpr(c, cond, wasmTypeInfo{kind: wkCond}); err != nil {
+					return err
+				}
+				c.localSet(condLocal)
+				c.op(opEnd)
+			}
+			c.localGet(condLocal)
+			c.ifOp(wasmBlockVoid)
+			entryPtr := wc.allocLocal(wasmI32)
+			c.i32Const(16)
+			c.call(wc.rt.fnAlloc)
+			c.localTee(entryPtr)
+			c.localGet(keyRawL)
+			c.memOp(opI64Store, 3, 0)
+			c.localGet(entryPtr)
+			c.localGet(valRawL)
+			c.memOp(opI64Store, 3, 8)
+			c.localGet(outList)
+			c.localGet(entryPtr)
+			c.op(opI64ExtendI32U)
+			c.call(wc.rt.fnListPush)
+			c.localSet(outList)
+			c.op(opEnd)
+
+			c.localGet(iL)
+			c.i32Const(1)
+			c.op(opI32Add)
+			c.localSet(iL)
+			c.br(0)
+			c.op(opEnd)
+			c.op(opEnd)
+
+			c.localGet(outList)
+			return nil
+		}
 		if lt.kind == wkGrid {
 			srcGrid := wc.allocLocal(wasmI32)
 			if err := wc.emitExpr(c, ex.Target, lt); err != nil {
@@ -2059,6 +2470,114 @@ func (wc *wasmCompiler) emitExpr(c *wasmCodeBuf, e Expr, targetType wasmTypeInfo
 
 	case *ProjectExpr:
 		lt := wc.inferExprTypeWithEnv(ex.Source, wc.curEnvTypes(), "")
+		if lt.kind == wkMap {
+			srcMap := wc.allocLocal(wasmI32)
+			if err := wc.emitExpr(c, ex.Source, lt); err != nil {
+				return err
+			}
+			c.localTee(srcMap)
+			c.memOp(opI32Load, 2, 0)
+			keysListL := wc.allocLocal(wasmI32)
+			c.localTee(keysListL)
+			c.memOp(opI32Load, 2, 4)
+			lenL := wc.allocLocal(wasmI32)
+			c.localSet(lenL)
+			keysDataL := wc.allocLocal(wasmI32)
+			c.localGet(keysListL)
+			c.memOp(opI32Load, 2, 0)
+			c.localSet(keysDataL)
+			valsDataL := wc.allocLocal(wasmI32)
+			c.localGet(srcMap)
+			c.memOp(opI32Load, 2, 4)
+			c.memOp(opI32Load, 2, 0)
+			c.localSet(valsDataL)
+
+			outList := wc.allocLocal(wasmI32)
+			c.i32Const(4)
+			c.call(wc.rt.fnListNew)
+			c.localSet(outList)
+
+			kType := wasmTypeInfo{kind: lt.keyKind, name: lt.keyName}
+			if kType.kind == wkVoid {
+				kType = wasmTypeInfo{kind: wkText}
+			}
+			vType := wasmTypeInfo{kind: lt.elemKind, name: lt.name}
+			if vType.kind == wkVoid {
+				vType = wasmTypeInfo{kind: wkText}
+			}
+			keySlot, valSlot, idxSlot, restoreIt := wc.pushLoopMapItVars(kType, vType)
+			defer restoreIt()
+
+			projEnv := wc.curEnvTypes()
+			projEnv["it"] = wasmTypeInfo{kind: wkMapEntry, name: lt.name, elemKind: lt.elemKind, keyKind: lt.keyKind, keyName: lt.keyName}
+			projEnv["it.index"] = wasmTypeInfo{kind: wkNum}
+			bodyType := wc.inferExprTypeWithEnv(ex.Body, projEnv, "")
+			if bodyType.kind == wkVoid {
+				bodyType.kind = wkNum
+			}
+
+			iL := wc.allocLocal(wasmI32)
+			c.i32Const(0)
+			c.localSet(iL)
+			c.block(wasmBlockVoid)
+			c.loop(wasmBlockVoid)
+			c.localGet(iL)
+			c.localGet(lenL)
+			c.op(opI32GeS)
+			c.brIf(1)
+
+			c.localGet(iL)
+			c.i32Const(1)
+			c.op(opI32Add)
+			c.op(opF64ConvertI32S)
+			wc.emitSetVar(c, idxSlot)
+
+			c.localGet(keysDataL)
+			c.localGet(iL)
+			c.i32Const(8)
+			c.op(opI32Mul)
+			c.op(opI32Add)
+			c.memOp(opI64Load, 3, 0)
+			switch kType.wasmStorageType() {
+			case wasmF64:
+				c.op(opF64ReinterpretI64)
+			case wasmI32:
+				c.op(opI32WrapI64)
+			}
+			wc.emitSetVar(c, keySlot)
+
+			c.localGet(valsDataL)
+			c.localGet(iL)
+			c.i32Const(8)
+			c.op(opI32Mul)
+			c.op(opI32Add)
+			c.memOp(opI64Load, 3, 0)
+			switch vType.wasmStorageType() {
+			case wasmF64:
+				c.op(opF64ReinterpretI64)
+			case wasmI32:
+				c.op(opI32WrapI64)
+			}
+			wc.emitSetVar(c, valSlot)
+
+			c.localGet(outList)
+			if err := wc.emitExprAsI64(c, ex.Body, bodyType); err != nil {
+				return err
+			}
+			c.call(wc.rt.fnListPush)
+			c.localSet(outList)
+
+			c.localGet(iL)
+			c.i32Const(1)
+			c.op(opI32Add)
+			c.localSet(iL)
+			c.br(0)
+			c.op(opEnd)
+			c.op(opEnd)
+
+			c.localGet(outList)
+			return nil
+		}
 		if lt.kind == wkGrid {
 			srcGrid := wc.allocLocal(wasmI32)
 			if err := wc.emitExpr(c, ex.Source, lt); err != nil {
@@ -2276,6 +2795,114 @@ func (wc *wasmCompiler) emitExpr(c *wasmCodeBuf, e Expr, targetType wasmTypeInfo
 
 	case *QuantifierExpr:
 		lt := wc.inferExprTypeWithEnv(ex.Source, wc.curEnvTypes(), "")
+		if lt.kind == wkMap {
+			srcMap := wc.allocLocal(wasmI32)
+			if err := wc.emitExpr(c, ex.Source, lt); err != nil {
+				return err
+			}
+			c.localTee(srcMap)
+			c.memOp(opI32Load, 2, 0)
+			keysListL := wc.allocLocal(wasmI32)
+			c.localTee(keysListL)
+			c.memOp(opI32Load, 2, 4)
+			lenL := wc.allocLocal(wasmI32)
+			c.localSet(lenL)
+			keysDataL := wc.allocLocal(wasmI32)
+			c.localGet(keysListL)
+			c.memOp(opI32Load, 2, 0)
+			c.localSet(keysDataL)
+			valsDataL := wc.allocLocal(wasmI32)
+			c.localGet(srcMap)
+			c.memOp(opI32Load, 2, 4)
+			c.memOp(opI32Load, 2, 0)
+			c.localSet(valsDataL)
+
+			resLocal := wc.allocLocal(wasmI32)
+			if ex.Kind == "none" {
+				c.i32Const(1)
+			} else {
+				c.i32Const(0)
+			}
+			c.localSet(resLocal)
+
+			kType := wasmTypeInfo{kind: lt.keyKind, name: lt.keyName}
+			if kType.kind == wkVoid {
+				kType = wasmTypeInfo{kind: wkText}
+			}
+			vType := wasmTypeInfo{kind: lt.elemKind, name: lt.name}
+			if vType.kind == wkVoid {
+				vType = wasmTypeInfo{kind: wkText}
+			}
+			keySlot, valSlot, idxSlot, restoreIt := wc.pushLoopMapItVars(kType, vType)
+			defer restoreIt()
+
+			iL := wc.allocLocal(wasmI32)
+			c.i32Const(0)
+			c.localSet(iL)
+			c.block(wasmBlockVoid)
+			c.loop(wasmBlockVoid)
+			c.localGet(iL)
+			c.localGet(lenL)
+			c.op(opI32GeS)
+			c.brIf(1)
+
+			c.localGet(iL)
+			c.i32Const(1)
+			c.op(opI32Add)
+			c.op(opF64ConvertI32S)
+			wc.emitSetVar(c, idxSlot)
+
+			c.localGet(keysDataL)
+			c.localGet(iL)
+			c.i32Const(8)
+			c.op(opI32Mul)
+			c.op(opI32Add)
+			c.memOp(opI64Load, 3, 0)
+			switch kType.wasmStorageType() {
+			case wasmF64:
+				c.op(opF64ReinterpretI64)
+			case wasmI32:
+				c.op(opI32WrapI64)
+			}
+			wc.emitSetVar(c, keySlot)
+
+			c.localGet(valsDataL)
+			c.localGet(iL)
+			c.i32Const(8)
+			c.op(opI32Mul)
+			c.op(opI32Add)
+			c.memOp(opI64Load, 3, 0)
+			switch vType.wasmStorageType() {
+			case wasmF64:
+				c.op(opF64ReinterpretI64)
+			case wasmI32:
+				c.op(opI32WrapI64)
+			}
+			wc.emitSetVar(c, valSlot)
+
+			if err := wc.emitExpr(c, ex.Cond, wasmTypeInfo{kind: wkCond}); err != nil {
+				return err
+			}
+			c.ifOp(wasmBlockVoid)
+			if ex.Kind == "none" {
+				c.i32Const(0)
+			} else {
+				c.i32Const(1)
+			}
+			c.localSet(resLocal)
+			c.br(2)
+			c.op(opEnd)
+
+			c.localGet(iL)
+			c.i32Const(1)
+			c.op(opI32Add)
+			c.localSet(iL)
+			c.br(0)
+			c.op(opEnd)
+			c.op(opEnd)
+			c.localGet(resLocal)
+			return nil
+		}
 		if lt.kind == wkGrid {
 			srcGrid := wc.allocLocal(wasmI32)
 			if err := wc.emitExpr(c, ex.Source, lt); err != nil {
@@ -2495,6 +3122,32 @@ func (wc *wasmCompiler) emitExpr(c *wasmCodeBuf, e Expr, targetType wasmTypeInfo
 			return nil
 		}
 		if ex.Index != nil {
+			if lt.kind == wkMap {
+				kT := wasmTypeInfo{kind: lt.keyKind, name: lt.keyName}
+				if kT.kind == wkVoid {
+					kT = wasmTypeInfo{kind: wkText}
+				}
+				vT := wasmTypeInfo{kind: lt.elemKind, name: lt.name}
+				if vT.kind == wkVoid {
+					vT = wasmTypeInfo{kind: wkText}
+				}
+				isTextKey := int32(0)
+				if kT.kind == wkText {
+					isTextKey = 1
+				}
+				if err := wc.emitExpr(c, ex.Target, lt); err != nil {
+					return err
+				}
+				if err := wc.emitExprAsI64(c, ex.Index, kT); err != nil {
+					return err
+				}
+				if err := wc.emitExprAsI64(c, ex.Val, vT); err != nil {
+					return err
+				}
+				c.i32Const(isTextKey)
+				c.call(wc.rt.fnMapUpdate)
+				return nil
+			}
 			if err := wc.emitExpr(c, ex.Target, lt); err != nil {
 				return err
 			}
@@ -3638,7 +4291,126 @@ func (wc *wasmCompiler) extractUnionRecordNarrow(cond Expr) (string, string, boo
 	return varName, typeName, true
 }
 
+func (wc *wasmCompiler) emitLoadCall(c *wasmCodeBuf, pathExpr Expr, isBytes bool, fallback Expr) error {
+	pathL := wc.allocLocal(wasmI64)
+	if err := wc.emitExpr(c, pathExpr, wasmTypeInfo{kind: wkText}); err != nil {
+		return err
+	}
+	c.localSet(pathL)
+
+	statusPtr := wc.allocLocal(wasmI32)
+	c.i32Const(16)
+	c.call(wc.rt.fnAlloc)
+	c.localSet(statusPtr)
+
+	c.localGet(pathL)
+	emitUnpackPtr(c)
+	c.localGet(pathL)
+	emitUnpackLen(c)
+	if isBytes {
+		c.i32Const(1)
+	} else {
+		c.i32Const(0)
+	}
+	c.localGet(statusPtr)
+	c.call(wc.rt.impLoadFile)
+	resL := wc.allocLocal(wasmI64)
+	c.localSet(resL)
+
+	statusL := wc.allocLocal(wasmI32)
+	c.localGet(statusPtr)
+	c.memOp(opI32Load, 2, 0)
+	c.localTee(statusL)
+	c.i32Const(2)
+	c.op(opI32Eq)
+	c.ifOp(wasmBlockVoid)
+	errTxt := wc.allocLocal(wasmI64)
+	c.localGet(statusPtr)
+	c.memOp(opI64Load, 3, 8)
+	c.localTee(errTxt)
+	emitUnpackPtr(c)
+	c.localGet(errTxt)
+	emitUnpackLen(c)
+	c.call(wc.rt.impPanic)
+	c.op(opUnreachable)
+	c.op(opEnd)
+
+	resWasm := wasmI64
+	outType := wasmTypeInfo{kind: wkText}
+	if isBytes {
+		resWasm = wasmI32
+		outType = wasmTypeInfo{kind: wkList, name: "number", elemKind: wkNum}
+	}
+
+	c.localGet(statusL)
+	c.i32Const(0)
+	c.op(opI32Ne)
+	c.ifOp(resWasm)
+	if fallback != nil {
+		if err := wc.emitExpr(c, fallback, outType); err != nil {
+			return err
+		}
+	} else {
+		errTxt2 := wc.allocLocal(wasmI64)
+		c.localGet(statusPtr)
+		c.memOp(opI64Load, 3, 8)
+		c.localTee(errTxt2)
+		emitUnpackPtr(c)
+		c.localGet(errTxt2)
+		emitUnpackLen(c)
+		c.call(wc.rt.impPanic)
+		c.op(opUnreachable)
+		if isBytes {
+			c.i32Const(0)
+		} else {
+			c.i64Const(0)
+		}
+	}
+	c.op(opElse)
+	c.localGet(resL)
+	if isBytes {
+		c.op(opI32WrapI64)
+	}
+	c.op(opEnd)
+	return nil
+}
+
+func (wc *wasmCompiler) emitSaveCall(c *wasmCodeBuf, pathExpr, dataExpr Expr, isBytes bool) error {
+	pathL := wc.allocLocal(wasmI64)
+	if err := wc.emitExpr(c, pathExpr, wasmTypeInfo{kind: wkText}); err != nil {
+		return err
+	}
+	c.localSet(pathL)
+
+	c.localGet(pathL)
+	emitUnpackPtr(c)
+	c.localGet(pathL)
+	emitUnpackLen(c)
+	if isBytes {
+		if err := wc.emitExpr(c, dataExpr, wasmTypeInfo{kind: wkList, name: "number", elemKind: wkNum}); err != nil {
+			return err
+		}
+		c.op(opI64ExtendI32U)
+		c.i32Const(1)
+	} else {
+		if err := wc.emitExpr(c, dataExpr, wasmTypeInfo{kind: wkText}); err != nil {
+			return err
+		}
+		c.i32Const(0)
+	}
+	c.call(wc.rt.impSaveFile)
+	return nil
+}
+
 func (wc *wasmCompiler) emitCastExpr(c *wasmCodeBuf, ex *CastExpr) error {
+	if call, isCall := ex.Target.(*CallExpr); isCall && call.Module == "" {
+		if call.Callee == "load" && len(call.Args) == 1 {
+			return wc.emitLoadCall(c, call.Args[0], ex.TypeName == "bytes", ex.Fallback)
+		}
+		if call.Callee == "save" && len(call.Args) == 2 {
+			return wc.emitSaveCall(c, call.Args[0], call.Args[1], ex.TypeName == "bytes")
+		}
+	}
 	if ex.TypeName == "text" {
 		vt := wc.inferExprTypeWithEnv(ex.Target, wc.curEnvTypes(), "")
 		if err := wc.emitExpr(c, ex.Target, vt); err != nil {
@@ -4043,6 +4815,55 @@ func (wc *wasmCompiler) emitCallExpr(c *wasmCodeBuf, ex *CallExpr) error {
 			return nil
 		}
 	}
+	if ex.Module == "system" {
+		switch ex.Callee {
+		case "exit":
+			at := wc.inferExprTypeWithEnv(ex.Args[0], wc.curEnvTypes(), "")
+			if at.kind == wkNum {
+				if err := wc.emitExpr(c, ex.Args[0], wasmTypeInfo{kind: wkNum}); err != nil {
+					return err
+				}
+				c.call(wc.rt.impSysExitCode)
+			} else {
+				msgL := wc.allocLocal(wasmI64)
+				if err := wc.emitExpr(c, ex.Args[0], wasmTypeInfo{kind: wkText}); err != nil {
+					return err
+				}
+				c.localTee(msgL)
+				emitUnpackPtr(c)
+				c.localGet(msgL)
+				emitUnpackLen(c)
+				c.call(wc.rt.impSysExitMsg)
+			}
+			c.op(opUnreachable)
+			return nil
+		case "run":
+			cmdL := wc.allocLocal(wasmI32)
+			if err := wc.emitExpr(c, ex.Args[0], wasmTypeInfo{kind: wkRec, name: "system.command"}); err != nil {
+				return err
+			}
+			c.localSet(cmdL)
+			repL := wc.allocLocal(wasmI32)
+			c.i32Const(24)
+			c.call(wc.rt.fnAlloc)
+			c.localTee(repL)
+			c.localGet(cmdL)
+			c.localGet(repL)
+			c.call(wc.rt.impSysRun)
+			return nil
+		case "remove":
+			pL := wc.allocLocal(wasmI64)
+			if err := wc.emitExpr(c, ex.Args[0], wasmTypeInfo{kind: wkText}); err != nil {
+				return err
+			}
+			c.localTee(pL)
+			emitUnpackPtr(c)
+			c.localGet(pL)
+			emitUnpackLen(c)
+			c.call(wc.rt.impSysRemove)
+			return nil
+		}
+	}
 	if ex.Module == "random" {
 		switch ex.Callee {
 		case "roll":
@@ -4155,6 +4976,92 @@ func (wc *wasmCompiler) emitCallExpr(c *wasmCodeBuf, ex *CallExpr) error {
 				c.op(opF64Max)
 			}
 			return nil
+		case "ask":
+			pL := wc.allocLocal(wasmI64)
+			if err := wc.emitExpr(c, ex.Args[0], wasmTypeInfo{kind: wkText}); err != nil {
+				return err
+			}
+			c.localTee(pL)
+			emitUnpackPtr(c)
+			c.localGet(pL)
+			emitUnpackLen(c)
+			c.call(wc.rt.impAsk)
+			return nil
+		case "load":
+			return wc.emitLoadCall(c, ex.Args[0], false, nil)
+		case "save":
+			return wc.emitSaveCall(c, ex.Args[0], ex.Args[1], false)
+		case "insert", "update":
+			mt := wc.inferExprTypeWithEnv(ex.Args[0], wc.curEnvTypes(), "")
+			kT := wasmTypeInfo{kind: mt.keyKind, name: mt.keyName}
+			if kT.kind == wkVoid {
+				kT = wasmTypeInfo{kind: wkText}
+			}
+			vT := wasmTypeInfo{kind: mt.elemKind, name: mt.name}
+			if vT.kind == wkVoid {
+				vT = wasmTypeInfo{kind: wkText}
+			}
+			isTextKey := int32(0)
+			if kT.kind == wkText {
+				isTextKey = 1
+			}
+			if err := wc.emitExpr(c, ex.Args[0], mt); err != nil {
+				return err
+			}
+			if err := wc.emitExprAsI64(c, ex.Args[1], kT); err != nil {
+				return err
+			}
+			if err := wc.emitExprAsI64(c, ex.Args[2], vT); err != nil {
+				return err
+			}
+			c.i32Const(isTextKey)
+			if ex.Callee == "insert" {
+				c.call(wc.rt.fnMapInsert)
+			} else {
+				c.call(wc.rt.fnMapUpdate)
+			}
+			return nil
+		case "exclude":
+			mt := wc.inferExprTypeWithEnv(ex.Args[0], wc.curEnvTypes(), "")
+			kT := wasmTypeInfo{kind: mt.keyKind, name: mt.keyName}
+			if kT.kind == wkVoid {
+				kT = wasmTypeInfo{kind: wkText}
+			}
+			isTextKey := int32(0)
+			if kT.kind == wkText {
+				isTextKey = 1
+			}
+			if err := wc.emitExpr(c, ex.Args[0], mt); err != nil {
+				return err
+			}
+			if err := wc.emitExprAsI64(c, ex.Args[1], kT); err != nil {
+				return err
+			}
+			c.i32Const(isTextKey)
+			c.call(wc.rt.fnMapExclude)
+			return nil
+		case "merge":
+			mt := wc.inferExprTypeWithEnv(ex.Args[0], wc.curEnvTypes(), "")
+			isTextKey := int32(0)
+			if mt.keyKind == wkText || mt.keyKind == wkVoid {
+				isTextKey = 1
+			}
+			if err := wc.emitExpr(c, ex.Args[0], mt); err != nil {
+				return err
+			}
+			if err := wc.emitExpr(c, ex.Args[1], mt); err != nil {
+				return err
+			}
+			c.i32Const(isTextKey)
+			c.call(wc.rt.fnMapMerge)
+			return nil
+		case "keys":
+			mt := wc.inferExprTypeWithEnv(ex.Args[0], wc.curEnvTypes(), "")
+			if err := wc.emitExpr(c, ex.Args[0], mt); err != nil {
+				return err
+			}
+			c.memOp(opI32Load, 2, 0)
+			return nil
 		case "size":
 			at := wc.inferExprTypeWithEnv(ex.Args[0], wc.curEnvTypes(), "")
 			if err := wc.emitExpr(c, ex.Args[0], at); err != nil {
@@ -4165,6 +5072,9 @@ func (wc *wasmCompiler) emitCallExpr(c *wasmCodeBuf, ex *CallExpr) error {
 				c.op(opF64ConvertI32U)
 			} else if at.kind == wkGrid {
 				c.call(wc.rt.fnGridSize)
+			} else if at.kind == wkMap {
+				c.memOp(opI32Load, 2, 0)
+				c.call(wc.rt.fnListLen)
 			} else {
 				c.call(wc.rt.fnListLen)
 			}
@@ -4425,6 +5335,27 @@ func (wc *wasmCompiler) emitCallExpr(c *wasmCodeBuf, ex *CallExpr) error {
 			return nil
 		case "contains":
 			cType := wc.inferExprTypeWithEnv(ex.Args[0], wc.curEnvTypes(), "")
+			if cType.kind == wkMap {
+				kT := wasmTypeInfo{kind: cType.keyKind, name: cType.keyName}
+				if kT.kind == wkVoid {
+					kT = wasmTypeInfo{kind: wkText}
+				}
+				isTextKey := int32(0)
+				if kT.kind == wkText {
+					isTextKey = 1
+				}
+				if err := wc.emitExpr(c, ex.Args[0], cType); err != nil {
+					return err
+				}
+				if err := wc.emitExprAsI64(c, ex.Args[1], kT); err != nil {
+					return err
+				}
+				c.i32Const(isTextKey)
+				c.call(wc.rt.fnMapFindIdx)
+				c.i32Const(0)
+				c.op(opI32GeS)
+				return nil
+			}
 			if cType.kind == wkGrid {
 				if err := wc.emitExpr(c, ex.Args[0], cType); err != nil {
 					return err

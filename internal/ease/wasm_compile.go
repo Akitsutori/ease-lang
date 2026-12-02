@@ -20,12 +20,16 @@ const (
 	wkUnion                // i32 ptr to [tag: i32, pad: i32, payload: i64]
 	wkGrid                 // i32 ptr to grid header [dataPtr: i32 @0, width: i32 @4, height: i32 @8]
 	wkGridCell             // i32 ptr to 24-byte struct [x: f64 @0, y: f64 @8, val: i64 @16]
+	wkMap                  // i32 ptr to map header [keysListPtr: i32 @0, valsListPtr: i32 @4]
+	wkMapEntry             // i32 ptr to 16-byte struct [key: i64 @0, val: i64 @8]
 )
 
 type wasmTypeInfo struct {
 	kind     wasmValKind
-	name     string // record, union, or list elem type
+	name     string // record, union, or list/grid/map value type
 	elemKind wasmValKind
+	keyKind  wasmValKind
+	keyName  string
 }
 
 func (wt wasmTypeInfo) wasmStorageType() byte {
@@ -34,7 +38,7 @@ func (wt wasmTypeInfo) wasmStorageType() byte {
 		return wasmF64
 	case wkText:
 		return wasmI64
-	case wkCond, wkRec, wkList, wkUnion, wkGrid, wkGridCell:
+	case wkCond, wkRec, wkList, wkUnion, wkGrid, wkGridCell, wkMap, wkMapEntry:
 		return wasmI32
 	default:
 		return wasmI64
@@ -110,6 +114,11 @@ type wasmCompiler struct {
 	activeGlobal     uint32
 	frameIdxGlob     uint32
 	screenOpenedGlob uint32
+
+	// Native CLI host caches
+	allowHostCLI bool
+	sysArgsGlob  uint32
+	sysEnvGlob   uint32
 }
 
 // BuildWasmBundleFromFile compiles an Ease entry file and writes index.html, ease_host.js, and app.wasm into outDir.
@@ -133,8 +142,18 @@ func BuildWasmBundleFromFile(source, filePath, outDir string) error {
 	return nil
 }
 
-// CompileProgramToWasm parses, validates, and compiles an Ease program directly to a WASM 1.0 binary.
+// CompileProgramToWasm parses, validates, and compiles an Ease program directly to a WASM 1.0 binary (browser target).
 func CompileProgramToWasm(source, filePath string) ([]byte, error) {
+	return compileProgramToWasmWithOpts(source, filePath, false)
+}
+
+// CompileProgramToWasmForHost parses, validates, and compiles an Ease program directly to a WASM 1.0 binary
+// with native CLI host imports ('system', 'load', 'save', 'ask', 'map') enabled.
+func CompileProgramToWasmForHost(source, filePath string) ([]byte, error) {
+	return compileProgramToWasmWithOpts(source, filePath, true)
+}
+
+func compileProgramToWasmWithOpts(source, filePath string, allowHostCLI bool) ([]byte, error) {
 	var prog *Program
 	var err error
 	if filePath != "" {
@@ -145,12 +164,12 @@ func CompileProgramToWasm(source, filePath string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := validateWasmTargetSupported(prog, source); err != nil {
+	if err := validateWasmTargetSupported(prog, source, allowHostCLI); err != nil {
 		return nil, err
 	}
 
 	mod := newWasmModule(wasmStaticBase, 4) // 256 KB initial memory
-	rt := newWasmRuntime(mod)
+	rt := newWasmRuntime(mod, allowHostCLI)
 	wc := &wasmCompiler{
 		prog:          prog,
 		mod:           mod,
@@ -163,6 +182,7 @@ func CompileProgramToWasm(source, filePath string) ([]byte, error) {
 		funcs:         make(map[string]*wasmFuncInfo),
 		globals:       make(map[string]wasmVarSlot),
 		modules:       make(map[string]*Program),
+		allowHostCLI:  allowHostCLI,
 	}
 
 	if err := wc.compile(); err != nil {
@@ -171,11 +191,11 @@ func CompileProgramToWasm(source, filePath string) ([]byte, error) {
 	return mod.emit(), nil
 }
 
-func validateWasmTargetSupported(prog *Program, source string) error {
+func validateWasmTargetSupported(prog *Program, source string, allowHostCLI bool) error {
 	for _, imp := range prog.Imports {
 		if !imp.IsFileImport {
 			switch imp.Name {
-			case "network", "system":
+			case "network":
 				return newError(
 					"CompileError",
 					imp.Line,
@@ -184,15 +204,28 @@ func validateWasmTargetSupported(prog *Program, source string) error {
 					fmt.Sprintf("Module %q is not supported for '--target wasm'", imp.Name),
 					"Browser WASM builds support 'screen', 'random', 'synth', and local './file.ease' modules.",
 				)
+			case "system":
+				if !allowHostCLI {
+					return newError(
+						"CompileError",
+						imp.Line,
+						imp.Col,
+						source,
+						fmt.Sprintf("Module %q is not supported for '--target wasm'", imp.Name),
+						"Browser WASM builds support 'screen', 'random', 'synth', and local './file.ease' modules.",
+					)
+				}
 			}
 		} else if imp.ModuleProg != nil {
-			if err := validateWasmTargetSupported(imp.ModuleProg, imp.ModuleSource); err != nil {
+			if err := validateWasmTargetSupported(imp.ModuleProg, imp.ModuleSource, allowHostCLI); err != nil {
 				return err
 			}
 		}
 	}
 	for _, fn := range prog.Functions {
-		if strings.HasPrefix(fn.ReturnType, "set<") || strings.HasPrefix(fn.ReturnType, "bag<") || strings.HasPrefix(fn.ReturnType, "map<") {
+		isSetOrBag := strings.HasPrefix(fn.ReturnType, "set<") || strings.HasPrefix(fn.ReturnType, "bag<")
+		isMap := strings.HasPrefix(fn.ReturnType, "map<")
+		if isSetOrBag || (!allowHostCLI && isMap) {
 			return newError(
 				"CompileError",
 				fn.ReturnTypeLine,
@@ -211,33 +244,40 @@ func validateWasmTargetSupported(prog *Program, source string) error {
 		switch ex := e.(type) {
 		case *CallExpr:
 			if ex.Module == "" && (ex.Callee == "load" || ex.Callee == "save") {
-				unsupportedErr = newError(
-					"CompileError",
-					ex.Line,
-					ex.Col,
-					source,
-					fmt.Sprintf("'%s' file I/O is not supported for '--target wasm'", ex.Callee),
-					"Remove local filesystem 'load'/'save' calls when targeting browser WASM.",
-				)
+				if !allowHostCLI {
+					unsupportedErr = newError(
+						"CompileError",
+						ex.Line,
+						ex.Col,
+						source,
+						fmt.Sprintf("'%s' file I/O is not supported for '--target wasm'", ex.Callee),
+						"Remove local filesystem 'load'/'save' calls when targeting browser WASM.",
+					)
+				}
 			} else if ex.Module == "" && (ex.Callee == "include" || ex.Callee == "exclude" || ex.Callee == "merge" || ex.Callee == "insert" || ex.Callee == "keys") {
-				unsupportedErr = newError(
-					"CompileError",
-					ex.Line,
-					ex.Col,
-					source,
-					fmt.Sprintf("'%s' (set/bag/map) is not supported for '--target wasm'", ex.Callee),
-					"Use 'sequence' operations when targeting browser WASM.",
-				)
+				isMapOp := ex.Callee == "insert" || ex.Callee == "keys" || ex.Callee == "exclude" || ex.Callee == "merge"
+				if !allowHostCLI || !isMapOp {
+					unsupportedErr = newError(
+						"CompileError",
+						ex.Line,
+						ex.Col,
+						source,
+						fmt.Sprintf("'%s' (set/bag/map) is not supported for '--target wasm'", ex.Callee),
+						"Use 'sequence' operations when targeting browser WASM.",
+					)
+				}
 			}
 		case *MapExpr:
-			unsupportedErr = newError(
-				"CompileError",
-				ex.Line,
-				ex.Col,
-				source,
-				"'map' container is not supported for '--target wasm'",
-				"Use 'sequence' when targeting browser WASM.",
-			)
+			if !allowHostCLI {
+				unsupportedErr = newError(
+					"CompileError",
+					ex.Line,
+					ex.Col,
+					source,
+					"'map' container is not supported for '--target wasm'",
+					"Use 'sequence' when targeting browser WASM.",
+				)
+			}
 		case *SequenceExpr:
 			if ex.ContainerKind() == "set" || ex.ContainerKind() == "bag" {
 				unsupportedErr = newError(
@@ -261,7 +301,7 @@ func validateWasmTargetSupported(prog *Program, source string) error {
 				)
 			}
 		case *CastExpr:
-			if ex.TypeName == "set" || ex.TypeName == "bag" || ex.MapKeyType != "" {
+			if ex.TypeName == "set" || ex.TypeName == "bag" || (!allowHostCLI && ex.MapKeyType != "") {
 				unsupportedErr = newError(
 					"CompileError",
 					ex.TypeLine,
@@ -278,6 +318,10 @@ func validateWasmTargetSupported(prog *Program, source string) error {
 
 func (wc *wasmCompiler) compile() error {
 	wc.screenOpenedGlob = wc.mod.addGlobal(wasmI32, true, opI32Const, 0)
+	if wc.allowHostCLI {
+		wc.sysArgsGlob = wc.mod.addGlobal(wasmI32, true, opI32Const, 0)
+		wc.sysEnvGlob = wc.mod.addGlobal(wasmI32, true, opI32Const, 0)
+	}
 	wc.collectDecls()
 	wc.rt.emitAllBodies()
 	wc.emitPresentSceneHelper()
@@ -311,8 +355,11 @@ func (wc *wasmCompiler) collectDecls() {
 				wc.registerDef(alias+"."+d.Name, d)
 			}
 			for _, fn := range imp.ModuleProg.Functions {
-				if fn.Name == "open" || fn.Name == "present" || fn.Name == "clear" || fn.Name == "draw" || fn.Name == "show" || fn.Name == "roll" || fn.Name == "pick" || fn.Name == "shuffle" || fn.Name == "play" || fn.Name == "stop" {
-					if !imp.IsFileImport {
+				if !imp.IsFileImport {
+					if imp.Name == "system" && (fn.Name == "exit" || fn.Name == "run" || fn.Name == "remove") {
+						continue
+					}
+					if fn.Name == "open" || fn.Name == "present" || fn.Name == "clear" || fn.Name == "draw" || fn.Name == "show" || fn.Name == "roll" || fn.Name == "pick" || fn.Name == "shuffle" || fn.Name == "play" || fn.Name == "stop" {
 						continue
 					}
 				}
@@ -497,6 +544,12 @@ func (wc *wasmCompiler) inferFuncSig(fi *wasmFuncInfo, finalize bool) {
 			elemName := qualify(fi.decl.ReturnElemType)
 			if strings.HasPrefix(fi.decl.ReturnType, "grid<") {
 				fi.retType = wasmTypeInfo{kind: wkGrid, name: elemName, elemKind: wc.typeKindForName(elemName)}
+			} else if strings.HasPrefix(fi.decl.ReturnType, "map<") {
+				keyName := qualify(fi.decl.ReturnKeyType)
+				if keyName == "" {
+					keyName = "text"
+				}
+				fi.retType = wasmTypeInfo{kind: wkMap, name: elemName, elemKind: wc.typeKindForName(elemName), keyKind: wc.typeKindForName(keyName), keyName: keyName}
 			} else {
 				fi.retType = wasmTypeInfo{kind: wkList, name: elemName, elemKind: wc.typeKindForName(elemName)}
 			}
@@ -798,6 +851,16 @@ func (wc *wasmCompiler) inferExprTypeWithEnv(e Expr, env map[string]wasmTypeInfo
 		}
 		if id, ok := ex.Target.(*IdentExpr); ok {
 			if wc.modules[id.Name] != nil {
+				if id.Name == "system" {
+					switch ex.Field {
+					case "ok":
+						return wasmTypeInfo{kind: wkNum}
+					case "arguments":
+						return wasmTypeInfo{kind: wkList, name: "text", elemKind: wkText}
+					case "environment":
+						return wasmTypeInfo{kind: wkMap, name: "text", elemKind: wkText, keyKind: wkText, keyName: "text"}
+					}
+				}
 				qual := id.Name + "." + ex.Field
 				if wc.records[qual] != nil {
 					return wasmTypeInfo{kind: wkRec, name: qual}
@@ -830,6 +893,14 @@ func (wc *wasmCompiler) inferExprTypeWithEnv(e Expr, env map[string]wasmTypeInfo
 				return wasmTypeInfo{kind: wc.typeKindForName(innerName), name: innerName}
 			}
 		}
+		if t.kind == wkMapEntry {
+			switch ex.Field {
+			case "key":
+				return wasmTypeInfo{kind: t.keyKind, name: t.keyName}
+			case "value":
+				return wasmTypeInfo{kind: t.elemKind, name: t.name}
+			}
+		}
 	case *WithExpr:
 		return wc.inferExprTypeWithEnv(ex.Base, env, modPrefix)
 	case *TypedSequenceExpr:
@@ -840,6 +911,22 @@ func (wc *wasmCompiler) inferExprTypeWithEnv(e Expr, env map[string]wasmTypeInfo
 			return wasmTypeInfo{kind: wkList, name: et.name, elemKind: et.kind}
 		}
 		return wasmTypeInfo{kind: wkList, elemKind: wkNum}
+	case *MapExpr:
+		keyName := ex.KeyType
+		if keyName == "" {
+			keyName = "text"
+		}
+		valName := ex.ValType
+		if valName == "" {
+			valName = "text"
+		}
+		return wasmTypeInfo{
+			kind:     wkMap,
+			name:     valName,
+			elemKind: wc.typeKindForName(valName),
+			keyKind:  wc.typeKindForName(keyName),
+			keyName:  keyName,
+		}
 	case *GridExpr:
 		elemName := ex.ElemType
 		if elemName == "" && ex.FillExpr != nil {
@@ -863,7 +950,7 @@ func (wc *wasmCompiler) inferExprTypeWithEnv(e Expr, env map[string]wasmTypeInfo
 		return wasmTypeInfo{kind: wkGrid, name: elemName, elemKind: wc.typeKindForName(elemName)}
 	case *LookupExpr:
 		lt := wc.inferExprTypeWithEnv(ex.Target, env, modPrefix)
-		if lt.kind == wkList || lt.kind == wkGrid {
+		if lt.kind == wkList || lt.kind == wkGrid || lt.kind == wkMap {
 			return wasmTypeInfo{kind: lt.elemKind, name: lt.name}
 		}
 		if lt.kind == wkText {
@@ -873,8 +960,14 @@ func (wc *wasmCompiler) inferExprTypeWithEnv(e Expr, env map[string]wasmTypeInfo
 			return wc.inferExprTypeWithEnv(ex.Fallback, env, modPrefix)
 		}
 	case *CastExpr:
+		if call, isCall := ex.Target.(*CallExpr); isCall && call.Module == "" && call.Callee == "save" {
+			return wasmTypeInfo{kind: wkVoid}
+		}
 		if ex.TypeName == "number" {
 			return wasmTypeInfo{kind: wkNum}
+		}
+		if ex.TypeName == "bytes" {
+			return wasmTypeInfo{kind: wkList, name: "number", elemKind: wkNum}
 		}
 		if ex.TypeName == "text" || ex.TypeName == "json" {
 			return wasmTypeInfo{kind: wkText}
@@ -926,9 +1019,25 @@ func (wc *wasmCompiler) inferExprTypeWithEnv(e Expr, env map[string]wasmTypeInfo
 		if wt.kind == wkGrid {
 			return wasmTypeInfo{kind: wkList, name: "grid_cell<" + wt.name + ">", elemKind: wkGridCell}
 		}
+		if wt.kind == wkMap {
+			return wasmTypeInfo{kind: wkList, name: wt.name, elemKind: wkMapEntry, keyKind: wt.keyKind, keyName: wt.keyName}
+		}
 		return wt
 	case *ProjectExpr:
 		lt := wc.inferExprTypeWithEnv(ex.Source, env, modPrefix)
+		if lt.kind == wkMap {
+			projEnv := make(map[string]wasmTypeInfo, len(env)+2)
+			for k, v := range env {
+				projEnv[k] = v
+			}
+			projEnv["it"] = wasmTypeInfo{kind: wkMapEntry, name: lt.name, elemKind: lt.elemKind, keyKind: lt.keyKind, keyName: lt.keyName}
+			projEnv["it.index"] = wasmTypeInfo{kind: wkNum}
+			bt := wc.inferExprTypeWithEnv(ex.Body, projEnv, modPrefix)
+			if bt.kind == wkVoid {
+				bt.kind = wkNum
+			}
+			return wasmTypeInfo{kind: wkList, name: bt.name, elemKind: bt.kind}
+		}
 		if lt.kind == wkGrid {
 			projEnv := make(map[string]wasmTypeInfo, len(env)+2)
 			for k, v := range env {
@@ -993,6 +1102,14 @@ func (wc *wasmCompiler) inferExprTypeWithEnv(e Expr, env map[string]wasmTypeInfo
 			if ex.Module == "synth" && (ex.Callee == "play" || ex.Callee == "stop") {
 				return wasmTypeInfo{kind: wkVoid}
 			}
+			if ex.Module == "system" {
+				switch ex.Callee {
+				case "run":
+					return wasmTypeInfo{kind: wkRec, name: "system.process_report"}
+				case "remove", "exit":
+					return wasmTypeInfo{kind: wkVoid}
+				}
+			}
 			if ex.Module == "random" {
 				if ex.Callee == "roll" {
 					return wasmTypeInfo{kind: wkNum}
@@ -1008,6 +1125,30 @@ func (wc *wasmCompiler) inferExprTypeWithEnv(e Expr, env map[string]wasmTypeInfo
 			return wasmTypeInfo{kind: wkNum}
 		}
 		switch ex.Callee {
+		case "ask":
+			return wasmTypeInfo{kind: wkText}
+		case "load":
+			if len(ex.Args) >= 2 {
+				if fmtStr, ok := ex.Args[1].(*StringExpr); ok && fmtStr.Value == "bytes" {
+					return wasmTypeInfo{kind: wkList, name: "number", elemKind: wkNum}
+				}
+			}
+			return wasmTypeInfo{kind: wkText}
+		case "save":
+			return wasmTypeInfo{kind: wkVoid}
+		case "insert", "update", "exclude", "merge":
+			if len(ex.Args) >= 1 {
+				if t := wc.inferExprTypeWithEnv(ex.Args[0], env, modPrefix); t.kind != wkVoid {
+					return t
+				}
+			}
+			return wasmTypeInfo{kind: wkMap, name: "text", elemKind: wkText, keyKind: wkText, keyName: "text"}
+		case "keys":
+			if len(ex.Args) >= 1 {
+				mt := wc.inferExprTypeWithEnv(ex.Args[0], env, modPrefix)
+				return wasmTypeInfo{kind: wkList, name: mt.keyName, elemKind: mt.keyKind}
+			}
+			return wasmTypeInfo{kind: wkList, name: "text", elemKind: wkText}
 		case "trim", "upper", "lower", "replace", "join", "slice":
 			if ex.Callee == "slice" && len(ex.Args) >= 1 {
 				return wc.inferExprTypeWithEnv(ex.Args[0], env, modPrefix)
@@ -1051,6 +1192,9 @@ func (wc *wasmCompiler) typeKindForName(name string) wasmValKind {
 		}
 		if strings.HasPrefix(name, "grid_cell<") {
 			return wkGridCell
+		}
+		if strings.HasPrefix(name, "map<") {
+			return wkMap
 		}
 		if wc.records[name] != nil {
 			return wkRec

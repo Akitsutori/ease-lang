@@ -426,7 +426,16 @@ const wasmHostJS = `(function () {
     },
     stop_melody() {
       stopBGM();
-    }
+    },
+    ask() { return 0n; },
+    load_file() { return 0n; },
+    save_file() {},
+    sys_args() { return 0; },
+    sys_env() { return 0; },
+    sys_run() {},
+    sys_remove() {},
+    sys_exit_code() {},
+    sys_exit_msg() {}
   };
 
   async function boot() {
