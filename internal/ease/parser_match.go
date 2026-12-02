@@ -7,7 +7,7 @@ import (
 )
 
 func isMatchVarLengthSeg(seg MatchSegment) bool {
-	return seg.Kind == MatchSegWildcard || (seg.Kind == MatchSegCapture && seg.FixedWidth == 0)
+	return (seg.Kind == MatchSegWildcard || seg.Kind == MatchSegCapture) && seg.FixedWidth == 0
 }
 
 func (p *Parser) parseMatchPattern() (MatchPattern, error) {
@@ -70,9 +70,12 @@ func (p *Parser) parseMatchPattern() (MatchPattern, error) {
 				moduleArities: p.moduleArities,
 			}
 
+			isWildcard := false
+			placeholderName := "..."
+			var nameTok Token
 			if subParser.check(TOK_DOT) {
 				subParser.advance()
-				if !subParser.match(TOK_DOT) || !subParser.match(TOK_DOT) || !subParser.check(TOK_EOF) {
+				if !subParser.match(TOK_DOT) || !subParser.match(TOK_DOT) || subParser.check(TOK_DOT) {
 					cur := subParser.current()
 					return MatchPattern{}, newError(
 						"SyntaxError",
@@ -80,38 +83,34 @@ func (p *Parser) parseMatchPattern() (MatchPattern, error) {
 						cur.Col,
 						p.source,
 						"Invalid wildcard syntax in match pattern",
-						"Use '{...}' to discard unmatched text, e.g. \"ERROR: {msg} ({...})\".",
+						"Use '{...}', '{...: N}', '{... as type}', or '{...: N as type}' to discard unmatched text.",
 					)
 				}
-				segments = append(segments, MatchSegment{
-					Kind: MatchSegWildcard,
-					Line: seg.Line,
-					Col:  seg.Col,
-				})
-				continue
-			}
-
-			if !subParser.check(TOK_IDENT) {
-				cur := subParser.current()
-				return MatchPattern{}, newError(
-					"SyntaxError",
-					cur.Line,
-					cur.Col,
-					p.source,
-					fmt.Sprintf("Expected capture variable name inside '{...}' in match pattern, got %q", cur.Lexeme),
-					"Use '{name}', '{name as number}', '{name: 2}', or '{...}'.",
-				)
-			}
-			nameTok := subParser.advance()
-			if nameTok.Lexeme == "it" {
-				return MatchPattern{}, newError(
-					"SyntaxError",
-					nameTok.Line,
-					nameTok.Col,
-					p.source,
-					"Cannot use reserved name 'it' as a capture variable in 'match'",
-					"Choose a descriptive variable name such as '{item}' or '{val}'.",
-				)
+				isWildcard = true
+			} else {
+				if !subParser.check(TOK_IDENT) {
+					cur := subParser.current()
+					return MatchPattern{}, newError(
+						"SyntaxError",
+						cur.Line,
+						cur.Col,
+						p.source,
+						fmt.Sprintf("Expected capture variable name inside '{...}' in match pattern, got %q", cur.Lexeme),
+						"Use '{name}', '{name as number}', '{name: 2}', or '{...}'.",
+					)
+				}
+				nameTok = subParser.advance()
+				if nameTok.Lexeme == "it" {
+					return MatchPattern{}, newError(
+						"SyntaxError",
+						nameTok.Line,
+						nameTok.Col,
+						p.source,
+						"Cannot use reserved name 'it' as a capture variable in 'match'",
+						"Choose a descriptive variable name such as '{item}' or '{val}'.",
+					)
+				}
+				placeholderName = nameTok.Lexeme
 			}
 
 			var fixedWidth int
@@ -124,7 +123,7 @@ func (p *Parser) parseMatchPattern() (MatchPattern, error) {
 						numTok.Col,
 						p.source,
 						fmt.Sprintf("Expected positive integer width after ':' in match capture, got %q", numTok.Lexeme),
-						fmt.Sprintf("Write '{%s: N}' with a whole number >= 1, e.g. '{%s: 2}'.", nameTok.Lexeme, nameTok.Lexeme),
+						fmt.Sprintf("Write '{%s: N}' with a whole number >= 1, e.g. '{%s: 2}'.", placeholderName, placeholderName),
 					)
 				}
 				subParser.advance()
@@ -136,7 +135,7 @@ func (p *Parser) parseMatchPattern() (MatchPattern, error) {
 						numTok.Col,
 						p.source,
 						fmt.Sprintf("Match capture width after ':' must be a positive integer (>= 1), got %q", numTok.Lexeme),
-						fmt.Sprintf("Write '{%s: N}' with a whole number >= 1, e.g. '{%s: 2}'.", nameTok.Lexeme, nameTok.Lexeme),
+						fmt.Sprintf("Write '{%s: N}' with a whole number >= 1, e.g. '{%s: 2}'.", placeholderName, placeholderName),
 					)
 				}
 				fixedWidth = n
@@ -149,7 +148,7 @@ func (p *Parser) parseMatchPattern() (MatchPattern, error) {
 				explicitCast = true
 				castType, typeLine, typeCol, err = subParser.parseTypeTarget(
 					"Expected type ('number', 'text', or a union) after 'as' in match capture",
-					fmt.Sprintf("Write '{%s as number}' or '{%s as <UnionType>}'.", nameTok.Lexeme, nameTok.Lexeme),
+					fmt.Sprintf("Write '{%s as number}' or '{%s as <UnionType>}'.", placeholderName, placeholderName),
 				)
 				if err != nil {
 					return MatchPattern{}, err
@@ -164,13 +163,19 @@ func (p *Parser) parseMatchPattern() (MatchPattern, error) {
 					extra.Col,
 					p.source,
 					fmt.Sprintf("Unexpected %q in match pattern placeholder", extra.Lexeme),
-					"Supported forms: '{name}', '{name: N}', '{name as type}', '{name: N as type}', or '{...}'.",
+					"Supported forms: '{name}', '{name: N}', '{name as type}', '{name: N as type}', '{...}', '{...: N}', '{... as type}', or '{...: N as type}'.",
 				)
 			}
 
+			kind := MatchSegCapture
+			varName := nameTok.Lexeme
+			if isWildcard {
+				kind = MatchSegWildcard
+				varName = ""
+			}
 			segments = append(segments, MatchSegment{
-				Kind:         MatchSegCapture,
-				VarName:      nameTok.Lexeme,
+				Kind:         kind,
+				VarName:      varName,
 				FixedWidth:   fixedWidth,
 				CastType:     castType,
 				ExplicitCast: explicitCast,

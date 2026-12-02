@@ -67,11 +67,13 @@ func (v *typeValidator) bindMatchPatternTypes(pat MatchPattern, scope *typeScope
 func (v *typeValidator) validateAndBindMatchPattern(pat MatchPattern, scope *typeScope) error {
 	firstSeg := make(map[string]MatchSegment)
 	for _, seg := range pat.Segments {
-		if seg.Kind != MatchSegCapture {
+		if seg.Kind != MatchSegCapture && seg.Kind != MatchSegWildcard {
 			continue
 		}
-		if err := v.checkNameNotCallable(seg.VarName, seg.Line, seg.Col, "capture variable"); err != nil {
-			return err
+		if seg.Kind == MatchSegCapture {
+			if err := v.checkNameNotCallable(seg.VarName, seg.Line, seg.Col, "capture variable"); err != nil {
+				return err
+			}
 		}
 		if seg.ExplicitCast {
 			tLine, tCol := seg.TypeLine, seg.TypeCol
@@ -122,6 +124,10 @@ func (v *typeValidator) validateAndBindMatchPattern(pat MatchPattern, scope *typ
 			}
 		}
 
+		if seg.Kind == MatchSegWildcard {
+			continue
+		}
+
 		if prev, seen := firstSeg[seg.VarName]; seen {
 			if seg.ExplicitCast && effectiveMatchCaptureType(seg.CastType) != effectiveMatchCaptureType(prev.CastType) {
 				tLine, tCol := seg.TypeLine, seg.TypeCol
@@ -141,6 +147,43 @@ func (v *typeValidator) validateAndBindMatchPattern(pat MatchPattern, scope *typ
 		}
 		firstSeg[seg.VarName] = seg
 		scope.vars[seg.VarName] = v.captureTypeState(seg.CastType)
+	}
+	return nil
+}
+
+func (v *typeValidator) checkUnusedMatchCaptures(pat MatchPattern, reads map[string]bool) error {
+	if v.inErrorTestExpr {
+		return nil
+	}
+	counts := make(map[string]int)
+	for _, seg := range pat.Segments {
+		if seg.Kind == MatchSegCapture {
+			counts[seg.VarName]++
+		}
+	}
+	for _, seg := range pat.Segments {
+		if seg.Kind != MatchSegCapture || counts[seg.VarName] > 1 || reads[seg.VarName] {
+			continue
+		}
+		var hint string
+		switch {
+		case seg.ExplicitCast && seg.FixedWidth > 0:
+			hint = fmt.Sprintf("Use '{...: %d as %s}' to validate and discard text without binding an unused variable.", seg.FixedWidth, seg.CastType)
+		case seg.ExplicitCast:
+			hint = fmt.Sprintf("Use '{... as %s}' to validate and discard text without binding an unused variable.", seg.CastType)
+		case seg.FixedWidth > 0:
+			hint = fmt.Sprintf("Use '{...: %d}' to match and discard %d characters without binding an unused variable.", seg.FixedWidth, seg.FixedWidth)
+		default:
+			hint = "Use '{...}' to discard unmatched text without binding an unused variable."
+		}
+		return newError(
+			"TypeError",
+			seg.Line,
+			seg.Col,
+			v.source,
+			fmt.Sprintf("Match capture %q is never used", seg.VarName),
+			hint,
+		)
 	}
 	return nil
 }
@@ -215,6 +258,15 @@ func (v *typeValidator) checkMatchStmt(st *MatchStmt, inFunction bool) error {
 				err = v.checkStmt(arm.Action, inFunction)
 			}
 		}
+		if err == nil {
+			reads := make(map[string]bool)
+			if len(arm.Body) > 0 {
+				collectStmtReads(arm.Body, reads)
+			} else if arm.Action != nil {
+				collectStmtReads([]Stmt{arm.Action}, reads)
+			}
+			err = v.checkUnusedMatchCaptures(arm.Pattern, reads)
+		}
 		v.popScope()
 		if err != nil {
 			return err
@@ -285,6 +337,11 @@ func (v *typeValidator) checkMatchExpr(ex *MatchExpr) error {
 		}
 		if err == nil && treatAsList {
 			err = v.checkMatchListResultExpr(&expectedType, arm.Value, false)
+		}
+		if err == nil {
+			reads := make(map[string]bool)
+			collectExprReads(arm.Value, reads)
+			err = v.checkUnusedMatchCaptures(arm.Pattern, reads)
 		}
 		v.popScope()
 		if err != nil {

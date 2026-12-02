@@ -1,0 +1,6 @@
+# expect: TypeError: Match capture "val" is never used
+s = "KEY=1"
+r = match s
+    "KEY={val}" -> "ok"
+    else -> "no"
+end

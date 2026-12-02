@@ -55,6 +55,22 @@ test "casts, fallback or, json two-step, and match forms"
     expect classify_code 'RAW:\{ok\}' is "literal"
     expect classify_code "7=7" is "eq:7"
     expect classify_code "7=8" is "miss"
+    expect (match "00:04,480 --> end"
+        "{m as number}:{s as number},{...:3 as number} --> {...}" -> "{m}:{s}"
+        else -> "no"
+    end) is "0:4"
+    expect (match "00:04,48 --> end"
+        "{m as number}:{s as number},{...: 3 as number} --> {...}" -> "{m}:{s}"
+        else -> "no"
+    end) is "no"
+    expect (match "DE893704"
+        "{...:2}{bank as number}" -> bank
+        else -> -1
+    end) is 893704
+    expect (match "[INFO] 42 ok"
+        "[{... as log_level}] {... as number} {msg}" -> msg
+        else -> "no"
+    end) is "ok"
     expect size entries is 2
     expect (get entries 2).code is 503
     expect port is 8080

@@ -312,7 +312,7 @@ end
 	})
 
 	t.Run("runtime step limit and dynamic runtime errors", func(t *testing.T) {
-		pathological := fmt.Sprintf("s = %q\nres = match s\n  \"{a}:{b}:{c}:{d}:{e}:END\" -> a\n  else -> \"ok\"\nend\n", strings.Repeat("x:", 60)+"NOPE")
+		pathological := fmt.Sprintf("s = %q\nres = match s\n  \"{a}:{b}:{c}:{d}:{e}:END\" -> \"{a}:{b}:{c}:{d}:{e}\"\n  else -> \"ok\"\nend\n", strings.Repeat("x:", 60)+"NOPE")
 		if _, err := EvalProgram(pathological, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "exceeded step limit") {
 			t.Fatalf("expected step limit error on pathological backtracking, got: %v", err)
 		}
@@ -360,4 +360,116 @@ end
 			t.Fatalf("expected runtime mixed result type error, got: %v", err)
 		}
 	})
+}
+
+func TestMatchSymmetricWildcardsAndTypedMatrix(t *testing.T) {
+	src := `
+def Env = "prod" | "staging"
+def Code = 200 | 404
+
+to parse_srt line
+  -> match line
+    "{h as number}:{m as number}:{s as number},{...:3 as number} --> {...}" -> "{h}:{m}:{s}"
+    else -> "no"
+  end
+end
+
+to parse_srt_spaced line
+  -> match line
+    "{h as number}:{m as number}:{s as number},{...: 3 as number} --> {...}" -> "{h}:{m}:{s}"
+    else -> "no"
+  end
+end
+
+to parse_env_log line
+  -> match line
+    "[{... as Env}] {... as Code} {msg}" -> msg
+    else -> "no"
+  end
+end
+
+to parse_id_backtrack line
+  -> match line
+    "id={... as number}-{rest}" -> rest
+    else -> "no"
+  end
+end
+
+to parse_trailing_num line
+  -> match line
+    "prefix:{... as number}" -> "ok"
+    else -> "no"
+  end
+end
+
+test "symmetric wildcard matrix"
+  # 1. SRT timestamp ({...:3 as number} and {...: 3 as number})
+  expect parse_srt "00:00:04,480 --> 00:00:06,789" is "0:0:4"
+  expect parse_srt "01:02:03,005 --> end" is "1:2:3"
+  expect parse_srt "00:00:04,48 --> 00:00:06,789" is "no"
+  expect parse_srt "00:00:04,4800 --> 00:00:06,789" is "no"
+  expect parse_srt "00:00:04,abc --> 00:00:06,789" is "no"
+  expect parse_srt "00:00:04, 48 --> 00:00:06,789" is "no"
+  expect parse_srt "00:00:04,12. --> 00:00:06,789" is "no"
+  expect parse_srt_spaced "00:00:04,480 --> 00:00:06,789" is "0:0:4"
+
+  # 2. Explicit as text with fixed width & UTF-8 multibyte runes
+  expect (match "äöü-123"
+    "{key:3 as text}-{...:3 as number}" -> key
+    else -> "no"
+  end) is "äöü"
+  expect (match "👍🎉🚀rest"
+    "{...:3}{tail}" -> tail
+    else -> "no"
+  end) is "rest"
+
+  # 3. Adjacent placeholders separated by fixed width
+  expect (match "DE893704"
+    "{...:2}{bank as number}" -> bank
+    else -> -1
+  end) is 893704
+  expect (match "480ms"
+    "{...:3 as number}{unit:2 as text}" -> unit
+    else -> "no"
+  end) is "ms"
+  expect (match "abcd"
+    "{...:2}{...:2}" -> "ok"
+    else -> "no"
+  end) is "ok"
+
+  # 4. Variable-length typed wildcards + backtracking
+  expect parse_env_log "[prod] 200 OK" is "OK"
+  expect parse_env_log "[dev] 200 OK" is "no"
+  expect parse_env_log "[prod] 500 OK" is "no"
+  expect parse_env_log "[prod]  OK" is "no"
+  expect parse_id_backtrack "id=12-34-ok" is "34-ok"
+  expect parse_id_backtrack "id=ab-34-ok" is "no"
+  expect parse_trailing_num "prefix:42" is "ok"
+  expect parse_trailing_num "prefix:42x" is "no"
+
+  # 5. List sieve with typed wildcard
+  lines = sequence "200:ok", "abc:skip", "404:missing"
+  labels = match lines
+    "{... as number}:{label}" -> label
+  end
+  expect labels is (sequence "ok", "missing")
+
+  # 6. Backreference without body read stays allowed
+  expect (match "<h1>Hallo</h1>"
+    "<{tag}>{body}</{tag}>" -> body
+    else -> "no"
+  end) is "Hallo"
+  expect (match "<h1>Hallo</h2>"
+    "<{tag}>{body}</{tag}>" -> body
+    else -> "no"
+  end) is "no"
+end
+`
+	report, err := RunChecks(src)
+	if err != nil {
+		t.Fatalf("RunChecks failed: %v", err)
+	}
+	if report.Total != 24 || report.Passed != 24 || report.Failed != 0 {
+		t.Fatalf("unexpected check report: %+v", report)
+	}
 }

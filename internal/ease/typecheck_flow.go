@@ -1209,163 +1209,160 @@ func (v *typeValidator) unusedExprStmtError(e Expr) error {
 	)
 }
 
+func collectExprReads(e Expr, reads map[string]bool) {
+	if e == nil {
+		return
+	}
+	switch ex := e.(type) {
+	case *IdentExpr:
+		reads[ex.Name] = true
+	case *InterpStringExpr:
+		for _, part := range ex.Parts {
+			if part.IsExpr {
+				collectExprReads(part.Expr, reads)
+			}
+		}
+	case *FieldExpr:
+		collectExprReads(ex.Target, reads)
+	case *LookupExpr:
+		collectExprReads(ex.Target, reads)
+		collectExprReads(ex.Index, reads)
+		collectExprReads(ex.Index2, reads)
+		collectExprReads(ex.Fallback, reads)
+	case *UnaryExpr:
+		collectExprReads(ex.Right, reads)
+	case *BinaryExpr:
+		collectExprReads(ex.Left, reads)
+		collectExprReads(ex.Right, reads)
+	case *TypeCheckExpr:
+		collectExprReads(ex.Target, reads)
+	case *CastExpr:
+		collectExprReads(ex.Target, reads)
+		collectExprReads(ex.Fallback, reads)
+	case *CallExpr:
+		for _, arg := range ex.Args {
+			collectExprReads(arg, reads)
+		}
+	case *SequenceExpr:
+		for _, el := range ex.Elements {
+			collectExprReads(el, reads)
+		}
+	case *GridExpr:
+		collectExprReads(ex.WidthExpr, reads)
+		collectExprReads(ex.HeightExpr, reads)
+		collectExprReads(ex.FillExpr, reads)
+		for _, row := range ex.Rows {
+			for _, cell := range row {
+				collectExprReads(cell, reads)
+			}
+		}
+	case *MapExpr:
+		for _, ent := range ex.Entries {
+			collectExprReads(ent.Key, reads)
+			collectExprReads(ent.Value, reads)
+		}
+	case *TypedSequenceExpr:
+		for _, row := range ex.Rows {
+			for _, u := range row {
+				collectExprReads(u.Value, reads)
+			}
+		}
+	case *WithExpr:
+		collectExprReads(ex.Base, reads)
+		for _, u := range ex.Updates {
+			collectExprReads(u.Value, reads)
+		}
+	case *WhereExpr:
+		collectExprReads(ex.Target, reads)
+		for _, c := range ex.Conditions {
+			collectExprReads(c, reads)
+		}
+	case *ProjectExpr:
+		collectExprReads(ex.Source, reads)
+		collectExprReads(ex.Body, reads)
+	case *QuantifierExpr:
+		collectExprReads(ex.Source, reads)
+		collectExprReads(ex.Cond, reads)
+	case *UpdateExpr:
+		collectExprReads(ex.Target, reads)
+		collectExprReads(ex.Where, reads)
+		collectExprReads(ex.Index, reads)
+		collectExprReads(ex.Index2, reads)
+		collectExprReads(ex.Val, reads)
+		for _, u := range ex.Updates {
+			collectExprReads(u.Value, reads)
+		}
+	case *SortByExpr:
+		collectExprReads(ex.Target, reads)
+		for _, k := range ex.Keys {
+			collectExprReads(k, reads)
+		}
+	case *MatchExpr:
+		collectExprReads(ex.Target, reads)
+		for _, arm := range ex.Arms {
+			collectExprReads(arm.Value, reads)
+		}
+		collectStmtReads(ex.ElseBody, reads)
+		collectExprReads(ex.ElseValue, reads)
+	case *SwarmLoopExpr:
+		collectExprReads(ex.Iterable, reads)
+		collectStmtReads(ex.Body, reads)
+	}
+}
+
+func collectStmtReads(list []Stmt, reads map[string]bool) {
+	for _, s := range list {
+		switch st := s.(type) {
+		case *AssignStmt:
+			collectExprReads(st.Value, reads)
+		case *ConstDeclStmt:
+			collectExprReads(st.Value, reads)
+		case *SayStmt:
+			collectExprReads(st.Value, reads)
+		case *ExprStmt:
+			collectExprReads(st.Expression, reads)
+		case *ReturnStmt:
+			collectExprReads(st.Value, reads)
+		case *SpawnStmt:
+			if st.Call != nil {
+				collectExprReads(st.Call, reads)
+			}
+		case *LoopStmt:
+			collectExprReads(st.Iterable, reads)
+			collectStmtReads(st.Body, reads)
+		case *TakeStmt:
+			collectExprReads(st.Inbox, reads)
+			collectStmtReads(st.Body, reads)
+		case *CheckGuardStmt:
+			collectExprReads(st.Cond, reads)
+			collectStmtReads(st.Body, reads)
+			for _, r := range st.Rules {
+				collectExprReads(r.Cond, reads)
+				if r.Action != nil {
+					collectStmtReads([]Stmt{r.Action}, reads)
+				}
+			}
+			collectStmtReads(st.ElseBody, reads)
+		case *MatchStmt:
+			collectExprReads(st.Target, reads)
+			for _, arm := range st.Arms {
+				if arm.Action != nil {
+					collectStmtReads([]Stmt{arm.Action}, reads)
+				}
+				collectStmtReads(arm.Body, reads)
+			}
+			collectStmtReads(st.ElseBody, reads)
+		}
+	}
+}
+
 func (v *typeValidator) checkUnusedLocals(stmts []Stmt, params []string) error {
 	paramSet := make(map[string]bool, len(params))
 	for _, p := range params {
 		paramSet[p] = true
 	}
 	reads := make(map[string]bool)
-	var collectReadsExpr func(e Expr)
-	var collectReadsStmts func(list []Stmt)
-
-	collectReadsExpr = func(e Expr) {
-		if e == nil {
-			return
-		}
-		switch ex := e.(type) {
-		case *IdentExpr:
-			reads[ex.Name] = true
-		case *InterpStringExpr:
-			for _, part := range ex.Parts {
-				if part.IsExpr {
-					collectReadsExpr(part.Expr)
-				}
-			}
-		case *FieldExpr:
-			collectReadsExpr(ex.Target)
-		case *LookupExpr:
-			collectReadsExpr(ex.Target)
-			collectReadsExpr(ex.Index)
-			collectReadsExpr(ex.Index2)
-			collectReadsExpr(ex.Fallback)
-		case *UnaryExpr:
-			collectReadsExpr(ex.Right)
-		case *BinaryExpr:
-			collectReadsExpr(ex.Left)
-			collectReadsExpr(ex.Right)
-		case *TypeCheckExpr:
-			collectReadsExpr(ex.Target)
-		case *CastExpr:
-			collectReadsExpr(ex.Target)
-			collectReadsExpr(ex.Fallback)
-		case *CallExpr:
-			for _, arg := range ex.Args {
-				collectReadsExpr(arg)
-			}
-		case *SequenceExpr:
-			for _, el := range ex.Elements {
-				collectReadsExpr(el)
-			}
-		case *GridExpr:
-			collectReadsExpr(ex.WidthExpr)
-			collectReadsExpr(ex.HeightExpr)
-			collectReadsExpr(ex.FillExpr)
-			for _, row := range ex.Rows {
-				for _, cell := range row {
-					collectReadsExpr(cell)
-				}
-			}
-		case *MapExpr:
-			for _, ent := range ex.Entries {
-				collectReadsExpr(ent.Key)
-				collectReadsExpr(ent.Value)
-			}
-		case *TypedSequenceExpr:
-			for _, row := range ex.Rows {
-				for _, u := range row {
-					collectReadsExpr(u.Value)
-				}
-			}
-		case *WithExpr:
-			collectReadsExpr(ex.Base)
-			for _, u := range ex.Updates {
-				collectReadsExpr(u.Value)
-			}
-		case *WhereExpr:
-			collectReadsExpr(ex.Target)
-			for _, c := range ex.Conditions {
-				collectReadsExpr(c)
-			}
-		case *ProjectExpr:
-			collectReadsExpr(ex.Source)
-			collectReadsExpr(ex.Body)
-		case *QuantifierExpr:
-			collectReadsExpr(ex.Source)
-			collectReadsExpr(ex.Cond)
-		case *UpdateExpr:
-			collectReadsExpr(ex.Target)
-			collectReadsExpr(ex.Where)
-			collectReadsExpr(ex.Index)
-			collectReadsExpr(ex.Index2)
-			collectReadsExpr(ex.Val)
-			for _, u := range ex.Updates {
-				collectReadsExpr(u.Value)
-			}
-		case *SortByExpr:
-			collectReadsExpr(ex.Target)
-			for _, k := range ex.Keys {
-				collectReadsExpr(k)
-			}
-		case *MatchExpr:
-			collectReadsExpr(ex.Target)
-			for _, arm := range ex.Arms {
-				collectReadsExpr(arm.Value)
-			}
-			collectReadsStmts(ex.ElseBody)
-			collectReadsExpr(ex.ElseValue)
-		case *SwarmLoopExpr:
-			collectReadsExpr(ex.Iterable)
-			collectReadsStmts(ex.Body)
-		}
-	}
-
-	collectReadsStmts = func(list []Stmt) {
-		for _, s := range list {
-			switch st := s.(type) {
-			case *AssignStmt:
-				collectReadsExpr(st.Value)
-			case *ConstDeclStmt:
-				collectReadsExpr(st.Value)
-			case *SayStmt:
-				collectReadsExpr(st.Value)
-			case *ExprStmt:
-				collectReadsExpr(st.Expression)
-			case *ReturnStmt:
-				collectReadsExpr(st.Value)
-			case *SpawnStmt:
-				if st.Call != nil {
-					collectReadsExpr(st.Call)
-				}
-			case *LoopStmt:
-				collectReadsExpr(st.Iterable)
-				collectReadsStmts(st.Body)
-			case *TakeStmt:
-				collectReadsExpr(st.Inbox)
-				collectReadsStmts(st.Body)
-			case *CheckGuardStmt:
-				collectReadsExpr(st.Cond)
-				collectReadsStmts(st.Body)
-				for _, r := range st.Rules {
-					collectReadsExpr(r.Cond)
-					if r.Action != nil {
-						collectReadsStmts([]Stmt{r.Action})
-					}
-				}
-				collectReadsStmts(st.ElseBody)
-			case *MatchStmt:
-				collectReadsExpr(st.Target)
-				for _, arm := range st.Arms {
-					if arm.Action != nil {
-						collectReadsStmts([]Stmt{arm.Action})
-					}
-					collectReadsStmts(arm.Body)
-				}
-				collectReadsStmts(st.ElseBody)
-			}
-		}
-	}
-
-	collectReadsStmts(stmts)
+	collectStmtReads(stmts, reads)
 
 	unusedHint := func(name string, inChildBlock bool) string {
 		h := fmt.Sprintf("Use '%s' in a subsequent expression, return it with '-> %s', or remove the unused assignment.", name, name)

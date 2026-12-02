@@ -120,7 +120,7 @@ func matchPatternRunes(input string, pat MatchPattern, env *Env, source string) 
 			lr := []rune(segs[i].Literal)
 			litRunes[i] = lr
 			minRem[i] += len(lr)
-		case MatchSegCapture:
+		case MatchSegCapture, MatchSegWildcard:
 			if segs[i].FixedWidth > 0 {
 				minRem[i] += segs[i].FixedWidth
 			}
@@ -156,57 +156,39 @@ func matchPatternRunes(input string, pat MatchPattern, env *Env, source string) 
 			}
 			return matchFrom(segIdx+1, pos+len(lr))
 
-		case MatchSegWildcard:
-			maxEnd := len(runes) - minRem[segIdx+1]
-			startEnd := pos
-			if segIdx == n-1 {
-				// Trailing wildcard must reach the end of input.
-				startEnd = maxEnd
-			}
-			var nextLit []rune
-			hasNextLit := segIdx+1 < n && segs[segIdx+1].Kind == MatchSegLiteral
-			if hasNextLit {
-				nextLit = litRunes[segIdx+1]
-			}
-			for end := startEnd; end <= maxEnd; end++ {
-				if hasNextLit && !matchRunesAt(runes, end, nextLit) {
-					steps++
-					if steps > maxMatchSteps {
-						return false, true
-					}
-					continue
-				}
-				ok, hitLimit := matchFrom(segIdx+1, end)
-				if hitLimit || ok {
-					return ok, hitLimit
-				}
-			}
-			return false, false
-
-		case MatchSegCapture:
+		case MatchSegWildcard, MatchSegCapture:
+			isCapture := seg.Kind == MatchSegCapture
 			if seg.FixedWidth > 0 {
 				end := pos + seg.FixedWidth
 				if end > len(runes) {
 					return false, false
 				}
-				raw := string(runes[pos:end])
-				val, ok := castMatchCapture(raw, seg.CastType, env)
-				if !ok {
-					return false, false
-				}
-				prevVal, alreadyBound := bindings[seg.VarName]
-				if alreadyBound {
-					if !ValuesEqual(prevVal, val) {
+				var val Value
+				if isCapture || seg.CastType != "" {
+					raw := string(runes[pos:end])
+					var ok bool
+					val, ok = castMatchCapture(raw, seg.CastType, env)
+					if !ok {
 						return false, false
 					}
-				} else {
-					bindings[seg.VarName] = val
+				}
+				alreadyBound := false
+				if isCapture {
+					prevVal, bound := bindings[seg.VarName]
+					alreadyBound = bound
+					if alreadyBound {
+						if !ValuesEqual(prevVal, val) {
+							return false, false
+						}
+					} else {
+						bindings[seg.VarName] = val
+					}
 				}
 				matched, hitLimit := matchFrom(segIdx+1, end)
 				if hitLimit || matched {
 					return matched, hitLimit
 				}
-				if !alreadyBound {
+				if isCapture && !alreadyBound {
 					delete(bindings, seg.VarName)
 				}
 				return false, false
@@ -215,7 +197,7 @@ func matchPatternRunes(input string, pat MatchPattern, env *Env, source string) 
 			maxEnd := len(runes) - minRem[segIdx+1]
 			startEnd := pos
 			if segIdx == n-1 {
-				// Trailing variable capture must consume the remainder of the string.
+				// Trailing variable placeholder must consume the remainder of the string.
 				startEnd = maxEnd
 			}
 			var nextLit []rune
@@ -231,24 +213,32 @@ func matchPatternRunes(input string, pat MatchPattern, env *Env, source string) 
 					}
 					continue
 				}
-				raw := string(runes[pos:end])
-				val, ok := castMatchCapture(raw, seg.CastType, env)
-				if !ok {
-					continue
-				}
-				prevVal, alreadyBound := bindings[seg.VarName]
-				if alreadyBound {
-					if !ValuesEqual(prevVal, val) {
+				var val Value
+				if isCapture || seg.CastType != "" {
+					raw := string(runes[pos:end])
+					var ok bool
+					val, ok = castMatchCapture(raw, seg.CastType, env)
+					if !ok {
 						continue
 					}
-				} else {
-					bindings[seg.VarName] = val
+				}
+				alreadyBound := false
+				if isCapture {
+					prevVal, bound := bindings[seg.VarName]
+					alreadyBound = bound
+					if alreadyBound {
+						if !ValuesEqual(prevVal, val) {
+							continue
+						}
+					} else {
+						bindings[seg.VarName] = val
+					}
 				}
 				matched, hitLimit := matchFrom(segIdx+1, end)
 				if hitLimit || matched {
 					return matched, hitLimit
 				}
-				if !alreadyBound {
+				if isCapture && !alreadyBound {
 					delete(bindings, seg.VarName)
 				}
 			}

@@ -1098,6 +1098,225 @@ total = sum texts
 `,
 			wantSub: "sum requires a list of numbers",
 		},
+		{
+			name: "wildcard zero width rejected",
+			src: `
+s = "abc"
+r = match s
+  "{...:0}" -> "ok"
+  else -> "no"
+end
+`,
+			wantSub: "positive integer (>= 1)",
+		},
+		{
+			name: "wildcard negative width rejected",
+			src: `
+s = "abc"
+r = match s
+  "{...:-2}" -> "ok"
+  else -> "no"
+end
+`,
+			wantSub: "positive integer (>= 1)",
+		},
+		{
+			name: "wildcard fractional width rejected",
+			src: `
+s = "abc"
+r = match s
+  "{...:1.5}" -> "ok"
+  else -> "no"
+end
+`,
+			wantSub: "positive integer (>= 1)",
+		},
+		{
+			name: "wildcard non-numeric width rejected",
+			src: `
+s = "abc"
+r = match s
+  "{...:abc}" -> "ok"
+  else -> "no"
+end
+`,
+			wantSub: "Expected positive integer width",
+		},
+		{
+			name: "wildcard two dots rejected",
+			src: `
+s = "abc"
+r = match s
+  "{..}" -> "ok"
+  else -> "no"
+end
+`,
+			wantSub: "Invalid wildcard syntax",
+		},
+		{
+			name: "wildcard four dots rejected",
+			src: `
+s = "abc"
+r = match s
+  "{....}" -> "ok"
+  else -> "no"
+end
+`,
+			wantSub: "Invalid wildcard syntax",
+		},
+		{
+			name: "adjacent typed wildcard and capture rejected",
+			src: `
+s = "12a"
+r = match s
+  "{... as number}{x}" -> x
+  else -> "no"
+end
+`,
+			wantSub: "Adjacent variable-length placeholders",
+		},
+		{
+			name: "adjacent capture and typed wildcard rejected",
+			src: `
+s = "a12"
+r = match s
+  "{x}{... as number}" -> x
+  else -> "no"
+end
+`,
+			wantSub: "Adjacent variable-length placeholders",
+		},
+		{
+			name: "adjacent typed wildcard and wildcard rejected",
+			src: `
+s = "12a"
+r = match s
+  "{... as number}{...}" -> "ok"
+  else -> "no"
+end
+`,
+			wantSub: "Adjacent variable-length placeholders",
+		},
+		{
+			name: "wildcard as bool rejected",
+			src: `
+s = "true"
+r = match s
+  "{... as bool}" -> "ok"
+  else -> "no"
+end
+`,
+			wantSub: `Boolean ("bool") is not a built-in type`,
+		},
+		{
+			name: "wildcard as string rejected",
+			src: `
+s = "hi"
+r = match s
+  "{... as string}" -> "ok"
+  else -> "no"
+end
+`,
+			wantSub: "Did you mean 'text'?",
+		},
+		{
+			name: "wildcard as csv rejected",
+			src: `
+s = "hi"
+r = match s
+  "{... as csv}" -> "ok"
+  else -> "no"
+end
+`,
+			wantSub: `Type "csv" cannot be used in match capture`,
+		},
+		{
+			name: "wildcard as record rejected",
+			src: `
+def MyRecord
+  x = 0
+end
+s = "hi"
+r = match s
+  "{... as MyRecord}" -> "ok"
+  else -> "no"
+end
+`,
+			wantSub: `Record type "MyRecord" cannot be used directly in match capture`,
+		},
+		{
+			name: "wildcard as record-only union rejected",
+			src: `
+def A
+  x = 0
+end
+def B
+  y = 0
+end
+def RecordOnlyUnion = A | B
+s = "hi"
+r = match s
+  "{... as RecordOnlyUnion}" -> "ok"
+  else -> "no"
+end
+`,
+			wantSub: `Union "RecordOnlyUnion" contains only record variants`,
+		},
+		{
+			name: "unused single capture in match expr rejected",
+			src: `
+s = "KEY=1"
+r = match s
+  "KEY={val}" -> "ok"
+  else -> "no"
+end
+`,
+			wantSub: "Use '{...}' to discard unmatched text without binding an unused variable.",
+		},
+		{
+			name: "unused typed single capture in match expr rejected",
+			src: `
+s = "ID=1"
+r = match s
+  "ID={id as number}" -> "ok"
+  else -> "no"
+end
+`,
+			wantSub: "Use '{... as number}' to validate and discard text without binding an unused variable.",
+		},
+		{
+			name: "unused fixed-width single capture in match expr rejected",
+			src: `
+s = "200-ok"
+r = match s
+  "{code:3}-ok" -> "ok"
+  else -> "no"
+end
+`,
+			wantSub: "Use '{...: 3}' to match and discard 3 characters without binding an unused variable.",
+		},
+		{
+			name: "unused fixed-width typed single capture in match expr rejected",
+			src: `
+s = "480-ok"
+r = match s
+  "{ms:3 as number}-ok" -> "ok"
+  else -> "no"
+end
+`,
+			wantSub: "Use '{...: 3 as number}' to validate and discard text without binding an unused variable.",
+		},
+		{
+			name: "unused single capture in match stmt rejected",
+			src: `
+s = "KEY=1"
+match s
+  "KEY={val}"
+    say "ok"
+end
+`,
+			wantSub: `Match capture "val" is never used`,
+		},
 	}
 
 	for _, tc := range errorCases {
@@ -1150,7 +1369,7 @@ strict_entries = match (sequence "INFO: ok")
 end
 
 labels = match lines
-  "{l as Level}: {m}" -> l
+  "{l as Level}: {...}" -> l
   else -> "UNKNOWN"
 end
 
