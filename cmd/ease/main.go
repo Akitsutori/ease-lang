@@ -684,7 +684,7 @@ func executeChecksWithWriters(source, label string, traceMode, verbose, jsonMode
 
 func cmdBuild(args []string) int {
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "Usage: ease build <file.ease> [--target exe|wasm] [-o <out>]")
+		fmt.Fprintln(os.Stderr, "Usage: ease build <file.ease> [--target exe|wasm|wasm-exe|bundle] [-o <out>]")
 		return 2
 	}
 	inputFile := ""
@@ -714,11 +714,11 @@ func cmdBuild(args []string) int {
 		}
 	}
 	if inputFile == "" {
-		fmt.Fprintln(os.Stderr, "Usage: ease build <file.ease> [--target exe|wasm] [-o <out>]")
+		fmt.Fprintln(os.Stderr, "Usage: ease build <file.ease> [--target exe|wasm|wasm-exe|bundle] [-o <out>]")
 		return 2
 	}
-	if target != "exe" && target != "wasm" {
-		fmt.Fprintf(os.Stderr, "Unknown build target %q (expected 'exe' or 'wasm')\n", target)
+	if target != "exe" && target != "wasm" && target != "wasm-exe" && target != "bundle" {
+		fmt.Fprintf(os.Stderr, "Unknown build target %q (expected 'exe', 'wasm', 'wasm-exe', or 'bundle')\n", target)
 		return 2
 	}
 	if outFile == "" {
@@ -747,6 +747,14 @@ func cmdBuild(args []string) int {
 			return 1
 		}
 		fmt.Printf("Built WASM bundle in %s (index.html, ease_host.js, app.wasm)\n", outFile)
+		return 0
+	}
+	if target == "wasm-exe" {
+		if err := ease.BuildWasmExeFromFile(string(src), inputFile, outFile); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
+		fmt.Printf("Built standalone Wasm executable: %s\n", outFile)
 		return 0
 	}
 	if err := ease.BuildStandaloneExeFromFile("", string(src), inputFile, outFile); err != nil {
@@ -1004,7 +1012,8 @@ func printUsage() {
 	fmt.Println("                                                       Run a persistent service with hot-reload and opt-in loopback debug port")
 	fmt.Println("  ease check <file.ease> [--json]                      Parse and type-check without executing")
 	fmt.Println("  ease test <file.ease> [--json] [--verbose] [--trace] Run all 'test' assertions")
-	fmt.Println("  ease build <file.ease> [-o <out>]                    Compile an Ease program into a standalone binary")
+	fmt.Println("  ease build <file.ease> [--target exe|wasm|wasm-exe|bundle] [-o <out>]")
+	fmt.Println("                                                       Compile an Ease program into a standalone binary or Wasm bundle")
 	fmt.Println("  ease ast <file.ease> [--json]                        Inspect parsed defs, functions, checks, and statements")
 	fmt.Println("  ease tokens <file.ease>                              Inspect lexer tokens with line/column positions")
 	fmt.Println("  ease repl                                            Start interactive Ease REPL")

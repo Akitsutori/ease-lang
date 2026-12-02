@@ -1,6 +1,7 @@
 # Compiled binaries
 /ease
 /ease.exe
+internal/ease/wasm_host_stub.bin
 *.exe
 *.out
 *.test
