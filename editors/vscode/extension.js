@@ -233,6 +233,27 @@ function resolveExecutable(filePath) {
   return { exe: null, searched };
 }
 
+let easeTerminal = undefined;
+
+function getOrCreateEaseTerminal(cwd) {
+  if (easeTerminal && easeTerminal.exitStatus === undefined) {
+    return easeTerminal;
+  }
+  const existing = vscode.window.terminals.find(
+    (t) => t.name === "Ease" && t.exitStatus === undefined
+  );
+  if (existing) {
+    easeTerminal = existing;
+    return easeTerminal;
+  }
+  easeTerminal = vscode.window.createTerminal({
+    name: "Ease",
+    cwd,
+    hideFromUser: false,
+  });
+  return easeTerminal;
+}
+
 function formatTerminalCommand(exe, subcommand, filePath) {
   const shell = (vscode.env.shell || "").toLowerCase();
   const isPowerShell =
@@ -240,7 +261,8 @@ function formatTerminalCommand(exe, subcommand, filePath) {
     shell.includes("pwsh") ||
     (process.platform === "win32" && !shell.includes("cmd") && !shell.includes("bash") && !shell.includes("sh"));
   if (isPowerShell) {
-    return `& "${exe}" ${subcommand} "${filePath}"`;
+    const escPs = (s) => s.replace(/'/g, "''");
+    return `& '${escPs(exe)}' ${subcommand} '${escPs(filePath)}'`;
   }
   return `"${exe}" ${subcommand} "${filePath}"`;
 }
@@ -281,8 +303,8 @@ async function runEaseSubcommand(subcommand, targetArg) {
   }
 
   const cwd = path.dirname(filePath);
-  const terminal = vscode.window.createTerminal({ name: "Ease", cwd });
-  terminal.show(false);
+  const terminal = getOrCreateEaseTerminal(cwd);
+  terminal.show(true);
   terminal.sendText(formatTerminalCommand(exe, subcommand, filePath));
 }
 
@@ -347,6 +369,11 @@ async function activate(context) {
     output,
     diagnostics,
     { dispose: () => client && client.stop() },
+    vscode.window.onDidCloseTerminal((closed) => {
+      if (closed === easeTerminal) {
+        easeTerminal = undefined;
+      }
+    }),
     vscode.commands.registerCommand("ease.runFile", (uri) => runEaseSubcommand("run", uri)),
     vscode.commands.registerCommand("ease.testFile", (uri) => runEaseSubcommand("test", uri)),
     vscode.debug.registerDebugAdapterDescriptorFactory("ease", {
