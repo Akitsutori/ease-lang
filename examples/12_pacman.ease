@@ -6,6 +6,8 @@ import random
 #   ease build examples/12_pacman.ease --target wasm -o dist_pacman
 # Controls: Arrow keys or W/A/S/D to steer, R or Space to restart, Esc to quit.
 
+def tile_state = "wall" | "open"
+
 def game_state
     px      = 8
     py      = 9
@@ -35,30 +37,30 @@ end
 
 # 15 columns x 11 rows maze
 # 1 = wall, 2 = pellet, 3 = power pellet, 0 = empty
-to build_maze
-    -> sequence 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 3, 2, 2, 2, 2, 2, 1, 2, 2, 2, 2, 2, 3, 1, 1, 2, 1, 1, 2, 1, 2, 1, 2, 1, 2, 1, 1, 2, 1, 1, 2, 2, 2, 2, 2, 2, 0, 2, 2, 2, 2, 2, 2, 1, 1, 2, 1, 1, 2, 1, 0, 0, 0, 1, 2, 1, 1, 2, 1, 1, 2, 2, 2, 2, 1, 0, 0, 0, 1, 2, 2, 2, 2, 1, 1, 2, 1, 1, 2, 1, 1, 0, 1, 1, 2, 1, 1, 2, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 1, 1, 2, 1, 1, 2, 1, 2, 0, 2, 1, 2, 1, 1, 2, 1, 1, 3, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 3, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1
+to build_maze returns grid of number
+    m = grid of number
+        1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1
+        1, 3, 2, 2, 2, 2, 2, 1, 2, 2, 2, 2, 2, 3, 1
+        1, 2, 1, 1, 2, 1, 2, 1, 2, 1, 2, 1, 1, 2, 1
+        1, 2, 2, 2, 2, 2, 2, 0, 2, 2, 2, 2, 2, 2, 1
+        1, 2, 1, 1, 2, 1, 0, 0, 0, 1, 2, 1, 1, 2, 1
+        1, 2, 2, 2, 2, 1, 0, 0, 0, 1, 2, 2, 2, 2, 1
+        1, 2, 1, 1, 2, 1, 1, 0, 1, 1, 2, 1, 1, 2, 1
+        1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 1
+        1, 2, 1, 1, 2, 1, 2, 0, 2, 1, 2, 1, 1, 2, 1
+        1, 3, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 3, 1
+        1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1
+    end
+    -> m
 end
 
-to tile_idx col row returns number
-    -> ((row - 1) * 15) + col
-end
-
-to tile_kind maze col row returns text
-    if col < 1 or col > 15 -> "wall"
-    if row < 1 or row > 11 -> "wall"
-    cell = get maze (tile_idx col row)
-    if cell is 1 -> "wall"
+to tile_kind maze col row returns tile_state
+    if (get maze col row or 1) is 1 -> "wall"
     -> "open"
 end
 
 to count_pellets maze returns number
-    total = 0
-    for each in maze
-        if it is 2 or it is 3
-            total = total + 1
-        end
-    end
-    -> total
+    -> (count maze 2) + (count maze 3)
 end
 
 to ghost_step_x maze gx gy gdx gdy px py fright returns number
@@ -192,7 +194,7 @@ to add_ghost_shapes shapes gx gy body_color fright tick
     -> out
 end
 
-to build_pacman_scene maze st
+to build_pacman_scene maze st returns screen.scene
     shapes = sequence of screen.shape
     labels = sequence of screen.label
 
@@ -201,27 +203,22 @@ to build_pacman_scene maze st
     shapes = append shapes (screen.line with x1 = 0, y1 = 60, x2 = 600, y2 = 60, width = 2, color = "indigo")
 
     # Maze walls & pellets
-    for each in range 1 11
-        row = it
-        for each in range 1 15
-            col = it
-            cell = get maze (tile_idx col row)
-            tx = (col - 1) * 40
-            ty = 60 + ((row - 1) * 40)
-            if cell is 1
-                shapes = append shapes (screen.box with x = tx + 2, y = ty + 2, width = 36, height = 36, color = "#1d4ed8", style = "solid")
-                shapes = append shapes (screen.box with x = tx + 4, y = ty + 4, width = 32, height = 32, color = "#60a5fa", style = "outline", stroke = 2)
+    for each in maze
+        tx = (it.x - 1) * 40
+        ty = 60 + ((it.y - 1) * 40)
+        if it.value is 1
+            shapes = append shapes (screen.box with x = tx + 2, y = ty + 2, width = 36, height = 36, color = "#1d4ed8", style = "solid")
+            shapes = append shapes (screen.box with x = tx + 4, y = ty + 4, width = 32, height = 32, color = "#60a5fa", style = "outline", stroke = 2)
+        end
+        if it.value is 2
+            shapes = append shapes (screen.circle with x = tx + 20, y = ty + 20, size = 4, color = "cream", style = "solid")
+        end
+        if it.value is 3
+            p_size = 9
+            if (st.tick % 20) < 10
+                p_size = 7
             end
-            if cell is 2
-                shapes = append shapes (screen.circle with x = tx + 20, y = ty + 20, size = 4, color = "cream", style = "solid")
-            end
-            if cell is 3
-                p_size = 9
-                if (st.tick % 20) < 10
-                    p_size = 7
-                end
-                shapes = append shapes (screen.circle with x = tx + 20, y = ty + 20, size = p_size, color = "amber", style = "solid")
-            end
+            shapes = append shapes (screen.circle with x = tx + 20, y = ty + 20, size = p_size, color = "amber", style = "solid")
         end
     end
 
@@ -326,14 +323,13 @@ to run_pacman
                 nx = st.px + st.dx
                 ny = st.py + st.dy
                 st = st with px = nx, py = ny
-                idx = tile_idx nx ny
-                cell = get maze idx
+                cell = get maze nx ny
                 if cell is 2
-                    maze = update maze idx 0
+                    maze = update maze nx ny 0
                     st = st with score = st.score + 10, pellets = st.pellets - 1
                 end
                 if cell is 3
-                    maze = update maze idx 0
+                    maze = update maze nx ny 0
                     st = st with score = st.score + 50, pellets = st.pellets - 1, fright = 240
                 end
                 if st.pellets <= 0
@@ -385,8 +381,12 @@ end
 
 test "pacman maze and scene build deterministically"
     maze = build_maze
+    expect maze is grid
+    expect maze.width is 15
+    expect maze.height is 11
     expect size maze is 165
     expect tile_kind maze 1 1 is "wall"
+    expect tile_kind maze 0 0 is "wall"
     expect tile_kind maze 8 9 is "open"
     expect count_pellets maze > 60
     st = game_state with pellets = count_pellets maze

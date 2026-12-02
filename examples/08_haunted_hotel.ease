@@ -4,6 +4,18 @@ import screen
 # Demonstrates `fps = 60`, `screen:open`, `spawn` + endless `loop`, and all 2D shapes:
 # `triangle` (roof), `box` (facade & outlined/lit windows), `line` + `circle` (swinging lantern), and `label`.
 
+def moon_core          = screen.circle with x = 685, y = 110, size = 34, color = "cream", style = "solid"
+def moon_halo          = screen.circle with x = 685, y = 110, size = 46, color = "amber", style = "outline", stroke = 2
+def roof_fill          = screen.triangle with x1 = 190, y1 = 220, x2 = 400, y2 = 110, x3 = 610, y3 = 220, color = "indigo", style = "solid"
+def roof_trim          = screen.triangle with x1 = 190, y1 = 220, x2 = 400, y2 = 110, x3 = 610, y3 = 220, color = "silver", style = "outline", stroke = 3
+def facade_fill        = screen.box with x = 220, y = 220, width = 360, height = 270, color = "slate", style = "solid"
+def facade_trim        = screen.box with x = 220, y = 220, width = 360, height = 270, color = "silver", style = "outline", stroke = 3
+def left_window_glow   = screen.box with x = 260, y = 260, width = 70, height = 80, color = "amber", style = "solid"
+def right_window_glow  = screen.box with x = 470, y = 260, width = 70, height = 80, color = "gold", style = "solid"
+def left_window_frame  = screen.box with x = 260, y = 260, width = 70, height = 80, color = "black", style = "outline", stroke = 3
+def right_window_frame = screen.box with x = 470, y = 260, width = 70, height = 80, color = "black", style = "outline", stroke = 3
+def front_door         = screen.box with x = 355, y = 370, width = 90, height = 120, color = "#1f2937", style = "solid"
+
 to lantern_sway tick returns number
     phase = (tick % 120) - 60
     -> (abs phase) - 30
@@ -19,21 +31,25 @@ to build_hotel_scene tick note_text returns screen.scene
         x = 230, y = 76, content = note_text, size = 15, color = "amber"
     end
 
+    lantern_cord = screen.line with x1 = 400, y1 = 370, x2 = lantern_x, y2 = lantern_y, width = 3, color = "silver"
+    lantern_bulb = screen.circle with x = lantern_x, y = lantern_y, size = 12, color = "orange", style = "solid"
+    lantern_halo = screen.circle with x = lantern_x, y = lantern_y, size = 18, color = "yellow", style = "outline", stroke = 2
+
     shapes = sequence of screen.shape
-    shapes = append shapes (screen.circle with x = 685, y = 110, size = 34, color = "cream", style = "solid")
-    shapes = append shapes (screen.circle with x = 685, y = 110, size = 46, color = "amber", style = "outline", stroke = 2)
-    shapes = append shapes (screen.triangle with x1 = 190, y1 = 220, x2 = 400, y2 = 110, x3 = 610, y3 = 220, color = "indigo", style = "solid")
-    shapes = append shapes (screen.triangle with x1 = 190, y1 = 220, x2 = 400, y2 = 110, x3 = 610, y3 = 220, color = "silver", style = "outline", stroke = 3)
-    shapes = append shapes (screen.box with x = 220, y = 220, width = 360, height = 270, color = "slate", style = "solid")
-    shapes = append shapes (screen.box with x = 220, y = 220, width = 360, height = 270, color = "silver", style = "outline", stroke = 3)
-    shapes = append shapes (screen.box with x = 260, y = 260, width = 70, height = 80, color = "amber", style = "solid")
-    shapes = append shapes (screen.box with x = 470, y = 260, width = 70, height = 80, color = "gold", style = "solid")
-    shapes = append shapes (screen.box with x = 260, y = 260, width = 70, height = 80, color = "black", style = "outline", stroke = 3)
-    shapes = append shapes (screen.box with x = 470, y = 260, width = 70, height = 80, color = "black", style = "outline", stroke = 3)
-    shapes = append shapes (screen.box with x = 355, y = 370, width = 90, height = 120, color = "#1f2937", style = "solid")
-    shapes = append shapes (screen.line with x1 = 400, y1 = 370, x2 = lantern_x, y2 = lantern_y, width = 3, color = "silver")
-    shapes = append shapes (screen.circle with x = lantern_x, y = lantern_y, size = 12, color = "orange", style = "solid")
-    shapes = append shapes (screen.circle with x = lantern_x, y = lantern_y, size = 18, color = "yellow", style = "outline", stroke = 2)
+    shapes = append shapes moon_core
+    shapes = append shapes moon_halo
+    shapes = append shapes roof_fill
+    shapes = append shapes roof_trim
+    shapes = append shapes facade_fill
+    shapes = append shapes facade_trim
+    shapes = append shapes left_window_glow
+    shapes = append shapes right_window_glow
+    shapes = append shapes left_window_frame
+    shapes = append shapes right_window_frame
+    shapes = append shapes front_door
+    shapes = append shapes lantern_cord
+    shapes = append shapes lantern_bulb
+    shapes = append shapes lantern_halo
 
     -> screen.scene with
         background = "midnight"

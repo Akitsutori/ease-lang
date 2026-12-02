@@ -27,7 +27,7 @@ end
 
 def tetris_world
     active     = sequence of block
-    board      = sequence of block
+    board      = grid width 10 height 20 of ""
     spec       = piece_spec
     next_spec  = piece_spec
     cx         = 5
@@ -85,7 +85,8 @@ to valid_pos cand board returns pos_status
     for each in cand
         c = it.col
         r = it.row
-        if c < 1 or c > 10 or r < -1 or r > 20 or any board where it.col is c and it.row is r -> "blocked"
+        if c < 1 or c > 10 or r < -1 or r > 20 -> "blocked"
+        if r >= 1 and (get board c r) is not "" -> "blocked"
     end
     -> "valid"
 end
@@ -100,15 +101,33 @@ to ghost_blocks w returns sequence of block
     -> cur
 end
 
-to clear_full_lines board returns sequence of block
+to place_piece board piece returns grid of text
     cur = board
-    for each in range 1 20
-        r = it
-        if (size (filter cur where it.row is r)) is 10
-            cur = update (filter cur where it.row is not r) where it.row < r with row = it.row + 1
+    for each in piece
+        if it.col >= 1 and it.col <= 10 and it.row >= 1 and it.row <= 20
+            cur = update cur it.col it.row it.color
         end
     end
     -> cur
+end
+
+to clear_full_lines board returns grid of text
+    out = grid width 10 height 20 of ""
+    write_r = 20
+    for each in range 1 20
+        r = 21 - it
+        if any (range 1 10) where (get board it r) is ""
+            for each in range 1 10
+                c = it
+                val = get board c r
+                if val is not ""
+                    out = update out c write_r val
+                end
+            end
+            write_r = write_r - 1
+        end
+    end
+    -> out
 end
 
 to init_world audio returns tetris_world
@@ -116,7 +135,7 @@ to init_world audio returns tetris_world
     s2 = random:pick piece_catalog
     -> tetris_world with
         active = spawn_blocks s1
-        board = sequence of block
+        board = grid width 10 height 20 of ""
         spec = s1
         next_spec = s2
         cx = s1.cx
@@ -174,9 +193,9 @@ to rotate_piece w returns tetris_world
 end
 
 to lock_and_spawn w piece bonus returns tetris_world
-    merged = concat w.board piece
+    merged = place_piece w.board piece
     after = clear_full_lines merged
-    cleared = floor (((size merged) - (size after)) / 10)
+    cleared = round (((count after "") - (count merged "")) / 10)
     nl = w.lines + cleared
     pts = bonus + ((get (sequence 0, 100, 300, 500, 800) (cleared + 1)) * w.level)
     evt = (get (sequence "locked", "line", "line", "line", "tetris") (cleared + 1)) as sound_event
@@ -266,14 +285,18 @@ to sync_audio prev_w w
     spawn synth:play (event_sfx w.last_event)
 end
 
-to cell_box b inset returns screen.box
+to cell_rect col row color inset returns screen.box
     -> screen.box with
-        x = 24 + ((b.col - 1) * 28) + inset
-        y = 52 + ((b.row - 1) * 28) + inset
+        x = 24 + ((col - 1) * 28) + inset
+        y = 52 + ((row - 1) * 28) + inset
         width = 28 - (inset * 2)
         height = 28 - (inset * 2)
-        color = b.color
+        color = color
     end
+end
+
+to cell_box b inset returns screen.box
+    -> cell_rect b.col b.row b.color inset
 end
 
 to draw_game win w
@@ -291,7 +314,8 @@ to draw_game win w
     if w.status is "playing"
         screen:draw win (for each in (filter (ghost_blocks w) where it.row >= 1) -> (cell_box it 2) with style = "outline", stroke = 2)
     end
-    screen:draw win (for each in (filter w.board where it.row >= 1) -> cell_box it 1)
+    placed = filter w.board where it.value is not ""
+    screen:draw win (for each in placed -> cell_rect it.x it.y it.value 1)
     screen:draw win (for each in (filter w.active where it.row >= 1) -> cell_box it 1)
     screen:draw win (for each in spawn_blocks w.next_spec -> screen.box with
         x = 372 + ((it.col - 4) * 22)
@@ -347,7 +371,7 @@ test "tetris pure intent/action: rotation wall-kick and multi-line clear"
     t = get piece_catalog 3
     w0 = tetris_world with
         active = (update (spawn_blocks t) with col = it.col - 3, row = it.row + 2)
-        board = sequence of block
+        board = grid width 10 height 20 of ""
         spec = t
         next_spec = t
         cx = 2
@@ -357,13 +381,17 @@ test "tetris pure intent/action: rotation wall-kick and multi-line clear"
     expect size w1.active is 4
     expect w1.cx >= 2
     expect w1.last_event is "rotated"
-    b19 = for each in range 1 10 -> block with col = it, row = 19, color = "#06b6d4"
-    b20 = for each in range 1 10 -> block with col = it, row = 20, color = "#eab308"
-    board = append (concat b19 b20) (block with col = 5, row = 18, color = "#a855f7")
+    board = grid width 10 height 20 of ""
+    for each in range 1 10
+        board = update board it 19 "#06b6d4"
+        board = update board it 20 "#eab308"
+    end
+    board = update board 5 18 "#a855f7"
     after = clear_full_lines board
-    expect size after is 1
-    expect (first after).col is 5
-    expect (first after).row is 20
+    expect after is grid
+    expect count after "" is 199
+    expect get after 5 20 is "#a855f7"
+    expect get after 5 18 is ""
     expect size (ghost_blocks (w1 with board = after)) is 4
 end
 
