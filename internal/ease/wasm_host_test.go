@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestWasmExeBuildAndRun(t *testing.T) {
@@ -856,5 +857,209 @@ say "{sum cs}:{first cs}:{last cs}|{sum ns}:{first ns}:{last ns}"
 		if !strings.Contains(errBuf.String(), "exceeded step limit") {
 			t.Fatalf("expected 'exceeded step limit' on stderr, got:\n%s", errBuf.String())
 		}
+	})
+}
+
+func TestWasmExeAutoRoutingAndNorthStarCLI(t *testing.T) {
+	ext := ""
+	if runtime.GOOS == "windows" {
+		ext = ".exe"
+	}
+	tmpDir := t.TempDir()
+
+	t.Run("north_star_cli_ytclip_profile", func(t *testing.T) {
+		inPath := filepath.ToSlash(filepath.Join(tmpDir, "input.srt"))
+		outPath := filepath.ToSlash(filepath.Join(tmpDir, "output.txt"))
+		missingPath := filepath.ToSlash(filepath.Join(tmpDir, "missing.cfg"))
+
+		northStarSrc := `
+import system
+
+def LineKind = "blank" | "index" | "time" | "text"
+
+def ParserState
+  seen = set of text
+  out = sequence of text
+end
+
+to classify_line line returns LineKind
+  t = trim line
+  if t is "" -> "blank"
+  -> match t
+    "{... as number}" -> "index"
+    "{... as number}:{... as number}:{... as number},{...:3 as number} --> {...}" -> "time"
+    else -> "text"
+  end
+end
+
+to compact_srt raw returns text
+  lines = split raw "\n"
+  st = ParserState
+  for each in lines
+    kind = classify_line it
+    if kind is "text"
+      t = trim it
+      if not (contains st.seen t)
+        st = st with seen = (include st.seen t), out = (append st.out t)
+      end
+    end
+  end
+  -> join st.out "\n"
+end
+
+mode = get system.arguments 1 or "main"
+if mode is "--echo"
+  line = ask ""
+  tag = get system.environment "NORTH_TAG" or "none"
+  say "echo:{tag}:{line}"
+  system:exit system.ok
+end
+
+self_exe = get system.arguments 2 or ""
+cfg = load "` + missingPath + `" or "default-cfg"
+raw_srt = load "` + inPath + `"
+compacted = compact_srt raw_srt
+save "` + outPath + `" compacted
+reloaded = load "` + outPath + `"
+system:remove "` + outPath + `"
+
+tasks = split reloaded "\n"
+processed = swarm for each in tasks
+  if self_exe is not ""
+    cmd = system.command with program = self_exe, args = (sequence "--echo"), stdin = "{it}\n"
+    rep = system:run cmd
+    -> trim rep.stdout
+  end
+  -> "local:{it}"
+end
+
+say "{cfg}|{join processed \"|\"}"
+`
+		// Note: fix quotes inside interpolation by binding joined_proc first
+		northStarSrc = strings.ReplaceAll(northStarSrc, `say "{cfg}|{join processed \"|\"}"`, "joined_proc = join processed \"|\"\nsay \"{cfg}|{joined_proc}\"")
+
+		sampleSRT := "1\n00:00:01,000 --> 00:00:02,000\nFirst line\n\n2\n00:00:02,000 --> 00:00:03,000\nFirst line\nSecond line\n"
+		if err := os.WriteFile(inPath, []byte(sampleSRT), 0o644); err != nil {
+			t.Fatalf("write input.srt: %v", err)
+		}
+
+		prog, err := ParseProgram(northStarSrc)
+		if err != nil {
+			t.Fatalf("ParseProgram failed: %v", err)
+		}
+		if ok, reason := CanCompileToWasmExe(prog); !ok {
+			t.Fatalf("expected CanCompileToWasmExe=true for North Star CLI, got false (%s)", reason)
+		}
+
+		outExe := filepath.Join(tmpDir, "north_star"+ext)
+		if err := BuildWasmExeFromFile(northStarSrc, "", outExe); err != nil {
+			t.Fatalf("BuildWasmExeFromFile failed: %v", err)
+		}
+
+		// Verify EASE_WASM_V1 trailer magic
+		rawExe, err := os.ReadFile(outExe)
+		if err != nil {
+			t.Fatalf("read built exe: %v", err)
+		}
+		if !bytes.HasSuffix(rawExe, []byte(wasmExeMagic)) {
+			t.Fatalf("expected built exe to end with %q", wasmExeMagic)
+		}
+
+		// Run compiled exe invoking itself in --echo mode via system:run
+		var wasmOut, wasmErr bytes.Buffer
+		cmd := exec.Command(outExe, "run", outExe)
+		cmd.Env = append(os.Environ(), "NORTH_TAG=v6e")
+		cmd.Stdout = &wasmOut
+		cmd.Stderr = &wasmErr
+		if err := cmd.Run(); err != nil {
+			t.Fatalf("north_star wasm-exe failed: %v\nstderr:\n%s", err, wasmErr.String())
+		}
+
+		want := "default-cfg|echo:v6e:First line|echo:v6e:Second line\n"
+		gotWasm := strings.ReplaceAll(wasmOut.String(), "\r\n", "\n")
+		if gotWasm != want {
+			t.Fatalf("unexpected north_star output:\ngot:\n%q\nwant:\n%q", gotWasm, want)
+		}
+
+		// Compare 1:1 with Go interpreter in local mode
+		var interpOut bytes.Buffer
+		if _, err := EvalProgramWithOptions(northStarSrc, "", EvalOptions{
+			In:   strings.NewReader(""),
+			Out:  &interpOut,
+			Args: []string{"run", ""},
+			Env:  append(os.Environ(), "NORTH_TAG=v6e"),
+		}); err != nil {
+			t.Fatalf("EvalProgramWithOptions failed: %v", err)
+		}
+		var wasmLocalOut, wasmLocalErr bytes.Buffer
+		cmdLocal := exec.Command(outExe, "run", "")
+		cmdLocal.Stdout = &wasmLocalOut
+		cmdLocal.Stderr = &wasmLocalErr
+		if err := cmdLocal.Run(); err != nil {
+			t.Fatalf("north_star local wasm-exe failed: %v\nstderr:\n%s", err, wasmLocalErr.String())
+		}
+		if strings.ReplaceAll(wasmLocalOut.String(), "\r\n", "\n") != strings.ReplaceAll(interpOut.String(), "\r\n", "\n") {
+			t.Fatalf("local parity mismatch:\nwasm:\n%s\ninterp:\n%s", wasmLocalOut.String(), interpOut.String())
+		}
+	})
+
+	t.Run("fallback_checks_for_non_wasm_exe_programs", func(t *testing.T) {
+		for _, rel := range []string{
+			filepath.Join("..", "..", "examples", "12_pacman.ease"),
+			filepath.Join("..", "..", "examples", "07_http_server.ease"),
+		} {
+			raw, err := os.ReadFile(rel)
+			if err != nil {
+				t.Fatalf("read %s: %v", rel, err)
+			}
+			prog, err := ParseProgramFromFile(string(raw), rel)
+			if err != nil {
+				t.Fatalf("parse %s: %v", rel, err)
+			}
+			if ok, reason := CanCompileToWasmExe(prog); ok {
+				t.Fatalf("expected CanCompileToWasmExe=false for %s, got true", rel)
+			} else {
+				t.Logf("%s correctly routed to bundle fallback (%s)", filepath.Base(rel), reason)
+			}
+		}
+	})
+
+	t.Run("speed_benchmark_fib28", func(t *testing.T) {
+		fibSrc := `
+to fib n returns number
+  if n <= 1 -> n
+  -> (fib (n - 1)) + (fib (n - 2))
+end
+
+say (fib 28)
+`
+		t0 := time.Now()
+		var interpOut bytes.Buffer
+		if _, err := EvalProgram(fibSrc, &interpOut); err != nil {
+			t.Fatalf("EvalProgram fib 28 failed: %v", err)
+		}
+		interpDur := time.Since(t0)
+
+		fibExe := filepath.Join(tmpDir, "fib28"+ext)
+		if err := BuildWasmExeFromFile(fibSrc, "", fibExe); err != nil {
+			t.Fatalf("BuildWasmExeFromFile fib 28 failed: %v", err)
+		}
+
+		t1 := time.Now()
+		var wasmOut, wasmErr bytes.Buffer
+		cmd := exec.Command(fibExe)
+		cmd.Stdout = &wasmOut
+		cmd.Stderr = &wasmErr
+		if err := cmd.Run(); err != nil {
+			t.Fatalf("fib28 wasm-exe failed: %v\nstderr:\n%s", err, wasmErr.String())
+		}
+		wasmDur := time.Since(t1)
+
+		if strings.TrimSpace(wasmOut.String()) != strings.TrimSpace(interpOut.String()) {
+			t.Fatalf("fib 28 mismatch: wasm=%q interp=%q", wasmOut.String(), interpOut.String())
+		}
+		speedup := float64(interpDur) / float64(wasmDur)
+		t.Logf("fib(28) = %s | AST Interpreter: %v | wazero wasm-exe (incl. process spawn): %v | Speedup: %.2fx",
+			strings.TrimSpace(wasmOut.String()), interpDur, wasmDur, speedup)
 	})
 }

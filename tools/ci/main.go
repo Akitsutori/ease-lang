@@ -67,10 +67,14 @@ func main() {
 	testArgs = append(testArgs, "./...")
 	runStream("go", testArgs...)
 
-	// 3. Build CLI Binary
+	// 3. Build CLI Binary (with embedded wazero host stub)
 	banner("Build Ease CLI (" + *outFlag + ")")
+	stubPath := filepath.Join("internal", "ease", "wasm_host_stub.bin")
+	runStream("go", "build", "-trimpath", "-ldflags=-s -w", "-o", stubPath, "./cmd/ease-wasm-host")
+	defer os.Remove(stubPath)
+
 	ldflags := fmt.Sprintf("-s -w -X ease-lang/internal/ease.Version=%s", *versionFlag)
-	runStream("go", "build", "-trimpath", "-ldflags", ldflags, "-o", *outFlag, "./cmd/ease")
+	runStream("go", "build", "-tags", "embedwasmhost", "-trimpath", "-ldflags", ldflags, "-o", *outFlag, "./cmd/ease")
 
 	absOut, err := filepath.Abs(*outFlag)
 	if err != nil {
@@ -150,9 +154,27 @@ func main() {
 	}
 	helloBin := filepath.Join(tmpDir, helloName)
 	runStream(absOut, "build", "examples/00_hello_world.ease", "-o", helloBin)
+	helloInfo, err := os.Stat(helloBin)
+	if err != nil {
+		fatalf("stat standalone hello executable: %v", err)
+	}
+	if helloInfo.Size() >= 8*1024*1024 {
+		fatalf("expected slim wasm-exe for hello world (< 8 MiB), got %d bytes", helloInfo.Size())
+	}
 	helloOut := runCapture(helloBin)
 	if !strings.Contains(helloOut, "Hallo Welt") {
 		fatalf("unexpected standalone executable output: %q", helloOut)
+	}
+
+	windowName := "window_app"
+	if runtime.GOOS == "windows" {
+		windowName = "window_app.exe"
+	}
+	windowBin := filepath.Join(tmpDir, windowName)
+	fmt.Println("  -> fallback bundle smoke build: examples/06_window.ease")
+	runStream(absOut, "build", "examples/06_window.ease", "-o", windowBin)
+	if info, err := os.Stat(windowBin); err != nil || info.Size() == 0 {
+		fatalf("missing or empty fallback bundle executable: %s", windowBin)
 	}
 
 	for _, wasmEx := range []string{"examples/12_pacman.ease", "examples/13_tetris.ease", "examples/14_game_of_life.ease", "examples/15_image_filters.ease"} {

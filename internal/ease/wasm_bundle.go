@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 )
 
@@ -100,6 +101,95 @@ func ensureWasmHostStub() ([]byte, error) {
 		return nil, errors.New("ease-wasm-host stub is empty")
 	}
 	return wasmHostStubData, nil
+}
+
+// CanCompileToWasmExe reports whether `prog` (including transitive file imports)
+// can be compiled into a lightweight Wasm+wazero executable instead of requiring
+// the full Ebitengine/interpreter runtime bundle.
+func CanCompileToWasmExe(prog *Program) (bool, string) {
+	if prog == nil {
+		return false, "nil program"
+	}
+	visited := make(map[*Program]bool)
+	var checkProg func(p *Program) (bool, string)
+	checkProg = func(p *Program) (bool, string) {
+		if p == nil || visited[p] {
+			return true, ""
+		}
+		visited[p] = true
+		for _, imp := range p.Imports {
+			if !imp.IsFileImport {
+				switch imp.Name {
+				case "screen", "synth", "network":
+					return false, fmt.Sprintf("uses %q module", imp.Name)
+				}
+			} else if imp.ModuleProg != nil {
+				if ok, reason := checkProg(imp.ModuleProg); !ok {
+					return false, reason
+				}
+			}
+		}
+		for _, fn := range p.Functions {
+			if strings.HasPrefix(fn.ReturnType, "bag<") {
+				return false, "uses 'bag' return type"
+			}
+		}
+
+		reason := ""
+		onStmt := func(st Stmt) {
+			if reason != "" || st == nil {
+				return
+			}
+			switch st.(type) {
+			case *SpawnStmt:
+				reason = "uses 'spawn' concurrency"
+			case *TakeStmt:
+				reason = "uses 'take' inbox concurrency"
+			}
+		}
+		onExpr := func(e Expr) {
+			if reason != "" || e == nil {
+				return
+			}
+			switch ex := e.(type) {
+			case *InboxExpr:
+				reason = "uses 'inbox' concurrency"
+			case *CallExpr:
+				if ex.Module == "" && (ex.Callee == "put" || ex.Callee == "close") {
+					reason = fmt.Sprintf("uses '%s' inbox operation", ex.Callee)
+				}
+			case *SequenceExpr:
+				if ex.ContainerKind() == "bag" {
+					reason = "uses 'bag' container"
+				}
+			case *TypedSequenceExpr:
+				if ex.ContainerKind() == "bag" {
+					reason = "uses 'bag' container"
+				}
+			case *CastExpr:
+				switch {
+				case ex.TypeName == "bag":
+					reason = "uses 'as bag'"
+				case ex.TypeName == "json" || ex.TypeName == "csv":
+					reason = fmt.Sprintf("uses 'as %s'", ex.TypeName)
+				case ex.MapKeyType != "":
+					reason = "uses 'as map'"
+				}
+			}
+		}
+		walkStmtsAndExprs(p.Body, onStmt, onExpr)
+		for _, fn := range p.Functions {
+			if reason != "" {
+				break
+			}
+			walkStmtsAndExprs(fn.Body, onStmt, onExpr)
+		}
+		if reason != "" {
+			return false, reason
+		}
+		return true, ""
+	}
+	return checkProg(prog)
 }
 
 // BuildWasmExeFromFile compiles an Ease program to Wasm 1.0 and packages it

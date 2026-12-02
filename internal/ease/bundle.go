@@ -83,7 +83,7 @@ func extractBundleBytes(data []byte, magic string) ([]byte, bool) {
 }
 
 func stripBundleBytes(data []byte) []byte {
-	for _, magic := range []string{bundleMagicV2, bundleMagic} {
+	for _, magic := range []string{bundleMagicV2, bundleMagic, wasmExeMagic} {
 		trailerSize := 8 + len(magic)
 		if len(data) < trailerSize {
 			continue

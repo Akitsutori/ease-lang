@@ -750,12 +750,34 @@ func cmdBuild(args []string) int {
 		return 0
 	}
 	if target == "wasm-exe" {
+		prog, err := ease.ParseProgramFromFile(string(src), inputFile)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
+		if ok, reason := ease.CanCompileToWasmExe(prog); !ok {
+			fmt.Fprintf(os.Stderr, "Cannot build %q with '--target wasm-exe' (%s). Use '--target exe' or '--target bundle' instead.\n", inputFile, reason)
+			return 1
+		}
 		if err := ease.BuildWasmExeFromFile(string(src), inputFile, outFile); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			return 1
 		}
 		fmt.Printf("Built standalone Wasm executable: %s\n", outFile)
 		return 0
+	}
+	if target == "exe" {
+		prog, err := ease.ParseProgramFromFile(string(src), inputFile)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
+		if ok, _ := ease.CanCompileToWasmExe(prog); ok {
+			if err := ease.BuildWasmExeFromFile(string(src), inputFile, outFile); err == nil {
+				fmt.Printf("Built standalone executable: %s\n", outFile)
+				return 0
+			}
+		}
 	}
 	if err := ease.BuildStandaloneExeFromFile("", string(src), inputFile, outFile); err != nil {
 		fmt.Fprintln(os.Stderr, err)
