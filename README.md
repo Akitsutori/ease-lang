@@ -10,23 +10,23 @@ In many traditional programming languages, both humans and LLMs fall into predic
 
 ---
 ## Eliminating "Primitive Obsession" and Raw Booleans
-In EASE, raw boolean conditions (`1 > 0`) can not even be stored in variables or printed. The runtime explicitely rejects them with a TypeError, advising you to define a domain union instead. 
-E.g. `def state = "free" | "occupied"` or `def ticket = "vip" | "standard" | "none"`. For both humans and LLMs, this forces state to be self documenting and exhaustive. You don't pass mysterious `true/false` flags around, but pass explicit domain concepts instead. 
+In EASE, raw boolean conditions (`1 > 0`) cannot even be stored in variables or printed. The runtime explicitly rejects them with a TypeError, advising you to define a domain union instead. 
+E.g. `def state = "free" | "occupied"` or `def ticket = "vip" | "standard" | "none"`. For both humans and LLMs, this forces state to be self-documenting and exhaustive. You don't pass mysterious `true/false` flags around, but pass explicit domain concepts instead. 
 
 ## Separation of Data and Logic (Nouns vs. Verbs)
-Data blueprints `def` are strictly logic free, and records are immutable (updated via `with` copies). Functions (`to ... end`) are pure verbs with space separated, arity-bound calls. 
+Data blueprints `def` are strictly logic-free, and records are immutable (updated via `with` copies). Functions (`to ... end`) are pure verbs with space-separated, arity-bound calls. 
 No parentheses, no commas, no brackets. By stripping away syntactic punctuation, the code reads like a direct chain of logical reasoning, reducing token noise for LLMs and cognitive load for humans.
 
 ## Strict Boundaries. Form vs. Meaning
-EASE separates _structural parsing_  from _domain validation_. External data (like JSON or CSV) must first be parsed into raw structure (`as json`) and then strictly validated against a `def` blueprint (`as api_user`), failing immediately if a required field is missing or a union variant is invalid. No silent defaults or hidden coercions. 
-Once inside the systen, business rules are expressed as clean, linear
+EASE separates _structural parsing_ from _domain validation_. External data (like JSON or CSV) must first be parsed into raw structure (`as json`) and then strictly validated against a `def` blueprint (`as api_user`), failing immediately if a required field is missing or a union variant is invalid. No silent defaults or hidden coercions. 
+Once inside the system, business rules are expressed as clean, linear
 `if <cond> -> <result>` guards.
 
 ## Verification as a First-Class Citizen
-`test ... end` blocks with `expect ... is ...` and `expect ... is error` live right alonngside the code. For an LLM generating code or a human refactoring it, the specification and the implmenetation occupy the exact same mental and textual space.
+`test ... end` blocks with `expect ... is ...` and `expect ... is error` live right alongside the code. For an LLM generating code or a human refactoring it, the specification and the implementation occupy the exact same mental and textual space.
 
 ## Deterministic, Safe Concurrency
-Instead of shared-memory locks and race conditions, EASE models concurrency through explicit, typted message-passing (`inbox of <type>`,`put`, `take`, `spawn`) and isolated data-parallel workers (`swarm for each in`) that forbid mutating outer state.
+Instead of shared-memory locks and race conditions, EASE models concurrency through explicit, typed message-passing (`inbox of <type>`, `put`, `take`, `spawn`) and isolated data-parallel workers (`swarm for each in`) that forbid mutating outer state.
 
 # How EASE differs from Existing "LLM-native" paradigms
 
@@ -38,14 +38,14 @@ Instead of shared-memory locks and race conditions, EASE models concurrency thro
 | **Machine and Token-Optimized** | NERD, B-IR, TBIR, Loom | Humans will stop writing code; syntax should maximize token density and single-byte opcodes. | Sacrifices human readability and auditability; turns code into an opaque assembly language for agents. |
 | **Shared Cognitive Medium (Ease)** | EASE | **Humans and LLMs collaborate best when they share one unambiguous, noise-free mental model.** | Rejects both legacy C-style clutter and cryptic token compression in favor of explicit domain semantics. |
 
-EASE does not assume your app is an LLM wrapper. You can build real systems HTTP/TCP servers, WebAssembly games, discrete event simulations, and image processing pipelines, with zero AI runtime dependencies
+EASE does not assume your app is an LLM wrapper. You can build real systems: HTTP/TCP servers, WebAssembly games, discrete event simulations, and image processing pipelines, with zero AI runtime dependencies.
 
 Token-compressed languages assume humans will only ever read high-level specs while agents maintain unreadable bytecode-like syntax. EASE bets on the opposite: **code is the specification**. When you strip away parentheses, brackets, commas and raw booleans, the resulting code is both _lower-token/lower-entropy for LLMs to generate_ and _effortless for humans to read, audit and reason about_.
 
-LLMs "hallucinate" and humans make bugs when a language permits ambigous state. Ease eliminates those degrees of freedom at the language level, by trying to **make invalid states unrepresentable**
+LLMs "hallucinate" and humans make bugs when a language permits ambiguous state. Ease eliminates those degrees of freedom at the language level, by trying to **make invalid states unrepresentable**.
 
 ## Taste of EASE
-```js
+```ruby
 def ticket = "vip" | "standard" | "none"
 
 def visitor
@@ -91,17 +91,17 @@ You do not need frontier-scale models, fine-tuning, or multi-turn repair loops t
 
 ## Compiling Your Own Ease Programs
 
-Download the `ease` standalone binary for Windows or Linux from the [Releases](https://github.com/Akitsutori/ease-lang/releases) page and compile any `.ease` file into a standalone native executable or a WebAssembly bundle
+Download the `ease` standalone binary for Windows (`ease.exe`) or Linux (`ease`) from the [Releases](https://github.com/Akitsutori/ease-lang/releases) page and compile any `.ease` file into a standalone native executable (`--target exe` default, `wasm-exe`, or `bundle`) or a WebAssembly bundle (`--target wasm`).
 
 ```bash
-# Compile to a standalone executable (default)
-ease.exe build sample.ease -o sample.exe
+# Compile to a standalone executable (default; uses ease.exe on Windows)
+ease build sample.ease -o sample
 
 # Compile to a browser-ready WebAssembly bundle (index.html, ease_host.js, app.wasm)
-ease.exe build sample.ease --target wasm -o dist
+ease build sample.ease --target wasm -o dist
 ```
 
-You will also find a **VSCode Extension** for EASE on the release page which provides an `ease lsp` and syntax highlighting
+You will also find a **VS Code Extension** (`ease-lang-<version>.vsix`) on the releases page providing `ease lsp` (diagnostics, hover, go-to-definition, outline, autocomplete), integrated debugging (`ease dap`), run/test actions, and syntax highlighting — see [`editors/vscode/README.md`](editors/vscode/README.md).
 
 ## You may be also interested in
 

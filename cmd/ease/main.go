@@ -1046,5 +1046,6 @@ func printUsage() {
 	fmt.Println("  ease tokens <file.ease>                              Inspect lexer tokens with line/column positions")
 	fmt.Println("  ease repl                                            Start interactive Ease REPL")
 	fmt.Println("  ease lsp                                             Start Language Server (stdio JSON-RPC for editors)")
+	fmt.Println("  ease dap                                             Start Debug Adapter (stdio DAP for editors)")
 	fmt.Println("  ease version                                         Print Ease CLI version")
 }

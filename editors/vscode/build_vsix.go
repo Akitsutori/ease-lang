@@ -109,6 +109,7 @@ func main() {
 	}
 
 	files := []string{
+		"README.md",
 		"extension.js",
 		"language-configuration.json",
 		filepath.Join("syntaxes", "ease.tmLanguage.json"),
@@ -146,6 +147,7 @@ func verifyVSIX(vsixPath string) error {
 	required := []string{
 		"[Content_Types].xml",
 		"extension.vsixmanifest",
+		"extension/README.md",
 		"extension/package.json",
 		"extension/extension.js",
 		"extension/language-configuration.json",
