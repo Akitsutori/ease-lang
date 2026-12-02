@@ -1,0 +1,547 @@
+package main
+
+import (
+	"encoding/binary"
+	"errors"
+	"math"
+	"strings"
+)
+
+type rgba struct {
+	R, G, B, A uint8
+}
+
+var namedColors = map[string]rgba{
+	"slate":    {0x1e, 0x29, 0x3b, 0xff},
+	"midnight": {0x0f, 0x17, 0x2a, 0xff},
+	"navy":     {0x0f, 0x17, 0x2a, 0xff},
+	"amber":    {0xf5, 0x9e, 0x0b, 0xff},
+	"emerald":  {0x10, 0xb9, 0x81, 0xff},
+	"crimson":  {0xef, 0x44, 0x44, 0xff},
+	"red":      {0xef, 0x44, 0x44, 0xff},
+	"blue":     {0x3b, 0x82, 0xf6, 0xff},
+	"green":    {0x22, 0xc5, 0x5e, 0xff},
+	"cyan":     {0x06, 0xb6, 0xd4, 0xff},
+	"purple":   {0xa8, 0x55, 0xf7, 0xff},
+	"violet":   {0xa8, 0x55, 0xf7, 0xff},
+	"silver":   {0xcb, 0xd5, 0xe1, 0xff},
+	"gray":     {0x6b, 0x72, 0x80, 0xff},
+	"grey":     {0x6b, 0x72, 0x80, 0xff},
+	"cream":    {0xfe, 0xf3, 0xc7, 0xff},
+	"indigo":   {0x31, 0x2e, 0x81, 0xff},
+	"gold":     {0xf5, 0x9e, 0x0b, 0xff},
+	"orange":   {0xf9, 0x73, 0x16, 0xff},
+	"yellow":   {0xea, 0xb3, 0x08, 0xff},
+	"black":    {0x00, 0x00, 0x00, 0xff},
+	"white":    {0xff, 0xff, 0xff, 0xff},
+}
+
+func hexNibble(b byte) (uint8, bool) {
+	switch {
+	case b >= '0' && b <= '9':
+		return b - '0', true
+	case b >= 'a' && b <= 'f':
+		return b - 'a' + 10, true
+	case b >= 'A' && b <= 'F':
+		return b - 'A' + 10, true
+	default:
+		return 0, false
+	}
+}
+
+func hexByte(hi, lo byte) (uint8, bool) {
+	h, ok1 := hexNibble(hi)
+	l, ok2 := hexNibble(lo)
+	if !ok1 || !ok2 {
+		return 0, false
+	}
+	return (h << 4) | l, true
+}
+
+func resolveColor(raw string) rgba {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return rgba{0xff, 0xff, 0xff, 0xff}
+	}
+	if col, ok := namedColors[strings.ToLower(s)]; ok {
+		return col
+	}
+	if s[0] == '#' {
+		hex := s[1:]
+		switch len(hex) {
+		case 3:
+			r, ok1 := hexNibble(hex[0])
+			g, ok2 := hexNibble(hex[1])
+			b, ok3 := hexNibble(hex[2])
+			if ok1 && ok2 && ok3 {
+				return rgba{r * 17, g * 17, b * 17, 0xff}
+			}
+		case 6:
+			r, ok1 := hexByte(hex[0], hex[1])
+			g, ok2 := hexByte(hex[2], hex[3])
+			b, ok3 := hexByte(hex[4], hex[5])
+			if ok1 && ok2 && ok3 {
+				return rgba{r, g, b, 0xff}
+			}
+		case 8:
+			r, ok1 := hexByte(hex[0], hex[1])
+			g, ok2 := hexByte(hex[2], hex[3])
+			b, ok3 := hexByte(hex[4], hex[5])
+			a, ok4 := hexByte(hex[6], hex[7])
+			if ok1 && ok2 && ok3 && ok4 {
+				return rgba{r, g, b, a}
+			}
+		}
+	}
+	return rgba{0xff, 0xff, 0xff, 0xff}
+}
+
+// Canvas is a top-down 32-bit BGRA software framebuffer compatible with Win32 StretchDIBits.
+type Canvas struct {
+	Width  int
+	Height int
+	Pixels []byte
+	dirty  bool
+}
+
+func NewCanvas(width, height int) *Canvas {
+	if width < 1 {
+		width = 1
+	}
+	if height < 1 {
+		height = 1
+	}
+	return &Canvas{
+		Width:  width,
+		Height: height,
+		Pixels: make([]byte, width*height*4),
+		dirty:  true,
+	}
+}
+
+func (c *Canvas) Resize(width, height int) {
+	if width < 1 {
+		width = 1
+	}
+	if height < 1 {
+		height = 1
+	}
+	if c.Width == width && c.Height == height && len(c.Pixels) == width*height*4 {
+		return
+	}
+	c.Width = width
+	c.Height = height
+	c.Pixels = make([]byte, width*height*4)
+	c.dirty = true
+}
+
+func (c *Canvas) Dirty() bool {
+	return c.dirty
+}
+
+func (c *Canvas) ClearDirty() {
+	c.dirty = false
+}
+
+func (c *Canvas) blendPixel(x, y int, col rgba) {
+	if x < 0 || x >= c.Width || y < 0 || y >= c.Height || col.A == 0 {
+		return
+	}
+	idx := (y*c.Width + x) * 4
+	if col.A == 255 {
+		c.Pixels[idx] = col.B
+		c.Pixels[idx+1] = col.G
+		c.Pixels[idx+2] = col.R
+		c.Pixels[idx+3] = 255
+		return
+	}
+	a := uint32(col.A)
+	inv := 255 - a
+	c.Pixels[idx] = uint8((uint32(col.B)*a + uint32(c.Pixels[idx])*inv + 127) / 255)
+	c.Pixels[idx+1] = uint8((uint32(col.G)*a + uint32(c.Pixels[idx+1])*inv + 127) / 255)
+	c.Pixels[idx+2] = uint8((uint32(col.R)*a + uint32(c.Pixels[idx+2])*inv + 127) / 255)
+	c.Pixels[idx+3] = 255
+}
+
+func (c *Canvas) pixelAt(x, y int) rgba {
+	if x < 0 || x >= c.Width || y < 0 || y >= c.Height {
+		return rgba{}
+	}
+	idx := (y*c.Width + x) * 4
+	return rgba{R: c.Pixels[idx+2], G: c.Pixels[idx+1], B: c.Pixels[idx], A: c.Pixels[idx+3]}
+}
+
+func (c *Canvas) Clear(col rgba) {
+	for i := 0; i < len(c.Pixels); i += 4 {
+		c.Pixels[i] = col.B
+		c.Pixels[i+1] = col.G
+		c.Pixels[i+2] = col.R
+		c.Pixels[i+3] = 255
+	}
+	c.dirty = true
+}
+
+func clampInt(v, lo, hi int) int {
+	if v < lo {
+		return lo
+	}
+	if v > hi {
+		return hi
+	}
+	return v
+}
+
+func (c *Canvas) FillRect(x, y, w, h float64, col rgba) {
+	if w <= 0 || h <= 0 || col.A == 0 {
+		return
+	}
+	x0 := clampInt(int(math.Floor(x)), 0, c.Width)
+	y0 := clampInt(int(math.Floor(y)), 0, c.Height)
+	x1 := clampInt(int(math.Ceil(x+w)), 0, c.Width)
+	y1 := clampInt(int(math.Ceil(y+h)), 0, c.Height)
+	for py := y0; py < y1; py++ {
+		for px := x0; px < x1; px++ {
+			c.blendPixel(px, py, col)
+		}
+	}
+	c.dirty = true
+}
+
+func (c *Canvas) StrokeRect(x, y, w, h, stroke float64, col rgba) {
+	if col.A == 0 {
+		return
+	}
+	if stroke <= 0 {
+		stroke = 1
+	}
+	half := stroke * 0.5
+	// Top and bottom edges include corners; left and right edges span between them to avoid double alpha.
+	c.FillRect(x-half, y-half, w+stroke, stroke, col)
+	c.FillRect(x-half, y+h-half, w+stroke, stroke, col)
+	innerH := h - stroke
+	if innerH > 0 {
+		c.FillRect(x-half, y+half, stroke, innerH, col)
+		c.FillRect(x+w-half, y+half, stroke, innerH, col)
+	}
+	c.dirty = true
+}
+
+func (c *Canvas) FillCircle(cx, cy, r float64, col rgba) {
+	if r <= 0 || col.A == 0 {
+		return
+	}
+	x0 := clampInt(int(math.Floor(cx-r)), 0, c.Width)
+	y0 := clampInt(int(math.Floor(cy-r)), 0, c.Height)
+	x1 := clampInt(int(math.Ceil(cx+r)), 0, c.Width)
+	y1 := clampInt(int(math.Ceil(cy+r)), 0, c.Height)
+	r2 := r * r
+	for py := y0; py < y1; py++ {
+		dy := float64(py) + 0.5 - cy
+		dy2 := dy * dy
+		for px := x0; px < x1; px++ {
+			dx := float64(px) + 0.5 - cx
+			if dx*dx+dy2 <= r2 {
+				c.blendPixel(px, py, col)
+			}
+		}
+	}
+	c.dirty = true
+}
+
+func (c *Canvas) StrokeCircle(cx, cy, r, stroke float64, col rgba) {
+	if r <= 0 || col.A == 0 {
+		return
+	}
+	if stroke <= 0 {
+		stroke = 1
+	}
+	rOut := r + stroke*0.5
+	rIn := r - stroke*0.5
+	if rIn < 0 {
+		rIn = 0
+	}
+	rOut2 := rOut * rOut
+	rIn2 := rIn * rIn
+	x0 := clampInt(int(math.Floor(cx-rOut)), 0, c.Width)
+	y0 := clampInt(int(math.Floor(cy-rOut)), 0, c.Height)
+	x1 := clampInt(int(math.Ceil(cx+rOut)), 0, c.Width)
+	y1 := clampInt(int(math.Ceil(cy+rOut)), 0, c.Height)
+	for py := y0; py < y1; py++ {
+		dy := float64(py) + 0.5 - cy
+		dy2 := dy * dy
+		for px := x0; px < x1; px++ {
+			dx := float64(px) + 0.5 - cx
+			d2 := dx*dx + dy2
+			if d2 <= rOut2 && d2 >= rIn2 {
+				c.blendPixel(px, py, col)
+			}
+		}
+	}
+	c.dirty = true
+}
+
+func (c *Canvas) DrawLine(x1, y1, x2, y2, width float64, col rgba) {
+	if col.A == 0 {
+		return
+	}
+	if width < 1 {
+		width = 1
+	}
+	half := width * 0.5
+	half2 := half * half
+	minX := math.Min(x1, x2) - half - 1
+	minY := math.Min(y1, y2) - half - 1
+	maxX := math.Max(x1, x2) + half + 1
+	maxY := math.Max(y1, y2) + half + 1
+
+	x0 := clampInt(int(math.Floor(minX)), 0, c.Width)
+	y0 := clampInt(int(math.Floor(minY)), 0, c.Height)
+	xEnd := clampInt(int(math.Ceil(maxX)), 0, c.Width)
+	yEnd := clampInt(int(math.Ceil(maxY)), 0, c.Height)
+
+	vx := x2 - x1
+	vy := y2 - y1
+	len2 := vx*vx + vy*vy
+
+	for py := y0; py < yEnd; py++ {
+		cy := float64(py) + 0.5
+		for px := x0; px < xEnd; px++ {
+			cx := float64(px) + 0.5
+			var dist2 float64
+			if len2 == 0 {
+				dx := cx - x1
+				dy := cy - y1
+				dist2 = dx*dx + dy*dy
+			} else {
+				t := ((cx-x1)*vx + (cy-y1)*vy) / len2
+				if t < 0 {
+					t = 0
+				} else if t > 1 {
+					t = 1
+				}
+				projX := x1 + t*vx
+				projY := y1 + t*vy
+				dx := cx - projX
+				dy := cy - projY
+				dist2 = dx*dx + dy*dy
+			}
+			if dist2 <= half2 {
+				c.blendPixel(px, py, col)
+			}
+		}
+	}
+	c.dirty = true
+}
+
+func edgeFunc(ax, ay, bx, by, px, py float64) float64 {
+	return (px-ax)*(by-ay) - (py-ay)*(bx-ax)
+}
+
+func (c *Canvas) FillTriangle(x1, y1, x2, y2, x3, y3 float64, col rgba) {
+	if col.A == 0 {
+		return
+	}
+	area := edgeFunc(x1, y1, x2, y2, x3, y3)
+	if area == 0 {
+		return
+	}
+	minX := math.Min(x1, math.Min(x2, x3))
+	minY := math.Min(y1, math.Min(y2, y3))
+	maxX := math.Max(x1, math.Max(x2, x3))
+	maxY := math.Max(y1, math.Max(y2, y3))
+
+	x0 := clampInt(int(math.Floor(minX)), 0, c.Width)
+	y0 := clampInt(int(math.Floor(minY)), 0, c.Height)
+	xEnd := clampInt(int(math.Ceil(maxX)), 0, c.Width)
+	yEnd := clampInt(int(math.Ceil(maxY)), 0, c.Height)
+
+	for py := y0; py < yEnd; py++ {
+		cy := float64(py) + 0.5
+		for px := x0; px < xEnd; px++ {
+			cx := float64(px) + 0.5
+			w0 := edgeFunc(x2, y2, x3, y3, cx, cy)
+			w1 := edgeFunc(x3, y3, x1, y1, cx, cy)
+			w2 := edgeFunc(x1, y1, x2, y2, cx, cy)
+			if area > 0 {
+				if w0 >= 0 && w1 >= 0 && w2 >= 0 {
+					c.blendPixel(px, py, col)
+				}
+			} else {
+				if w0 <= 0 && w1 <= 0 && w2 <= 0 {
+					c.blendPixel(px, py, col)
+				}
+			}
+		}
+	}
+	c.dirty = true
+}
+
+func (c *Canvas) StrokeTriangle(x1, y1, x2, y2, x3, y3, stroke float64, col rgba) {
+	if col.A == 0 {
+		return
+	}
+	if stroke <= 0 {
+		stroke = 1
+	}
+	c.DrawLine(x1, y1, x2, y2, stroke, col)
+	c.DrawLine(x2, y2, x3, y3, stroke, col)
+	c.DrawLine(x3, y3, x1, y1, stroke, col)
+}
+
+func (c *Canvas) DrawLabel(x, y, size float64, text string, col rgba) {
+	if size <= 0 || text == "" || col.A == 0 {
+		return
+	}
+	scale := size / fontCellH
+	advance := size * (fontCellW / fontCellH)
+	topY := y + fontPadTop*scale
+	curX := x
+	for _, r := range text {
+		glyph := lookupGlyph(r)
+		for row := 0; row < glyphBitmapH; row++ {
+			bits := glyph[row]
+			if bits == 0 {
+				continue
+			}
+			py := topY + float64(row)*scale
+			for colIdx := 0; colIdx < glyphBitmapW; colIdx++ {
+				if (bits & (1 << (glyphBitmapW - 1 - colIdx))) != 0 {
+					px := curX + float64(colIdx)*scale
+					c.FillRect(px, py, scale, scale, col)
+				}
+			}
+		}
+		curX += advance
+	}
+	c.dirty = true
+}
+
+func readF64LE(b []byte, off int) float64 {
+	return math.Float64frombits(binary.LittleEndian.Uint64(b[off : off+8]))
+}
+
+func (c *Canvas) renderShapeOp(buf []byte, off int, readStr func(ptr, length uint32) string) (int, error) {
+	if off >= len(buf) {
+		return off, errors.New("shape op buffer truncated")
+	}
+	op := buf[off]
+	off++
+	switch op {
+	case 1: // circle: 4x f64 + 1x u8 + 2x u32 = 41 bytes
+		if off+41 > len(buf) {
+			return off, errors.New("circle op truncated")
+		}
+		x := readF64LE(buf, off)
+		y := readF64LE(buf, off+8)
+		size := readF64LE(buf, off+16)
+		stroke := readF64LE(buf, off+24)
+		filled := buf[off+32] != 0
+		cp := binary.LittleEndian.Uint32(buf[off+33 : off+37])
+		cl := binary.LittleEndian.Uint32(buf[off+37 : off+41])
+		off += 41
+		col := resolveColor(readStr(cp, cl))
+		if filled {
+			c.FillCircle(x, y, size, col)
+		} else {
+			c.StrokeCircle(x, y, size, stroke, col)
+		}
+	case 2: // box: 5x f64 + 1x u8 + 2x u32 = 49 bytes
+		if off+49 > len(buf) {
+			return off, errors.New("box op truncated")
+		}
+		x := readF64LE(buf, off)
+		y := readF64LE(buf, off+8)
+		w := readF64LE(buf, off+16)
+		h := readF64LE(buf, off+24)
+		stroke := readF64LE(buf, off+32)
+		filled := buf[off+40] != 0
+		cp := binary.LittleEndian.Uint32(buf[off+41 : off+45])
+		cl := binary.LittleEndian.Uint32(buf[off+45 : off+49])
+		off += 49
+		col := resolveColor(readStr(cp, cl))
+		if filled {
+			c.FillRect(x, y, w, h, col)
+		} else {
+			c.StrokeRect(x, y, w, h, stroke, col)
+		}
+	case 3: // line: 5x f64 + 2x u32 = 48 bytes
+		if off+48 > len(buf) {
+			return off, errors.New("line op truncated")
+		}
+		x1 := readF64LE(buf, off)
+		y1 := readF64LE(buf, off+8)
+		x2 := readF64LE(buf, off+16)
+		y2 := readF64LE(buf, off+24)
+		w := readF64LE(buf, off+32)
+		cp := binary.LittleEndian.Uint32(buf[off+40 : off+44])
+		cl := binary.LittleEndian.Uint32(buf[off+44 : off+48])
+		off += 48
+		col := resolveColor(readStr(cp, cl))
+		c.DrawLine(x1, y1, x2, y2, w, col)
+	case 4: // triangle: 7x f64 + 1x u8 + 2x u32 = 65 bytes
+		if off+65 > len(buf) {
+			return off, errors.New("triangle op truncated")
+		}
+		x1 := readF64LE(buf, off)
+		y1 := readF64LE(buf, off+8)
+		x2 := readF64LE(buf, off+16)
+		y2 := readF64LE(buf, off+24)
+		x3 := readF64LE(buf, off+32)
+		y3 := readF64LE(buf, off+40)
+		stroke := readF64LE(buf, off+48)
+		filled := buf[off+56] != 0
+		cp := binary.LittleEndian.Uint32(buf[off+57 : off+61])
+		cl := binary.LittleEndian.Uint32(buf[off+61 : off+65])
+		off += 65
+		col := resolveColor(readStr(cp, cl))
+		if filled {
+			c.FillTriangle(x1, y1, x2, y2, x3, y3, col)
+		} else {
+			c.StrokeTriangle(x1, y1, x2, y2, x3, y3, stroke, col)
+		}
+	case 5: // label: 3x f64 + 4x u32 = 40 bytes
+		if off+40 > len(buf) {
+			return off, errors.New("label op truncated")
+		}
+		x := readF64LE(buf, off)
+		y := readF64LE(buf, off+8)
+		size := readF64LE(buf, off+16)
+		tp := binary.LittleEndian.Uint32(buf[off+24 : off+28])
+		tl := binary.LittleEndian.Uint32(buf[off+28 : off+32])
+		cp := binary.LittleEndian.Uint32(buf[off+32 : off+36])
+		cl := binary.LittleEndian.Uint32(buf[off+36 : off+40])
+		off += 40
+		text := readStr(tp, tl)
+		col := resolveColor(readStr(cp, cl))
+		c.DrawLabel(x, y, size, text, col)
+	default:
+		return off, errors.New("unknown shape opcode")
+	}
+	return off, nil
+}
+
+// PresentScene decodes a serialized `screen.scene` buffer and renders it to the canvas.
+func (c *Canvas) PresentScene(buf []byte, readStr func(ptr, length uint32) string) error {
+	if len(buf) < 12 {
+		return errors.New("present_scene buffer too short")
+	}
+	bgPtr := binary.LittleEndian.Uint32(buf[0:4])
+	bgLen := binary.LittleEndian.Uint32(buf[4:8])
+	count := binary.LittleEndian.Uint32(buf[8:12])
+	c.Clear(resolveColor(readStr(bgPtr, bgLen)))
+	off := 12
+	for i := uint32(0); i < count; i++ {
+		var err error
+		off, err = c.renderShapeOp(buf, off, readStr)
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// DrawShape decodes a single serialized shape op and draws it onto the canvas.
+func (c *Canvas) DrawShape(buf []byte, readStr func(ptr, length uint32) string) error {
+	_, err := c.renderShapeOp(buf, 0, readStr)
+	return err
+}

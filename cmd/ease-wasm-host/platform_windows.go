@@ -1,0 +1,641 @@
+//go:build windows
+
+package main
+
+import (
+	"runtime"
+	"sync"
+	"syscall"
+	"time"
+	"unicode/utf16"
+	"unsafe"
+)
+
+var (
+	user32   = syscall.NewLazyDLL("user32.dll")
+	gdi32    = syscall.NewLazyDLL("gdi32.dll")
+	winmm    = syscall.NewLazyDLL("winmm.dll")
+	kernel32 = syscall.NewLazyDLL("kernel32.dll")
+
+	procGetModuleHandleW   = kernel32.NewProc("GetModuleHandleW")
+	procRegisterClassExW   = user32.NewProc("RegisterClassExW")
+	procCreateWindowExW    = user32.NewProc("CreateWindowExW")
+	procShowWindow         = user32.NewProc("ShowWindow")
+	procUpdateWindow       = user32.NewProc("UpdateWindow")
+	procDestroyWindow      = user32.NewProc("DestroyWindow")
+	procPeekMessageW       = user32.NewProc("PeekMessageW")
+	procTranslateMessage   = user32.NewProc("TranslateMessage")
+	procDispatchMessageW   = user32.NewProc("DispatchMessageW")
+	procDefWindowProcW     = user32.NewProc("DefWindowProcW")
+	procAdjustWindowRectEx = user32.NewProc("AdjustWindowRectEx")
+	procGetDC              = user32.NewProc("GetDC")
+	procReleaseDC          = user32.NewProc("ReleaseDC")
+	procSetWindowTextW     = user32.NewProc("SetWindowTextW")
+	procLoadCursorW        = user32.NewProc("LoadCursorW")
+	procBeginPaint         = user32.NewProc("BeginPaint")
+	procEndPaint           = user32.NewProc("EndPaint")
+	procStretchDIBits      = gdi32.NewProc("StretchDIBits")
+
+	procWaveOutOpen            = winmm.NewProc("waveOutOpen")
+	procWaveOutPrepareHeader   = winmm.NewProc("waveOutPrepareHeader")
+	procWaveOutUnprepareHeader = winmm.NewProc("waveOutUnprepareHeader")
+	procWaveOutWrite           = winmm.NewProc("waveOutWrite")
+	procWaveOutReset           = winmm.NewProc("waveOutReset")
+	procWaveOutClose           = winmm.NewProc("waveOutClose")
+)
+
+const (
+	wmDestroy     = 0x0002
+	wmPaint       = 0x000F
+	wmClose       = 0x0010
+	wmKillFocus   = 0x0008
+	wmEraseBkgnd  = 0x0014
+	wmKeyDown     = 0x0100
+	wmKeyUp       = 0x0101
+	wmSysKeyDown  = 0x0104
+	wmSysKeyUp    = 0x0105
+	wmMouseMove   = 0x0200
+	wmLButtonDown = 0x0201
+
+	wsOverlapped  = 0x00000000
+	wsCaption     = 0x00C00000
+	wsSysMenu     = 0x00080000
+	wsMinimizeBox = 0x00020000
+	wsVisible     = 0x10000000
+	wsWindowStyle = wsOverlapped | wsCaption | wsSysMenu | wsMinimizeBox | wsVisible
+
+	cwUseDefault = ^uintptr(0x7fffffff) // int32(-0x80000000)
+	swShow       = 5
+	pmRemove     = 0x0001
+	idcArrow     = 32512
+	csOwnDC      = 0x0020
+	dibRGBColors = 0
+	srcCopy      = 0x00CC0020
+
+	vkBack   = 0x08
+	vkTab    = 0x09
+	vkReturn = 0x0D
+	vkEscape = 0x1B
+	vkSpace  = 0x20
+	vkLeft   = 0x25
+	vkUp     = 0x26
+	vkRight  = 0x27
+	vkDown   = 0x28
+
+	waveMapper   = 0xFFFFFFFF
+	waveFmtPCM   = 1
+	whdrDone     = 0x00000001
+	audioBufs    = 4
+	audioFrames  = 1024 // ~23.2ms @ 44100Hz
+	audioSamples = audioFrames * 2
+)
+
+type wndClassExW struct {
+	cbSize        uint32
+	style         uint32
+	lpfnWndProc   uintptr
+	cbClsExtra    int32
+	cbWndExtra    int32
+	hInstance     uintptr
+	hIcon         uintptr
+	hCursor       uintptr
+	hbrBackground uintptr
+	lpszMenuName  *uint16
+	lpszClassName *uint16
+	hIconSm       uintptr
+}
+
+type rectWin struct {
+	left, top, right, bottom int32
+}
+
+type pointWin struct {
+	x, y int32
+}
+
+type msgWin struct {
+	hwnd    uintptr
+	message uint32
+	wParam  uintptr
+	lParam  uintptr
+	time    uint32
+	pt      pointWin
+}
+
+type paintStruct struct {
+	hdc         uintptr
+	fErase      int32
+	rcPaint     rectWin
+	fRestore    int32
+	fIncUpdate  int32
+	rgbReserved [32]byte
+}
+
+type bitmapInfoHeader struct {
+	biSize          uint32
+	biWidth         int32
+	biHeight        int32
+	biPlanes        uint16
+	biBitCount      uint16
+	biCompression   uint32
+	biSizeImage     uint32
+	biXPelsPerMeter int32
+	biYPelsPerMeter int32
+	biClrUsed       uint32
+	biClrImportant  uint32
+}
+
+type bitmapInfo struct {
+	bmiHeader bitmapInfoHeader
+	bmiColors [1]uint32
+}
+
+type waveFormatEx struct {
+	wFormatTag      uint16
+	nChannels       uint16
+	nSamplesPerSec  uint32
+	nAvgBytesPerSec uint32
+	nBlockAlign     uint16
+	wBitsPerSample  uint16
+	cbSize          uint16
+}
+
+type waveHdr struct {
+	lpData          uintptr
+	dwBufferLength  uint32
+	dwBytesRecorded uint32
+	dwUser          uintptr
+	dwFlags         uint32
+	dwLoops         uint32
+	lpNext          uintptr
+	reserved        uintptr
+}
+
+var (
+	activeWinHostMu sync.Mutex
+	activeWinHost   *windowsPlatformHost
+	winClassOnce    sync.Once
+	winClassAtom    uintptr
+	winClassErr     error
+)
+
+func newNativePlatformHost() platformHost {
+	return &windowsPlatformHost{
+		heldKeys: make(map[string]struct{}),
+	}
+}
+
+type windowsPlatformHost struct {
+	hwnd      uintptr
+	canvas    *Canvas
+	targetFps float64
+	opened    bool
+	osLocked  bool
+
+	evMu       sync.Mutex
+	events     []screenEvent
+	heldKeys   map[string]struct{}
+	heldOrder  []string
+	lastMouseX float64
+	lastMouseY float64
+
+	audioMu     sync.Mutex
+	hWaveOut    uintptr
+	audioFailed bool
+	audioWrites uint64
+	audioStop   chan struct{}
+	audioDone   chan struct{}
+}
+
+func mapWinKey(vk uintptr) string {
+	switch vk {
+	case vkLeft:
+		return "left"
+	case vkRight:
+		return "right"
+	case vkUp:
+		return "up"
+	case vkDown:
+		return "down"
+	case vkSpace:
+		return "space"
+	case vkEscape:
+		return "escape"
+	case vkReturn:
+		return "enter"
+	case vkTab:
+		return "tab"
+	case vkBack:
+		return "backspace"
+	}
+	if vk >= 'A' && vk <= 'Z' {
+		return string(rune('a' + (vk - 'A')))
+	}
+	if vk >= '0' && vk <= '9' {
+		return string(rune('0' + (vk - '0')))
+	}
+	return ""
+}
+
+func (h *windowsPlatformHost) pushEvent(ev screenEvent) {
+	h.evMu.Lock()
+	h.events = append(h.events, ev)
+	h.evMu.Unlock()
+}
+
+func (h *windowsPlatformHost) addHeldKey(k string) {
+	if k == "" {
+		return
+	}
+	h.evMu.Lock()
+	if _, exists := h.heldKeys[k]; !exists {
+		h.heldKeys[k] = struct{}{}
+		h.heldOrder = append(h.heldOrder, k)
+	}
+	h.evMu.Unlock()
+}
+
+func (h *windowsPlatformHost) removeHeldKey(k string) {
+	if k == "" {
+		return
+	}
+	h.evMu.Lock()
+	if _, exists := h.heldKeys[k]; exists {
+		delete(h.heldKeys, k)
+		for i, item := range h.heldOrder {
+			if item == k {
+				h.heldOrder = append(h.heldOrder[:i], h.heldOrder[i+1:]...)
+				break
+			}
+		}
+	}
+	h.evMu.Unlock()
+}
+
+func (h *windowsPlatformHost) clearHeldKeys() {
+	h.evMu.Lock()
+	clear(h.heldKeys)
+	h.heldOrder = h.heldOrder[:0]
+	h.evMu.Unlock()
+}
+
+func winWndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
+	activeWinHostMu.Lock()
+	h := activeWinHost
+	activeWinHostMu.Unlock()
+	if h == nil || (h.hwnd != 0 && h.hwnd != hwnd) {
+		ret, _, _ := procDefWindowProcW.Call(hwnd, uintptr(msg), wParam, lParam)
+		return ret
+	}
+
+	switch msg {
+	case wmEraseBkgnd:
+		return 1
+	case wmPaint:
+		var ps paintStruct
+		hdc, _, _ := procBeginPaint.Call(hwnd, uintptr(unsafe.Pointer(&ps)))
+		if hdc != 0 && h.canvas != nil {
+			h.blitToDC(hdc, h.canvas)
+		}
+		procEndPaint.Call(hwnd, uintptr(unsafe.Pointer(&ps)))
+		return 0
+	case wmClose:
+		h.pushEvent(screenEvent{kind: 1})
+		return 0
+	case wmDestroy:
+		h.opened = false
+		return 0
+	case wmKillFocus:
+		h.clearHeldKeys()
+		return 0
+	case wmKeyDown, wmSysKeyDown:
+		if mapped := mapWinKey(wParam); mapped != "" {
+			h.addHeldKey(mapped)
+			if (lParam & (1 << 30)) == 0 {
+				h.pushEvent(screenEvent{kind: 2, key: mapped})
+			}
+		}
+		return 0
+	case wmKeyUp, wmSysKeyUp:
+		if mapped := mapWinKey(wParam); mapped != "" {
+			h.removeHeldKey(mapped)
+		}
+		return 0
+	case wmLButtonDown:
+		x := float64(int16(lParam & 0xffff))
+		y := float64(int16((lParam >> 16) & 0xffff))
+		h.evMu.Lock()
+		h.lastMouseX = x
+		h.lastMouseY = y
+		h.events = append(h.events, screenEvent{kind: 3, x: x, y: y})
+		h.evMu.Unlock()
+		return 0
+	case wmMouseMove:
+		x := float64(int16(lParam & 0xffff))
+		y := float64(int16((lParam >> 16) & 0xffff))
+		h.evMu.Lock()
+		h.lastMouseX = x
+		h.lastMouseY = y
+		h.events = append(h.events, screenEvent{kind: 4, x: x, y: y})
+		h.evMu.Unlock()
+		return 0
+	}
+
+	ret, _, _ := procDefWindowProcW.Call(hwnd, uintptr(msg), wParam, lParam)
+	return ret
+}
+
+func utf16Ptr(s string) *uint16 {
+	u := utf16.Encode([]rune(s))
+	u = append(u, 0)
+	return &u[0]
+}
+
+func ensureWinClass() error {
+	winClassOnce.Do(func() {
+		hInst, _, _ := procGetModuleHandleW.Call(0)
+		cursor, _, _ := procLoadCursorW.Call(0, idcArrow)
+		className := utf16Ptr("EaseWasmHostWindow")
+		wc := wndClassExW{
+			cbSize:        uint32(unsafe.Sizeof(wndClassExW{})),
+			style:         csOwnDC,
+			lpfnWndProc:   syscall.NewCallback(winWndProc),
+			hInstance:     hInst,
+			hCursor:       cursor,
+			lpszClassName: className,
+		}
+		atom, _, err := procRegisterClassExW.Call(uintptr(unsafe.Pointer(&wc)))
+		if atom == 0 {
+			winClassErr = err
+			return
+		}
+		winClassAtom = atom
+	})
+	return winClassErr
+}
+
+func (h *windowsPlatformHost) OpenScreen(width, height int, title string, targetFps float64, canvas *Canvas) {
+	if width < 1 {
+		width = 1
+	}
+	if height < 1 {
+		height = 1
+	}
+	if title == "" {
+		title = "Ease App"
+	}
+	h.canvas = canvas
+	if h.canvas != nil {
+		h.canvas.Resize(width, height)
+	}
+	h.targetFps = targetFps
+
+	if h.hwnd != 0 {
+		procSetWindowTextW.Call(h.hwnd, uintptr(unsafe.Pointer(utf16Ptr(title))))
+		return
+	}
+
+	if !h.osLocked {
+		runtime.LockOSThread()
+		h.osLocked = true
+	}
+
+	if err := ensureWinClass(); err != nil {
+		return
+	}
+
+	activeWinHostMu.Lock()
+	activeWinHost = h
+	activeWinHostMu.Unlock()
+
+	rc := rectWin{left: 0, top: 0, right: int32(width), bottom: int32(height)}
+	procAdjustWindowRectEx.Call(uintptr(unsafe.Pointer(&rc)), wsWindowStyle, 0, 0)
+	winW := uintptr(rc.right - rc.left)
+	winH := uintptr(rc.bottom - rc.top)
+
+	hInst, _, _ := procGetModuleHandleW.Call(0)
+	hwnd, _, _ := procCreateWindowExW.Call(
+		0,
+		winClassAtom,
+		uintptr(unsafe.Pointer(utf16Ptr(title))),
+		wsWindowStyle,
+		cwUseDefault, cwUseDefault,
+		winW, winH,
+		0, 0, hInst, 0,
+	)
+	if hwnd == 0 {
+		return
+	}
+	h.hwnd = hwnd
+	h.opened = true
+	procShowWindow.Call(hwnd, swShow)
+	procUpdateWindow.Call(hwnd)
+}
+
+func (h *windowsPlatformHost) blitToDC(hdc uintptr, canvas *Canvas) {
+	if canvas == nil || len(canvas.Pixels) == 0 || canvas.Width <= 0 || canvas.Height <= 0 {
+		return
+	}
+	var bmi bitmapInfo
+	bmi.bmiHeader = bitmapInfoHeader{
+		biSize:        uint32(unsafe.Sizeof(bitmapInfoHeader{})),
+		biWidth:       int32(canvas.Width),
+		biHeight:      -int32(canvas.Height), // top-down
+		biPlanes:      1,
+		biBitCount:    32,
+		biCompression: 0, // BI_RGB
+	}
+	procStretchDIBits.Call(
+		hdc,
+		0, 0, uintptr(canvas.Width), uintptr(canvas.Height),
+		0, 0, uintptr(canvas.Width), uintptr(canvas.Height),
+		uintptr(unsafe.Pointer(&canvas.Pixels[0])),
+		uintptr(unsafe.Pointer(&bmi)),
+		dibRGBColors,
+		srcCopy,
+	)
+}
+
+func (h *windowsPlatformHost) PresentIfDirty(canvas *Canvas) {
+	if canvas == nil || !canvas.Dirty() || h.hwnd == 0 {
+		return
+	}
+	hdc, _, _ := procGetDC.Call(h.hwnd)
+	if hdc != 0 {
+		h.blitToDC(hdc, canvas)
+		procReleaseDC.Call(h.hwnd, hdc)
+	}
+	canvas.ClearDirty()
+}
+
+func (h *windowsPlatformHost) PumpEvents() {
+	if h.hwnd == 0 {
+		return
+	}
+	var msg msgWin
+	for {
+		ret, _, _ := procPeekMessageW.Call(uintptr(unsafe.Pointer(&msg)), 0, 0, 0, pmRemove)
+		if ret == 0 {
+			break
+		}
+		procTranslateMessage.Call(uintptr(unsafe.Pointer(&msg)))
+		procDispatchMessageW.Call(uintptr(unsafe.Pointer(&msg)))
+	}
+}
+
+func (h *windowsPlatformHost) PollEvent() (screenEvent, bool) {
+	h.evMu.Lock()
+	defer h.evMu.Unlock()
+	if len(h.events) == 0 {
+		return screenEvent{}, false
+	}
+	ev := h.events[0]
+	h.events = h.events[1:]
+	return ev, true
+}
+
+func (h *windowsPlatformHost) PollKeys(maxKeys int) []string {
+	h.evMu.Lock()
+	defer h.evMu.Unlock()
+	n := len(h.heldOrder)
+	if maxKeys > 0 && n > maxKeys {
+		n = maxKeys
+	}
+	out := make([]string, n)
+	copy(out, h.heldOrder[:n])
+	return out
+}
+
+func (h *windowsPlatformHost) TargetFps() float64 {
+	return h.targetFps
+}
+
+func (h *windowsPlatformHost) IsOpen() bool {
+	return h.opened
+}
+
+func (h *windowsPlatformHost) PlayAudio(mixer *Mixer) {
+	if mixer == nil {
+		return
+	}
+	h.audioMu.Lock()
+	defer h.audioMu.Unlock()
+	if h.hWaveOut != 0 || h.audioFailed {
+		return
+	}
+
+	wfx := waveFormatEx{
+		wFormatTag:      waveFmtPCM,
+		nChannels:       2,
+		nSamplesPerSec:  SynthSampleRate,
+		wBitsPerSample:  16,
+		nBlockAlign:     4,
+		nAvgBytesPerSec: SynthSampleRate * 4,
+	}
+	var hwo uintptr
+	r, _, _ := procWaveOutOpen.Call(
+		uintptr(unsafe.Pointer(&hwo)),
+		waveMapper,
+		uintptr(unsafe.Pointer(&wfx)),
+		0, 0, 0,
+	)
+	if r != 0 || hwo == 0 {
+		h.audioFailed = true
+		return
+	}
+
+	h.hWaveOut = hwo
+	h.audioStop = make(chan struct{})
+	h.audioDone = make(chan struct{})
+
+	go h.streamAudioLoop(hwo, mixer, h.audioStop, h.audioDone)
+}
+
+func (h *windowsPlatformHost) streamAudioLoop(hwo uintptr, mixer *Mixer, stopCh <-chan struct{}, doneCh chan<- struct{}) {
+	defer close(doneCh)
+
+	var pinner runtime.Pinner
+	defer pinner.Unpin()
+
+	pcmBufs := make([][]int16, audioBufs)
+	hdrs := make([]waveHdr, audioBufs)
+	pinner.Pin(&hdrs[0])
+	byteLen := uint32(audioSamples * 2)
+
+	for i := 0; i < audioBufs; i++ {
+		pcmBufs[i] = make([]int16, audioSamples)
+		pinner.Pin(&pcmBufs[i][0])
+		hdrs[i] = waveHdr{
+			lpData:         uintptr(unsafe.Pointer(&pcmBufs[i][0])),
+			dwBufferLength: byteLen,
+		}
+		procWaveOutPrepareHeader.Call(hwo, uintptr(unsafe.Pointer(&hdrs[i])), unsafe.Sizeof(hdrs[i]))
+		mixer.RenderBlock(pcmBufs[i])
+		if r, _, _ := procWaveOutWrite.Call(hwo, uintptr(unsafe.Pointer(&hdrs[i])), unsafe.Sizeof(hdrs[i])); r == 0 {
+			h.audioMu.Lock()
+			h.audioWrites++
+			h.audioMu.Unlock()
+		}
+	}
+
+	ticker := time.NewTicker(5 * time.Millisecond)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-stopCh:
+			procWaveOutReset.Call(hwo)
+			for i := 0; i < audioBufs; i++ {
+				procWaveOutUnprepareHeader.Call(hwo, uintptr(unsafe.Pointer(&hdrs[i])), unsafe.Sizeof(hdrs[i]))
+			}
+			procWaveOutClose.Call(hwo)
+			return
+		case <-ticker.C:
+			for i := 0; i < audioBufs; i++ {
+				if (hdrs[i].dwFlags & whdrDone) != 0 {
+					mixer.RenderBlock(pcmBufs[i])
+					hdrs[i].dwFlags &^= whdrDone
+					if r, _, _ := procWaveOutWrite.Call(hwo, uintptr(unsafe.Pointer(&hdrs[i])), unsafe.Sizeof(hdrs[i])); r == 0 {
+						h.audioMu.Lock()
+						h.audioWrites++
+						h.audioMu.Unlock()
+					}
+				}
+			}
+		}
+	}
+}
+
+func (h *windowsPlatformHost) StopAudio() {
+	h.audioMu.Lock()
+	hwo := h.hWaveOut
+	stopCh := h.audioStop
+	doneCh := h.audioDone
+	h.hWaveOut = 0
+	h.audioStop = nil
+	h.audioDone = nil
+	h.audioMu.Unlock()
+
+	if hwo != 0 && stopCh != nil {
+		close(stopCh)
+		<-doneCh
+	}
+}
+
+func (h *windowsPlatformHost) Close() {
+	h.StopAudio()
+	if h.hwnd != 0 {
+		procDestroyWindow.Call(h.hwnd)
+		h.hwnd = 0
+	}
+	h.opened = false
+	activeWinHostMu.Lock()
+	if activeWinHost == h {
+		activeWinHost = nil
+	}
+	activeWinHostMu.Unlock()
+	if h.osLocked {
+		runtime.UnlockOSThread()
+		h.osLocked = false
+	}
+}

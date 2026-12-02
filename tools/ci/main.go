@@ -167,12 +167,20 @@ func main() {
 	}
 
 	windowName := "window_app"
+	fallbackSrc := "examples/06_window.ease"
 	if runtime.GOOS == "windows" {
 		windowName = "window_app.exe"
+		fallbackSrc = "examples/09_clinic_simulation.ease"
+		slimWinBin := filepath.Join(tmpDir, "window_slim.exe")
+		fmt.Println("  -> slim wasm-exe GUI smoke build: examples/06_window.ease")
+		runStream(absOut, "build", "examples/06_window.ease", "-o", slimWinBin)
+		if info, err := os.Stat(slimWinBin); err != nil || info.Size() == 0 || info.Size() > 6*1024*1024 {
+			fatalf("expected slim wasm-exe for 06_window (<= 6 MiB), got err=%v", err)
+		}
 	}
 	windowBin := filepath.Join(tmpDir, windowName)
-	fmt.Println("  -> fallback bundle smoke build: examples/06_window.ease")
-	runStream(absOut, "build", "examples/06_window.ease", "-o", windowBin)
+	fmt.Printf("  -> fallback bundle smoke build: %s\n", fallbackSrc)
+	runStream(absOut, "build", fallbackSrc, "-o", windowBin)
 	if info, err := os.Stat(windowBin); err != nil || info.Size() == 0 {
 		fatalf("missing or empty fallback bundle executable: %s", windowBin)
 	}

@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -28,6 +29,101 @@ const (
 	wasmExeMagic = "EASE_WASM_V1"
 	maxFileSize  = 50 * 1024 * 1024
 )
+
+type screenEvent struct {
+	kind uint8
+	x, y float64
+	key  string
+}
+
+type platformHost interface {
+	OpenScreen(width, height int, title string, targetFps float64, canvas *Canvas)
+	PresentIfDirty(canvas *Canvas)
+	PumpEvents()
+	PollEvent() (screenEvent, bool)
+	PollKeys(maxKeys int) []string
+	TargetFps() float64
+	IsOpen() bool
+	Close()
+
+	PlayAudio(mixer *Mixer)
+	StopAudio()
+}
+
+type headlessPlatformHost struct {
+	maxFrames  int
+	frameCount int
+	closeSent  bool
+	opened     bool
+	targetFps  float64
+	events     []screenEvent
+	mixer      *Mixer
+	peakAbs    int16
+}
+
+func newHeadlessPlatformHost(maxFrames int) *headlessPlatformHost {
+	return &headlessPlatformHost{maxFrames: maxFrames}
+}
+
+func (h *headlessPlatformHost) OpenScreen(width, height int, title string, targetFps float64, canvas *Canvas) {
+	if canvas != nil {
+		canvas.Resize(width, height)
+	}
+	h.targetFps = targetFps
+	h.opened = true
+}
+
+func (h *headlessPlatformHost) PresentIfDirty(canvas *Canvas) {
+	if canvas != nil {
+		canvas.ClearDirty()
+	}
+}
+
+func (h *headlessPlatformHost) drainAudioBlock() {
+	if h.mixer == nil {
+		return
+	}
+	var buf [2048]int16
+	h.mixer.RenderBlock(buf[:])
+	for _, s := range buf {
+		v := s
+		if v < 0 {
+			if v == -32768 {
+				v = 32767
+			} else {
+				v = -v
+			}
+		}
+		if v > h.peakAbs {
+			h.peakAbs = v
+		}
+	}
+}
+
+func (h *headlessPlatformHost) PumpEvents() {
+	h.frameCount++
+	h.drainAudioBlock()
+	if !h.closeSent && h.frameCount >= h.maxFrames {
+		h.closeSent = true
+		h.events = append(h.events, screenEvent{kind: 1})
+	}
+}
+
+func (h *headlessPlatformHost) PollEvent() (screenEvent, bool) {
+	if len(h.events) == 0 {
+		return screenEvent{}, false
+	}
+	ev := h.events[0]
+	h.events = h.events[1:]
+	return ev, true
+}
+
+func (h *headlessPlatformHost) PollKeys(maxKeys int) []string { return nil }
+func (h *headlessPlatformHost) TargetFps() float64            { return h.targetFps }
+func (h *headlessPlatformHost) IsOpen() bool                  { return h.opened }
+func (h *headlessPlatformHost) Close()                        { h.opened = false }
+func (h *headlessPlatformHost) PlayAudio(mixer *Mixer)        { h.mixer = mixer }
+func (h *headlessPlatformHost) StopAudio()                    {}
 
 // Note: panicHost is defined inside run() once activeMod is created.
 
@@ -258,6 +354,23 @@ func run(wasmBytes []byte) (exitCode int) {
 	}
 
 	stdinReader := bufio.NewReader(os.Stdin)
+	canvas := NewCanvas(800, 600)
+	mixer := NewMixer()
+	defer mixer.StopAll()
+
+	headlessFrames := 0
+	if rawHF := strings.TrimSpace(os.Getenv("EASE_WASM_HEADLESS_FRAMES")); rawHF != "" {
+		if n, convErr := strconv.Atoi(rawHF); convErr == nil && n > 0 {
+			headlessFrames = n
+		}
+	}
+	var host platformHost
+	if headlessFrames > 0 {
+		host = newHeadlessPlatformHost(headlessFrames)
+	} else {
+		host = newNativePlatformHost()
+	}
+	defer host.Close()
 
 	_, err := rt.NewHostModuleBuilder("env").
 		NewFunctionBuilder().
@@ -271,22 +384,88 @@ func run(wasmBytes []byte) (exitCode int) {
 		}).
 		Export("panic").
 		NewFunctionBuilder().
-		WithFunc(func(float64, float64, uint32, uint32, float64) {}).
+		WithFunc(func(_ context.Context, mod api.Module, w, h float64, titlePtr, titleLen uint32, fps float64) {
+			host.OpenScreen(int(math.Round(w)), int(math.Round(h)), readWasmString(mod, titlePtr, titleLen), fps, canvas)
+		}).
 		Export("open_screen").
 		NewFunctionBuilder().
-		WithFunc(func(uint32, uint32) {}).
+		WithFunc(func(_ context.Context, mod api.Module, ptr, length uint32) {
+			mem := mod.Memory()
+			if mem == nil {
+				return
+			}
+			buf, ok := mem.Read(ptr, length)
+			if !ok {
+				return
+			}
+			_ = canvas.PresentScene(buf, func(p, l uint32) string {
+				return readWasmString(mod, p, l)
+			})
+			host.PresentIfDirty(canvas)
+		}).
 		Export("present_scene").
 		NewFunctionBuilder().
-		WithFunc(func(uint32, uint32) {}).
+		WithFunc(func(_ context.Context, mod api.Module, bgPtr, bgLen uint32) {
+			canvas.Clear(resolveColor(readWasmString(mod, bgPtr, bgLen)))
+		}).
 		Export("clear_screen").
 		NewFunctionBuilder().
-		WithFunc(func(uint32, uint32) {}).
+		WithFunc(func(_ context.Context, mod api.Module, ptr, length uint32) {
+			mem := mod.Memory()
+			if mem == nil {
+				return
+			}
+			buf, ok := mem.Read(ptr, length)
+			if !ok {
+				return
+			}
+			_ = canvas.DrawShape(buf, func(p, l uint32) string {
+				return readWasmString(mod, p, l)
+			})
+		}).
 		Export("draw_shape").
 		NewFunctionBuilder().
-		WithFunc(func(uint32) uint32 { return 0 }).
+		WithFunc(func(ctx context.Context, mod api.Module, outPtr uint32) uint32 {
+			host.PresentIfDirty(canvas)
+			host.PumpEvents()
+			mem := mod.Memory()
+			if mem == nil {
+				return 0
+			}
+			ev, ok := host.PollEvent()
+			if !ok {
+				_ = mem.WriteByte(outPtr, 0)
+				return 0
+			}
+			_ = mem.WriteByte(outPtr, ev.kind)
+			mem.WriteUint64Le(outPtr+8, math.Float64bits(ev.x))
+			mem.WriteUint64Le(outPtr+16, math.Float64bits(ev.y))
+			if ev.key != "" {
+				kPtr, kLen := allocBytes(ctx, mod, []byte(ev.key))
+				mem.WriteUint32Le(outPtr+24, kPtr)
+				mem.WriteUint32Le(outPtr+28, kLen)
+			} else {
+				mem.WriteUint32Le(outPtr+24, 0)
+				mem.WriteUint32Le(outPtr+28, 0)
+			}
+			return 1
+		}).
 		Export("poll_event").
 		NewFunctionBuilder().
-		WithFunc(func(uint32, uint32) uint32 { return 0 }).
+		WithFunc(func(ctx context.Context, mod api.Module, outPtr, maxKeys uint32) uint32 {
+			mem := mod.Memory()
+			if mem == nil {
+				return 0
+			}
+			keys := host.PollKeys(int(maxKeys))
+			for i, k := range keys {
+				kPtr, kLen := allocBytes(ctx, mod, []byte(k))
+				base := outPtr + uint32(i)*8
+				mem.WriteUint32Le(base, kPtr)
+				mem.WriteUint32Le(base+4, kLen)
+			}
+			return uint32(len(keys))
+		}).
 		Export("poll_keys").
 		NewFunctionBuilder().
 		WithFunc(func(low, high int64) int64 {
@@ -304,10 +483,24 @@ func run(wasmBytes []byte) (exitCode int) {
 		}).
 		Export("random_int").
 		NewFunctionBuilder().
-		WithFunc(func(uint32, float64, uint32, uint32, float64, uint32) {}).
+		WithFunc(func(_ context.Context, mod api.Module, notesListPtr uint32, bpm float64, wavePtr, waveLen uint32, volume float64, isForever uint32) {
+			if notesListPtr == 0 {
+				return
+			}
+			elems := readWasmList(mod, notesListPtr)
+			notes := make([]string, len(elems))
+			for i, el := range elems {
+				notes[i] = readWasmPackedText(mod, el)
+			}
+			wave := readWasmString(mod, wavePtr, waveLen)
+			mixer.PlayMelody(notes, bpm, wave, volume, isForever != 0)
+			host.PlayAudio(mixer)
+		}).
 		Export("play_melody").
 		NewFunctionBuilder().
-		WithFunc(func() {}).
+		WithFunc(func() {
+			mixer.StopMelody()
+		}).
 		Export("stop_melody").
 		NewFunctionBuilder().
 		WithFunc(func(ctx context.Context, mod api.Module, promptPtr, promptLen uint32) uint64 {
@@ -670,6 +863,8 @@ func run(wasmBytes []byte) (exitCode int) {
 	if len(res) > 0 && res[0] != 0 {
 		stepFn := mod.ExportedFunction("ease_step")
 		for stepFn != nil {
+			frameStart := time.Now()
+			host.PumpEvents()
 			sRes, sErr := stepFn.Call(ctx)
 			if sErr != nil {
 				if hostExited {
@@ -681,10 +876,36 @@ func run(wasmBytes []byte) (exitCode int) {
 			if hostExited {
 				return hostExitCode
 			}
+			host.PresentIfDirty(canvas)
 			if len(sRes) == 0 || sRes[0] == 0 {
 				break
 			}
+			if headlessFrames == 0 {
+				if fps := host.TargetFps(); fps > 0 {
+					frameDur := time.Duration(float64(time.Second) / fps)
+					if elapsed := time.Since(frameStart); elapsed < frameDur {
+						time.Sleep(frameDur - elapsed)
+					}
+				}
+			}
 		}
+	} else if !hostExited && !host.IsOpen() && mixer.HasOnceVoices() {
+		if hh, ok := host.(*headlessPlatformHost); ok {
+			for mixer.HasOnceVoices() {
+				hh.drainAudioBlock()
+			}
+		} else if headlessFrames > 0 {
+			var drainBuf [4096]int16
+			for mixer.HasOnceVoices() {
+				mixer.RenderBlock(drainBuf[:])
+			}
+		} else {
+			mixer.WaitOnceVoices(30 * time.Second)
+		}
+	}
+	if hh, ok := host.(*headlessPlatformHost); ok && os.Getenv("EASE_WASM_AUDIO_PEAK") == "1" {
+		hh.drainAudioBlock()
+		fmt.Fprintf(os.Stderr, "EASE_AUDIO_PEAK=%d\n", hh.peakAbs)
 	}
 	return 0
 }

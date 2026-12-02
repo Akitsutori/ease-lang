@@ -2,6 +2,7 @@ package ease
 
 import (
 	"bytes"
+	"debug/pe"
 	"errors"
 	"fmt"
 	"os"
@@ -12,6 +13,24 @@ import (
 	"testing"
 	"time"
 )
+
+func readPESubsystem(t *testing.T, exePath string) uint16 {
+	t.Helper()
+	pf, err := pe.Open(exePath)
+	if err != nil {
+		t.Fatalf("pe.Open(%s): %v", exePath, err)
+	}
+	defer pf.Close()
+	switch oh := pf.OptionalHeader.(type) {
+	case *pe.OptionalHeader64:
+		return oh.Subsystem
+	case *pe.OptionalHeader32:
+		return oh.Subsystem
+	default:
+		t.Fatalf("%s: unexpected PE optional header %T", exePath, pf.OptionalHeader)
+		return 0
+	}
+}
 
 func TestWasmExeBuildAndRun(t *testing.T) {
 	ext := ""
@@ -53,6 +72,11 @@ func TestWasmExeBuildAndRun(t *testing.T) {
 			}
 			sizeMB := float64(info.Size()) / (1024 * 1024)
 			t.Logf("%s wasm-exe size: %d bytes (%.2f MB)", tc.name, info.Size(), sizeMB)
+			if runtime.GOOS == "windows" {
+				if sub := readPESubsystem(t, outExe); sub != pe.IMAGE_SUBSYSTEM_WINDOWS_CUI {
+					t.Fatalf("%s PE subsystem = %d, want %d (WINDOWS_CUI)", tc.name, sub, pe.IMAGE_SUBSYSTEM_WINDOWS_CUI)
+				}
+			}
 			if info.Size() > 6*1024*1024 {
 				t.Fatalf("expected wasm-exe <= 6 MiB, got %d bytes (%.2f MB)", info.Size(), sizeMB)
 			}
@@ -1004,10 +1028,15 @@ say "{cfg}|{join processed \"|\"}"
 	})
 
 	t.Run("fallback_checks_for_non_wasm_exe_programs", func(t *testing.T) {
-		for _, rel := range []string{
-			filepath.Join("..", "..", "examples", "12_pacman.ease"),
+		nonWasm := []string{
 			filepath.Join("..", "..", "examples", "07_http_server.ease"),
-		} {
+			filepath.Join("..", "..", "examples", "09_clinic_simulation.ease"),
+			filepath.Join("..", "..", "examples", "10_game_server.ease"),
+		}
+		if runtime.GOOS != "windows" {
+			nonWasm = append(nonWasm, filepath.Join("..", "..", "examples", "12_pacman.ease"))
+		}
+		for _, rel := range nonWasm {
 			raw, err := os.ReadFile(rel)
 			if err != nil {
 				t.Fatalf("read %s: %v", rel, err)
@@ -1021,6 +1050,25 @@ say "{cfg}|{join processed \"|\"}"
 			} else {
 				t.Logf("%s correctly routed to bundle fallback (%s)", filepath.Base(rel), reason)
 			}
+		}
+
+		// User-record JSON decoding must continue routing to the full runtime bundle.
+		jsonRecSrc := `
+def DeployConfig
+  host = ""
+  port = 0
+end
+raw = '{"host":"localhost","port":8080}'
+parsed = raw as json
+cfg = parsed as DeployConfig
+say cfg.host
+`
+		jsonProg, err := ParseProgram(jsonRecSrc)
+		if err != nil {
+			t.Fatalf("parse jsonRecSrc: %v", err)
+		}
+		if ok, _ := CanCompileToWasmExe(jsonProg); ok {
+			t.Fatal("expected CanCompileToWasmExe=false for user-record 'as json' decode")
 		}
 	})
 
@@ -1478,4 +1526,92 @@ say "{acc1}#{acc2}#{acc3}#{f},{l},{g}"
 			t.Fatalf("parity mismatch: wasm=%q interp=%q", got, want)
 		}
 	})
+}
+
+func TestWasmExeAllGUIAndSynthExamples(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("native screen/synth wasm-host is Windows-only")
+	}
+	examples := []string{
+		"06_window.ease",
+		"08_haunted_hotel.ease",
+		"11_chords_and_melodies.ease",
+		"12_pacman.ease",
+		"13_tetris.ease",
+		"14_game_of_life.ease",
+		"15_image_filters.ease",
+	}
+	tmpDir := t.TempDir()
+	const maxSize = 6 * 1024 * 1024
+
+	for _, name := range examples {
+		name := name
+		t.Run(name, func(t *testing.T) {
+			rel := filepath.Join("..", "..", "examples", name)
+			raw, err := os.ReadFile(rel)
+			if err != nil {
+				t.Fatalf("read %s: %v", rel, err)
+			}
+			prog, err := ParseProgramFromFile(string(raw), rel)
+			if err != nil {
+				t.Fatalf("parse %s: %v", rel, err)
+			}
+			if ok, reason := CanCompileToWasmExe(prog); !ok {
+				t.Fatalf("expected CanCompileToWasmExe=true for %s on Windows, got false (%s)", name, reason)
+			}
+
+			outExe := filepath.Join(tmpDir, strings.TrimSuffix(name, ".ease")+".exe")
+			if err := BuildWasmExeFromFile(string(raw), rel, outExe); err != nil {
+				t.Fatalf("BuildWasmExeFromFile(%s) failed: %v", name, err)
+			}
+
+			exeBytes, err := os.ReadFile(outExe)
+			if err != nil {
+				t.Fatalf("read built exe %s: %v", outExe, err)
+			}
+			if len(exeBytes) > maxSize {
+				t.Fatalf("%s size %d bytes (%.2f MiB) exceeds 6.0 MiB limit", filepath.Base(outExe), len(exeBytes), float64(len(exeBytes))/(1024*1024))
+			}
+			if !strings.HasSuffix(string(exeBytes), wasmExeMagic) {
+				t.Fatalf("%s missing %q trailer", filepath.Base(outExe), wasmExeMagic)
+			}
+			t.Logf("%s: %.2f MiB (%d bytes)", filepath.Base(outExe), float64(len(exeBytes))/(1024*1024), len(exeBytes))
+
+			wantSub := uint16(pe.IMAGE_SUBSYSTEM_WINDOWS_GUI)
+			if name == "11_chords_and_melodies.ease" {
+				wantSub = pe.IMAGE_SUBSYSTEM_WINDOWS_CUI
+			}
+			if gotSub := readPESubsystem(t, outExe); gotSub != wantSub {
+				t.Fatalf("%s PE subsystem = %d, want %d", filepath.Base(outExe), gotSub, wantSub)
+			}
+
+			var stdout, stderr bytes.Buffer
+			cmd := exec.Command(outExe)
+			env := append(os.Environ(), "EASE_WASM_HEADLESS_FRAMES=5")
+			if name == "13_tetris.ease" || name == "11_chords_and_melodies.ease" {
+				env = append(env, "EASE_WASM_AUDIO_PEAK=1")
+			}
+			cmd.Env = env
+			cmd.Stdout = &stdout
+			cmd.Stderr = &stderr
+			if err := cmd.Run(); err != nil {
+				t.Fatalf("%s headless run failed: %v\nstderr:\n%s\nstdout:\n%s", filepath.Base(outExe), err, stderr.String(), stdout.String())
+			}
+			if strings.Contains(stderr.String(), "RuntimeError:") {
+				t.Fatalf("%s emitted RuntimeError on stderr:\n%s", filepath.Base(outExe), stderr.String())
+			}
+			if name == "13_tetris.ease" || name == "11_chords_and_melodies.ease" {
+				var peak int
+				for _, line := range strings.Split(stderr.String(), "\n") {
+					if strings.HasPrefix(line, "EASE_AUDIO_PEAK=") {
+						fmt.Sscanf(strings.TrimSpace(line), "EASE_AUDIO_PEAK=%d", &peak)
+					}
+				}
+				t.Logf("%s audio peakAbs = %d", name, peak)
+				if peak <= 1000 {
+					t.Fatalf("%s produced silent/too-quiet audio: peakAbs=%d (want > 1000)", name, peak)
+				}
+			}
+		})
+	}
 }

@@ -1,6 +1,8 @@
 package ease
 
 import (
+	"bytes"
+	"debug/pe"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -117,16 +119,31 @@ func CanCompileToWasmExe(prog *Program) (bool, string) {
 			return true, ""
 		}
 		visited[p] = true
+
+		usesScreen := false
 		for _, imp := range p.Imports {
 			if !imp.IsFileImport {
 				switch imp.Name {
-				case "screen", "synth", "network":
+				case "network":
 					return false, fmt.Sprintf("uses %q module", imp.Name)
+				case "screen", "synth":
+					if runtime.GOOS != "windows" {
+						return false, fmt.Sprintf("uses %q module (not yet supported in wasm-host on %s)", imp.Name, runtime.GOOS)
+					}
+					if imp.Name == "screen" {
+						usesScreen = true
+					}
 				}
 			} else if imp.ModuleProg != nil {
 				if ok, reason := checkProg(imp.ModuleProg); !ok {
 					return false, reason
 				}
+			}
+		}
+		recordNames := make(map[string]bool, len(p.Defs))
+		for _, def := range p.Defs {
+			if len(def.Fields) > 0 {
+				recordNames[def.Name] = true
 			}
 		}
 		for _, fn := range p.Functions {
@@ -135,15 +152,54 @@ func CanCompileToWasmExe(prog *Program) (bool, string) {
 			}
 		}
 
+		// Pre-scan for the Wasm-supported `screen:open` + `inbox of screen.event` pattern
+		// and for user-record casts (e.g. `(raw as json) as DeployConfig`).
+		hasScreenOpen := false
+		hasScreenEventInbox := false
+		hasUserRecordCast := false
+		scanExpr := func(e Expr) {
+			if e == nil {
+				return
+			}
+			switch ex := e.(type) {
+			case *CallExpr:
+				if ex.Module == "screen" && ex.Callee == "open" {
+					hasScreenOpen = true
+				}
+			case *InboxExpr:
+				if ex.ElemType == "screen.event" {
+					hasScreenEventInbox = true
+				}
+			case *CastExpr:
+				if ex.TypeName != "" && ex.TypeName != "screen.frame_state" && recordNames[ex.TypeName] {
+					hasUserRecordCast = true
+				}
+			}
+		}
+		walkStmtsAndExprs(p.Body, nil, scanExpr)
+		for _, fn := range p.Functions {
+			walkStmtsAndExprs(fn.Body, nil, scanExpr)
+		}
+		hasScreenEventLoop := usesScreen && hasScreenOpen && hasScreenEventInbox
+
 		reason := ""
 		onStmt := func(st Stmt) {
 			if reason != "" || st == nil {
 				return
 			}
-			switch st.(type) {
+			switch s := st.(type) {
 			case *SpawnStmt:
+				if s.Call != nil && s.Call.Module == "synth" && s.Call.Callee == "play" {
+					return
+				}
+				if hasScreenEventLoop && s.Call != nil && s.Call.Module == "" {
+					return
+				}
 				reason = "uses 'spawn' concurrency"
 			case *TakeStmt:
+				if hasScreenEventLoop {
+					return
+				}
 				reason = "uses 'take' inbox concurrency"
 			}
 		}
@@ -153,10 +209,18 @@ func CanCompileToWasmExe(prog *Program) (bool, string) {
 			}
 			switch ex := e.(type) {
 			case *InboxExpr:
+				if ex.ElemType == "screen.event" && hasScreenEventLoop {
+					return
+				}
 				reason = "uses 'inbox' concurrency"
 			case *CallExpr:
-				if ex.Module == "" && (ex.Callee == "put" || ex.Callee == "close") {
-					reason = fmt.Sprintf("uses '%s' inbox operation", ex.Callee)
+				if ex.Module == "" && ex.Callee == "put" {
+					reason = "uses 'put' inbox operation"
+				} else if ex.Module == "" && ex.Callee == "close" {
+					if hasScreenEventLoop {
+						return
+					}
+					reason = "uses 'close' inbox operation"
 				}
 			case *SequenceExpr:
 				if ex.ContainerKind() == "bag" {
@@ -170,8 +234,13 @@ func CanCompileToWasmExe(prog *Program) (bool, string) {
 				switch {
 				case ex.TypeName == "bag":
 					reason = "uses 'as bag'"
-				case ex.TypeName == "json" || ex.TypeName == "csv":
-					reason = fmt.Sprintf("uses 'as %s'", ex.TypeName)
+				case ex.TypeName == "csv":
+					reason = "uses 'as csv'"
+				case ex.TypeName == "json":
+					if usesScreen && !hasUserRecordCast {
+						return
+					}
+					reason = "uses 'as json'"
 				case ex.MapKeyType != "":
 					reason = "uses 'as map'"
 				}
@@ -192,6 +261,73 @@ func CanCompileToWasmExe(prog *Program) (bool, string) {
 	return checkProg(prog)
 }
 
+func programUsesScreen(source, sourcePath string) bool {
+	var (
+		prog *Program
+		err  error
+	)
+	if sourcePath != "" {
+		prog, err = ParseProgramFromFile(source, sourcePath)
+	} else {
+		prog, err = ParseProgram(source)
+	}
+	if err != nil || prog == nil {
+		return false
+	}
+	visited := make(map[*Program]bool)
+	var walk func(p *Program) bool
+	walk = func(p *Program) bool {
+		if p == nil || visited[p] {
+			return false
+		}
+		visited[p] = true
+		for _, imp := range p.Imports {
+			if !imp.IsFileImport && imp.Name == "screen" {
+				return true
+			}
+			if imp.IsFileImport && walk(imp.ModuleProg) {
+				return true
+			}
+		}
+		return false
+	}
+	return walk(prog)
+}
+
+func patchPESubsystemToGUI(peBytes []byte) error {
+	pf, err := pe.NewFile(bytes.NewReader(peBytes))
+	if err != nil {
+		return err
+	}
+	defer pf.Close()
+
+	var curSub uint16
+	switch oh := pf.OptionalHeader.(type) {
+	case *pe.OptionalHeader64:
+		curSub = oh.Subsystem
+	case *pe.OptionalHeader32:
+		curSub = oh.Subsystem
+	default:
+		return errors.New("unsupported PE optional header")
+	}
+	if curSub == pe.IMAGE_SUBSYSTEM_WINDOWS_GUI {
+		return nil
+	}
+	if len(peBytes) < 0x40 {
+		return errors.New("PE file too small")
+	}
+	peOff := int(binary.LittleEndian.Uint32(peBytes[0x3C:0x40]))
+	subOff := peOff + 4 + 20 + 68
+	if subOff+2 > len(peBytes) || string(peBytes[peOff:peOff+4]) != "PE\x00\x00" {
+		return errors.New("invalid PE header offset")
+	}
+	if binary.LittleEndian.Uint16(peBytes[subOff:subOff+2]) != curSub {
+		return errors.New("PE subsystem offset mismatch")
+	}
+	binary.LittleEndian.PutUint16(peBytes[subOff:subOff+2], pe.IMAGE_SUBSYSTEM_WINDOWS_GUI)
+	return nil
+}
+
 // BuildWasmExeFromFile compiles an Ease program to Wasm 1.0 and packages it
 // with the minimal wazero host stub into a self-contained native executable.
 func BuildWasmExeFromFile(source, sourcePath, outExePath string) error {
@@ -206,6 +342,14 @@ func BuildWasmExeFromFile(source, sourcePath, outExePath string) error {
 	baseStub := stripWasmExeTrailer(stub)
 	if len(baseStub) == 0 {
 		return errors.New("wasm host stub is empty")
+	}
+	if runtime.GOOS == "windows" && programUsesScreen(source, sourcePath) {
+		patched := make([]byte, len(baseStub))
+		copy(patched, baseStub)
+		if err := patchPESubsystemToGUI(patched); err != nil {
+			return fmt.Errorf("patch PE subsystem to GUI: %w", err)
+		}
+		baseStub = patched
 	}
 
 	if err := os.MkdirAll(filepath.Dir(outExePath), 0o755); err != nil {
