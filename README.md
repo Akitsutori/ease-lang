@@ -4,261 +4,116 @@
 
 # Ease
 
-It is five minutes past midnight in the oak-paneled lobby of a hotel at the edge of town. A brass bell sits on the desk, rain taps at the tall panes, and the first handwritten slip of paper just slid under the door.
+In many traditional programming languages, both humans and LLMs fall into predictable traps: syntactic noise (brackets, semicolons, operator precedence), hidden state mutation, silent type coercions, and vague boolean flags that carry no **domain meaning**.
 
-**Ease** is a compact, race-free language built in Go for moments like that night shift: when data slips have to stay intact, background helpers must never smudge each other's ledgers, and HTTP servers and 2D windows should speak the exact same plain message-passing grammar.
+**Ease** tries to systematically remove these failure modes by design and facilitate structured, transparent reasoning: 
 
 ---
+## Eliminating "Primitive Obsession" and Raw Booleans
+In EASE, raw boolean conditions (`1 > 0`) can not even be stored in variables or printed. The runtime explicitely rejects them with a TypeError, advising you to define a domain union instead. 
+E.g. `def state = "free" | "occupied"` or `def ticket = "vip" | "standard" | "none"`. For both humans and LLMs, this forces state to be self documenting and exhaustive. You don't pass mysterious `true/false` flags around, but pass explicit domain concepts instead. 
 
-## 1. Alone at the Desk
+## Separation of Data and Logic (Nouns vs. Verbs)
+Data blueprints `def` are strictly logic free, and records are immutable (updated via `with` copies). Functions (`to ... end`) are pure verbs with space separated, arity-bound calls. 
+No parentheses, no commas, no brackets. By stripping away syntactic punctuation, the code reads like a direct chain of logical reasoning, reducing token noise for LLMs and cognitive load for humans.
 
-You pick up the slip from the carpet. You never scratch out ink on an original guest note — instead, when a room asks for towels and you stamp it handled, you copy the slip onto a fresh card and leave the original untouched.
+## Strict Boundaries. Form vs. Meaning
+EASE separates _structural parsing_  from _domain validation_. External data (like JSON or CSV) must first be parsed into raw structure (`as json`) and then strictly validated against a `def` blueprint (`as api_user`), failing immediately if a required field is missing or a union variant is invalid. No silent defaults or hidden coercions. 
+Once inside the systen, business rules are expressed as clean, linear
+`if <cond> -> <result>` guards.
 
-```ease
-def RequestKind = "towels" | "late_checkout" | "key"
-def SlipStatus  = "waiting" | "done" | "escalated"
+## Verification as a First-Class Citizen
+`test ... end` blocks with `expect ... is ...` and `expect ... is error` live right alonngside the code. For an LLM generating code or a human refactoring it, the specification and the implmenetation occupy the exact same mental and textual space.
 
-def guest_note
-    room   = 0
-    kind   = RequestKind
-    status = SlipStatus
+## Deterministic, Safe Concurrency
+Instead of shared-memory locks and race conditions, EASE models concurrency through explicit, typted message-passing (`inbox of <type>`,`put`, `take`, `spawn`) and isolated data-parallel workers (`swarm for each in`) that forbid mutating outer state.
+
+# How EASE differs from Existing "LLM-native" paradigms
+
+
+
+| Paradigm | Representative Projects | Core Assumption | Trade-off |
+| :--- | :--- | :--- | :--- |
+| **Prompt and Pipeline Orchestration** | BAML, LMQL, SGLang, Jac, Guidance, DSPy | LLMs are runtime primitives; code is written to steer, constrain, and validate LLM outputs. | Focuses on calling models, not improving how general software logic is authored or reasoned about. |
+| **Machine and Token-Optimized** | NERD, B-IR, TBIR, Loom | Humans will stop writing code; syntax should maximize token density and single-byte opcodes. | Sacrifices human readability and auditability; turns code into an opaque assembly language for agents. |
+| **Shared Cognitive Medium (Ease)** | EASE | **Humans and LLMs collaborate best when they share one unambiguous, noise-free mental model.** | Rejects both legacy C-style clutter and cryptic token compression in favor of explicit domain semantics. |
+
+EASE does not assume your app is an LLM wrapper. You can build real systems HTTP/TCP servers, WebAssembly games, discrete event simulations, and image processing pipelines, with zero AI runtime dependencies
+
+Token-compressed languages assume humans will only ever read high-level specs while agents maintain unreadable bytecode-like syntax. EASE bets on the opposite: **code is the specification**. When you strip away parentheses, brackets, commas and raw booleans, the resulting code is both _lower-token/lower-entropy for LLMs to generate_ and _effortless for humans to read, audit and reason about_.
+
+LLMs "hallucinate" and humans make bugs when a language permits ambigous state. Ease eliminates those degrees of freedom at the language level, by trying to **make invalid states unrepresentable**
+
+## Taste of EASE
+```js
+def ticket = "vip" | "standard" | "none"
+
+def visitor
+    name = "Guest"
+    age  = 0
+    pass = ticket
 end
 
-to stamp_done note
-    if note.room <= 0 -> note with status = "escalated"
-    -> note with status = "done"
+to check_entry person returns text
+    if person.age < 18        -> "Denied: underage"
+    if person.pass is "none"  -> "Denied: no ticket"
+    if person.pass is "vip"   -> "Welcome to the lounge, {person.name}"
+    -> "Welcome to the main hall, {person.name}"
 end
 
-to log_line note
-    st = note.status as SlipStatus
-    if st is "done"      -> "Room {note.room}: fulfilled {note.kind}"
-    if st is "escalated" -> "Front desk alert: invalid room number"
-    if st is "waiting"   -> "Room {note.room}: still waiting for {note.kind}"
+test "Entry rules cover all guards and fallthrough"
+    bob   = visitor with name = "Bob", age = 16, pass = "vip"
+    guest = visitor with name = "Lin", age = 22, pass = "none"
+    ada   = visitor with name = "Ada", age = 28, pass = "vip"
+    sam   = visitor with name = "Sam", age = 25, pass = "standard"
+
+    expect check_entry bob   is "Denied: underage"
+    expect check_entry guest is "Denied: no ticket"
+    expect check_entry ada   is "Welcome to the lounge, Ada"
+    expect check_entry sam   is "Welcome to the main hall, Sam"
 end
 
-slip = guest_note with room = 13, kind = "towels"
-handled = stamp_done slip
+# Interactive boundary: untrusted text input safely narrowed into domain types
+user_name = ask "Name?"
+user_age  = ask "Age?" as number or -1
+user_pass = ask "Ticket (vip/standard/none)?" as ticket or "none"
 
-say log_line slip
-say log_line handled
+person = visitor with name = user_name, age = user_age, pass = user_pass
+say check_entry person
+
 ```
 
-Look closely at the counter beside you:
-- **`def` describes things; `to` describes verbs.** Records (`guest_note`), closed unions (`RequestKind`, `SlipStatus`), and persistent containers (`sequence`, `set`, `bag`, `grid`, `map of <Val> by <Key>`) have no methods inside them; `to` functions take space-separated inputs without outer parentheses or commas, and optional return contracts (`to add a b returns number ... end`, `returns sequence of guest_note`, `returns map of number by text`) are enforced both statically and at runtime.
-- **`with` always makes a fresh copy; `for each in ... ->` projects sequences.** Both `slip` (still `"waiting"`) and `handled` (`"done"`) stay alive without locking or cloning boilerplate, and declarative pipelines like `for each in (filter users where it.active) -> it.name` transform data without imperative `append` loops.
-- **No `bool`, no `null`.** Choices are explicit words checked with `is`, existential sequence checks read like English (`any items where it.urgent`, `none tasks where it.status is not "done"`), and in `log_line` the compiler makes sure you never forget a status — or misspell `"done"` as `"doen"`.
+## Designed for In-Context Learning (`llms.txt`)
 
----
+Because Ease has a compact, regular grammar with low syntactic entropy, the **entire language specification fits inside a single file: [`llms.txt`](llms.txt)**.
 
-## 2. When Two Hands Aren't Enough
+You do not need frontier-scale models, fine-tuning, or multi-turn repair loops to generate valid Ease code. Drop `llms.txt` into the context of a local open-weights model like **Gemma 4 31B**, and it can produce working, idiomatic Ease programs in a single pass—with built-in `test` blocks ready to verify its own output.
 
-By 12:20 AM, three guests have dropped notes through the lobby slot at once. Thankfully there is a night porter downstairs, connected to your desk by a pneumatic brass chute: you drop notes into the chute, the porter pulls them out in order down in the cellar, stamps them, and drops the receipts back up in a return tray.
+## Compiling Your Own Ease Programs
 
-```ease
-def guest_note
-    room   = 0
-    kind   = "towels" | "late_checkout" | "key"
-    status = "waiting" | "done"
-end
-
-to cellar_porter chute tray
-    take chute
-        completed = it with status = "done"
-        put tray completed
-    end
-    close tray
-end
-
-chute = inbox of guest_note
-tray  = inbox of guest_note
-spawn cellar_porter chute tray
-
-put chute (guest_note with room = 104, kind = "towels")
-put chute (guest_note with room = 208, kind = "key")
-close chute
-
-take tray
-    say "Receipt #{it.index}: room {it.room} -> {it.status}"
-end
-```
-
-That pneumatic tube is the whole concurrency model of Ease:
-- **`inbox of guest_note`** is a typed tube. Nothing enters unless it matches `guest_note`, and once dropped inside with `put`, the value is frozen so two goroutines can never race over the same record.
-- **`spawn` starts any normal `to` function** in the background — no `async`/`await` keywords, no split function ecosystem.
-- **`take ... end`** sits at the other end receiving `it` and 1-based `it.index` one slip at a time, then exits the instant `close` shuts the chute and the remaining slips drain out.
-
----
-
-## 3. When Twenty Bells Ring at Midnight
-
-At 12:30 AM, a tour bus unloads and twenty room service slips hit the blotter together. You don't need twenty separate chutes — you just hand each slip in the stack to a parallel team and gather the bill amounts back in exact room order.
-
-```ease
-def guest_note
-    room   = 0
-    kind   = "towels" | "extra_pillow" | "late_checkout"
-    fee    = 0
-end
-
-orders = sequence of guest_note with
-    room = 301, kind = "towels"
-    room = 302, kind = "late_checkout"
-    room = 305, kind = "extra_pillow"
-end
-
-charges = swarm for each in orders
-    if it.kind is "late_checkout" -> 25
-    if it.kind is "extra_pillow"  -> 8
-    -> 0
-end
-
-say "Room fees in arrival order: {charges as json}, total: {sum charges}"
-```
-
-`swarm for each in` spins up isolated workers over any sequence or `range`, keeps outer variables strictly read-only, lets any worker return early with `if ... -> <value>`, and guarantees `charges` comes back in `1..N` order so `sum charges` is always deterministic.
-
----
-
-## 4. When the Outside World Calls
-
-A thunderstorm knocks out the foyer bell, so guests start booking towels and late checkouts straight from their phones over HTTP. Instead of learning a web framework with callbacks and hidden socket structs, Ease hands you another pneumatic chute: an `inbox of network.http_request`.
-
-```ease
-import network
-
-def desk_status
-    hotel = "Midnight Inn"
-    desk  = "open"
-end
-
-to handle_call req
-    match "{req.method} {req.path}"
-        "GET /status"
-            network:reply_json req 200 desk_status
-        "GET /wake/{room}/{mins}"
-            network:reply_text req 200 "Wake-up call set for room {room} in {mins}m"
-        else
-            network:reply_text req 404 "No one at that extension"
-    end
-end
-
-to answer_phones requests
-    take requests
-        spawn handle_call it
-    end
-end
-
-test "late-night HTTP switchboard handles parallel callers cleanly"
-    requests = inbox of network.http_request
-    port = network:serve_http 0 requests
-    expect port > 0
-    spawn answer_phones requests
-
-    phone = network.network with url = "http://127.0.0.1:{port}"
-    calls = sequence "/status", "/wake/402/15", "/missing"
-    replies = swarm for each in calls
-        -> network:fetch phone it
-    end
-
-    expect (first replies) is (desk_status as json)
-    expect (get replies 2) is "Wake-up call set for room 402 in 15m"
-    expect (get replies 3) is ""
-    close requests
-end
-```
-
-A few things happen right on the switchboard:
-- **`:` vs `.`:** `network:serve_http` calls a module verb with `:` while `network.http_request` reads a blueprint from the module with `.`. Passing `0` lets the OS assign a free port for the inline `test` block.
-- **`match` replaces regexes:** `"GET /wake/{room}/{mins}"` extracts both `{room}` and `{mins}` cleanly into variables on the left side of `->` (and `{name as number}` or `{z as MyUnion}` skips invalid inputs safely).
-- **`close requests` tears down the listener:** Closing your inbox closes the underlying TCP socket cleanly with zero dangling handles. (`import network` also ships `network:serve_tcp` and `network:tcp_send` following the same `clients = inbox of network.tcp_client` pattern.)
-
----
-
-## 5. Giving the Hotel a Window
-
-Before the sun comes up, you paint the Midnight Inn itself — a pointed roof against a dark sky, glowing upstairs windows, a porch lantern swaying gently at 60 frames a second, and a window `events = inbox of screen.event` so closing the pane or pressing `Escape` sends the shift home cleanly.
-
-```ease
-import screen
-
-def hotel_roof   = screen.triangle with x1 = 190, y1 = 220, x2 = 400, y2 = 110, x3 = 610, y3 = 220, color = "indigo"
-def hotel_facade = screen.box with x = 220, y = 220, width = 360, height = 270, color = "slate"
-def window_glow  = screen.box with x = 265, y = 265, width = 70, height = 75, color = "amber"
-def window_frame = screen.box with x = 265, y = 265, width = 70, height = 75, color = "black", style = "outline", stroke = 3
-
-to lantern_x tick returns number
-    phase = (tick % 120) - 60
-    -> 400 + ((abs phase) - 30)
-end
-
-to paint_hotel win
-    loop
-        lx = lantern_x it.index
-        shapes = sequence of screen.shape
-        shapes = append shapes hotel_roof
-        shapes = append shapes hotel_facade
-        shapes = append shapes window_glow
-        shapes = append shapes window_frame
-        shapes = append shapes (screen.line with x1 = 400, y1 = 370, x2 = lx, y2 = 435, width = 3, color = "silver")
-        shapes = append shapes (screen.circle with x = lx, y = 435, size = 12, color = "orange")
-        labels = sequence of screen.label with
-            x = 250, y = 55, content = "MIDNIGHT INN (ESC OR X TO LEAVE)", size = 16, color = "cream"
-        end
-
-        sc = screen.scene with background = "midnight", shapes = shapes, labels = labels
-        raw = screen:present win sc
-        parsed_st = raw as json
-        st = parsed_st as screen.frame_state
-        if st.status is "closed" -> stop
-    end
-end
-
-to watch_window win events
-    screen:open win events
-    spawn paint_hotel win
-    take events
-        if it.kind is "key" and it.key is "escape"
-            close events
-        end
-        if it.kind is "close" -> stop
-    end
-    -> "Shift ended"
-end
-
-test "window shuts down cleanly on simulated close event"
-    win = screen.screen with width = 800, height = 560, title = "Midnight Inn", fps = 60
-    events = inbox of screen.event
-    expect watch_window win events is "Shift ended"
-end
-```
-
-Notice how nothing new had to be invented for graphics:
-- **`fps = 60` (or `"unlimited"`):** The painter sets `fps = 60` once on `screen.screen`, then advances the lantern directly with `it.index` — no delta-time math, and `"unlimited"` unlocks VSync/FPS whenever needed.
-- **`events = inbox of screen.event`:** Clicking the window close button (`X`) puts `"close"` into `events` and closes it; pressing `Escape` calls `close events`, which closes the OS window on the next tick.
-- **Headless `--ci` & `ease test`:** In CI or headless tests, `screen:open` fires deterministic sample events (`"key"`, `"click"`, `"close"`) and closes `events` after 3 frames so graphics programs never hang automated test suites.
-
----
-
-## Try It in 30 Seconds
-
-Build the CLI with Go (version in [`go.mod`](go.mod)) and run the full animated Midnight Hotel example:
+Download the `ease` standalone binary for Windows or Linux from the [Releases](https://github.com/Akitsutori/ease-lang/releases) page and compile any `.ease` file into a standalone native executable or a WebAssembly bundle
 
 ```bash
-go build -trimpath -ldflags="-s -w" -o ease ./cmd/ease
-./ease test examples/08_haunted_hotel.ease
-./ease run examples/08_haunted_hotel.ease
-./ease serve examples/10_game_server.ease --watch --debug
-./ease build examples/07_http_server.ease -o hotel-api
+# Compile to a standalone executable (default)
+ease.exe build sample.ease -o sample.exe
+
+# Compile to a browser-ready WebAssembly bundle (index.html, ease_host.js, app.wasm)
+ease.exe build sample.ease --target wasm -o dist
 ```
 
-Use `ease serve` for long-running servers with crash-isolated workers, `--watch` live `to`-function hot-code-swapping (keeping in-flight `inbox` queues intact), and an opt-in loopback debug socket (`127.0.0.1:7888`). On Windows PowerShell, build `.\ease.exe .\cmd\ease`. See [`CONTRIBUTING.md`](CONTRIBUTING.md) for Linux graphics library prerequisites (required by the bundled Ebitengine window backend), the full CLI command reference, and local stdlib overrides.
+You will also find a **VSCode Extension** for EASE on the release page which provides an `ease lsp` and syntax highlighting
 
----
-
-## Where to Go Next
+## You may be also interested in
 
 - [`llms.txt`](llms.txt) — Complete single-page Ease language specification (ideal for humans & AI coding agents)
-- [`examples/`](examples/) — Runnable programs, including [`07_http_server.ease`](examples/07_http_server.ease), [`08_haunted_hotel.ease`](examples/08_haunted_hotel.ease), [`10_game_server.ease`](examples/10_game_server.ease), [`11_chords_and_melodies.ease`](examples/11_chords_and_melodies.ease), plus 2D `grid` & WebAssembly apps [`12_pacman.ease`](examples/12_pacman.ease), [`13_tetris.ease`](examples/13_tetris.ease), [`14_game_of_life.ease`](examples/14_game_of_life.ease), and [`15_image_filters.ease`](examples/15_image_filters.ease)
-- [`README_VSCODE.md`](README_VSCODE.md) — VS Code extension, syntax highlighting, and built-in `ease lsp` language server
+- [`examples/`](examples/) — Runnable programs, including 
+    - [`07_http_server.ease`](examples/07_http_server.ease), 
+    - [`08_haunted_hotel.ease`](examples/08_haunted_hotel.ease), 
+    - [`10_game_server.ease`](examples/10_game_server.ease), 
+    - [`11_chords_and_melodies.ease`](examples/11_chords_and_melodies.ease), 
+    - [`12_pacman.ease`](examples/12_pacman.ease), 
+    - [`13_tetris.ease`](examples/13_tetris.ease), 
+    - [`14_game_of_life.ease`](examples/14_game_of_life.ease), 
+    - [`15_image_filters.ease`](examples/15_image_filters.ease)
 - [`CONTRIBUTING.md`](CONTRIBUTING.md) — Repository layout, build prerequisites, full CLI & test commands, and language design invariants
-- [`LICENSE`](LICENSE) — Project license
+
