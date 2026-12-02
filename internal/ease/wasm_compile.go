@@ -22,7 +22,16 @@ const (
 	wkGridCell             // i32 ptr to 24-byte struct [x: f64 @0, y: f64 @8, val: i64 @16]
 	wkMap                  // i32 ptr to map header [keysListPtr: i32 @0, valsListPtr: i32 @4]
 	wkMapEntry             // i32 ptr to 16-byte struct [key: i64 @0, val: i64 @8]
+	wkSet                  // i32 ptr to set header [dataPtr: i32 @0, len: i32 @4, cap: i32 @8] (unique elements)
 )
+
+type wasmSwarmCtx struct {
+	isGrid      bool
+	outPtrLocal uint32 // outList or outData
+	idxLocal    uint32
+	elemType    wasmTypeInfo
+	blockDepth  int // break target depth for `-> val` inside swarm body
+}
 
 type wasmTypeInfo struct {
 	kind     wasmValKind
@@ -38,7 +47,7 @@ func (wt wasmTypeInfo) wasmStorageType() byte {
 		return wasmF64
 	case wkText:
 		return wasmI64
-	case wkCond, wkRec, wkList, wkUnion, wkGrid, wkGridCell, wkMap, wkMapEntry:
+	case wkCond, wkRec, wkList, wkUnion, wkGrid, wkGridCell, wkMap, wkMapEntry, wkSet:
 		return wasmI32
 	default:
 		return wasmI64
@@ -119,6 +128,9 @@ type wasmCompiler struct {
 	allowHostCLI bool
 	sysArgsGlob  uint32
 	sysEnvGlob   uint32
+
+	// Active swarm loop context (nil outside swarm body)
+	swarmCtx *wasmSwarmCtx
 }
 
 // BuildWasmBundleFromFile compiles an Ease entry file and writes index.html, ease_host.js, and app.wasm into outDir.
@@ -223,9 +235,9 @@ func validateWasmTargetSupported(prog *Program, source string, allowHostCLI bool
 		}
 	}
 	for _, fn := range prog.Functions {
-		isSetOrBag := strings.HasPrefix(fn.ReturnType, "set<") || strings.HasPrefix(fn.ReturnType, "bag<")
+		isBag := strings.HasPrefix(fn.ReturnType, "bag<")
 		isMap := strings.HasPrefix(fn.ReturnType, "map<")
-		if isSetOrBag || (!allowHostCLI && isMap) {
+		if isBag || (!allowHostCLI && isMap) {
 			return newError(
 				"CompileError",
 				fn.ReturnTypeLine,
@@ -254,15 +266,14 @@ func validateWasmTargetSupported(prog *Program, source string, allowHostCLI bool
 						"Remove local filesystem 'load'/'save' calls when targeting browser WASM.",
 					)
 				}
-			} else if ex.Module == "" && (ex.Callee == "include" || ex.Callee == "exclude" || ex.Callee == "merge" || ex.Callee == "insert" || ex.Callee == "keys") {
-				isMapOp := ex.Callee == "insert" || ex.Callee == "keys" || ex.Callee == "exclude" || ex.Callee == "merge"
-				if !allowHostCLI || !isMapOp {
+			} else if ex.Module == "" && (ex.Callee == "insert" || ex.Callee == "keys") {
+				if !allowHostCLI {
 					unsupportedErr = newError(
 						"CompileError",
 						ex.Line,
 						ex.Col,
 						source,
-						fmt.Sprintf("'%s' (set/bag/map) is not supported for '--target wasm'", ex.Callee),
+						fmt.Sprintf("'%s' (map) is not supported for '--target wasm'", ex.Callee),
 						"Use 'sequence' operations when targeting browser WASM.",
 					)
 				}
@@ -279,7 +290,7 @@ func validateWasmTargetSupported(prog *Program, source string, allowHostCLI bool
 				)
 			}
 		case *SequenceExpr:
-			if ex.ContainerKind() == "set" || ex.ContainerKind() == "bag" {
+			if ex.ContainerKind() == "bag" {
 				unsupportedErr = newError(
 					"CompileError",
 					ex.Line,
@@ -290,7 +301,7 @@ func validateWasmTargetSupported(prog *Program, source string, allowHostCLI bool
 				)
 			}
 		case *TypedSequenceExpr:
-			if ex.ContainerKind() == "set" || ex.ContainerKind() == "bag" {
+			if ex.ContainerKind() == "bag" {
 				unsupportedErr = newError(
 					"CompileError",
 					ex.Line,
@@ -301,7 +312,7 @@ func validateWasmTargetSupported(prog *Program, source string, allowHostCLI bool
 				)
 			}
 		case *CastExpr:
-			if ex.TypeName == "set" || ex.TypeName == "bag" || (!allowHostCLI && ex.MapKeyType != "") {
+			if ex.TypeName == "bag" || (!allowHostCLI && ex.MapKeyType != "") {
 				unsupportedErr = newError(
 					"CompileError",
 					ex.TypeLine,
@@ -544,6 +555,8 @@ func (wc *wasmCompiler) inferFuncSig(fi *wasmFuncInfo, finalize bool) {
 			elemName := qualify(fi.decl.ReturnElemType)
 			if strings.HasPrefix(fi.decl.ReturnType, "grid<") {
 				fi.retType = wasmTypeInfo{kind: wkGrid, name: elemName, elemKind: wc.typeKindForName(elemName)}
+			} else if strings.HasPrefix(fi.decl.ReturnType, "set<") {
+				fi.retType = wasmTypeInfo{kind: wkSet, name: elemName, elemKind: wc.typeKindForName(elemName)}
 			} else if strings.HasPrefix(fi.decl.ReturnType, "map<") {
 				keyName := qualify(fi.decl.ReturnKeyType)
 				if keyName == "" {
@@ -704,6 +717,33 @@ func (wc *wasmCompiler) guessParamType(fn *FuncDecl, param string) wasmTypeInfo 
 		wc.collectLocalTypes(caller.Body, cEnv, "")
 		checkStmts(caller.Body, cEnv)
 	}
+	if guessed.kind != wkVoid {
+		return guessed
+	}
+	walkStmtsAndExprs(fn.Body, func(st Stmt) {
+		if guessed.kind != wkVoid {
+			return
+		}
+		if ms, ok := st.(*MatchStmt); ok {
+			if id, isId := ms.Target.(*IdentExpr); isId && id.Name == param {
+				guessed = wasmTypeInfo{kind: wkText}
+			}
+		}
+	}, func(e Expr) {
+		if guessed.kind != wkVoid || e == nil {
+			return
+		}
+		if ce, ok := e.(*CallExpr); ok && ce.Module == "" {
+			switch ce.Callee {
+			case "trim", "upper", "lower", "split", "replace", "load":
+				if len(ce.Args) >= 1 {
+					if id, isId := ce.Args[0].(*IdentExpr); isId && id.Name == param {
+						guessed = wasmTypeInfo{kind: wkText}
+					}
+				}
+			}
+		}
+	})
 	if guessed.kind != wkVoid {
 		return guessed
 	}
@@ -904,13 +944,21 @@ func (wc *wasmCompiler) inferExprTypeWithEnv(e Expr, env map[string]wasmTypeInfo
 	case *WithExpr:
 		return wc.inferExprTypeWithEnv(ex.Base, env, modPrefix)
 	case *TypedSequenceExpr:
-		return wasmTypeInfo{kind: wkList, name: ex.ElemType, elemKind: wc.typeKindForName(ex.ElemType)}
+		k := wkList
+		if ex.ContainerKind() == "set" {
+			k = wkSet
+		}
+		return wasmTypeInfo{kind: k, name: ex.ElemType, elemKind: wc.typeKindForName(ex.ElemType)}
 	case *SequenceExpr:
+		k := wkList
+		if ex.ContainerKind() == "set" {
+			k = wkSet
+		}
 		if len(ex.Elements) > 0 {
 			et := wc.inferExprTypeWithEnv(ex.Elements[0], env, modPrefix)
-			return wasmTypeInfo{kind: wkList, name: et.name, elemKind: et.kind}
+			return wasmTypeInfo{kind: k, name: et.name, elemKind: et.kind}
 		}
-		return wasmTypeInfo{kind: wkList, elemKind: wkNum}
+		return wasmTypeInfo{kind: k, elemKind: wkNum}
 	case *MapExpr:
 		keyName := ex.KeyType
 		if keyName == "" {
@@ -971,6 +1019,10 @@ func (wc *wasmCompiler) inferExprTypeWithEnv(e Expr, env map[string]wasmTypeInfo
 		}
 		if ex.TypeName == "text" || ex.TypeName == "json" {
 			return wasmTypeInfo{kind: wkText}
+		}
+		if ex.TypeName == "set" {
+			vt := wc.inferExprTypeWithEnv(ex.Target, env, modPrefix)
+			return wasmTypeInfo{kind: wkSet, name: vt.name, elemKind: vt.elemKind}
 		}
 		if wc.records[ex.TypeName] != nil {
 			return wasmTypeInfo{kind: wkRec, name: ex.TypeName}
@@ -1081,6 +1133,70 @@ func (wc *wasmCompiler) inferExprTypeWithEnv(e Expr, env map[string]wasmTypeInfo
 			outName = "list<" + bt.name + ">"
 		}
 		return wasmTypeInfo{kind: wkList, name: outName, elemKind: bt.kind}
+	case *SwarmLoopExpr:
+		lt := wc.inferExprTypeWithEnv(ex.Iterable, env, modPrefix)
+		swarmEnv := make(map[string]wasmTypeInfo, len(env)+4)
+		for k, v := range env {
+			swarmEnv[k] = v
+		}
+		if lt.kind == wkGrid {
+			swarmEnv["it.x"] = wasmTypeInfo{kind: wkNum}
+			swarmEnv["it.y"] = wasmTypeInfo{kind: wkNum}
+			swarmEnv["it.value"] = wasmTypeInfo{kind: lt.elemKind, name: lt.name}
+			swarmEnv["it.index"] = wasmTypeInfo{kind: wkNum}
+		} else {
+			elemT := wasmTypeInfo{kind: lt.elemKind, name: lt.name}
+			if elemT.kind == wkVoid {
+				elemT.kind = wkNum
+			}
+			swarmEnv["it"] = elemT
+			swarmEnv["it.index"] = wasmTypeInfo{kind: wkNum}
+		}
+		retT, hasRet := wc.inferSwarmBodyReturnType(ex.Body, swarmEnv, modPrefix)
+		if !hasRet {
+			return wasmTypeInfo{kind: wkVoid}
+		}
+		if lt.kind == wkGrid {
+			ename := retT.name
+			if retT.kind == wkNum {
+				ename = "number"
+			} else if retT.kind == wkText {
+				ename = "text"
+			}
+			return wasmTypeInfo{kind: wkGrid, name: ename, elemKind: retT.kind}
+		}
+		return wasmTypeInfo{kind: wkList, name: retT.name, elemKind: retT.kind}
+	case *MatchExpr:
+		lt := wc.inferExprTypeWithEnv(ex.Target, env, modPrefix)
+		isList := lt.kind == wkList || lt.kind == wkSet
+		var elemRet wasmTypeInfo
+		if len(ex.Arms) > 0 {
+			arm := ex.Arms[0]
+			armEnv := make(map[string]wasmTypeInfo, len(env)+len(arm.Pattern.Segments)+2)
+			for k, v := range env {
+				armEnv[k] = v
+			}
+			if isList {
+				armEnv["it"] = wasmTypeInfo{kind: wkText}
+				armEnv["it.index"] = wasmTypeInfo{kind: wkNum}
+			}
+			for _, seg := range arm.Pattern.Segments {
+				if seg.Kind == MatchSegCapture {
+					ct := wasmTypeInfo{kind: wkText}
+					if seg.CastType != "" {
+						ct = wasmTypeInfo{kind: wc.typeKindForName(seg.CastType), name: seg.CastType}
+					}
+					armEnv[seg.VarName] = ct
+				}
+			}
+			elemRet = wc.inferExprTypeWithEnv(arm.Value, armEnv, modPrefix)
+		} else if ex.HasElse && ex.ElseValue != nil {
+			elemRet = wc.inferExprTypeWithEnv(ex.ElseValue, env, modPrefix)
+		}
+		if isList {
+			return wasmTypeInfo{kind: wkList, name: elemRet.name, elemKind: elemRet.kind}
+		}
+		return elemRet
 	case *UpdateExpr:
 		return wc.inferExprTypeWithEnv(ex.Target, env, modPrefix)
 	case *SortByExpr:
@@ -1146,9 +1262,16 @@ func (wc *wasmCompiler) inferExprTypeWithEnv(e Expr, env map[string]wasmTypeInfo
 		case "keys":
 			if len(ex.Args) >= 1 {
 				mt := wc.inferExprTypeWithEnv(ex.Args[0], env, modPrefix)
-				return wasmTypeInfo{kind: wkList, name: mt.keyName, elemKind: mt.keyKind}
+				return wasmTypeInfo{kind: wkSet, name: mt.keyName, elemKind: mt.keyKind}
 			}
-			return wasmTypeInfo{kind: wkList, name: "text", elemKind: wkText}
+			return wasmTypeInfo{kind: wkSet, name: "text", elemKind: wkText}
+		case "include":
+			if len(ex.Args) >= 1 {
+				if t := wc.inferExprTypeWithEnv(ex.Args[0], env, modPrefix); t.kind != wkVoid {
+					return t
+				}
+			}
+			return wasmTypeInfo{kind: wkSet, name: "text", elemKind: wkText}
 		case "trim", "upper", "lower", "replace", "join", "slice":
 			if ex.Callee == "slice" && len(ex.Args) >= 1 {
 				return wc.inferExprTypeWithEnv(ex.Args[0], env, modPrefix)
@@ -1161,6 +1284,9 @@ func (wc *wasmCompiler) inferExprTypeWithEnv(e Expr, env map[string]wasmTypeInfo
 		case "append", "concat", "sort":
 			if len(ex.Args) >= 1 {
 				if t := wc.inferExprTypeWithEnv(ex.Args[0], env, modPrefix); t.kind != wkVoid {
+					if ex.Callee == "sort" && t.kind == wkSet {
+						return wasmTypeInfo{kind: wkList, name: t.name, elemKind: t.elemKind}
+					}
 					return t
 				}
 				return wasmTypeInfo{kind: wkList, elemKind: wkText}
@@ -1180,6 +1306,56 @@ func (wc *wasmCompiler) inferExprTypeWithEnv(e Expr, env map[string]wasmTypeInfo
 	return wasmTypeInfo{kind: wkVoid}
 }
 
+func (wc *wasmCompiler) inferSwarmBodyReturnType(stmts []Stmt, env map[string]wasmTypeInfo, modPrefix string) (wasmTypeInfo, bool) {
+	localEnv := make(map[string]wasmTypeInfo, len(env))
+	for k, v := range env {
+		localEnv[k] = v
+	}
+	for _, st := range stmts {
+		switch s := st.(type) {
+		case *AssignStmt:
+			wt := wc.inferExprTypeWithEnv(s.Value, localEnv, modPrefix)
+			if wt.kind == wkVoid {
+				wt = wasmTypeInfo{kind: wkNum}
+			}
+			localEnv[s.Name] = wt
+		case *ReturnStmt:
+			if s.Value != nil {
+				return wc.inferExprTypeWithEnv(s.Value, localEnv, modPrefix), true
+			}
+		case *CheckGuardStmt:
+			if rt, ok := wc.inferSwarmBodyReturnType(s.Body, localEnv, modPrefix); ok {
+				return rt, true
+			}
+			for _, r := range s.Rules {
+				if r.Action != nil {
+					if rt, ok := wc.inferSwarmBodyReturnType([]Stmt{r.Action}, localEnv, modPrefix); ok {
+						return rt, true
+					}
+				}
+			}
+			if rt, ok := wc.inferSwarmBodyReturnType(s.ElseBody, localEnv, modPrefix); ok {
+				return rt, true
+			}
+		case *MatchStmt:
+			for _, arm := range s.Arms {
+				if arm.Action != nil {
+					if rt, ok := wc.inferSwarmBodyReturnType([]Stmt{arm.Action}, localEnv, modPrefix); ok {
+						return rt, true
+					}
+				}
+				if rt, ok := wc.inferSwarmBodyReturnType(arm.Body, localEnv, modPrefix); ok {
+					return rt, true
+				}
+			}
+			if rt, ok := wc.inferSwarmBodyReturnType(s.ElseBody, localEnv, modPrefix); ok {
+				return rt, true
+			}
+		}
+	}
+	return wasmTypeInfo{}, false
+}
+
 func (wc *wasmCompiler) typeKindForName(name string) wasmValKind {
 	switch name {
 	case "number":
@@ -1192,6 +1368,9 @@ func (wc *wasmCompiler) typeKindForName(name string) wasmValKind {
 		}
 		if strings.HasPrefix(name, "grid_cell<") {
 			return wkGridCell
+		}
+		if strings.HasPrefix(name, "set<") {
+			return wkSet
 		}
 		if strings.HasPrefix(name, "map<") {
 			return wkMap

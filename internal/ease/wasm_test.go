@@ -911,14 +911,13 @@ end
 }
 
 func TestWasmRejectsSetAndBagWithCompileError(t *testing.T) {
+	if _, err := CompileProgramToWasm("s = set 1, 2, 3\nsay size s\n", ""); err != nil {
+		t.Fatalf("expected set to compile in WASM, got: %v", err)
+	}
 	cases := []struct {
 		name string
 		src  string
 	}{
-		{
-			name: "set",
-			src:  "s = set 1, 2, 3\nsay size s\n",
-		},
 		{
 			name: "bag",
 			src:  "b = bag \"a\", \"b\"\nsay size b\n",

@@ -318,6 +318,18 @@ func (m *wasmModule) internString(s string) uint64 {
 	return packed
 }
 
+func (m *wasmModule) allocStaticBytes(b []byte) uint32 {
+	for len(m.staticData)%8 != 0 {
+		m.staticData = append(m.staticData, 0)
+	}
+	ptr := m.staticBase + uint32(len(m.staticData))
+	m.staticData = append(m.staticData, b...)
+	for len(m.staticData)%8 != 0 {
+		m.staticData = append(m.staticData, 0)
+	}
+	return ptr
+}
+
 func (m *wasmModule) heapBase() uint32 {
 	end := m.staticBase + uint32(len(m.staticData))
 	if rem := end % 8; rem != 0 {
