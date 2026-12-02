@@ -91,7 +91,7 @@ You do not need frontier-scale models, fine-tuning, or multi-turn repair loops t
 
 ## Compiling Your Own Ease Programs
 
-Download the `ease` standalone binary for Windows (`ease.exe`) or Linux (`ease`) from the [Releases](https://github.com/Akitsutori/ease-lang/releases) page and compile any `.ease` file into a standalone native executable (`--target exe` default, `wasm-exe`, or `bundle`) or a WebAssembly bundle (`--target wasm`).
+Download the `ease` standalone binary for Windows or Linux from the [Releases](https://github.com/Akitsutori/ease-lang/releases) page and compile any `.ease` file into a standalone native executable (`--target exe` default, `wasm-exe`, or `bundle`) or a WebAssembly bundle (`--target wasm`).
 
 ```bash
 # Compile to a standalone executable (default; uses ease.exe on Windows)
