@@ -71,6 +71,33 @@ func runWasmInProcess(wasmBytes []byte) (stdout string, trapped bool, err error)
 		NewFunctionBuilder().
 		WithFunc(noopVoid).
 		Export("stop_melody").
+		NewFunctionBuilder().
+		WithFunc(func(_ context.Context, _ api.Module, _, _ uint32) uint64 { return 0 }).
+		Export("ask").
+		NewFunctionBuilder().
+		WithFunc(func(_ context.Context, _ api.Module, _, _, _, _ uint32) uint64 { return 0 }).
+		Export("load_file").
+		NewFunctionBuilder().
+		WithFunc(func(_ context.Context, _ api.Module, _, _ uint32, _ uint64, _ uint32) { noopVoid() }).
+		Export("save_file").
+		NewFunctionBuilder().
+		WithFunc(func(_ context.Context, _ api.Module) uint32 { return 0 }).
+		Export("sys_args").
+		NewFunctionBuilder().
+		WithFunc(func(_ context.Context, _ api.Module) uint32 { return 0 }).
+		Export("sys_env").
+		NewFunctionBuilder().
+		WithFunc(func(_ context.Context, _ api.Module, _, _ uint32) { noopVoid() }).
+		Export("sys_run").
+		NewFunctionBuilder().
+		WithFunc(func(_ context.Context, _ api.Module, _, _ uint32) { noopVoid() }).
+		Export("sys_remove").
+		NewFunctionBuilder().
+		WithFunc(func(_ context.Context, _ api.Module, _ float64) { noopVoid() }).
+		Export("sys_exit_code").
+		NewFunctionBuilder().
+		WithFunc(func(_ context.Context, _ api.Module, _, _ uint32) { noopVoid() }).
+		Export("sys_exit_msg").
 		Instantiate(ctx)
 	if err != nil {
 		return "", false, fmt.Errorf("instantiate host env: %w", err)
@@ -199,7 +226,7 @@ func generateParityProgram(seed []byte) (src string, scenario int) {
 		{"number >= -10 and <= 10", "0"},
 	}
 
-	scenario = c.intn(7)
+	scenario = c.intn(8)
 	la := litAChoices[c.intn(len(litAChoices))]
 	lb := litBChoices[c.intn(len(litBChoices))]
 	rep := 1 + c.intn(3)
@@ -247,8 +274,9 @@ func generateParityProgram(seed []byte) (src string, scenario int) {
 	b.WriteString("def Mid = Inner | \"{LitA}-{LitB}!\"\n")
 	b.WriteString("def Outer = \"{Mid: 2}-{Inner}\"\n")
 	b.WriteString("def PatSuf = \"{LitA}-DE\" | \"{LitA}-US\"\n")
-	b.WriteString(fmt.Sprintf("def R1 = %s\n", r1.defExpr))
+	b.WriteString("def R1 = " + r1.defExpr + "\n")
 	b.WriteString("def Mix = R1 | \"free\"\n")
+	b.WriteString("def PrioKey = \"low\" | \"urgent\" | \"routine\"\n")
 
 	b.WriteString("def Item\n")
 	b.WriteString("    val  = R1\n")
@@ -354,19 +382,61 @@ func generateParityProgram(seed []byte) (src string, scenario int) {
 		b.WriteString(fmt.Sprintf("s1 = hide_txt %q\n", s1))
 		b.WriteString(fmt.Sprintf("bx = make_box_or_none s1 %d\n", c.intn(2)))
 		b.WriteString("if bx is Item\n    say bx.code\nelse\n    say \"none\"\nend\n")
+	case 7:
+		// Map + sort <map> by -it.value across all hashable key kinds with deliberate value collisions.
+		n1 := c.fuzzNumberExpr()
+		n2 := c.fuzzNumberExpr()
+		b.WriteString(fmt.Sprintf("v1 = (hide_num (%s)) as R1 or %s\n", n1, r1.validNum))
+		if c.intn(2) == 0 {
+			b.WriteString("v2 = v1\n") // force tie-breaker
+		} else {
+			b.WriteString(fmt.Sprintf("v2 = (hide_num (%s)) as R1 or %s\n", n2, r1.validNum))
+		}
+		switch c.intn(4) {
+		case 0:
+			// Closed literal union key (declaration order vs alphabetical)
+			b.WriteString("mp = map of R1 by PrioKey\n")
+			b.WriteString("mp = insert mp \"routine\" v1\n")
+			b.WriteString("mp = insert mp \"low\" v2\n")
+			b.WriteString("ranked = sort mp by -it.value\n")
+			b.WriteString("say \"{(first ranked).key}:{(last ranked).key}\"\n")
+		case 1:
+			// Scalar TextPattern key
+			b.WriteString("mp = map of R1 by Inner\n")
+			b.WriteString(fmt.Sprintf("mp = insert mp %q v1\n", validInner))
+			b.WriteString(fmt.Sprintf("mp = insert mp %q v2\n", strings.Repeat(la.s1, rep)+"B"))
+			b.WriteString("ranked = sort mp by -it.value\n")
+			b.WriteString("say \"{(first ranked).key}:{(last ranked).value}\"\n")
+		case 2:
+			// Record key (Item)
+			b.WriteString("mp = map of R1 by Item\n")
+			b.WriteString(fmt.Sprintf("k1 = Item with val = %s, code = %q\n", r1.validNum, validInner))
+			b.WriteString(fmt.Sprintf("k2 = Item with val = %s, code = %q\n", r1.validNum, strings.Repeat(la.s1, rep)+"B"))
+			b.WriteString("mp = insert mp k1 v1\n")
+			b.WriteString("mp = insert mp k2 v2\n")
+			b.WriteString("ranked = sort mp by -it.value\n")
+			b.WriteString("say \"{(first ranked).key.code}:{(last ranked).key.code}\"\n")
+		default:
+			// Mixed union key (R1 | "free")
+			b.WriteString("mp = map of R1 by Mix\n")
+			b.WriteString("mp = insert mp \"free\" v1\n")
+			b.WriteString(fmt.Sprintf("mp = insert mp %s v2\n", r1.validNum))
+			b.WriteString("ranked = sort mp by -it.value\n")
+			b.WriteString("if (first ranked).key is \"free\"\n    say \"free\"\nelse\n    say \"num\"\nend\n")
+		}
 	}
 
 	return b.String(), scenario
 }
 
 func FuzzWasmInterpreterParity(f *testing.F) {
-	// 21 curated seeds covering all 7 scenarios (0..6) x 3 variants each.
-	for i := byte(0); i < 21; i++ {
-		f.Add([]byte{i % 7, i, i*3 + 1, i*5 + 2, i*7 + 3, i*11 + 4, i*13 + 5, i*17 + 6, i*19 + 7, i*23 + 8})
+	// 24 curated seeds covering all 8 scenarios (0..7) x 3 variants each.
+	for i := byte(0); i < 24; i++ {
+		f.Add([]byte{i % 8, i, i*3 + 1, i*5 + 2, i*7 + 3, i*11 + 4, i*13 + 5, i*17 + 6, i*19 + 7, i*23 + 8})
 	}
 
 	f.Fuzz(func(t *testing.T, seed []byte) {
-		src, _ := generateParityProgram(seed)
+		src, scen := generateParityProgram(seed)
 
 		// 1. Parse & typecheck.
 		if _, err := ParseProgram(src); err != nil {
@@ -374,7 +444,13 @@ func FuzzWasmInterpreterParity(f *testing.F) {
 		}
 
 		// 2. Law A: valid program must compile to WASM.
-		wasmBytes, err := CompileProgramToWasm(src, "")
+		var wasmBytes []byte
+		var err error
+		if scen == 7 {
+			wasmBytes, err = CompileProgramToWasmForHost(src, "")
+		} else {
+			wasmBytes, err = CompileProgramToWasm(src, "")
+		}
 		if err != nil {
 			t.Fatalf("CompileProgramToWasm failed for valid Ease program:\n%s\nerr: %v", src, err)
 		}
@@ -408,13 +484,13 @@ func FuzzWasmInterpreterParity(f *testing.F) {
 func TestParityGeneratorQuality(t *testing.T) {
 	const total = 500
 	var parsedOK int
-	var wasmExecs [7]int
+	var wasmExecs [8]int
 	var trapCount, nonTrapCount int
 
 	for i := 0; i < total; i++ {
 		seed := []byte{
-			byte(i % 7),
-			byte(i / 7),
+			byte(i % 8),
+			byte(i / 8),
 			byte(i*7 + 3),
 			byte(i*13 + 5),
 			byte(i*17 + 11),
@@ -431,7 +507,13 @@ func TestParityGeneratorQuality(t *testing.T) {
 		}
 		parsedOK++
 
-		wasmBytes, err := CompileProgramToWasm(src, "")
+		var wasmBytes []byte
+		var err error
+		if scen == 7 {
+			wasmBytes, err = CompileProgramToWasmForHost(src, "")
+		} else {
+			wasmBytes, err = CompileProgramToWasm(src, "")
+		}
 		if err != nil {
 			t.Fatalf("seed %d (scenario %d) CompileProgramToWasm failed: %v\n%s", i, scen, err, src)
 		}
@@ -463,7 +545,7 @@ func TestParityGeneratorQuality(t *testing.T) {
 	if parsedOK*100/total < 95 {
 		t.Fatalf("expected >= 95%% of generated programs to pass ParseProgram, got %d/%d", parsedOK, total)
 	}
-	for s := 0; s < 7; s++ {
+	for s := 0; s < 8; s++ {
 		if wasmExecs[s] < 50 {
 			t.Fatalf("scenario %d only reached WASM execution %d times (want >= 50)", s, wasmExecs[s])
 		}

@@ -733,6 +733,9 @@ func (ev *Evaluator) castValue(e *CastExpr, targetVal Value, env *Env) (Value, e
 			return nil, newError("TypeError", line, col, ev.source, fmt.Sprintf("Cannot convert %s with 'as bag'", TypeName(targetVal)), "'as bag' requires a sequence, set, bag, or map (map values).")
 		}
 	case "sequence":
+		if _, isMap := targetVal.(*MapValue); isMap {
+			return nil, newError("TypeError", line, col, ev.source, "Cannot convert unordered map to 'sequence' with 'as sequence'", "Maps are unordered and cannot be cast with 'as sequence'. Use 'sort <map> by it.value' (or 'by it.key') directly to get an ordered sequence of .key/.value entries.")
+		}
 		return nil, newError("TypeError", line, col, ev.source, "Cannot convert container to 'sequence' with 'as sequence'", "Use 'sort <c>' to convert a set or bag into an ordered sequence.")
 	}
 

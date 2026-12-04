@@ -15,7 +15,8 @@ s_idem = include s1 20
 s_exc = exclude s_inc 10
 s_merged = merge (set 1, 2) (set 2, 3)
 
-b1 = bag "a", "b", "a"
+b1 = bag "a",
+    "b", "a"
 b2 = bag "b", "a", "a"
 b_empty = bag of text
 b_inc = include b1 "a"
@@ -53,7 +54,8 @@ test "sets_and_bags"
     s_exc = exclude s_inc 10
     s_merged = merge (set 1, 2) (set 2, 3)
 
-    b1 = bag "a", "b", "a"
+    b1 = bag "a",
+        "b", "a"
     b2 = bag "b", "a", "a"
     b_empty = bag of text
     b_inc = include b1 "a"

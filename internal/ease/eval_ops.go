@@ -307,13 +307,29 @@ func (ev *Evaluator) evalSortByList(lv *SequenceValue, keys []Expr, env *Env, li
 				return false
 			}
 			var kv sortKeyVal
-			// Check if keyExpr is a field access on a record with a closed literal union constraint.
+			// Check if keyExpr is a field access on a record or map_entry with a closed literal union constraint.
 			if fe, isField := keyExpr.(*FieldExpr); isField {
 				if targetVal, tErr := ev.EvalExpr(fe.Target, iterEnv); tErr == nil {
 					if rec, isRec := targetVal.(*RecordValue); isRec {
 						if allowed, hasAllowed := rec.Allowed[fe.Field]; hasAllowed {
 							if idx, ok := closedLiteralUnionIndex(allowed, val); ok {
 								kv = sortKeyVal{kind: sortKeyUnionIdx, num: float64(idx)}
+							}
+						}
+					} else if _, isEntry := targetVal.(*MapEntryValue); isEntry && strings.HasPrefix(lv.ElemType, "map_entry<") && strings.HasSuffix(lv.ElemType, ">") {
+						if kType, vType, okSplit := splitMapTypeArgs(lv.ElemType[10 : len(lv.ElemType)-1]); okSplit {
+							targetUName := ""
+							if fe.Field == "key" {
+								targetUName = kType
+							} else if fe.Field == "value" {
+								targetUName = vType
+							}
+							if targetUName != "" {
+								if u, isU := lookupUnion(ev.global, targetUName); isU {
+									if idx, ok := closedLiteralUnionIndex(u.Values, val); ok {
+										kv = sortKeyVal{kind: sortKeyUnionIdx, num: float64(idx)}
+									}
+								}
 							}
 						}
 					}

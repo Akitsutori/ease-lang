@@ -354,6 +354,7 @@ func (p *Parser) parsePostfix() (Expr, error) {
 					if !p.match(TOK_COMMA) {
 						break
 					}
+					p.skipNewlines()
 				}
 				p.inSingleLineWith = prevSingleWith
 				if err := p.checkMissingWithComma(); err != nil {
@@ -526,6 +527,7 @@ func (p *Parser) parsePostfix() (Expr, error) {
 						if !p.match(TOK_COMMA) {
 							break
 						}
+						p.skipNewlines()
 					}
 					p.disallowAs = prevAs
 					p.disallowWhere = prevWhere
@@ -935,6 +937,7 @@ func (p *Parser) parseUpdateExpr() (Expr, error) {
 			if !p.match(TOK_COMMA) {
 				break
 			}
+			p.skipNewlines()
 		}
 		p.inSingleLineWith = prevSingleWith
 		if err := p.checkMissingWithComma(); err != nil {
@@ -1411,6 +1414,7 @@ func (p *Parser) parseTypedOrInlineSequence() (Expr, error) {
 				if !p.match(TOK_COMMA) {
 					break
 				}
+				p.skipNewlines()
 			}
 			if err := p.checkMissingWithComma(); err != nil {
 				return nil, err
@@ -1432,6 +1436,18 @@ func (p *Parser) parseTypedOrInlineSequence() (Expr, error) {
 		}, nil
 	}
 
+	if p.check(TOK_NEWLINE) || p.check(TOK_EOF) {
+		tok := p.current()
+		return nil, newError(
+			"SyntaxError",
+			tok.Line,
+			tok.Col,
+			p.source,
+			fmt.Sprintf("Scalar '%s' cannot start on a new line", cKind),
+			fmt.Sprintf("Scalar '%s' starts on the same line and never uses 'end' (wrap long lists after a trailing comma: '%s 1, 2,\\n    3, 4').", cKind, cKind),
+		)
+	}
+
 	var elems []Expr
 	for {
 		el, err := p.parseExpr()
@@ -1442,6 +1458,7 @@ func (p *Parser) parseTypedOrInlineSequence() (Expr, error) {
 		if !p.match(TOK_COMMA) {
 			break
 		}
+		p.skipNewlines()
 	}
 	return &SequenceExpr{
 		posInfo:     posInfo{Line: cTok.Line, Col: cTok.Col},
@@ -1936,6 +1953,7 @@ func (p *Parser) parseGridExpr() (Expr, error) {
 			if !p.match(TOK_COMMA) {
 				break
 			}
+			p.skipNewlines()
 		}
 		if len(rows) > 0 && len(row) != len(rows[0]) {
 			return nil, newError("SyntaxError", rowStart.Line, rowStart.Col, p.source,

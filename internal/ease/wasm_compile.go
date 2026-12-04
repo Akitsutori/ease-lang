@@ -830,11 +830,28 @@ func (wc *wasmCompiler) bindIterableEnv(source Expr, curEnv, childEnv map[string
 	case wkText:
 		childEnv["it"] = wasmTypeInfo{kind: wkText}
 	default:
-		srcElem := wasmTypeInfo{kind: lt.elemKind, name: lt.name}
-		if srcElem.kind != wkVoid {
+		srcElem := wc.listElemWasmType(lt)
+		if lt.elemKind != wkVoid {
 			childEnv["it"] = srcElem
 		}
 	}
+}
+
+func (wc *wasmCompiler) listElemWasmType(lt wasmTypeInfo) wasmTypeInfo {
+	if lt.elemKind == wkMapEntry {
+		return wasmTypeInfo{
+			kind:     wkMapEntry,
+			name:     lt.name,
+			elemKind: wc.typeKindForName(lt.name),
+			keyKind:  lt.keyKind,
+			keyName:  lt.keyName,
+		}
+	}
+	t := wasmTypeInfo{kind: lt.elemKind, name: lt.name}
+	if t.kind == wkVoid {
+		t.kind = wkNum
+	}
+	return t
 }
 
 func (wc *wasmCompiler) bindMatchArmEnv(pat MatchPattern, curEnv map[string]wasmTypeInfo, bindIt bool) map[string]wasmTypeInfo {
@@ -1253,7 +1270,31 @@ func (wc *wasmCompiler) closedLiteralUnionVariants(recName, fieldName string) ([
 	if dot := strings.LastIndex(recName, "."); dot > 0 {
 		modPrefix = recName[:dot+1]
 	}
+	if len(rf.def.Allowed) > 0 {
+		return wc.closedLiteralUnionVariantsFromExprs(rf.def.Allowed, modPrefix)
+	}
+	if rf.def.Default != nil {
+		switch rf.def.Default.(type) {
+		case *IdentExpr, *FieldExpr:
+			return wc.closedLiteralUnionVariantsFromExprs([]Expr{rf.def.Default}, modPrefix)
+		}
+	}
+	return nil, false
+}
 
+func (wc *wasmCompiler) closedLiteralUnionVariantsByName(unionName string) ([]wasmUnionVariant, bool) {
+	ud := wc.unionDecls[unionName]
+	if ud == nil {
+		return nil, false
+	}
+	modPrefix := ""
+	if dot := strings.LastIndex(unionName, "."); dot > 0 {
+		modPrefix = unionName[:dot+1]
+	}
+	return wc.closedLiteralUnionVariantsFromExprs(ud.Variants, modPrefix)
+}
+
+func (wc *wasmCompiler) closedLiteralUnionVariantsFromExprs(exprs []Expr, modPrefix string) ([]wasmUnionVariant, bool) {
 	visiting := make(map[string]bool)
 	var expandExprs func(exprs []Expr, pfx string) ([]wasmUnionVariant, bool)
 	expandExprs = func(exprs []Expr, pfx string) ([]wasmUnionVariant, bool) {
@@ -1319,17 +1360,7 @@ func (wc *wasmCompiler) closedLiteralUnionVariants(recName, fieldName string) ([
 		}
 		return out, len(out) > 0
 	}
-
-	if len(rf.def.Allowed) > 0 {
-		return expandExprs(rf.def.Allowed, modPrefix)
-	}
-	if rf.def.Default != nil {
-		switch rf.def.Default.(type) {
-		case *IdentExpr, *FieldExpr:
-			return expandExprs([]Expr{rf.def.Default}, modPrefix)
-		}
-	}
-	return nil, false
+	return expandExprs(exprs, modPrefix)
 }
 
 func (wc *wasmCompiler) inferExprTypeWithEnv(e Expr, env map[string]wasmTypeInfo, modPrefix string) wasmTypeInfo {
@@ -1490,6 +1521,9 @@ func (wc *wasmCompiler) inferExprTypeWithEnv(e Expr, env map[string]wasmTypeInfo
 	case *LookupExpr:
 		lt := wc.inferExprTypeWithEnv(ex.Target, env, modPrefix)
 		if lt.kind == wkList || lt.kind == wkGrid || lt.kind == wkMap {
+			if lt.kind == wkList && lt.elemKind == wkMapEntry {
+				return wc.listElemWasmType(lt)
+			}
 			return wasmTypeInfo{kind: lt.elemKind, name: lt.name}
 		}
 		if lt.kind == wkText {
@@ -1617,13 +1651,10 @@ func (wc *wasmCompiler) inferExprTypeWithEnv(e Expr, env map[string]wasmTypeInfo
 			}
 			return wasmTypeInfo{kind: wkGrid, name: ename, elemKind: ek}
 		}
-		srcElem := wasmTypeInfo{kind: lt.elemKind, name: lt.name}
-		if srcElem.kind == wkList && strings.HasPrefix(lt.name, "list<") && strings.HasSuffix(lt.name, ">") {
+		srcElem := wc.listElemWasmType(lt)
+		if lt.elemKind == wkList && strings.HasPrefix(lt.name, "list<") && strings.HasSuffix(lt.name, ">") {
 			inner := lt.name[5 : len(lt.name)-1]
 			srcElem = wasmTypeInfo{kind: wkList, name: inner, elemKind: wc.typeKindForName(inner)}
-		}
-		if srcElem.kind == wkVoid {
-			srcElem.kind = wkNum
 		}
 		projEnv := make(map[string]wasmTypeInfo, len(env)+2)
 		for k, v := range env {
@@ -1652,10 +1683,7 @@ func (wc *wasmCompiler) inferExprTypeWithEnv(e Expr, env map[string]wasmTypeInfo
 			swarmEnv["it.value"] = wasmTypeInfo{kind: lt.elemKind, name: lt.name}
 			swarmEnv["it.index"] = wasmTypeInfo{kind: wkNum}
 		} else {
-			elemT := wasmTypeInfo{kind: lt.elemKind, name: lt.name}
-			if elemT.kind == wkVoid {
-				elemT.kind = wkNum
-			}
+			elemT := wc.listElemWasmType(lt)
 			swarmEnv["it"] = elemT
 			swarmEnv["it.index"] = wasmTypeInfo{kind: wkNum}
 		}
@@ -1707,7 +1735,14 @@ func (wc *wasmCompiler) inferExprTypeWithEnv(e Expr, env map[string]wasmTypeInfo
 	case *UpdateExpr:
 		return wc.inferExprTypeWithEnv(ex.Target, env, modPrefix)
 	case *SortByExpr:
-		return wc.inferExprTypeWithEnv(ex.Target, env, modPrefix)
+		st := wc.inferExprTypeWithEnv(ex.Target, env, modPrefix)
+		if st.kind == wkMap {
+			return wasmTypeInfo{kind: wkList, name: st.name, elemKind: wkMapEntry, keyKind: st.keyKind, keyName: st.keyName}
+		}
+		if st.kind == wkSet {
+			return wasmTypeInfo{kind: wkList, name: st.name, elemKind: st.elemKind, keyKind: st.keyKind, keyName: st.keyName}
+		}
+		return st
 	case *CallExpr:
 		if ex.Module != "" {
 			if fi := wc.funcs[ex.Module+":"+ex.Callee]; fi != nil {

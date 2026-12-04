@@ -311,6 +311,13 @@ func unpackGridCellType(t string) (string, bool) {
 	return "", false
 }
 
+func unpackMapEntryType(t string) (keyType, valType string, ok bool) {
+	if strings.HasPrefix(t, "map_entry<") && strings.HasSuffix(t, ">") {
+		return splitMapTypeArgs(t[10 : len(t)-1])
+	}
+	return "", "", false
+}
+
 func unpackContainerType(t string) (kind, elem string, ok bool) {
 	if _, valType, isMap := unpackMapType(t); isMap {
 		return "map", valType, true
@@ -720,6 +727,9 @@ func lspInferExprType(e Expr, sc *lspScopeInfo) string {
 		}
 	case *SortByExpr:
 		t := lspInferExprType(ex.Target, sc)
+		if kT, vT, isMap := unpackMapType(t); isMap {
+			return "sequence<map_entry<" + kT + "," + vT + ">>"
+		}
 		if _, elem, ok := unpackContainerType(t); ok {
 			if elem == "" {
 				elem = "any"
@@ -944,6 +954,15 @@ func lspInferExprType(e Expr, sc *lspScopeInfo) string {
 			}
 			if ex.Field == "value" && cellElem != "any" {
 				return cellElem
+			}
+			return ""
+		}
+		if kT, vT, isEntry := unpackMapEntryType(recT); isEntry {
+			if ex.Field == "key" && kT != "any" {
+				return kT
+			}
+			if ex.Field == "value" && vT != "any" {
+				return vT
 			}
 			return ""
 		}

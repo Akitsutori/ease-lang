@@ -951,6 +951,11 @@ func (v *typeValidator) typeStateFromName(name string) varTypeState {
 	if strings.HasPrefix(name, "grid_cell<") && strings.HasSuffix(name, ">") {
 		return varTypeState{isGridCell: true, gridCellElemType: name[10 : len(name)-1]}
 	}
+	if strings.HasPrefix(name, "map_entry<") && strings.HasSuffix(name, ">") {
+		if k, val, ok := splitMapTypeArgs(name[10 : len(name)-1]); ok {
+			return varTypeState{isMapEntry: true, mapEntryKeyType: k, mapEntryValType: val}
+		}
+	}
 	if strings.HasPrefix(name, "list<") && strings.HasSuffix(name, ">") {
 		return varTypeState{containerKind: "sequence", listElemType: name[5 : len(name)-1]}
 	}
@@ -1202,8 +1207,15 @@ func (v *typeValidator) inferExprTypeState(e Expr) varTypeState {
 		return v.inferExprTypeState(ex.Target)
 	case *SortByExpr:
 		tSt := v.inferExprTypeState(ex.Target)
+		if tSt.isMap() {
+			return varTypeState{
+				containerKind: "sequence",
+				listElemType:  "map_entry<" + tSt.mapKeyType + "," + tSt.listElemType + ">",
+				fromParam:     tSt.fromParam,
+			}
+		}
 		if tSt.listElemType != "" {
-			return varTypeState{containerKind: "sequence", listElemType: tSt.listElemType, listElemVariants: tSt.listElemVariants}
+			return varTypeState{containerKind: "sequence", listElemType: tSt.listElemType, listElemVariants: tSt.listElemVariants, fromParam: tSt.fromParam}
 		}
 		return tSt
 	case *MatchExpr:
@@ -1805,6 +1817,16 @@ func (v *typeValidator) checkExpr(e Expr) error {
 			}
 			targetSt := v.inferExprTypeState(ex.Target)
 			if ex.TypeName == "sequence" {
+				if targetSt.isMap() {
+					return newError(
+						"TypeError",
+						ex.TypeLine,
+						ex.TypeCol,
+						v.source,
+						"Cannot convert unordered map to 'sequence' with 'as sequence'",
+						"Maps are unordered and cannot be cast with 'as sequence'. Use 'sort <map> by it.value' (or 'by it.key') directly to get an ordered sequence of .key/.value entries.",
+					)
+				}
 				return newError(
 					"TypeError",
 					ex.TypeLine,
@@ -2879,16 +2901,6 @@ func (v *typeValidator) checkExpr(e Expr) error {
 		}
 		targetSt := v.inferExprTypeState(ex.Target)
 		if !v.inErrorTestExpr {
-			if targetSt.isMap() {
-				return newError(
-					"TypeError",
-					ex.Line,
-					ex.Col,
-					v.source,
-					"Cannot sort an unordered map directly",
-					"Use 'sort (keys <map>)' or 'sort (<map> as bag)' instead.",
-				)
-			}
 			if targetSt.isGrid() {
 				return newError(
 					"TypeError",
@@ -2922,16 +2934,12 @@ func (v *typeValidator) checkExpr(e Expr) error {
 		}
 		sortScope := v.pushScope()
 		prevUnordered := v.unorderedIterDepth
-		if targetSt.isSetOrBag() {
+		if targetSt.isSetOrBag() || targetSt.isMap() {
 			v.unorderedIterDepth++
 		} else {
 			v.unorderedIterDepth = 0
 		}
-		if targetSt.listElemType != "" {
-			sortScope.vars["it"] = v.typeStateFromName(targetSt.listElemType)
-		} else {
-			sortScope.vars["it"] = varTypeState{}
-		}
+		sortScope.vars["it"] = v.inferIterableElemState(ex.Target)
 		v.loopDepth++
 		var sortErr error
 		for _, k := range ex.Keys {
@@ -3642,8 +3650,8 @@ func (v *typeValidator) checkExpr(e Expr) error {
 					ex.Line,
 					ex.Col,
 					v.source,
-					"Cannot sort an unordered map directly",
-					"Use 'sort (keys <map>)' or 'sort (<map> as bag)' instead.",
+					"Cannot sort an unordered map without a 'by' clause",
+					"Sorting a map requires a 'by' clause (e.g. 'sort m by it.value' or 'sort m by -it.value, it.key').",
 				)
 			}
 			if cSt.isGrid() {
@@ -6193,6 +6201,11 @@ func stripNestedTypePrefix(name, prefix string) string {
 			return "map<" + stripNestedTypePrefix(k, prefix) + "," + stripNestedTypePrefix(val, prefix) + ">"
 		}
 	}
+	if strings.HasPrefix(name, "map_entry<") && strings.HasSuffix(name, ">") {
+		if k, val, ok := splitMapTypeArgs(name[10 : len(name)-1]); ok {
+			return "map_entry<" + stripNestedTypePrefix(k, prefix) + "," + stripNestedTypePrefix(val, prefix) + ">"
+		}
+	}
 	for _, k := range []string{"sequence<", "set<", "bag<", "inbox<", "grid<", "grid_cell<"} {
 		if strings.HasPrefix(name, k) && strings.HasSuffix(name, ">") {
 			return k + stripNestedTypePrefix(name[len(k):len(name)-1], prefix) + ">"
@@ -6208,6 +6221,11 @@ func qualifyNestedTypeName(name string, qualify func(string) string) string {
 	if strings.HasPrefix(name, "map<") && strings.HasSuffix(name, ">") {
 		if k, val, ok := splitMapTypeArgs(name[4 : len(name)-1]); ok {
 			return "map<" + qualifyNestedTypeName(k, qualify) + "," + qualifyNestedTypeName(val, qualify) + ">"
+		}
+	}
+	if strings.HasPrefix(name, "map_entry<") && strings.HasSuffix(name, ">") {
+		if k, val, ok := splitMapTypeArgs(name[10 : len(name)-1]); ok {
+			return "map_entry<" + qualifyNestedTypeName(k, qualify) + "," + qualifyNestedTypeName(val, qualify) + ">"
 		}
 	}
 	for _, k := range []string{"sequence<", "set<", "bag<", "inbox<", "grid<", "grid_cell<"} {

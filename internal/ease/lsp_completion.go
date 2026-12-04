@@ -820,7 +820,12 @@ func dotCompletionItems(recv string, sc *lspScopeInfo) ([]LSPCompletionItem, boo
 			return items, true
 		}
 		elemT := sc.varTypes["it"]
-		if d, _, imp := lookupDefDeclInScope(sc, elemT); d != nil {
+		if kT, vT, isEntry := unpackMapEntryType(elemT); isEntry {
+			items = append(items,
+				LSPCompletionItem{Label: "key", Kind: lspKindField, Detail: kT + " (map key)", SortText: "0_key"},
+				LSPCompletionItem{Label: "value", Kind: lspKindField, Detail: vT + " (map value)", SortText: "1_value"},
+			)
+		} else if d, _, imp := lookupDefDeclInScope(sc, elemT); d != nil {
 			items = append(items, defFieldItems(d, elemT, imp, sc)...)
 		}
 		if sc.itHasIndex {
@@ -852,6 +857,12 @@ func dotCompletionItems(recv string, sc *lspScopeInfo) ([]LSPCompletionItem, boo
 			{Label: "x", Kind: lspKindField, Detail: "number (1-based column)", SortText: "0_x"},
 			{Label: "y", Kind: lspKindField, Detail: "number (1-based row)", SortText: "0_y"},
 			{Label: "value", Kind: lspKindField, Detail: cellElem + " (grid cell value)", SortText: "1_value"},
+		}, true
+	}
+	if kT, vT, isEntry := unpackMapEntryType(recType); isEntry {
+		return []LSPCompletionItem{
+			{Label: "key", Kind: lspKindField, Detail: kT + " (map key)", SortText: "0_key"},
+			{Label: "value", Kind: lspKindField, Detail: vT + " (map value)", SortText: "1_value"},
 		}, true
 	}
 	if d, _, imp := lookupDefDeclInScope(sc, recType); d != nil {

@@ -1,4 +1,4 @@
-# expect: TypeError: Cannot sort an unordered map directly
+# expect: TypeError: Cannot sort an unordered map without a 'by' clause
 m = map of number by text
     "a" -> 1
 end

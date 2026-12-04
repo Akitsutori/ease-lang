@@ -1,0 +1,4 @@
+# expect: SyntaxError: Scalar 'sequence' cannot start on a new line
+xs = sequence
+    1, 2
+end

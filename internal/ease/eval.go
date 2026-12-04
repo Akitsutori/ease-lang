@@ -2032,6 +2032,25 @@ func (ev *Evaluator) EvalExpr(expr Expr, env *Env) (Value, error) {
 			return ev.evalSortByList(NewSequence(c.ElemType, c.ToSortedSlice()...), e.Keys, env, e.Line, e.Col)
 		case *BagValue:
 			return ev.evalSortByList(NewSequence(c.ElemType, c.ToSortedSlice()...), e.Keys, env, e.Line, e.Col)
+		case *MapValue:
+			sorted := c.ToSortedEntries()
+			if u, isU := lookupUnion(ev.global, c.KeyType); isU && len(sorted) > 1 {
+				if _, isClosed := closedLiteralUnionIndex(u.Values, sorted[0].Key); isClosed {
+					slices.SortStableFunc(sorted, func(a, b MapEntry) int {
+						ia, okA := closedLiteralUnionIndex(u.Values, a.Key)
+						ib, okB := closedLiteralUnionIndex(u.Values, b.Key)
+						if okA && okB {
+							return ia - ib
+						}
+						return 0
+					})
+				}
+			}
+			entries := make([]Value, len(sorted))
+			for i, ent := range sorted {
+				entries[i] = &MapEntryValue{Key: ent.Key, Val: ent.Value}
+			}
+			return ev.evalSortByList(NewSequence("map_entry<"+c.KeyType+","+c.ValType+">", entries...), e.Keys, env, e.Line, e.Col)
 		default:
 			return nil, newError(
 				"TypeError",

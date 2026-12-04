@@ -730,6 +730,16 @@ func (ev *Evaluator) callBuiltin(name string, args []Value, line, col int) (Valu
 		if bv, ok := args[0].(*BagValue); ok {
 			return NewSequence(bv.ElemType, bv.ToSortedSlice()...), true, nil
 		}
+		if _, isMap := args[0].(*MapValue); isMap {
+			return nil, true, newError(
+				"TypeError",
+				line,
+				col,
+				ev.source,
+				"Cannot sort an unordered map without a 'by' clause",
+				"Sorting a map requires a 'by' clause (e.g. 'sort m by it.value' or 'sort m by -it.value, it.key').",
+			)
+		}
 		lv, ok := args[0].(*SequenceValue)
 		if !ok {
 			return nil, true, newError(

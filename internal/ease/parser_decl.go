@@ -977,13 +977,17 @@ func (p *Parser) parseDefOrUnion() (*DefDecl, *UnionDecl, Stmt, error) {
 		}
 		if isBaseKw {
 			id := first.(*IdentExpr)
+			hint := fmt.Sprintf("Add a domain constraint like 'def %s = number >= 0', combine with '|' into a union, or use '%s' directly.", nameTok.Lexeme, id.Name)
+			if id.Name == "text" {
+				hint = fmt.Sprintf("Add a domain constraint like 'def %s = \"{Digit: 4}\"' or '\"a\" | \"b\"', or use 'text' directly.", nameTok.Lexeme)
+			}
 			return nil, nil, nil, newError(
 				"SyntaxError",
 				id.Line,
 				id.Col,
 				p.source,
 				fmt.Sprintf("Constant 'def %s' cannot have bare type %q as value", nameTok.Lexeme, id.Name),
-				fmt.Sprintf("Use a concrete literal value or combine with '|' into a union (e.g. def %s = %s | ErrorRecord).", nameTok.Lexeme, id.Name),
+				hint,
 			)
 		}
 		if _, isNumC := first.(*NumberConstraintExpr); isNumC {

@@ -510,3 +510,110 @@ end
 `
 	runEaseTestSource(t, runtimeSeqSrc)
 }
+
+func TestSortMapByParityAndErrors(t *testing.T) {
+	src := `
+def Digit = "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9"
+def ItemId = "ID-{Digit: 2}"
+def Prio = "urgent" | "routine" | "low"
+def Cents = number >= 0
+def MixKey = Cents | "free"
+
+def Coord
+    x = 0
+    y = 0
+end
+
+to top_key m returns text
+    ranked = sort m by -it.value
+    -> (first ranked).key
+end
+
+freq = map of number by ItemId
+    "ID-02" -> 5
+    "ID-01" -> 5
+    "ID-03" -> 9
+end
+
+ranked = sort freq by -it.value
+say "{(get ranked 1).key}:{(get ranked 1).value}"
+say "{(get ranked 2).key}:{(get ranked 3).key}"
+say top_key freq
+for each in (slice ranked 1 2)
+    say "{it.index}:{it.key}={it.value}"
+end
+ties = filter ranked where it.value is 5
+say size ties
+
+cm = map of number by Coord
+    (Coord with x = 2, y = 1) -> 10
+    (Coord with x = 1, y = 5) -> 10
+end
+cm_ranked = sort cm by -it.value
+say (first cm_ranked).key.x
+
+pm = map of number by Prio
+    "low" -> 10
+    "urgent" -> 10
+    "routine" -> 10
+end
+pm_ranked = sort pm by -it.value
+say "{(first pm_ranked).key}:{(last pm_ranked).key}"
+pm_by_key = sort pm by it.key
+say (first pm_by_key).key
+
+mm = map of number by MixKey
+    "free" -> 10
+    5 -> 10
+end
+mm_ranked = sort mm by -it.value
+if (first mm_ranked).key is "free"
+    say "free"
+else
+    say "num"
+end
+`
+	var goOut strings.Builder
+	if _, err := EvalProgram(src, &goOut); err != nil {
+		t.Fatalf("EvalProgram failed: %v", err)
+	}
+	wasmBytes, err := CompileProgramToWasmForHost(src, "")
+	if err != nil {
+		t.Fatalf("CompileProgramToWasm failed: %v", err)
+	}
+	wasmOut, trapped, err := runWasmInProcess(wasmBytes)
+	if err != nil || trapped {
+		t.Fatalf("runWasmInProcess failed: trapped=%v err=%v", trapped, err)
+	}
+	if strings.ReplaceAll(goOut.String(), "\r\n", "\n") != strings.ReplaceAll(wasmOut, "\r\n", "\n") {
+		t.Fatalf("Go vs WASM mismatch:\nGo:\n%s\nWASM:\n%s", goOut.String(), wasmOut)
+	}
+
+	errCases := []struct {
+		name string
+		src  string
+		want string
+	}{
+		{
+			name: "bare_sort_map_without_by",
+			src:  "m = map of number by text\n    \"a\" -> 1\nend\nxs = sort m\nsay size xs\n",
+			want: "Sorting a map requires a 'by' clause",
+		},
+		{
+			name: "map_as_sequence",
+			src:  "m = map of number by text\n    \"a\" -> 1\nend\nxs = m as sequence\nsay size xs\n",
+			want: "Maps are unordered and cannot be cast with 'as sequence'. Use 'sort <map> by it.value'",
+		},
+	}
+	for _, tc := range errCases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := ParseProgram(tc.src)
+			if err == nil {
+				t.Fatalf("expected TypeError containing %q, got nil", tc.want)
+			}
+			if !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("expected error containing %q, got: %v", tc.want, err)
+			}
+		})
+	}
+}

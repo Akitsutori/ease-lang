@@ -1,0 +1,3 @@
+# expect: SyntaxError: Constant 'def Id' cannot have bare type "number" as value
+def Id = number
+say "unreachable"

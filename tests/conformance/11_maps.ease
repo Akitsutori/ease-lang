@@ -1,4 +1,14 @@
 def Flag = "true" | "false"
+def Digit = "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9"
+def ItemId = "ID-{Digit: 2}"
+def Prio = "urgent" | "routine" | "low"
+def Cents = number >= 0
+def MixKey = Cents | "free"
+
+def Coord
+    x = 0
+    y = 0
+end
 
 def Player
     name   = ""
@@ -142,4 +152,55 @@ test "maps_json_bridge"
     expect contains flags_json "false"
     bad_raw = '{"a": null}' as json
     expect bad_raw as map of number by text is error
+end
+
+test "maps_sort_by"
+    freq = map of number by ItemId
+        "ID-02" -> 5
+        "ID-01" -> 5
+        "ID-03" -> 9
+    end
+    ranked = sort freq by -it.value
+    expect size ranked is 3
+    expect (get ranked 1).key is "ID-03"
+    expect (get ranked 1).value is 9
+    expect (get ranked 2).key is "ID-01"
+    expect (get ranked 3).key is "ID-02"
+    expect (first ranked).key is "ID-03"
+    expect (last ranked).key is "ID-02"
+
+    top2 = slice ranked 1 2
+    expect size top2 is 2
+
+    labels = for each in ranked -> "{it.index}:{it.key}={it.value}"
+    expect labels is sequence "1:ID-03=9", "2:ID-01=5", "3:ID-02=5"
+
+    ties = filter ranked where it.value is 5
+    expect size ties is 2
+
+    by_key = sort ranked by it.key
+    expect (first by_key).key is "ID-01"
+
+    cm = map of number by Coord
+        (Coord with x = 2, y = 1) -> 10
+        (Coord with x = 1, y = 5) -> 10
+    end
+    cm_ranked = sort cm by -it.value
+    expect (first cm_ranked).key.x is 1
+
+    pm = map of number by Prio
+        "low" -> 10
+        "urgent" -> 10
+        "routine" -> 10
+    end
+    pm_ranked = sort pm by -it.value
+    expect (first pm_ranked).key is "urgent"
+    expect (last pm_ranked).key is "low"
+
+    mm = map of number by MixKey
+        "free" -> 10
+        5 -> 10
+    end
+    mm_ranked = sort mm by -it.value
+    expect (first mm_ranked).key is 5
 end

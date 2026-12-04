@@ -1,0 +1,3 @@
+# expect: SyntaxError: Expected an expression
+xs = sequence 1, 2,
+end
