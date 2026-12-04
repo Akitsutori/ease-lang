@@ -637,6 +637,14 @@ func (v *typeValidator) checkTypedElementValue(elemType string, valExpr Expr, ac
 			}
 			return nil
 		}
+		if len(valSt.knownVariants) > 0 {
+			for _, kv := range valSt.knownVariants {
+				if !v.variantCoveredByUnion(kv, uVariants) {
+					return newError("TypeError", vLine, vCol, v.source, fmt.Sprintf("Value %s is not valid for %s union %q", kv.display(), containerLabel, elemType), fmt.Sprintf("Provide a valid member of union %s.", elemType))
+				}
+			}
+			return nil
+		}
 		if valUnion := v.unionVariantsForTypeState(valSt); len(valUnion) > 0 {
 			for _, vr := range valUnion {
 				if !v.variantCoveredByUnion(vr, uVariants) {

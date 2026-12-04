@@ -45,8 +45,11 @@ type arenaReport struct {
 func main() {
 	labelFlag := flag.String("label", "", "optional run label recorded in history.md")
 	trialsFlag := flag.Int("trials", 1, "number of independent trials per assignment (1 reads submissions/<arena>.*, >1 reads submissions/trial_<t>/<arena>.*)")
+	arenasFlag := flag.String("arenas", "", "optional comma-separated arena prefixes to grade (e.g. 01,07)")
 	auditOnlyFlag := flag.Bool("audit-only", false, "audit llms.txt only (char budget, keyword coverage, VERIFIED EXAMPLE) and exit")
 	flag.Parse()
+
+	arenaFilter := parseArenaFilter(*arenasFlag)
 
 	trials := *trialsFlag
 	if trials < 1 {
@@ -131,7 +134,7 @@ func main() {
 	qSeen := make(map[string]bool)
 
 	for _, ent := range entries {
-		if !ent.IsDir() {
+		if !ent.IsDir() || !matchesArenaFilter(ent.Name(), arenaFilter) {
 			continue
 		}
 		hiddenDir := filepath.Join(hiddenRoot, ent.Name())
@@ -571,6 +574,23 @@ func scoreProgramAST(prog *ease.Program, rb rubric) (int, int, []string) {
 	found := make(map[string]bool)
 	if len(prog.Unions) > 0 {
 		found["union"] = true
+		for _, u := range prog.Unions {
+			for _, vr := range u.Variants {
+				switch vr.(type) {
+				case *ease.TextPatternExpr:
+					found["text_pattern"] = true
+				case *ease.NumberConstraintExpr:
+					found["number_range"] = true
+				}
+			}
+		}
+	}
+	for _, d := range prog.Defs {
+		for _, f := range d.Fields {
+			if f.Required {
+				found["required_field"] = true
+			}
+		}
 	}
 	for _, st := range prog.Body {
 		if _, ok := st.(*ease.ConstDeclStmt); ok {
@@ -629,6 +649,12 @@ func scoreProgramAST(prog *ease.Program, rb rubric) (int, int, []string) {
 			walkExpr(ex.ElseValue)
 			walkStmts(ex.ElseBody, 1)
 		case *ease.CastExpr:
+			if ex.TypeName == "set" || ex.TypeName == "bag" {
+				found["set_or_bag"] = true
+			}
+			if ex.MapKeyType != "" {
+				found["map"] = true
+			}
 			if ex.Fallback != nil {
 				found["cast_fallback"] = true
 				walkExpr(ex.Fallback)
@@ -662,14 +688,36 @@ func scoreProgramAST(prog *ease.Program, rb rubric) (int, int, []string) {
 				walkExpr(u.Value)
 			}
 		case *ease.TypedSequenceExpr:
+			if k := ex.ContainerKind(); k == "set" || k == "bag" {
+				found["set_or_bag"] = true
+			}
 			for _, row := range ex.Rows {
 				for _, u := range row {
 					walkExpr(u.Value)
 				}
 			}
 		case *ease.SequenceExpr:
+			if k := ex.ContainerKind(); k == "set" || k == "bag" {
+				found["set_or_bag"] = true
+			}
 			for _, el := range ex.Elements {
 				walkExpr(el)
+			}
+		case *ease.MapExpr:
+			found["map"] = true
+			for _, ent := range ex.Entries {
+				walkExpr(ent.Key)
+				walkExpr(ent.Value)
+			}
+		case *ease.GridExpr:
+			found["grid"] = true
+			walkExpr(ex.WidthExpr)
+			walkExpr(ex.HeightExpr)
+			walkExpr(ex.FillExpr)
+			for _, row := range ex.Rows {
+				for _, cell := range row {
+					walkExpr(cell)
+				}
 			}
 		case *ease.FieldExpr:
 			walkExpr(ex.Target)
@@ -741,6 +789,13 @@ func scoreProgramAST(prog *ease.Program, rb rubric) (int, int, []string) {
 	for _, fn := range prog.Functions {
 		if fn.ReturnType != "" {
 			found["return_type"] = true
+			if strings.HasPrefix(fn.ReturnType, "set<") || strings.HasPrefix(fn.ReturnType, "bag<") {
+				found["set_or_bag"] = true
+			} else if strings.HasPrefix(fn.ReturnType, "map<") {
+				found["map"] = true
+			} else if strings.HasPrefix(fn.ReturnType, "grid<") {
+				found["grid"] = true
+			}
 		} else if fnHasValueReturn(fn.Body) {
 			missingRetContracts++
 		}
@@ -849,4 +904,31 @@ func gradeReasoningTrace(hiddenDir, subPath string) (int, int, map[string]bool, 
 		}
 	}
 	return passed, len(keys), qPass, notes
+}
+
+func parseArenaFilter(raw string) map[string]bool {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return nil
+	}
+	out := make(map[string]bool)
+	for _, p := range strings.Split(raw, ",") {
+		p = strings.TrimSpace(p)
+		if p != "" {
+			out[p] = true
+		}
+	}
+	return out
+}
+
+func matchesArenaFilter(name string, filter map[string]bool) bool {
+	if len(filter) == 0 {
+		return true
+	}
+	for p := range filter {
+		if name == p || strings.HasPrefix(name, p+"_") || strings.HasPrefix(name, p) {
+			return true
+		}
+	}
+	return false
 }

@@ -1040,3 +1040,77 @@ say my_sum (grid width 2 height 2 of "bad")
 		})
 	}
 }
+
+func TestUnspecializedParamCastAndGridArith(t *testing.T) {
+	t.Run("positive to_bag and scale_grid", func(t *testing.T) {
+		src := `
+to to_bag xs returns bag of number
+    -> xs as bag
+end
+
+to scale_grid w h init scale returns grid of number
+    g = grid width w height h of init
+    -> g * scale
+end
+
+test "unspecialized param as bag and grid arith"
+    b = to_bag (sequence 1, 2, 1)
+    expect count b 1 is 2
+    g = scale_grid 2 2 5 3
+    expect get g 1 1 is 15
+    expect sum g is 60
+end
+`
+		rep, err := RunChecks(src)
+		if err != nil {
+			t.Fatalf("RunChecks failed: %v", err)
+		}
+		if rep.Failed > 0 {
+			for _, r := range rep.Results {
+				if !r.Passed {
+					t.Fatalf("test %q failed: %s", r.TestTitle, r.Message)
+				}
+			}
+		}
+	})
+
+	negCases := []struct {
+		name string
+		src  string
+		want string
+	}{
+		{
+			name: "to_bag called with non-container rejected at call site",
+			src: `
+to to_bag xs returns bag of number
+    -> xs as bag
+end
+say to_bag 42
+`,
+			want: "TypeError",
+		},
+		{
+			name: "scale_grid called with text fill rejected at call site",
+			src: `
+to scale_grid w h init scale returns grid of number
+    g = grid width w height h of init
+    -> g * scale
+end
+say scale_grid 2 2 "bad" 3
+`,
+			want: "TypeError",
+		},
+	}
+
+	for _, tc := range negCases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := EvalProgram(tc.src, &bytes.Buffer{})
+			if err == nil {
+				t.Fatalf("expected error containing %q, got nil", tc.want)
+			}
+			if !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("expected error containing %q, got: %v", tc.want, err)
+			}
+		})
+	}
+}

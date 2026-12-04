@@ -674,13 +674,6 @@ func (wc *wasmCompiler) inferFuncSig(fi *wasmFuncInfo, finalize bool) {
 	if len(fi.paramTypes) != len(fi.decl.Params) {
 		fi.paramTypes = make([]wasmTypeInfo, len(fi.decl.Params))
 	}
-	for i, p := range fi.decl.Params {
-		if t := wc.guessParamType(fi.decl, p); t.kind != wkVoid {
-			fi.paramTypes[i] = t
-		} else if finalize && fi.paramTypes[i].kind == wkVoid {
-			fi.paramTypes[i] = wasmTypeInfo{kind: wkNum}
-		}
-	}
 	if fi.decl.ReturnType != "" {
 		qualify := func(name string) string {
 			if fi.modAlias != "" && name != "number" && name != "text" && !strings.Contains(name, ".") {
@@ -706,23 +699,39 @@ func (wc *wasmCompiler) inferFuncSig(fi *wasmFuncInfo, finalize bool) {
 			} else {
 				fi.retType = wasmTypeInfo{kind: wkList, name: elemName, elemKind: wc.typeKindForName(elemName)}
 			}
-			return
-		}
-		retName := qualify(fi.decl.ReturnType)
-		switch retName {
-		case "number":
-			fi.retType = wasmTypeInfo{kind: wkNum}
-		case "text":
-			fi.retType = wasmTypeInfo{kind: wkText}
-		default:
-			if wc.records[retName] != nil {
-				fi.retType = wasmTypeInfo{kind: wkRec, name: retName}
-			} else if wc.unions[retName] != nil {
-				fi.retType = wc.unionWasmType(retName)
-			} else {
-				fi.retType = wasmTypeInfo{kind: wc.typeKindForName(retName), name: retName}
+		} else {
+			retName := qualify(fi.decl.ReturnType)
+			switch retName {
+			case "number":
+				fi.retType = wasmTypeInfo{kind: wkNum}
+			case "text":
+				fi.retType = wasmTypeInfo{kind: wkText}
+			default:
+				if wc.records[retName] != nil {
+					fi.retType = wasmTypeInfo{kind: wkRec, name: retName}
+				} else if wc.unions[retName] != nil {
+					fi.retType = wc.unionWasmType(retName)
+				} else {
+					fi.retType = wasmTypeInfo{kind: wc.typeKindForName(retName), name: retName}
+				}
 			}
 		}
+	}
+	for i, p := range fi.decl.Params {
+		if t := wc.guessParamType(fi.decl, p); t.kind != wkVoid {
+			fi.paramTypes[i] = t
+		} else if fi.paramTypes[i].kind == wkVoid && fi.retType.kind != wkVoid {
+			if retExpr := findFirstReturnExpr(fi.decl.Body); retExpr != nil {
+				if id, ok := retExpr.(*IdentExpr); ok && id.Name == p {
+					fi.paramTypes[i] = fi.retType
+				}
+			}
+		}
+		if finalize && fi.paramTypes[i].kind == wkVoid {
+			fi.paramTypes[i] = wasmTypeInfo{kind: wkNum}
+		}
+	}
+	if fi.decl.ReturnType != "" {
 		return
 	}
 	if !stmtsHaveReturn(fi.decl.Body) {
@@ -1494,12 +1503,23 @@ func (wc *wasmCompiler) inferExprTypeWithEnv(e Expr, env map[string]wasmTypeInfo
 			return wasmTypeInfo{kind: wkVoid}
 		}
 		if ex.TypeName == "number" {
+			vt := wc.inferExprTypeWithEnv(ex.Target, env, modPrefix)
+			if vt.kind == wkList {
+				return wasmTypeInfo{kind: wkList, name: "number", elemKind: wkNum}
+			}
 			return wasmTypeInfo{kind: wkNum}
 		}
 		if ex.TypeName == "bytes" {
 			return wasmTypeInfo{kind: wkList, name: "number", elemKind: wkNum}
 		}
-		if ex.TypeName == "text" || ex.TypeName == "json" {
+		if ex.TypeName == "text" {
+			vt := wc.inferExprTypeWithEnv(ex.Target, env, modPrefix)
+			if vt.kind == wkList {
+				return wasmTypeInfo{kind: wkList, name: "text", elemKind: wkText}
+			}
+			return wasmTypeInfo{kind: wkText}
+		}
+		if ex.TypeName == "json" {
 			return wasmTypeInfo{kind: wkText}
 		}
 		if ex.TypeName == "set" {
@@ -1510,7 +1530,12 @@ func (wc *wasmCompiler) inferExprTypeWithEnv(e Expr, env map[string]wasmTypeInfo
 			return wasmTypeInfo{kind: wkRec, name: ex.TypeName}
 		}
 		if wc.unions[ex.TypeName] != nil {
-			return wc.unionWasmType(ex.TypeName)
+			vt := wc.inferExprTypeWithEnv(ex.Target, env, modPrefix)
+			ut := wc.unionWasmType(ex.TypeName)
+			if vt.kind == wkList {
+				return wasmTypeInfo{kind: wkList, name: ex.TypeName, elemKind: ut.kind}
+			}
+			return ut
 		}
 	case *BinaryExpr:
 		switch ex.Op {

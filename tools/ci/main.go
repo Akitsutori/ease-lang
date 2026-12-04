@@ -40,9 +40,9 @@ func main() {
 		fatalf("chdir to repo root: %v", err)
 	}
 
-	totalSteps := 7
+	totalSteps := 8
 	if *vscodeFlag {
-		totalSteps = 8
+		totalSteps = 9
 	}
 	step := 0
 	banner := func(title string) {
@@ -204,7 +204,11 @@ func main() {
 	banner("llms.txt Integrity Gate (100% Keyword Coverage + VERIFIED EXAMPLE)")
 	verifyLlmsTxt()
 
-	// 8. Optional VS Code Extension Validation & Packaging
+	// 8. Differential Fuzz Gate (Go vs. WASM)
+	banner("Differential Fuzz Gate (Go vs. WASM, 5s)")
+	runStream("go", "test", "./internal/ease", "-run=^$", "-fuzz=FuzzWasmInterpreterParity", "-fuzztime=5s")
+
+	// 9. Optional VS Code Extension Validation & Packaging
 	if *vscodeFlag {
 		banner("VS Code Extension Validation & Packaging (.vsix)")
 		jsonFiles := []string{

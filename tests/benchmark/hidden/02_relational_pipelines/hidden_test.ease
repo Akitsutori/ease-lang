@@ -7,23 +7,23 @@ test "arena 02 hidden verification"
     end
 
     discounted = apply_vip_discount raw_orders
-    (get discounted 2).total is 90
-    (get discounted 3).total is 180
-    (first discounted).total is 50
+    expect (get discounted 2).total is 90
+    expect (get discounted 3).total is 180
+    expect (first discounted).total is 50
 
     recs = build_receipts discounted 50
-    size recs is 3
-    (first recs).id is 1
-    (first recs).summary is "Ada:180"
-    (get recs 2).id is 2
-    (get recs 2).summary is "Bob:90"
-    (get recs 3).id is 3
-    (get recs 3).summary is "Eve:50"
+    expect size recs is 3
+    expect (first recs).id is 1
+    expect (first recs).summary is "Ada:180"
+    expect (get recs 2).id is 2
+    expect (get recs 2).summary is "Bob:90"
+    expect (get recs 3).id is 3
+    expect (get recs 3).summary is "Eve:50"
 
     std_orders = sequence of order with
         id = 1, customer = "X", total = 50, vip = "bronze"
     end
-    queue_status (sequence of order) is "empty"
-    queue_status raw_orders is "priority"
-    queue_status std_orders is "standard"
+    expect queue_status (sequence of order) is "empty"
+    expect queue_status raw_orders is "priority"
+    expect queue_status std_orders is "standard"
 end

@@ -318,6 +318,26 @@ func TestWasmDomainTypeTraps(t *testing.T) {
 			name: "dynamic_cast_invalid_pattern",
 			src:  "def Digit = \"0\" | \"1\" | \"2\" | \"3\" | \"4\" | \"5\" | \"6\" | \"7\" | \"8\" | \"9\"\ndef CardLast4 = \"{Digit: 4}\"\nto parse_it s returns CardLast4\n  -> s as CardLast4\nend\nc = parse_it \"0O42\"\nsay c\n",
 		},
+		{
+			name: "dynamic_with_subrange_violation",
+			src:  "def Cents = number >= 0\ndef Money\n  cents = Cents\nend\na = 10\nm = Money with cents = a - 100\nsay m.cents\n",
+		},
+		{
+			name: "dynamic_return_domain_violation",
+			src:  "def Cents = number >= 0\nto make_cents x returns Cents\n  -> x - 10\nend\nc = make_cents 5\nsay c\n",
+		},
+		{
+			name: "dynamic_return_seq_domain_violation",
+			src:  "def Cents = number >= 0\nto make_cents_list x returns sequence of Cents\n  xs = sequence (x - 10)\n  -> xs\nend\nres = make_cents_list 5\nsay size res\n",
+		},
+		{
+			name: "dynamic_return_mixed_union_violation",
+			src:  "def Cents = number >= 0\ndef Pay = Cents | \"free\"\nto make_pay x returns Pay\n  -> x - 10\nend\np = make_pay 5\nsay p\n",
+		},
+		{
+			name: "inf_bounds_violation",
+			src:  "def Cents = number >= 0\nbig = 1000000000000000\nbig = big * big\nbig = big * big\nbig = big * big\nbig = big * big\nbig = big * big\nc = big as Cents\nsay c\n",
+		},
 	}
 	for _, tc := range trapCases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -331,4 +351,162 @@ func TestWasmDomainTypeTraps(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestDynamicDomainExpressions(t *testing.T) {
+	src := `def Digit = "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9"
+def BoxId = "BX-{Digit: 4}"
+def Cents = number >= 0
+
+def Money
+    cents = Cents
+end
+
+def BoxFreq
+    box  = BoxId
+    freq = number >= 1
+end
+
+to make_cents x returns Cents
+    -> x - 10
+end
+
+to bad_subrange x returns Money
+    -> Money with cents = x - 100
+end
+
+to bad_box code returns BoxFreq
+    -> BoxFreq with box = "BX-{code}", freq = 1
+end
+
+test "dynamic subrange and pattern expressions"
+    b = bag of BoxId
+    b = include b "BX-0001"
+    b = include b "BX-0001"
+    sorted_boxes = sort b by it
+    items = for each in sorted_boxes -> BoxFreq with box = it, freq = count b it
+    expect (first items).freq is 2
+
+    a = 15
+    c = 25
+    m = Money with cents = a + c
+    expect m.cents is 40
+    expect (make_cents 25) is 15
+
+    code = "0042"
+    bf = BoxFreq with box = "BX-{code}", freq = 1
+    expect bf.box is "BX-0042"
+
+    expect (bad_subrange 10) is error
+    expect (make_cents 5) is error
+    expect (bad_box "ABCD") is error
+end
+`
+	runEaseTestSource(t, src)
+}
+
+func TestMatchSieveForDomainTypes(t *testing.T) {
+	src := `def Digit = "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9"
+def BoxId = "BOX-{Digit: 4}"
+
+to parse_valid_boxes lines returns sequence of BoxId
+    -> match lines
+        "{id as BoxId}" -> id
+    end
+end
+
+test "match sieve for domain types"
+    raw = sequence "BOX-0001", "BAD", "BOX-123", "BOX-9999"
+    valid = parse_valid_boxes raw
+    expect valid is sequence "BOX-0001", "BOX-9999"
+    expect size valid is 2
+end
+`
+	runEaseTestSource(t, src)
+}
+
+func TestCallSiteDomainLiteralSpecialization(t *testing.T) {
+	posSrc := `
+def Digit = "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9"
+def BoxId = "BX-{Digit: 4}"
+def Cents = number >= 0
+
+to lookup_fee fees box_id fallback_cents returns Cents
+    -> get fees box_id or fallback_cents
+end
+
+test "call-site domain literal specialization"
+    fees = map of Cents by BoxId
+        "BX-0042" -> 500
+    end
+    expect lookup_fee fees "BX-0042" 100 is 500
+    expect lookup_fee fees "BX-9999" 100 is 100
+end
+`
+	runEaseTestSource(t, posSrc)
+
+	negSrc := `
+def Digit = "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9"
+def BoxId = "BX-{Digit: 4}"
+def Cents = number >= 0
+
+to lookup_fee fees box_id fallback_cents returns Cents
+    -> get fees box_id or fallback_cents
+end
+
+fees = map of Cents by BoxId
+    "BX-0042" -> 500
+end
+say lookup_fee fees "BX-0042" 100
+say lookup_fee fees "BAD" 100
+`
+	_, err := EvalProgram(negSrc, io.Discard)
+	if err == nil {
+		t.Fatalf("expected static TypeError for invalid BoxId literal after valid call, got nil")
+	}
+	if !strings.Contains(err.Error(), "TypeError") || !strings.Contains(err.Error(), "BoxId") {
+		t.Fatalf("expected TypeError mentioning BoxId, got: %v", err)
+	}
+}
+
+func TestStaticKnownVariantsAndReturnSeqErrors(t *testing.T) {
+	staticErrCases := []struct {
+		name string
+		src  string
+		want string
+	}{
+		{
+			name: "local_negative_var_in_with",
+			src:  "def Cents = number >= 0\ndef Money\n  cents = Cents\nend\nbad = -50\nm = Money with cents = bad\nsay m.cents\n",
+			want: "TypeError",
+		},
+		{
+			name: "call_site_invalid_pattern_literal",
+			src:  "def Digit = \"0\" | \"1\" | \"2\" | \"3\" | \"4\" | \"5\" | \"6\" | \"7\" | \"8\" | \"9\"\ndef CardLast4 = \"{Digit: 4}\"\ndef Card\n  last4 = CardLast4\nend\nto make_card code returns Card\n  -> Card with last4 = code\nend\nc = make_card \"0O42\"\nsay c.last4\n",
+			want: "TypeError",
+		},
+	}
+	for _, tc := range staticErrCases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := EvalProgram(tc.src, io.Discard)
+			if err == nil {
+				t.Fatalf("expected static %s, got nil", tc.want)
+			}
+			if !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("expected %s, got: %v", tc.want, err)
+			}
+		})
+	}
+
+	runtimeSeqSrc := `
+def Cents = number >= 0
+to make_cents_list x returns sequence of Cents
+    xs = sequence (x - 10)
+    -> xs
+end
+test "runtime return sequence of Cents error"
+    expect (make_cents_list 5) is error
+end
+`
+	runEaseTestSource(t, runtimeSeqSrc)
 }

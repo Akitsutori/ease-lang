@@ -1,0 +1,7 @@
+{
+  "name": "08_grids_and_2d_simd",
+  "require_return_contracts": true,
+  "max_nesting": 2,
+  "forbid_loop_append": true,
+  "required_constructs": ["grid", "project", "where", "return_type"]
+}

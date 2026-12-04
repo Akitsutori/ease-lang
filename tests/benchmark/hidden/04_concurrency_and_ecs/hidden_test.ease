@@ -11,9 +11,9 @@ test "arena 04 hidden verification"
         id = 3, value = 5
     end
     r1 = run_pipeline items_stop
-    size r1 is 1
-    (first r1).id is 1
-    (first r1).value is 20
+    expect size r1 is 1
+    expect (first r1).id is 1
+    expect (first r1).value is 20
 
     items_ret = sequence of job with
         id = 1, value = 3
@@ -21,7 +21,7 @@ test "arena 04 hidden verification"
         id = 3, value = 7
     end
     r2 = run_pipeline items_ret
-    size r2 is 1
-    (first r2).id is 1
-    (first r2).value is 30
+    expect size r2 is 1
+    expect (first r2).id is 1
+    expect (first r2).value is 30
 end

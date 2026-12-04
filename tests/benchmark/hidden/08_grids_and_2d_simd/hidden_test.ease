@@ -1,0 +1,18 @@
+test "arena 08 hidden verification"
+    g = make_scaled_grid 3 3 2 3 1
+    expect g.width is 3
+    expect g.height is 3
+    expect safe_cell g 1 1 is 7
+    expect safe_cell g 9 9 is 0
+
+    g2 = bump_center g 5
+    expect safe_cell g2 2 2 is 12
+    expect safe_cell g 2 2 is 7
+
+    wg = weighted_grid g2
+    expect safe_cell wg 1 1 is 18
+    expect safe_cell wg 2 2 is 34
+    expect safe_cell wg 3 2 is 30
+
+    expect count_above wg 25 is 5
+end

@@ -1062,9 +1062,14 @@ func (v *typeValidator) inferExprTypeState(e Expr) varTypeState {
 					containerKind:    ex.TypeName,
 					listElemType:     targetSt.listElemType,
 					listElemVariants: targetSt.listElemVariants,
+					fromParam:        targetSt.fromParam,
 				}
 			}
-			return varTypeState{containerKind: ex.TypeName, listElemType: "any"}
+			return varTypeState{
+				containerKind: ex.TypeName,
+				listElemType:  "any",
+				fromParam:     !hasConcreteTypeInfo(targetSt) && v.exprDependsOnUnspecializedParam(ex.Target),
+			}
 		case "sequence":
 			targetSt := v.inferExprTypeState(ex.Target)
 			if targetSt.listElemType != "" {
@@ -1102,10 +1107,14 @@ func (v *typeValidator) inferExprTypeState(e Expr) varTypeState {
 				elemType = kind
 			}
 		}
+		fromParam := false
 		if elemType == "" {
 			elemType = "any"
+			if ex.FillExpr != nil && v.exprDependsOnUnspecializedParam(ex.FillExpr) {
+				fromParam = true
+			}
 		}
-		return varTypeState{containerKind: "grid", listElemType: elemType}
+		return varTypeState{containerKind: "grid", listElemType: elemType, fromParam: fromParam}
 	case *TypedSequenceExpr:
 		return varTypeState{containerKind: ex.ContainerKind(), listElemType: ex.ElemType}
 	case *SequenceExpr:
@@ -1123,7 +1132,8 @@ func (v *typeValidator) inferExprTypeState(e Expr) varTypeState {
 		if firstSt.listElemType != "" {
 			return varTypeState{containerKind: cKind, listElemType: firstSt.effectiveContainerKind() + "<" + firstSt.listElemType + ">"}
 		}
-		return varTypeState{containerKind: cKind, listElemType: "any"}
+		fromParam := len(ex.Elements) > 0 && v.exprDependsOnUnspecializedParam(ex.Elements[0])
+		return varTypeState{containerKind: cKind, listElemType: "any", fromParam: fromParam}
 	case *IdentExpr:
 		if ex.Name == "number" || ex.Name == "text" {
 			return varTypeState{exactNonRecord: true, exactBaseType: ex.Name}
@@ -1296,16 +1306,28 @@ func (v *typeValidator) inferExprTypeState(e Expr) varTypeState {
 			knownVariants:  []resolvedUnionVariant{{kind: variantNumberLit, numVal: ex.Value, rawNum: ex.Raw}},
 		}
 	case *UnaryExpr:
+		if ex.Op == "-" {
+			if num, isNum := ex.Right.(*NumberExpr); isNum {
+				return varTypeState{
+					exactNonRecord: true,
+					exactBaseType:  "number",
+					knownVariants:  []resolvedUnionVariant{{kind: variantNumberLit, numVal: -num.Value, rawNum: "-" + num.Raw}},
+				}
+			}
+		}
 		return varTypeState{exactNonRecord: true, exactBaseType: "number"}
 	case *BinaryExpr:
 		switch ex.Op {
 		case "+", "-", "*", "/", "%":
 			leftSt := v.inferExprTypeState(ex.Left)
 			rightSt := v.inferExprTypeState(ex.Right)
-			if (leftSt.isGrid() && leftSt.listElemType == "number") || (rightSt.isGrid() && rightSt.listElemType == "number") {
+			if (leftSt.isGrid() && (v.isNumericElemType(leftSt.listElemType) || (leftSt.listElemType == "any" && leftSt.fromParam))) ||
+				(rightSt.isGrid() && (v.isNumericElemType(rightSt.listElemType) || (rightSt.listElemType == "any" && rightSt.fromParam))) {
 				return varTypeState{containerKind: "grid", listElemType: "number"}
 			}
-			if leftSt.listElemType == "number" || rightSt.listElemType == "number" {
+			if !leftSt.isSetOrBag() && !rightSt.isSetOrBag() &&
+				(v.isNumericElemType(leftSt.listElemType) || (leftSt.listElemType == "any" && leftSt.fromParam) ||
+					v.isNumericElemType(rightSt.listElemType) || (rightSt.listElemType == "any" && rightSt.fromParam)) {
 				return varTypeState{listElemType: "number"}
 			}
 			var isDirectParamArith func(Expr) bool
@@ -1793,6 +1815,9 @@ func (v *typeValidator) checkExpr(e Expr) error {
 				)
 			}
 			if targetSt.listElemType == "" {
+				if !hasConcreteTypeInfo(targetSt) && v.exprDependsOnUnspecializedParam(ex.Target) {
+					return nil
+				}
 				got := v.staticConcreteType(targetSt)
 				if got == "" {
 					got = "non-container"
@@ -2233,7 +2258,9 @@ func (v *typeValidator) checkExpr(e Expr) error {
 					"Use 'include', 'exclude', or 'merge' for set and bag operations.",
 				)
 			}
-			if (leftSt.listElemType != "" && leftSt.listElemType != "number") || (rightSt.listElemType != "" && rightSt.listElemType != "number") {
+			leftBadElem := leftSt.listElemType != "" && !v.isNumericElemType(leftSt.listElemType) && !(leftSt.listElemType == "any" && leftSt.fromParam)
+			rightBadElem := rightSt.listElemType != "" && !v.isNumericElemType(rightSt.listElemType) && !(rightSt.listElemType == "any" && rightSt.fromParam)
+			if leftBadElem || rightBadElem {
 				if ex.Op == "+" {
 					return newError(
 						"TypeError",
@@ -3431,12 +3458,7 @@ func (v *typeValidator) checkExpr(e Expr) error {
 		if !v.inErrorTestExpr && ex.Module == "" && (ex.Callee == "sum" || ex.Callee == "avg") && len(ex.Args) >= 1 {
 			argSt := v.inferExprTypeState(ex.Args[0])
 			isParamAny := argSt.listElemType == "any" && v.exprDependsOnUnspecializedParam(ex.Args[0])
-			isNumericElem := argSt.listElemType == "number"
-			if !isNumericElem && argSt.listElemType != "" {
-				if uVars, ok := v.resolveUnionVariantsByName(argSt.listElemType); ok && v.unionContainsOnlyBaseType(uVars, "number") {
-					isNumericElem = true
-				}
-			}
+			isNumericElem := v.isNumericElemType(argSt.listElemType)
 			if (!isParamAny && argSt.listElemType != "" && !isNumericElem) || argSt.exactRecord != "" {
 				return newError(
 					"TypeError",
@@ -3900,7 +3922,15 @@ func varTypeStateSig(st varTypeState) string {
 	if st.isGridCell {
 		gridCell = "cell:" + st.gridCellElemType
 	}
-	return st.exactBaseType + "|" + st.exactRecord + "|" + st.unionName + "|" + st.containerKind + "|" + st.mapKeyType + "|" + st.listElemType + "|" + st.inboxElemType + "|" + st.inlineUnionLabel + "|" + gridCell
+	knownSig := ""
+	if len(st.knownVariants) > 0 {
+		parts := make([]string, len(st.knownVariants))
+		for i, kv := range st.knownVariants {
+			parts[i] = kv.key()
+		}
+		knownSig = strings.Join(parts, ",")
+	}
+	return st.exactBaseType + "|" + st.exactRecord + "|" + st.unionName + "|" + st.containerKind + "|" + st.mapKeyType + "|" + st.listElemType + "|" + st.inboxElemType + "|" + st.inlineUnionLabel + "|" + gridCell + "|" + knownSig
 }
 
 func (v *typeValidator) buildModuleValidator(mod modTypeInfo) *typeValidator {
@@ -4023,6 +4053,16 @@ func unprefixVarTypeState(st varTypeState, modAlias string) varTypeState {
 			nextVars[i] = vr
 		}
 		out.remainingVariants = nextVars
+	}
+	if len(out.knownVariants) > 0 {
+		nextVars := make([]resolvedUnionVariant, len(out.knownVariants))
+		for i, vr := range out.knownVariants {
+			if vr.kind == variantRecord {
+				vr.recordName = strip(vr.recordName)
+			}
+			nextVars[i] = vr
+		}
+		out.knownVariants = nextVars
 	}
 	return out
 }
@@ -5011,6 +5051,11 @@ func (v *typeValidator) exprDependsOnUnspecializedParam(e Expr) bool {
 		return v.exprDependsOnUnspecializedParam(ex.Iterable)
 	case *MatchExpr:
 		return v.exprDependsOnUnspecializedParam(ex.Target)
+	case *CastExpr:
+		if ex.TypeName == "set" || ex.TypeName == "bag" {
+			return v.exprDependsOnUnspecializedParam(ex.Target)
+		}
+		return false
 	case *GridExpr:
 		if v.exprDependsOnUnspecializedParam(ex.WidthExpr) || v.exprDependsOnUnspecializedParam(ex.HeightExpr) || v.exprDependsOnUnspecializedParam(ex.FillExpr) {
 			return true
@@ -5260,6 +5305,14 @@ func (v *typeValidator) checkReturnValueConforms(fn *FuncDecl, valExpr Expr, lin
 				if len(valSt.listElemVariants) > 0 && unionVariantsSubset(valSt.listElemVariants, variants) {
 					return nil
 				}
+				if valSt.listElemType == "number" || valSt.listElemType == "text" {
+					for _, vr := range variants {
+						if (vr.kind == variantNumberRange && valSt.listElemType == "number") ||
+							(vr.kind == variantTextPattern && valSt.listElemType == "text") {
+							return nil
+						}
+					}
+				}
 			}
 			return newError(
 				"TypeError",
@@ -5406,7 +5459,7 @@ func (v *typeValidator) checkReturnValueConforms(fn *FuncDecl, valExpr Expr, lin
 			if valSt.isNumericOrVector {
 				hasNum := false
 				for _, vr := range variants {
-					if vr.kind == variantNumberLit {
+					if vr.kind == variantNumberLit || vr.kind == variantNumberRange || (vr.kind == variantBaseType && vr.baseType == "number") {
 						hasNum = true
 						break
 					}
@@ -5441,6 +5494,18 @@ func (v *typeValidator) checkReturnValueConforms(fn *FuncDecl, valExpr Expr, lin
 	}
 
 	return nil
+}
+
+func (v *typeValidator) isNumericElemType(t string) bool {
+	if t == "number" {
+		return true
+	}
+	if t != "" {
+		if uVars, ok := v.resolveUnionVariantsByName(t); ok && v.unionContainsOnlyBaseType(uVars, "number") {
+			return true
+		}
+	}
+	return false
 }
 
 func (v *typeValidator) checkNonLiteralMatchesUnion(valExpr Expr, valSt varTypeState, variants []resolvedUnionVariant, unionName string, line, col int) error {
@@ -5497,7 +5562,9 @@ func (v *typeValidator) checkNonLiteralMatchesUnion(valExpr Expr, valSt varTypeS
 	}
 	if valSt.exactBaseType != "" {
 		for _, vr := range variants {
-			if vr.kind == variantBaseType && vr.baseType == valSt.exactBaseType {
+			if (vr.kind == variantBaseType && vr.baseType == valSt.exactBaseType) ||
+				(vr.kind == variantNumberRange && valSt.exactBaseType == "number") ||
+				(vr.kind == variantTextPattern && valSt.exactBaseType == "text") {
 				return nil
 			}
 		}

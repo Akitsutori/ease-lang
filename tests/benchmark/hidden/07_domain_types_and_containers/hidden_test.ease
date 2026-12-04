@@ -1,0 +1,26 @@
+test "arena 07 hidden verification"
+    raw = sequence "BX-0042", "BX-0O42", "BX-0007", "AB-1234", "BX-0042", "BX-0042", "BX-0007", "BX-123"
+    valid = parse_valid_boxes raw
+    expect size valid is 5
+    expect first valid is "BX-0042"
+    expect get valid 2 is "BX-0007"
+
+    top = top_boxes valid 2
+    expect size top is 2
+    expect (first top).box is "BX-0042"
+    expect (first top).freq is 3
+    expect (get top 2).box is "BX-0007"
+    expect (get top 2).freq is 2
+
+    fees = map of Cents by BoxId
+        "BX-0042" -> 500
+    end
+    fees = insert fees "BX-0007" 250
+    fees = update fees "BX-0042" 550
+    expect lookup_fee fees "BX-0042" 100 is 550
+    expect lookup_fee fees "BX-0007" 100 is 250
+    expect lookup_fee fees "BX-9999" 100 is 100
+
+    expect (FeeEntry with box = "BX-0042", fee = -5, freq = 1) is error
+    expect (FeeEntry with box = "BX-0O42", fee = 100, freq = 1) is error
+end

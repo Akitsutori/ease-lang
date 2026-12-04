@@ -6,6 +6,9 @@ def Digit         = "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9"
 def Country       = "DE" | "AT" | "CH"
 def CardLast4     = "{Digit: 4}"
 def PostalCode    = "{Country}-{Digit: 5}"
+def Prefix        = "A" | "AB"
+def Code          = "{Prefix}B"
+def DocId         = "{Digit: 4}-DE" | "{Digit: 4}-US"
 def Cents         = number >= 0
 def InvoiceId     = number >= 1
 def Port          = number >= 1 and <= 65535
@@ -100,6 +103,29 @@ extracted_bad = match "card:-123"
 end
 say "{extracted}|{extracted_bad}"
 
+c_abb = "ABB" as Code
+c_ab = "AB" as Code
+c_aab = "AAB" as Code or "AB"
+say "{c_abb}|{c_ab}|{c_aab}"
+
+big = 1000000000000000
+big = big * big
+big = big * big
+big = big * big
+big = big * big
+big = big * big
+if big is not Cents
+    say "inf:not_cents"
+end
+
+prices = (sequence 100, 200) as Cents
+doubled = prices * 2
+say "sum:{sum doubled}"
+
+d_de = "1234-DE" as DocId
+d_bad = "1234-FR" as DocId or "0000-DE"
+say "{d_de}|{d_bad}"
+
 test "domain types conformance"
     u = Invoice with id = 1042, total = (Money with cents = 4900), status = "unpaid"
     p = u with status = (Settled with method = (Card with last4 = "0042"))
@@ -111,4 +137,20 @@ test "domain types conformance"
     expect (-1) is not Cents
     expect "0042" is CardLast4
     expect "0O42" is not CardLast4
+    expect ("ABB" as Code) is "ABB"
+    expect ("AB" as Code) is "AB"
+    expect ("AAB" as Code) is error
+    big_t = 1000000000000000
+    big_t = big_t * big_t
+    big_t = big_t * big_t
+    big_t = big_t * big_t
+    big_t = big_t * big_t
+    big_t = big_t * big_t
+    expect big_t is not Cents
+    expect (big_t as Cents) is error
+    ps = (sequence 100, 200) as Cents
+    expect sum (ps * 2) is 600
+    expect "1234-DE" is DocId
+    expect "1234-US" is DocId
+    expect "1234-FR" is not DocId
 end

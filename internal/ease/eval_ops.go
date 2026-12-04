@@ -716,7 +716,7 @@ func (ev *Evaluator) evalNumericScalarOp(op string, ln, rn float64, line, col in
 func (ev *Evaluator) evalGridArithmetic(op string, left, right Value, line, col int) (Value, error) {
 	lg, leftIsGrid := left.(*GridValue)
 	rg, rightIsGrid := right.(*GridValue)
-	if leftIsGrid && !isNumericList(lg.Cells) {
+	if leftIsGrid && !isNumericListForEnv(lg.Cells, ev.global) {
 		return nil, newError(
 			"TypeError",
 			line,
@@ -726,7 +726,7 @@ func (ev *Evaluator) evalGridArithmetic(op string, left, right Value, line, col 
 			"Grid arithmetic only supports grids of numbers.",
 		)
 	}
-	if rightIsGrid && !isNumericList(rg.Cells) {
+	if rightIsGrid && !isNumericListForEnv(rg.Cells, ev.global) {
 		return nil, newError(
 			"TypeError",
 			line,
@@ -791,7 +791,7 @@ func (ev *Evaluator) evalVectorArithmetic(op string, left, right Value, line, co
 	la, leftIsList := left.(*SequenceValue)
 	rb, rightIsList := right.(*SequenceValue)
 
-	if leftIsList && !isNumericList(la) {
+	if leftIsList && !isNumericListForEnv(la, ev.global) {
 		if op == "+" {
 			return nil, newError(
 				"TypeError",
@@ -811,7 +811,7 @@ func (ev *Evaluator) evalVectorArithmetic(op string, left, right Value, line, co
 			"Vector arithmetic only supports numeric sequences.",
 		)
 	}
-	if rightIsList && !isNumericList(rb) {
+	if rightIsList && !isNumericListForEnv(rb, ev.global) {
 		if op == "+" {
 			return nil, newError(
 				"TypeError",

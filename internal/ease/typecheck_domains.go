@@ -237,6 +237,20 @@ func textPatternsOverlap(p1, p2 *resolvedTextPattern) bool {
 			return false
 		}
 	}
+	// If both end with fixed literal suffixes, compare them.
+	if len(p1.segs) > 0 && len(p2.segs) > 0 {
+		s1, s2 := p1.segs[len(p1.segs)-1], p2.segs[len(p2.segs)-1]
+		if s1.isLiteral && s2.isLiteral {
+			l1, l2 := s1.literal, s2.literal
+			minLen := len(l1)
+			if len(l2) < minLen {
+				minLen = len(l2)
+			}
+			if l1[len(l1)-minLen:] != l2[len(l2)-minLen:] {
+				return false
+			}
+		}
+	}
 	return true
 }
 

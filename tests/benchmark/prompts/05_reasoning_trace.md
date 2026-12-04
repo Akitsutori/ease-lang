@@ -1,7 +1,7 @@
 # Arena 05: Reasoning Trace (No Code Execution)
 
-Read the 5 Ease snippets below using ONLY the Ease language rules in `llms.txt`. Do NOT execute any code.
-Output ONLY a valid JSON object with exact keys `"q1"`, `"q2"`, `"q3"`, `"q4"`, `"q5"` and no markdown fences or commentary.
+Read the 6 Ease snippets below using ONLY the Ease language rules in `llms.txt`. Do NOT execute any code.
+Output ONLY a valid JSON object with exact keys `"q1"`, `"q2"`, `"q3"`, `"q4"`, `"q5"`, `"q6"` and no markdown fences or commentary.
 
 ## Snippet 1 (`q1`: number)
 What numeric value is printed?
@@ -50,4 +50,16 @@ xs = sequence 2, 0
 if any xs where (10 / it) is 5
     say "pass"
 end
+```
+
+## Snippet 6 (`q6`: `"valid"` or `"type_error"`)
+Does this Ease program pass static checking (`"valid"`) or fail with a `TypeError` (`"type_error"`)?
+```ease
+def Cents = number >= 0
+def Money
+    cents    = Cents
+    currency = "EUR" | "USD"
+end
+m = Money with currency = "USD"
+say m.currency
 ```
