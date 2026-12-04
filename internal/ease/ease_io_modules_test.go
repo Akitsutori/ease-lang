@@ -706,7 +706,7 @@ say cli:first_arg
 		src  string
 	}{
 		{"reassign system.arguments", "import system\nsystem.arguments = list \"x\"\n"},
-		{"system:exit in swarm loop", "import system\nxs = swarm loop range 1 2\n  system:exit 1\n  -> it\nend\n"},
+		{"system:exit in swarm helper", "import system\nto fail_fast x returns number\n  system:exit 1\n  -> x\nend\nxs = swarm for each in range 1 2 -> fail_fast it\n"},
 		{"system:exit wrong static type", "import system\nsystem:exit (list 1, 2)\n"},
 		{"direct sys_args", "say sys_args\n"},
 		{"direct sys_exit", "sys_exit 0\n"},

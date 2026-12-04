@@ -77,9 +77,7 @@ test "grid SIMD arithmetic, quantifiers, filter, swarm, and casts"
     expect (get diag 1).value is 1
     expect (get diag 2).value is 4
 
-    sw = swarm for each in a
-        -> it.value + it.x + it.y
-    end
+    sw = swarm for each in a -> it.value + it.x + it.y
     expect sw is grid
     expect sw.width is 2
     expect sw.height is 2

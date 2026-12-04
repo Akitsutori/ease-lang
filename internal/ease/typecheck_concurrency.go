@@ -192,38 +192,274 @@ func (v *typeValidator) exprContainsSpawn(e Expr, visited map[string]bool) bool 
 	return false
 }
 
-func (v *typeValidator) collectSwarmReturnExprs(stmts []Stmt) []Expr {
-	if len(stmts) == 0 {
-		return nil
+func (v *typeValidator) funcUsesSwarmForbidden(fnName string) string {
+	visited := make(map[string]bool)
+	return v.funcUsesSwarmForbiddenVisited(fnName, visited)
+}
+
+func (v *typeValidator) funcUsesSwarmForbiddenVisited(fnName string, visited map[string]bool) string {
+	if visited[fnName] {
+		return ""
 	}
-	var out []Expr
+	visited[fnName] = true
+	fn := v.funcDecls[fnName]
+	if fn == nil {
+		return ""
+	}
+	return v.stmtsContainSwarmForbidden(fn.Body, visited)
+}
+
+func (v *typeValidator) stmtsContainSwarmForbidden(stmts []Stmt, visited map[string]bool) string {
 	for _, s := range stmts {
 		switch st := s.(type) {
+		case *ConstDeclStmt:
+			if f := v.exprContainsSwarmForbidden(st.Value, visited); f != "" {
+				return f
+			}
+		case *AssignStmt:
+			if f := v.exprContainsSwarmForbidden(st.Value, visited); f != "" {
+				return f
+			}
+		case *SayStmt:
+			if f := v.exprContainsSwarmForbidden(st.Value, visited); f != "" {
+				return f
+			}
+		case *ExprStmt:
+			if f := v.exprContainsSwarmForbidden(st.Expression, visited); f != "" {
+				return f
+			}
 		case *ReturnStmt:
-			out = append(out, st.Value)
+			if f := v.exprContainsSwarmForbidden(st.Value, visited); f != "" {
+				return f
+			}
+		case *LoopStmt:
+			if f := v.exprContainsSwarmForbidden(st.Iterable, visited); f != "" {
+				return f
+			}
+			if f := v.stmtsContainSwarmForbidden(st.Body, visited); f != "" {
+				return f
+			}
+		case *TakeStmt:
+			if f := v.exprContainsSwarmForbidden(st.Inbox, visited); f != "" {
+				return f
+			}
+			if f := v.stmtsContainSwarmForbidden(st.Body, visited); f != "" {
+				return f
+			}
 		case *CheckGuardStmt:
-			out = append(out, v.collectSwarmReturnExprs(st.Body)...)
+			if f := v.exprContainsSwarmForbidden(st.Cond, visited); f != "" {
+				return f
+			}
+			if f := v.stmtsContainSwarmForbidden(st.Body, visited); f != "" {
+				return f
+			}
 			for _, r := range st.Rules {
+				if f := v.exprContainsSwarmForbidden(r.Cond, visited); f != "" {
+					return f
+				}
 				if r.Action != nil {
-					if rs, ok := r.Action.(*ReturnStmt); ok {
-						out = append(out, rs.Value)
+					if f := v.stmtsContainSwarmForbidden([]Stmt{r.Action}, visited); f != "" {
+						return f
 					}
 				}
 			}
-			out = append(out, v.collectSwarmReturnExprs(st.ElseBody)...)
+			if f := v.stmtsContainSwarmForbidden(st.ElseBody, visited); f != "" {
+				return f
+			}
 		case *MatchStmt:
+			if f := v.exprContainsSwarmForbidden(st.Target, visited); f != "" {
+				return f
+			}
 			for _, arm := range st.Arms {
 				if arm.Action != nil {
-					if rs, ok := arm.Action.(*ReturnStmt); ok {
-						out = append(out, rs.Value)
+					if f := v.stmtsContainSwarmForbidden([]Stmt{arm.Action}, visited); f != "" {
+						return f
 					}
 				}
-				out = append(out, v.collectSwarmReturnExprs(arm.Body)...)
+				if f := v.stmtsContainSwarmForbidden(arm.Body, visited); f != "" {
+					return f
+				}
 			}
-			out = append(out, v.collectSwarmReturnExprs(st.ElseBody)...)
+			if f := v.stmtsContainSwarmForbidden(st.ElseBody, visited); f != "" {
+				return f
+			}
 		}
 	}
-	return out
+	return ""
+}
+
+func (v *typeValidator) exprContainsSwarmForbidden(e Expr, visited map[string]bool) string {
+	if e == nil {
+		return ""
+	}
+	switch ex := e.(type) {
+	case *CallExpr:
+		if ex.Module == "" && ex.Callee == "ask" {
+			return "ask"
+		}
+		if ex.Module == "" && ex.Callee == "sys_exit" {
+			return "system:exit"
+		}
+		if ex.Module != "" {
+			if mod, isMod := v.modules[ex.Module]; isMod && mod.origName == "system" && ex.Callee == "exit" {
+				return "system:exit"
+			}
+		}
+		for _, a := range ex.Args {
+			if f := v.exprContainsSwarmForbidden(a, visited); f != "" {
+				return f
+			}
+		}
+		if ex.Module == "" {
+			if f := v.funcUsesSwarmForbiddenVisited(ex.Callee, visited); f != "" {
+				return f
+			}
+		}
+	case *UnaryExpr:
+		return v.exprContainsSwarmForbidden(ex.Right, visited)
+	case *BinaryExpr:
+		if f := v.exprContainsSwarmForbidden(ex.Left, visited); f != "" {
+			return f
+		}
+		return v.exprContainsSwarmForbidden(ex.Right, visited)
+	case *CastExpr:
+		if f := v.exprContainsSwarmForbidden(ex.Target, visited); f != "" {
+			return f
+		}
+		return v.exprContainsSwarmForbidden(ex.Fallback, visited)
+	case *TypeCheckExpr:
+		return v.exprContainsSwarmForbidden(ex.Target, visited)
+	case *FieldExpr:
+		return v.exprContainsSwarmForbidden(ex.Target, visited)
+	case *LookupExpr:
+		if f := v.exprContainsSwarmForbidden(ex.Target, visited); f != "" {
+			return f
+		}
+		if f := v.exprContainsSwarmForbidden(ex.Index, visited); f != "" {
+			return f
+		}
+		if f := v.exprContainsSwarmForbidden(ex.Index2, visited); f != "" {
+			return f
+		}
+		return v.exprContainsSwarmForbidden(ex.Fallback, visited)
+	case *InterpStringExpr:
+		for _, p := range ex.Parts {
+			if p.IsExpr {
+				if f := v.exprContainsSwarmForbidden(p.Expr, visited); f != "" {
+					return f
+				}
+			}
+		}
+	case *SequenceExpr:
+		for _, el := range ex.Elements {
+			if f := v.exprContainsSwarmForbidden(el, visited); f != "" {
+				return f
+			}
+		}
+	case *GridExpr:
+		if f := v.exprContainsSwarmForbidden(ex.WidthExpr, visited); f != "" {
+			return f
+		}
+		if f := v.exprContainsSwarmForbidden(ex.HeightExpr, visited); f != "" {
+			return f
+		}
+		if f := v.exprContainsSwarmForbidden(ex.FillExpr, visited); f != "" {
+			return f
+		}
+		for _, row := range ex.Rows {
+			for _, cell := range row {
+				if f := v.exprContainsSwarmForbidden(cell, visited); f != "" {
+					return f
+				}
+			}
+		}
+	case *MapExpr:
+		for _, ent := range ex.Entries {
+			if f := v.exprContainsSwarmForbidden(ent.Key, visited); f != "" {
+				return f
+			}
+			if f := v.exprContainsSwarmForbidden(ent.Value, visited); f != "" {
+				return f
+			}
+		}
+	case *WithExpr:
+		if f := v.exprContainsSwarmForbidden(ex.Base, visited); f != "" {
+			return f
+		}
+		for _, u := range ex.Updates {
+			if f := v.exprContainsSwarmForbidden(u.Value, visited); f != "" {
+				return f
+			}
+		}
+	case *WhereExpr:
+		if f := v.exprContainsSwarmForbidden(ex.Target, visited); f != "" {
+			return f
+		}
+		for _, c := range ex.Conditions {
+			if f := v.exprContainsSwarmForbidden(c, visited); f != "" {
+				return f
+			}
+		}
+	case *ProjectExpr:
+		if f := v.exprContainsSwarmForbidden(ex.Source, visited); f != "" {
+			return f
+		}
+		return v.exprContainsSwarmForbidden(ex.Body, visited)
+	case *QuantifierExpr:
+		if f := v.exprContainsSwarmForbidden(ex.Source, visited); f != "" {
+			return f
+		}
+		return v.exprContainsSwarmForbidden(ex.Cond, visited)
+	case *UpdateExpr:
+		if f := v.exprContainsSwarmForbidden(ex.Target, visited); f != "" {
+			return f
+		}
+		if f := v.exprContainsSwarmForbidden(ex.Where, visited); f != "" {
+			return f
+		}
+		if f := v.exprContainsSwarmForbidden(ex.Index, visited); f != "" {
+			return f
+		}
+		if f := v.exprContainsSwarmForbidden(ex.Index2, visited); f != "" {
+			return f
+		}
+		if f := v.exprContainsSwarmForbidden(ex.Val, visited); f != "" {
+			return f
+		}
+		for _, u := range ex.Updates {
+			if f := v.exprContainsSwarmForbidden(u.Value, visited); f != "" {
+				return f
+			}
+		}
+	case *SortByExpr:
+		if f := v.exprContainsSwarmForbidden(ex.Target, visited); f != "" {
+			return f
+		}
+		for _, k := range ex.Keys {
+			if f := v.exprContainsSwarmForbidden(k, visited); f != "" {
+				return f
+			}
+		}
+	case *MatchExpr:
+		if f := v.exprContainsSwarmForbidden(ex.Target, visited); f != "" {
+			return f
+		}
+		for _, arm := range ex.Arms {
+			if f := v.exprContainsSwarmForbidden(arm.Value, visited); f != "" {
+				return f
+			}
+		}
+		if f := v.stmtsContainSwarmForbidden(ex.ElseBody, visited); f != "" {
+			return f
+		}
+		return v.exprContainsSwarmForbidden(ex.ElseValue, visited)
+	case *SwarmLoopExpr:
+		if f := v.exprContainsSwarmForbidden(ex.Iterable, visited); f != "" {
+			return f
+		}
+		return v.exprContainsSwarmForbidden(ex.Body, visited)
+	}
+	return ""
 }
 
 func (v *typeValidator) checkSwarmLoopExpr(ex *SwarmLoopExpr) error {
@@ -278,7 +514,7 @@ func (v *typeValidator) checkSwarmLoopExpr(ex *SwarmLoopExpr) error {
 	}
 	v.swarmDepth++
 	v.directInSwarm = true
-	v.workerAssigned = collectAssignedNames(ex.Body)
+	v.workerAssigned = nil
 	v.workerOuterScope = outerScope
 	v.currentReturnFunc = nil
 
@@ -293,58 +529,20 @@ func (v *typeValidator) checkSwarmLoopExpr(ex *SwarmLoopExpr) error {
 		v.popScope()
 	}()
 
-	if err := v.checkStmts(ex.Body, true); err != nil {
+	if err := v.checkExpr(ex.Body); err != nil {
 		return err
 	}
-
-	if !v.inErrorTestExpr {
-		if err := v.checkUnusedLocals(ex.Body, nil); err != nil {
-			return err
-		}
-		if stmtsHaveReturn(ex.Body) && !v.stmtAlwaysReturnsExpr(ex.Body) {
-			return newError(
-				"TypeError",
-				ex.Line,
-				ex.Col,
-				v.source,
-				"'swarm loop' returns a value on some paths via '->' but can finish without returning a value",
-				"Ensure every execution path in 'swarm loop' ends with '-> <value>'.",
-			)
-		}
-		retExprs := v.collectSwarmReturnExprs(ex.Body)
-		expectedType := ""
-		for _, re := range retExprs {
-			if re == nil {
-				continue
-			}
-			if err := v.checkNotCondition(re); err != nil {
-				return err
-			}
-			ct := v.staticConcreteType(v.inferExprTypeState(re))
-			if ct == "" {
-				continue
-			}
-			if expectedType == "" {
-				expectedType = ct
-			} else if ct != expectedType {
-				bLine, bCol := re.Pos()
-				return newError(
-					"TypeError",
-					bLine,
-					bCol,
-					v.source,
-					fmt.Sprintf("Mixed result types in 'swarm loop': expected %s, got %s", expectedType, ct),
-					"All iterations of 'swarm loop' must return compatible types.",
-				)
-			}
-		}
+	if err := v.checkNotCondition(ex.Body); err != nil {
+		return err
+	}
+	if err := v.checkNotBareMapEntry(ex.Body); err != nil {
+		return err
 	}
 	return nil
 }
 
 func (v *typeValidator) inferSwarmLoopTypeState(ex *SwarmLoopExpr) varTypeState {
 	iterSt := v.inferExprTypeState(ex.Iterable)
-	outerScope := v.scope
 	workerScope := v.pushScope()
 	workerScope.isWorkerRoot = true
 	workerScope.vars["it"] = v.inferIterableElemState(ex.Iterable)
@@ -355,48 +553,7 @@ func (v *typeValidator) inferSwarmLoopTypeState(ex *SwarmLoopExpr) varTypeState 
 		v.popScope()
 	}()
 
-	var states []varTypeState
-	var walkBody func(stmts []Stmt, inScope *typeScope)
-	walkBody = func(stmts []Stmt, inScope *typeScope) {
-		for _, s := range stmts {
-			switch st := s.(type) {
-			case *AssignStmt:
-				inScope.vars[st.Name] = v.inferExprTypeState(st.Value)
-			case *ReturnStmt:
-				states = append(states, v.inferExprTypeState(st.Value))
-			case *CheckGuardStmt:
-				if len(st.Body) > 0 {
-					walkBody(st.Body, inScope)
-				}
-				for _, r := range st.Rules {
-					if r.Action != nil {
-						if rs, ok := r.Action.(*ReturnStmt); ok {
-							states = append(states, v.inferExprTypeState(rs.Value))
-						}
-					}
-				}
-				if len(st.ElseBody) > 0 {
-					walkBody(st.ElseBody, inScope)
-				}
-			case *MatchStmt:
-				for _, arm := range st.Arms {
-					if arm.Action != nil {
-						if rs, ok := arm.Action.(*ReturnStmt); ok {
-							states = append(states, v.inferExprTypeState(rs.Value))
-						}
-					}
-					if len(arm.Body) > 0 {
-						walkBody(arm.Body, inScope)
-					}
-				}
-				if len(st.ElseBody) > 0 {
-					walkBody(st.ElseBody, inScope)
-				}
-			}
-		}
-	}
-	_ = outerScope
-	walkBody(ex.Body, workerScope)
+	bodySt := v.inferExprTypeState(ex.Body)
 
 	outKind := "sequence"
 	iterFromParam := false
@@ -408,17 +565,13 @@ func (v *typeValidator) inferSwarmLoopTypeState(ex *SwarmLoopExpr) varTypeState 
 	} else if iterSt.isUnorderedContainer() {
 		outKind = "bag"
 	}
-	if len(states) == 0 {
-		return varTypeState{containerKind: outKind, listElemType: "any", fromParam: iterFromParam}
-	}
-	unified := v.unifyScalarTypeStates(states)
 	switch {
-	case unified.exactRecord != "":
-		return varTypeState{containerKind: outKind, listElemType: unified.exactRecord, fromParam: iterFromParam}
-	case unified.unionName != "":
-		return varTypeState{containerKind: outKind, listElemType: unified.unionName, fromParam: iterFromParam}
-	case unified.exactBaseType != "":
-		return varTypeState{containerKind: outKind, listElemType: unified.exactBaseType, listElemVariants: unified.knownVariants, fromParam: iterFromParam}
+	case bodySt.exactRecord != "":
+		return varTypeState{containerKind: outKind, listElemType: bodySt.exactRecord, fromParam: iterFromParam}
+	case bodySt.unionName != "":
+		return varTypeState{containerKind: outKind, listElemType: bodySt.unionName, fromParam: iterFromParam}
+	case bodySt.exactBaseType != "":
+		return varTypeState{containerKind: outKind, listElemType: bodySt.exactBaseType, listElemVariants: bodySt.knownVariants, fromParam: iterFromParam}
 	default:
 		return varTypeState{containerKind: outKind, listElemType: "any", fromParam: iterFromParam}
 	}

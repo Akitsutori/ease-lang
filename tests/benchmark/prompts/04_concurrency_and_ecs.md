@@ -9,7 +9,7 @@ Output ONLY valid Ease code with no markdown fences and no explanation.
    - `id = 0`
    - `value = 0`
 2. Write `to double_all nums returns sequence of number`:
-   - Use `swarm for each in nums -> it * 2` (or multi-line `swarm for each in nums ... end`) to double every number in parallel.
+   - Use `swarm for each in nums -> it * 2` to double every number in parallel.
 3. Write a void procedure `to worker jobs out`:
    - Use `take jobs ... end` to receive `job` values from `jobs`.
    - Inside `take jobs`:

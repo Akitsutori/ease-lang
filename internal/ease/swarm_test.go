@@ -52,15 +52,13 @@ end
 client = network.network with url = %q, timeout = 5
 
 to fetch_item idx
+  say "say:{idx}"
   raw = network:fetch client "/item/{idx}"
   parsed = raw as json
   -> parsed as ItemResp
 end
 
-items = swarm for each in range 0 3
-  say "say:{it}"
-  -> fetch_item it
-end
+items = swarm for each in range 0 3 -> fetch_item it
 
 say "count={size items}"
 say "ids={(first items).id},{(get items 2).id},{(get items 3).id},{(get items 4).id}"
@@ -86,32 +84,44 @@ def Order
   amount = 0
 end
 
+to shipping_cost order returns number
+  if order.amount >= 50 -> 0
+  if order.amount <= 0  -> -1
+  -> 5.90
+end
+
 to calc_shipping orders
-  -> swarm for each in orders
-    if it.amount >= 50 -> 0
-    if it.amount <= 0  -> -1
-    -> 5.90
-  end
+  res = swarm for each in orders -> shipping_cost it
+  -> res
+end
+
+to nested_sum_item n returns number
+  row = swarm for each in range 1 3 -> it * 10
+  -> sum row + n
 end
 
 to nested_sums n
-  -> swarm for each in range 1 n
-    row = swarm for each in range 1 3
-      -> it * 10
-    end
-    -> sum row + it
+  res = swarm for each in range 1 n -> nested_sum_item it
+  -> res
+end
+
+to inner_seq_item limit returns number
+  acc = 0
+  for each in range 1 limit
+    if it > 3 -> stop
+    acc = acc + it
   end
+  -> acc
 end
 
 to inner_seq_loop items
-  -> swarm for each in items
-    acc = 0
-    for each in range 1 it
-      if it > 3 -> stop
-      acc = acc + it
-    end
-    -> acc
-  end
+  res = swarm for each in items -> inner_seq_item it
+  -> res
+end
+
+to map_seven x returns number
+  if x is 7 -> 70
+  -> 0
 end
 
 test "guards, nesting, and fast paths"
@@ -124,21 +134,14 @@ test "guards, nesting, and fast paths"
   expect costs is sequence 5.9, 0, 0
 
   # Parenthesized expression + filter
-  big = filter (swarm for each in range 1 5
-    -> it * it
-  end) where it > 10
+  big = filter (swarm for each in range 1 5 -> it * it) where it > 10
   expect big is sequence 16, 25
 
   # Empty and single-element fast paths
-  empty_res = swarm for each in (sequence of number)
-    -> it + 1
-  end
+  empty_res = swarm for each in (sequence of number) -> it + 1
   expect size empty_res is 0
 
-  one_res = swarm for each in (sequence 7)
-    if it is 7 -> 70
-    -> 0
-  end
+  one_res = swarm for each in (sequence 7) -> map_seven it
   expect one_res is sequence 70
 
   expect nested_sums 2 is sequence 61, 62
@@ -167,8 +170,8 @@ end
 		src := fmt.Sprintf(`
 import network
 client = network.network with url = %q, timeout = 5
-res = swarm for each in range 0 5
-  txt = network:fetch client "/{it}"
+to fetch_and_check idx cl
+  txt = network:fetch cl "/{idx}"
   if txt is "4"
     bad4 = "err-at-4" as number
     -> "{bad4}"
@@ -179,6 +182,7 @@ res = swarm for each in range 0 5
   end
   -> txt
 end
+res = swarm for each in range 0 5 -> fetch_and_check it client
 `, srv.URL)
 		_, err := EvalProgram(src, &bytes.Buffer{})
 		if err == nil || !strings.Contains(err.Error(), "err-at-2") {
@@ -203,11 +207,13 @@ to transform n base_list
   -> parsed as Point
 end
 
-out = swarm for each in range 1 200
-  local_xs = append shared it
-  if it % 2 is 0 -> transform it local_xs
-  -> Point with x = it, label = "odd"
+to step_point n base_list returns Point
+  local_xs = append base_list n
+  if n % 2 is 0 -> transform n local_xs
+  -> Point with x = n, label = "odd"
 end
+
+out = swarm for each in range 1 200 -> step_point it shared
 
 say "{size out}|{(first out).x}|{(get out 2).label}|{size shared}"
 `
@@ -229,37 +235,52 @@ func TestSwarmLoopStaticAndRuntimeErrors(t *testing.T) {
 	}{
 		{
 			name:    "unbounded swarm loop rejected",
-			src:     "xs = swarm for each in\n  1\nend\n",
-			wantSub: "'swarm for each in' requires a sequence or 'range start end'",
+			src:     "xs = swarm for each -> 1\n",
+			wantSub: "Expected 'in' after 'swarm for each'",
 		},
 		{
 			name:    "bare swarm loop as function arg rejected",
-			src:     "total = sum swarm for each in range 1 5\n  it\nend\n",
-			wantSub: "Wrap 'swarm for each in ... end' in parentheses",
+			src:     "total = sum swarm for each in range 1 5 -> it\n",
+			wantSub: "Wrap 'swarm for each in ... -> <expr>' in parentheses",
 		},
 		{
-			name:    "loop exit -> stop rejected inside swarm loop",
-			src:     "xs = swarm for each in range 1 5\n  if it > 2 -> stop\n  it\nend\n",
-			wantSub: "'-> stop' cannot be used inside 'swarm for each in'",
+			name:    "multiline swarm block rejected",
+			src:     "xs = swarm for each in range 1 3\n  -> it * 2\nend\n",
+			wantSub: "Multi-line 'swarm for each in ... end' blocks are not supported",
 		},
 		{
-			name:    "mutating outer variable inside swarm loop rejected statically",
-			src:     "total = 0\nxs = swarm for each in range 1 5\n  total = total + it\n  total\nend\n",
-			wantSub: `Cannot modify outer variable "total" inside 'swarm loop'`,
+			name:    "newline after arrow in swarm projection rejected with hint",
+			src:     "xs = swarm for each in range 1 3 ->\n  it * 2\nend\n",
+			wantSub: "Single-line projection 'swarm for each in ... -> <expr>' cannot span multiple lines or end with 'end'",
 		},
 		{
-			name:    "ask inside swarm loop rejected statically",
-			src:     "xs = swarm for each in range 1 3\n  ask \"name?\"\nend\n",
+			name:    "newline after arrow in for projection rejected with hint",
+			src:     "xs = for each in range 1 3 ->\n  it * 2\nend\n",
+			wantSub: "Single-line projection 'for each in ... -> <expr>' cannot span multiple lines or end with 'end'",
+		},
+		{
+			name:    "statement form swarm rejected",
+			src:     "swarm for each in range 1 3 -> it\n",
+			wantSub: "'swarm for each in' is a projection expression, not a statement",
+		},
+		{
+			name:    "ask inside swarm projection rejected statically",
+			src:     "xs = swarm for each in range 1 3 -> ask \"name?\"\n",
 			wantSub: "'ask' cannot be used inside 'swarm loop'",
 		},
 		{
-			name:    "mixed static return types rejected",
-			src:     "xs = swarm for each in range 1 3\n  if it is 1 -> \"one\"\n  -> it\nend\n",
-			wantSub: "Mixed result types in 'swarm loop': expected text, got number",
+			name:    "transitive ask inside swarm helper rejected statically",
+			src:     "to ask_it x\n  -> ask \"name?\"\nend\nxs = swarm for each in range 1 3 -> ask_it it\n",
+			wantSub: "because it uses 'ask'",
+		},
+		{
+			name:    "transitive system:exit inside swarm helper rejected statically",
+			src:     "import system\nto exit_it x\n  system:exit 1\n  -> x\nend\nxs = swarm for each in range 1 3 -> exit_it it\n",
+			wantSub: "because it uses 'system:exit'",
 		},
 		{
 			name:    "condition returned in swarm loop rejected",
-			src:     "xs = swarm for each in range 1 3\n  -> it > 1\nend\n",
+			src:     "xs = swarm for each in range 1 3 -> it > 1\n",
 			wantSub: "Conditions cannot be stored or printed",
 		},
 		{
@@ -268,9 +289,7 @@ func TestSwarmLoopStaticAndRuntimeErrors(t *testing.T) {
 def Item
   code = 0
 end
-res = swarm for each in range 1 3
-  -> Item with code = it
-end
+res = swarm for each in range 1 3 -> Item with code = it
 bad = filter res where it.missing is 1
 `,
 			wantSub: `Item has no field "missing"`,
@@ -278,9 +297,7 @@ bad = filter res where it.missing is 1
 		{
 			name: "downstream inferred text list rejected by sum",
 			src: `
-res = swarm for each in range 1 3
-  -> "{it}"
-end
+res = swarm for each in range 1 3 -> "{it}"
 s = sum res
 `,
 			wantSub: "sum requires a list of numbers",
@@ -301,13 +318,11 @@ s = sum res
 
 	// Dynamic mixed return types via untyped helper
 	dynMixed := `
-to id x
-  -> x
+to id_or_text x
+  if x is 1 -> 10
+  -> "two"
 end
-res = swarm for each in range 1 2
-  if it is 1 -> id 10
-  -> id "two"
-end
+res = swarm for each in range 1 2 -> id_or_text it
 `
 	if _, err := EvalProgram(dynMixed, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "Mixed result types in 'swarm loop'") {
 		t.Fatalf("expected runtime mixed result type error, got: %v", err)

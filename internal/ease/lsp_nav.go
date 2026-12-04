@@ -485,7 +485,7 @@ func collectItBindingsInStmts(stmts []Stmt, cursorLine int, setItFromContainer f
 	}, func(e Expr) {
 		switch ex := e.(type) {
 		case *SwarmLoopExpr:
-			if ex.Line <= cursorLine && cursorLine <= stmtsMaxLine(ex.Body, ex.Line)+1 {
+			if ex.Line == cursorLine {
 				setItFromContainer(ex.Iterable, false)
 			}
 		case *WhereExpr:
@@ -775,15 +775,9 @@ func lspInferExprType(e Expr, sc *lspScopeInfo) string {
 				}
 			}
 		}
-		var retExpr Expr
-		walkStmtsAndExprs(ex.Body, func(s Stmt) {
-			if rs, ok := s.(*ReturnStmt); ok && retExpr == nil {
-				retExpr = rs.Value
-			}
-		}, nil)
 		rt := ""
-		if retExpr != nil {
-			rt = lspInferExprType(retExpr, sc)
+		if ex.Body != nil {
+			rt = lspInferExprType(ex.Body, sc)
 		}
 		if hadIt {
 			sc.varTypes["it"] = prevIt
@@ -1858,6 +1852,6 @@ func walkExprTree(e Expr, onExpr func(Expr)) {
 		walkStmtsAndExprs(ex.ElseBody, nil, onExpr)
 	case *SwarmLoopExpr:
 		walkExprTree(ex.Iterable, onExpr)
-		walkStmtsAndExprs(ex.Body, nil, onExpr)
+		walkExprTree(ex.Body, onExpr)
 	}
 }

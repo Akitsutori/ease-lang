@@ -637,7 +637,7 @@ func scoreProgramAST(prog *ease.Program, rb rubric) (int, int, []string) {
 		case *ease.SwarmLoopExpr:
 			found["swarm"] = true
 			walkExpr(ex.Iterable)
-			walkStmts(ex.Body, 1)
+			walkExpr(ex.Body)
 		case *ease.InboxExpr:
 			found["inbox"] = true
 		case *ease.BinaryExpr:

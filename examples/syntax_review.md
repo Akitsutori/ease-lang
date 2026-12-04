@@ -163,18 +163,17 @@ This overview tracks each syntax rule in [`README.md`](../README.md) with **1 ha
   10. Runtime non-suppression: bare `"abc" as number`, bare `(sequence "a", "b") as number`, `(1 / 0) as number or 0` -> `is error` in `.ease`
 
 ## 12. Data-Parallel Workers (`swarm for each in`)
-- **Happy Path**: `xs = swarm for each in range 1 5\n -> it * 2\nend`, `to f xs returns sequence of number\n -> swarm for each in xs\n if it < 0 -> 0\n -> it\n end\nend`, `filter (swarm for each in range 1 5\n -> it * it\nend) where it > 10`, nested `swarm for each in`s, statement `swarm for each in xs\n say it\nend`
-- **10 Negative Cases**:
-  1. Unbounded `swarm for each\n 1\nend` (`SyntaxError`)
-  2. Named variable `swarm for each x in xs ... end` (`SyntaxError`)
-  3. Bare function argument `sum swarm for each in range 1 5\n it\nend` (`SyntaxError`)
-  4. `-> stop` directly inside `swarm for each in` (`TypeError`)
-  5. Mutating outer variable `total = total + it` inside `swarm for each in` (`TypeError` / `RuntimeError`)
-  6. `ask "..."` inside `swarm for each in` (`TypeError` / `RuntimeError`)
-  7. Non-sequence/non-range iterable `swarm for each in 42 ... end` or `swarm for each in "abc" ... end` (`TypeError`)
-  8. Condition returned from worker `swarm for each in xs\n -> it > 1\nend` (`TypeError`)
-  9. Mixed result types across worker branches (`number` vs `text`, `TypeError`)
-  10. Downstream field typo `filter res where it.missing is 1` or `sum text_res` (`TypeError`)
+- **Happy Path**: `xs = swarm for each in range 1 5 -> it * 2`, `to helper x returns number\n if x < 0 -> 0\n -> x\nend\nto f xs returns sequence of number\n res = swarm for each in xs -> helper it\n -> res\nend`, `filter (swarm for each in range 1 5 -> it * it) where it > 10`
+- **Negative Cases**:
+  1. Unbounded `swarm for each -> it` (`SyntaxError`)
+  2. Named variable `swarm for each x in xs -> x` (`SyntaxError`)
+  3. Multi-line `swarm for each in xs\n -> it\nend` or newline after `->` (`SyntaxError`)
+  4. Statement form `swarm for each in xs -> say it` (`SyntaxError`)
+  5. Bare function argument `sum swarm for each in range 1 5 -> it` (`SyntaxError`)
+  6. `ask "..."` or `system:exit` inside `swarm` helper (`TypeError` / `RuntimeError`)
+  7. Non-sequence/non-range iterable `swarm for each in 42 -> it` or `swarm for each in "abc" -> it` (`TypeError`)
+  8. Condition returned from worker `swarm for each in xs -> it > 1` (`TypeError`)
+  9. Downstream field typo `filter res where it.missing is 1` or `sum text_res` (`TypeError`)
 
 ## 13. Background Workers & Typed Inboxes (`spawn`, `inbox`, `put`, `take`, `close`)
 - **Happy Path**: `ch = inbox of ClientEvent`, `spawn produce ch`, `spawn mod:emit ch 10`, `put ch val`, `take ch\n say it.kind\n if it.val > 10 -> stop\nend`, `close ch` (idempotent)

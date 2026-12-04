@@ -59,9 +59,7 @@ spawn serve_loop requests
 
 api = network.network with url = "http://127.0.0.1:{port}"
 paths = sequence "/hello", "/json", "/hello", "/missing"
-bodies = swarm for each in paths
-    -> network:fetch api it
-end
+bodies = swarm for each in paths -> network:fetch api it
 
 say bodies
 close requests

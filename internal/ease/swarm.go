@@ -174,50 +174,23 @@ func (ev *Evaluator) evalSwarmLoop(e *SwarmLoopExpr, env *Env) (Value, error) {
 	freezeValueForParallel(iterVal, seen)
 	freezeEnvForParallel(env, seen)
 
-	assigned := collectAssignedNames(e.Body)
 	results := make([]Value, n)
 	outs := make([]bytes.Buffer, n)
 
-	hasReturn := stmtsHaveReturn(e.Body)
 	runItem := func(idx int) error {
 		worker := ev.forkWorker(&outs[idx])
-		workerEnv := NewWorkerEnv(env, assigned)
+		workerEnv := NewWorkerEnv(env, nil)
 		workerEnv.Define("it", iterItems[idx], false)
 		if isSeq {
 			workerEnv.SetLoopIndex(float64(idx + 1))
 		}
 
-		_, sig, execErr := worker.execBlock(e.Body, workerEnv)
+		val, execErr := worker.EvalExpr(e.Body, workerEnv)
 		if execErr != nil {
 			return execErr
 		}
-		var val Value
-		if sig != nil {
-			if sig.loopStop {
-				return newError(
-					"RuntimeError",
-					e.Line,
-					e.Col,
-					ev.source,
-					"'-> stop' cannot be used inside 'swarm loop'",
-					"Use '-> <value>' or 'check <cond> -> <value>' to return from a 'swarm loop' iteration.",
-				)
-			}
-			val = sig.val
-		} else if hasReturn {
-			return newError(
-				"RuntimeError",
-				e.Line,
-				e.Col,
-				ev.source,
-				"'swarm loop' iteration finished without returning a value via '->'",
-				"End each path in 'swarm loop' with '-> <value>'.",
-			)
-		}
-		if hasReturn {
-			if err := worker.checkNotConditionValue(val, e.Line, e.Col); err != nil {
-				return err
-			}
+		if err := worker.checkNotConditionValue(val, e.Line, e.Col); err != nil {
+			return err
 		}
 		results[idx] = val
 		return nil
@@ -276,10 +249,6 @@ func (ev *Evaluator) evalSwarmLoop(e *SwarmLoopExpr, env *Env) (Value, error) {
 		if outs[i].Len() > 0 {
 			ev.writeOutString(outs[i].String())
 		}
-	}
-
-	if !hasReturn {
-		return nil, nil
 	}
 
 	firstType := structuredTypeName(results[0])

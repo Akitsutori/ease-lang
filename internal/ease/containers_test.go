@@ -854,9 +854,7 @@ g = grid of number
   1, 2
   3, 4
 end
-result = swarm for each in g
-  -> it.value * 10
-end
+result = swarm for each in g -> it.value * 10
 say result
 say result.width
 say result.height

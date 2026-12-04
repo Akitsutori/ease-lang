@@ -557,17 +557,6 @@ func (v *typeValidator) checkNotVoidValue(e Expr) error {
 	if v.inErrorTestExpr || e == nil {
 		return nil
 	}
-	if sl, isSwarm := e.(*SwarmLoopExpr); isSwarm && !stmtsHaveReturn(sl.Body) {
-		line, col := sl.Pos()
-		return newError(
-			"TypeError",
-			line,
-			col,
-			v.source,
-			"'swarm loop' without '-> <value>' does not return a value",
-			"Use '-> <value>' inside 'swarm loop' to return an item per iteration, or run it as a statement.",
-		)
-	}
 	name, isVoid := v.voidBuiltinCallName(e)
 	if !isVoid {
 		return nil
@@ -3198,6 +3187,26 @@ func (v *typeValidator) checkExpr(e Expr) error {
 					"Move 'spawn' outside 'swarm loop' or use top-level inbox pipelines.",
 				)
 			}
+			if forbidden := v.funcUsesSwarmForbidden(ex.Callee); forbidden != "" {
+				if forbidden == "ask" {
+					return newError(
+						"TypeError",
+						ex.Line,
+						ex.Col,
+						v.source,
+						fmt.Sprintf("Cannot call %q inside 'swarm for each in' because it uses 'ask'", ex.Callee),
+						"Read interactive input before 'swarm for each in', not inside parallel workers.",
+					)
+				}
+				return newError(
+					"TypeError",
+					ex.Line,
+					ex.Col,
+					v.source,
+					fmt.Sprintf("Cannot call %q inside 'swarm for each in' because it uses 'system:exit'", ex.Callee),
+					"Return an outcome union/record from 'swarm for each in' and call 'system:exit' at the top level.",
+				)
+			}
 		}
 		if ex.Module != "" {
 			mod, isMod := v.modules[ex.Module]
@@ -4015,6 +4024,9 @@ func (v *typeValidator) checkCallSiteSpecialization(ex *CallExpr) error {
 		sig += varTypeStateSig(argStates[i])
 	}
 	sig += ")"
+	if v.swarmDepth > 0 {
+		sig = "swarm:" + sig
+	}
 	if !hasAnyConcrete {
 		return nil
 	}
@@ -4039,6 +4051,7 @@ func (v *typeValidator) checkCallSiteSpecialization(ex *CallExpr) error {
 			st.fromParam = !hasConcreteTypeInfo(st)
 			fnScope.vars[p] = st
 		}
+		targetV.swarmDepth = v.swarmDepth
 		targetV.currentReturnFunc = fn
 		targetV.inSpecializedCall = true
 		err = targetV.checkStmts(fn.Body, true)
@@ -4056,7 +4069,6 @@ func (v *typeValidator) checkCallSiteSpecialization(ex *CallExpr) error {
 
 		v.scope = newTypeScope(v.globalScope)
 		v.loopDepth = 0
-		v.swarmDepth = 0
 		v.directInSwarm = false
 		v.workerAssigned = nil
 		v.workerOuterScope = nil

@@ -562,25 +562,25 @@ say "{size h1.seen}:{joined_h1}|{size h2.seen}:{joined_h2}|{eq_order}|{size s3}|
 
 	t.Run("swarm_all_forms_and_isolated_return", func(t *testing.T) {
 		src := `
+to tag_item x returns number
+  if x > 2
+    -> x * 10
+  end
+  -> x + 1
+end
+
 to process_batch items returns text
   doubled = swarm for each in items -> it * 2
-  tagged = swarm for each in items
-    if it > 2
-      -> it * 10
-    end
-    -> it + 1
-  end
+  tagged = swarm for each in items -> tag_item it
   g = grid width 2 height 2 of 1
-  g2 = swarm for each in g
-    -> it.x + it.y + it.value
-  end
+  g2 = swarm for each in g -> it.x + it.y + it.value
   -> "{sum doubled}|{sum tagged}|{sum g2}"
 end
 
 res = process_batch (sequence 1, 2, 3)
 say res
 
-swarm for each in (sequence "sw1", "sw2")
+for each in (sequence "sw1", "sw2")
   say "{it.index}:{it}"
 end
 `
@@ -709,31 +709,37 @@ def BagHolder
     seen = set of text
 end
 
-to complex_swarm limit returns sequence of number
-    -> swarm for each in range 1 limit
-        acc = 0
-        for each in range 1 it
-            acc = acc + it
-        end
-        if it % 2 is 0
-            if acc > 5
-                -> acc * 10
-            else
-                -> acc
-            end
-        end
-        match "{it}"
-            "3" -> 999
-        end
-        -> acc + 1
+to complex_swarm_step n returns number
+    acc = 0
+    for each in range 1 n
+        acc = acc + it
     end
+    if n % 2 is 0
+        if acc > 5
+            -> acc * 10
+        else
+            -> acc
+        end
+    end
+    match "{n}"
+        "3" -> 999
+    end
+    -> acc + 1
+end
+
+to complex_swarm limit returns sequence of number
+    res = swarm for each in range 1 limit -> complex_swarm_step it
+    -> res
+end
+
+to nested_swarm_step n returns number
+    inner = swarm for each in range 1 3 -> it * 10
+    -> (sum inner) + n
 end
 
 to nested_swarm n returns sequence of number
-    -> swarm for each in range 1 n
-        inner = swarm for each in range 1 3 -> it * 10
-        -> (sum inner) + it
-    end
+    res = swarm for each in range 1 n -> nested_swarm_step it
+    -> res
 end
 
 # 1. Backreference backtracking torture: first candidate for {t} ("a><b>x</b></a") fails at "-END", must unbind {t}!
@@ -939,6 +945,15 @@ if mode is "--echo"
   system:exit system.ok
 end
 
+to run_north_star_task task self_exe returns text
+  if self_exe is not ""
+    cmd = system.command with program = self_exe, args = (sequence "--echo"), stdin = "{task}\n"
+    rep = system:run cmd
+    -> trim rep.stdout
+  end
+  -> "local:{task}"
+end
+
 self_exe = get system.arguments 2 or ""
 cfg = load "` + missingPath + `" or "default-cfg"
 raw_srt = load "` + inPath + `"
@@ -948,14 +963,7 @@ reloaded = load "` + outPath + `"
 system:remove "` + outPath + `"
 
 tasks = split reloaded "\n"
-processed = swarm for each in tasks
-  if self_exe is not ""
-    cmd = system.command with program = self_exe, args = (sequence "--echo"), stdin = "{it}\n"
-    rep = system:run cmd
-    -> trim rep.stdout
-  end
-  -> "local:{it}"
-end
+processed = swarm for each in tasks -> run_north_star_task it self_exe
 
 say "{cfg}|{join processed \"|\"}"
 `

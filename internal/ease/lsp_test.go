@@ -1165,7 +1165,7 @@ func TestMapLSPCompletions(t *testing.T) {
 	}
 
 	// 1. `it.` inside `for each in m -> "{it.}"` (string interpolation), `filter m where it.`, `any m where it.`, `swarm for each in m`
-	src1 := "def User\n    name = \"\"\nend\nusers = map of User by text\n    \"u1\" -> User with name = \"Ada\"\nend\nlabels = for each in users -> \"{it.}\"\nkept = filter users where it.\nhas_ada = any users where it.\nres = swarm for each in users\n    -> it.\nend\n"
+	src1 := "def User\n    name = \"\"\nend\nusers = map of User by text\n    \"u1\" -> User with name = \"Ada\"\nend\nlabels = for each in users -> \"{it.}\"\nkept = filter users where it.\nhas_ada = any users where it.\nres = swarm for each in users -> it.\n"
 
 	for _, tc := range []struct {
 		name string
@@ -1175,7 +1175,7 @@ func TestMapLSPCompletions(t *testing.T) {
 		{"interp", 6, 35},
 		{"filter", 7, 29},
 		{"any", 8, 29},
-		{"swarm", 10, 10},
+		{"swarm", 9, 36},
 	} {
 		items := CompletionItemsForURIAt("file:///map_it.ease", src1, LSPPosition{Line: tc.line, Character: tc.char})
 		if !hasLabel(items, "key") || !hasLabel(items, "value") {

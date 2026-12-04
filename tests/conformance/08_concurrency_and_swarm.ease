@@ -1,7 +1,12 @@
-# Conformance 08: swarm loop (inline & multi-line), inbox, spawn, take, put, close, stop/return
+# Conformance 08: swarm for each in (single-line projection + to helper), inbox, spawn, take, put, close, stop/return
 
 def work_item
     val = 0
+end
+
+to map_swarm_item x returns number
+    if x is 2 -> 20
+    -> x
 end
 
 to worker in_ch out_ch
@@ -18,10 +23,7 @@ end
 
 inline_swarm = swarm for each in range 1 4 -> it * 3
 
-block_swarm = swarm for each in range 1 4
-    if it is 2 -> 20
-    -> it
-end
+block_swarm = swarm for each in range 1 4 -> map_swarm_item it
 
 jobs = inbox of work_item
 results = inbox of work_item
@@ -40,10 +42,7 @@ end
 test "swarm loop inline/block and inbox/spawn/take/stop"
     inline_swarm = swarm for each in range 1 4 -> it * 3
 
-    block_swarm = swarm for each in range 1 4
-        if it is 2 -> 20
-        -> it
-    end
+    block_swarm = swarm for each in range 1 4 -> map_swarm_item it
 
     jobs = inbox of work_item
     results = inbox of work_item

@@ -327,7 +327,15 @@ func (p *Parser) parseStmt() (Stmt, error) {
 	case TOK_MATCH:
 		return p.parseMatchStmt()
 	case TOK_SWARM:
-		return p.parseSwarmLoopStmt()
+		tok := p.current()
+		return nil, newError(
+			"SyntaxError",
+			tok.Line,
+			tok.Col,
+			p.source,
+			"'swarm for each in' is a projection expression, not a statement",
+			"Assign its result to a variable: res = swarm for each in <iterable> -> <expr> (with no 'end'), or use 'for each in <iterable> ... end' for side-effect loops.",
+		)
 	case TOK_SPAWN:
 		return p.parseSpawnStmt()
 	case TOK_ARROW:
@@ -711,18 +719,6 @@ func (p *Parser) parseForEachStmt() (Stmt, error) {
 	}, nil
 }
 
-func (p *Parser) parseSwarmLoopStmt() (Stmt, error) {
-	ex, err := p.parseSwarmLoopExpr()
-	if err != nil {
-		return nil, err
-	}
-	if err := p.expectStmtEnd("'swarm for each in' block"); err != nil {
-		return nil, err
-	}
-	line, col := ex.Pos()
-	return &ExprStmt{posInfo: posInfo{Line: line, Col: col}, Expression: ex}, nil
-}
-
 func (p *Parser) parseSwarmLoopExpr() (Expr, error) {
 	if err := p.enterDepth(); err != nil {
 		return nil, err
@@ -738,7 +734,7 @@ func (p *Parser) parseSwarmLoopExpr() (Expr, error) {
 			cur.Col,
 			p.source,
 			fmt.Sprintf("Expected 'for each in' after 'swarm', got %q", cur.Lexeme),
-			"Write: swarm for each in <sequence_or_range> ... end",
+			"Write: swarm for each in <iterable> -> <expr>",
 		)
 	}
 
@@ -747,102 +743,45 @@ func (p *Parser) parseSwarmLoopExpr() (Expr, error) {
 		return nil, err
 	}
 
-	if arrowTok := p.current(); p.match(TOK_ARROW) {
-		prevArrowLine, err := p.enterArrowLine(arrowTok)
-		if err != nil {
-			return nil, err
-		}
-		defer func() { p.arrowLine = prevArrowLine }()
-		if p.check(TOK_NEWLINE) || p.check(TOK_EOF) || p.check(TOK_END) {
-			tok := p.current()
-			return nil, newError(
-				"SyntaxError",
-				tok.Line,
-				tok.Col,
-				p.source,
-				"Expected expression after '->' in single-line 'swarm loop'",
-				"Write: swarm loop <list_or_range> -> <expr> (with no 'end'), or put statements on new lines ending with 'end'.",
-			)
-		}
-		if err := p.validateArrowExprStart(); err != nil {
-			return nil, err
-		}
-		val, err := p.parseExpr()
-		if err != nil {
-			return nil, err
-		}
-		return &SwarmLoopExpr{
-			posInfo:  posInfo{Line: swarmTok.Line, Col: swarmTok.Col},
-			Iterable: iterExpr,
-			Body:     []Stmt{&ReturnStmt{posInfo: posInfo{Line: arrowTok.Line, Col: arrowTok.Col}, Value: val}},
-		}, nil
-	}
-
-	if !p.match(TOK_NEWLINE) {
+	arrowTok := p.current()
+	if !p.match(TOK_ARROW) {
 		tok := p.current()
 		return nil, newError(
 			"SyntaxError",
 			tok.Line,
 			tok.Col,
 			p.source,
-			"Expected newline after 'swarm loop' iterable",
-			"Write 'swarm loop <list_or_range>' followed by body statements on new lines, closing with 'end'.",
+			"Multi-line 'swarm for each in ... end' blocks are not supported; expected '-> <expr>' on the same line",
+			"Write: swarm for each in <iterable> -> <expr> (with no 'end'), or extract multi-line element logic into a 'to' function.",
 		)
 	}
-	p.skipNewlines()
-
-	prevDisallowAs := p.disallowAs
-	prevDisallowWhere := p.disallowWhere
-	prevDisallowWith := p.disallowWith
-	prevDisallowTopIs := p.disallowTopIs
-	prevStopChainedIs := p.stopChainedIs
-	prevInCallArg := p.inCallArg
-	prevInTestBlock := p.inTestBlock
-	p.disallowAs = false
-	p.disallowWhere = false
-	p.disallowWith = false
-	p.disallowTopIs = false
-	p.stopChainedIs = false
-	p.inCallArg = false
-	p.inTestBlock = false
-	defer func() {
-		p.disallowAs = prevDisallowAs
-		p.disallowWhere = prevDisallowWhere
-		p.disallowWith = prevDisallowWith
-		p.disallowTopIs = prevDisallowTopIs
-		p.stopChainedIs = prevStopChainedIs
-		p.inCallArg = prevInCallArg
-		p.inTestBlock = prevInTestBlock
-	}()
-
-	p.pushBlock("swarm loop", "", swarmTok.Line)
-	defer p.popBlock()
-
-	var body []Stmt
-	for !p.check(TOK_END) {
-		if p.check(TOK_EOF) {
-			return nil, newError(
-				"SyntaxError",
-				swarmTok.Line,
-				swarmTok.Col,
-				p.source,
-				"'swarm loop' is missing 'end'",
-				p.eofBlockHint("Close every 'swarm loop' block with 'end'."),
-			)
-		}
-		s, err := p.parseStmt()
-		if err != nil {
-			return nil, err
-		}
-		body = append(body, s)
-		p.skipNewlines()
+	prevArrowLine, err := p.enterArrowLine(arrowTok)
+	if err != nil {
+		return nil, err
 	}
-	p.advance() // consume `end`
-
+	defer func() { p.arrowLine = prevArrowLine }()
+	if p.check(TOK_NEWLINE) || p.check(TOK_EOF) || p.check(TOK_END) {
+		tok := p.current()
+		return nil, newError(
+			"SyntaxError",
+			tok.Line,
+			tok.Col,
+			p.source,
+			"Single-line projection 'swarm for each in ... -> <expr>' cannot span multiple lines or end with 'end'",
+			"Put the expression on the same line right after '->' (with no 'end'), or extract multi-line element logic into a 'to' function.",
+		)
+	}
+	if err := p.validateArrowExprStart(); err != nil {
+		return nil, err
+	}
+	val, err := p.parseExpr()
+	if err != nil {
+		return nil, err
+	}
 	return &SwarmLoopExpr{
 		posInfo:  posInfo{Line: swarmTok.Line, Col: swarmTok.Col},
 		Iterable: iterExpr,
-		Body:     body,
+		Body:     val,
 	}, nil
 }
 

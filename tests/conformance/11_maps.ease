@@ -119,9 +119,7 @@ test "maps_iteration_and_filter"
     expect any scores where it.key is "Ada" and it.value is 10
     expect none scores where it.value > 100
 
-    par = swarm for each in scores
-        -> it.value * 2
-    end
+    par = swarm for each in scores -> it.value * 2
     expect par is bag 20, 50
 
     seen = ""

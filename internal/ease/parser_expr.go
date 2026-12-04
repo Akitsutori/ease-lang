@@ -1136,8 +1136,8 @@ func (p *Parser) parsePrimary() (Expr, error) {
 				tok.Line,
 				tok.Col,
 				p.source,
-				"Wrap 'swarm for each in ... end' in parentheses or assign it to a variable first",
-				"Write e.g. 'sum (swarm for each in ... end)' or 'items = swarm for each in ... end'.",
+				"Wrap 'swarm for each in ... -> <expr>' in parentheses or assign it to a variable first",
+				"Write e.g. 'sum (swarm for each in ... -> <expr>)' or 'items = swarm for each in ... -> <expr>'.",
 			)
 		}
 		return p.parseSwarmLoopExpr()
@@ -1833,8 +1833,8 @@ func (p *Parser) parseForProjectExpr() (Expr, error) {
 			tok.Line,
 			tok.Col,
 			p.source,
-			"Expected expression after '->' in 'for each in' expression",
-			"Write: for each in <seq_or_range> -> <expr> (with no 'end').",
+			"Single-line projection 'for each in ... -> <expr>' cannot span multiple lines or end with 'end'",
+			"Put the expression on the same line right after '->' (with no 'end'), or extract multi-line element logic into a 'to' function.",
 		)
 	}
 	if err := p.validateArrowExprStart(); err != nil {

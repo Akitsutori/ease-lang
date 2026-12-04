@@ -30,9 +30,7 @@ test "concurrent HTTP server via inbox handles multiple routes"
 
     api = network.network with url = "http://127.0.0.1:{port}"
     paths = sequence "/health", "/hello", "/missing"
-    responses = swarm for each in paths
-        -> network:fetch api it
-    end
+    responses = swarm for each in paths -> network:fetch api it
 
     expect first responses is (ping_reply as json)
     expect get responses 2 is "Hello Ease"

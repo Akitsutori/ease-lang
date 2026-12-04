@@ -586,11 +586,11 @@ type MatchExpr struct {
 
 func (*MatchExpr) exprNode() {}
 
-// SwarmLoopExpr represents parallel ordered iteration `swarm loop <iterable> ... end`.
+// SwarmLoopExpr represents parallel ordered projection `swarm for each in <iterable> -> <expr>`.
 type SwarmLoopExpr struct {
 	posInfo
 	Iterable Expr
-	Body     []Stmt
+	Body     Expr
 }
 
 func (*SwarmLoopExpr) exprNode() {}

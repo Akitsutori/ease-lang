@@ -1,0 +1,4 @@
+# expect: SyntaxError: Single-line projection 'for each in ... -> <expr>' cannot span multiple lines or end with 'end'
+xs = for each in range 1 3 ->
+    it * 2
+end

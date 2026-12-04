@@ -145,6 +145,9 @@ func (p *Parser) collectSignatures(seen map[string]bool, activeStack []string, e
 		case TOK_MATCH, TOK_TEST, TOK_TAKE, TOK_LOOP:
 			blockDepth++
 		case TOK_FOR:
+			if i > 0 && p.tokens[i-1].Type == TOK_SWARM {
+				break
+			}
 			hasArrowOnLine := false
 			for k := i + 1; k < len(p.tokens); k++ {
 				if p.tokens[k].Type == TOK_NEWLINE || p.tokens[k].Type == TOK_EOF {
@@ -880,7 +883,7 @@ func (p *Parser) parseTestItem() (Stmt, error) {
 		return nil, err
 	}
 	switch ex := expr.(type) {
-	case *SwarmLoopExpr, *CallExpr:
+	case *CallExpr:
 		return &ExprStmt{posInfo: posInfo{Line: line, Col: col}, Expression: expr}, nil
 	case *CastExpr:
 		if call, isCall := ex.Target.(*CallExpr); isCall && call.Module == "" && call.Callee == "save" {

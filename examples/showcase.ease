@@ -173,9 +173,7 @@ test "JSON Boundaries, Fallbacks & Concurrency"
     expect ("INVALID" as status or "OK") is "OK"
     expect with_tax 100 is 119
 
-    doubled = swarm for each in range 1 4
-        -> it * 2
-    end
+    doubled = swarm for each in range 1 4 -> it * 2
     expect doubled is sequence 2, 4, 6, 8
 
     ch = inbox of number

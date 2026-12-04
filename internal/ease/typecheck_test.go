@@ -1615,34 +1615,19 @@ say "{total}|{size filtered}|{l1}|{l2}|{size l3}"
 }
 
 func TestAuditConsistencyGuardrails(t *testing.T) {
-	// 1. Direct and transitive `spawn` inside `swarm loop` rejected statically + at runtime.
-	directSpawnSwarm := `
-to worker n
-    say n
-end
-res = swarm for each in range 1 2
-    spawn worker it
-    it
-end
-`
-	if _, err := ParseProgram(directSpawnSwarm); err == nil || !strings.Contains(err.Error(), "'spawn' cannot be used inside 'swarm loop'") {
-		t.Fatalf("expected TypeError for direct spawn in swarm loop, got: %v", err)
-	}
-
+	// 1. Transitive `spawn` inside `swarm for each in` rejected statically + at runtime.
 	transitiveSpawnSwarm := `
 to leaf n
     say n
 end
 to step_b n
     spawn leaf n
-    n
+    -> n
 end
 to step_a n
-    step_b n
+    -> step_b n
 end
-res = swarm for each in range 1 2
-    step_a it
-end
+res = swarm for each in range 1 2 -> step_a it
 `
 	if _, err := ParseProgram(transitiveSpawnSwarm); err == nil || !strings.Contains(err.Error(), `Cannot call "step_a" inside 'swarm loop' because it uses 'spawn'`) {
 		t.Fatalf("expected TypeError for transitive spawn in swarm loop, got: %v", err)
@@ -1849,9 +1834,7 @@ to dispatch cmd
 end
 
 test "arrow law and effect blocks"
-    doubled = swarm for each in range 1 3
-        -> it * 2
-    end
+    doubled = swarm for each in range 1 3 -> it * 2
 
     expect add 2 3 is 5
     expect shipping 12 is 9
@@ -1930,9 +1913,9 @@ end
 			wantSub: "'fail' was removed; return an explicit error union/record with '-> ...' instead.",
 		},
 		{
-			name:    "swarm loop without -> cannot be assigned",
+			name:    "multiline swarm block rejected",
 			src:     "xs = swarm for each in range 1 3\n  say it\nend\n",
-			wantSub: "'swarm loop' without '-> <value>' does not return a value",
+			wantSub: "Multi-line 'swarm for each in ... end' blocks are not supported",
 		},
 	}
 
@@ -2524,11 +2507,6 @@ end
 			name:    "unused local variable inside function",
 			src:     "to f x\n  tmp = x + 1\n  -> x\nend\n",
 			wantSub: `Local variable "tmp" is assigned but never used`,
-		},
-		{
-			name:    "unused local variable inside swarm loop",
-			src:     "xs = swarm for each in range 1 3\n  dead = it * 2\n  -> it\nend\nsay size xs\n",
-			wantSub: `Local variable "dead" is assigned but never used`,
 		},
 		{
 			name:    "unused local variable inside check block gets block-local hint",
@@ -3555,11 +3533,6 @@ say j.status
 			wantSubs: []string{"TypeError", "'-> end' can only be used inside a void 'to' procedure"},
 		},
 		{
-			name:     "arrow stop directly inside swarm loop rejected",
-			src:      "xs = swarm for each in range 1 3\n    if it is 2 -> stop\n    -> it\nend\n",
-			wantSubs: []string{"TypeError", "'-> stop' cannot be used inside 'swarm for each in'"},
-		},
-		{
 			name:     "variable named stop rejected",
 			src:      "stop = 1\n",
 			wantSubs: []string{"TypeError", "reserved for '-> stop' control flow"},
@@ -3867,18 +3840,20 @@ end
 `,
 		},
 		{
-			name: "multiline swarm loop inside list of text return function",
-			src: `to tag_all nums returns sequence of text
-    res = swarm for each in nums
-        if it > 1
-            -> "hi:{it}"
-        end
-        -> "lo:{it}"
+			name: "swarm projection with helper inside list of text return function",
+			src: `to tag_item n returns text
+    if n > 1
+        -> "hi:{n}"
     end
+    -> "lo:{n}"
+end
+
+to tag_all nums returns sequence of text
+    res = swarm for each in nums -> tag_item it
     -> res
 end
 
-test "multiline swarm return contract"
+test "swarm helper return contract"
     expect (tag_all (sequence 1, 2)) is sequence "lo:1", "hi:2"
 end
 `,
@@ -3902,16 +3877,18 @@ end
 `,
 		},
 		{
-			name: "multiline swarm loop inside list of Union return function",
+			name: "swarm projection with helper inside list of Union return function",
 			src: `def Status = "high" | "low"
 
-to classify_all nums returns sequence of Status
-    res = swarm for each in nums
-        if it >= 10
-            -> "high"
-        end
-        -> "low"
+to classify_item n returns Status
+    if n >= 10
+        -> "high"
     end
+    -> "low"
+end
+
+to classify_all nums returns sequence of Status
+    res = swarm for each in nums -> classify_item it
     -> res
 end
 
@@ -4028,13 +4005,15 @@ end
 			name: "swarm loop with invalid union literal fails list of Status return contract",
 			src: `def Status = "high" | "low"
 
-to bad_statuses nums returns sequence of Status
-    res = swarm for each in nums
-        if it > 5
-            -> "high"
-        end
-        -> "unknown"
+to bad_status_item n returns text
+    if n > 5
+        -> "high"
     end
+    -> "unknown"
+end
+
+to bad_statuses nums returns sequence of Status
+    res = swarm for each in nums -> bad_status_item it
     -> res
 end
 `,
@@ -4094,20 +4073,6 @@ end
 end
 `,
 			wantSubs: []string{"TypeError", "declares return type 'number', got text"},
-		},
-		{
-			name: "void return inside swarm loop rejected",
-			src: `to walk_bad nums
-    out = swarm for each in nums
-        if it < 0
-            -> end
-        end
-        -> it
-    end
-    say out
-end
-`,
-			wantSubs: []string{"TypeError", "'-> end' cannot be used inside 'swarm for each in'"},
 		},
 	}
 
@@ -4281,18 +4246,19 @@ say "{get g1 2 2}|{get g2 1 1}|{get m "k_1"}|{get g3 1 2}"
 	-> res
 end
 
+to inc_cell val returns number
+	v = val + 1
+	-> v
+end
+
 to par_step_block g returns grid of number
-	res = swarm for each in g
-		v = it.value + 1
-		-> v
-	end
+	res = swarm for each in g -> inc_cell it.value
 	-> res
 end
 
 to par_step_direct g returns grid of number
-	-> swarm for each in g
-		-> it.value + 1
-	end
+	res = swarm for each in g -> it.value + 1
+	-> res
 end
 
 g0 = grid width 2 height 2 of 5
@@ -4372,11 +4338,13 @@ to spawn_helper x returns number
 	-> x
 end
 
-out = swarm for each in range 1 2
+to swarm_probe x returns number
 	%s
 end
+
+out = swarm for each in range 1 2 -> swarm_probe it
 say out
-`, tc.body)
+`, strings.ReplaceAll(tc.body, "(spawn_helper it)", "(spawn_helper x)"))
 		if _, err := EvalProgram(src, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "TypeError") || !strings.Contains(err.Error(), "because it uses 'spawn'") {
 			t.Fatalf("exprContainsSpawn (%s): expected TypeError mentioning \"because it uses 'spawn'\", got: %v", tc.name, err)
 		}

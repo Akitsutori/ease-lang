@@ -37,9 +37,7 @@ test "concurrent HTTP routes respond cleanly via inbox on ephemeral port"
 
     client = network.network with url = "http://127.0.0.1:{port}"
     routes = sequence "/", "/health", "/hello/Ada", "/unknown"
-    replies = swarm for each in routes
-        -> network:fetch client it
-    end
+    replies = swarm for each in routes -> network:fetch client it
 
     expect first replies is "Welcome to Ease HTTP!"
     expect get replies 2 is (server_status as json)

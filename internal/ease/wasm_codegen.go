@@ -979,29 +979,6 @@ func (wc *wasmCompiler) emitStmt(c *wasmCodeBuf, st Stmt) error {
 		return nil
 
 	case *ReturnStmt:
-		if wc.swarmCtx != nil {
-			sc := wc.swarmCtx
-			if sc.isGrid {
-				c.localGet(sc.outPtrLocal)
-				c.localGet(sc.idxLocal)
-				c.i32Const(8)
-				c.op(opI32Mul)
-				c.op(opI32Add)
-				if err := wc.emitExprAsI64(c, s.Value, sc.elemType); err != nil {
-					return err
-				}
-				c.memOp(opI64Store, 3, 0)
-			} else {
-				c.localGet(sc.outPtrLocal)
-				if err := wc.emitExprAsI64(c, s.Value, sc.elemType); err != nil {
-					return err
-				}
-				c.call(wc.rt.fnListPush)
-				c.localSet(sc.outPtrLocal)
-			}
-			c.br(uint32(wc.breakDepth))
-			return nil
-		}
 		if wc.curFn == nil {
 			return nil
 		}
@@ -1013,11 +990,7 @@ func (wc *wasmCompiler) emitStmt(c *wasmCodeBuf, st Stmt) error {
 
 	case *LoopStopStmt:
 		if wc.loopDepth > 0 {
-			extra := 1
-			if wc.swarmCtx != nil && wc.swarmCtx.blockDepth == wc.loopDepth {
-				extra = 2
-			}
-			c.br(uint32(wc.breakDepth + extra))
+			c.br(uint32(wc.breakDepth + 1))
 		}
 		return nil
 
@@ -1429,8 +1402,8 @@ func (wc *wasmCompiler) emitSwarmLoopExpr(c *wasmCodeBuf, ex *SwarmLoopExpr) err
 		swarmEnv["it"] = elemT
 		swarmEnv["it.index"] = wasmTypeInfo{kind: wkNum}
 	}
-	retT, hasRet := wc.inferSwarmBodyReturnType(ex.Body, swarmEnv, "")
-	if hasRet && retT.kind == wkVoid {
+	retT := wc.inferExprTypeWithEnv(ex.Body, swarmEnv, "")
+	if retT.kind == wkVoid {
 		retT.kind = wkNum
 	}
 
@@ -1457,17 +1430,14 @@ func (wc *wasmCompiler) emitSwarmLoopExpr(c *wasmCodeBuf, ex *SwarmLoopExpr) err
 		c.op(opI32Mul)
 		c.localSet(totalL)
 
-		var outGrid, outData uint32
-		if hasRet {
-			outGrid = wc.allocLocal(wasmI32)
-			c.localGet(wL)
-			c.localGet(hL)
-			c.call(wc.rt.fnGridAlloc)
-			c.localTee(outGrid)
-			c.memOp(opI32Load, 2, 0)
-			outData = wc.allocLocal(wasmI32)
-			c.localSet(outData)
-		}
+		outGrid := wc.allocLocal(wasmI32)
+		c.localGet(wL)
+		c.localGet(hL)
+		c.call(wc.rt.fnGridAlloc)
+		c.localTee(outGrid)
+		c.memOp(opI32Load, 2, 0)
+		outData := wc.allocLocal(wasmI32)
+		c.localSet(outData)
 
 		srcElem := wasmTypeInfo{kind: lt.elemKind, name: lt.name}
 		if srcElem.kind == wkVoid {
@@ -1489,16 +1459,7 @@ func (wc *wasmCompiler) emitSwarmLoopExpr(c *wasmCodeBuf, ex *SwarmLoopExpr) err
 		wc.loopDepth++
 		prevBD := wc.breakDepth
 		wc.breakDepth = 0
-		prevSwarm := wc.swarmCtx
-		wc.swarmCtx = &wasmSwarmCtx{
-			isGrid:      true,
-			outPtrLocal: outData,
-			idxLocal:    iL,
-			elemType:    retT,
-			blockDepth:  wc.loopDepth,
-		}
 		defer func() {
-			wc.swarmCtx = prevSwarm
 			wc.breakDepth = prevBD
 			wc.loopDepth--
 		}()
@@ -1537,11 +1498,15 @@ func (wc *wasmCompiler) emitSwarmLoopExpr(c *wasmCodeBuf, ex *SwarmLoopExpr) err
 		}
 		wc.emitSetVar(c, valSlot)
 
-		c.block(wasmBlockVoid)
-		if err := wc.emitStmts(c, ex.Body); err != nil {
+		c.localGet(outData)
+		c.localGet(iL)
+		c.i32Const(8)
+		c.op(opI32Mul)
+		c.op(opI32Add)
+		if err := wc.emitExprAsI64(c, ex.Body, retT); err != nil {
 			return err
 		}
-		c.op(opEnd)
+		c.memOp(opI64Store, 3, 0)
 
 		c.localGet(xL)
 		c.i32Const(1)
@@ -1566,9 +1531,7 @@ func (wc *wasmCompiler) emitSwarmLoopExpr(c *wasmCodeBuf, ex *SwarmLoopExpr) err
 		c.op(opEnd)
 		c.op(opEnd)
 
-		if hasRet {
-			c.localGet(outGrid)
-		}
+		c.localGet(outGrid)
 		return nil
 	}
 
@@ -1587,13 +1550,10 @@ func (wc *wasmCompiler) emitSwarmLoopExpr(c *wasmCodeBuf, ex *SwarmLoopExpr) err
 	c.memOp(opI32Load, 2, 0)
 	c.localSet(srcData)
 
-	var outList uint32
-	if hasRet {
-		outList = wc.allocLocal(wasmI32)
-		c.localGet(nLocal)
-		c.call(wc.rt.fnListNew)
-		c.localSet(outList)
-	}
+	outList := wc.allocLocal(wasmI32)
+	c.localGet(nLocal)
+	c.call(wc.rt.fnListNew)
+	c.localSet(outList)
 
 	elemType := wasmTypeInfo{kind: lt.elemKind, name: lt.name}
 	if elemType.kind == wkVoid {
@@ -1609,16 +1569,7 @@ func (wc *wasmCompiler) emitSwarmLoopExpr(c *wasmCodeBuf, ex *SwarmLoopExpr) err
 	wc.loopDepth++
 	prevBD := wc.breakDepth
 	wc.breakDepth = 0
-	prevSwarm := wc.swarmCtx
-	wc.swarmCtx = &wasmSwarmCtx{
-		isGrid:      false,
-		outPtrLocal: outList,
-		idxLocal:    iL,
-		elemType:    retT,
-		blockDepth:  wc.loopDepth,
-	}
 	defer func() {
-		wc.swarmCtx = prevSwarm
 		wc.breakDepth = prevBD
 		wc.loopDepth--
 	}()
@@ -1651,11 +1602,12 @@ func (wc *wasmCompiler) emitSwarmLoopExpr(c *wasmCodeBuf, ex *SwarmLoopExpr) err
 	}
 	wc.emitSetVar(c, itSlot)
 
-	c.block(wasmBlockVoid)
-	if err := wc.emitStmts(c, ex.Body); err != nil {
+	c.localGet(outList)
+	if err := wc.emitExprAsI64(c, ex.Body, retT); err != nil {
 		return err
 	}
-	c.op(opEnd)
+	c.call(wc.rt.fnListPush)
+	c.localSet(outList)
 
 	c.localGet(iL)
 	c.i32Const(1)
@@ -1665,9 +1617,7 @@ func (wc *wasmCompiler) emitSwarmLoopExpr(c *wasmCodeBuf, ex *SwarmLoopExpr) err
 	c.op(opEnd)
 	c.op(opEnd)
 
-	if hasRet {
-		c.localGet(outList)
-	}
+	c.localGet(outList)
 	return nil
 }
 

@@ -25,14 +25,6 @@ const (
 	wkSet                  // i32 ptr to set header [dataPtr: i32 @0, len: i32 @4, cap: i32 @8] (unique elements)
 )
 
-type wasmSwarmCtx struct {
-	isGrid      bool
-	outPtrLocal uint32 // outList or outData
-	idxLocal    uint32
-	elemType    wasmTypeInfo
-	blockDepth  int // break target depth for `-> val` inside swarm body
-}
-
 type wasmTypeInfo struct {
 	kind     wasmValKind
 	name     string // record, union, or list/grid/map value type
@@ -128,9 +120,6 @@ type wasmCompiler struct {
 	allowHostCLI bool
 	sysArgsGlob  uint32
 	sysEnvGlob   uint32
-
-	// Active swarm loop context (nil outside swarm body)
-	swarmCtx *wasmSwarmCtx
 }
 
 // BuildWasmBundleFromFile compiles an Ease entry file and writes index.html, ease_host.js, and app.wasm into outDir.
@@ -963,7 +952,7 @@ func (wc *wasmCompiler) walkScopedExpr(e Expr, env map[string]wasmTypeInfo, onEx
 		}
 		swEnv := cloneTypeEnv(env, 4)
 		wc.bindIterableEnv(ex.Iterable, env, swEnv)
-		return wc.walkScopedStmts(ex.Body, swEnv, onExpr)
+		return wc.walkScopedExpr(ex.Body, swEnv, onExpr)
 	}
 	return true
 }
@@ -1443,9 +1432,9 @@ func (wc *wasmCompiler) inferExprTypeWithEnv(e Expr, env map[string]wasmTypeInfo
 			swarmEnv["it"] = elemT
 			swarmEnv["it.index"] = wasmTypeInfo{kind: wkNum}
 		}
-		retT, hasRet := wc.inferSwarmBodyReturnType(ex.Body, swarmEnv, modPrefix)
-		if !hasRet {
-			return wasmTypeInfo{kind: wkVoid}
+		retT := wc.inferExprTypeWithEnv(ex.Body, swarmEnv, modPrefix)
+		if retT.kind == wkVoid {
+			retT.kind = wkNum
 		}
 		if lt.kind == wkGrid {
 			ename := retT.name
@@ -1595,56 +1584,6 @@ func (wc *wasmCompiler) inferExprTypeWithEnv(e Expr, env map[string]wasmTypeInfo
 		}
 	}
 	return wasmTypeInfo{kind: wkVoid}
-}
-
-func (wc *wasmCompiler) inferSwarmBodyReturnType(stmts []Stmt, env map[string]wasmTypeInfo, modPrefix string) (wasmTypeInfo, bool) {
-	localEnv := make(map[string]wasmTypeInfo, len(env))
-	for k, v := range env {
-		localEnv[k] = v
-	}
-	for _, st := range stmts {
-		switch s := st.(type) {
-		case *AssignStmt:
-			wt := wc.inferExprTypeWithEnv(s.Value, localEnv, modPrefix)
-			if wt.kind == wkVoid {
-				wt = wasmTypeInfo{kind: wkNum}
-			}
-			localEnv[s.Name] = wt
-		case *ReturnStmt:
-			if s.Value != nil {
-				return wc.inferExprTypeWithEnv(s.Value, localEnv, modPrefix), true
-			}
-		case *CheckGuardStmt:
-			if rt, ok := wc.inferSwarmBodyReturnType(s.Body, localEnv, modPrefix); ok {
-				return rt, true
-			}
-			for _, r := range s.Rules {
-				if r.Action != nil {
-					if rt, ok := wc.inferSwarmBodyReturnType([]Stmt{r.Action}, localEnv, modPrefix); ok {
-						return rt, true
-					}
-				}
-			}
-			if rt, ok := wc.inferSwarmBodyReturnType(s.ElseBody, localEnv, modPrefix); ok {
-				return rt, true
-			}
-		case *MatchStmt:
-			for _, arm := range s.Arms {
-				if arm.Action != nil {
-					if rt, ok := wc.inferSwarmBodyReturnType([]Stmt{arm.Action}, localEnv, modPrefix); ok {
-						return rt, true
-					}
-				}
-				if rt, ok := wc.inferSwarmBodyReturnType(arm.Body, localEnv, modPrefix); ok {
-					return rt, true
-				}
-			}
-			if rt, ok := wc.inferSwarmBodyReturnType(s.ElseBody, localEnv, modPrefix); ok {
-				return rt, true
-			}
-		}
-	}
-	return wasmTypeInfo{}, false
 }
 
 func (wc *wasmCompiler) typeKindForName(name string) wasmValKind {

@@ -33,7 +33,7 @@ func TestStaticInvariantsAcrossAllContexts(t *testing.T) {
 		{
 			name: "inside_swarm_loop",
 			wrap: func(setup, stmt string) string {
-				return setup + "\nout = swarm for each in range 1 2\n" + indentBlock(stmt, "  ") + "\n  -> it\nend\n"
+				return setup + "\nto _swarm_ctx item\n" + indentBlock(stmt, "  ") + "\n  -> item\nend\nout = swarm for each in range 1 2 -> _swarm_ctx it\n"
 			},
 		},
 	}

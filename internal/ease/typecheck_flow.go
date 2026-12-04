@@ -1164,9 +1164,6 @@ func (v *typeValidator) applyCondNarrowing(scope *typeScope, cond Expr, truthy b
 }
 
 func (v *typeValidator) isEffectfulExprStmt(e Expr) bool {
-	if sl, ok := e.(*SwarmLoopExpr); ok {
-		return !stmtsHaveReturn(sl.Body)
-	}
 	_, isVoid := v.voidBuiltinCallName(e)
 	return isVoid
 }
@@ -1306,7 +1303,7 @@ func collectExprReads(e Expr, reads map[string]bool) {
 		collectExprReads(ex.ElseValue, reads)
 	case *SwarmLoopExpr:
 		collectExprReads(ex.Iterable, reads)
-		collectStmtReads(ex.Body, reads)
+		collectExprReads(ex.Body, reads)
 	}
 }
 
