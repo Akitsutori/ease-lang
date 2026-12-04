@@ -78,6 +78,14 @@ func castMatchCapture(raw, castType string, env *Env) (Value, bool) {
 				if n, ok := parseStrictEaseNumber(raw); ok && ValuesEqual(n, o) {
 					return n, true
 				}
+			case *NumberRangeValue:
+				if n, ok := parseStrictEaseNumber(raw); ok && matchNumberBounds(n, o.Bounds) {
+					return n, true
+				}
+			case *TextPatternValue:
+				if matchTextPattern(raw, o.Pattern) {
+					return raw, true
+				}
 			case BaseTypeValue:
 				switch string(o) {
 				case "number":

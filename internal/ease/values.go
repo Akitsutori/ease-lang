@@ -14,6 +14,7 @@ type RecordValue struct {
 	TypeName    string
 	Fields      map[string]Value
 	Allowed     map[string][]Value
+	Required    map[string]bool
 	Order       []string
 	IsPrototype bool
 }
@@ -46,6 +47,18 @@ type UnionValue struct {
 
 // BaseTypeValue represents a base type member (`text` or `number`) inside a union.
 type BaseTypeValue string
+
+// NumberRangeValue represents a constrained number domain type (`number >= 0`, etc.) at runtime.
+type NumberRangeValue struct {
+	TypeName string
+	Bounds   []resolvedBound
+}
+
+// TextPatternValue represents a structured text domain type (`"{Digit: 4}"`, etc.) at runtime.
+type TextPatternValue struct {
+	TypeName string
+	Pattern  *resolvedTextPattern
+}
 
 // FormatValue returns a clean, beginner-friendly display string for an Ease value.
 func FormatValue(v Value) string {
@@ -176,6 +189,16 @@ func FormatValue(v Value) string {
 		return fmt.Sprintf("<module %s>", val.Name)
 	case BaseTypeValue:
 		return string(val)
+	case *NumberRangeValue:
+		return formatNumberBounds(val.Bounds)
+	case *TextPatternValue:
+		if val.TypeName != "" {
+			return val.TypeName
+		}
+		if val.Pattern != nil {
+			return strconv.Quote(val.Pattern.raw)
+		}
+		return "text pattern"
 	default:
 		return fmt.Sprintf("%v", val)
 	}
@@ -187,6 +210,16 @@ func formatUnionOption(opt Value) string {
 		return strconv.Quote(o)
 	case BaseTypeValue:
 		return string(o)
+	case *NumberRangeValue:
+		return formatNumberBounds(o.Bounds)
+	case *TextPatternValue:
+		if o.TypeName != "" {
+			return o.TypeName
+		}
+		if o.Pattern != nil {
+			return strconv.Quote(o.Pattern.raw)
+		}
+		return "text pattern"
 	case *RecordValue:
 		if o.IsPrototype {
 			return o.TypeName

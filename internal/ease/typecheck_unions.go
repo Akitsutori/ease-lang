@@ -14,17 +14,21 @@ const (
 	variantNumberLit
 	variantBaseType // "text" or "number"
 	variantRecord
+	variantNumberRange
+	variantTextPattern
 )
 
 type resolvedUnionVariant struct {
-	kind       unionVariantKind
-	strVal     string
-	numVal     float64
-	rawNum     string
-	baseType   string
-	recordName string
-	line       int
-	col        int
+	kind        unionVariantKind
+	strVal      string
+	numVal      float64
+	rawNum      string
+	baseType    string
+	recordName  string
+	bounds      []resolvedBound
+	textPattern *resolvedTextPattern
+	line        int
+	col         int
 }
 
 func (rv resolvedUnionVariant) key() string {
@@ -37,6 +41,13 @@ func (rv resolvedUnionVariant) key() string {
 		return "base:" + rv.baseType
 	case variantRecord:
 		return "rec:" + rv.recordName
+	case variantNumberRange:
+		return "range:" + formatNumberBounds(rv.bounds)
+	case variantTextPattern:
+		if rv.textPattern != nil {
+			return "pat:" + rv.textPattern.raw
+		}
+		return "pat:"
 	default:
 		return ""
 	}
@@ -55,6 +66,16 @@ func (rv resolvedUnionVariant) display() string {
 		return rv.baseType
 	case variantRecord:
 		return rv.recordName
+	case variantNumberRange:
+		return formatNumberBounds(rv.bounds)
+	case variantTextPattern:
+		if rv.textPattern != nil {
+			if rv.textPattern.name != "" {
+				return rv.textPattern.name
+			}
+			return strconv.Quote(rv.textPattern.raw)
+		}
+		return "text pattern"
 	default:
 		return "unknown"
 	}
@@ -73,6 +94,16 @@ func (rv resolvedUnionVariant) displayPlain() string {
 		return rv.baseType
 	case variantRecord:
 		return rv.recordName
+	case variantNumberRange:
+		return formatNumberBounds(rv.bounds)
+	case variantTextPattern:
+		if rv.textPattern != nil {
+			if rv.textPattern.name != "" {
+				return rv.textPattern.name
+			}
+			return rv.textPattern.raw
+		}
+		return "text pattern"
 	default:
 		return "unknown"
 	}
@@ -280,6 +311,90 @@ func (v *typeValidator) expandUnionVariantExpr(expr Expr, owner *UnionDecl, modP
 			)
 		}
 
+	case *NumberConstraintExpr:
+		bounds := make([]resolvedBound, 0, len(e.Bounds))
+		for _, b := range e.Bounds {
+			val, raw, ok := v.evalStaticBoundValue(b.Value, modPrefix)
+			if !ok {
+				return nil, newError(
+					"TypeError",
+					b.Line,
+					b.Col,
+					v.source,
+					fmt.Sprintf("Number bound in %q must be a numeric literal or constant", owner.Name),
+					"Use a number literal or 'def' constant, e.g. number >= 0 and <= 65535.",
+				)
+			}
+			bounds = append(bounds, resolvedBound{op: b.Op, val: val, raw: raw})
+		}
+		if !owner.Imported {
+			if err := validateNumberBoundsSatisfiable(bounds, line, col, v.source); err != nil {
+				return nil, err
+			}
+		}
+		return []resolvedUnionVariant{{
+			kind:   variantNumberRange,
+			bounds: bounds,
+			line:   line,
+			col:    col,
+		}}, nil
+
+	case *TextPatternExpr:
+		segs := make([]resolvedTextPatternSeg, 0, len(e.Segments))
+		for _, seg := range e.Segments {
+			if !seg.IsExpr {
+				segs = append(segs, resolvedTextPatternSeg{
+					isLiteral: true,
+					literal:   seg.Literal,
+				})
+				continue
+			}
+			subVariants, err := v.expandUnionVariantExpr(seg.TypeRef, owner, modPrefix, resolving)
+			if err != nil {
+				return nil, err
+			}
+			subName := ""
+			if id, ok := seg.TypeRef.(*IdentExpr); ok {
+				subName = id.Name
+			} else if fe, ok := seg.TypeRef.(*FieldExpr); ok {
+				if id, ok := fe.Target.(*IdentExpr); ok {
+					subName = id.Name + "." + fe.Field
+				}
+			}
+			for _, sv := range subVariants {
+				if sv.kind != variantStringLit && sv.kind != variantTextPattern {
+					return nil, newError(
+						"TypeError",
+						seg.Line,
+						seg.Col,
+						v.source,
+						fmt.Sprintf("Text pattern segment %q in %q can only reference string-literal unions or other text pattern types (found %s)", subName, owner.Name, sv.display()),
+						"Use a string-literal union (e.g. def Digit = \"0\" | \"1\" | ...) or another text pattern type.",
+					)
+				}
+			}
+			segs = append(segs, resolvedTextPatternSeg{
+				isLiteral:   false,
+				subName:     subName,
+				subVariants: subVariants,
+				repeat:      seg.Repeat,
+			})
+		}
+		patName := owner.Name
+		if modPrefix != "" && !strings.Contains(patName, ".") {
+			patName = modPrefix + "." + patName
+		}
+		return []resolvedUnionVariant{{
+			kind: variantTextPattern,
+			textPattern: &resolvedTextPattern{
+				name: patName,
+				raw:  e.Raw,
+				segs: segs,
+			},
+			line: line,
+			col:  col,
+		}}, nil
+
 	case *FieldExpr:
 		if id, ok := e.Target.(*IdentExpr); ok {
 			if _, isMod := v.modules[id.Name]; isMod {
@@ -322,9 +437,10 @@ func (v *typeValidator) expandUnionVariantExpr(expr Expr, owner *UnionDecl, modP
 func (v *typeValidator) validateFlattenedUnion(u *UnionDecl, variants []resolvedUnionVariant) error {
 	// Guardrail 2: No duplicate members (also catches duplicates after flattening).
 	seen := make(map[string]resolvedUnionVariant, len(variants))
-	hasText := false
-	hasNumber := false
+	var hasText, hasNumber bool
 	var recordVariants []resolvedUnionVariant
+	var rangeVariants []resolvedUnionVariant
+	var patternVariants []resolvedUnionVariant
 
 	for _, vr := range variants {
 		k := vr.key()
@@ -339,39 +455,70 @@ func (v *typeValidator) validateFlattenedUnion(u *UnionDecl, variants []resolved
 			)
 		}
 		seen[k] = vr
-		if vr.kind == variantBaseType {
+		switch vr.kind {
+		case variantBaseType:
 			if vr.baseType == "text" {
 				hasText = true
 			} else if vr.baseType == "number" {
 				hasNumber = true
 			}
-		} else if vr.kind == variantRecord {
+		case variantRecord:
 			recordVariants = append(recordVariants, vr)
+		case variantNumberRange:
+			rangeVariants = append(rangeVariants, vr)
+		case variantTextPattern:
+			patternVariants = append(patternVariants, vr)
 		}
 	}
 
-	// Guardrail 1: No redundancy ('OK' is already covered by 'text', numbers by 'number').
-	if hasText || hasNumber {
-		for _, vr := range variants {
-			if hasText && vr.kind == variantStringLit {
-				return newError(
-					"TypeError",
-					vr.line,
-					vr.col,
-					v.source,
-					fmt.Sprintf("'%s' is already covered by 'text'", vr.displayPlain()),
-					fmt.Sprintf("Remove %s or remove 'text' from union %q.", vr.display(), u.Name),
-				)
+	// Guardrail 1: No redundancy ('OK' is already covered by 'text', numbers by 'number', literals by ranges/patterns).
+	for _, vr := range variants {
+		if hasText && (vr.kind == variantStringLit || vr.kind == variantTextPattern) {
+			return newError(
+				"TypeError",
+				vr.line,
+				vr.col,
+				v.source,
+				fmt.Sprintf("'%s' is already covered by 'text'", vr.displayPlain()),
+				fmt.Sprintf("Remove %s or remove 'text' from union %q.", vr.display(), u.Name),
+			)
+		}
+		if hasNumber && (vr.kind == variantNumberLit || vr.kind == variantNumberRange) {
+			return newError(
+				"TypeError",
+				vr.line,
+				vr.col,
+				v.source,
+				fmt.Sprintf("'%s' is already covered by 'number'", vr.displayPlain()),
+				fmt.Sprintf("Remove %s or remove 'number' from union %q.", vr.display(), u.Name),
+			)
+		}
+		if vr.kind == variantNumberLit {
+			for _, rv := range rangeVariants {
+				if matchNumberBounds(vr.numVal, rv.bounds) {
+					return newError(
+						"TypeError",
+						vr.line,
+						vr.col,
+						v.source,
+						fmt.Sprintf("%s is already covered by %s", vr.display(), rv.display()),
+						fmt.Sprintf("Remove %s or adjust %s in union %q.", vr.display(), rv.display(), u.Name),
+					)
+				}
 			}
-			if hasNumber && vr.kind == variantNumberLit {
-				return newError(
-					"TypeError",
-					vr.line,
-					vr.col,
-					v.source,
-					fmt.Sprintf("'%s' is already covered by 'number'", vr.displayPlain()),
-					fmt.Sprintf("Remove %s or remove 'number' from union %q.", vr.display(), u.Name),
-				)
+		}
+		if vr.kind == variantStringLit {
+			for _, pv := range patternVariants {
+				if matchTextPattern(vr.strVal, pv.textPattern) {
+					return newError(
+						"TypeError",
+						vr.line,
+						vr.col,
+						v.source,
+						fmt.Sprintf("%s is already covered by %s", vr.display(), pv.display()),
+						fmt.Sprintf("Remove %s from union %q.", vr.display(), u.Name),
+					)
+				}
 			}
 		}
 	}
@@ -701,6 +848,10 @@ func (v *typeValidator) mergeExprIntoSchema(s *fieldSchema, expr Expr, defaultWi
 						s.records = make(map[string]bool)
 					}
 					s.records[vr.recordName] = true
+				case variantNumberRange:
+					s.numRanges = append(s.numRanges, vr.bounds)
+				case variantTextPattern:
+					s.textPatterns = append(s.textPatterns, vr.textPattern)
 				}
 			}
 			return
@@ -710,6 +861,19 @@ func (v *typeValidator) mergeExprIntoSchema(s *fieldSchema, expr Expr, defaultWi
 			return
 		}
 		s.isDynamic = true
+	case *NumberConstraintExpr:
+		var bounds []resolvedBound
+		for _, b := range e.Bounds {
+			if val, raw, ok := v.evalStaticBoundValue(b.Value, ""); ok {
+				bounds = append(bounds, resolvedBound{op: b.Op, val: val, raw: raw})
+			} else {
+				s.anyNumber = true
+				return
+			}
+		}
+		s.numRanges = append(s.numRanges, bounds)
+	case *TextPatternExpr:
+		s.anyText = true
 	default:
 		s.isDynamic = true
 	}
@@ -769,20 +933,60 @@ func (v *typeValidator) schemasOverlap(s1, s2 fieldSchema, visiting map[string]b
 		}
 		return false
 	}
-	if (s1.anyText && s2.anyText) || (s1.anyText && len(s2.strLits) > 0) || (s2.anyText && len(s1.strLits) > 0) {
+	if (s1.anyText && s2.anyText) || (s1.anyText && len(s2.strLits) > 0) || (s2.anyText && len(s1.strLits) > 0) ||
+		(s1.anyText && len(s2.textPatterns) > 0) || (s2.anyText && len(s1.textPatterns) > 0) {
 		return true
 	}
 	for k := range s1.strLits {
 		if s2.strLits[k] {
 			return true
 		}
+		for _, p2 := range s2.textPatterns {
+			if matchTextPattern(k, p2) {
+				return true
+			}
+		}
 	}
-	if (s1.anyNumber && s2.anyNumber) || (s1.anyNumber && len(s2.numLits) > 0) || (s2.anyNumber && len(s1.numLits) > 0) {
+	for k := range s2.strLits {
+		for _, p1 := range s1.textPatterns {
+			if matchTextPattern(k, p1) {
+				return true
+			}
+		}
+	}
+	for _, p1 := range s1.textPatterns {
+		for _, p2 := range s2.textPatterns {
+			if textPatternsOverlap(p1, p2) {
+				return true
+			}
+		}
+	}
+	if (s1.anyNumber && s2.anyNumber) || (s1.anyNumber && len(s2.numLits) > 0) || (s2.anyNumber && len(s1.numLits) > 0) ||
+		(s1.anyNumber && len(s2.numRanges) > 0) || (s2.anyNumber && len(s1.numRanges) > 0) {
 		return true
 	}
 	for k := range s1.numLits {
 		if s2.numLits[k] {
 			return true
+		}
+		for _, r2 := range s2.numRanges {
+			if matchNumberBounds(k, r2) {
+				return true
+			}
+		}
+	}
+	for k := range s2.numLits {
+		for _, r1 := range s1.numRanges {
+			if matchNumberBounds(k, r1) {
+				return true
+			}
+		}
+	}
+	for _, r1 := range s1.numRanges {
+		for _, r2 := range s2.numRanges {
+			if numberRangesOverlap(r1, r2) {
+				return true
+			}
 		}
 	}
 	for r1 := range s1.records {
@@ -801,12 +1005,18 @@ func (v *typeValidator) variantCoveredByUnion(tv resolvedUnionVariant, uVariants
 			return true
 		}
 		if uv.kind == variantBaseType {
-			if uv.baseType == "text" && tv.kind == variantStringLit {
+			if uv.baseType == "text" && (tv.kind == variantStringLit || tv.kind == variantTextPattern) {
 				return true
 			}
-			if uv.baseType == "number" && tv.kind == variantNumberLit {
+			if uv.baseType == "number" && (tv.kind == variantNumberLit || tv.kind == variantNumberRange) {
 				return true
 			}
+		}
+		if uv.kind == variantNumberRange && tv.kind == variantNumberLit && matchNumberBounds(tv.numVal, uv.bounds) {
+			return true
+		}
+		if uv.kind == variantTextPattern && tv.kind == variantStringLit && matchTextPattern(tv.strVal, uv.textPattern) {
+			return true
 		}
 	}
 	return false
@@ -1102,6 +1312,9 @@ func (v *typeValidator) checkUnionLiteralComparison(ex *BinaryExpr) error {
 			return nil
 		}
 		if vr.kind == variantStringLit && vr.strVal == rightStr.Value {
+			return nil
+		}
+		if vr.kind == variantTextPattern && matchTextPattern(rightStr.Value, vr.textPattern) {
 			return nil
 		}
 		allowedDisplay = append(allowedDisplay, vr.display())

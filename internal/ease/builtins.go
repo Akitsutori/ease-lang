@@ -587,7 +587,7 @@ func (ev *Evaluator) callBuiltin(name string, args []Value, line, col int) (Valu
 		}
 		switch c := args[0].(type) {
 		case *SequenceValue:
-			if !isNumericList(c) {
+			if !isNumericListForEnv(c, ev.global) {
 				return nil, true, newError("TypeError", line, col, ev.source, fmt.Sprintf("sum requires a numeric container, got %s", describeListOrType(args[0])), "Pass a numeric sequence, set, or bag to 'sum'.")
 			}
 			total := 0.0
@@ -597,7 +597,7 @@ func (ev *Evaluator) callBuiltin(name string, args []Value, line, col int) (Valu
 			})
 			return total, true, nil
 		case *SetValue:
-			if c.ElemType != "" && c.ElemType != "number" {
+			if c.ElemType != "" && !isNumericElemType(c.ElemType, ev.global) {
 				return nil, true, newError("TypeError", line, col, ev.source, fmt.Sprintf("sum requires a set of numbers, got set of %s", c.ElemType), "Pass a numeric set to 'sum'.")
 			}
 			total := 0.0
@@ -610,7 +610,7 @@ func (ev *Evaluator) callBuiltin(name string, args []Value, line, col int) (Valu
 			}
 			return total, true, nil
 		case *BagValue:
-			if c.ElemType != "" && c.ElemType != "number" {
+			if c.ElemType != "" && !isNumericElemType(c.ElemType, ev.global) {
 				return nil, true, newError("TypeError", line, col, ev.source, fmt.Sprintf("sum requires a bag of numbers, got bag of %s", c.ElemType), "Pass a numeric bag to 'sum'.")
 			}
 			total := 0.0
@@ -623,10 +623,10 @@ func (ev *Evaluator) callBuiltin(name string, args []Value, line, col int) (Valu
 			}
 			return total, true, nil
 		case *GridValue:
-			if c.ElemType != "" && c.ElemType != "number" {
+			if c.ElemType != "" && !isNumericElemType(c.ElemType, ev.global) {
 				return nil, true, newError("TypeError", line, col, ev.source, fmt.Sprintf("sum requires a grid of numbers, got grid of %s", c.ElemType), "Pass a numeric grid to 'sum'.")
 			}
-			if !isNumericList(c.Cells) {
+			if !isNumericListForEnv(c.Cells, ev.global) {
 				return nil, true, newError("TypeError", line, col, ev.source, "sum requires a grid of numbers", "Pass a numeric grid to 'sum'.")
 			}
 			total := 0.0
@@ -652,7 +652,7 @@ func (ev *Evaluator) callBuiltin(name string, args []Value, line, col int) (Valu
 		}
 		switch c := args[0].(type) {
 		case *SequenceValue:
-			if !isNumericList(c) {
+			if !isNumericListForEnv(c, ev.global) {
 				return nil, true, newError("TypeError", line, col, ev.source, fmt.Sprintf("avg requires a sequence of numbers, got %s", describeListOrType(args[0])), "Pass a non-empty numeric sequence, e.g. avg (sequence 10, 20).")
 			}
 			if c.Len() == 0 {
@@ -665,7 +665,7 @@ func (ev *Evaluator) callBuiltin(name string, args []Value, line, col int) (Valu
 			})
 			return total / float64(c.Len()), true, nil
 		case *SetValue:
-			if c.ElemType != "" && c.ElemType != "number" {
+			if c.ElemType != "" && !isNumericElemType(c.ElemType, ev.global) {
 				return nil, true, newError("TypeError", line, col, ev.source, fmt.Sprintf("avg requires a set of numbers, got set of %s", c.ElemType), "Pass a non-empty numeric set to 'avg'.")
 			}
 			if c.Len() == 0 {
@@ -681,7 +681,7 @@ func (ev *Evaluator) callBuiltin(name string, args []Value, line, col int) (Valu
 			}
 			return total / float64(c.Len()), true, nil
 		case *BagValue:
-			if c.ElemType != "" && c.ElemType != "number" {
+			if c.ElemType != "" && !isNumericElemType(c.ElemType, ev.global) {
 				return nil, true, newError("TypeError", line, col, ev.source, fmt.Sprintf("avg requires a bag of numbers, got bag of %s", c.ElemType), "Pass a non-empty numeric bag to 'avg'.")
 			}
 			if c.Len() == 0 {
@@ -697,10 +697,10 @@ func (ev *Evaluator) callBuiltin(name string, args []Value, line, col int) (Valu
 			}
 			return total / float64(c.Len()), true, nil
 		case *GridValue:
-			if c.ElemType != "" && c.ElemType != "number" {
+			if c.ElemType != "" && !isNumericElemType(c.ElemType, ev.global) {
 				return nil, true, newError("TypeError", line, col, ev.source, fmt.Sprintf("avg requires a grid of numbers, got grid of %s", c.ElemType), "Pass a numeric grid to 'avg'.")
 			}
-			if !isNumericList(c.Cells) {
+			if !isNumericListForEnv(c.Cells, ev.global) {
 				return nil, true, newError("TypeError", line, col, ev.source, "avg requires a grid of numbers", "Pass a numeric grid to 'avg'.")
 			}
 			total := 0.0
@@ -744,7 +744,7 @@ func (ev *Evaluator) callBuiltin(name string, args []Value, line, col int) (Valu
 		if lv.Len() == 0 {
 			return NewSequence(lv.ElemType), true, nil
 		}
-		if isNumericList(lv) {
+		if isNumericListForEnv(lv, ev.global) {
 			nums := make([]float64, lv.Len())
 			lv.ForEach(func(i int, el Value) bool {
 				nums[i] = el.(float64)
@@ -757,7 +757,7 @@ func (ev *Evaluator) callBuiltin(name string, args []Value, line, col int) (Valu
 			}
 			return NewSequence("number", out...), true, nil
 		}
-		if isTextList(lv) {
+		if isTextListForEnv(lv, ev.global) {
 			strs := make([]string, lv.Len())
 			lv.ForEach(func(i int, el Value) bool {
 				strs[i] = el.(string)
@@ -879,7 +879,7 @@ func (ev *Evaluator) callBuiltin(name string, args []Value, line, col int) (Valu
 		}
 		lv, ok1 := args[0].(*SequenceValue)
 		sep, ok2 := args[1].(string)
-		if !ok1 || !isTextList(lv) || !ok2 {
+		if !ok1 || !isTextListForEnv(lv, ev.global) || !ok2 {
 			return nil, true, newError("TypeError", line, col, ev.source, fmt.Sprintf("join requires a sequence of text and a text separator, got %s and %s", describeListOrType(args[0]), TypeName(args[1])), "Example: join (sequence \"a\", \"b\") \"-\"")
 		}
 		strs := make([]string, lv.Len())
@@ -1551,6 +1551,62 @@ func easeValueToJSON(v Value) any {
 	default:
 		return x
 	}
+}
+
+func isNumericElemType(elemType string, env *Env) bool {
+	if elemType == "number" {
+		return true
+	}
+	if u, ok := lookupUnion(env, elemType); ok && u != nil && len(u.Values) > 0 {
+		for _, ov := range u.Values {
+			switch ov.(type) {
+			case float64, *NumberRangeValue:
+			case BaseTypeValue:
+				if ov != BaseTypeValue("number") {
+					return false
+				}
+			default:
+				return false
+			}
+		}
+		return true
+	}
+	return false
+}
+
+func isTextElemType(elemType string, env *Env) bool {
+	if elemType == "text" {
+		return true
+	}
+	if u, ok := lookupUnion(env, elemType); ok && u != nil && len(u.Values) > 0 {
+		for _, ov := range u.Values {
+			switch ov.(type) {
+			case string, *TextPatternValue:
+			case BaseTypeValue:
+				if ov != BaseTypeValue("text") {
+					return false
+				}
+			default:
+				return false
+			}
+		}
+		return true
+	}
+	return false
+}
+
+func isNumericListForEnv(lv *SequenceValue, env *Env) bool {
+	if lv.ElemType != "" {
+		return isNumericElemType(lv.ElemType, env)
+	}
+	return isNumericList(lv)
+}
+
+func isTextListForEnv(lv *SequenceValue, env *Env) bool {
+	if lv.ElemType != "" {
+		return isTextElemType(lv.ElemType, env)
+	}
+	return isTextList(lv)
 }
 
 func isNumericList(lv *SequenceValue) bool {

@@ -25,14 +25,16 @@ type modTypeInfo struct {
 }
 
 type fieldSchema struct {
-	anyText   bool
-	anyNumber bool
-	strLits   map[string]bool
-	numLits   map[float64]bool
-	records   map[string]bool
-	isList    bool
-	listElem  string
-	isDynamic bool
+	anyText      bool
+	anyNumber    bool
+	strLits      map[string]bool
+	numLits      map[float64]bool
+	numRanges    [][]resolvedBound
+	textPatterns []*resolvedTextPattern
+	records      map[string]bool
+	isList       bool
+	listElem     string
+	isDynamic    bool
 }
 
 type varTypeState struct {
@@ -329,6 +331,7 @@ func validateProgramTypesWithOptions(prog *Program, source string, allowInternal
 			return err
 		}
 	}
+	v.computeRequiredRecordFields(prog)
 
 	sortedConsts, err := toposortConsts(prog.Body, source)
 	if err != nil {
@@ -999,6 +1002,10 @@ func (v *typeValidator) staticTypeKind(st varTypeState, genericRecordLabel bool)
 			cur = "number"
 		case variantBaseType:
 			cur = vr.baseType
+		case variantNumberRange:
+			cur = "number"
+		case variantTextPattern:
+			cur = "text"
 		case variantRecord:
 			if genericRecordLabel {
 				cur = "record"
@@ -1118,12 +1125,22 @@ func (v *typeValidator) inferExprTypeState(e Expr) varTypeState {
 		}
 		return varTypeState{containerKind: cKind, listElemType: "any"}
 	case *IdentExpr:
+		if ex.Name == "number" || ex.Name == "text" {
+			return varTypeState{exactNonRecord: true, exactBaseType: ex.Name}
+		}
 		if v.defs[ex.Name] != nil {
 			return varTypeState{exactRecord: ex.Name}
 		}
 		if st, ok := v.lookupVar(ex.Name); ok {
 			return st.clone()
 		}
+		if _, isUnion := v.resolvedUnions[ex.Name]; isUnion {
+			return varTypeState{unionName: ex.Name}
+		}
+	case *NumberConstraintExpr:
+		return varTypeState{exactNonRecord: true, exactBaseType: "number"}
+	case *TextPatternExpr:
+		return varTypeState{exactNonRecord: true, exactBaseType: "text"}
 	case *WithExpr:
 		baseSt := v.inferExprTypeState(ex.Base)
 		if baseSt.exactRecord != "" {
@@ -1696,6 +1713,9 @@ func (v *typeValidator) checkExpr(e Expr) error {
 	}
 	switch ex := e.(type) {
 	case *CastExpr:
+		if err := v.checkNotRequiredRecordPrototype(ex.Target); err != nil {
+			return err
+		}
 		if _, isTargetCast := ex.Target.(*CastExpr); isTargetCast {
 			return newError(
 				"TypeError",
@@ -2089,6 +2109,14 @@ func (v *typeValidator) checkExpr(e Expr) error {
 		}
 		if !v.inErrorTestExpr && len(ex.Rows) > 0 && v.defs[ex.ElemType] != nil {
 			for _, row := range ex.Rows {
+				for _, upd := range row {
+					if err := v.checkNotRequiredRecordPrototype(upd.Value); err != nil {
+						return err
+					}
+				}
+				if err := v.checkRecordRequiredFieldsSet(ex.ElemType, row, ex.Line, ex.Col); err != nil {
+					return err
+				}
 				if err := v.checkRecordWithUpdates(ex.ElemType, row, ex.Line, ex.Col); err != nil {
 					return err
 				}
@@ -2106,6 +2134,9 @@ func (v *typeValidator) checkExpr(e Expr) error {
 				return err
 			}
 			if err := v.checkNotVoidValue(el); err != nil {
+				return err
+			}
+			if err := v.checkNotRequiredRecordPrototype(el); err != nil {
 				return err
 			}
 			if !v.inErrorTestExpr && (cKind == "set" || cKind == "bag") {
@@ -2263,6 +2294,15 @@ func (v *typeValidator) checkExpr(e Expr) error {
 
 	case *FieldExpr:
 		if err := v.checkExpr(ex.Target); err != nil {
+			return err
+		}
+		if id, ok := ex.Target.(*IdentExpr); ok {
+			if _, isMod := v.modules[id.Name]; isMod {
+				// Module-qualified reference (`mod.Type` or `mod.const`).
+			} else if err := v.checkNotRequiredRecordPrototype(ex.Target); err != nil {
+				return err
+			}
+		} else if err := v.checkNotRequiredRecordPrototype(ex.Target); err != nil {
 			return err
 		}
 		if v.inErrorTestExpr {
@@ -2553,8 +2593,16 @@ func (v *typeValidator) checkExpr(e Expr) error {
 			if err := v.checkNotVoidValue(upd.Value); err != nil {
 				return err
 			}
+			if err := v.checkNotRequiredRecordPrototype(upd.Value); err != nil {
+				return err
+			}
 		}
 		if !v.inErrorTestExpr && baseSt.exactRecord != "" && v.defs[baseSt.exactRecord] != nil {
+			if v.isRecordPrototypeExpr(ex.Base) {
+				if err := v.checkRecordRequiredFieldsSet(baseSt.exactRecord, ex.Updates, ex.Line, ex.Col); err != nil {
+					return err
+				}
+			}
 			return v.checkRecordWithUpdates(baseSt.exactRecord, ex.Updates, ex.Line, ex.Col)
 		}
 
@@ -3053,6 +3101,17 @@ func (v *typeValidator) checkExpr(e Expr) error {
 	case *SwarmLoopExpr:
 		return v.checkSwarmLoopExpr(ex)
 
+	case *NumberConstraintExpr:
+		for _, b := range ex.Bounds {
+			if err := v.checkExpr(b.Value); err != nil {
+				return err
+			}
+		}
+		return nil
+
+	case *TextPatternExpr:
+		return nil
+
 	case *InboxExpr:
 		if ex.ElemType == "csv" || ex.ElemType == "bytes" {
 			return newError(
@@ -3372,7 +3431,13 @@ func (v *typeValidator) checkExpr(e Expr) error {
 		if !v.inErrorTestExpr && ex.Module == "" && (ex.Callee == "sum" || ex.Callee == "avg") && len(ex.Args) >= 1 {
 			argSt := v.inferExprTypeState(ex.Args[0])
 			isParamAny := argSt.listElemType == "any" && v.exprDependsOnUnspecializedParam(ex.Args[0])
-			if (!isParamAny && argSt.listElemType != "" && argSt.listElemType != "number") || argSt.exactRecord != "" {
+			isNumericElem := argSt.listElemType == "number"
+			if !isNumericElem && argSt.listElemType != "" {
+				if uVars, ok := v.resolveUnionVariantsByName(argSt.listElemType); ok && v.unionContainsOnlyBaseType(uVars, "number") {
+					isNumericElem = true
+				}
+			}
+			if (!isParamAny && argSt.listElemType != "" && !isNumericElem) || argSt.exactRecord != "" {
 				return newError(
 					"TypeError",
 					ex.Line,
@@ -4614,8 +4679,52 @@ func (v *typeValidator) checkRecordWithUpdates(recName string, updates []WithFie
 			}
 		}
 
-		// 2. Plain default-typed fields (number, text, list).
+		// 2. Plain default-typed or inline-constrained fields (number, text, list, bounds, patterns).
 		switch defEx := f.Default.(type) {
+		case *NumberConstraintExpr:
+			if variants, err := v.expandUnionVariantExpr(defEx, &UnionDecl{Name: recName + "." + f.Name}, "", make(map[string]bool)); err == nil && len(variants) > 0 {
+				label := recName + "." + f.Name
+				if err := v.checkValueAgainstUnionVariants(upd.Value, valSt, variants, label, line, col); err != nil {
+					return err
+				}
+				if err := v.checkNonLiteralMatchesUnion(upd.Value, valSt, variants, label, line, col); err != nil {
+					return err
+				}
+			}
+		case *TextPatternExpr:
+			if variants, err := v.expandUnionVariantExpr(defEx, &UnionDecl{Name: recName + "." + f.Name}, "", make(map[string]bool)); err == nil && len(variants) > 0 {
+				label := recName + "." + f.Name
+				if err := v.checkValueAgainstUnionVariants(upd.Value, valSt, variants, label, line, col); err != nil {
+					return err
+				}
+				if err := v.checkNonLiteralMatchesUnion(upd.Value, valSt, variants, label, line, col); err != nil {
+					return err
+				}
+			}
+		case *IdentExpr:
+			if defEx.Name == "number" {
+				if (valSt.exactBaseType != "" && valSt.exactBaseType != "number") || valSt.exactRecord != "" || valSt.listElemType != "" || valSt.inboxElemType != "" {
+					return newError(
+						"TypeError",
+						line,
+						col,
+						v.source,
+						fmt.Sprintf("Field '%s.%s' expected number, got %s", recName, f.Name, v.staticConcreteType(valSt)),
+						fmt.Sprintf("Assign a number to field %q.", f.Name),
+					)
+				}
+			} else if defEx.Name == "text" {
+				if (valSt.exactBaseType != "" && valSt.exactBaseType != "text") || valSt.exactRecord != "" || valSt.listElemType != "" || valSt.inboxElemType != "" {
+					return newError(
+						"TypeError",
+						line,
+						col,
+						v.source,
+						fmt.Sprintf("Field '%s.%s' expected text, got %s", recName, f.Name, v.staticConcreteType(valSt)),
+						fmt.Sprintf("Assign text to field %q.", f.Name),
+					)
+				}
+			}
 		case *NumberExpr:
 			if (valSt.exactBaseType != "" && valSt.exactBaseType != "number") || valSt.exactRecord != "" || valSt.listElemType != "" || valSt.inboxElemType != "" {
 				return newError(
@@ -4693,10 +4802,51 @@ func (v *typeValidator) checkRecordWithUpdates(recName string, updates []WithFie
 	return nil
 }
 
+func (v *typeValidator) resolveStaticScalarValue(e Expr) (isStr bool, strVal string, isNum bool, numVal float64, rawNum string) {
+	return v.resolveStaticScalarValueSeen(e, make(map[string]bool))
+}
+
+func (v *typeValidator) resolveStaticScalarValueSeen(e Expr, seen map[string]bool) (isStr bool, strVal string, isNum bool, numVal float64, rawNum string) {
+	switch ex := e.(type) {
+	case *StringExpr:
+		return true, ex.Value, false, 0, ""
+	case *NumberExpr:
+		return false, "", true, ex.Value, ex.Raw
+	case *UnaryExpr:
+		if ex.Op == "-" {
+			_, _, ok, nv, rn := v.resolveStaticScalarValueSeen(ex.Right, seen)
+			if ok {
+				return false, "", true, -nv, "-" + rn
+			}
+		}
+	case *IdentExpr:
+		if seen[ex.Name] {
+			return false, "", false, 0, ""
+		}
+		if cExpr, isConst := v.constExprs[ex.Name]; isConst {
+			seen[ex.Name] = true
+			defer delete(seen, ex.Name)
+			return v.resolveStaticScalarValueSeen(cExpr, seen)
+		}
+	case *FieldExpr:
+		if id, ok := ex.Target.(*IdentExpr); ok {
+			if mod, isMod := v.modules[id.Name]; isMod {
+				if cExpr, isConst := mod.consts[ex.Field]; isConst {
+					return v.resolveStaticScalarValueSeen(cExpr, seen)
+				}
+			}
+		}
+	}
+	return false, "", false, 0, ""
+}
+
 func (v *typeValidator) checkValueAgainstUnionVariants(valExpr Expr, valSt varTypeState, variants []resolvedUnionVariant, label string, line, col int) error {
-	if s, ok := valExpr.(*StringExpr); ok {
+	isStr, strVal, isNum, numVal, rawNum := v.resolveStaticScalarValue(valExpr)
+	if isStr {
 		for _, vr := range variants {
-			if (vr.kind == variantBaseType && vr.baseType == "text") || (vr.kind == variantStringLit && vr.strVal == s.Value) {
+			if (vr.kind == variantBaseType && vr.baseType == "text") ||
+				(vr.kind == variantStringLit && vr.strVal == strVal) ||
+				(vr.kind == variantTextPattern && matchTextPattern(strVal, vr.textPattern)) {
 				return nil
 			}
 		}
@@ -4709,13 +4859,15 @@ func (v *typeValidator) checkValueAgainstUnionVariants(valExpr Expr, valSt varTy
 			line,
 			col,
 			v.source,
-			fmt.Sprintf("Invalid value %q for %s (%s)", s.Value, label, strings.Join(allowed, " | ")),
+			fmt.Sprintf("Invalid value %q for %s (%s)", strVal, label, strings.Join(allowed, " | ")),
 			fmt.Sprintf("Valid values for %s: %s.", label, strings.Join(allowed, " | ")),
 		)
 	}
-	if n, ok := valExpr.(*NumberExpr); ok {
+	if isNum {
 		for _, vr := range variants {
-			if (vr.kind == variantBaseType && vr.baseType == "number") || (vr.kind == variantNumberLit && vr.numVal == n.Value) {
+			if (vr.kind == variantBaseType && vr.baseType == "number") ||
+				(vr.kind == variantNumberLit && vr.numVal == numVal) ||
+				(vr.kind == variantNumberRange && matchNumberBounds(numVal, vr.bounds)) {
 				return nil
 			}
 		}
@@ -4728,7 +4880,7 @@ func (v *typeValidator) checkValueAgainstUnionVariants(valExpr Expr, valSt varTy
 			line,
 			col,
 			v.source,
-			fmt.Sprintf("Invalid value %s for %s (%s)", n.Raw, label, strings.Join(allowed, " | ")),
+			fmt.Sprintf("Invalid value %s for %s (%s)", rawNum, label, strings.Join(allowed, " | ")),
 			fmt.Sprintf("Valid values for %s: %s.", label, strings.Join(allowed, " | ")),
 		)
 	}
@@ -5388,11 +5540,21 @@ func unionVariantsSubset(sub, sup []resolvedUnionVariant) bool {
 					matched = sv.baseType == pv.baseType
 				case variantRecord:
 					matched = sv.recordName == pv.recordName
+				case variantNumberRange:
+					matched = sv.key() == pv.key()
+				case variantTextPattern:
+					matched = sv.key() == pv.key()
 				}
 			} else if pv.kind == variantBaseType {
-				if (sv.kind == variantStringLit && pv.baseType == "text") || (sv.kind == variantNumberLit && pv.baseType == "number") {
+				if (sv.kind == variantStringLit || sv.kind == variantTextPattern) && pv.baseType == "text" {
+					matched = true
+				} else if (sv.kind == variantNumberLit || sv.kind == variantNumberRange) && pv.baseType == "number" {
 					matched = true
 				}
+			} else if pv.kind == variantNumberRange && sv.kind == variantNumberLit && matchNumberBounds(sv.numVal, pv.bounds) {
+				matched = true
+			} else if pv.kind == variantTextPattern && sv.kind == variantStringLit && matchTextPattern(sv.strVal, pv.textPattern) {
+				matched = true
 			}
 			if matched {
 				break
@@ -5728,6 +5890,183 @@ func (v *typeValidator) checkNotBareMapEntry(e Expr) error {
 			v.source,
 			"Cannot use map iteration entry 'it' directly as a value",
 			"Access 'it.key' or 'it.value' instead of bare 'it'.",
+		)
+	}
+	return v.checkNotRequiredRecordPrototype(e)
+}
+
+func (v *typeValidator) computeRequiredRecordFields(prog *Program) {
+	changed := true
+	for changed {
+		changed = false
+		for _, d := range prog.Defs {
+			if d.Imported {
+				continue
+			}
+			for i := range d.Fields {
+				if d.Fields[i].Required {
+					continue
+				}
+				if v.fieldExprHasNoDefault(d.Fields[i]) {
+					d.Fields[i].Required = true
+					changed = true
+				}
+			}
+		}
+	}
+}
+
+func (v *typeValidator) fieldExprHasNoDefault(f DefField) bool {
+	if len(f.Allowed) > 0 {
+		return v.exprHasNoDefault(f.Allowed[0])
+	}
+	return v.exprHasNoDefault(f.Default)
+}
+
+func (v *typeValidator) exprHasNoDefault(e Expr) bool {
+	if e == nil {
+		return false
+	}
+	switch ex := e.(type) {
+	case *NumberConstraintExpr, *TextPatternExpr:
+		return true
+	case *IdentExpr:
+		if ex.Name == "number" || ex.Name == "text" {
+			return true
+		}
+		if v.defs[ex.Name] != nil {
+			return v.hasRequiredFields(ex.Name)
+		}
+		if variants, ok := v.resolvedUnions[ex.Name]; ok && len(variants) > 0 {
+			return v.unionVariantHasNoDefault(variants[0])
+		}
+	case *FieldExpr:
+		if id, ok := ex.Target.(*IdentExpr); ok {
+			qual := id.Name + "." + ex.Field
+			if v.defs[qual] != nil {
+				return v.hasRequiredFields(qual)
+			}
+			if variants, ok := v.resolvedUnions[qual]; ok && len(variants) > 0 {
+				return v.unionVariantHasNoDefault(variants[0])
+			}
+		}
+	}
+	return false
+}
+
+func (v *typeValidator) unionVariantHasNoDefault(vr resolvedUnionVariant) bool {
+	switch vr.kind {
+	case variantBaseType, variantNumberRange, variantTextPattern:
+		return true
+	case variantRecord:
+		return v.hasRequiredFields(vr.recordName)
+	default:
+		return false
+	}
+}
+
+func (v *typeValidator) hasRequiredFields(recName string) bool {
+	d := v.defs[recName]
+	if d == nil {
+		return false
+	}
+	for _, f := range d.Fields {
+		if f.Required {
+			return true
+		}
+	}
+	return false
+}
+
+func (v *typeValidator) requiredFieldNames(recName string) []string {
+	d := v.defs[recName]
+	if d == nil {
+		return nil
+	}
+	var names []string
+	for _, f := range d.Fields {
+		if f.Required {
+			names = append(names, f.Name)
+		}
+	}
+	return names
+}
+
+func (v *typeValidator) isRecordPrototypeExpr(e Expr) bool {
+	switch ex := e.(type) {
+	case *IdentExpr:
+		if _, isVar := v.lookupVar(ex.Name); isVar {
+			return false
+		}
+		return v.defs[ex.Name] != nil
+	case *FieldExpr:
+		if id, ok := ex.Target.(*IdentExpr); ok {
+			if _, isMod := v.modules[id.Name]; isMod {
+				return v.defs[id.Name+"."+ex.Field] != nil
+			}
+		}
+	}
+	return false
+}
+
+func (v *typeValidator) checkRecordRequiredFieldsSet(recName string, updates []WithFieldUpdate, line, col int) error {
+	d := v.defs[recName]
+	if d == nil {
+		return nil
+	}
+	set := make(map[string]bool, len(updates))
+	for _, u := range updates {
+		set[u.Name] = true
+	}
+	var missing []string
+	for _, f := range d.Fields {
+		if f.Required && !set[f.Name] {
+			missing = append(missing, f.Name)
+		}
+	}
+	if len(missing) > 0 {
+		return newError(
+			"TypeError",
+			line,
+			col,
+			v.source,
+			fmt.Sprintf("%s is missing required field(s): %s", recName, strings.Join(missing, ", ")),
+			fmt.Sprintf("Set all required fields in '%s with %s = ...'.", recName, missing[0]),
+		)
+	}
+	return nil
+}
+
+func (v *typeValidator) checkNotRequiredRecordPrototype(e Expr) error {
+	if e == nil || v.inErrorTestExpr {
+		return nil
+	}
+	var recName string
+	switch ex := e.(type) {
+	case *IdentExpr:
+		if _, isVar := v.lookupVar(ex.Name); !isVar && v.defs[ex.Name] != nil {
+			recName = ex.Name
+		}
+	case *FieldExpr:
+		if id, ok := ex.Target.(*IdentExpr); ok {
+			if _, isMod := v.modules[id.Name]; isMod {
+				qual := id.Name + "." + ex.Field
+				if v.defs[qual] != nil {
+					recName = qual
+				}
+			}
+		}
+	}
+	if recName != "" && v.hasRequiredFields(recName) {
+		line, col := e.Pos()
+		req := v.requiredFieldNames(recName)
+		return newError(
+			"TypeError",
+			line,
+			col,
+			v.source,
+			fmt.Sprintf("Record %q has required field(s) (%s) and cannot be used without 'with'", recName, strings.Join(req, ", ")),
+			fmt.Sprintf("Instantiate it with '%s with %s = ...'.", recName, req[0]),
 		)
 	}
 	return nil

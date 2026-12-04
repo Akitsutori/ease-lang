@@ -59,11 +59,12 @@ type FuncDecl struct {
 
 // DefField defines a field and its default value (plus optional union allowed values) inside a `def <name> ... end` record.
 type DefField struct {
-	Line    int
-	Col     int
-	Name    string
-	Default Expr
-	Allowed []Expr
+	Line     int
+	Col      int
+	Name     string
+	Default  Expr
+	Allowed  []Expr
+	Required bool
 }
 
 // DefDecl defines a data record/prototype with `def <name> ... end`.
@@ -621,3 +622,38 @@ type TakeStmt struct {
 }
 
 func (*TakeStmt) stmtNode() {}
+
+// NumberBound represents a single comparison bound on `number`, e.g. `>= 0` or `<= 65535`.
+type NumberBound struct {
+	Line  int
+	Col   int
+	Op    string // "<", "<=", ">", ">="
+	Value Expr
+}
+
+// NumberConstraintExpr represents a constrained number domain type `number <op> <val> [and <op> <val>]*`.
+type NumberConstraintExpr struct {
+	posInfo
+	Bounds []NumberBound
+}
+
+func (*NumberConstraintExpr) exprNode() {}
+
+// TextPatternSegment represents one literal or `{SubType[: N]}` piece of a text pattern type.
+type TextPatternSegment struct {
+	Line    int
+	Col     int
+	IsExpr  bool
+	Literal string
+	TypeRef Expr
+	Repeat  int
+}
+
+// TextPatternExpr represents a structured text domain type `"...{Type[: N]}..."`.
+type TextPatternExpr struct {
+	posInfo
+	Raw      string
+	Segments []TextPatternSegment
+}
+
+func (*TextPatternExpr) exprNode() {}

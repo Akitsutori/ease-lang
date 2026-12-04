@@ -1,0 +1,298 @@
+package ease
+
+import (
+	"io"
+	"strings"
+	"testing"
+)
+
+func runEaseTestSource(t *testing.T, src string) {
+	t.Helper()
+	rep, err := RunChecks(src)
+	if err != nil {
+		t.Fatalf("RunChecks failed: %v", err)
+	}
+	if rep.Failed > 0 {
+		for _, r := range rep.Results {
+			if !r.Passed {
+				t.Fatalf("test %q failed: %s", r.TestTitle, r.Message)
+			}
+		}
+	}
+}
+
+func TestConstrainedNumberTypes(t *testing.T) {
+	src := `
+def Cents = number >= 0
+def Port = number >= 1 and <= 65535
+def TaxRate = number >= 0 and <= 1
+
+def Money
+	cents    = Cents
+	currency = "EUR" | "USD"
+end
+
+to parse_port raw returns Port
+	-> raw as Port or 8080
+end
+
+to add_cents a b returns Cents
+	-> (a + b) as Cents or 0
+end
+
+test "Constrained number domain types"
+	m = Money with cents = 250
+	expect m.cents is 250
+	expect m.currency is "EUR"
+	expect m.cents is Cents
+	expect (-5) is not Cents
+	expect 0 is Cents
+	expect 65535 is Port
+	expect 65536 is not Port
+	expect 0.19 is TaxRate
+
+	expect parse_port "443" is 443
+	expect parse_port "0" is 8080
+	expect parse_port "99999" is 8080
+	expect parse_port "abc" is 8080
+
+	expect ("-1" as Cents) is error
+	expect ("-1" as Cents or 0) is 0
+	expect add_cents 100 50 is 150
+
+	xs = sequence of Cents
+	xs = append xs 10
+	xs = append xs 20
+	expect sum xs is 30
+	expect avg xs is 15
+
+	raw_ok = '{"cents": 500, "currency": "USD"}' as json
+	parsed_ok = raw_ok as Money
+	expect parsed_ok.cents is 500
+
+	raw_bad = '{"cents": -5, "currency": "USD"}' as json
+	expect (raw_bad as Money) is error
+end
+`
+	runEaseTestSource(t, src)
+}
+
+func TestConstrainedNumberStaticErrors(t *testing.T) {
+	cases := []struct {
+		name string
+		src  string
+		want string
+	}{
+		{
+			name: "out_of_bounds_with_literal",
+			src:  "def Cents = number >= 0\ndef Money\n  cents = Cents\nend\nm = Money with cents = -5\n",
+			want: "Invalid value -5",
+		},
+		{
+			name: "out_of_bounds_fallback",
+			src:  "def Port = number >= 1 and <= 65535\np = \"abc\" as Port or 0\n",
+			want: "Fallback 0 is not a valid value",
+		},
+		{
+			name: "impossible_range",
+			src:  "def Bad = number > 10 and < 5\n",
+			want: "Impossible number range",
+		},
+		{
+			name: "redundant_number_union",
+			src:  "def Cents = number >= 0\ndef U = Cents | number\n",
+			want: "already covered by 'number'",
+		},
+		{
+			name: "redundant_literal_in_range_union",
+			src:  "def Cents = number >= 0\ndef U = Cents | 5\n",
+			want: "already covered by",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := EvalProgram(tc.src, io.Discard)
+			if err == nil {
+				t.Fatalf("expected error containing %q, got nil", tc.want)
+			}
+			if !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("expected error containing %q, got %v", tc.want, err)
+			}
+		})
+	}
+}
+
+func TestTextPatternDomainTypes(t *testing.T) {
+	src := `
+def CardLast4  = "{Digit: 4}"
+def PostalCode = "{Country}-{Digit: 5}"
+def IsoDate    = "{Digit: 4}-{Digit: 2}-{Digit: 2}"
+def MaskedCard = "****-{CardLast4}"
+def Digit      = "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9"
+def Country    = "DE" | "AT" | "CH"
+def PartyId    = CardLast4 | "guest"
+
+def Card
+	last4  = CardLast4
+	holder = text
+end
+
+to extract_card line returns PartyId
+	-> match line
+		"card:{c as CardLast4}" -> c
+		"guest" -> "guest"
+		else -> "guest"
+	end
+end
+
+test "Text pattern domain types"
+	c = Card with last4 = "0042", holder = ""
+	expect c.last4 is "0042"
+	expect c.last4 is CardLast4
+	expect "0O42" is not CardLast4
+	expect "-123" is not CardLast4
+	expect "1.23" is not CardLast4
+	expect "DE-38100" is PostalCode
+	expect "FR-38100" is not PostalCode
+	expect "2026-12-04" is IsoDate
+	expect "****-0042" is MaskedCard
+	expect "{c.last4}" is "0042"
+
+	expect extract_card "card:0042" is "0042"
+	expect extract_card "card:0O42" is "guest"
+	expect extract_card "card:-123" is "guest"
+
+	expect ("0O42" as CardLast4) is error
+	expect ("0O42" as CardLast4 or "0000") is "0000"
+
+	s = set of CardLast4
+	s = include s "0042"
+	expect contains s "0042"
+
+	raw_m = '{"0042": 100}' as json
+	m = raw_m as map of number by CardLast4
+	expect get m "0042" is 100
+end
+`
+	runEaseTestSource(t, src)
+}
+
+func TestTextPatternStaticErrors(t *testing.T) {
+	cases := []struct {
+		name string
+		src  string
+		want string
+	}{
+		{
+			name: "invalid_literal_in_with",
+			src:  "def Digit = \"0\" | \"1\" | \"2\" | \"3\" | \"4\" | \"5\" | \"6\" | \"7\" | \"8\" | \"9\"\ndef CardLast4 = \"{Digit: 4}\"\ndef Card\n  last4 = CardLast4\nend\nc = Card with last4 = \"0O42\"\n",
+			want: "Invalid value \"0O42\"",
+		},
+		{
+			name: "invalid_fallback_for_pattern",
+			src:  "def Digit = \"0\" | \"1\" | \"2\" | \"3\" | \"4\" | \"5\" | \"6\" | \"7\" | \"8\" | \"9\"\ndef CardLast4 = \"{Digit: 4}\"\nx = \"bad\" as CardLast4 or \"nope\"\n",
+			want: "Fallback \"nope\" is not a valid value",
+		},
+		{
+			name: "cyclic_text_pattern",
+			src:  "def A = \"{B: 1}\"\ndef B = \"{A: 1}\"\n",
+			want: "Cyclic reference",
+		},
+		{
+			name: "indistinguishable_range_records_in_union",
+			src:  "def A\n  v = number >= 0\nend\ndef B\n  v = number >= 10\nend\ndef U = A | B\n",
+			want: "indistinguishable",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := EvalProgram(tc.src, io.Discard)
+			if err == nil {
+				t.Fatalf("expected error containing %q, got nil", tc.want)
+			}
+			if !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("expected error containing %q, got %v", tc.want, err)
+			}
+		})
+	}
+}
+
+func TestRequiredFieldsInDefRecords(t *testing.T) {
+	src := `
+def Cents = number >= 0
+
+def Money
+	cents    = Cents
+	currency = "EUR" | "USD"
+end
+
+def Invoice
+	id    = number
+	total = Money
+end
+
+test "Required fields and cloning"
+	m1 = Money with cents = 100
+	m2 = m1 with currency = "USD"
+	expect m2.cents is 100
+	expect m2.currency is "USD"
+
+	inv = Invoice with id = 1, total = m1
+	expect inv.id is 1
+	expect inv.total.cents is 100
+
+	empty_seq = sequence of Money
+	expect size empty_seq is 0
+
+	rows = sequence of Money with
+		cents = 10
+		cents = 20, currency = "USD"
+	end
+	expect size rows is 2
+end
+`
+	runEaseTestSource(t, src)
+
+	errCases := []struct {
+		name string
+		src  string
+		want string
+	}{
+		{
+			name: "bare_required_record",
+			src:  "def Money\n  cents = number\nend\nm = Money\n",
+			want: "cannot be used without 'with'",
+		},
+		{
+			name: "missing_required_field_in_with",
+			src:  "def Money\n  cents = number\n  currency = \"EUR\" | \"USD\"\nend\nm = Money with currency = \"USD\"\n",
+			want: "missing required field(s): cents",
+		},
+		{
+			name: "missing_required_field_in_typed_sequence",
+			src:  "def Money\n  cents = number\n  currency = \"EUR\" | \"USD\"\nend\nxs = sequence of Money with\n  currency = \"USD\"\nend\n",
+			want: "missing required field(s): cents",
+		},
+		{
+			name: "bare_required_record_in_grid_fill",
+			src:  "def Money\n  cents = number\nend\ng = grid width 2 height 2 of Money\n",
+			want: "cannot be used without 'with'",
+		},
+		{
+			name: "wrong_type_for_bare_text_field",
+			src:  "def Card\n  holder = text\nend\nc = Card with holder = 123\n",
+			want: "expected text, got number",
+		},
+	}
+	for _, tc := range errCases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := EvalProgram(tc.src, io.Discard)
+			if err == nil {
+				t.Fatalf("expected error containing %q, got nil", tc.want)
+			}
+			if !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("expected error containing %q, got %v", tc.want, err)
+			}
+		})
+	}
+}

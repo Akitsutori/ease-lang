@@ -576,6 +576,7 @@ to run_window
         width  = 800
         height = 600
         title  = "Go with ease"
+        fps    = 60
     end
 
     pos_x = 400

@@ -463,6 +463,32 @@ func (ev *Evaluator) evalSequencePosUpdate(lv *SequenceValue, posExpr, valExpr E
 }
 
 func (ev *Evaluator) cloneRecordWithUpdates(rec *RecordValue, updates []WithFieldUpdate, env *Env) (*RecordValue, error) {
+	if rec.IsPrototype && len(rec.Required) > 0 {
+		set := make(map[string]bool, len(updates))
+		for _, upd := range updates {
+			set[upd.Name] = true
+		}
+		var missing []string
+		for _, fname := range rec.Order {
+			if rec.Required[fname] && !set[fname] {
+				missing = append(missing, fname)
+			}
+		}
+		if len(missing) > 0 {
+			line, col := 0, 0
+			if len(updates) > 0 {
+				line, col = updates[0].Line, updates[0].Col
+			}
+			return nil, newError(
+				"TypeError",
+				line,
+				col,
+				ev.source,
+				fmt.Sprintf("%s is missing required field(s): %s", rec.TypeName, strings.Join(missing, ", ")),
+				fmt.Sprintf("Set all required fields in '%s with %s = ...'.", rec.TypeName, missing[0]),
+			)
+		}
+	}
 	cloned := make(map[string]Value, len(rec.Fields))
 	for k, v := range rec.Fields {
 		cloned[k] = instantiateRecordValue(v)

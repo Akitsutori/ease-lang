@@ -1904,7 +1904,7 @@ end
 		},
 		{
 			name:    "screen:open is void",
-			src:     "import screen\nw = screen.screen\nev = inbox of screen.event\nx = screen:open w ev\n",
+			src:     "import screen\nw = screen.screen with fps = 60\nev = inbox of screen.event\nx = screen:open w ev\n",
 			wantSub: "'screen:open' does not return a value",
 		},
 		{
@@ -3200,17 +3200,17 @@ end
 		},
 		{
 			name:     "screen:clear cannot be assigned as a value",
-			src:      "import screen\nw = screen.screen\nx = screen:clear w \"black\"\n",
+			src:      "import screen\nw = screen.screen with fps = 60\nx = screen:clear w \"black\"\n",
 			wantSubs: []string{"TypeError", "screen:clear"},
 		},
 		{
 			name:     "screen:draw cannot be assigned as a value",
-			src:      "import screen\nw = screen.screen\nx = screen:draw w (screen.box)\n",
+			src:      "import screen\nw = screen.screen with fps = 60\nx = screen:draw w (screen.box)\n",
 			wantSubs: []string{"TypeError", "screen:draw"},
 		},
 		{
 			name:     "screen:draw rejects non-drawable primitive",
-			src:      "import screen\nw = screen.screen\nscreen:draw w 42\n",
+			src:      "import screen\nw = screen.screen with fps = 60\nscreen:draw w 42\n",
 			wantSubs: []string{"TypeError", "screen:draw"},
 		},
 	}

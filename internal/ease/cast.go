@@ -14,6 +14,14 @@ func valueMatchesUnionOption(v Value, opt Value) bool {
 	if bt, ok := opt.(BaseTypeValue); ok {
 		return matchesEaseType(v, string(bt))
 	}
+	if nr, ok := opt.(*NumberRangeValue); ok {
+		n, isNum := v.(float64)
+		return isNum && matchNumberBounds(n, nr.Bounds)
+	}
+	if tp, ok := opt.(*TextPatternValue); ok {
+		s, isStr := v.(string)
+		return isStr && matchTextPattern(s, tp.Pattern)
+	}
 	if recOpt, ok := opt.(*RecordValue); ok && recOpt.IsPrototype {
 		recVal, isRec := v.(*RecordValue)
 		return isRec && !recVal.IsPrototype && recVal.TypeName == recOpt.TypeName
@@ -376,6 +384,9 @@ func castScalarToUnion(targetVal Value, union *UnionValue, env *Env, typeName st
 				if bt, isBT := opt.(BaseTypeValue); isBT && string(bt) == "number" {
 					return n, nil
 				}
+				if nr, isNR := opt.(*NumberRangeValue); isNR && matchNumberBounds(n, nr.Bounds) {
+					return n, nil
+				}
 			}
 		}
 	}
@@ -388,7 +399,7 @@ func unionHasScalarOption(union *UnionValue) bool {
 	}
 	for _, opt := range union.Values {
 		switch o := opt.(type) {
-		case string, float64:
+		case string, float64, *NumberRangeValue, *TextPatternValue:
 			return true
 		case BaseTypeValue:
 			if string(o) == "text" || string(o) == "number" {
@@ -935,6 +946,9 @@ func coerceCSVOrUnionOptions(rawVal Value, opts []Value, env *Env, fieldPath str
 					if bt, isBT := opt.(BaseTypeValue); isBT && string(bt) == "number" {
 						return n, nil
 					}
+					if nr, isNR := opt.(*NumberRangeValue); isNR && matchNumberBounds(n, nr.Bounds) {
+						return n, nil
+					}
 				}
 			}
 		}
@@ -1359,7 +1373,9 @@ func coerceRawMapToTypedMap(targetVal Value, keyType, valType string, env *Env, 
 			return nil, fmt.Errorf("JSON map keys must be 'text' (or a text union), got %q", keyType)
 		}
 		for _, opt := range u.Values {
-			if _, isStr := opt.(string); !isStr && opt != BaseTypeValue("text") {
+			_, isStr := opt.(string)
+			_, isTP := opt.(*TextPatternValue)
+			if !isStr && !isTP && opt != BaseTypeValue("text") {
 				return nil, fmt.Errorf("JSON map keys must be 'text' (or a text union), got %q", keyType)
 			}
 		}

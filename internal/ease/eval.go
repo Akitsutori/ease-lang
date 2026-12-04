@@ -333,6 +333,16 @@ func (ev *Evaluator) RegisterDeclarations(prog *Program) error {
 			for _, a := range ex.Args {
 				collectDeps(a, ownerIdx)
 			}
+		case *TextPatternExpr:
+			for _, seg := range ex.Segments {
+				if seg.IsExpr {
+					collectDeps(seg.TypeRef, ownerIdx)
+				}
+			}
+		case *NumberConstraintExpr:
+			for _, b := range ex.Bounds {
+				collectDeps(b.Value, ownerIdx)
+			}
 		}
 	}
 	for i, it := range localItems {
@@ -397,9 +407,13 @@ func (ev *Evaluator) RegisterDeclarations(prog *Program) error {
 			def := item.def
 			fields := make(map[string]Value, len(def.Fields))
 			allowed := make(map[string][]Value)
+			required := make(map[string]bool)
 			order := make([]string, 0, len(def.Fields))
 			for _, f := range def.Fields {
 				order = append(order, f.Name)
+				if f.Required {
+					required[f.Name] = true
+				}
 				if len(f.Allowed) > 0 {
 					var opts []Value
 					for _, optExpr := range f.Allowed {
@@ -411,6 +425,13 @@ func (ev *Evaluator) RegisterDeclarations(prog *Program) error {
 					}
 					allowed[f.Name] = opts
 					fields[f.Name] = defaultValueForUnionOption(opts[0])
+					continue
+				}
+				if id, isId := f.Default.(*IdentExpr); isId && (id.Name == "number" || id.Name == "text") {
+					bt := BaseTypeValue(id.Name)
+					allowed[f.Name] = []Value{bt}
+					fields[f.Name] = defaultValueForUnionOption(bt)
+					required[f.Name] = true
 					continue
 				}
 				val, err := ev.EvalExpr(f.Default, ev.global)
@@ -428,12 +449,25 @@ func (ev *Evaluator) RegisterDeclarations(prog *Program) error {
 					}
 					continue
 				}
+				if _, isNR := val.(*NumberRangeValue); isNR {
+					allowed[f.Name] = []Value{val}
+					fields[f.Name] = nil
+					required[f.Name] = true
+					continue
+				}
+				if _, isTP := val.(*TextPatternValue); isTP {
+					allowed[f.Name] = []Value{val}
+					fields[f.Name] = nil
+					required[f.Name] = true
+					continue
+				}
 				fields[f.Name] = instantiateRecordValue(val)
 			}
 			ev.global.Define(def.Name, &RecordValue{
 				TypeName:    def.Name,
 				Fields:      fields,
 				Allowed:     allowed,
+				Required:    required,
 				Order:       order,
 				IsPrototype: true,
 			}, false)
@@ -446,6 +480,16 @@ func (ev *Evaluator) RegisterDeclarations(prog *Program) error {
 					return err
 				}
 				vals = append(vals, vItems...)
+			}
+			if len(vals) == 1 {
+				if tp, ok := vals[0].(*TextPatternValue); ok && tp != nil {
+					tp.TypeName = u.Name
+					if tp.Pattern != nil {
+						tp.Pattern.name = u.Name
+					}
+				} else if nr, ok := vals[0].(*NumberRangeValue); ok && nr != nil {
+					nr.TypeName = u.Name
+				}
 			}
 			ev.global.Define(u.Name, &UnionValue{
 				TypeName: u.Name,
@@ -538,6 +582,8 @@ func (ev *Evaluator) evalUnionVariantExpr(expr Expr, env *Env) ([]Value, error) 
 
 func defaultValueForUnionOption(opt Value) Value {
 	switch o := opt.(type) {
+	case *NumberRangeValue, *TextPatternValue:
+		return nil
 	case BaseTypeValue:
 		if o == "number" {
 			return float64(0)
@@ -2362,6 +2408,55 @@ func (ev *Evaluator) EvalExpr(expr Expr, env *Env) (Value, error) {
 		return ev.evalSwarmLoop(e, env)
 	case *InboxExpr:
 		return ev.evalInboxExpr(e)
+	case *NumberConstraintExpr:
+		bounds := make([]resolvedBound, 0, len(e.Bounds))
+		for _, b := range e.Bounds {
+			val, err := ev.EvalExpr(b.Value, env)
+			if err != nil {
+				return nil, err
+			}
+			n, ok := val.(float64)
+			if !ok {
+				return nil, newError("TypeError", b.Line, b.Col, ev.source, "Number constraint bound must evaluate to a number", "Use a numeric literal or constant.")
+			}
+			bounds = append(bounds, resolvedBound{op: b.Op, val: n})
+		}
+		return &NumberRangeValue{Bounds: bounds}, nil
+	case *TextPatternExpr:
+		segs := make([]resolvedTextPatternSeg, 0, len(e.Segments))
+		for _, seg := range e.Segments {
+			if !seg.IsExpr {
+				segs = append(segs, resolvedTextPatternSeg{
+					isLiteral: true,
+					literal:   seg.Literal,
+				})
+				continue
+			}
+			optVals, err := ev.evalUnionVariantExpr(seg.TypeRef, env)
+			if err != nil {
+				return nil, err
+			}
+			subVariants := make([]resolvedUnionVariant, 0, len(optVals))
+			for _, ov := range optVals {
+				switch v := ov.(type) {
+				case string:
+					subVariants = append(subVariants, resolvedUnionVariant{kind: variantStringLit, strVal: v})
+				case *TextPatternValue:
+					subVariants = append(subVariants, resolvedUnionVariant{kind: variantTextPattern, textPattern: v.Pattern})
+				}
+			}
+			segs = append(segs, resolvedTextPatternSeg{
+				isLiteral:   false,
+				subVariants: subVariants,
+				repeat:      seg.Repeat,
+			})
+		}
+		return &TextPatternValue{
+			Pattern: &resolvedTextPattern{
+				raw:  e.Raw,
+				segs: segs,
+			},
+		}, nil
 	}
 
 	line, col := expr.Pos()

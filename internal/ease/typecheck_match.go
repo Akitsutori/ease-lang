@@ -106,7 +106,7 @@ func (v *typeValidator) validateAndBindMatchPattern(pat MatchPattern, scope *typ
 			if variants, ok := v.resolvedUnions[seg.CastType]; ok {
 				hasScalar := false
 				for _, vr := range variants {
-					if vr.kind == variantStringLit || vr.kind == variantNumberLit || (vr.kind == variantBaseType && (vr.baseType == "text" || vr.baseType == "number")) {
+					if vr.kind == variantStringLit || vr.kind == variantNumberLit || vr.kind == variantNumberRange || vr.kind == variantTextPattern || (vr.kind == variantBaseType && (vr.baseType == "text" || vr.baseType == "number")) {
 						hasScalar = true
 						break
 					}
@@ -440,7 +440,21 @@ func (v *typeValidator) unifyScalarTypeStates(states []varTypeState) varTypeStat
 		return varTypeState{containerKind: first.effectiveContainerKind(), listElemType: first.listElemType}
 	}
 	if commonConcrete == "text" || commonConcrete == "number" {
-		return varTypeState{exactNonRecord: true, exactBaseType: commonConcrete}
+		var mergedKnown []resolvedUnionVariant
+		allHaveFinite := true
+		for _, st := range states {
+			fv := v.finiteVariantsOf(st)
+			if len(fv) == 0 {
+				allHaveFinite = false
+				break
+			}
+			mergedKnown = mergeVariantSlices(mergedKnown, fv)
+		}
+		out := varTypeState{exactNonRecord: true, exactBaseType: commonConcrete}
+		if allHaveFinite && len(mergedKnown) > 0 {
+			out.knownVariants = mergedKnown
+		}
+		return out
 	}
 	if allNonRec {
 		return varTypeState{exactNonRecord: true}

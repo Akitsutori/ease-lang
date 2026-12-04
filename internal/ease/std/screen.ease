@@ -1,6 +1,6 @@
 # std/screen.ease
 
-def fps_mode = number | "unlimited"
+def fps_mode = number > 0 | "unlimited"
 
 def screen
     width  = 800

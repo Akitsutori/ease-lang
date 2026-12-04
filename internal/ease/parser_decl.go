@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -354,6 +355,7 @@ func (p *Parser) parseProgram() (*Program, error) {
 		p.skipNewlines()
 	}
 
+	p.resolveDefTextPatterns(prog)
 	return prog, nil
 }
 
@@ -606,10 +608,328 @@ func (p *Parser) isUnionDelimiter(t TokenType) bool {
 	}
 }
 
+func isComparisonOp(t TokenType) bool {
+	return t == TOK_LT || t == TOK_LTE || t == TOK_GT || t == TOK_GTE
+}
+
+func (p *Parser) parseNumberConstraint() (Expr, error) {
+	numTok := p.advance() // consume `number`
+	var bounds []NumberBound
+	for isComparisonOp(p.current().Type) {
+		opTok := p.advance()
+		valExpr, err := p.parseUnary()
+		if err != nil {
+			return nil, err
+		}
+		bounds = append(bounds, NumberBound{
+			Line:  opTok.Line,
+			Col:   opTok.Col,
+			Op:    opTok.Lexeme,
+			Value: valExpr,
+		})
+		if !p.match(TOK_AND) {
+			break
+		}
+		if !isComparisonOp(p.current().Type) {
+			tok := p.current()
+			return nil, newError(
+				"SyntaxError",
+				tok.Line,
+				tok.Col,
+				p.source,
+				fmt.Sprintf("Expected comparison operator (<, <=, >, >=) after 'and' in number constraint, got %q", tok.Lexeme),
+				"Example: def Port = number >= 1 and <= 65535",
+			)
+		}
+	}
+	return &NumberConstraintExpr{
+		posInfo: posInfo{Line: numTok.Line, Col: numTok.Col},
+		Bounds:  bounds,
+	}, nil
+}
+
+func (p *Parser) parseDefInterpOrPattern() (Expr, bool, error) {
+	tok := p.current()
+	segments := make([]TextPatternSegment, 0, len(tok.Segments))
+	var rawBuilder strings.Builder
+	hasRepeat := false
+	hasGeneralExpr := false
+
+	for _, seg := range tok.Segments {
+		if !seg.IsExpr {
+			rawBuilder.WriteString(seg.Text)
+			if seg.Text != "" {
+				segments = append(segments, TextPatternSegment{
+					Line:    seg.Line,
+					Col:     seg.Col,
+					IsExpr:  false,
+					Literal: seg.Text,
+				})
+			}
+			continue
+		}
+
+		rawBuilder.WriteByte('{')
+		rawBuilder.WriteString(seg.Text)
+		rawBuilder.WriteByte('}')
+
+		subTokens, err := NewLexer(seg.Text).Tokenize()
+		if err != nil {
+			if eErr, ok := err.(*EaseError); ok {
+				errLine, errCol := offsetSourcePos(eErr.Line, eErr.Col, seg.Line, seg.Col)
+				return nil, false, newError("SyntaxError", errLine, errCol, p.source, eErr.Message, eErr.Hint)
+			}
+			return nil, false, err
+		}
+		offsetTokenPositions(subTokens, seg.Line, seg.Col)
+		subParser := &Parser{
+			tokens:        subTokens,
+			source:        p.source,
+			depth:         p.depth,
+			funcArities:   p.funcArities,
+			moduleArities: p.moduleArities,
+		}
+
+		var typeRef Expr
+		if subParser.check(TOK_IDENT) {
+			idTok := subParser.advance()
+			typeRef = &IdentExpr{posInfo: posInfo{Line: idTok.Line, Col: idTok.Col}, Name: idTok.Lexeme}
+			if subParser.match(TOK_DOT) && subParser.check(TOK_IDENT) {
+				fldTok := subParser.advance()
+				typeRef = &FieldExpr{
+					posInfo: posInfo{Line: idTok.Line, Col: idTok.Col},
+					Target:  typeRef,
+					Field:   fldTok.Lexeme,
+				}
+			}
+		}
+
+		if typeRef != nil && subParser.match(TOK_COLON) {
+			hasRepeat = true
+			numTok := subParser.current()
+			if numTok.Type != TOK_NUMBER {
+				return nil, false, newError(
+					"SyntaxError",
+					numTok.Line,
+					numTok.Col,
+					p.source,
+					fmt.Sprintf("Expected positive integer repeat count after ':' in text pattern, got %q", numTok.Lexeme),
+					"Example: def CardLast4 = \"{Digit: 4}\"",
+				)
+			}
+			subParser.advance()
+			n, convErr := strconv.Atoi(numTok.Lexeme)
+			if convErr != nil || n < 1 {
+				return nil, false, newError(
+					"SyntaxError",
+					numTok.Line,
+					numTok.Col,
+					p.source,
+					fmt.Sprintf("Text pattern repeat count after ':' must be a positive integer (>= 1), got %q", numTok.Lexeme),
+					"Example: def CardLast4 = \"{Digit: 4}\"",
+				)
+			}
+			if !subParser.check(TOK_EOF) {
+				extra := subParser.current()
+				return nil, false, newError(
+					"SyntaxError",
+					extra.Line,
+					extra.Col,
+					p.source,
+					fmt.Sprintf("Unexpected %q in text pattern segment", extra.Lexeme),
+					"Use '{Type}' or '{Type: N}' in text pattern definitions.",
+				)
+			}
+			segments = append(segments, TextPatternSegment{
+				Line:    seg.Line,
+				Col:     seg.Col,
+				IsExpr:  true,
+				TypeRef: typeRef,
+				Repeat:  n,
+			})
+			continue
+		}
+
+		if typeRef == nil || !subParser.check(TOK_EOF) {
+			hasGeneralExpr = true
+			continue
+		}
+
+		segments = append(segments, TextPatternSegment{
+			Line:    seg.Line,
+			Col:     seg.Col,
+			IsExpr:  true,
+			TypeRef: typeRef,
+			Repeat:  1,
+		})
+	}
+
+	if hasRepeat {
+		if hasGeneralExpr {
+			return nil, false, newError(
+				"SyntaxError",
+				tok.Line,
+				tok.Col,
+				p.source,
+				"Cannot mix type repetition '{Type: N}' with value expressions in 'def'",
+				"Use only type references (e.g. \"{Country}-{Digit: 5}\") for text pattern types.",
+			)
+		}
+		p.advance() // consume TOK_INTERP_STRING
+		return &TextPatternExpr{
+			posInfo:  posInfo{Line: tok.Line, Col: tok.Col},
+			Raw:      rawBuilder.String(),
+			Segments: segments,
+		}, false, nil
+	}
+
+	expr, err := p.parseExpr()
+	return expr, false, err
+}
+
+func interpToTextPatternIfTypeRefs(e Expr, knownTypes map[string]bool) (*TextPatternExpr, bool) {
+	interp, ok := e.(*InterpStringExpr)
+	if !ok {
+		return nil, false
+	}
+	var segs []TextPatternSegment
+	var rawBuilder strings.Builder
+	hasTypeRef := false
+	for _, part := range interp.Parts {
+		if !part.IsExpr {
+			rawBuilder.WriteString(part.Text)
+			if part.Text != "" {
+				segs = append(segs, TextPatternSegment{
+					Line:    interp.Line,
+					Col:     interp.Col,
+					IsExpr:  false,
+					Literal: part.Text,
+				})
+			}
+			continue
+		}
+		switch pt := part.Expr.(type) {
+		case *IdentExpr:
+			if !knownTypes[pt.Name] {
+				return nil, false
+			}
+			hasTypeRef = true
+			rawBuilder.WriteByte('{')
+			rawBuilder.WriteString(pt.Name)
+			rawBuilder.WriteByte('}')
+			segs = append(segs, TextPatternSegment{
+				Line:    pt.Line,
+				Col:     pt.Col,
+				IsExpr:  true,
+				TypeRef: pt,
+				Repeat:  1,
+			})
+		case *FieldExpr:
+			id, ok := pt.Target.(*IdentExpr)
+			if !ok || !knownTypes[id.Name+"."+pt.Field] {
+				return nil, false
+			}
+			hasTypeRef = true
+			rawBuilder.WriteByte('{')
+			rawBuilder.WriteString(id.Name + "." + pt.Field)
+			rawBuilder.WriteByte('}')
+			segs = append(segs, TextPatternSegment{
+				Line:    pt.Line,
+				Col:     pt.Col,
+				IsExpr:  true,
+				TypeRef: pt,
+				Repeat:  1,
+			})
+		default:
+			return nil, false
+		}
+	}
+	if !hasTypeRef {
+		return nil, false
+	}
+	l, c := interp.Pos()
+	return &TextPatternExpr{
+		posInfo:  posInfo{Line: l, Col: c},
+		Raw:      rawBuilder.String(),
+		Segments: segs,
+	}, true
+}
+
+func (p *Parser) resolveDefTextPatterns(prog *Program) {
+	if prog == nil {
+		return
+	}
+	knownTypes := make(map[string]bool, len(prog.Unions))
+	for _, u := range prog.Unions {
+		knownTypes[u.Name] = true
+	}
+	for _, imp := range prog.Imports {
+		if imp.ModuleProg == nil {
+			continue
+		}
+		alias := imp.Alias
+		if alias == "" {
+			alias = imp.Name
+		}
+		for _, u := range imp.ModuleProg.Unions {
+			knownTypes[alias+"."+u.Name] = true
+		}
+	}
+
+	changed := true
+	for changed {
+		changed = false
+		keptBody := prog.Body[:0]
+		for _, st := range prog.Body {
+			if cs, ok := st.(*ConstDeclStmt); ok {
+				if pat, isPat := interpToTextPatternIfTypeRefs(cs.Value, knownTypes); isPat {
+					prog.Unions = append(prog.Unions, &UnionDecl{
+						posInfo:  cs.posInfo,
+						Name:     cs.Name,
+						Variants: []Expr{pat},
+					})
+					knownTypes[cs.Name] = true
+					changed = true
+					continue
+				}
+			}
+			keptBody = append(keptBody, st)
+		}
+		prog.Body = keptBody
+	}
+
+	for _, d := range prog.Defs {
+		for i := range d.Fields {
+			if pat, isPat := interpToTextPatternIfTypeRefs(d.Fields[i].Default, knownTypes); isPat {
+				d.Fields[i].Default = pat
+			}
+			for j := range d.Fields[i].Allowed {
+				if pat, isPat := interpToTextPatternIfTypeRefs(d.Fields[i].Allowed[j], knownTypes); isPat {
+					d.Fields[i].Allowed[j] = pat
+				}
+			}
+		}
+	}
+	for _, u := range prog.Unions {
+		for j := range u.Variants {
+			if pat, isPat := interpToTextPatternIfTypeRefs(u.Variants[j], knownTypes); isPat {
+				u.Variants[j] = pat
+			}
+		}
+	}
+}
+
 func (p *Parser) parseUnionOrFieldExpr() (Expr, bool, error) {
+	if p.check(TOK_NUMBER_KW) && isComparisonOp(p.peekNext().Type) {
+		expr, err := p.parseNumberConstraint()
+		return expr, false, err
+	}
 	if (p.check(TOK_TEXT) || p.check(TOK_NUMBER_KW)) && p.isUnionDelimiter(p.peekNext().Type) {
 		tok := p.advance()
 		return &IdentExpr{posInfo: posInfo{Line: tok.Line, Col: tok.Col}, Name: tok.Lexeme}, true, nil
+	}
+	if p.check(TOK_INTERP_STRING) {
+		return p.parseDefInterpOrPattern()
 	}
 	expr, err := p.parseExpr()
 	return expr, false, err
@@ -665,6 +985,26 @@ func (p *Parser) parseDefOrUnion() (*DefDecl, *UnionDecl, Stmt, error) {
 				fmt.Sprintf("Constant 'def %s' cannot have bare type %q as value", nameTok.Lexeme, id.Name),
 				fmt.Sprintf("Use a concrete literal value or combine with '|' into a union (e.g. def %s = %s | ErrorRecord).", nameTok.Lexeme, id.Name),
 			)
+		}
+		if _, isNumC := first.(*NumberConstraintExpr); isNumC {
+			if err := p.expectStmtEnd("domain type definition"); err != nil {
+				return nil, nil, nil, err
+			}
+			return nil, &UnionDecl{
+				posInfo:  posInfo{Line: defTok.Line, Col: defTok.Col},
+				Name:     nameTok.Lexeme,
+				Variants: []Expr{first},
+			}, nil, nil
+		}
+		if _, isTextPat := first.(*TextPatternExpr); isTextPat {
+			if err := p.expectStmtEnd("text pattern definition"); err != nil {
+				return nil, nil, nil, err
+			}
+			return nil, &UnionDecl{
+				posInfo:  posInfo{Line: defTok.Line, Col: defTok.Col},
+				Name:     nameTok.Lexeme,
+				Variants: []Expr{first},
+			}, nil, nil
 		}
 		if err := p.expectStmtEnd("constant definition"); err != nil {
 			return nil, nil, nil, err
@@ -742,17 +1082,8 @@ func (p *Parser) parseDefOrUnion() (*DefDecl, *UnionDecl, Stmt, error) {
 					break
 				}
 			}
-		} else if isFieldBaseKw {
-			id := valExpr.(*IdentExpr)
-			return nil, nil, nil, newError(
-				"SyntaxError",
-				id.Line,
-				id.Col,
-				p.source,
-				fmt.Sprintf("Field '%s.%s' needs a default value or union, got bare type %q", nameTok.Lexeme, fieldTok.Lexeme, id.Name),
-				"Provide a concrete default value (e.g. name = \"\" or code = 0) or a union (e.g. val = text | ErrorRecord).",
-			)
 		}
+		_ = isFieldBaseKw
 		if err := p.expectStmtEnd("def field"); err != nil {
 			return nil, nil, nil, err
 		}
