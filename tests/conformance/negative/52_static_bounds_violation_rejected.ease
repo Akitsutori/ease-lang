@@ -1,0 +1,8 @@
+# expect: TypeError: Invalid value -5
+def Cents = number >= 0
+
+def Money
+    cents = Cents
+end
+
+m = Money with cents = -5

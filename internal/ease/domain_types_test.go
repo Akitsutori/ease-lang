@@ -296,3 +296,39 @@ end
 		})
 	}
 }
+
+func TestWasmDomainTypeTraps(t *testing.T) {
+	trapCases := []struct {
+		name string
+		src  string
+	}{
+		{
+			name: "dynamic_bounds_violation_in_with",
+			src:  "def Cents = number >= 0\ndef Money\n  cents = Cents\nend\nxs = sequence (-5)\nm = Money with cents = (first xs as Cents)\nsay m.cents\n",
+		},
+		{
+			name: "dynamic_pattern_violation_in_with",
+			src:  "def Digit = \"0\" | \"1\" | \"2\" | \"3\" | \"4\" | \"5\" | \"6\" | \"7\" | \"8\" | \"9\"\ndef CardLast4 = \"{Digit: 4}\"\ndef Card\n  last4 = CardLast4\nend\ns = \"0O\" + \"42\"\nc = Card with last4 = (s as CardLast4)\nsay c.last4\n",
+		},
+		{
+			name: "dynamic_cast_out_of_range",
+			src:  "def Port = number >= 1 and <= 65535\nto parse_it s returns Port\n  -> s as Port\nend\np = parse_it \"0\"\nsay p\n",
+		},
+		{
+			name: "dynamic_cast_invalid_pattern",
+			src:  "def Digit = \"0\" | \"1\" | \"2\" | \"3\" | \"4\" | \"5\" | \"6\" | \"7\" | \"8\" | \"9\"\ndef CardLast4 = \"{Digit: 4}\"\nto parse_it s returns CardLast4\n  -> s as CardLast4\nend\nc = parse_it \"0O42\"\nsay c\n",
+		},
+	}
+	for _, tc := range trapCases {
+		t.Run(tc.name, func(t *testing.T) {
+			wasmBytes, err := CompileProgramToWasm(tc.src, "")
+			if err != nil {
+				t.Fatalf("CompileProgramToWasm failed: %v", err)
+			}
+			_, rawOut, err := tryRunWasmInNode(t, wasmBytes, "[]", 100)
+			if err == nil {
+				t.Fatalf("expected WASM runtime trap/panic, but succeeded (output=%q)", rawOut)
+			}
+		})
+	}
+}

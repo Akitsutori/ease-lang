@@ -411,6 +411,19 @@ func formatExprStub(e Expr) string {
 		return ex.Name
 	case *FieldExpr:
 		return formatExprStub(ex.Target) + "." + ex.Field
+	case *UnaryExpr:
+		if ex.Op == "-" {
+			return "-" + formatExprStub(ex.Right)
+		}
+		return `""`
+	case *NumberConstraintExpr:
+		parts := make([]string, len(ex.Bounds))
+		for i, b := range ex.Bounds {
+			parts[i] = b.Op + " " + formatExprStub(b.Value)
+		}
+		return "number " + strings.Join(parts, " and ")
+	case *TextPatternExpr:
+		return strconv.Quote(ex.Raw)
 	default:
 		return `""`
 	}

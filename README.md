@@ -10,15 +10,15 @@ In many traditional programming languages, both humans and LLMs fall into predic
 
 ---
 ## Eliminating "Primitive Obsession" and Raw Booleans
-In EASE, raw boolean conditions (`1 > 0`) cannot even be stored in variables or printed. The runtime explicitly rejects them with a TypeError, advising you to define a domain union instead. 
-E.g. `def state = "free" | "occupied"` or `def ticket = "vip" | "standard" | "none"`. For both humans and LLMs, this forces state to be self-documenting and exhaustive. You don't pass mysterious `true/false` flags around, but pass explicit domain concepts instead. 
+In Ease, raw boolean conditions (`1 > 0`) cannot even be stored in variables or printed. The runtime explicitly rejects them with a TypeError, advising you to define a domain union instead. 
+E.g. `def State = "free" | "occupied"` or `def Ticket = "vip" | "standard" | "none"`. For both humans and LLMs, this forces state to be self-documenting and exhaustive. You don't pass mysterious `true/false` flags around, but pass explicit domain concepts instead. 
 
 ## Separation of Data and Logic (Nouns vs. Verbs)
 Data blueprints `def` are strictly logic-free, and records are immutable (updated via `with` copies). Functions (`to ... end`) are pure verbs with space-separated, arity-bound calls. 
 No parentheses, no commas, no brackets. By stripping away syntactic punctuation, the code reads like a direct chain of logical reasoning, reducing token noise for LLMs and cognitive load for humans.
 
 ## Strict Boundaries. Form vs. Meaning
-EASE separates _structural parsing_ from _domain validation_. External data (like JSON or CSV) must first be parsed into raw structure (`as json`) and then strictly validated against a `def` blueprint (`as api_user`), failing immediately if a required field is missing or a union variant is invalid. No silent defaults or hidden coercions. 
+Ease separates _structural parsing_ from _domain validation_. External data (like JSON or CSV) must first be parsed into raw structure (`as json`) and then strictly validated against a `def` blueprint (`as ApiUser`), failing immediately if a required field is missing or a union variant is invalid. No silent defaults or hidden coercions. 
 Once inside the system, business rules are expressed as clean, linear
 `if <cond> -> <result>` guards.
 
@@ -26,16 +26,99 @@ Once inside the system, business rules are expressed as clean, linear
 `test ... end` blocks with `expect ... is ...` and `expect ... is error` live right alongside the code. For an LLM generating code or a human refactoring it, the specification and the implementation occupy the exact same mental and textual space.
 
 ## Deterministic, Safe Concurrency
-Instead of shared-memory locks and race conditions, EASE models concurrency through explicit, typed message-passing (`inbox of <type>`, `put`, `take`, `spawn`) and isolated data-parallel workers (`swarm for each in`) that forbid mutating outer state.
+Instead of shared-memory locks and race conditions, Ease models concurrency through explicit, typed message-passing (`inbox of <type>`, `put`, `take`, `spawn`) and isolated data-parallel workers (`swarm for each in`) that forbid mutating outer state.
 
 ## One Canonical Way of Doing Things
-Ambiguity is the enemy of both human comprehension and LLM code generation. Whenever a language offers three ways to write a loop, two ways toProject a list, or optional punctuation, models mix them up and humans waste energy on style debates. Ease enforces **one canonical syntax per concept**: single-line projections (`for each in xs -> expr`), explicit multi-line statement blocks (`... end`), and distinct verbs for distinct intents (`insert` vs. `update`, `size` vs. `count`). Good habits are made easy; bad habits are made syntactically impossible.
+Ambiguity harms both humans and LLMs. Whenever a language offers three ways to write a loop, two ways to project a list, or optional punctuation, models mix them up and humans waste energy on style debates. Ease enforces **one canonical syntax per concept**: single-line projections (`for each in xs -> expr` without `end`), explicit multi-line statement blocks (`... end`), separate verbs for separate intents (`insert` vs. `update`, `size` vs. `count`), and extracting multi-line element logic into named `to` functions. *Good habits are made easy; bad habits are made syntactically hard.*
 
 ## Making Invalid States Unrepresentable
-Ease has no `null`, no `undefined`, no uninitialized fields, and no raw booleans. Domain states are modeled as closed unions (`def status = "pending" | "paid" | "refunded"`) and immutable `def` records with guaranteed defaults. If a state makes no sense in your domain, the typechecker prevents you from expressing it in the first place—catching logic bugs at check-time rather than debugging crashes in production.
+Ease has no `null`, no `undefined`, no uninitialized fields, and no raw booleans. Instead of stuffing every possible lifecycle state into one flat record full of `null`s and dummy defaults, Ease models valid states directly in the type system using **closed unions**, **numeric bounds**, **composable text patterns**, and **required fields**:
+
+**1. The `null` trap in traditional languages:**
+In most languages, an invoice starts as one flat object with nullable fields:
+```js
+// ❌ Forces every lifecycle phase into one flat shape:
+invoice = {
+  id: 1042,
+  total_cents: 4900,
+  status: "unpaid",
+  paid_via: null,        // only valid when status === "paid"
+  failure_reason: null   // only valid when status === "declined"
+}
+```
+The hidden danger: nothing stops `{ status: "paid", paid_via: null, failure_reason: "expired_card" }` or `total_cents: -50` from existing in memory. Compiler guarantees are replaced by the silent promise that every caller will remember to check for `null` everywhere.
+
+**2. The Ease domain model (no `0`-dummy, no `"0000"`, no `null`):**
+```nim
+def Currency       = "EUR" | "USD"
+def Digit          = "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9"
+def CardLast4      = "{Digit: 4}"         # exact 4 digits ("0042" ok, "0O42" -> TypeError)
+def Cents          = number >= 0          # negative amounts impossible
+def InvoiceId      = number >= 1
+def WalletProvider = "apple_pay" | "paypal"
+def FailureReason  = "expired_card" | "insufficient_funds" | "cancelled"
+
+def Money
+    cents    = Cents       # required field — no 0-dummy!
+    currency = Currency    # defaults to "EUR"
+end
+
+def Card
+    last4 = CardLast4      # required field — no "0000"-dummy!
+end
+
+def Wallet
+    provider = WalletProvider
+end
+
+def PaymentMethod = Card | Wallet
+
+def Settled
+    method = PaymentMethod # required because Card has required last4
+end
+
+def Declined
+    reason = FailureReason
+end
+
+def InvoiceState = "unpaid" | Settled | Declined
+
+def Invoice
+    id     = InvoiceId
+    total  = Money
+    status = InvoiceState  # defaults to "unpaid"
+end
+```
+
+**3. Safe state transitions and compiler-enforced narrowing:**
+```nim
+to describe_method m returns text
+    if m is Card   -> "card ****-{m.last4}"
+    if m is Wallet -> "wallet {m.provider}"
+end
+
+to describe_status s returns text
+    if s is "unpaid" -> "unpaid"
+    if s is Settled  -> "paid via {describe_method s.method}"
+    if s is Declined -> "declined: {s.reason}"
+end
+
+to invoice_summary inv returns text
+    -> "Invoice #{inv.id} ({inv.total.cents} {inv.total.currency}): {describe_status inv.status}"
+end
+
+unpaid_inv = Invoice with id = 1042, total = (Money with cents = 4900)
+paid_inv   = unpaid_inv with status = (Settled with method = (Card with last4 = "0042"))
+
+say invoice_summary unpaid_inv
+say invoice_summary paid_inv
+```
+- Accessing `s.method` outside `if s is Settled` is a compile-time `TypeError` — there is no `null` to forget.
+- Passing `"0O42"` (letter `O`) to `Card.last4` or `-50` to `Money.cents` is a compile-time `TypeError` (and a runtime error for dynamic inputs).
+- Adding `"refunded"` to `InvoiceState` later immediately flags every non-exhaustive `if s is ...` handler at compile time.
 
 
-# How EASE differs from Existing "LLM-native" paradigms
+# How Ease Differs from Existing "LLM-Native" Paradigms
 
 
 
@@ -43,51 +126,57 @@ Ease has no `null`, no `undefined`, no uninitialized fields, and no raw booleans
 | :--- | :--- | :--- | :--- |
 | **Prompt and Pipeline Orchestration** | BAML, LMQL, SGLang, Jac, Guidance, DSPy | LLMs are runtime primitives; code is written to steer, constrain, and validate LLM outputs. | Focuses on calling models, not improving how general software logic is authored or reasoned about. |
 | **Machine and Token-Optimized** | NERD, B-IR, TBIR, Loom | Humans will stop writing code; syntax should maximize token density and single-byte opcodes. | Sacrifices human readability and auditability; turns code into an opaque assembly language for agents. |
-| **Shared Cognitive Medium (Ease)** | EASE | **Humans and LLMs collaborate best when they share one unambiguous, noise-free mental model.** | Rejects both legacy C-style clutter and cryptic token compression in favor of explicit domain semantics. |
+| **Shared Cognitive Medium (Ease)** | Ease | **Humans and LLMs collaborate best when they share one unambiguous, noise-free mental model.** | Rejects both legacy C-style clutter and cryptic token compression in favor of explicit domain semantics. |
 
-EASE does not assume your app is an LLM wrapper. You can build real systems: HTTP/TCP servers, WebAssembly games, discrete event simulations, and image processing pipelines, with zero AI runtime dependencies.
+Ease does not assume your app is an LLM wrapper. You can build real systems: HTTP/TCP servers, WebAssembly games, discrete event simulations, and image processing pipelines, with zero AI runtime dependencies.
 
-Token-compressed languages assume humans will only ever read high-level specs while agents maintain unreadable bytecode-like syntax. EASE bets on the opposite: **code is the specification**. When you strip away parentheses, brackets, commas and raw booleans, the resulting code is both _lower-token/lower-entropy for LLMs to generate_ and _effortless for humans to read, audit and reason about_.
+Token-compressed languages assume humans will only ever read high-level specs while agents maintain unreadable bytecode-like syntax. Ease bets on the opposite: **code is the specification**. When you strip away parentheses, brackets, commas and raw booleans, the resulting code is both _lower-token/lower-entropy for LLMs to generate_ and _effortless for humans to read, audit and reason about_.
 
-LLMs "hallucinate" and humans make bugs when a language permits ambiguous state. Ease eliminates those degrees of freedom at the language level, by trying to **make invalid states unrepresentable**.
+LLMs hallucinate and humans introduce subtle bugs when a language permits ambiguous state. Ease eliminates those degrees of freedom at the language level through deterministic domain types, explicit state transitions, and compiler-enforced boundaries.
 
-## Taste of EASE
-```ruby
-def ticket = "vip" | "standard" | "none"
+## Taste of Ease
+```nim
+def Ticket   = "vip" | "standard" | "none"
+def Age      = number >= 0 and <= 130
+def AgeInput = Age | "invalid"
 
-def visitor
+def Visitor
     name = "Guest"
-    age  = 0
-    pass = ticket
+    age  = Age
+    pass = Ticket
 end
 
 to check_entry person returns text
-    if person.age < 18        -> "Denied: underage"
-    if person.pass is "none"  -> "Denied: no ticket"
-    if person.pass is "vip"   -> "Welcome to the lounge, {person.name}"
+    if person.age < 18       -> "Denied: underage"
+    if person.pass is "none" -> "Denied: no ticket"
+    if person.pass is "vip"  -> "Welcome to the lounge, {person.name}"
     -> "Welcome to the main hall, {person.name}"
 end
 
-test "Entry rules cover all guards and fallthrough"
-    bob   = visitor with name = "Bob", age = 16, pass = "vip"
-    guest = visitor with name = "Lin", age = 22, pass = "none"
-    ada   = visitor with name = "Ada", age = 28, pass = "vip"
-    sam   = visitor with name = "Sam", age = 25, pass = "standard"
+test "Entry rules and domain constraints"
+    bob = Visitor with name = "Bob", age = 16, pass = "vip"
+    lin = Visitor with name = "Lin", age = 22, pass = "none"
+    ada = Visitor with name = "Ada", age = 28, pass = "vip"
+    sam = Visitor with name = "Sam", age = 25, pass = "standard"
 
-    expect check_entry bob   is "Denied: underage"
-    expect check_entry guest is "Denied: no ticket"
-    expect check_entry ada   is "Welcome to the lounge, Ada"
-    expect check_entry sam   is "Welcome to the main hall, Sam"
+    expect check_entry bob is "Denied: underage"
+    expect check_entry lin is "Denied: no ticket"
+    expect check_entry ada is "Welcome to the lounge, Ada"
+    expect check_entry sam is "Welcome to the main hall, Sam"
+    expect (Visitor with age = -5) is error
 end
 
-# Interactive boundary: untrusted text input safely narrowed into domain types
+# Interactive boundary: untrusted text narrowed into domain types (no magic -1!)
 user_name = ask "Name?"
-user_age  = ask "Age?" as number or -1
-user_pass = ask "Ticket (vip/standard/none)?" as ticket or "none"
+raw_age   = ask "Age?" as AgeInput or "invalid"
+user_pass = ask "Ticket (vip/standard/none)?" as Ticket or "none"
 
-person = visitor with name = user_name, age = user_age, pass = user_pass
-say check_entry person
-
+if raw_age is "invalid"
+    say "Denied: please enter a valid age (0-130)"
+else
+    person = Visitor with name = user_name, age = raw_age, pass = user_pass
+    say check_entry person
+end
 ```
 
 ## Designed for In-Context Learning (`llms.txt`)

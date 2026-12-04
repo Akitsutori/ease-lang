@@ -1433,7 +1433,21 @@ func hoverFromProgram(prog *Program, name, modPrefix string) string {
 		}
 		b.WriteString("\n")
 		for _, f := range d.Fields {
-			b.WriteString("    " + f.Name + "\n")
+			reqTag := ""
+			if f.Required {
+				reqTag = "  # required"
+			}
+			if len(f.Allowed) > 0 {
+				opts := make([]string, len(f.Allowed))
+				for i, opt := range f.Allowed {
+					opts[i] = formatExprStub(opt)
+				}
+				b.WriteString("    " + f.Name + " = " + strings.Join(opts, " | ") + reqTag + "\n")
+			} else if f.Default != nil {
+				b.WriteString("    " + f.Name + " = " + formatExprStub(f.Default) + reqTag + "\n")
+			} else {
+				b.WriteString("    " + f.Name + reqTag + "\n")
+			}
 		}
 		b.WriteString("end\n```")
 		return b.String()
@@ -1441,6 +1455,13 @@ func hoverFromProgram(prog *Program, name, modPrefix string) string {
 	for _, u := range prog.Unions {
 		if u.Imported || u.Name != name {
 			continue
+		}
+		if len(u.Variants) > 0 && len(u.Variants) <= 6 {
+			parts := make([]string, len(u.Variants))
+			for i, vr := range u.Variants {
+				parts[i] = formatExprStub(vr)
+			}
+			return fmt.Sprintf("```ease\ndef %s = %s\n```", u.Name, strings.Join(parts, " | "))
 		}
 		return fmt.Sprintf("```ease\ndef %s = ... (%d variants)\n```", u.Name, len(u.Variants))
 	}

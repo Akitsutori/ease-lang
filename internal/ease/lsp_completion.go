@@ -875,34 +875,81 @@ func defFieldItems(d *DefDecl, recType string, imp *ImportDecl, sc *lspScopeInfo
 		if ft := inferDefFieldDetail(f, modAlias, imp, modSc, sc); ft != "" {
 			detail = ft
 		}
+		req := f.Required || isLSPFieldRequired(f, modSc, sc)
+		sortPrefix := "1_"
+		if req {
+			sortPrefix = "0_"
+			detail = "(required) " + detail
+		}
 		items = append(items, LSPCompletionItem{
 			Label:    f.Name,
 			Kind:     lspKindField,
 			Detail:   detail,
-			SortText: "0_" + f.Name,
+			SortText: sortPrefix + f.Name,
 		})
 	}
 	return items
+}
+
+func isLSPFieldRequired(f DefField, modSc, sc *lspScopeInfo) bool {
+	targetSc := sc
+	if modSc != nil {
+		targetSc = modSc
+	}
+	checkExprReq := func(e Expr) bool {
+		switch ex := e.(type) {
+		case *NumberConstraintExpr, *TextPatternExpr:
+			return true
+		case *IdentExpr:
+			if ex.Name == "number" || ex.Name == "text" {
+				return true
+			}
+			if targetSc != nil {
+				if u := targetSc.unions[ex.Name]; u != nil && len(u.Variants) > 0 {
+					switch v0 := u.Variants[0].(type) {
+					case *NumberConstraintExpr, *TextPatternExpr:
+						return true
+					case *IdentExpr:
+						return v0.Name == "number" || v0.Name == "text"
+					}
+				}
+			}
+		}
+		return false
+	}
+	if len(f.Allowed) > 0 {
+		return checkExprReq(f.Allowed[0])
+	}
+	return checkExprReq(f.Default)
 }
 
 func inferDefFieldDetail(f DefField, modAlias string, imp *ImportDecl, modSc, sc *lspScopeInfo) string {
 	if len(f.Allowed) > 0 {
 		var parts []string
 		for _, opt := range f.Allowed {
-			switch ex := opt.(type) {
-			case *StringExpr:
-				parts = append(parts, `"`+ex.Value+`"`)
-			case *NumberExpr:
-				parts = append(parts, ex.Raw)
-			case *IdentExpr:
-				parts = append(parts, ex.Name)
-			}
+			parts = append(parts, formatExprStub(opt))
 		}
 		if len(parts) > 0 {
 			return strings.Join(parts, " | ")
 		}
 	}
 	if f.Default != nil {
+		switch ex := f.Default.(type) {
+		case *NumberConstraintExpr:
+			return formatExprStub(ex)
+		case *TextPatternExpr:
+			return formatExprStub(ex)
+		case *IdentExpr:
+			if ex.Name == "number" || ex.Name == "text" {
+				return ex.Name
+			}
+			if modSc != nil && (modSc.defs[ex.Name] != nil || modSc.unions[ex.Name] != nil) {
+				return qualifyModuleTypeName(modAlias, imp, ex.Name)
+			}
+			if sc != nil && (sc.defs[ex.Name] != nil || sc.unions[ex.Name] != nil) {
+				return ex.Name
+			}
+		}
 		if modSc != nil {
 			return qualifyModuleTypeName(modAlias, imp, lspInferExprType(f.Default, modSc))
 		}
@@ -935,11 +982,18 @@ func typeTargetCompletionItems(ctxPrefix string, sc *lspScopeInfo) ([]LSPComplet
 				SortText: "1_" + name,
 			})
 		}
-		for name := range sc.unions {
+		for name, u := range sc.unions {
+			detail := "union " + name
+			if u != nil && len(u.Variants) == 1 {
+				switch u.Variants[0].(type) {
+				case *NumberConstraintExpr, *TextPatternExpr:
+					detail = formatExprStub(u.Variants[0])
+				}
+			}
 			items = append(items, LSPCompletionItem{
 				Label:    name,
 				Kind:     lspKindEnum,
-				Detail:   "union " + name,
+				Detail:   detail,
 				SortText: "1_" + name,
 			})
 		}

@@ -35,68 +35,71 @@ type wasmRuntime struct {
 	impSysExitMsg  uint32
 
 	// Runtime functions
-	fnAlloc            uint32
-	fnMemcpy           uint32
-	fnStrEq            uint32
-	fnStrCmp           uint32
-	fnStrConcat        uint32
-	fnF64ToText        uint32
-	fnTextToF64        uint32
-	fnStrContains      uint32
-	fnStrTrim          uint32
-	fnStrUpper         uint32
-	fnStrLower         uint32
-	fnUtf8RuneLen      uint32
-	fnUtf8ByteOffset   uint32
-	fnStrSlice         uint32
-	fnStrSplit         uint32
-	fnStrJoin          uint32
-	fnStrReplace       uint32
-	fnListNew          uint32
-	fnListPush         uint32
-	fnListGet          uint32
-	fnListSet          uint32
-	fnListLen          uint32
-	fnListRange        uint32
-	fnListSum          uint32
-	fnListAvg          uint32
-	fnListSlice        uint32
-	fnListSortNum      uint32
-	fnListSortText     uint32
-	fnListContainsNum  uint32
-	fnListContainsText uint32
-	fnGridAlloc        uint32
-	fnGridNew          uint32
-	fnGridGet          uint32
-	fnGridSet          uint32
-	fnGridSize         uint32
-	fnGridSum          uint32
-	fnGridAvg          uint32
-	fnGridCountNum     uint32
-	fnGridCountText    uint32
-	fnGridContainsNum  uint32
-	fnGridContainsText uint32
-	fnGridEqNum        uint32
-	fnGridEqText       uint32
-	fnGridEqRec        uint32
-	fnMapNew           uint32
-	fnMapFindIdx       uint32
-	fnMapInsert        uint32
-	fnMapUpdate        uint32
-	fnMapExclude       uint32
-	fnMapMerge         uint32
-	fnSetFindIdx       uint32
-	fnSetInclude       uint32
-	fnSetExclude       uint32
-	fnSetMerge         uint32
-	fnSetEq            uint32
-	fnRecEq            uint32
-	fnParseStrictNum   uint32
-	fnMatchCast        uint32
-	fnMatchEq          uint32
-	fnMatchFrom        uint32
-	fnMatchPattern     uint32
-	fnPresentScene     uint32
+	fnAlloc              uint32
+	fnMemcpy             uint32
+	fnStrEq              uint32
+	fnStrCmp             uint32
+	fnStrConcat          uint32
+	fnF64ToText          uint32
+	fnTextToF64          uint32
+	fnStrContains        uint32
+	fnStrTrim            uint32
+	fnStrUpper           uint32
+	fnStrLower           uint32
+	fnUtf8RuneLen        uint32
+	fnUtf8ByteOffset     uint32
+	fnStrSlice           uint32
+	fnStrSplit           uint32
+	fnStrJoin            uint32
+	fnStrReplace         uint32
+	fnListNew            uint32
+	fnListPush           uint32
+	fnListGet            uint32
+	fnListSet            uint32
+	fnListLen            uint32
+	fnListRange          uint32
+	fnListSum            uint32
+	fnListAvg            uint32
+	fnListSlice          uint32
+	fnListSortNum        uint32
+	fnListSortText       uint32
+	fnListContainsNum    uint32
+	fnListContainsText   uint32
+	fnGridAlloc          uint32
+	fnGridNew            uint32
+	fnGridGet            uint32
+	fnGridSet            uint32
+	fnGridSize           uint32
+	fnGridSum            uint32
+	fnGridAvg            uint32
+	fnGridCountNum       uint32
+	fnGridCountText      uint32
+	fnGridContainsNum    uint32
+	fnGridContainsText   uint32
+	fnGridEqNum          uint32
+	fnGridEqText         uint32
+	fnGridEqRec          uint32
+	fnMapNew             uint32
+	fnMapFindIdx         uint32
+	fnMapInsert          uint32
+	fnMapUpdate          uint32
+	fnMapExclude         uint32
+	fnMapMerge           uint32
+	fnSetFindIdx         uint32
+	fnSetInclude         uint32
+	fnSetExclude         uint32
+	fnSetMerge           uint32
+	fnSetEq              uint32
+	fnRecEq              uint32
+	fnParseStrictNum     uint32
+	fnMatchCast          uint32
+	fnMatchEq            uint32
+	fnMatchFrom          uint32
+	fnMatchPattern       uint32
+	fnCheckNumBounds     uint32
+	fnMatchDomainPatAt   uint32
+	fnMatchDomainPattern uint32
+	fnPresentScene       uint32
 }
 
 func newWasmRuntime(mod *wasmModule, allowHostCLI bool) *wasmRuntime {
@@ -192,6 +195,9 @@ func newWasmRuntime(mod *wasmModule, allowHostCLI bool) *wasmRuntime {
 	rt.fnMatchEq = mod.reserveFunc([]byte{wasmI64, wasmI64, wasmI32}, []byte{wasmI32})
 	rt.fnMatchFrom = mod.reserveFunc([]byte{wasmI32, wasmI32, wasmI32, wasmI32, wasmI32, wasmI32, wasmI32, wasmI32, wasmI32, wasmI32}, []byte{wasmI32})
 	rt.fnMatchPattern = mod.reserveFunc([]byte{wasmI64, wasmI32, wasmI32}, []byte{wasmI32})
+	rt.fnCheckNumBounds = mod.reserveFunc([]byte{wasmF64, wasmI32}, []byte{wasmI32})
+	rt.fnMatchDomainPatAt = mod.reserveFunc([]byte{wasmI32, wasmI32, wasmI32, wasmI32}, []byte{wasmI32})
+	rt.fnMatchDomainPattern = mod.reserveFunc([]byte{wasmI64, wasmI32}, []byte{wasmI32})
 	rt.fnPresentScene = mod.reserveFunc([]byte{wasmI32}, nil)
 
 	// Export ease_alloc, ease_list_new, and memory
@@ -3782,6 +3788,43 @@ func (rt *wasmRuntime) emitMatchOps() {
 		c.op(opEnd)
 		c.op(opEnd)
 
+		// varKind == 4: numRange (@8 = boundsPtr)
+		c.localGet(7)
+		c.i32Const(4)
+		c.op(opI32Eq)
+		c.ifOp(wasmBlockVoid)
+		c.localGet(0)
+		c.localGet(9)
+		c.call(rt.fnParseStrictNum)
+		c.ifOp(wasmBlockVoid)
+		c.localGet(9)
+		c.memOp(opF64Load, 3, 0)
+		c.localGet(6)
+		c.memOp(opI32Load, 2, 8)
+		c.call(rt.fnCheckNumBounds)
+		c.ifOp(wasmBlockVoid)
+		storeVal(func() {
+			c.localGet(9)
+			c.memOp(opI64Load, 3, 0)
+		})
+		c.op(opEnd)
+		c.op(opEnd)
+		c.op(opEnd)
+
+		// varKind == 5: textPattern (@8 = patPtr)
+		c.localGet(7)
+		c.i32Const(5)
+		c.op(opI32Eq)
+		c.ifOp(wasmBlockVoid)
+		c.localGet(0)
+		c.localGet(6)
+		c.memOp(opI32Load, 2, 8)
+		c.call(rt.fnMatchDomainPattern)
+		c.ifOp(wasmBlockVoid)
+		storeVal(func() { c.localGet(0) })
+		c.op(opEnd)
+		c.op(opEnd)
+
 		c.localGet(5)
 		c.i32Const(1)
 		c.op(opI32Add)
@@ -4511,5 +4554,325 @@ func (rt *wasmRuntime) emitMatchOps() {
 		c.localGet(7)
 		c.call(rt.fnMatchFrom)
 		rt.mod.setFuncBody(rt.fnMatchPattern, []byte{wasmI32, wasmI32, wasmI32, wasmI32, wasmI32, wasmI32}, c.b)
+	}
+
+	// 6. fnCheckNumBounds(val: f64, boundsPtr: i32) -> i32
+	// boundsPtr: [count: i32, (op: i32, pad: i32, val: f64)*] (op: 0=<, 1=<=, 2=>, 3=>=)
+	// locals: 2=count, 3=i, 4=bPtr, 5=op, 6=bVal(f64)
+	{
+		var c wasmCodeBuf
+		c.localGet(0)
+		c.localGet(0)
+		c.op(opF64Ne)
+		c.ifOp(wasmBlockVoid)
+		c.i32Const(0)
+		c.op(opReturn)
+		c.op(opEnd)
+
+		c.localGet(1)
+		c.memOp(opI32Load, 2, 0)
+		c.localSet(2)
+		c.i32Const(0)
+		c.localSet(3)
+		c.block(wasmBlockVoid)
+		c.loop(wasmBlockVoid)
+		c.localGet(3)
+		c.localGet(2)
+		c.op(opI32GeS)
+		c.brIf(1)
+
+		c.localGet(1)
+		c.i32Const(4)
+		c.op(opI32Add)
+		c.localGet(3)
+		c.i32Const(16)
+		c.op(opI32Mul)
+		c.op(opI32Add)
+		c.localTee(4)
+		c.memOp(opI32Load, 2, 0)
+		c.localSet(5)
+		c.localGet(4)
+		c.memOp(opF64Load, 3, 8)
+		c.localSet(6)
+
+		c.localGet(5)
+		c.op(opI32Eqz)
+		c.ifOp(wasmBlockVoid)
+		c.localGet(0)
+		c.localGet(6)
+		c.op(opF64Lt)
+		c.op(opI32Eqz)
+		c.ifOp(wasmBlockVoid)
+		c.i32Const(0)
+		c.op(opReturn)
+		c.op(opEnd)
+		c.op(opEnd)
+
+		c.localGet(5)
+		c.i32Const(1)
+		c.op(opI32Eq)
+		c.ifOp(wasmBlockVoid)
+		c.localGet(0)
+		c.localGet(6)
+		c.op(opF64Le)
+		c.op(opI32Eqz)
+		c.ifOp(wasmBlockVoid)
+		c.i32Const(0)
+		c.op(opReturn)
+		c.op(opEnd)
+		c.op(opEnd)
+
+		c.localGet(5)
+		c.i32Const(2)
+		c.op(opI32Eq)
+		c.ifOp(wasmBlockVoid)
+		c.localGet(0)
+		c.localGet(6)
+		c.op(opF64Gt)
+		c.op(opI32Eqz)
+		c.ifOp(wasmBlockVoid)
+		c.i32Const(0)
+		c.op(opReturn)
+		c.op(opEnd)
+		c.op(opEnd)
+
+		c.localGet(5)
+		c.i32Const(3)
+		c.op(opI32Eq)
+		c.ifOp(wasmBlockVoid)
+		c.localGet(0)
+		c.localGet(6)
+		c.op(opF64Ge)
+		c.op(opI32Eqz)
+		c.ifOp(wasmBlockVoid)
+		c.i32Const(0)
+		c.op(opReturn)
+		c.op(opEnd)
+		c.op(opEnd)
+
+		c.localGet(3)
+		c.i32Const(1)
+		c.op(opI32Add)
+		c.localSet(3)
+		c.br(0)
+		c.op(opEnd)
+		c.op(opEnd)
+		c.i32Const(1)
+		rt.mod.setFuncBody(rt.fnCheckNumBounds, []byte{wasmI32, wasmI32, wasmI32, wasmI32, wasmF64}, c.b)
+	}
+
+	// 7. fnMatchDomainPatAt(ptr: i32, byteLen: i32, pos: i32, patPtr: i32) -> i32
+	// patPtr: [segCount: i32, (segKind: i32, repeat: i32, ptr: i32, lenOrCount: i32)*]
+	// alt: [altKind: i32, ptr: i32, len: i32] (12 bytes)
+	// locals: 4=segCount, 5=sIdx, 6=sPtr, 7=sKind, 8=repeat, 9=r, 10=altIdx, 11=altPtr, 12=matched, 13=k, 14=litPtr, 15=litLen, 16=nextPos
+	{
+		var c wasmCodeBuf
+		emitBytesMatch := func(litPtrL, litLenL, okL uint32) {
+			c.localGet(2)
+			c.localGet(litLenL)
+			c.op(opI32Add)
+			c.localGet(1)
+			c.op(opI32GtS)
+			c.ifOp(wasmBlockVoid)
+			c.i32Const(0)
+			c.localSet(okL)
+			c.op(opElse)
+			c.i32Const(1)
+			c.localSet(okL)
+			c.i32Const(0)
+			c.localSet(13)
+			c.block(wasmBlockVoid)
+			c.loop(wasmBlockVoid)
+			c.localGet(13)
+			c.localGet(litLenL)
+			c.op(opI32GeS)
+			c.brIf(1)
+			c.localGet(0)
+			c.localGet(2)
+			c.op(opI32Add)
+			c.localGet(13)
+			c.op(opI32Add)
+			c.memOp(opI32Load8U, 0, 0)
+			c.localGet(litPtrL)
+			c.localGet(13)
+			c.op(opI32Add)
+			c.memOp(opI32Load8U, 0, 0)
+			c.op(opI32Ne)
+			c.ifOp(wasmBlockVoid)
+			c.i32Const(0)
+			c.localSet(okL)
+			c.br(2)
+			c.op(opEnd)
+			c.localGet(13)
+			c.i32Const(1)
+			c.op(opI32Add)
+			c.localSet(13)
+			c.br(0)
+			c.op(opEnd)
+			c.op(opEnd)
+			c.op(opEnd)
+		}
+
+		c.localGet(3)
+		c.memOp(opI32Load, 2, 0)
+		c.localSet(4)
+		c.i32Const(0)
+		c.localSet(5)
+		c.block(wasmBlockVoid)
+		c.loop(wasmBlockVoid)
+		c.localGet(5)
+		c.localGet(4)
+		c.op(opI32GeS)
+		c.brIf(1)
+
+		c.localGet(3)
+		c.i32Const(4)
+		c.op(opI32Add)
+		c.localGet(5)
+		c.i32Const(16)
+		c.op(opI32Mul)
+		c.op(opI32Add)
+		c.localTee(6)
+		c.memOp(opI32Load, 2, 0)
+		c.localSet(7)
+		c.localGet(6)
+		c.memOp(opI32Load, 2, 4)
+		c.localSet(8)
+
+		c.localGet(7)
+		c.op(opI32Eqz)
+		c.ifOp(wasmBlockVoid)
+		c.localGet(6)
+		c.memOp(opI32Load, 2, 8)
+		c.localSet(14)
+		c.localGet(6)
+		c.memOp(opI32Load, 2, 12)
+		c.localSet(15)
+		emitBytesMatch(14, 15, 12)
+		c.localGet(12)
+		c.op(opI32Eqz)
+		c.ifOp(wasmBlockVoid)
+		c.i32Const(-1)
+		c.op(opReturn)
+		c.op(opEnd)
+		c.localGet(2)
+		c.localGet(15)
+		c.op(opI32Add)
+		c.localSet(2)
+		c.op(opElse)
+		c.i32Const(0)
+		c.localSet(9)
+		c.block(wasmBlockVoid)
+		c.loop(wasmBlockVoid)
+		c.localGet(9)
+		c.localGet(8)
+		c.op(opI32GeS)
+		c.brIf(1)
+
+		c.i32Const(0)
+		c.localSet(12)
+		c.i32Const(0)
+		c.localSet(10)
+		c.block(wasmBlockVoid)
+		c.loop(wasmBlockVoid)
+		c.localGet(10)
+		c.localGet(6)
+		c.memOp(opI32Load, 2, 12)
+		c.op(opI32GeS)
+		c.brIf(1)
+
+		c.localGet(6)
+		c.memOp(opI32Load, 2, 8)
+		c.localGet(10)
+		c.i32Const(12)
+		c.op(opI32Mul)
+		c.op(opI32Add)
+		c.localTee(11)
+		c.memOp(opI32Load, 2, 0)
+		c.op(opI32Eqz)
+		c.ifOp(wasmBlockVoid)
+		c.localGet(11)
+		c.memOp(opI32Load, 2, 4)
+		c.localSet(14)
+		c.localGet(11)
+		c.memOp(opI32Load, 2, 8)
+		c.localSet(15)
+		emitBytesMatch(14, 15, 12)
+		c.localGet(12)
+		c.ifOp(wasmBlockVoid)
+		c.localGet(2)
+		c.localGet(15)
+		c.op(opI32Add)
+		c.localSet(2)
+		c.br(3)
+		c.op(opEnd)
+		c.op(opElse)
+		c.localGet(0)
+		c.localGet(1)
+		c.localGet(2)
+		c.localGet(11)
+		c.memOp(opI32Load, 2, 4)
+		c.call(rt.fnMatchDomainPatAt)
+		c.localTee(16)
+		c.i32Const(0)
+		c.op(opI32GeS)
+		c.ifOp(wasmBlockVoid)
+		c.localGet(16)
+		c.localSet(2)
+		c.i32Const(1)
+		c.localSet(12)
+		c.br(3)
+		c.op(opEnd)
+		c.op(opEnd)
+
+		c.localGet(10)
+		c.i32Const(1)
+		c.op(opI32Add)
+		c.localSet(10)
+		c.br(0)
+		c.op(opEnd)
+		c.op(opEnd)
+
+		c.localGet(12)
+		c.op(opI32Eqz)
+		c.ifOp(wasmBlockVoid)
+		c.i32Const(-1)
+		c.op(opReturn)
+		c.op(opEnd)
+
+		c.localGet(9)
+		c.i32Const(1)
+		c.op(opI32Add)
+		c.localSet(9)
+		c.br(0)
+		c.op(opEnd)
+		c.op(opEnd)
+		c.op(opEnd)
+
+		c.localGet(5)
+		c.i32Const(1)
+		c.op(opI32Add)
+		c.localSet(5)
+		c.br(0)
+		c.op(opEnd)
+		c.op(opEnd)
+		c.localGet(2)
+		rt.mod.setFuncBody(rt.fnMatchDomainPatAt, []byte{wasmI32, wasmI32, wasmI32, wasmI32, wasmI32, wasmI32, wasmI32, wasmI32, wasmI32, wasmI32, wasmI32, wasmI32, wasmI32}, c.b)
+	}
+
+	// 8. fnMatchDomainPattern(text: i64, patPtr: i32) -> i32
+	{
+		var c wasmCodeBuf
+		c.localGet(0)
+		emitUnpackPtr(&c)
+		c.localGet(0)
+		emitUnpackLen(&c)
+		c.i32Const(0)
+		c.localGet(1)
+		c.call(rt.fnMatchDomainPatAt)
+		c.localGet(0)
+		emitUnpackLen(&c)
+		c.op(opI32Eq)
+		rt.mod.setFuncBody(rt.fnMatchDomainPattern, nil, c.b)
 	}
 }

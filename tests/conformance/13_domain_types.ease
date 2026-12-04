@@ -1,0 +1,114 @@
+# wasm-parity
+# Conformance 13: constrained number bounds, text pattern types, and required fields
+
+def Currency      = "EUR" | "USD"
+def Digit         = "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9"
+def Country       = "DE" | "AT" | "CH"
+def CardLast4     = "{Digit: 4}"
+def PostalCode    = "{Country}-{Digit: 5}"
+def Cents         = number >= 0
+def InvoiceId     = number >= 1
+def Port          = number >= 1 and <= 65535
+def FailureReason = "expired_card" | "insufficient_funds" | "cancelled"
+
+def Money
+    cents    = Cents
+    currency = Currency
+end
+
+def Card
+    last4 = CardLast4
+end
+
+def Wallet
+    provider = "apple_pay" | "sepa"
+end
+
+def PaymentMethod = Card | Wallet
+
+def Settled
+    method = PaymentMethod
+end
+
+def Declined
+    reason = FailureReason
+end
+
+def InvoiceState = "unpaid" | Settled | Declined
+
+def Invoice
+    id     = InvoiceId
+    total  = Money
+    status = InvoiceState
+end
+
+to describe_method m returns text
+    if m is Card   -> "card ****-{m.last4}"
+    if m is Wallet -> "wallet {m.provider}"
+end
+
+to describe_status s returns text
+    if s is "unpaid" -> "unpaid"
+    if s is Settled  -> "paid via {describe_method s.method}"
+    if s is Declined -> "declined: {s.reason}"
+end
+
+to invoice_summary inv returns text
+    -> "Invoice #{inv.id} ({inv.total.cents} {inv.total.currency}): {describe_status inv.status}"
+end
+
+unpaid_inv = Invoice with
+    id     = 1042
+    total  = Money with cents = 4900
+    status = "unpaid"
+end
+
+paid_inv = unpaid_inv with status = (Settled with method = (Card with last4 = "0042"))
+say invoice_summary unpaid_inv
+say invoice_summary paid_inv
+
+zip_ok = "DE-38100" as PostalCode or "DE-00000"
+zip_bad = "FR-38100" as PostalCode or "DE-00000"
+say "{zip_ok}|{zip_bad}"
+
+ports = sequence "443", "70000"
+p1 = get ports 1 as Port or 8080
+p2 = get ports 2 as Port or 8080
+p3 = get ports 9 as Port or 8080
+say "{p1}|{p2}|{p3}"
+
+if 42 is Cents
+    say "42:cents"
+end
+if (-1) is not Cents
+    say "-1:not_cents"
+end
+if "0042" is CardLast4
+    say "0042:last4"
+end
+if "0O42" is not CardLast4
+    say "0O42:not_last4"
+end
+
+extracted = match "card:0042"
+    "card:{c as CardLast4}" -> c
+    else -> "0000"
+end
+extracted_bad = match "card:-123"
+    "card:{c as CardLast4}" -> c
+    else -> "0000"
+end
+say "{extracted}|{extracted_bad}"
+
+test "domain types conformance"
+    u = Invoice with id = 1042, total = (Money with cents = 4900), status = "unpaid"
+    p = u with status = (Settled with method = (Card with last4 = "0042"))
+    expect invoice_summary u is "Invoice #1042 (4900 EUR): unpaid"
+    expect invoice_summary p is "Invoice #1042 (4900 EUR): paid via card ****-0042"
+    expect ("DE-38100" as PostalCode or "DE-00000") is "DE-38100"
+    expect ("FR-38100" as PostalCode or "DE-00000") is "DE-00000"
+    expect 42 is Cents
+    expect (-1) is not Cents
+    expect "0042" is CardLast4
+    expect "0O42" is not CardLast4
+end

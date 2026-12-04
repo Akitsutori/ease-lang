@@ -1,0 +1,7 @@
+# expect: TypeError: cannot be used without 'with'
+def Money
+    cents    = number
+    currency = "EUR" | "USD"
+end
+
+m = Money

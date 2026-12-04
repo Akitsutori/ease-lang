@@ -1,0 +1,9 @@
+# expect: TypeError: missing required field(s): cents
+def Cents = number >= 0
+
+def Money
+    cents    = Cents
+    currency = "EUR" | "USD"
+end
+
+m = Money with currency = "USD"

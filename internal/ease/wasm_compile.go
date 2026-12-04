@@ -62,11 +62,16 @@ type wasmRecordLayout struct {
 }
 
 type wasmUnionVariant struct {
-	tag  int32
-	kind wasmValKind
-	name string // record name or base type
-	lit  string
-	num  float64
+	tag       int32
+	kind      wasmValKind
+	name      string // record name or base type
+	lit       string
+	num       float64
+	isBase    bool
+	isRange   bool
+	bounds    []resolvedBound
+	isPattern bool
+	pattern   *resolvedTextPattern
 }
 
 type wasmUnionLayout struct {
@@ -341,6 +346,11 @@ func (wc *wasmCompiler) compile() error {
 }
 
 func (wc *wasmCompiler) collectDecls() {
+	for _, st := range wc.prog.Body {
+		if cs, ok := st.(*ConstDeclStmt); ok {
+			wc.consts[cs.Name] = cs
+		}
+	}
 	for _, imp := range wc.prog.Imports {
 		alias := imp.Alias
 		if alias == "" {
@@ -348,6 +358,22 @@ func (wc *wasmCompiler) collectDecls() {
 		}
 		if imp.ModuleProg != nil {
 			wc.modules[alias] = imp.ModuleProg
+			for _, u := range imp.ModuleProg.Unions {
+				wc.unionDecls[alias+"."+u.Name] = u
+			}
+		}
+	}
+	for _, u := range wc.prog.Unions {
+		if !u.Imported {
+			wc.unionDecls[u.Name] = u
+		}
+	}
+	for _, imp := range wc.prog.Imports {
+		alias := imp.Alias
+		if alias == "" {
+			alias = imp.Name
+		}
+		if imp.ModuleProg != nil {
 			for _, u := range imp.ModuleProg.Unions {
 				wc.registerUnion(alias+"."+u.Name, u, alias+".")
 			}
@@ -376,11 +402,6 @@ func (wc *wasmCompiler) collectDecls() {
 	for _, d := range wc.prog.Defs {
 		if !d.Imported {
 			wc.registerDef(d.Name, d)
-		}
-	}
-	for _, st := range wc.prog.Body {
-		if cs, ok := st.(*ConstDeclStmt); ok {
-			wc.consts[cs.Name] = cs
 		}
 	}
 	if sorted, err := toposortConsts(wc.prog.Body, ""); err == nil {
@@ -483,38 +504,168 @@ func (wc *wasmCompiler) registerDef(name string, d *DefDecl) {
 	wc.records[name] = lay
 }
 
+func (wc *wasmCompiler) evalWasmBoundNum(e Expr) (float64, bool) {
+	switch ex := e.(type) {
+	case *NumberExpr:
+		return ex.Value, true
+	case *UnaryExpr:
+		if ex.Op == "-" {
+			if v, ok := wc.evalWasmBoundNum(ex.Right); ok {
+				return -v, true
+			}
+		}
+	case *IdentExpr:
+		if cs := wc.consts[ex.Name]; cs != nil {
+			return wc.evalWasmBoundNum(cs.Value)
+		}
+	}
+	return 0, false
+}
+
+func (wc *wasmCompiler) resolveWasmTextPattern(tp *TextPatternExpr, name, prefix string) *resolvedTextPattern {
+	segs := make([]resolvedTextPatternSeg, 0, len(tp.Segments))
+	for _, seg := range tp.Segments {
+		if !seg.IsExpr {
+			segs = append(segs, resolvedTextPatternSeg{
+				isLiteral: true,
+				literal:   seg.Literal,
+			})
+			continue
+		}
+		var subName string
+		switch tr := seg.TypeRef.(type) {
+		case *IdentExpr:
+			subName = tr.Name
+			if prefix != "" && wc.unionDecls[prefix+subName] != nil {
+				subName = prefix + subName
+			}
+		case *FieldExpr:
+			if id, ok := tr.Target.(*IdentExpr); ok {
+				subName = id.Name + "." + tr.Field
+			}
+		}
+		if subDecl := wc.unionDecls[subName]; subDecl != nil {
+			subPrefix := ""
+			if dot := strings.LastIndex(subName, "."); dot > 0 {
+				subPrefix = subName[:dot+1]
+			}
+			wc.registerUnion(subName, subDecl, subPrefix)
+		}
+		var subVariants []resolvedUnionVariant
+		if subUL := wc.unions[subName]; subUL != nil {
+			for _, uv := range subUL.variants {
+				if uv.isPattern && uv.pattern != nil {
+					subVariants = append(subVariants, resolvedUnionVariant{
+						kind:        variantTextPattern,
+						textPattern: uv.pattern,
+					})
+				} else if uv.kind == wkText && !uv.isBase {
+					subVariants = append(subVariants, resolvedUnionVariant{
+						kind:   variantStringLit,
+						strVal: uv.lit,
+					})
+				}
+			}
+		}
+		segs = append(segs, resolvedTextPatternSeg{
+			isLiteral:   false,
+			subName:     subName,
+			subVariants: subVariants,
+			repeat:      seg.Repeat,
+		})
+	}
+	return &resolvedTextPattern{name: name, raw: tp.Raw, segs: segs}
+}
+
 func (wc *wasmCompiler) registerUnion(name string, u *UnionDecl, prefix string) {
 	if _, exists := wc.unions[name]; exists {
 		return
 	}
 	wc.unionDecls[name] = u
 	ul := &wasmUnionLayout{name: name}
-	for i, ve := range u.Variants {
-		tag := int32(i + 1)
+	wc.unions[name] = ul
+	var tag int32
+	for _, ve := range u.Variants {
 		switch v := ve.(type) {
 		case *StringExpr:
+			tag++
 			ul.variants = append(ul.variants, wasmUnionVariant{tag: tag, kind: wkText, lit: v.Value})
 		case *NumberExpr:
+			tag++
 			ul.variants = append(ul.variants, wasmUnionVariant{tag: tag, kind: wkNum, num: v.Value})
+		case *UnaryExpr:
+			if v.Op == "-" {
+				if num, ok := v.Right.(*NumberExpr); ok {
+					tag++
+					ul.variants = append(ul.variants, wasmUnionVariant{tag: tag, kind: wkNum, num: -num.Value})
+				}
+			}
+		case *NumberConstraintExpr:
+			bounds := make([]resolvedBound, 0, len(v.Bounds))
+			for _, b := range v.Bounds {
+				if bv, ok := wc.evalWasmBoundNum(b.Value); ok {
+					bounds = append(bounds, resolvedBound{op: b.Op, val: bv})
+				}
+			}
+			tag++
+			ul.variants = append(ul.variants, wasmUnionVariant{tag: tag, kind: wkNum, isRange: true, bounds: bounds})
+		case *TextPatternExpr:
+			tag++
+			pat := wc.resolveWasmTextPattern(v, name, prefix)
+			ul.variants = append(ul.variants, wasmUnionVariant{tag: tag, kind: wkText, isPattern: true, pattern: pat})
 		case *IdentExpr:
 			if v.Name == "text" {
-				ul.variants = append(ul.variants, wasmUnionVariant{tag: tag, kind: wkText, name: "text"})
+				tag++
+				ul.variants = append(ul.variants, wasmUnionVariant{tag: tag, kind: wkText, name: "text", isBase: true})
 			} else if v.Name == "number" {
-				ul.variants = append(ul.variants, wasmUnionVariant{tag: tag, kind: wkNum, name: "number"})
+				tag++
+				ul.variants = append(ul.variants, wasmUnionVariant{tag: tag, kind: wkNum, name: "number", isBase: true})
 			} else {
+				subUName := prefix + v.Name
+				if prefix != "" && wc.unionDecls[subUName] == nil && wc.unionDecls[v.Name] != nil {
+					subUName = v.Name
+				}
+				if subDecl := wc.unionDecls[subUName]; subDecl != nil {
+					subPrefix := ""
+					if dot := strings.LastIndex(subUName, "."); dot > 0 {
+						subPrefix = subUName[:dot+1]
+					}
+					wc.registerUnion(subUName, subDecl, subPrefix)
+					if subUL := wc.unions[subUName]; subUL != nil {
+						for _, sv := range subUL.variants {
+							tag++
+							sv.tag = tag
+							ul.variants = append(ul.variants, sv)
+						}
+					}
+					continue
+				}
 				recName := prefix + v.Name
 				if prefix != "" && wc.records[recName] == nil && wc.records[v.Name] != nil {
 					recName = v.Name
 				}
+				tag++
 				ul.variants = append(ul.variants, wasmUnionVariant{tag: tag, kind: wkRec, name: recName})
 			}
 		case *FieldExpr:
 			if id, ok := v.Target.(*IdentExpr); ok {
-				ul.variants = append(ul.variants, wasmUnionVariant{tag: tag, kind: wkRec, name: id.Name + "." + v.Field})
+				qual := id.Name + "." + v.Field
+				if subDecl := wc.unionDecls[qual]; subDecl != nil {
+					wc.registerUnion(qual, subDecl, id.Name+".")
+					if subUL := wc.unions[qual]; subUL != nil {
+						for _, sv := range subUL.variants {
+							tag++
+							sv.tag = tag
+							ul.variants = append(ul.variants, sv)
+						}
+					}
+					continue
+				}
+				tag++
+				ul.variants = append(ul.variants, wasmUnionVariant{tag: tag, kind: wkRec, name: qual})
 			}
 		}
 	}
-	wc.unions[name] = ul
 }
 
 func (wc *wasmCompiler) inferFuncSig(fi *wasmFuncInfo, finalize bool) {
@@ -695,6 +846,40 @@ func (wc *wasmCompiler) bindMatchArmEnv(pat MatchPattern, curEnv map[string]wasm
 	return armEnv
 }
 
+func (wc *wasmCompiler) extractUnionRecordNarrowInEnv(cond Expr, env map[string]wasmTypeInfo) (string, string, bool) {
+	var varName, typeName string
+	switch c := cond.(type) {
+	case *BinaryExpr:
+		if c.Op != "is" {
+			return "", "", false
+		}
+		id, ok := c.Left.(*IdentExpr)
+		if !ok {
+			return "", "", false
+		}
+		tn, isType := wc.exprAsTypeName(c.Right)
+		if !isType {
+			return "", "", false
+		}
+		varName, typeName = id.Name, tn
+	case *TypeCheckExpr:
+		if c.Negated {
+			return "", "", false
+		}
+		id, ok := c.Target.(*IdentExpr)
+		if !ok {
+			return "", "", false
+		}
+		varName, typeName = id.Name, c.TypeName
+	default:
+		return "", "", false
+	}
+	if t, ok := env[varName]; ok && t.kind == wkUnion && wc.records[typeName] != nil {
+		return varName, typeName, true
+	}
+	return "", "", false
+}
+
 func (wc *wasmCompiler) walkScopedStmts(stmts []Stmt, env map[string]wasmTypeInfo, onExpr func(Expr, map[string]wasmTypeInfo) bool) bool {
 	for _, st := range stmts {
 		switch s := st.(type) {
@@ -754,11 +939,22 @@ func (wc *wasmCompiler) walkScopedStmts(stmts []Stmt, env map[string]wasmTypeInf
 				if !wc.walkScopedExpr(r.Cond, env, onExpr) {
 					return false
 				}
-				if r.Action != nil && !wc.walkScopedStmts([]Stmt{r.Action}, env, onExpr) {
-					return false
+				if r.Action != nil {
+					rEnv := env
+					if varName, recName, ok := wc.extractUnionRecordNarrowInEnv(r.Cond, env); ok {
+						rEnv = cloneTypeEnv(env, 1)
+						rEnv[varName] = wasmTypeInfo{kind: wkRec, name: recName}
+					}
+					if !wc.walkScopedStmts([]Stmt{r.Action}, rEnv, onExpr) {
+						return false
+					}
 				}
 			}
-			if !wc.walkScopedStmts(s.Body, cloneTypeEnv(env, 2), onExpr) {
+			bodyEnv := cloneTypeEnv(env, 2)
+			if varName, recName, ok := wc.extractUnionRecordNarrowInEnv(s.Cond, env); ok {
+				bodyEnv[varName] = wasmTypeInfo{kind: wkRec, name: recName}
+			}
+			if !wc.walkScopedStmts(s.Body, bodyEnv, onExpr) {
 				return false
 			}
 			if !wc.walkScopedStmts(s.ElseBody, cloneTypeEnv(env, 2), onExpr) {
@@ -1132,11 +1328,17 @@ func (wc *wasmCompiler) inferExprTypeWithEnv(e Expr, env map[string]wasmTypeInfo
 		return wasmTypeInfo{kind: wkVoid}
 	}
 	switch ex := e.(type) {
-	case *NumberExpr:
+	case *NumberExpr, *NumberConstraintExpr:
 		return wasmTypeInfo{kind: wkNum}
-	case *StringExpr, *InterpStringExpr:
+	case *StringExpr, *InterpStringExpr, *TextPatternExpr:
 		return wasmTypeInfo{kind: wkText}
 	case *IdentExpr:
+		if ex.Name == "number" {
+			return wasmTypeInfo{kind: wkNum}
+		}
+		if ex.Name == "text" {
+			return wasmTypeInfo{kind: wkText}
+		}
 		if env != nil {
 			if t, ok := env[ex.Name]; ok {
 				return t

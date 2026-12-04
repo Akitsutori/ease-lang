@@ -1687,7 +1687,11 @@ func (wc *wasmCompiler) encodeMatchPattern(pat MatchPattern) (uint32, []matchCap
 					var vKind uint32
 					switch vr.kind {
 					case wkText:
-						if vr.name == "text" {
+						if vr.isPattern && vr.pattern != nil {
+							vKind = 5
+							patPtr := wc.encodeDomainPattern(vr.pattern)
+							binary.LittleEndian.PutUint32(uBuf[vOff+8:vOff+12], patPtr)
+						} else if vr.isBase || vr.name == "text" {
 							vKind = 2
 						} else {
 							vKind = 0
@@ -1696,7 +1700,11 @@ func (wc *wasmCompiler) encodeMatchPattern(pat MatchPattern) (uint32, []matchCap
 							binary.LittleEndian.PutUint32(uBuf[vOff+12:vOff+16], uint32(packed))
 						}
 					case wkNum:
-						if vr.name == "number" {
+						if vr.isRange {
+							vKind = 4
+							bPtr := wc.encodeNumBounds(vr.bounds)
+							binary.LittleEndian.PutUint32(uBuf[vOff+8:vOff+12], bPtr)
+						} else if vr.isBase || vr.name == "number" {
 							vKind = 3
 						} else {
 							vKind = 1
@@ -2258,12 +2266,8 @@ func (wc *wasmCompiler) emitExpr(c *wasmCodeBuf, e Expr, targetType wasmTypeInfo
 				continue
 			}
 			c.localGet(dstTmp)
-			vt := wc.inferExprTypeWithEnv(upd.Value, wc.curEnvTypes(), "")
-			if err := wc.emitExpr(c, upd.Value, rf.typ); err != nil {
+			if err := wc.emitValueForField(c, upd.Value, rf.typ); err != nil {
 				return err
-			}
-			if rf.typ.wasmStorageType() == wasmI64 && vt.kind == wkNum {
-				c.call(wc.rt.fnF64ToText)
 			}
 			switch rf.typ.wasmStorageType() {
 			case wasmF64:
@@ -2273,6 +2277,7 @@ func (wc *wasmCompiler) emitExpr(c *wasmCodeBuf, e Expr, targetType wasmTypeInfo
 			default:
 				c.memOp(opI32Store, 2, rf.offset)
 			}
+			wc.emitValidateRecordField(c, lay.name, dstTmp, rf)
 		}
 		c.localGet(dstTmp)
 		return nil
@@ -2322,12 +2327,8 @@ func (wc *wasmCompiler) emitExpr(c *wasmCodeBuf, e Expr, targetType wasmTypeInfo
 				for _, u := range row {
 					if rf, ok := lay.byName[u.Name]; ok {
 						c.localGet(recTmp)
-						vt := wc.inferExprTypeWithEnv(u.Value, wc.curEnvTypes(), "")
-						if err := wc.emitExpr(c, u.Value, rf.typ); err != nil {
+						if err := wc.emitValueForField(c, u.Value, rf.typ); err != nil {
 							return err
-						}
-						if rf.typ.wasmStorageType() == wasmI64 && vt.kind == wkNum {
-							c.call(wc.rt.fnF64ToText)
 						}
 						switch rf.typ.wasmStorageType() {
 						case wasmF64:
@@ -2337,6 +2338,7 @@ func (wc *wasmCompiler) emitExpr(c *wasmCodeBuf, e Expr, targetType wasmTypeInfo
 						default:
 							c.memOp(opI32Store, 2, rf.offset)
 						}
+						wc.emitValidateRecordField(c, lay.name, recTmp, rf)
 					}
 				}
 				c.localGet(recTmp)
@@ -3618,12 +3620,8 @@ func (wc *wasmCompiler) emitExpr(c *wasmCodeBuf, e Expr, targetType wasmTypeInfo
 					continue
 				}
 				c.localGet(dstTmp)
-				vt := wc.inferExprTypeWithEnv(u.Value, wc.curEnvTypes(), "")
-				if err := wc.emitExpr(c, u.Value, rf.typ); err != nil {
+				if err := wc.emitValueForField(c, u.Value, rf.typ); err != nil {
 					return err
-				}
-				if rf.typ.wasmStorageType() == wasmI64 && vt.kind == wkNum {
-					c.call(wc.rt.fnF64ToText)
 				}
 				switch rf.typ.wasmStorageType() {
 				case wasmF64:
@@ -3633,6 +3631,7 @@ func (wc *wasmCompiler) emitExpr(c *wasmCodeBuf, e Expr, targetType wasmTypeInfo
 				default:
 					c.memOp(opI32Store, 2, rf.offset)
 				}
+				wc.emitValidateRecordField(c, lay.name, dstTmp, rf)
 			}
 			c.localGet(dstTmp)
 			c.op(opI64ExtendI32U)
@@ -4117,6 +4116,45 @@ func (wc *wasmCompiler) emitDefaultRecord(c *wasmCodeBuf, lay *wasmRecordLayout)
 	c.localSet(tmp)
 	for _, rf := range lay.fields {
 		c.localGet(tmp)
+		if rf.def != nil && rf.def.Required {
+			switch rf.typ.wasmStorageType() {
+			case wasmF64:
+				c.f64Const(0)
+				c.memOp(opF64Store, 3, rf.offset)
+			case wasmI64:
+				c.i64Const(0)
+				c.memOp(opI64Store, 3, rf.offset)
+			default:
+				c.i32Const(0)
+				c.memOp(opI32Store, 2, rf.offset)
+			}
+			continue
+		}
+		if rf.typ.kind == wkUnion {
+			if ul := wc.unions[rf.typ.name]; ul != nil && len(ul.variants) > 0 {
+				v0 := ul.variants[0]
+				boxPtr := wc.allocLocal(wasmI32)
+				c.i32Const(16)
+				c.call(wc.rt.fnAlloc)
+				c.localTee(boxPtr)
+				c.i32Const(v0.tag)
+				c.memOp(opI32Store, 2, 0)
+				c.localGet(boxPtr)
+				switch v0.kind {
+				case wkText:
+					c.i64Const(int64(wc.mod.internString(v0.lit)))
+				case wkNum:
+					c.f64Const(v0.num)
+					c.op(opI64ReinterpretF64)
+				default:
+					c.i64Const(0)
+				}
+				c.memOp(opI64Store, 3, 8)
+				c.localGet(boxPtr)
+				c.memOp(opI32Store, 2, rf.offset)
+				continue
+			}
+		}
 		var valExpr Expr
 		if len(rf.def.Allowed) > 0 {
 			valExpr = rf.def.Allowed[0]
@@ -4197,6 +4235,15 @@ func (wc *wasmCompiler) emitBinaryExpr(c *wasmCodeBuf, ex *BinaryExpr) error {
 			if err := wc.emitExpr(c, ex.Left, lt); err != nil {
 				return err
 			}
+			if ul := wc.unions[typeName]; ul != nil && (lt.kind == wkNum || lt.kind == wkText) {
+				valL := wc.allocLocal(lt.wasmStorageType())
+				c.localSet(valL)
+				wc.emitCheckUnionValue(c, valL, lt, typeName)
+				if ex.Op != "is" {
+					c.op(opI32Eqz)
+				}
+				return nil
+			}
 			if lt.kind == wkUnion && typeName != lt.name {
 				if tag, ok := wc.unionVariantTag(lt.name, typeName, wkVoid); ok {
 					c.memOp(opI32Load, 2, 0)
@@ -4226,6 +4273,44 @@ func (wc *wasmCompiler) emitBinaryExpr(c *wasmCodeBuf, ex *BinaryExpr) error {
 			return nil
 		}
 		lt := wc.inferExprTypeWithEnv(ex.Left, wc.curEnvTypes(), "")
+		if lt.kind == wkUnion {
+			if strR, isStr := ex.Right.(*StringExpr); isStr {
+				if ul := wc.unions[lt.name]; ul != nil {
+					for _, vr := range ul.variants {
+						if vr.kind == wkText && !vr.isBase && !vr.isPattern && vr.lit == strR.Value {
+							if err := wc.emitExpr(c, ex.Left, lt); err != nil {
+								return err
+							}
+							c.memOp(opI32Load, 2, 0)
+							c.i32Const(vr.tag)
+							c.op(opI32Eq)
+							if ex.Op != "is" && ex.Op != "==" {
+								c.op(opI32Eqz)
+							}
+							return nil
+						}
+					}
+				}
+			}
+			if numR, isNum := ex.Right.(*NumberExpr); isNum {
+				if ul := wc.unions[lt.name]; ul != nil {
+					for _, vr := range ul.variants {
+						if vr.kind == wkNum && !vr.isBase && !vr.isRange && vr.num == numR.Value {
+							if err := wc.emitExpr(c, ex.Left, lt); err != nil {
+								return err
+							}
+							c.memOp(opI32Load, 2, 0)
+							c.i32Const(vr.tag)
+							c.op(opI32Eq)
+							if ex.Op != "is" && ex.Op != "==" {
+								c.op(opI32Eqz)
+							}
+							return nil
+						}
+					}
+				}
+			}
+		}
 		if lt.kind == wkGrid {
 			if err := wc.emitExpr(c, ex.Left, lt); err != nil {
 				return err
@@ -5341,7 +5426,71 @@ func (wc *wasmCompiler) emitCastExpr(c *wasmCodeBuf, ex *CastExpr) error {
 				c.localGet(resTmp)
 				c.op(opEnd)
 				return nil
-			default: // wkUnion
+			default: // Named union / domain type
+				if targetCastType.kind == wkNum {
+					resTmp := wc.allocLocal(wasmF64)
+					okTmp := wc.allocLocal(wasmI32)
+					if vt.kind == wkNum {
+						loadTarget()
+						c.localSet(resTmp)
+						c.i32Const(1)
+						c.localSet(okTmp)
+					} else {
+						loadTarget()
+						okPtr := wc.allocLocal(wasmI32)
+						c.i32Const(8)
+						c.call(wc.rt.fnAlloc)
+						c.localTee(okPtr)
+						c.call(wc.rt.fnTextToF64)
+						c.localSet(resTmp)
+						c.localGet(okPtr)
+						c.memOp(opI32Load, 2, 0)
+						c.localSet(okTmp)
+					}
+					c.localGet(okTmp)
+					c.ifOp(wasmI32)
+					wc.emitCheckUnionValue(c, resTmp, wasmTypeInfo{kind: wkNum}, ex.TypeName)
+					c.op(opElse)
+					c.i32Const(0)
+					c.op(opEnd)
+					c.op(opI32Eqz)
+					c.ifOp(wasmF64)
+					if ex.Fallback != nil {
+						if err := wc.emitExpr(c, ex.Fallback, wasmTypeInfo{kind: wkNum}); err != nil {
+							return err
+						}
+					} else {
+						wc.rt.emitPanicConst(c, fmt.Sprintf("Value is not valid for %s", ex.TypeName))
+						c.f64Const(0)
+					}
+					c.op(opElse)
+					c.localGet(resTmp)
+					c.op(opEnd)
+					return nil
+				}
+				if targetCastType.kind == wkText {
+					resTmp := wc.allocLocal(wasmI64)
+					loadTarget()
+					if vt.kind == wkNum {
+						c.call(wc.rt.fnF64ToText)
+					}
+					c.localSet(resTmp)
+					wc.emitCheckUnionValue(c, resTmp, wasmTypeInfo{kind: wkText}, ex.TypeName)
+					c.op(opI32Eqz)
+					c.ifOp(wasmI64)
+					if ex.Fallback != nil {
+						if err := wc.emitExpr(c, ex.Fallback, wasmTypeInfo{kind: wkText}); err != nil {
+							return err
+						}
+					} else {
+						wc.rt.emitPanicConst(c, fmt.Sprintf("Value is not valid for %s", ex.TypeName))
+						c.i64Const(0)
+					}
+					c.op(opElse)
+					c.localGet(resTmp)
+					c.op(opEnd)
+					return nil
+				}
 				return emitBoxUnion(vt, func() error {
 					loadTarget()
 					return nil
@@ -5417,6 +5566,248 @@ func (wc *wasmCompiler) emitCastExpr(c *wasmCodeBuf, ex *CastExpr) error {
 		return nil
 	}
 	return wc.emitExpr(c, ex.Target, wasmTypeInfo{kind: wkText})
+}
+
+func (wc *wasmCompiler) encodeNumBounds(bounds []resolvedBound) uint32 {
+	buf := make([]byte, 4+len(bounds)*16)
+	binary.LittleEndian.PutUint32(buf[0:4], uint32(len(bounds)))
+	for i, b := range bounds {
+		off := 4 + i*16
+		var opCode uint32
+		switch b.op {
+		case "<":
+			opCode = 0
+		case "<=":
+			opCode = 1
+		case ">":
+			opCode = 2
+		case ">=":
+			opCode = 3
+		}
+		binary.LittleEndian.PutUint32(buf[off:off+4], opCode)
+		binary.LittleEndian.PutUint64(buf[off+8:off+16], math.Float64bits(b.val))
+	}
+	return wc.mod.allocStaticBytes(buf)
+}
+
+func (wc *wasmCompiler) encodeDomainPattern(pat *resolvedTextPattern) uint32 {
+	if pat == nil {
+		buf := make([]byte, 4)
+		return wc.mod.allocStaticBytes(buf)
+	}
+	buf := make([]byte, 4+len(pat.segs)*16)
+	binary.LittleEndian.PutUint32(buf[0:4], uint32(len(pat.segs)))
+	for i, seg := range pat.segs {
+		off := 4 + i*16
+		if seg.isLiteral {
+			binary.LittleEndian.PutUint32(buf[off:off+4], 0)
+			binary.LittleEndian.PutUint32(buf[off+4:off+8], 1)
+			packed := wc.mod.internString(seg.literal)
+			binary.LittleEndian.PutUint32(buf[off+8:off+12], uint32(packed>>32))
+			binary.LittleEndian.PutUint32(buf[off+12:off+16], uint32(packed))
+		} else {
+			binary.LittleEndian.PutUint32(buf[off:off+4], 1)
+			rep := seg.repeat
+			if rep < 1 {
+				rep = 1
+			}
+			binary.LittleEndian.PutUint32(buf[off+4:off+8], uint32(rep))
+			// Sort string literal alternatives longest-first so prefix alternatives don't shadow longer matches.
+			vars := make([]resolvedUnionVariant, len(seg.subVariants))
+			copy(vars, seg.subVariants)
+			sort.SliceStable(vars, func(a, b int) bool {
+				if vars[a].kind == variantStringLit && vars[b].kind == variantStringLit {
+					return len(vars[a].strVal) > len(vars[b].strVal)
+				}
+				return vars[a].kind < vars[b].kind
+			})
+			altBuf := make([]byte, len(vars)*12)
+			for ai, sv := range vars {
+				aOff := ai * 12
+				if sv.kind == variantStringLit {
+					binary.LittleEndian.PutUint32(altBuf[aOff:aOff+4], 0)
+					packed := wc.mod.internString(sv.strVal)
+					binary.LittleEndian.PutUint32(altBuf[aOff+4:aOff+8], uint32(packed>>32))
+					binary.LittleEndian.PutUint32(altBuf[aOff+8:aOff+12], uint32(packed))
+				} else if sv.kind == variantTextPattern && sv.textPattern != nil {
+					binary.LittleEndian.PutUint32(altBuf[aOff:aOff+4], 1)
+					subPtr := wc.encodeDomainPattern(sv.textPattern)
+					binary.LittleEndian.PutUint32(altBuf[aOff+4:aOff+8], subPtr)
+				}
+			}
+			altsPtr := wc.mod.allocStaticBytes(altBuf)
+			binary.LittleEndian.PutUint32(buf[off+8:off+12], altsPtr)
+			binary.LittleEndian.PutUint32(buf[off+12:off+16], uint32(len(vars)))
+		}
+	}
+	return wc.mod.allocStaticBytes(buf)
+}
+
+func (wc *wasmCompiler) emitCheckVariants(c *wasmCodeBuf, valLocal uint32, vt wasmTypeInfo, variants []wasmUnionVariant) {
+	okL := wc.allocLocal(wasmI32)
+	c.i32Const(0)
+	c.localSet(okL)
+	for _, vr := range variants {
+		if vt.kind == wkNum && vr.kind == wkNum {
+			if vr.isBase || vr.name == "number" {
+				c.i32Const(1)
+				c.localSet(okL)
+				continue
+			}
+			if vr.isRange {
+				c.localGet(valLocal)
+				c.i32Const(int32(wc.encodeNumBounds(vr.bounds)))
+				c.call(wc.rt.fnCheckNumBounds)
+			} else {
+				c.localGet(valLocal)
+				c.f64Const(vr.num)
+				c.op(opF64Eq)
+			}
+			c.ifOp(wasmBlockVoid)
+			c.i32Const(1)
+			c.localSet(okL)
+			c.op(opEnd)
+		} else if vt.kind == wkText && vr.kind == wkText {
+			if vr.isBase || vr.name == "text" {
+				c.i32Const(1)
+				c.localSet(okL)
+				continue
+			}
+			if vr.isPattern && vr.pattern != nil {
+				c.localGet(valLocal)
+				c.i32Const(int32(wc.encodeDomainPattern(vr.pattern)))
+				c.call(wc.rt.fnMatchDomainPattern)
+			} else {
+				c.localGet(valLocal)
+				c.i64Const(int64(wc.mod.internString(vr.lit)))
+				c.call(wc.rt.fnStrEq)
+			}
+			c.ifOp(wasmBlockVoid)
+			c.i32Const(1)
+			c.localSet(okL)
+			c.op(opEnd)
+		}
+	}
+	c.localGet(okL)
+}
+
+func (wc *wasmCompiler) emitCheckUnionValue(c *wasmCodeBuf, valLocal uint32, vt wasmTypeInfo, unionName string) {
+	ul := wc.unions[unionName]
+	if ul == nil {
+		c.i32Const(0)
+		return
+	}
+	wc.emitCheckVariants(c, valLocal, vt, ul.variants)
+}
+
+func (wc *wasmCompiler) emitValidateRecordField(c *wasmCodeBuf, recName string, recPtrLocal uint32, rf wasmRecordField) {
+	if rf.def == nil {
+		return
+	}
+	var variants []wasmUnionVariant
+	if len(rf.def.Allowed) > 0 {
+		tmpU := &UnionDecl{Name: recName + "." + rf.name, Variants: rf.def.Allowed}
+		wc.registerUnion(tmpU.Name, tmpU, "")
+		if ul := wc.unions[tmpU.Name]; ul != nil {
+			variants = ul.variants
+		}
+	} else if rf.def.Default != nil {
+		switch de := rf.def.Default.(type) {
+		case *NumberConstraintExpr:
+			bounds := make([]resolvedBound, 0, len(de.Bounds))
+			for _, b := range de.Bounds {
+				if bv, ok := wc.evalWasmBoundNum(b.Value); ok {
+					bounds = append(bounds, resolvedBound{op: b.Op, val: bv})
+				}
+			}
+			variants = []wasmUnionVariant{{kind: wkNum, isRange: true, bounds: bounds}}
+		case *TextPatternExpr:
+			pat := wc.resolveWasmTextPattern(de, recName+"."+rf.name, "")
+			variants = []wasmUnionVariant{{kind: wkText, isPattern: true, pattern: pat}}
+		case *IdentExpr:
+			if ul := wc.unions[de.Name]; ul != nil {
+				variants = ul.variants
+			}
+		case *FieldExpr:
+			if id, ok := de.Target.(*IdentExpr); ok {
+				if ul := wc.unions[id.Name+"."+de.Field]; ul != nil {
+					variants = ul.variants
+				}
+			}
+		}
+	}
+	if len(variants) == 0 || (rf.typ.kind != wkNum && rf.typ.kind != wkText) {
+		return
+	}
+	valL := wc.allocLocal(rf.typ.wasmStorageType())
+	c.localGet(recPtrLocal)
+	if rf.typ.wasmStorageType() == wasmF64 {
+		c.memOp(opF64Load, 3, rf.offset)
+	} else {
+		c.memOp(opI64Load, 3, rf.offset)
+	}
+	c.localSet(valL)
+	wc.emitCheckVariants(c, valL, rf.typ, variants)
+	c.op(opI32Eqz)
+	c.ifOp(wasmBlockVoid)
+	wc.rt.emitPanicConst(c, fmt.Sprintf("Invalid value for %s.%s", recName, rf.name))
+	c.op(opEnd)
+}
+
+func (wc *wasmCompiler) emitValueForField(c *wasmCodeBuf, valExpr Expr, targetType wasmTypeInfo) error {
+	vt := wc.inferExprTypeWithEnv(valExpr, wc.curEnvTypes(), "")
+	if targetType.kind == wkUnion && !(vt.kind == wkUnion && vt.name == targetType.name) {
+		var tag int32
+		var found bool
+		if ul := wc.unions[targetType.name]; ul != nil {
+			if s, ok := valExpr.(*StringExpr); ok {
+				for _, vr := range ul.variants {
+					if vr.kind == wkText && !vr.isBase && !vr.isPattern && vr.lit == s.Value {
+						tag, found = vr.tag, true
+						break
+					}
+				}
+			} else if n, ok := valExpr.(*NumberExpr); ok {
+				for _, vr := range ul.variants {
+					if vr.kind == wkNum && !vr.isBase && !vr.isRange && vr.num == n.Value {
+						tag, found = vr.tag, true
+						break
+					}
+				}
+			}
+		}
+		if !found {
+			tag, found = wc.unionVariantTag(targetType.name, vt.name, vt.kind)
+		}
+		if found {
+			boxPtr := wc.allocLocal(wasmI32)
+			c.i32Const(16)
+			c.call(wc.rt.fnAlloc)
+			c.localTee(boxPtr)
+			c.i32Const(tag)
+			c.memOp(opI32Store, 2, 0)
+			c.localGet(boxPtr)
+			if err := wc.emitExpr(c, valExpr, vt); err != nil {
+				return err
+			}
+			switch vt.wasmStorageType() {
+			case wasmF64:
+				c.op(opI64ReinterpretF64)
+			case wasmI32:
+				c.op(opI64ExtendI32U)
+			}
+			c.memOp(opI64Store, 3, 8)
+			c.localGet(boxPtr)
+			return nil
+		}
+	}
+	if err := wc.emitExpr(c, valExpr, targetType); err != nil {
+		return err
+	}
+	if targetType.wasmStorageType() == wasmI64 && vt.kind == wkNum {
+		c.call(wc.rt.fnF64ToText)
+	}
+	return nil
 }
 
 func (wc *wasmCompiler) emitOpenScreenFromExpr(c *wasmCodeBuf, scrExpr Expr) error {
