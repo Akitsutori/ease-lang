@@ -28,6 +28,13 @@ Once inside the system, business rules are expressed as clean, linear
 ## Deterministic, Safe Concurrency
 Instead of shared-memory locks and race conditions, EASE models concurrency through explicit, typed message-passing (`inbox of <type>`, `put`, `take`, `spawn`) and isolated data-parallel workers (`swarm for each in`) that forbid mutating outer state.
 
+## One Canonical Way of Doing Things
+Ambiguity is the enemy of both human comprehension and LLM code generation. Whenever a language offers three ways to write a loop, two ways toProject a list, or optional punctuation, models mix them up and humans waste energy on style debates. Ease enforces **one canonical syntax per concept**: single-line projections (`for each in xs -> expr`), explicit multi-line statement blocks (`... end`), and distinct verbs for distinct intents (`insert` vs. `update`, `size` vs. `count`). Good habits are made easy; bad habits are made syntactically impossible.
+
+## Making Invalid States Unrepresentable
+Ease has no `null`, no `undefined`, no uninitialized fields, and no raw booleans. Domain states are modeled as closed unions (`def status = "pending" | "paid" | "refunded"`) and immutable `def` records with guaranteed defaults. If a state makes no sense in your domain, the typechecker prevents you from expressing it in the first place—catching logic bugs at check-time rather than debugging crashes in production.
+
+
 # How EASE differs from Existing "LLM-native" paradigms
 
 
