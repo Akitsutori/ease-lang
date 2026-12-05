@@ -1,0 +1,877 @@
+package ease
+
+func (wc *wasmCompiler) exprAsTypeName(e Expr) (string, bool) {
+	switch ex := e.(type) {
+	case *IdentExpr:
+		if _, isVar := wc.resolveVar(ex.Name); isVar {
+			return "", false
+		}
+		if wc.records[ex.Name] != nil || wc.unions[ex.Name] != nil {
+			return ex.Name, true
+		}
+	case *FieldExpr:
+		if id, ok := ex.Target.(*IdentExpr); ok && wc.modules[id.Name] != nil {
+			qual := id.Name + "." + ex.Field
+			if wc.records[qual] != nil || wc.unions[qual] != nil {
+				return qual, true
+			}
+		}
+	}
+	return "", false
+}
+
+func (wc *wasmCompiler) emitBinaryExpr(c *wasmCodeBuf, ex *BinaryExpr) error {
+	switch ex.Op {
+	case "and":
+		if err := wc.emitExpr(c, ex.Left, wasmTypeInfo{kind: wkCond}); err != nil {
+			return err
+		}
+		c.ifOp(wasmI32)
+		if err := wc.emitExpr(c, ex.Right, wasmTypeInfo{kind: wkCond}); err != nil {
+			return err
+		}
+		c.op(opElse)
+		c.i32Const(0)
+		c.op(opEnd)
+		return nil
+	case "or":
+		if err := wc.emitExpr(c, ex.Left, wasmTypeInfo{kind: wkCond}); err != nil {
+			return err
+		}
+		c.ifOp(wasmI32)
+		c.i32Const(1)
+		c.op(opElse)
+		if err := wc.emitExpr(c, ex.Right, wasmTypeInfo{kind: wkCond}); err != nil {
+			return err
+		}
+		c.op(opEnd)
+		return nil
+	case "is", "is not", "is-not", "==", "!=":
+		// In Ease, `x is MyRecord` / `x is not screen.frame_state` is parsed as BinaryExpr
+		// where Right is a record/union type name rather than a runtime value.
+		if typeName, isType := wc.exprAsTypeName(ex.Right); isType && (ex.Op == "is" || ex.Op == "is not" || ex.Op == "is-not") {
+			lt := wc.inferExprTypeWithEnv(ex.Left, wc.curEnvTypes(), "")
+			if err := wc.emitExpr(c, ex.Left, lt); err != nil {
+				return err
+			}
+			if ul := wc.unions[typeName]; ul != nil && (lt.kind == wkNum || lt.kind == wkText) {
+				valL := wc.allocLocal(lt.wasmStorageType())
+				c.localSet(valL)
+				wc.emitCheckUnionValue(c, valL, lt, typeName)
+				if ex.Op != "is" {
+					c.op(opI32Eqz)
+				}
+				return nil
+			}
+			if lt.kind == wkUnion && typeName != lt.name {
+				if wc.emitUnionSubTypeCheck(c, lt.name, typeName, ex.Op != "is") {
+					return nil
+				}
+			}
+			match := lt.name == typeName
+			if lt.wasmStorageType() == wasmI32 && match {
+				c.i32Const(0)
+				c.op(opI32Ne)
+			} else {
+				c.op(opDrop)
+				if match {
+					c.i32Const(1)
+				} else {
+					c.i32Const(0)
+				}
+			}
+			if ex.Op != "is" {
+				c.op(opI32Eqz)
+			}
+			return nil
+		}
+		lt := wc.inferExprTypeWithEnv(ex.Left, wc.curEnvTypes(), "")
+		if lt.kind == wkUnion {
+			if strR, isStr := ex.Right.(*StringExpr); isStr {
+				if ul := wc.unions[lt.name]; ul != nil {
+					for _, vr := range ul.variants {
+						if vr.kind == wkText && !vr.isBase && !vr.isPattern && vr.lit == strR.Value {
+							if err := wc.emitExpr(c, ex.Left, lt); err != nil {
+								return err
+							}
+							c.memOp(opI32Load, 2, 0)
+							c.i32Const(vr.tag)
+							c.op(opI32Eq)
+							if ex.Op != "is" && ex.Op != "==" {
+								c.op(opI32Eqz)
+							}
+							return nil
+						}
+					}
+				}
+			}
+			if numR, isNum := ex.Right.(*NumberExpr); isNum {
+				if ul := wc.unions[lt.name]; ul != nil {
+					for _, vr := range ul.variants {
+						if vr.kind == wkNum && !vr.isBase && !vr.isRange && vr.num == numR.Value {
+							if err := wc.emitExpr(c, ex.Left, lt); err != nil {
+								return err
+							}
+							c.memOp(opI32Load, 2, 0)
+							c.i32Const(vr.tag)
+							c.op(opI32Eq)
+							if ex.Op != "is" && ex.Op != "==" {
+								c.op(opI32Eqz)
+							}
+							return nil
+						}
+					}
+				}
+			}
+		}
+		if lt.kind == wkGrid {
+			if err := wc.emitExpr(c, ex.Left, lt); err != nil {
+				return err
+			}
+			if err := wc.emitExpr(c, ex.Right, lt); err != nil {
+				return err
+			}
+			switch lt.elemKind {
+			case wkText:
+				c.call(wc.rt.fnGridEqText)
+			case wkNum:
+				c.call(wc.rt.fnGridEqNum)
+			default:
+				c.call(wc.rt.fnGridEqRec)
+			}
+		} else if lt.kind == wkSet {
+			if err := wc.emitExpr(c, ex.Left, lt); err != nil {
+				return err
+			}
+			if err := wc.emitExpr(c, ex.Right, lt); err != nil {
+				return err
+			}
+			c.i32Const(setElemMode(lt.elemKind))
+			c.i32Const(wc.encodeRecordEqDesc(wasmTypeInfo{kind: lt.elemKind, name: lt.name}))
+			c.call(wc.rt.fnSetEq)
+		} else if lt.kind == wkText || lt.wasmStorageType() == wasmI64 {
+			if err := wc.emitExpr(c, ex.Left, wasmTypeInfo{kind: wkText}); err != nil {
+				return err
+			}
+			if err := wc.emitExpr(c, ex.Right, wasmTypeInfo{kind: wkText}); err != nil {
+				return err
+			}
+			c.call(wc.rt.fnStrEq)
+		} else if lt.wasmStorageType() == wasmI32 {
+			if err := wc.emitExpr(c, ex.Left, lt); err != nil {
+				return err
+			}
+			if err := wc.emitExpr(c, ex.Right, lt); err != nil {
+				return err
+			}
+			c.op(opI32Eq)
+		} else {
+			if err := wc.emitExpr(c, ex.Left, wasmTypeInfo{kind: wkNum}); err != nil {
+				return err
+			}
+			if err := wc.emitExpr(c, ex.Right, wasmTypeInfo{kind: wkNum}); err != nil {
+				return err
+			}
+			c.op(opF64Eq)
+		}
+		if ex.Op != "is" && ex.Op != "==" {
+			c.op(opI32Eqz)
+		}
+		return nil
+	}
+
+	lt := wc.inferExprTypeWithEnv(ex.Left, wc.curEnvTypes(), "")
+	rt := wc.inferExprTypeWithEnv(ex.Right, wc.curEnvTypes(), "")
+	if (ex.Op == "+" || ex.Op == "-" || ex.Op == "*" || ex.Op == "/" || ex.Op == "%") && (lt.kind == wkGrid || rt.kind == wkGrid) {
+		return wc.emitGridBinaryExpr(c, ex, lt, rt)
+	}
+	if (ex.Op == "+" || ex.Op == "-" || ex.Op == "*" || ex.Op == "/" || ex.Op == "%") && (lt.kind == wkList || rt.kind == wkList) {
+		return wc.emitVectorBinaryExpr(c, ex, lt, rt)
+	}
+	if ex.Op == "+" && lt.kind == wkText {
+		if err := wc.emitExpr(c, ex.Left, lt); err != nil {
+			return err
+		}
+		if err := wc.emitExpr(c, ex.Right, lt); err != nil {
+			return err
+		}
+		c.call(wc.rt.fnStrConcat)
+		return nil
+	}
+
+	if err := wc.emitExpr(c, ex.Left, wasmTypeInfo{kind: wkNum}); err != nil {
+		return err
+	}
+	if err := wc.emitExpr(c, ex.Right, wasmTypeInfo{kind: wkNum}); err != nil {
+		return err
+	}
+	switch ex.Op {
+	case "+":
+		c.op(opF64Add)
+	case "-":
+		c.op(opF64Sub)
+	case "*":
+		c.op(opF64Mul)
+	case "/":
+		c.op(opF64Div)
+	case "%":
+		// WASM 1.0 has no f64.rem: a - f64.trunc(a / b) * b
+		bTmp := wc.allocLocal(wasmF64)
+		aTmp := wc.allocLocal(wasmF64)
+		c.localSet(bTmp)
+		c.localSet(aTmp)
+		c.localGet(aTmp)
+		c.localGet(aTmp)
+		c.localGet(bTmp)
+		c.op(opF64Div)
+		c.op(opF64Trunc)
+		c.localGet(bTmp)
+		c.op(opF64Mul)
+		c.op(opF64Sub)
+	case "<":
+		c.op(opF64Lt)
+	case "<=":
+		c.op(opF64Le)
+	case ">":
+		c.op(opF64Gt)
+	case ">=":
+		c.op(opF64Ge)
+	}
+	return nil
+}
+
+func (wc *wasmCompiler) emitVectorBinaryExpr(c *wasmCodeBuf, ex *BinaryExpr, lt, rt wasmTypeInfo) error {
+	leftIsList := lt.kind == wkList
+	rightIsList := rt.kind == wkList
+
+	var leftListL, leftDataL, rightListL, rightDataL, nLocal uint32
+	var leftNumL, rightNumL uint32
+
+	if leftIsList {
+		leftListL = wc.allocLocal(wasmI32)
+		leftDataL = wc.allocLocal(wasmI32)
+		if err := wc.emitExpr(c, ex.Left, lt); err != nil {
+			return err
+		}
+		c.localTee(leftListL)
+		c.memOp(opI32Load, 2, 0)
+		c.localSet(leftDataL)
+	} else {
+		leftNumL = wc.allocLocal(wasmF64)
+		if err := wc.emitExpr(c, ex.Left, wasmTypeInfo{kind: wkNum}); err != nil {
+			return err
+		}
+		c.localSet(leftNumL)
+	}
+
+	if rightIsList {
+		rightListL = wc.allocLocal(wasmI32)
+		rightDataL = wc.allocLocal(wasmI32)
+		if err := wc.emitExpr(c, ex.Right, rt); err != nil {
+			return err
+		}
+		c.localTee(rightListL)
+		c.memOp(opI32Load, 2, 0)
+		c.localSet(rightDataL)
+	} else {
+		rightNumL = wc.allocLocal(wasmF64)
+		if err := wc.emitExpr(c, ex.Right, wasmTypeInfo{kind: wkNum}); err != nil {
+			return err
+		}
+		c.localSet(rightNumL)
+	}
+
+	nLocal = wc.allocLocal(wasmI32)
+	if leftIsList {
+		c.localGet(leftListL)
+	} else {
+		c.localGet(rightListL)
+	}
+	c.memOp(opI32Load, 2, 4)
+	c.localSet(nLocal)
+
+	outList := wc.allocLocal(wasmI32)
+	c.localGet(nLocal)
+	c.call(wc.rt.fnListNew)
+	c.localSet(outList)
+
+	iLocal := wc.allocLocal(wasmI32)
+	c.i32Const(0)
+	c.localSet(iLocal)
+
+	c.block(wasmBlockVoid)
+	c.loop(wasmBlockVoid)
+	c.localGet(iLocal)
+	c.localGet(nLocal)
+	c.op(opI32GeS)
+	c.brIf(1)
+
+	c.localGet(outList)
+	if leftIsList {
+		c.localGet(leftDataL)
+		c.localGet(iLocal)
+		c.i32Const(8)
+		c.op(opI32Mul)
+		c.op(opI32Add)
+		c.memOp(opI64Load, 3, 0)
+		c.op(opF64ReinterpretI64)
+	} else {
+		c.localGet(leftNumL)
+	}
+	if rightIsList {
+		c.localGet(rightDataL)
+		c.localGet(iLocal)
+		c.i32Const(8)
+		c.op(opI32Mul)
+		c.op(opI32Add)
+		c.memOp(opI64Load, 3, 0)
+		c.op(opF64ReinterpretI64)
+	} else {
+		c.localGet(rightNumL)
+	}
+	switch ex.Op {
+	case "+":
+		c.op(opF64Add)
+	case "-":
+		c.op(opF64Sub)
+	case "*":
+		c.op(opF64Mul)
+	case "/":
+		c.op(opF64Div)
+	case "%":
+		bTmp := wc.allocLocal(wasmF64)
+		aTmp := wc.allocLocal(wasmF64)
+		c.localSet(bTmp)
+		c.localSet(aTmp)
+		c.localGet(aTmp)
+		c.localGet(aTmp)
+		c.localGet(bTmp)
+		c.op(opF64Div)
+		c.op(opF64Trunc)
+		c.localGet(bTmp)
+		c.op(opF64Mul)
+		c.op(opF64Sub)
+	}
+	c.op(opI64ReinterpretF64)
+	c.call(wc.rt.fnListPush)
+	c.localSet(outList)
+
+	c.localGet(iLocal)
+	c.i32Const(1)
+	c.op(opI32Add)
+	c.localSet(iLocal)
+	c.br(0)
+	c.op(opEnd)
+	c.op(opEnd)
+
+	c.localGet(outList)
+	return nil
+}
+
+func (wc *wasmCompiler) emitGridBinaryExpr(c *wasmCodeBuf, ex *BinaryExpr, lt, rt wasmTypeInfo) error {
+	leftIsGrid := lt.kind == wkGrid
+	rightIsGrid := rt.kind == wkGrid
+
+	var leftGridL, leftDataL, rightGridL, rightDataL, wL, hL, rwL, rhL uint32
+	var leftNumL, rightNumL uint32
+
+	if leftIsGrid {
+		leftGridL = wc.allocLocal(wasmI32)
+		leftDataL = wc.allocLocal(wasmI32)
+		wL = wc.allocLocal(wasmI32)
+		hL = wc.allocLocal(wasmI32)
+		if err := wc.emitExpr(c, ex.Left, lt); err != nil {
+			return err
+		}
+		c.localTee(leftGridL)
+		c.memOp(opI32Load, 2, 0)
+		c.localSet(leftDataL)
+		c.localGet(leftGridL)
+		c.memOp(opI32Load, 2, 4)
+		c.localSet(wL)
+		c.localGet(leftGridL)
+		c.memOp(opI32Load, 2, 8)
+		c.localSet(hL)
+	} else {
+		leftNumL = wc.allocLocal(wasmF64)
+		if err := wc.emitExpr(c, ex.Left, wasmTypeInfo{kind: wkNum}); err != nil {
+			return err
+		}
+		c.localSet(leftNumL)
+	}
+
+	if rightIsGrid {
+		rightGridL = wc.allocLocal(wasmI32)
+		rightDataL = wc.allocLocal(wasmI32)
+		rwL = wc.allocLocal(wasmI32)
+		rhL = wc.allocLocal(wasmI32)
+		if err := wc.emitExpr(c, ex.Right, rt); err != nil {
+			return err
+		}
+		c.localTee(rightGridL)
+		c.memOp(opI32Load, 2, 0)
+		c.localSet(rightDataL)
+		c.localGet(rightGridL)
+		c.memOp(opI32Load, 2, 4)
+		c.localSet(rwL)
+		c.localGet(rightGridL)
+		c.memOp(opI32Load, 2, 8)
+		c.localSet(rhL)
+		if !leftIsGrid {
+			wL = rwL
+			hL = rhL
+		}
+	} else {
+		rightNumL = wc.allocLocal(wasmF64)
+		if err := wc.emitExpr(c, ex.Right, wasmTypeInfo{kind: wkNum}); err != nil {
+			return err
+		}
+		c.localSet(rightNumL)
+	}
+
+	if leftIsGrid && rightIsGrid {
+		c.localGet(wL)
+		c.localGet(rwL)
+		c.op(opI32Ne)
+		c.localGet(hL)
+		c.localGet(rhL)
+		c.op(opI32Ne)
+		c.op(opI32Or)
+		c.ifOp(wasmBlockVoid)
+		wc.rt.emitPanicConst(c, "Grid dimensions do not match")
+		c.op(opEnd)
+	}
+
+	totalL := wc.allocLocal(wasmI32)
+	c.localGet(wL)
+	c.localGet(hL)
+	c.op(opI32Mul)
+	c.localSet(totalL)
+
+	outGrid := wc.allocLocal(wasmI32)
+	outData := wc.allocLocal(wasmI32)
+	c.localGet(wL)
+	c.localGet(hL)
+	c.call(wc.rt.fnGridAlloc)
+	c.localTee(outGrid)
+	c.memOp(opI32Load, 2, 0)
+	c.localSet(outData)
+
+	iLocal := wc.allocLocal(wasmI32)
+	c.i32Const(0)
+	c.localSet(iLocal)
+
+	c.block(wasmBlockVoid)
+	c.loop(wasmBlockVoid)
+	c.localGet(iLocal)
+	c.localGet(totalL)
+	c.op(opI32GeS)
+	c.brIf(1)
+
+	c.localGet(outData)
+	c.localGet(iLocal)
+	c.i32Const(8)
+	c.op(opI32Mul)
+	c.op(opI32Add)
+
+	if leftIsGrid {
+		c.localGet(leftDataL)
+		c.localGet(iLocal)
+		c.i32Const(8)
+		c.op(opI32Mul)
+		c.op(opI32Add)
+		c.memOp(opF64Load, 3, 0)
+	} else {
+		c.localGet(leftNumL)
+	}
+	if rightIsGrid {
+		c.localGet(rightDataL)
+		c.localGet(iLocal)
+		c.i32Const(8)
+		c.op(opI32Mul)
+		c.op(opI32Add)
+		c.memOp(opF64Load, 3, 0)
+	} else {
+		c.localGet(rightNumL)
+	}
+	switch ex.Op {
+	case "+":
+		c.op(opF64Add)
+	case "-":
+		c.op(opF64Sub)
+	case "*":
+		c.op(opF64Mul)
+	case "/":
+		c.op(opF64Div)
+	case "%":
+		bTmp := wc.allocLocal(wasmF64)
+		aTmp := wc.allocLocal(wasmF64)
+		c.localSet(bTmp)
+		c.localSet(aTmp)
+		c.localGet(aTmp)
+		c.localGet(aTmp)
+		c.localGet(bTmp)
+		c.op(opF64Div)
+		c.op(opF64Trunc)
+		c.localGet(bTmp)
+		c.op(opF64Mul)
+		c.op(opF64Sub)
+	}
+	c.op(opI64ReinterpretF64)
+	c.memOp(opI64Store, 3, 0)
+
+	c.localGet(iLocal)
+	c.i32Const(1)
+	c.op(opI32Add)
+	c.localSet(iLocal)
+	c.br(0)
+	c.op(opEnd)
+	c.op(opEnd)
+
+	c.localGet(outGrid)
+	return nil
+}
+
+func emitZeroPlaceholder(c *wasmCodeBuf, wt byte) {
+	switch wt {
+	case wasmF64:
+		c.f64Const(0)
+	case wasmI64:
+		c.i64Const(0)
+	default:
+		c.i32Const(0)
+	}
+}
+
+func (wc *wasmCompiler) emitLookupExpr(c *wasmCodeBuf, ex *LookupExpr, targetType wasmTypeInfo, missLocal int64) error {
+	lt := wc.inferExprTypeWithEnv(ex.Target, wc.curEnvTypes(), "")
+	hasFallback := ex.Fallback != nil || missLocal >= 0
+	emitMiss := func(resWasmType byte) error {
+		if missLocal >= 0 {
+			c.i32Const(1)
+			c.localSet(uint32(missLocal))
+			emitZeroPlaceholder(c, resWasmType)
+			return nil
+		}
+		return wc.emitExpr(c, ex.Fallback, targetType)
+	}
+
+	if lt.kind == wkGrid {
+		gridL := wc.allocLocal(wasmI32)
+		xL := wc.allocLocal(wasmF64)
+		yL := wc.allocLocal(wasmF64)
+		if err := wc.emitExpr(c, ex.Target, lt); err != nil {
+			return err
+		}
+		c.localSet(gridL)
+		if err := wc.emitExpr(c, ex.Index, wasmTypeInfo{kind: wkNum}); err != nil {
+			return err
+		}
+		c.localSet(xL)
+		if err := wc.emitExpr(c, ex.Index2, wasmTypeInfo{kind: wkNum}); err != nil {
+			return err
+		}
+		c.localSet(yL)
+		resWasmType := targetType.wasmStorageType()
+		if resWasmType == 0 {
+			resWasmType = wasmTypeInfo{kind: lt.elemKind, name: lt.name}.wasmStorageType()
+		}
+		if hasFallback {
+			c.localGet(xL)
+			c.localGet(xL)
+			c.op(opF64Trunc)
+			c.op(opF64Ne)
+			c.localGet(yL)
+			c.localGet(yL)
+			c.op(opF64Trunc)
+			c.op(opF64Ne)
+			c.op(opI32Or)
+			c.ifOp(wasmBlockVoid)
+			wc.rt.emitPanicConst(c, "Grid coordinates must be integers")
+			c.op(opEnd)
+
+			wL := wc.allocLocal(wasmI32)
+			hL := wc.allocLocal(wasmI32)
+			xiL := wc.allocLocal(wasmI32)
+			yiL := wc.allocLocal(wasmI32)
+			c.localGet(gridL)
+			c.memOp(opI32Load, 2, 4)
+			c.localSet(wL)
+			c.localGet(gridL)
+			c.memOp(opI32Load, 2, 8)
+			c.localSet(hL)
+			c.localGet(xL)
+			c.op(opI32TruncF64S)
+			c.localSet(xiL)
+			c.localGet(yL)
+			c.op(opI32TruncF64S)
+			c.localSet(yiL)
+
+			c.localGet(xiL)
+			c.i32Const(1)
+			c.op(opI32LtS)
+			c.localGet(xiL)
+			c.localGet(wL)
+			c.op(opI32GtS)
+			c.op(opI32Or)
+			c.localGet(yiL)
+			c.i32Const(1)
+			c.op(opI32LtS)
+			c.op(opI32Or)
+			c.localGet(yiL)
+			c.localGet(hL)
+			c.op(opI32GtS)
+			c.op(opI32Or)
+			c.ifOp(resWasmType)
+			if err := emitMiss(resWasmType); err != nil {
+				return err
+			}
+			c.op(opElse)
+			c.localGet(gridL)
+			c.localGet(xL)
+			c.localGet(yL)
+			c.call(wc.rt.fnGridGet)
+			switch resWasmType {
+			case wasmF64:
+				c.op(opF64ReinterpretI64)
+			case wasmI32:
+				c.op(opI32WrapI64)
+			}
+			c.op(opEnd)
+			return nil
+		}
+		c.localGet(gridL)
+		c.localGet(xL)
+		c.localGet(yL)
+		c.call(wc.rt.fnGridGet)
+		switch resWasmType {
+		case wasmF64:
+			c.op(opF64ReinterpretI64)
+		case wasmI32:
+			c.op(opI32WrapI64)
+		}
+		return nil
+	}
+	if lt.kind == wkText {
+		strLocal := wc.allocLocal(wasmI64)
+		if err := wc.emitExpr(c, ex.Target, lt); err != nil {
+			return err
+		}
+		c.localSet(strLocal)
+		lenLocal := wc.allocLocal(wasmF64)
+		c.localGet(strLocal)
+		c.call(wc.rt.fnUtf8RuneLen)
+		c.op(opF64ConvertI32U)
+		c.localSet(lenLocal)
+
+		idxLocal := wc.allocLocal(wasmF64)
+		switch ex.Kind {
+		case "first":
+			c.f64Const(1)
+			c.localSet(idxLocal)
+		case "last":
+			c.localGet(lenLocal)
+			c.localSet(idxLocal)
+		default:
+			if err := wc.emitExpr(c, ex.Index, wasmTypeInfo{kind: wkNum}); err != nil {
+				return err
+			}
+			c.localSet(idxLocal)
+			c.localGet(idxLocal)
+			c.localGet(idxLocal)
+			c.op(opF64Trunc)
+			c.op(opF64Ne)
+			c.ifOp(wasmBlockVoid)
+			wc.rt.emitPanicConst(c, "Index must be an integer")
+			c.op(opEnd)
+		}
+
+		c.localGet(lenLocal)
+		c.f64Const(0)
+		c.op(opF64Le)
+		c.localGet(idxLocal)
+		c.f64Const(1)
+		c.op(opF64Lt)
+		c.op(opI32Or)
+		c.localGet(idxLocal)
+		c.localGet(lenLocal)
+		c.op(opF64Gt)
+		c.op(opI32Or)
+		if hasFallback {
+			c.ifOp(wasmI64)
+			if err := emitMiss(wasmI64); err != nil {
+				return err
+			}
+			c.op(opElse)
+			c.localGet(strLocal)
+			c.localGet(idxLocal)
+			c.localGet(idxLocal)
+			c.call(wc.rt.fnStrSlice)
+			c.op(opEnd)
+			return nil
+		}
+		c.ifOp(wasmBlockVoid)
+		wc.rt.emitPanicConst(c, "String index out of bounds")
+		c.op(opEnd)
+		c.localGet(strLocal)
+		c.localGet(idxLocal)
+		c.localGet(idxLocal)
+		c.call(wc.rt.fnStrSlice)
+		return nil
+	}
+
+	if lt.kind == wkMap {
+		mapLocal := wc.allocLocal(wasmI32)
+		if err := wc.emitExpr(c, ex.Target, lt); err != nil {
+			return err
+		}
+		c.localSet(mapLocal)
+
+		kType := wasmTypeInfo{kind: lt.keyKind, name: lt.keyName}
+		if kType.kind == wkVoid {
+			kType = wasmTypeInfo{kind: wkText}
+		}
+		isTextKey := int32(0)
+		if kType.kind == wkText {
+			isTextKey = 1
+		}
+		idxLocal := wc.allocLocal(wasmI32)
+		c.localGet(mapLocal)
+		if err := wc.emitExprAsI64(c, ex.Index, kType); err != nil {
+			return err
+		}
+		c.i32Const(isTextKey)
+		c.call(wc.rt.fnMapFindIdx)
+		c.localSet(idxLocal)
+
+		resWasmType := targetType.wasmStorageType()
+		if resWasmType == 0 {
+			resWasmType = wasmTypeInfo{kind: lt.elemKind, name: lt.name}.wasmStorageType()
+		}
+		c.localGet(idxLocal)
+		c.i32Const(0)
+		c.op(opI32LtS)
+		if hasFallback {
+			c.ifOp(resWasmType)
+			if err := emitMiss(resWasmType); err != nil {
+				return err
+			}
+			c.op(opElse)
+			c.localGet(mapLocal)
+			c.memOp(opI32Load, 2, 4)
+			c.memOp(opI32Load, 2, 0)
+			c.localGet(idxLocal)
+			c.i32Const(8)
+			c.op(opI32Mul)
+			c.op(opI32Add)
+			switch resWasmType {
+			case wasmF64:
+				c.memOp(opF64Load, 3, 0)
+			case wasmI64:
+				c.memOp(opI64Load, 3, 0)
+			default:
+				c.memOp(opI32Load, 2, 0)
+			}
+			c.op(opEnd)
+			return nil
+		}
+		c.ifOp(wasmBlockVoid)
+		wc.rt.emitPanicConst(c, "Map key not found")
+		c.op(opEnd)
+		c.localGet(mapLocal)
+		c.memOp(opI32Load, 2, 4)
+		c.memOp(opI32Load, 2, 0)
+		c.localGet(idxLocal)
+		c.i32Const(8)
+		c.op(opI32Mul)
+		c.op(opI32Add)
+		switch resWasmType {
+		case wasmF64:
+			c.memOp(opF64Load, 3, 0)
+		case wasmI64:
+			c.memOp(opI64Load, 3, 0)
+		default:
+			c.memOp(opI32Load, 2, 0)
+		}
+		return nil
+	}
+
+	// Sequence lookup
+	seqLocal := wc.allocLocal(wasmI32)
+	if err := wc.emitExpr(c, ex.Target, lt); err != nil {
+		return err
+	}
+	c.localSet(seqLocal)
+	lenLocal := wc.allocLocal(wasmI32)
+	c.localGet(seqLocal)
+	c.memOp(opI32Load, 2, 4)
+	c.localSet(lenLocal)
+
+	idxLocal := wc.allocLocal(wasmF64)
+	switch ex.Kind {
+	case "first":
+		c.f64Const(1)
+		c.localSet(idxLocal)
+	case "last":
+		c.localGet(lenLocal)
+		c.op(opF64ConvertI32S)
+		c.localSet(idxLocal)
+	default:
+		if err := wc.emitExpr(c, ex.Index, wasmTypeInfo{kind: wkNum}); err != nil {
+			return err
+		}
+		c.localSet(idxLocal)
+		c.localGet(idxLocal)
+		c.localGet(idxLocal)
+		c.op(opF64Trunc)
+		c.op(opF64Ne)
+		c.ifOp(wasmBlockVoid)
+		wc.rt.emitPanicConst(c, "Index must be an integer")
+		c.op(opEnd)
+	}
+
+	resWasmType := targetType.wasmStorageType()
+	if resWasmType == 0 {
+		resWasmType = wasmTypeInfo{kind: lt.elemKind, name: lt.name}.wasmStorageType()
+	}
+	if hasFallback {
+		c.localGet(lenLocal)
+		c.i32Const(0)
+		c.op(opI32LeS)
+		c.localGet(idxLocal)
+		c.f64Const(1)
+		c.op(opF64Lt)
+		c.op(opI32Or)
+		c.localGet(idxLocal)
+		c.localGet(lenLocal)
+		c.op(opF64ConvertI32S)
+		c.op(opF64Gt)
+		c.op(opI32Or)
+		c.ifOp(resWasmType)
+		if err := emitMiss(resWasmType); err != nil {
+			return err
+		}
+		c.op(opElse)
+		c.localGet(seqLocal)
+		c.localGet(idxLocal)
+		c.call(wc.rt.fnListGet)
+		switch resWasmType {
+		case wasmF64:
+			c.op(opF64ReinterpretI64)
+		case wasmI32:
+			c.op(opI32WrapI64)
+		}
+		c.op(opEnd)
+		return nil
+	}
+	c.localGet(seqLocal)
+	c.localGet(idxLocal)
+	c.call(wc.rt.fnListGet)
+	switch resWasmType {
+	case wasmF64:
+		c.op(opF64ReinterpretI64)
+	case wasmI32:
+		c.op(opI32WrapI64)
+	}
+	return nil
+}
