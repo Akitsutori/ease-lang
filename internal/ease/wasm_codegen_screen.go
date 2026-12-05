@@ -1,0 +1,778 @@
+package ease
+
+func (wc *wasmCompiler) tryCompileScreenApp(initFn, stepFn uint32) (bool, error) {
+	// Case A: `08_haunted_hotel.ease`-style: `screen:open` + `spawn renderFn` + `take events`
+	// Case B: `06_window.ease`-style: `loop ... screen:present ... end`
+	var hasScreen bool
+	walkAllExprs(wc.prog, func(e Expr) {
+		if ce, ok := e.(*CallExpr); ok && ce.Module == "screen" && (ce.Callee == "present" || ce.Callee == "open" || ce.Callee == "clear" || ce.Callee == "draw" || ce.Callee == "show") {
+			hasScreen = true
+		}
+	})
+	if !hasScreen {
+		return false, nil
+	}
+
+	// Check if there is a `spawn renderFn` + `take events` inside `prog.Body` or a top-level called function.
+	var renderFn *FuncDecl
+	var takeStmt *TakeStmt
+	var preTakeStmts []Stmt
+	var openCall *CallExpr
+	var preOpenStmts []Stmt
+	var postBody []Stmt
+	visitedFuncs := make(map[string]bool)
+
+	var collectFromStmts func(stmts []Stmt, topLevel bool)
+	collectFromStmts = func(stmts []Stmt, topLevel bool) {
+		for idx, st := range stmts {
+			switch s := st.(type) {
+			case *SpawnStmt:
+				if s.Call != nil && s.Call.Module == "" {
+					if fi := wc.funcs[s.Call.Callee]; fi != nil {
+						renderFn = fi.decl
+					}
+				}
+			case *TakeStmt:
+				takeStmt = s
+				preTakeStmts = stmts[:idx]
+			case *ExprStmt:
+				if ce, ok := s.Expression.(*CallExpr); ok {
+					if ce.Module == "screen" && ce.Callee == "open" {
+						openCall = ce
+						preOpenStmts = stmts[:idx]
+					} else if ce.Module == "" {
+						if fi := wc.funcs[ce.Callee]; fi != nil && !visitedFuncs[ce.Callee] {
+							visitedFuncs[ce.Callee] = true
+							if topLevel {
+								postBody = stmts[idx+1:]
+							}
+							collectFromStmts(fi.decl.Body, false)
+						}
+					}
+				} else if id, ok := s.Expression.(*IdentExpr); ok {
+					if fi := wc.funcs[id.Name]; fi != nil && !visitedFuncs[id.Name] {
+						visitedFuncs[id.Name] = true
+						if topLevel {
+							postBody = stmts[idx+1:]
+						}
+						collectFromStmts(fi.decl.Body, false)
+					}
+				}
+			case *ReturnStmt:
+				if ce, ok := s.Value.(*CallExpr); ok && ce.Module == "" {
+					if fi := wc.funcs[ce.Callee]; fi != nil && !visitedFuncs[ce.Callee] {
+						visitedFuncs[ce.Callee] = true
+						collectFromStmts(fi.decl.Body, false)
+					}
+				}
+			case *AssignStmt:
+				if ce, ok := s.Value.(*CallExpr); ok && ce.Module == "" {
+					if fi := wc.funcs[ce.Callee]; fi != nil && !visitedFuncs[ce.Callee] {
+						visitedFuncs[ce.Callee] = true
+						if topLevel {
+							postBody = stmts[idx+1:]
+						}
+						collectFromStmts(fi.decl.Body, false)
+					}
+				} else if id, ok := s.Value.(*IdentExpr); ok {
+					if fi := wc.funcs[id.Name]; fi != nil && !visitedFuncs[id.Name] {
+						visitedFuncs[id.Name] = true
+						if topLevel {
+							postBody = stmts[idx+1:]
+						}
+						collectFromStmts(fi.decl.Body, false)
+					}
+				}
+			}
+		}
+	}
+	collectFromStmts(wc.prog.Body, true)
+
+	if openCall != nil && renderFn != nil && takeStmt != nil {
+		if err := wc.emitSpawnTakeScreenApp(initFn, stepFn, preOpenStmts, preTakeStmts, openCall, renderFn, takeStmt, postBody); err != nil {
+			return false, err
+		}
+		return true, nil
+	}
+
+	// Case B: Direct `loop ... screen:present ... end` inside `prog.Body` or an entry function.
+	var loopStmt *LoopStmt
+	var preLoop []Stmt
+	targetStmts := wc.prog.Body
+	for _, st := range wc.prog.Body {
+		var fnName string
+		switch s := st.(type) {
+		case *ExprStmt:
+			if ce, ok := s.Expression.(*CallExpr); ok && ce.Module == "" {
+				fnName = ce.Callee
+			} else if id, ok := s.Expression.(*IdentExpr); ok {
+				fnName = id.Name
+			}
+		case *AssignStmt:
+			if ce, ok := s.Value.(*CallExpr); ok && ce.Module == "" {
+				fnName = ce.Callee
+			} else if id, ok := s.Value.(*IdentExpr); ok {
+				fnName = id.Name
+			}
+		}
+		if fnName != "" {
+			if fi := wc.funcs[fnName]; fi != nil && len(fi.decl.Body) > 0 {
+				targetStmts = fi.decl.Body
+				break
+			}
+		}
+	}
+	for i, st := range targetStmts {
+		if lp, ok := st.(*LoopStmt); ok {
+			hasPres := false
+			walkStmtsAndExprs(lp.Body, nil, func(e Expr) {
+				if ce, ok := e.(*CallExpr); ok && ce.Module == "screen" && (ce.Callee == "present" || ce.Callee == "show") {
+					hasPres = true
+				}
+			})
+			if hasPres {
+				loopStmt = lp
+				preLoop = targetStmts[:i]
+				break
+			}
+		}
+	}
+	if loopStmt != nil {
+		if err := wc.emitDirectLoopScreenApp(initFn, stepFn, preLoop, loopStmt); err != nil {
+			return false, err
+		}
+		return true, nil
+	}
+	return false, nil
+}
+
+func (wc *wasmCompiler) emitDirectLoopScreenApp(initFn, stepFn uint32, preLoop []Stmt, lp *LoopStmt) error {
+	wc.activeGlobal = wc.mod.addGlobal(wasmI32, true, opI32Const, 0)
+	wc.frameIdxGlob = wc.mod.addGlobal(wasmF64, true, opF64Const, 0)
+	wc.hasScreenLoop = true
+
+	wc.curFn = nil
+	wc.locals = nil
+	wc.localTypes = nil
+	var ic wasmCodeBuf
+	if err := wc.emitTopLevelConsts(&ic); err != nil {
+		return err
+	}
+	if err := wc.emitStmts(&ic, preLoop); err != nil {
+		return err
+	}
+	ic.i32Const(1)
+	ic.globalSet(wc.activeGlobal)
+	ic.f64Const(1)
+	ic.globalSet(wc.frameIdxGlob)
+	ic.i32Const(1)
+	wc.mod.setFuncBody(initFn, wc.localTypes, ic.b)
+
+	// stepFn: runs 1 iteration of lp.Body, increments frameIdxGlob, returns activeGlobal.
+	wc.curFn = nil
+	wc.locals = nil
+	wc.localTypes = nil
+	var sc wasmCodeBuf
+	sc.globalGet(wc.activeGlobal)
+	sc.op(opI32Eqz)
+	sc.ifOp(wasmBlockVoid)
+	sc.i32Const(0)
+	sc.op(opReturn)
+	sc.op(opEnd)
+
+	// Bind `it` (and `it.index`) to frameIdxGlob
+	itSlot := wc.ensureVar("it", wasmTypeInfo{kind: wkNum})
+	idxSlot := wc.ensureVar("it.index", wasmTypeInfo{kind: wkNum})
+	sc.globalGet(wc.frameIdxGlob)
+	wc.emitSetVar(&sc, itSlot)
+	sc.globalGet(wc.frameIdxGlob)
+	wc.emitSetVar(&sc, idxSlot)
+
+	sc.block(wasmBlockVoid) // break target for `-> end` / `-> "..."` inside step
+	wc.loopDepth++
+	wc.breakDepth = 0
+	for _, st := range lp.Body {
+		if err := wc.emitStepStmt(&sc, st); err != nil {
+			return err
+		}
+	}
+	wc.loopDepth--
+	sc.op(opEnd)
+
+	sc.globalGet(wc.frameIdxGlob)
+	sc.f64Const(1)
+	sc.op(opF64Add)
+	sc.globalSet(wc.frameIdxGlob)
+
+	sc.globalGet(wc.activeGlobal)
+	wc.mod.setFuncBody(stepFn, wc.localTypes, sc.b)
+	wc.hasScreenLoop = false
+	return nil
+}
+
+func (wc *wasmCompiler) emitSpawnTakeScreenApp(initFn, stepFn uint32, preOpenStmts, preTakeStmts []Stmt, openCall *CallExpr, renderFn *FuncDecl, takeStmt *TakeStmt, postBody []Stmt) error {
+	wc.activeGlobal = wc.mod.addGlobal(wasmI32, true, opI32Const, 0)
+	wc.frameIdxGlob = wc.mod.addGlobal(wasmF64, true, opF64Const, 0)
+	wc.hasScreenLoop = true
+
+	// ease_init: run pre-open and pre-take setup (e.g. win = screen.screen with ..., seen = list as text), open screen, set active = 1
+	wc.curFn = nil
+	wc.locals = nil
+	wc.localTypes = nil
+	var ic wasmCodeBuf
+	if err := wc.emitTopLevelConsts(&ic); err != nil {
+		return err
+	}
+	if err := wc.emitStmts(&ic, preOpenStmts); err != nil {
+		return err
+	}
+	if err := wc.emitStmts(&ic, preTakeStmts); err != nil {
+		return err
+	}
+	if len(openCall.Args) >= 1 {
+		if err := wc.emitCallExpr(&ic, &CallExpr{Module: "screen", Callee: "open", Args: openCall.Args}); err != nil {
+			return err
+		}
+	}
+	ic.i32Const(1)
+	ic.globalSet(wc.activeGlobal)
+	ic.f64Const(1)
+	ic.globalSet(wc.frameIdxGlob)
+	ic.i32Const(1)
+	wc.mod.setFuncBody(initFn, wc.localTypes, ic.b)
+
+	// ease_step: drain poll_event into takeStmt.Body, then run 1 iteration of renderFn's loop
+	wc.curFn = nil
+	wc.locals = nil
+	wc.localTypes = nil
+	var sc wasmCodeBuf
+	sc.globalGet(wc.activeGlobal)
+	sc.op(opI32Eqz)
+	sc.ifOp(wasmBlockVoid)
+	sc.i32Const(0)
+	sc.op(opReturn)
+	sc.op(opEnd)
+
+	// Poll queued DOM events
+	evRecSlot := wc.ensureVar("it", wasmTypeInfo{kind: wkRec, name: "screen.event"})
+	sc.block(wasmBlockVoid)
+	sc.loop(wasmBlockVoid)
+	sc.i32Const(int32(wasmEventBufAddr))
+	sc.call(wc.rt.impPollEvent)
+	sc.op(opI32Eqz)
+	sc.brIf(1)
+	wc.emitBuildEventRecordFromBuf(&sc)
+	wc.emitSetVar(&sc, evRecSlot)
+	// Execute takeStmt body (check close/escape -> activeGlobal = 0)
+	for _, st := range takeStmt.Body {
+		if cg, ok := st.(*CheckGuardStmt); ok && len(cg.Rules) == 1 {
+			if _, isStop := cg.Rules[0].Action.(*LoopStopStmt); isStop {
+				if err := wc.emitExpr(&sc, cg.Rules[0].Cond, wasmTypeInfo{kind: wkCond}); err != nil {
+					return err
+				}
+				sc.ifOp(wasmBlockVoid)
+				sc.i32Const(0)
+				sc.globalSet(wc.activeGlobal)
+				sc.br(2)
+				sc.op(opEnd)
+				continue
+			}
+		}
+		if err := wc.emitStmt(&sc, st); err != nil {
+			return err
+		}
+	}
+	sc.br(0)
+	sc.op(opEnd)
+	sc.op(opEnd)
+
+	// Run 1 tick of renderFn's loop (or body)
+	idxSlot := wc.ensureVar("it.index", wasmTypeInfo{kind: wkNum})
+	sc.globalGet(wc.frameIdxGlob)
+	wc.emitSetVar(&sc, idxSlot)
+	sc.block(wasmBlockVoid)
+	wc.loopDepth++
+	wc.breakDepth = 0
+	for _, st := range renderFn.Body {
+		if lp, ok := st.(*LoopStmt); ok {
+			for _, lst := range lp.Body {
+				if err := wc.emitStepStmt(&sc, lst); err != nil {
+					return err
+				}
+			}
+		} else {
+			if err := wc.emitStmt(&sc, st); err != nil {
+				return err
+			}
+		}
+	}
+	wc.loopDepth--
+	sc.op(opEnd)
+	sc.globalGet(wc.frameIdxGlob)
+	sc.f64Const(1)
+	sc.op(opF64Add)
+	sc.globalSet(wc.frameIdxGlob)
+
+	sc.globalGet(wc.activeGlobal)
+	sc.op(opI32Eqz)
+	sc.ifOp(wasmBlockVoid)
+	if err := wc.emitStmts(&sc, postBody); err != nil {
+		return err
+	}
+	sc.op(opEnd)
+
+	sc.globalGet(wc.activeGlobal)
+	wc.mod.setFuncBody(stepFn, wc.localTypes, sc.b)
+	wc.hasScreenLoop = false
+	return nil
+}
+
+func (wc *wasmCompiler) emitStepStmt(c *wasmCodeBuf, st Stmt) error {
+	if _, isStop := st.(*LoopStopStmt); isStop {
+		c.i32Const(0)
+		c.globalSet(wc.activeGlobal)
+		c.br(0)
+		return nil
+	}
+	if cg, ok := st.(*CheckGuardStmt); ok && len(cg.Rules) == 1 {
+		if cg.Rules[0].Action != nil {
+			_, isStop := cg.Rules[0].Action.(*LoopStopStmt)
+			_, isRet := cg.Rules[0].Action.(*ReturnStmt)
+			if isStop || isRet {
+				_ = wc.emitExpr(c, cg.Rules[0].Cond, wasmTypeInfo{kind: wkCond})
+				c.ifOp(wasmBlockVoid)
+				c.i32Const(0)
+				c.globalSet(wc.activeGlobal)
+				c.br(1)
+				c.op(opEnd)
+				return nil
+			}
+		}
+	}
+	return wc.emitStmt(c, st)
+}
+
+func (wc *wasmCompiler) emitBuildEventRecordFromBuf(c *wasmCodeBuf) {
+	lay := wc.records["screen.event"]
+	c.i32Const(int32(lay.size))
+	c.call(wc.rt.fnAlloc)
+	recTmp := wc.allocLocal(wasmI32)
+	c.localSet(recTmp)
+
+	// kind @0: 1=close, 2=key, 3=click, 4=move
+	kindSlot := lay.byName["kind"]
+	c.i32Const(int32(wasmEventBufAddr))
+	c.memOp(opI32Load8U, 0, 0)
+	evKindTmp := wc.allocLocal(wasmI32)
+	c.localSet(evKindTmp)
+
+	c.localGet(recTmp)
+	c.localGet(evKindTmp)
+	c.i32Const(1)
+	c.op(opI32Eq)
+	c.ifOp(wasmI64)
+	c.i64Const(int64(wc.mod.internString("close")))
+	c.op(opElse)
+	c.localGet(evKindTmp)
+	c.i32Const(2)
+	c.op(opI32Eq)
+	c.ifOp(wasmI64)
+	c.i64Const(int64(wc.mod.internString("key")))
+	c.op(opElse)
+	c.localGet(evKindTmp)
+	c.i32Const(3)
+	c.op(opI32Eq)
+	c.ifOp(wasmI64)
+	c.i64Const(int64(wc.mod.internString("click")))
+	c.op(opElse)
+	c.i64Const(int64(wc.mod.internString("move")))
+	c.op(opEnd)
+	c.op(opEnd)
+	c.op(opEnd)
+	c.memOp(opI64Store, 3, kindSlot.offset)
+
+	// x @8, y @16
+	c.localGet(recTmp)
+	c.i32Const(int32(wasmEventBufAddr))
+	c.memOp(opF64Load, 3, 8)
+	c.memOp(opF64Store, 3, lay.byName["x"].offset)
+	c.localGet(recTmp)
+	c.i32Const(int32(wasmEventBufAddr))
+	c.memOp(opF64Load, 3, 16)
+	c.memOp(opF64Store, 3, lay.byName["y"].offset)
+
+	// key_ptr @24, key_len @28 -> packed i64
+	c.localGet(recTmp)
+	c.i32Const(int32(wasmEventBufAddr))
+	c.memOp(opI32Load, 2, 24)
+	c.op(opI64ExtendI32U)
+	c.i64Const(32)
+	c.op(opI64Shl)
+	c.i32Const(int32(wasmEventBufAddr))
+	c.memOp(opI32Load, 2, 28)
+	c.op(opI64ExtendI32U)
+	c.op(opI64Or)
+	c.memOp(opI64Store, 3, lay.byName["key"].offset)
+
+	c.localGet(recTmp)
+}
+
+func (wc *wasmCompiler) emitBuildFrameStateFromBuf(c *wasmCodeBuf) {
+	// Polls 1 event from env.poll_event(wasmEventBufAddr) and returns a `screen.frame_state` record ptr.
+	lay := wc.records["screen.frame_state"]
+	c.i32Const(int32(wasmEventBufAddr))
+	c.call(wc.rt.impPollEvent)
+	hasEv := wc.allocLocal(wasmI32)
+	c.localSet(hasEv)
+
+	c.i32Const(int32(lay.size))
+	c.call(wc.rt.fnAlloc)
+	recTmp := wc.allocLocal(wasmI32)
+	c.localSet(recTmp)
+
+	evKind := wc.allocLocal(wasmI32)
+	c.localGet(hasEv)
+	c.ifOp(wasmI32)
+	c.i32Const(int32(wasmEventBufAddr))
+	c.memOp(opI32Load8U, 0, 0)
+	c.op(opElse)
+	c.i32Const(0)
+	c.op(opEnd)
+	c.localSet(evKind)
+
+	// status: "closed" if evKind == 1, else "open"
+	c.localGet(recTmp)
+	c.localGet(evKind)
+	c.i32Const(1)
+	c.op(opI32Eq)
+	c.ifOp(wasmI64)
+	c.i64Const(int64(wc.mod.internString("closed")))
+	c.op(opElse)
+	c.i64Const(int64(wc.mod.internString("open")))
+	c.op(opEnd)
+	c.memOp(opI64Store, 3, lay.byName["status"].offset)
+
+	// Poll currently held keys into `keys` (list<text>) and fall back to keys[0] for `key`.
+	const maxHeldKeys = 16
+	keysBuf := wc.allocLocal(wasmI32)
+	c.i32Const(maxHeldKeys * 8)
+	c.call(wc.rt.fnAlloc)
+	c.localTee(keysBuf)
+	c.i32Const(maxHeldKeys)
+	c.call(wc.rt.impPollKeys)
+	keyCount := wc.allocLocal(wasmI32)
+	c.localSet(keyCount)
+
+	keysList := wc.allocLocal(wasmI32)
+	c.i32Const(maxHeldKeys)
+	c.call(wc.rt.fnListNew)
+	c.localSet(keysList)
+
+	ki := wc.allocLocal(wasmI32)
+	c.i32Const(0)
+	c.localSet(ki)
+	c.block(wasmBlockVoid)
+	c.loop(wasmBlockVoid)
+	c.localGet(ki)
+	c.localGet(keyCount)
+	c.op(opI32GeS)
+	c.brIf(1)
+	c.localGet(keysList)
+	c.localGet(keysBuf)
+	c.localGet(ki)
+	c.i32Const(8)
+	c.op(opI32Mul)
+	c.op(opI32Add)
+	c.memOp(opI32Load, 2, 0)
+	c.op(opI64ExtendI32U)
+	c.i64Const(32)
+	c.op(opI64Shl)
+	c.localGet(keysBuf)
+	c.localGet(ki)
+	c.i32Const(8)
+	c.op(opI32Mul)
+	c.op(opI32Add)
+	c.memOp(opI32Load, 2, 4)
+	c.op(opI64ExtendI32U)
+	c.op(opI64Or)
+	c.call(wc.rt.fnListPush)
+	c.localSet(keysList)
+	c.localGet(ki)
+	c.i32Const(1)
+	c.op(opI32Add)
+	c.localSet(ki)
+	c.br(0)
+	c.op(opEnd)
+	c.op(opEnd)
+
+	c.localGet(recTmp)
+	c.localGet(keysList)
+	c.memOp(opI32Store, 2, lay.byName["keys"].offset)
+
+	// key: event key if present and non-empty, else first held key (if not closed), else ""
+	evKeyLen := wc.allocLocal(wasmI32)
+	c.localGet(hasEv)
+	c.ifOp(wasmI32)
+	c.i32Const(int32(wasmEventBufAddr))
+	c.memOp(opI32Load, 2, 28)
+	c.op(opElse)
+	c.i32Const(0)
+	c.op(opEnd)
+	c.localSet(evKeyLen)
+
+	c.localGet(recTmp)
+	c.localGet(evKeyLen)
+	c.i32Const(0)
+	c.op(opI32GtS)
+	c.ifOp(wasmI64)
+	c.i32Const(int32(wasmEventBufAddr))
+	c.memOp(opI32Load, 2, 24)
+	c.op(opI64ExtendI32U)
+	c.i64Const(32)
+	c.op(opI64Shl)
+	c.localGet(evKeyLen)
+	c.op(opI64ExtendI32U)
+	c.op(opI64Or)
+	c.op(opElse)
+	c.localGet(evKind)
+	c.i32Const(1)
+	c.op(opI32Ne)
+	c.localGet(keyCount)
+	c.i32Const(0)
+	c.op(opI32GtS)
+	c.op(opI32And)
+	c.ifOp(wasmI64)
+	c.localGet(keysBuf)
+	c.memOp(opI32Load, 2, 0)
+	c.op(opI64ExtendI32U)
+	c.i64Const(32)
+	c.op(opI64Shl)
+	c.localGet(keysBuf)
+	c.memOp(opI32Load, 2, 4)
+	c.op(opI64ExtendI32U)
+	c.op(opI64Or)
+	c.op(opElse)
+	c.i64Const(int64(wc.mod.internString("")))
+	c.op(opEnd)
+	c.op(opEnd)
+	c.memOp(opI64Store, 3, lay.byName["key"].offset)
+
+	// mouse_x, mouse_y
+	c.localGet(recTmp)
+	c.localGet(hasEv)
+	c.ifOp(wasmF64)
+	c.i32Const(int32(wasmEventBufAddr))
+	c.memOp(opF64Load, 3, 8)
+	c.op(opElse)
+	c.f64Const(0)
+	c.op(opEnd)
+	c.memOp(opF64Store, 3, lay.byName["mouse_x"].offset)
+
+	c.localGet(recTmp)
+	c.localGet(hasEv)
+	c.ifOp(wasmF64)
+	c.i32Const(int32(wasmEventBufAddr))
+	c.memOp(opF64Load, 3, 16)
+	c.op(opElse)
+	c.f64Const(0)
+	c.op(opEnd)
+	c.memOp(opF64Store, 3, lay.byName["mouse_y"].offset)
+
+	c.localGet(recTmp)
+}
+
+func (wc *wasmCompiler) emitOpenScreenFromExpr(c *wasmCodeBuf, scrExpr Expr) error {
+	scrT := wasmTypeInfo{kind: wkRec, name: "screen.screen"}
+	scrPtr := wc.allocLocal(wasmI32)
+	if err := wc.emitExpr(c, scrExpr, scrT); err != nil {
+		return err
+	}
+	c.localSet(scrPtr)
+	lay := wc.records["screen.screen"]
+	// Parse win.fps (text like "60" or "unlimited") -> f64 (default 60.0 if <= 0 or non-numeric)
+	okPtr := wc.allocLocal(wasmI32)
+	fpsVal := wc.allocLocal(wasmF64)
+	c.i32Const(8)
+	c.call(wc.rt.fnAlloc)
+	c.localSet(okPtr)
+	c.localGet(scrPtr)
+	c.memOp(opI64Load, 3, lay.byName["fps"].offset)
+	c.localGet(okPtr)
+	c.call(wc.rt.fnTextToF64)
+	c.localSet(fpsVal)
+	c.localGet(okPtr)
+	c.memOp(opI32Load, 2, 0)
+	c.op(opI32Eqz)
+	c.ifOp(wasmBlockVoid)
+	c.f64Const(60)
+	c.localSet(fpsVal)
+	c.op(opEnd)
+	c.localGet(fpsVal)
+	c.f64Const(0)
+	c.op(opF64Le)
+	c.ifOp(wasmBlockVoid)
+	c.f64Const(60)
+	c.localSet(fpsVal)
+	c.op(opEnd)
+
+	c.localGet(scrPtr)
+	c.memOp(opF64Load, 3, lay.byName["width"].offset)
+	c.localGet(scrPtr)
+	c.memOp(opF64Load, 3, lay.byName["height"].offset)
+	c.localGet(scrPtr)
+	c.memOp(opI64Load, 3, lay.byName["title"].offset)
+	titleTmp := wc.allocLocal(wasmI64)
+	c.localTee(titleTmp)
+	emitUnpackPtr(c)
+	c.localGet(titleTmp)
+	emitUnpackLen(c)
+	c.localGet(fpsVal)
+	c.call(wc.rt.impOpenScreen)
+	c.i32Const(1)
+	c.globalSet(wc.screenOpenedGlob)
+	return nil
+}
+
+func (wc *wasmCompiler) emitDrawShapeItem(c *wasmCodeBuf, itemLocal uint32, itemType wasmTypeInfo) {
+	buf := wc.allocLocal(wasmI32)
+	pos := wc.allocLocal(wasmI32)
+	c.i32Const(72)
+	c.call(wc.rt.fnAlloc)
+	c.localSet(buf)
+
+	emitRecordOp := func(recLocal uint32, opcode byte, recName string) {
+		lay := wc.records[recName]
+		if lay == nil {
+			return
+		}
+		c.localGet(buf)
+		c.i32Const(int32(opcode))
+		c.memOp(opI32Store8, 0, 0)
+		c.localGet(buf)
+		c.i32Const(1)
+		c.op(opI32Add)
+		c.localSet(pos)
+
+		storeF64 := func(field string) {
+			rf := lay.byName[field]
+			c.localGet(pos)
+			c.localGet(recLocal)
+			c.memOp(opF64Load, 3, rf.offset)
+			c.memOp(opF64Store, 3, 0)
+			c.localGet(pos)
+			c.i32Const(8)
+			c.op(opI32Add)
+			c.localSet(pos)
+		}
+		storeStyle := func() {
+			rf := lay.byName["style"]
+			solidStr := wc.mod.internString("solid")
+			c.localGet(pos)
+			c.localGet(recLocal)
+			c.memOp(opI64Load, 3, rf.offset)
+			c.i64Const(int64(solidStr))
+			c.call(wc.rt.fnStrEq)
+			c.memOp(opI32Store8, 0, 0)
+			c.localGet(pos)
+			c.i32Const(1)
+			c.op(opI32Add)
+			c.localSet(pos)
+		}
+		storeText := func(field string) {
+			rf := lay.byName[field]
+			c.localGet(pos)
+			c.localGet(recLocal)
+			c.memOp(opI64Load, 3, rf.offset)
+			emitUnpackPtr(c)
+			c.memOp(opI32Store, 2, 0)
+			c.localGet(pos)
+			c.localGet(recLocal)
+			c.memOp(opI64Load, 3, rf.offset)
+			emitUnpackLen(c)
+			c.memOp(opI32Store, 2, 4)
+			c.localGet(pos)
+			c.i32Const(8)
+			c.op(opI32Add)
+			c.localSet(pos)
+		}
+
+		switch opcode {
+		case 1:
+			storeF64("x")
+			storeF64("y")
+			storeF64("size")
+			storeF64("stroke")
+			storeStyle()
+			storeText("color")
+		case 2:
+			storeF64("x")
+			storeF64("y")
+			storeF64("width")
+			storeF64("height")
+			storeF64("stroke")
+			storeStyle()
+			storeText("color")
+		case 3:
+			storeF64("x1")
+			storeF64("y1")
+			storeF64("x2")
+			storeF64("y2")
+			storeF64("width")
+			storeText("color")
+		case 4:
+			storeF64("x1")
+			storeF64("y1")
+			storeF64("x2")
+			storeF64("y2")
+			storeF64("x3")
+			storeF64("y3")
+			storeF64("stroke")
+			storeStyle()
+			storeText("color")
+		case 5:
+			storeF64("x")
+			storeF64("y")
+			storeF64("size")
+			storeText("content")
+			storeText("color")
+		}
+		c.localGet(buf)
+		c.localGet(pos)
+		c.localGet(buf)
+		c.op(opI32Sub)
+		c.call(wc.rt.impDrawShape)
+	}
+
+	if itemType.kind == wkUnion {
+		tagL := wc.allocLocal(wasmI32)
+		payL := wc.allocLocal(wasmI32)
+		c.localGet(itemLocal)
+		c.memOp(opI32Load, 2, 0)
+		c.localSet(tagL)
+		c.localGet(itemLocal)
+		c.memOp(opI32Load, 2, 8)
+		c.localSet(payL)
+		for idx, recName := range []string{"screen.circle", "screen.box", "screen.line", "screen.triangle", "screen.label"} {
+			c.localGet(tagL)
+			c.i32Const(int32(idx + 1))
+			c.op(opI32Eq)
+			c.ifOp(wasmBlockVoid)
+			emitRecordOp(payL, byte(idx+1), recName)
+			c.op(opEnd)
+		}
+		return
+	}
+
+	switch itemType.name {
+	case "screen.circle":
+		emitRecordOp(itemLocal, 1, "screen.circle")
+	case "screen.box":
+		emitRecordOp(itemLocal, 2, "screen.box")
+	case "screen.line":
+		emitRecordOp(itemLocal, 3, "screen.line")
+	case "screen.triangle":
+		emitRecordOp(itemLocal, 4, "screen.triangle")
+	case "screen.label":
+		emitRecordOp(itemLocal, 5, "screen.label")
+	}
+}
