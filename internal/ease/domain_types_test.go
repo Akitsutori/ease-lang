@@ -583,7 +583,7 @@ end
 	}
 	wasmOut, trapped, err := runWasmInProcess(wasmBytes)
 	if err != nil || trapped {
-		t.Fatalf("runWasmInProcess failed: trapped=%v err=%v", trapped, err)
+		t.Fatalf("runWasmInProcess failed: trapped=%v err=%v out=%q", trapped, err, wasmOut)
 	}
 	if strings.ReplaceAll(goOut.String(), "\r\n", "\n") != strings.ReplaceAll(wasmOut, "\r\n", "\n") {
 		t.Fatalf("Go vs WASM mismatch:\nGo:\n%s\nWASM:\n%s", goOut.String(), wasmOut)
@@ -610,6 +610,123 @@ end
 			_, err := ParseProgram(tc.src)
 			if err == nil {
 				t.Fatalf("expected TypeError containing %q, got nil", tc.want)
+			}
+			if !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("expected error containing %q, got: %v", tc.want, err)
+			}
+		})
+	}
+}
+
+func TestBatchSequenceCastParityAndErrors(t *testing.T) {
+	src := `def Cents = number >= 0
+def Mix = Cents | "free"
+
+to parse_nums xs returns sequence of number
+    -> xs as number
+end
+
+a = (sequence "57", "43") as number
+b = (sequence "57", "bad") as number or 0
+c = (sequence "57", "-5") as Cents or 0
+d = (sequence 1, 2) as text
+m = (sequence "57", "free", "-5", "bad") as Mix or "free"
+m_strict_ws = (sequence "57", " 42 ", "+42", "free") as Mix or "free"
+m_strict = (sequence "57", "free") as Mix
+p1 = parse_nums (sequence "1", "2")
+
+say "{get a 1}|{get a 2}|{get b 2}|{get c 2}|{get d 1}|{get d 2}|{size m}|{size m_strict}|{sum p1}"
+if (get m 1) is Cents
+    say "cents"
+else
+    say "free"
+end
+if (get m 2) is "free"
+    say "free2"
+else
+    say "num2"
+end
+if (get m 3) is "free"
+    say "free3"
+else
+    say "num3"
+end
+if (get m_strict_ws 2) is "free"
+    say "ws_rejected"
+else
+    say "ws_accepted"
+end
+if (get m_strict_ws 3) is "free"
+    say "plus_rejected"
+else
+    say "plus_accepted"
+end
+
+test "batch sequence cast parity"
+    expect ((sequence "57", "43") as number) is sequence 57, 43
+    expect ((sequence "57", "bad") as number or 0) is sequence 57, 0
+    expect ((sequence "57", "-5") as Cents or 0) is sequence 57, 0
+    expect ((sequence 1, 2) as text) is sequence "1", "2"
+    expect (sequence "57", "bad") as number is error
+    expect (sequence "57", "-5") as Cents is error
+end
+`
+	var goOut strings.Builder
+	if _, err := EvalProgram(src, &goOut); err != nil {
+		t.Fatalf("EvalProgram failed: %v", err)
+	}
+	wasmBytes, err := CompileProgramToWasmForHost(src, "")
+	if err != nil {
+		t.Fatalf("CompileProgramToWasm failed: %v", err)
+	}
+	wasmOut, trapped, err := runWasmInProcess(wasmBytes)
+	if err != nil || trapped {
+		t.Fatalf("runWasmInProcess failed: trapped=%v err=%v out=%q", trapped, err, wasmOut)
+	}
+	if strings.ReplaceAll(goOut.String(), "\r\n", "\n") != strings.ReplaceAll(wasmOut, "\r\n", "\n") {
+		t.Fatalf("Go vs WASM mismatch:\nGo:\n%s\nWASM:\n%s", goOut.String(), wasmOut)
+	}
+	rep, err := RunChecksFromFile(src, "")
+	if err != nil || rep.Failed > 0 || rep.Passed == 0 {
+		t.Fatalf("RunChecksFromFile failed: rep=%+v err=%v", rep, err)
+	}
+
+	polySrc := `to parse_nums xs returns sequence of number
+    -> xs as number
+end
+p1 = parse_nums (sequence "1", "2")
+p2 = parse_nums (sequence 1, 2)
+say "{sum p1}|{sum p2}"
+`
+	var polyOut strings.Builder
+	if _, err := EvalProgram(polySrc, &polyOut); err != nil {
+		t.Fatalf("EvalProgram polySrc failed: %v", err)
+	}
+	if strings.TrimSpace(polyOut.String()) != "3|3" {
+		t.Fatalf("polySrc unexpected output: %q", polyOut.String())
+	}
+
+	errCases := []struct {
+		name string
+		src  string
+		want string
+	}{
+		{
+			name: "invalid_fallback_for_domain_sequence",
+			src:  "def Cents = number >= 0\nlines = sequence \"57\", \"-5\"\nxs = lines as Cents or -1\nsay size xs\n",
+			want: "TypeError",
+		},
+		{
+			name: "call_site_record_sequence_to_number",
+			src:  "def Coord\n    x = 0\n    y = 0\nend\nto parse_nums xs returns sequence of number\n    -> xs as number\nend\nres = parse_nums (sequence (Coord with x = 1, y = 2))\nsay size res\n",
+			want: "TypeError",
+		},
+	}
+	for _, tc := range errCases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := ParseProgram(tc.src)
+			if err == nil {
+				t.Fatalf("expected error containing %q, got nil", tc.want)
 			}
 			if !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("expected error containing %q, got: %v", tc.want, err)

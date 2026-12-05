@@ -399,7 +399,7 @@ test "Rule 1 & 2: strict list types and 'as' validation"
     expect t.scores is sequence 10, 20
 
     expect (sequence "a", "b") as number is error
-    expect (sequence 1, 2) as text is error
+    expect (sequence 1, 2) as text is sequence "1", "2"
     expect (sequence "vip", "gold") as ticket is error
     bad_nums = '[1, "bad"]' as json
     expect bad_nums as number is error
@@ -471,22 +471,23 @@ end
 		t.Fatalf("expected 39 passed / 0 failed checks, got %d passed / %d failed:\n%+v", report.Passed, report.Failed, report.Results)
 	}
 
-	// Verify TypeError stage explicitly for cast, +, and append failures.
+	// Verify TypeError / RuntimeError stage explicitly for cast, +, and append failures.
 	typeErrCases := []struct {
-		name string
-		src  string
+		name  string
+		src   string
+		stage string
 	}{
-		{"cast list mismatch", `x = (sequence "a", "b") as number`},
-		{"cast mixed json array", "raw = '[1, \"bad\"]' as json\nx = raw as number\n"},
-		{"non-numeric list +", `x = (sequence 1, 2) + (sequence "a", "b")`},
-		{"append list mismatch", `x = append (sequence 1, 2) (sequence "a", "b")`},
-		{"append mismatch", "xs = sequence 1, 2\nys = append xs \"x\""},
+		{"cast list mismatch", `x = (sequence "a", "b") as number`, "RuntimeError"},
+		{"cast mixed json array", "raw = '[1, \"bad\"]' as json\nx = raw as number\n", "RuntimeError"},
+		{"non-numeric list +", `x = (sequence 1, 2) + (sequence "a", "b")`, "TypeError"},
+		{"append list mismatch", `x = append (sequence 1, 2) (sequence "a", "b")`, "TypeError"},
+		{"append mismatch", "xs = sequence 1, 2\nys = append xs \"x\"", "TypeError"},
 	}
 	for _, tc := range typeErrCases {
 		_, err := EvalProgram(tc.src+"\n", &bytes.Buffer{})
 		var easeErr *EaseError
-		if !errors.As(err, &easeErr) || easeErr.Stage != "TypeError" {
-			t.Fatalf("%s: expected TypeError, got %v", tc.name, err)
+		if !errors.As(err, &easeErr) || easeErr.Stage != tc.stage {
+			t.Fatalf("%s: expected %s, got %v", tc.name, tc.stage, err)
 		}
 	}
 

@@ -247,26 +247,27 @@ func (ev *Evaluator) castListValue(lv *SequenceValue, targetType string, line, c
 	lvElems := lv.ToSlice()
 	switch targetType {
 	case "number", "text":
-		if lv.ElemType != "" && lv.ElemType != targetType {
-			return nil, newError(
-				"TypeError",
-				line,
-				col,
-				ev.source,
-				fmt.Sprintf("Cannot convert sequence to %s: expected %s elements, got %s", targetType, targetType, lv.ElemType),
-				fmt.Sprintf("Every element of a sequence cast 'as %s' must be %s.", targetType, targetType),
-			)
+		if lv.ElemType != "" && lv.ElemType != "number" && lv.ElemType != "text" {
+			if recVal, ok := lookupTypeInEnv(env, lv.ElemType); ok {
+				if rec, isRec := recVal.(*RecordValue); isRec && rec.IsPrototype {
+					return nil, newError(
+						"TypeError",
+						line,
+						col,
+						ev.source,
+						fmt.Sprintf("Cannot convert sequence of %s to %s", lv.ElemType, targetType),
+						"Sequences of records cannot be cast to scalar types.",
+					)
+				}
+			}
 		}
-		elems, err := coerceTypedListElements(lvElems, targetType, env, "")
-		if err != nil {
-			return nil, newError(
-				"TypeError",
-				line,
-				col,
-				ev.source,
-				fmt.Sprintf("Cannot convert sequence to %s: %s", targetType, err.Error()),
-				fmt.Sprintf("Every element of a sequence cast 'as %s' must be %s.", targetType, targetType),
-			)
+		elems := make([]Value, 0, len(lvElems))
+		for _, el := range lvElems {
+			conv, err := ev.evalCastScalar(el, targetType, line, col, env)
+			if err != nil {
+				return nil, err
+			}
+			elems = append(elems, conv)
 		}
 		return NewSequence(targetType, elems...), nil
 
@@ -313,17 +314,21 @@ func (ev *Evaluator) castListValue(lv *SequenceValue, targetType string, line, c
 					)
 				}
 			}
-			elems, err := coerceTypedListElements(lvElems, targetType, env, targetType)
-			if err != nil {
-				allowed := formatUnionOptions(union.Values)
-				return nil, newError(
-					"TypeError",
-					line,
-					col,
-					ev.source,
-					fmt.Sprintf("Value not valid for union %q: %s", targetType, err.Error()),
-					fmt.Sprintf("Allowed values for %s: %s.", targetType, strings.Join(allowed, ", ")),
-				)
+			elems := make([]Value, 0, len(lvElems))
+			for _, el := range lvElems {
+				coerced, cErr := castScalarToUnion(el, union, env, targetType)
+				if cErr != nil {
+					allowed := formatUnionOptions(union.Values)
+					return nil, newError(
+						"TypeError",
+						line,
+						col,
+						ev.source,
+						fmt.Sprintf("Value not valid for union %q: %s", targetType, cErr.Error()),
+						fmt.Sprintf("Allowed values for %s: %s.", targetType, strings.Join(allowed, ", ")),
+					)
+				}
+				elems = append(elems, coerced)
 			}
 			return NewSequence(targetType, elems...), nil
 		}
@@ -750,7 +755,14 @@ func (ev *Evaluator) castValue(e *CastExpr, targetVal Value, env *Env) (Value, e
 		return ev.castListValue(lv, e.TypeName, line, col, env)
 	}
 
-	switch e.TypeName {
+	if e.TypeName == "text" || e.TypeName == "number" {
+		return ev.evalCastScalar(targetVal, e.TypeName, line, col, env)
+	}
+	return ev.evalCastNamed(targetVal, e.TypeName, line, col, env)
+}
+
+func (ev *Evaluator) evalCastScalar(targetVal Value, targetType string, line, col int, env *Env) (Value, error) {
+	switch targetType {
 	case "text":
 		switch v := targetVal.(type) {
 		case string:
@@ -804,27 +816,33 @@ func (ev *Evaluator) castValue(e *CastExpr, targetVal Value, env *Env) (Value, e
 				"Only number or numeric text can be converted with 'as number'.",
 			)
 		}
-
 	default:
-		protoVal, ok := lookupTypeInEnv(env, e.TypeName)
+		return ev.evalCastNamed(targetVal, targetType, line, col, env)
+	}
+}
+
+func (ev *Evaluator) evalCastNamed(targetVal Value, targetType string, line, col int, env *Env) (Value, error) {
+	switch targetType {
+	default:
+		protoVal, ok := lookupTypeInEnv(env, targetType)
 		if !ok {
 			return nil, newError(
 				"TypeError",
 				line,
 				col,
 				ev.source,
-				fmt.Sprintf("Unknown type %q after 'as'", e.TypeName),
+				fmt.Sprintf("Unknown type %q after 'as'", targetType),
 				"Only built-in types (text, number) or a previously defined/imported 'def' blueprint are allowed after 'as'.",
 			)
 		}
 
 		if union, isUnion := protoVal.(*UnionValue); isUnion {
-			coerced, cErr := castScalarToUnion(targetVal, union, env, e.TypeName)
+			coerced, cErr := castScalarToUnion(targetVal, union, env, targetType)
 			if cErr != nil {
 				allowed := formatUnionOptions(union.Values)
-				msg := fmt.Sprintf("Value %s is not valid for union %q", FormatValue(targetVal), e.TypeName)
+				msg := fmt.Sprintf("Value %s is not valid for union %q", FormatValue(targetVal), targetType)
 				if _, isMap := targetVal.(*RawMapValue); isMap {
-					msg = fmt.Sprintf("Value %s is not valid for union %q (%s)", FormatValue(targetVal), e.TypeName, cErr.Error())
+					msg = fmt.Sprintf("Value %s is not valid for union %q (%s)", FormatValue(targetVal), targetType, cErr.Error())
 				}
 				return nil, newError(
 					"TypeError",
@@ -832,7 +850,7 @@ func (ev *Evaluator) castValue(e *CastExpr, targetVal Value, env *Env) (Value, e
 					col,
 					ev.source,
 					msg,
-					fmt.Sprintf("Allowed values for %s: %s.", e.TypeName, strings.Join(allowed, ", ")),
+					fmt.Sprintf("Allowed values for %s: %s.", targetType, strings.Join(allowed, ", ")),
 				)
 			}
 			return coerced, nil
@@ -845,13 +863,13 @@ func (ev *Evaluator) castValue(e *CastExpr, targetVal Value, env *Env) (Value, e
 				line,
 				col,
 				ev.source,
-				fmt.Sprintf("%q is not a 'def' blueprint or built-in type", e.TypeName),
+				fmt.Sprintf("%q is not a 'def' blueprint or built-in type", targetType),
 				"Only built-in types (text, number) or a 'def' blueprint can be used after 'as'.",
 			)
 		}
 
 		if rec, already := targetVal.(*RecordValue); already {
-			if rec.TypeName == e.TypeName {
+			if rec.TypeName == targetType {
 				return rec, nil
 			}
 			return nil, newError(
@@ -859,8 +877,8 @@ func (ev *Evaluator) castValue(e *CastExpr, targetVal Value, env *Env) (Value, e
 				line,
 				col,
 				ev.source,
-				fmt.Sprintf("Cannot validate record %q as %q", rec.TypeName, e.TypeName),
-				fmt.Sprintf("Expected a map from '<text> as json' or a %s record matching 'def %s'.", e.TypeName, e.TypeName),
+				fmt.Sprintf("Cannot validate record %q as %q", rec.TypeName, targetType),
+				fmt.Sprintf("Expected a map from '<text> as json' or a %s record matching 'def %s'.", targetType, targetType),
 			)
 		}
 
@@ -872,8 +890,8 @@ func (ev *Evaluator) castValue(e *CastExpr, targetVal Value, env *Env) (Value, e
 					line,
 					col,
 					ev.source,
-					fmt.Sprintf("Cannot validate text as %s: expected structured map or %s record", e.TypeName, e.TypeName),
-					fmt.Sprintf("Parse JSON text first ('data = raw as json'), then validate with 'data as %s'.", e.TypeName),
+					fmt.Sprintf("Cannot validate text as %s: expected structured map or %s record", targetType, targetType),
+					fmt.Sprintf("Parse JSON text first ('data = raw as json'), then validate with 'data as %s'.", targetType),
 				)
 			}
 			return nil, newError(
@@ -881,12 +899,12 @@ func (ev *Evaluator) castValue(e *CastExpr, targetVal Value, env *Env) (Value, e
 				line,
 				col,
 				ev.source,
-				fmt.Sprintf("Cannot validate %s as %s: expected structured map or %s record", TypeName(targetVal), e.TypeName, e.TypeName),
-				fmt.Sprintf("Expected a map from '<text> as json' or a %s record matching 'def %s'.", e.TypeName, e.TypeName),
+				fmt.Sprintf("Cannot validate %s as %s: expected structured map or %s record", TypeName(targetVal), targetType, targetType),
+				fmt.Sprintf("Expected a map from '<text> as json' or a %s record matching 'def %s'.", targetType, targetType),
 			)
 		}
 
-		mapped, mapErr := mapToRecord(mv.Fields, proto, env, e.TypeName, mv.FromCSV)
+		mapped, mapErr := mapToRecord(mv.Fields, proto, env, targetType, mv.FromCSV)
 		if mapErr != nil {
 			return nil, newError(
 				"TypeError",
@@ -894,7 +912,7 @@ func (ev *Evaluator) castValue(e *CastExpr, targetVal Value, env *Env) (Value, e
 				col,
 				ev.source,
 				mapErr.Error(),
-				fmt.Sprintf("Ensure all fields declared in 'def %s' are present with matching types and valid union values.", e.TypeName),
+				fmt.Sprintf("Ensure all fields declared in 'def %s' are present with matching types and valid union values.", targetType),
 			)
 		}
 		return mapped, nil

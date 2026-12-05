@@ -1,6 +1,8 @@
 # Conformance 07: as casts, or fallbacks, two-step JSON, match statements & expressions
 
 def log_level = "INFO" | "WARN" | "ERROR"
+def Cents     = number >= 0
+def Mix       = Cents | "free"
 
 def log_entry
     level = log_level
@@ -77,6 +79,16 @@ test "casts, fallback or, json two-step, and match forms"
     expect parsed_lvl is "WARN"
     expect json_entry.code is 201
     expect "nope" as number is error
+    expect ((sequence "57", "43") as number) is sequence 57, 43
+    expect ((sequence "57", "bad") as number or 0) is sequence 57, 0
+    expect ((sequence "57", "-5") as Cents or 0) is sequence 57, 0
+    expect ((sequence 1, 2) as text) is sequence "1", "2"
+    expect (sequence "57", "bad") as number is error
+    mix_res = (sequence "57", "free", "-5", "bad") as Mix or "free"
+    expect size mix_res is 4
+    expect (get mix_res 1) is 57
+    expect (get mix_res 2) is "free"
+    expect (get mix_res 3) is "free"
 end
 
 say "{port}|{parsed_lvl}|{size entries}|{json_entry.code}"

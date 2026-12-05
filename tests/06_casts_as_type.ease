@@ -83,6 +83,6 @@ test "Striktes as, Pflichtfelder & atomare Textgrenze (Ausgang B: Fehlerabbruch)
     parsed_map = '{"id": 7, "name": "Aria", "role": "admin"}' as json
     valid_user = parsed_map as api_user
     expect valid_user as text is error
-    expect (sequence 1, 2) as text is error
+    expect (sequence 1, 2) as text is sequence "1", "2"
     expect bad_interp valid_user is error
 end

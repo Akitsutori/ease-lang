@@ -1090,6 +1090,9 @@ func (v *typeValidator) inferExprTypeState(e Expr) varTypeState {
 			if targetSt.listElemType != "" {
 				return varTypeState{containerKind: targetSt.effectiveContainerKind(), listElemType: ex.TypeName}
 			}
+			if !hasConcreteTypeInfo(targetSt) && v.exprDependsOnUnspecializedParam(ex.Target) {
+				return varTypeState{fromParam: true}
+			}
 			return v.typeStateFromName(ex.TypeName)
 		}
 	case *MapExpr:
@@ -2000,6 +2003,61 @@ func (v *typeValidator) checkExpr(e Expr) error {
 		}
 		if ex.Fallback != nil {
 			return v.checkCastFallback(ex)
+		}
+		if !v.inErrorTestExpr {
+			targetSt := v.inferExprTypeState(ex.Target)
+			if ex.TypeName == "number" || ex.TypeName == "text" {
+				if targetSt.exactRecord != "" {
+					return newError(
+						"TypeError",
+						ex.TypeLine,
+						ex.TypeCol,
+						v.source,
+						fmt.Sprintf("Cannot convert %s to %s", targetSt.exactRecord, ex.TypeName),
+						fmt.Sprintf("Only atomic values (text, number) or scalar sequences can be cast with 'as %s'.", ex.TypeName),
+					)
+				}
+				if targetSt.isMap() || targetSt.isGrid() || targetSt.containerKind == "set" || targetSt.containerKind == "bag" {
+					return newError(
+						"TypeError",
+						ex.TypeLine,
+						ex.TypeCol,
+						v.source,
+						fmt.Sprintf("Cannot convert %s to %s", targetSt.effectiveContainerKind(), ex.TypeName),
+						fmt.Sprintf("Only atomic values (text, number) or scalar sequences can be cast with 'as %s'.", ex.TypeName),
+					)
+				}
+				if targetSt.listElemType != "" && targetSt.listElemType != "any" && v.known[targetSt.listElemType].isRecord {
+					return newError(
+						"TypeError",
+						ex.TypeLine,
+						ex.TypeCol,
+						v.source,
+						fmt.Sprintf("Cannot convert sequence of %s to %s", targetSt.listElemType, ex.TypeName),
+						"Sequences of records cannot be cast to scalar types.",
+					)
+				}
+			} else if uVariants, isUnion := v.resolvedUnions[ex.TypeName]; isUnion {
+				if targetSt.listElemType != "" && targetSt.listElemType != "any" && v.known[targetSt.listElemType].isRecord {
+					recInUnion := false
+					for _, uv := range uVariants {
+						if uv.kind == variantRecord && uv.recordName == targetSt.listElemType {
+							recInUnion = true
+							break
+						}
+					}
+					if !recInUnion {
+						return newError(
+							"TypeError",
+							ex.TypeLine,
+							ex.TypeCol,
+							v.source,
+							fmt.Sprintf("Cannot validate sequence of %s as union %q", targetSt.listElemType, ex.TypeName),
+							fmt.Sprintf("Sequence element type %q does not match any variant of %s.", targetSt.listElemType, ex.TypeName),
+						)
+					}
+				}
+			}
 		}
 		return nil
 
@@ -5060,10 +5118,10 @@ func (v *typeValidator) exprDependsOnUnspecializedParam(e Expr) bool {
 	case *MatchExpr:
 		return v.exprDependsOnUnspecializedParam(ex.Target)
 	case *CastExpr:
-		if ex.TypeName == "set" || ex.TypeName == "bag" {
-			return v.exprDependsOnUnspecializedParam(ex.Target)
+		if ex.TypeName == "json" || ex.TypeName == "csv" || ex.TypeName == "bytes" || ex.MapKeyType != "" {
+			return false
 		}
-		return false
+		return v.exprDependsOnUnspecializedParam(ex.Target)
 	case *GridExpr:
 		if v.exprDependsOnUnspecializedParam(ex.WidthExpr) || v.exprDependsOnUnspecializedParam(ex.HeightExpr) || v.exprDependsOnUnspecializedParam(ex.FillExpr) {
 			return true

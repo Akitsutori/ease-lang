@@ -4122,13 +4122,7 @@ func (wc *wasmCompiler) emitExpr(c *wasmCodeBuf, e Expr, targetType wasmTypeInfo
 			return err
 		}
 		if vt.kind == wkUnion && ex.TypeName != vt.name {
-			if tag, ok := wc.unionVariantTag(vt.name, ex.TypeName, wkVoid); ok {
-				c.memOp(opI32Load, 2, 0)
-				c.i32Const(tag)
-				c.op(opI32Eq)
-				if ex.Negated {
-					c.op(opI32Eqz)
-				}
+			if wc.emitUnionSubTypeCheck(c, vt.name, ex.TypeName, ex.Negated) {
 				return nil
 			}
 		}
@@ -4331,13 +4325,7 @@ func (wc *wasmCompiler) emitBinaryExpr(c *wasmCodeBuf, ex *BinaryExpr) error {
 				return nil
 			}
 			if lt.kind == wkUnion && typeName != lt.name {
-				if tag, ok := wc.unionVariantTag(lt.name, typeName, wkVoid); ok {
-					c.memOp(opI32Load, 2, 0)
-					c.i32Const(tag)
-					c.op(opI32Eq)
-					if ex.Op != "is" {
-						c.op(opI32Eqz)
-					}
+				if wc.emitUnionSubTypeCheck(c, lt.name, typeName, ex.Op != "is") {
 					return nil
 				}
 			}
@@ -4803,6 +4791,60 @@ func (wc *wasmCompiler) emitGridBinaryExpr(c *wasmCodeBuf, ex *BinaryExpr, lt, r
 
 	c.localGet(outGrid)
 	return nil
+}
+
+func (wc *wasmCompiler) emitUnionSubTypeCheck(c *wasmCodeBuf, unionName, targetTypeName string, negated bool) bool {
+	if tag, ok := wc.unionVariantTag(unionName, targetTypeName, wkVoid); ok {
+		c.memOp(opI32Load, 2, 0)
+		c.i32Const(tag)
+		c.op(opI32Eq)
+		if negated {
+			c.op(opI32Eqz)
+		}
+		return true
+	}
+	ul, subUl := wc.unions[unionName], wc.unions[targetTypeName]
+	if ul == nil || subUl == nil {
+		return false
+	}
+	boxL := wc.allocLocal(wasmI32)
+	tagL := wc.allocLocal(wasmI32)
+	resL := wc.allocLocal(wasmI32)
+	c.localTee(boxL)
+	c.memOp(opI32Load, 2, 0)
+	c.localSet(tagL)
+	c.i32Const(0)
+	c.localSet(resL)
+	for _, vr := range ul.variants {
+		if vr.kind != wkNum && vr.kind != wkText {
+			continue
+		}
+		c.localGet(resL)
+		c.op(opI32Eqz)
+		c.ifOp(wasmBlockVoid)
+		c.localGet(tagL)
+		c.i32Const(vr.tag)
+		c.op(opI32Eq)
+		c.ifOp(wasmBlockVoid)
+		payVt := wasmTypeInfo{kind: vr.kind}
+		payL := wc.allocLocal(payVt.wasmStorageType())
+		c.localGet(boxL)
+		if vr.kind == wkNum {
+			c.memOp(opF64Load, 3, 8)
+		} else {
+			c.memOp(opI64Load, 3, 8)
+		}
+		c.localSet(payL)
+		wc.emitCheckVariants(c, payL, payVt, subUl.variants)
+		c.localSet(resL)
+		c.op(opEnd)
+		c.op(opEnd)
+	}
+	c.localGet(resL)
+	if negated {
+		c.op(opI32Eqz)
+	}
+	return true
 }
 
 func (wc *wasmCompiler) unionVariantTag(unionName, targetName string, targetKind wasmValKind) (int32, bool) {
@@ -5577,10 +5619,135 @@ func (wc *wasmCompiler) emitCastExpr(c *wasmCodeBuf, ex *CastExpr) error {
 					c.op(opEnd)
 					return nil
 				}
-				return emitBoxUnion(srcVt, func() error {
+				if srcVt.kind == wkUnion && srcVt.name == ex.TypeName {
 					loadTarget()
 					return nil
-				})
+				}
+				if srcVt.kind == wkRec {
+					return emitBoxUnion(srcVt, func() error {
+						loadTarget()
+						return nil
+					})
+				}
+				ul := wc.unions[ex.TypeName]
+				if ul == nil {
+					return emitBoxUnion(srcVt, func() error {
+						loadTarget()
+						return nil
+					})
+				}
+				matchedL := wc.allocLocal(wasmI32)
+				outBoxL := wc.allocLocal(wasmI32)
+				c.i32Const(0)
+				c.localSet(matchedL)
+				c.i32Const(0)
+				c.localSet(outBoxL)
+				emitStoreBox := func(tag int32, emitPayloadI64 func()) {
+					c.i32Const(16)
+					c.call(wc.rt.fnAlloc)
+					c.localTee(outBoxL)
+					c.i32Const(tag)
+					c.memOp(opI32Store, 2, 0)
+					c.localGet(outBoxL)
+					emitPayloadI64()
+					c.memOp(opI64Store, 3, 8)
+					c.i32Const(1)
+					c.localSet(matchedL)
+				}
+				if srcVt.kind == wkNum {
+					numL := wc.allocLocal(wasmF64)
+					loadTarget()
+					c.localSet(numL)
+					for _, vr := range ul.variants {
+						if vr.kind != wkNum {
+							continue
+						}
+						c.localGet(matchedL)
+						c.op(opI32Eqz)
+						c.ifOp(wasmBlockVoid)
+						wc.emitCheckVariants(c, numL, wasmTypeInfo{kind: wkNum}, []wasmUnionVariant{vr})
+						c.ifOp(wasmBlockVoid)
+						emitStoreBox(vr.tag, func() {
+							c.localGet(numL)
+							c.op(opI64ReinterpretF64)
+						})
+						c.op(opEnd)
+						c.op(opEnd)
+					}
+				} else if srcVt.kind == wkText {
+					txtL := wc.allocLocal(wasmI64)
+					loadTarget()
+					c.localSet(txtL)
+					hasNumVar := false
+					for _, vr := range ul.variants {
+						if vr.kind == wkNum {
+							hasNumVar = true
+							continue
+						}
+						if vr.kind != wkText {
+							continue
+						}
+						c.localGet(matchedL)
+						c.op(opI32Eqz)
+						c.ifOp(wasmBlockVoid)
+						wc.emitCheckVariants(c, txtL, wasmTypeInfo{kind: wkText}, []wasmUnionVariant{vr})
+						c.ifOp(wasmBlockVoid)
+						emitStoreBox(vr.tag, func() {
+							c.localGet(txtL)
+						})
+						c.op(opEnd)
+						c.op(opEnd)
+					}
+					if hasNumVar {
+						c.localGet(matchedL)
+						c.op(opI32Eqz)
+						c.ifOp(wasmBlockVoid)
+						okPtr := wc.allocLocal(wasmI32)
+						resNumL := wc.allocLocal(wasmF64)
+						c.localGet(txtL)
+						c.i32Const(8)
+						c.call(wc.rt.fnAlloc)
+						c.localTee(okPtr)
+						c.call(wc.rt.fnTextToF64)
+						c.localSet(resNumL)
+						c.localGet(okPtr)
+						c.memOp(opI32Load, 2, 0)
+						c.ifOp(wasmBlockVoid)
+						for _, vr := range ul.variants {
+							if vr.kind != wkNum {
+								continue
+							}
+							c.localGet(matchedL)
+							c.op(opI32Eqz)
+							c.ifOp(wasmBlockVoid)
+							wc.emitCheckVariants(c, resNumL, wasmTypeInfo{kind: wkNum}, []wasmUnionVariant{vr})
+							c.ifOp(wasmBlockVoid)
+							emitStoreBox(vr.tag, func() {
+								c.localGet(resNumL)
+								c.op(opI64ReinterpretF64)
+							})
+							c.op(opEnd)
+							c.op(opEnd)
+						}
+						c.op(opEnd)
+						c.op(opEnd)
+					}
+				}
+				c.localGet(matchedL)
+				c.op(opI32Eqz)
+				c.ifOp(wasmI32)
+				if ex.Fallback != nil {
+					if err := wc.emitValueForField(c, ex.Fallback, targetCastType); err != nil {
+						return err
+					}
+				} else {
+					wc.rt.emitPanicConst(c, fmt.Sprintf("Value is not valid for %s", ex.TypeName))
+					c.i32Const(0)
+				}
+				c.op(opElse)
+				c.localGet(outBoxL)
+				c.op(opEnd)
+				return nil
 			}
 		}
 

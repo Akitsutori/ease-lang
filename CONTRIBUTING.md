@@ -95,7 +95,26 @@ Shorthand: `ease <file.ease>` is equivalent to `ease run <file.ease>`.
 
 ---
 
-## 4. Pull Request Checklist
+## 4. AI & Human Contribution Protocol (Zero Reward-Hacking)
+
+Ease explicitly welcomes both human engineers and coding AIs — under strict, verifiable engineering rules:
+
+1. **Never Tamper with the Thermometer (Zero Test/Fuzzer Weakening):**
+   Never weaken, delete, or swap fuzz inputs, test values (such as `"3.14"`), quality thresholds (`TestParityGeneratorQuality >= 95%`), or negative assertions for more convenient values just to make a test pass. Every discovered divergence is a real bug: fix the root cause in the compiler/runtime or escalate openly to the maintainer.
+2. **Full 5-Layer Symmetry & Full Precision:**
+   Every language change must land synchronously across all 5 layers: (1) Lexer/Parser + anti-hallucination hints, (2) Typechecker including parameter specialization & `knownVariants` indirection, (3) Go Evaluator, (4) WASM Backend (`wasm_compile`, `wasm_codegen`, `wasm_rt`) with full IEEE-754 `f64` precision matching Go, and (5) LSP & [`llms.txt`](llms.txt).
+3. **Orthogonality Over Point-Patches:**
+   No local `if`-patches for individual test cases! Always check all orthogonal axes: single value vs. container (`sequence`/`set`/`map`/`grid`), literal vs. variable vs. parameter, literal union vs. domain type vs. mixed union.
+4. **Subtraction Before Addition (Anti-Bloat):**
+   Before adding code or documentation to [`llms.txt`](llms.txt) (`< 16,000` chars), check what redundancy can be removed or extracted into a shared helper.
+5. **Mandatory Adversarial Verification:**
+   Required before completion: a green `go run ./tools/ci` (including 3-way parity Go / Node-WASM / `wasm-exe`, `TestMetamorphicLiteralIndirection`, and Differential Fuzzing). Silent `if err != nil { return }` loops without a validity-rate gate are forbidden.
+6. **Radical Diff Transparency:**
+   In your final report, openly disclose all edge cases, any modified existing assertions (with justification!), and key design decisions.
+
+---
+
+## 5. Pull Request Checklist
 
 - [ ] `go run ./tools/ci` passes (on Linux with `-race`; include `-vscode` when touching `editors/vscode/`).
 - [ ] New language features include Go unit tests in `internal/ease/*_test.go` and `.ease` coverage in `tests/` or `examples/`.
@@ -104,6 +123,6 @@ Shorthand: `ease <file.ease>` is equivalent to `ease run <file.ease>`.
 
 ---
 
-## 5. VS Code Extension
+## 6. VS Code Extension
 
 The VS Code extension (LSP, DAP debugging, syntax highlighting, run/test commands, and `.vsix` packaging) is documented in [`editors/vscode/README.md`](editors/vscode/README.md).

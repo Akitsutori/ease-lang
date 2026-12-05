@@ -64,6 +64,32 @@ func runWasmInProcess(wasmBytes []byte) (stdout string, trapped bool, err error)
 		WithFunc(func(_ context.Context, _ api.Module, lo, _ int64) int64 { return lo }).
 		Export("random_int").
 		NewFunctionBuilder().
+		WithFunc(func(_ context.Context, mod api.Module, val float64, bufPtr, bufCap uint32) uint32 {
+			s := FormatValue(val)
+			b := []byte(s)
+			if uint32(len(b)) > bufCap {
+				b = b[:bufCap]
+			}
+			if mem := mod.Memory(); mem != nil {
+				mem.Write(bufPtr, b)
+			}
+			return uint32(len(b))
+		}).
+		Export("f64_to_text").
+		NewFunctionBuilder().
+		WithFunc(func(_ context.Context, mod api.Module, val float64, bufPtr, bufCap uint32) uint32 {
+			s := FormatValue(val)
+			b := []byte(s)
+			if uint32(len(b)) > bufCap {
+				b = b[:bufCap]
+			}
+			if mem := mod.Memory(); mem != nil {
+				_ = mem.Write(bufPtr, b)
+			}
+			return uint32(len(b))
+		}).
+		Export("f64_to_text").
+		NewFunctionBuilder().
 		WithFunc(func(_ context.Context, _ api.Module, _ uint32, _ float64, _, _ uint32, _ float64, _ uint32) {
 			noopVoid()
 		}).
@@ -354,16 +380,31 @@ func generateParityProgram(seed []byte) (src string, scenario int) {
 			b.WriteString("rs = dyn_seq n1\nsay size rs\nsay sum rs\n")
 		}
 	case 4:
-		// Batch sequence casts & vector arithmetic on domain sequences.
+		// Batch sequence casts & vector arithmetic on domain sequences (both number & text sources).
 		n1 := c.fuzzNumberExpr()
 		n2 := c.fuzzNumberExpr()
-		b.WriteString(fmt.Sprintf("a = hide_num (%s)\nb = hide_num (%s)\n", n1, n2))
-		b.WriteString("raw_nums = sequence a, b\n")
-		b.WriteString(fmt.Sprintf("safe_r = raw_nums as R1 or %s\n", r1.validNum))
-		b.WriteString("scaled = safe_r * 2 + 1\n")
-		b.WriteString("say sum scaled\n")
 		if c.intn(2) == 0 {
-			b.WriteString("strict_seq = raw_nums as R1\nsay size strict_seq\n")
+			b.WriteString(fmt.Sprintf("a = hide_num (%s)\nb = hide_num (%s)\n", n1, n2))
+			b.WriteString("raw_nums = sequence a, b\n")
+			b.WriteString(fmt.Sprintf("safe_r = raw_nums as R1 or %s\n", r1.validNum))
+			b.WriteString("scaled = safe_r * 2 + 1\n")
+			b.WriteString("say sum scaled\n")
+			if c.intn(2) == 0 {
+				b.WriteString("strict_seq = raw_nums as R1\nsay size strict_seq\n")
+			}
+		} else {
+			numStrs := []string{"-50", "-5", "-1", "0", "0.1", "0.2", "0.5", "3.14", "9", "10", "57", "99", "100", "2.5", "bad", "free"}
+			t1 := numStrs[c.intn(len(numStrs))]
+			t2 := numStrs[c.intn(len(numStrs))]
+			b.WriteString(fmt.Sprintf("t1 = hide_txt %q\nt2 = hide_txt %q\n", t1, t2))
+			b.WriteString("lines = sequence t1, t2, \"free\"\n")
+			b.WriteString("nums_fb = lines as number or 0\n")
+			b.WriteString(fmt.Sprintf("r1_fb = lines as R1 or %s\n", r1.validNum))
+			b.WriteString("mix_fb = lines as Mix or \"free\"\n")
+			b.WriteString("say \"{sum nums_fb}|{sum r1_fb}|{size mix_fb}\"\n")
+			if c.intn(2) == 0 {
+				b.WriteString("strict_r1 = (sequence t1) as R1\nsay sum strict_r1\n")
+			}
 		}
 	case 5:
 		// Single-text match & sequence match sieve with 3-level Outer pattern.

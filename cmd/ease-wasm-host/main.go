@@ -379,6 +379,28 @@ func run(wasmBytes []byte) (exitCode int) {
 		}).
 		Export("log").
 		NewFunctionBuilder().
+		WithFunc(func(_ context.Context, mod api.Module, val float64, bufPtr, bufCap uint32) uint32 {
+			var s string
+			if math.IsNaN(val) || math.IsInf(val, 0) {
+				s = fmt.Sprintf("%v", val)
+			} else if val == 0 {
+				s = "0"
+			} else if val == math.Trunc(val) {
+				s = strconv.FormatFloat(val, 'f', 0, 64)
+			} else {
+				s = strconv.FormatFloat(val, 'f', -1, 64)
+			}
+			b := []byte(s)
+			if uint32(len(b)) > bufCap {
+				b = b[:bufCap]
+			}
+			if mem := mod.Memory(); mem != nil {
+				_ = mem.Write(bufPtr, b)
+			}
+			return uint32(len(b))
+		}).
+		Export("f64_to_text").
+		NewFunctionBuilder().
 		WithFunc(func(_ context.Context, mod api.Module, ptr, length uint32) {
 			panicHost(readWasmString(mod, ptr, length))
 		}).
@@ -409,6 +431,28 @@ func run(wasmBytes []byte) (exitCode int) {
 			canvas.Clear(resolveColor(readWasmString(mod, bgPtr, bgLen)))
 		}).
 		Export("clear_screen").
+		NewFunctionBuilder().
+		WithFunc(func(_ context.Context, mod api.Module, val float64, bufPtr, bufCap uint32) uint32 {
+			var s string
+			if math.IsNaN(val) || math.IsInf(val, 0) {
+				s = fmt.Sprintf("%v", val)
+			} else if val == 0 {
+				s = "0"
+			} else if val == math.Trunc(val) {
+				s = strconv.FormatFloat(val, 'f', 0, 64)
+			} else {
+				s = strconv.FormatFloat(val, 'f', -1, 64)
+			}
+			b := []byte(s)
+			if uint32(len(b)) > bufCap {
+				b = b[:bufCap]
+			}
+			if mem := mod.Memory(); mem != nil {
+				mem.Write(bufPtr, b)
+			}
+			return uint32(len(b))
+		}).
+		Export("f64_to_text").
 		NewFunctionBuilder().
 		WithFunc(func(_ context.Context, mod api.Module, ptr, length uint32) {
 			mem := mod.Memory()

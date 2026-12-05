@@ -143,7 +143,7 @@ func TestWasmGridSpecParityAndTraps(t *testing.T) {
 			dir := t.TempDir()
 			wp := filepath.Join(dir, "trap.wasm")
 			_ = os.WriteFile(wp, wb, 0o644)
-			js := `const fs=require("fs");(async()=>{const b=fs.readFileSync(process.argv[2]);let mem;const dec=new TextDecoder();const i=await WebAssembly.instantiate(b,{env:{log(){},panic(p,l){throw new Error(dec.decode(new Uint8Array(mem.buffer,p,l)));},open_screen(){},present_scene(){},clear_screen(){},draw_shape(){},poll_event(){return 0;},poll_keys(){return 0;},random_int(){return 1n;},play_melody(){},stop_melody(){}}});mem=i.instance.exports.memory;i.instance.exports.ease_init();})().catch(e=>{console.error(e.message);process.exit(1);});`
+			js := `const fs=require("fs");(async()=>{const b=fs.readFileSync(process.argv[2]);let mem;const dec=new TextDecoder();const enc=new TextEncoder();const i=await WebAssembly.instantiate(b,{env:{log(){},panic(p,l){throw new Error(dec.decode(new Uint8Array(mem.buffer,p,l)));},open_screen(){},present_scene(){},clear_screen(){},draw_shape(){},poll_event(){return 0;},poll_keys(){return 0;},random_int(){return 1n;},f64_to_text(v,p,c){const s=(v===0)?"0":v.toString();const bs=enc.encode(s);const n=Math.min(bs.length,c>>>0);if(mem&&n>0)new Uint8Array(mem.buffer,p>>>0,n).set(bs.subarray(0,n));return n;},play_melody(){},stop_melody(){}}});mem=i.instance.exports.memory;i.instance.exports.ease_init();})().catch(e=>{console.error(e.message);process.exit(1);});`
 			jp := filepath.Join(dir, "run.js")
 			_ = os.WriteFile(jp, []byte(js), 0o644)
 			if out, runErr := exec.Command(nodePath, jp, wp).CombinedOutput(); runErr == nil {
