@@ -2,10 +2,12 @@ package ease
 
 import (
 	"bytes"
+	"compress/gzip"
 	"debug/pe"
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -68,11 +70,29 @@ func stripWasmExeTrailer(data []byte) []byte {
 	return data
 }
 
-func ensureWasmHostStub() ([]byte, error) {
-	if len(embeddedWasmHost) > 0 {
-		return embeddedWasmHost, nil
+func gunzipBytes(data []byte) ([]byte, error) {
+	if len(data) == 0 {
+		return nil, errors.New("empty gzip input")
 	}
+	gr, err := gzip.NewReader(bytes.NewReader(data))
+	if err != nil {
+		return nil, err
+	}
+	defer gr.Close()
+	return io.ReadAll(gr)
+}
+
+func ensureWasmHostStub() ([]byte, error) {
 	wasmHostStubOnce.Do(func() {
+		if len(embeddedWasmHost) > 0 {
+			data, err := gunzipBytes(embeddedWasmHost)
+			if err != nil {
+				wasmHostStubErr = fmt.Errorf("decompress embedded ease-wasm-host stub: %w", err)
+				return
+			}
+			wasmHostStubData = data
+			return
+		}
 		repoRoot, err := findWasmHostRepoRoot()
 		if err != nil {
 			wasmHostStubErr = err

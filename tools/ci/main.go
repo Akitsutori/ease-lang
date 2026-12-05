@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"compress/gzip"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -67,11 +68,53 @@ func main() {
 	testArgs = append(testArgs, "./...")
 	runStream("go", testArgs...)
 
-	// 3. Build CLI Binary (with embedded wazero host stub)
+	// 3. Build CLI Binary (with embedded gzip-compressed wazero host stub)
 	banner("Build Ease CLI (" + *outFlag + ")")
-	stubPath := filepath.Join("internal", "ease", "wasm_host_stub.bin")
-	runStream("go", "build", "-trimpath", "-ldflags=-s -w", "-o", stubPath, "./cmd/ease-wasm-host")
-	defer os.Remove(stubPath)
+	rawStubFile, err := os.CreateTemp("", "ease-wasm-host-raw-*")
+	if err != nil {
+		fatalf("create temp stub file: %v", err)
+	}
+	rawStubPath := rawStubFile.Name()
+	rawStubFile.Close()
+	defer os.Remove(rawStubPath)
+
+	runStream("go", "build", "-trimpath", "-ldflags=-s -w", "-o", rawStubPath, "./cmd/ease-wasm-host")
+
+	rawStubBytes, err := os.ReadFile(rawStubPath)
+	if err != nil {
+		fatalf("read raw wasm host stub: %v", err)
+	}
+	gzStubPath := filepath.Join("internal", "ease", "wasm_host_stub.bin.gz")
+	defer os.Remove(gzStubPath)
+	gzFile, err := os.Create(gzStubPath)
+	if err != nil {
+		fatalf("create %s: %v", gzStubPath, err)
+	}
+	gw, err := gzip.NewWriterLevel(gzFile, gzip.BestCompression)
+	if err != nil {
+		gzFile.Close()
+		fatalf("create gzip writer: %v", err)
+	}
+	if _, err := gw.Write(rawStubBytes); err != nil {
+		gw.Close()
+		gzFile.Close()
+		fatalf("gzip wasm host stub: %v", err)
+	}
+	if err := gw.Close(); err != nil {
+		gzFile.Close()
+		fatalf("close gzip writer: %v", err)
+	}
+	if err := gzFile.Close(); err != nil {
+		fatalf("close %s: %v", gzStubPath, err)
+	}
+	gzInfo, err := os.Stat(gzStubPath)
+	if err != nil {
+		fatalf("stat %s: %v", gzStubPath, err)
+	}
+	if gzInfo.Size() >= int64(len(rawStubBytes)) {
+		fatalf("compressed wasm host stub (%d bytes) is not smaller than raw binary (%d bytes)", gzInfo.Size(), len(rawStubBytes))
+	}
+	fmt.Printf("  wasm_host_stub: %d bytes raw -> %d bytes gzip\n", len(rawStubBytes), gzInfo.Size())
 
 	ldflags := fmt.Sprintf("-s -w -X ease-lang/internal/ease.Version=%s", *versionFlag)
 	runStream("go", "build", "-tags", "embedwasmhost", "-trimpath", "-ldflags", ldflags, "-o", *outFlag, "./cmd/ease")

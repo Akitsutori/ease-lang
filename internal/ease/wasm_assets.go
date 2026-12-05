@@ -421,36 +421,6 @@ const wasmHostJS = `(function () {
       }
       return n;
     },
-    f64_to_text(val, bufPtr, bufCap) {
-      let s;
-      if (Number.isNaN(val)) s = "NaN";
-      else if (val === Infinity) s = "+Inf";
-      else if (val === -Infinity) s = "-Inf";
-      else if (val === 0) s = "0";
-      else {
-        s = val.toString();
-        const eIdx = s.indexOf("e");
-        if (eIdx !== -1) {
-          const neg = s[0] === "-";
-          const body = neg ? s.slice(1) : s;
-          const [coef, expStr] = body.split("e");
-          const exp = parseInt(expStr, 10);
-          const parts = coef.split(".");
-          const digits = parts[0] + (parts[1] || "");
-          const intLen = parts[0].length + exp;
-          if (intLen <= 0) s = "0." + "0".repeat(-intLen) + digits;
-          else if (intLen >= digits.length) s = digits + "0".repeat(intLen - digits.length);
-          else s = digits.slice(0, intLen) + "." + digits.slice(intLen);
-          if (neg) s = "-" + s;
-        }
-      }
-      const bytes = encoder.encode(s);
-      const n = Math.min(bytes.length, bufCap >>> 0);
-      if (wasmMemory && n > 0) {
-        new Uint8Array(wasmMemory.buffer, bufPtr >>> 0, n).set(bytes.subarray(0, n));
-      }
-      return n;
-    },
     play_melody(notesListPtr, bpm, wavePtr, waveLen, volume, isForever) {
       try {
         if (!wasmMemory || !notesListPtr) return;

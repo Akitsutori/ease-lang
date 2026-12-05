@@ -77,19 +77,6 @@ func runWasmInProcess(wasmBytes []byte) (stdout string, trapped bool, err error)
 		}).
 		Export("f64_to_text").
 		NewFunctionBuilder().
-		WithFunc(func(_ context.Context, mod api.Module, val float64, bufPtr, bufCap uint32) uint32 {
-			s := FormatValue(val)
-			b := []byte(s)
-			if uint32(len(b)) > bufCap {
-				b = b[:bufCap]
-			}
-			if mem := mod.Memory(); mem != nil {
-				_ = mem.Write(bufPtr, b)
-			}
-			return uint32(len(b))
-		}).
-		Export("f64_to_text").
-		NewFunctionBuilder().
 		WithFunc(func(_ context.Context, _ api.Module, _ uint32, _ float64, _, _ uint32, _ float64, _ uint32) {
 			noopVoid()
 		}).

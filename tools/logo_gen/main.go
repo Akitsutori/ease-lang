@@ -1,11 +1,14 @@
-package ease
+package main
 
 import (
 	"bytes"
+	"fmt"
 	"image"
 	"image/color"
 	"image/png"
 	"math"
+	"os"
+	"path/filepath"
 )
 
 type logoRect struct {
@@ -24,8 +27,7 @@ var logoShapes = []logoRect{
 	{x: 28, y: 82, w: 72, h: 16, r: 8, col: color.NRGBA{R: 0x38, G: 0xBD, B: 0xF8, A: 0xFF}},
 }
 
-// NewLogoImage renders the Ease logo into a square NRGBA image with 4x4 supersampling.
-func NewLogoImage(size int) *image.NRGBA {
+func newLogoImage(size int) *image.NRGBA {
 	if size <= 0 {
 		size = 128
 	}
@@ -64,10 +66,9 @@ func NewLogoImage(size int) *image.NRGBA {
 	return img
 }
 
-// EncodeLogoPNG renders the Ease logo at size x size pixels and encodes it as PNG.
-func EncodeLogoPNG(size int) ([]byte, error) {
+func encodeLogoPNG(size int) ([]byte, error) {
 	var buf bytes.Buffer
-	if err := png.Encode(&buf, NewLogoImage(size)); err != nil {
+	if err := png.Encode(&buf, newLogoImage(size)); err != nil {
 		return nil, err
 	}
 	return buf.Bytes(), nil
@@ -96,4 +97,40 @@ func inRoundedRect(x, y float64, r logoRect) bool {
 	dx := x - cx
 	dy := y - cy
 	return dx*dx+dy*dy <= r.r*r.r
+}
+
+func main() {
+	targets := []struct {
+		size int
+		path string
+	}{
+		{16, filepath.Join("internal", "ease", "assets", "logo_16.png")},
+		{32, filepath.Join("internal", "ease", "assets", "logo_32.png")},
+		{48, filepath.Join("internal", "ease", "assets", "logo_48.png")},
+		{128, filepath.Join("internal", "ease", "assets", "logo_128.png")},
+		{128, filepath.Join("editors", "vscode", "images", "icon.png")},
+	}
+
+	cache := make(map[int][]byte)
+	for _, t := range targets {
+		data, ok := cache[t.size]
+		if !ok {
+			var err error
+			data, err = encodeLogoPNG(t.size)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "encode %dx%d PNG: %v\n", t.size, t.size, err)
+				os.Exit(1)
+			}
+			cache[t.size] = data
+		}
+		if err := os.MkdirAll(filepath.Dir(t.path), 0o755); err != nil {
+			fmt.Fprintf(os.Stderr, "mkdir %s: %v\n", filepath.Dir(t.path), err)
+			os.Exit(1)
+		}
+		if err := os.WriteFile(t.path, data, 0o644); err != nil {
+			fmt.Fprintf(os.Stderr, "write %s: %v\n", t.path, err)
+			os.Exit(1)
+		}
+		fmt.Printf("Generated %s (%dx%d, %d bytes)\n", filepath.ToSlash(t.path), t.size, t.size, len(data))
+	}
 }

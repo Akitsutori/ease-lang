@@ -3941,27 +3941,6 @@ func (rt *wasmRuntime) emitMatchOps() {
 		c.call(rt.fnAlloc)
 		c.localSet(22)
 
-		// Helper to check/bind capture and recurse to segIdx+1 at (endByte, endRune)
-		tryBindAndRecurse := func(endByteLocal, endRuneLocal uint32, onFail func()) {
-			// If Capture (kind == 2) or castKind != 0, cast rawText
-			c.localGet(12)
-			c.i32Const(2)
-			c.op(opI32Eq)
-			c.localGet(14)
-			c.i32Const(0)
-			c.op(opI32Ne)
-			c.op(opI32Or)
-			c.ifOp(wasmBlockVoid)
-			// pack rawText = (inputPtr + bytePos, endByte - bytePos)
-			c.localGet(0)
-			c.localGet(5)
-			c.op(opI32Add)
-			c.localSet(19) // reuse 19? NO, endRuneLocal might be 19! Use 25/26? Wait: 24,25,26 are used in var-len!
-			// Let's pack inline without overwriting 19/20!
-			c.op(opEnd)
-		}
-		_ = tryBindAndRecurse
-
 		// FixedWidth > 0
 		c.localGet(13)
 		c.i32Const(0)

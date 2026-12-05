@@ -8,8 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-
-	"ease-lang/internal/ease"
 )
 
 type vsCodePackage struct {
@@ -50,9 +48,9 @@ func main() {
 		pkgBytes = append(patched, '\n')
 	}
 
-	iconPNG, err := ease.EncodeLogoPNG(128)
+	iconPNG, err := os.ReadFile(filepath.Join(extDir, "images", "icon.png"))
 	if err != nil {
-		fatalf("render icon.png: %v", err)
+		fatalf("read icon.png: %v", err)
 	}
 
 	outPath := filepath.Join(extDir, fmt.Sprintf("%s-%s.vsix", pkg.Name, version))

@@ -3,7 +3,6 @@ package ease
 import (
 	"bufio"
 	"bytes"
-	"encoding/json"
 	"fmt"
 	"io"
 	"net"
@@ -431,5 +430,3 @@ func readDebugUntilContains(t *testing.T, r *bufio.Reader, needle string) string
 	t.Fatalf("timed out waiting for %q, got %q", needle, b.String())
 	return ""
 }
-
-var _ = json.Marshal

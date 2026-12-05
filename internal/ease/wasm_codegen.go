@@ -7496,6 +7496,3 @@ func (wc *wasmCompiler) emitCallExpr(c *wasmCodeBuf, ex *CallExpr) error {
 	c.call(fi.fnIdx)
 	return nil
 }
-
-// Helper for unused strings import check
-var _ = strings.TrimSpace

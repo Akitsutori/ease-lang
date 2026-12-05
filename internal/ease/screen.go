@@ -1,10 +1,13 @@
 package ease
 
 import (
+	"bytes"
+	_ "embed"
 	"encoding/json"
 	"fmt"
 	"image"
 	"image/color"
+	"image/png"
 	"strconv"
 	"strings"
 	"sync"
@@ -16,6 +19,31 @@ import (
 	"github.com/hajimehoshi/ebiten/v2/vector"
 	"golang.org/x/image/font/basicfont"
 )
+
+//go:embed assets/logo_128.png
+var logo128PNG []byte
+
+//go:embed assets/logo_48.png
+var logo48PNG []byte
+
+//go:embed assets/logo_32.png
+var logo32PNG []byte
+
+//go:embed assets/logo_16.png
+var logo16PNG []byte
+
+func loadWindowIcons() ([]image.Image, error) {
+	raw := [][]byte{logo128PNG, logo48PNG, logo32PNG, logo16PNG}
+	icons := make([]image.Image, 0, len(raw))
+	for _, data := range raw {
+		img, err := png.Decode(bytes.NewReader(data))
+		if err != nil {
+			return nil, fmt.Errorf("decode window icon: %w", err)
+		}
+		icons = append(icons, img)
+	}
+	return icons, nil
+}
 
 // MainThreadDispatch schedules a blocking UI loop (such as ebiten.RunGame)
 // on the locked OS main thread when invoked from main.go.
@@ -473,7 +501,9 @@ func startScreenSession(cfg screenConfig, events *InboxValue) *screenSession {
 		defer close(sess.exited)
 		ebiten.SetWindowSize(cfg.width, cfg.height)
 		ebiten.SetWindowTitle(cfg.title)
-		ebiten.SetWindowIcon([]image.Image{NewLogoImage(48), NewLogoImage(16)})
+		if icons, err := loadWindowIcons(); err == nil {
+			ebiten.SetWindowIcon(icons)
+		}
 		ebiten.SetWindowClosingHandled(true)
 		if cfg.unlimitedFPS {
 			ebiten.SetVsyncEnabled(false)
