@@ -398,13 +398,13 @@ func (c *Canvas) DrawLabel(x, y, size float64, text string, col rgba) {
 	curX := x
 	for _, r := range text {
 		glyph := lookupGlyph(r)
-		for row := 0; row < glyphBitmapH; row++ {
+		for row := range glyphBitmapH {
 			bits := glyph[row]
 			if bits == 0 {
 				continue
 			}
 			py := topY + float64(row)*scale
-			for colIdx := 0; colIdx < glyphBitmapW; colIdx++ {
+			for colIdx := range glyphBitmapW {
 				if (bits & (1 << (glyphBitmapW - 1 - colIdx))) != 0 {
 					px := curX + float64(colIdx)*scale
 					c.FillRect(px, py, scale, scale, col)
@@ -530,7 +530,7 @@ func (c *Canvas) PresentScene(buf []byte, readStr func(ptr, length uint32) strin
 	count := binary.LittleEndian.Uint32(buf[8:12])
 	c.Clear(resolveColor(readStr(bgPtr, bgLen)))
 	off := 12
-	for i := uint32(0); i < count; i++ {
+	for range count {
 		var err error
 		off, err = c.renderShapeOp(buf, off, readStr)
 		if err != nil {

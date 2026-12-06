@@ -105,9 +105,7 @@ func (ev *Evaluator) execNetServeHTTP(args []Value, line, col int) (Value, error
 		ev.rt.closeListener(lh.id)
 	})
 
-	ev.rt.wg.Add(1)
-	go func() {
-		defer ev.rt.wg.Done()
+	ev.rt.wg.Go(func() {
 		for {
 			conn, err := ln.Accept()
 			if err != nil {
@@ -157,7 +155,7 @@ func (ev *Evaluator) execNetServeHTTP(args []Value, line, col int) (Value, error
 				}
 			}(conn)
 		}
-	}()
+	})
 
 	return float64(actualPort), nil
 }
@@ -266,9 +264,7 @@ func (ev *Evaluator) execNetServeTCP(args []Value, line, col int) (Value, error)
 		ev.rt.closeListener(lh.id)
 	})
 
-	ev.rt.wg.Add(1)
-	go func() {
-		defer ev.rt.wg.Done()
+	ev.rt.wg.Go(func() {
 		for {
 			conn, err := ln.Accept()
 			if err != nil {
@@ -312,7 +308,7 @@ func (ev *Evaluator) execNetServeTCP(args []Value, line, col int) (Value, error)
 				}
 			}(ch, lines)
 		}
-	}()
+	})
 
 	return float64(actualPort), nil
 }

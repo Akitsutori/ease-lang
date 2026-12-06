@@ -679,8 +679,7 @@ func (ev *Evaluator) EvalExpr(expr Expr, env *Env) (Value, error) {
 		if err != nil {
 			if e.Fallback != nil {
 				if lookupExpr, isLookup := e.Target.(*LookupExpr); isLookup && lookupExpr.Fallback == nil {
-					var missErr *lookupMissError
-					if errors.As(err, &missErr) {
+					if _, ok := errors.AsType[*lookupMissError](err); ok {
 						line, col := e.TypeLine, e.TypeCol
 						if line == 0 {
 							line, col = e.Line, e.Col

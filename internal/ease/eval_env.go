@@ -2,6 +2,7 @@ package ease
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -82,9 +83,7 @@ func (e *Env) SwapDecls(newFuncs map[string]*FuncDecl, newDecls map[string]Value
 		return
 	}
 	copiedFuncs := make(map[string]*FuncDecl, len(newFuncs))
-	for k, fn := range newFuncs {
-		copiedFuncs[k] = fn
-	}
+	maps.Copy(copiedFuncs, newFuncs)
 	e.mu.Lock()
 	e.funcs = copiedFuncs
 	for k, v := range newDecls {

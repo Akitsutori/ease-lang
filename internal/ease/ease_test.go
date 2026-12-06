@@ -1002,7 +1002,7 @@ func TestLargeInputsAndResourceLimitsIssue13(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		chunk := bytes.Repeat([]byte("A"), 1024*1024)
-		for i := 0; i < 12; i++ {
+		for range 12 {
 			_, _ = w.Write(chunk)
 		}
 	}))

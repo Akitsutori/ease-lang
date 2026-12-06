@@ -685,10 +685,7 @@ func (wc *wasmCompiler) encodeDomainPattern(pat *resolvedTextPattern) uint32 {
 			binary.LittleEndian.PutUint32(buf[off+12:off+16], uint32(packed))
 		} else {
 			binary.LittleEndian.PutUint32(buf[off:off+4], 1)
-			rep := seg.repeat
-			if rep < 1 {
-				rep = 1
-			}
+			rep := max(seg.repeat, 1)
 			binary.LittleEndian.PutUint32(buf[off+4:off+8], uint32(rep))
 			// Sort string literal alternatives longest-first so prefix alternatives don't shadow longer matches.
 			vars := make([]resolvedUnionVariant, len(seg.subVariants))

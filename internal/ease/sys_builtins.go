@@ -295,10 +295,7 @@ func (ev *Evaluator) execSysRun(args []Value, line, col int) (Value, error) {
 		)
 	}
 
-	maxBytes := int(math.Round(maxMB * 1024 * 1024))
-	if maxBytes < 64 {
-		maxBytes = 64
-	}
+	maxBytes := max(int(math.Round(maxMB*1024*1024)), 64)
 	stdoutBuf := newRollingBuffer(maxBytes)
 	stderrBuf := newRollingBuffer(maxBytes)
 

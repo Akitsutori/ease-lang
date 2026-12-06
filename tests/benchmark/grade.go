@@ -51,10 +51,7 @@ func main() {
 
 	arenaFilter := parseArenaFilter(*arenasFlag)
 
-	trials := *trialsFlag
-	if trials < 1 {
-		trials = 1
-	}
+	trials := max(*trialsFlag, 1)
 
 	root, err := os.Getwd()
 	if err != nil {
@@ -104,7 +101,7 @@ func main() {
 	if trials == 1 {
 		trialDirs[0] = subRoot
 	} else {
-		for t := 0; t < trials; t++ {
+		for t := range trials {
 			trialDirs[t] = filepath.Join(subRoot, fmt.Sprintf("trial_%d", t+1))
 		}
 	}
@@ -919,7 +916,7 @@ func parseArenaFilter(raw string) map[string]bool {
 		return nil
 	}
 	out := make(map[string]bool)
-	for _, p := range strings.Split(raw, ",") {
+	for p := range strings.SplitSeq(raw, ",") {
 		p = strings.TrimSpace(p)
 		if p != "" {
 			out[p] = true

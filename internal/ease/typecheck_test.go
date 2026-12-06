@@ -1638,8 +1638,8 @@ res = swarm for each in range 1 2 -> step_a it
 	defer ev.Close()
 	ev.inSwarmWorker = true
 	_, _, rtSpawnErr := ev.execSpawnStmt(&SpawnStmt{
-		posInfo: posInfo{Line: 1, Col: 1},
-		Call:    &CallExpr{Callee: "leaf"},
+		Line: 1, Col: 1,
+		Call: &CallExpr{Callee: "leaf"},
 	}, ev.global)
 	if rtSpawnErr == nil || !strings.Contains(rtSpawnErr.Error(), "'spawn' cannot be used inside 'swarm loop'") {
 		t.Fatalf("expected RuntimeError from execSpawnStmt in swarm worker, got: %v", rtSpawnErr)

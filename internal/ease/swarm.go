@@ -209,7 +209,7 @@ func (ev *Evaluator) evalSwarmLoop(e *SwarmLoopExpr, env *Env) (Value, error) {
 
 		var wg sync.WaitGroup
 		wg.Add(workers)
-		for w := 0; w < workers; w++ {
+		for range workers {
 			go func() {
 				defer wg.Done()
 				for {
@@ -238,14 +238,14 @@ func (ev *Evaluator) evalSwarmLoop(e *SwarmLoopExpr, env *Env) (Value, error) {
 		}
 		wg.Wait()
 
-		for i := 0; i < n; i++ {
+		for i := range n {
 			if errs[i] != nil {
 				return nil, errs[i]
 			}
 		}
 	}
 
-	for i := 0; i < n; i++ {
+	for i := range n {
 		if outs[i].Len() > 0 {
 			ev.writeOutString(outs[i].String())
 		}

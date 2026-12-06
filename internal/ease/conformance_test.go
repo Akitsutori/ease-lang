@@ -83,7 +83,7 @@ func TestSyntaxConformanceNegative(t *testing.T) {
 			t.Fatalf("read %s: %v", relPath, err)
 		}
 		src := string(rawBytes)
-		firstLine := strings.SplitN(strings.ReplaceAll(src, "\r\n", "\n"), "\n", 2)[0]
+		firstLine, _, _ := strings.Cut(strings.ReplaceAll(src, "\r\n", "\n"), "\n")
 		spec := strings.TrimSpace(strings.TrimPrefix(firstLine, "# expect:"))
 		parts := strings.SplitN(spec, ":", 2)
 		if !strings.HasPrefix(firstLine, "# expect:") || len(parts) != 2 {

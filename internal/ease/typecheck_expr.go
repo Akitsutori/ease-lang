@@ -2,6 +2,7 @@ package ease
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -3038,10 +3039,8 @@ func (v *typeValidator) exprDependsOnUnspecializedParam(e Expr) bool {
 	case *UnaryExpr:
 		return v.exprDependsOnUnspecializedParam(ex.Right)
 	case *CallExpr:
-		for _, a := range ex.Args {
-			if v.exprDependsOnUnspecializedParam(a) {
-				return true
-			}
+		if slices.ContainsFunc(ex.Args, v.exprDependsOnUnspecializedParam) {
+			return true
 		}
 	case *SwarmLoopExpr:
 		return v.exprDependsOnUnspecializedParam(ex.Iterable)
@@ -3057,10 +3056,8 @@ func (v *typeValidator) exprDependsOnUnspecializedParam(e Expr) bool {
 			return true
 		}
 		for _, row := range ex.Rows {
-			for _, cell := range row {
-				if v.exprDependsOnUnspecializedParam(cell) {
-					return true
-				}
+			if slices.ContainsFunc(row, v.exprDependsOnUnspecializedParam) {
+				return true
 			}
 		}
 	case *MapExpr:

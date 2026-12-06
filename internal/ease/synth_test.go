@@ -191,7 +191,7 @@ func TestRenderMelodyPCMWaveformsAndAntiClickEnvelope(t *testing.T) {
 
 		maxAllowed := int16(math.Ceil(synthAmplitude * 32767.0))
 		peak := int16(0)
-		for f := 0; f < perNoteFrames; f++ {
+		for f := range perNoteFrames {
 			l, r := readFrame(f)
 			if l != r {
 				t.Fatalf("wave %s: L/R channel mismatch at frame %d (%d != %d)", wave, f, l, r)
@@ -432,7 +432,7 @@ func TestSynthVolumeRepeatAndStop(t *testing.T) {
 	// 2. Volume scaling: volume=0 produces all-zero PCM, volume=100 > volume=25
 	m0 := &synthMelody{Notes: []synthNote{{Freq: 440, Length: 16}}, BPM: 120, Wave: "square", Volume: 0}
 	pcm0 := renderMelodyPCM(m0)
-	for i := 0; i < len(pcm0); i++ {
+	for i := range pcm0 {
 		if pcm0[i] != 0 {
 			t.Fatalf("expected zero PCM for volume=0, got %d at byte %d", pcm0[i], i)
 		}

@@ -369,19 +369,23 @@ func (v *typeValidator) inferFuncReturnState(modName string, fn *FuncDecl, argSt
 	if !stmtsHaveReturn(fn.Body) {
 		return varTypeState{}
 	}
-	key := modName + ":" + fn.Name + "("
+	var key strings.Builder
+	key.WriteString(modName)
+	key.WriteByte(':')
+	key.WriteString(fn.Name)
+	key.WriteByte('(')
 	for i, st := range argStates {
 		if i > 0 {
-			key += ","
+			key.WriteString(",")
 		}
-		key += varTypeStateSig(st)
+		key.WriteString(varTypeStateSig(st))
 	}
-	key += ")"
-	if v.activeReturnInfer[key] || len(v.activeReturnInfer) >= 16 {
+	key.WriteString(")")
+	if v.activeReturnInfer[key.String()] || len(v.activeReturnInfer) >= 16 {
 		return varTypeState{}
 	}
-	v.activeReturnInfer[key] = true
-	defer delete(v.activeReturnInfer, key)
+	v.activeReturnInfer[key.String()] = true
+	defer delete(v.activeReturnInfer, key.String())
 
 	targetV := v
 	var modInfo modTypeInfo

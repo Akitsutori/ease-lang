@@ -229,10 +229,7 @@ func textPatternsOverlap(p1, p2 *resolvedTextPattern) bool {
 	// If both start with fixed literal prefixes, compare them.
 	if len(p1.segs) > 0 && len(p2.segs) > 0 && p1.segs[0].isLiteral && p2.segs[0].isLiteral {
 		l1, l2 := p1.segs[0].literal, p2.segs[0].literal
-		minLen := len(l1)
-		if len(l2) < minLen {
-			minLen = len(l2)
-		}
+		minLen := min(len(l2), len(l1))
 		if l1[:minLen] != l2[:minLen] {
 			return false
 		}
@@ -242,10 +239,7 @@ func textPatternsOverlap(p1, p2 *resolvedTextPattern) bool {
 		s1, s2 := p1.segs[len(p1.segs)-1], p2.segs[len(p2.segs)-1]
 		if s1.isLiteral && s2.isLiteral {
 			l1, l2 := s1.literal, s2.literal
-			minLen := len(l1)
-			if len(l2) < minLen {
-				minLen = len(l2)
-			}
+			minLen := min(len(l2), len(l1))
 			if l1[len(l1)-minLen:] != l2[len(l2)-minLen:] {
 				return false
 			}

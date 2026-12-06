@@ -25,7 +25,7 @@ func (p *Parser) parseMatchPattern() (MatchPattern, error) {
 			})
 		}
 		return MatchPattern{
-			posInfo:  posInfo{Line: tok.Line, Col: tok.Col},
+			Line: tok.Line, Col: tok.Col,
 			Raw:      tok.Lexeme,
 			Segments: segs,
 		}, nil
@@ -218,7 +218,7 @@ func (p *Parser) parseMatchPattern() (MatchPattern, error) {
 		}
 
 		return MatchPattern{
-			posInfo:  posInfo{Line: tok.Line, Col: tok.Col},
+			Line: tok.Line, Col: tok.Col,
 			Raw:      rawBuilder.String(),
 			Segments: segsOrSlice(segments),
 		}, nil
@@ -505,7 +505,7 @@ func (p *Parser) parseMatchStmt() (Stmt, error) {
 	}
 
 	return &MatchStmt{
-		posInfo:  posInfo{Line: matchTok.Line, Col: matchTok.Col},
+		Line: matchTok.Line, Col: matchTok.Col,
 		Target:   target,
 		Arms:     arms,
 		ElseBody: elseBody,
@@ -649,7 +649,7 @@ func (p *Parser) parseMatchExpr() (Expr, error) {
 	}
 
 	return &MatchExpr{
-		posInfo:   posInfo{Line: matchTok.Line, Col: matchTok.Col},
+		Line: matchTok.Line, Col: matchTok.Col,
 		Target:    target,
 		Arms:      arms,
 		HasElse:   hasElse,

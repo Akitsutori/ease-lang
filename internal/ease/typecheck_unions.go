@@ -671,7 +671,7 @@ func (v *typeValidator) validateDefFields(d *DefDecl) error {
 		}
 		if len(f.Allowed) > 0 {
 			tmpUnion := &UnionDecl{
-				posInfo:  posInfo{Line: f.Line, Col: f.Col},
+				Line: f.Line, Col: f.Col,
 				Name:     fmt.Sprintf("%s.%s", d.Name, f.Name),
 				Variants: f.Allowed,
 			}
@@ -1097,7 +1097,7 @@ func (v *typeValidator) fieldUnionVariants(recName, fieldName string) ([]resolve
 		}
 		if len(f.Allowed) > 0 {
 			tmpUnion := &UnionDecl{
-				posInfo:  posInfo{Line: f.Line, Col: f.Col},
+				Line: f.Line, Col: f.Col,
 				Name:     fmt.Sprintf("%s.%s", recName, fieldName),
 				Variants: f.Allowed,
 			}

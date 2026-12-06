@@ -2,6 +2,7 @@ package ease
 
 import (
 	"errors"
+	"maps"
 	"sort"
 	"strings"
 	"unicode/utf16"
@@ -31,10 +32,7 @@ type completionLineSlice struct {
 func sliceLineAtUTF16Pos(src string, pos LSPPosition) completionLineSlice {
 	lines := splitLinesNormalized(src)
 	if pos.Line < 0 || pos.Line >= len(lines) {
-		cursorLine := pos.Line + 1
-		if cursorLine < 1 {
-			cursorLine = 1
-		}
+		cursorLine := max(pos.Line+1, 1)
 		return completionLineSlice{
 			lines:      lines,
 			lineIdx:    pos.Line,
@@ -43,10 +41,7 @@ func sliceLineAtUTF16Pos(src string, pos LSPPosition) completionLineSlice {
 		}
 	}
 	lineText := lines[pos.Line]
-	targetU16 := pos.Character
-	if targetU16 < 0 {
-		targetU16 = 0
-	}
+	targetU16 := max(pos.Character, 0)
 	u16 := 0
 	byteOff := len(lineText)
 	for i, r := range lineText {
@@ -54,10 +49,7 @@ func sliceLineAtUTF16Pos(src string, pos LSPPosition) completionLineSlice {
 			byteOff = i
 			break
 		}
-		step := utf16.RuneLen(r)
-		if step < 1 {
-			step = 1
-		}
+		step := max(utf16.RuneLen(r), 1)
 		u16 += step
 	}
 	return completionLineSlice{
@@ -231,7 +223,7 @@ func extractTrailingClauseWords(prefix string) string {
 	inSQ := false
 	esc := false
 	lastSplit := 0
-	for i := 0; i < len(runes); i++ {
+	for i := range runes {
 		r := runes[i]
 		if inSQ {
 			if r == '\'' {
@@ -300,9 +292,7 @@ func parseSnippetExprExact(snippet string, sc *lspScopeInfo) (Expr, bool) {
 		return nil, false
 	}
 	funcArities := make(map[string]int, len(builtinArities)+len(sc.funcs))
-	for k, v := range builtinArities {
-		funcArities[k] = v
-	}
+	maps.Copy(funcArities, builtinArities)
 	for name, fn := range sc.funcs {
 		funcArities[name] = len(fn.Params)
 	}
@@ -585,7 +575,7 @@ func parseBestEffortProgramForURI(uri, src string, cursorLineIdx int) *Program {
 
 	work := append([]string(nil), lines...)
 	addedEnds := 0
-	for iter := 0; iter < 32; iter++ {
+	for range 32 {
 		prog, err := parseProgramForURI(uri, strings.Join(work, "\n"))
 		if err == nil && prog != nil {
 			return prog
@@ -640,8 +630,8 @@ func computeContextualCompletionItems(liveSrc string, prog *Program, pos LSPPosi
 	ctxPrefix, _ := splitTrailingIdent(lex.effectiveLine)
 
 	// 1. Colon context (`mod:`) -> only module `to` functions.
-	if strings.HasSuffix(ctxPrefix, ":") {
-		modAlias := extractReceiverBeforeDot(strings.TrimSuffix(ctxPrefix, ":"))
+	if before, ok := strings.CutSuffix(ctxPrefix, ":"); ok {
+		modAlias := extractReceiverBeforeDot(before)
 		if modAlias != "" && !strings.ContainsAny(modAlias, ".:(") {
 			if imp, ok := sc.imports[modAlias]; ok {
 				return finalizeCompletionItems(moduleFunctionItems(modAlias, imp))
@@ -651,8 +641,8 @@ func computeContextualCompletionItems(liveSrc string, prog *Program, pos LSPPosi
 	}
 
 	// 2. Dot context (`<expr>.`) -> module defs/unions/consts OR record fields (incl. `it.index` only when indexed).
-	if strings.HasSuffix(ctxPrefix, ".") {
-		recv := extractReceiverBeforeDot(strings.TrimSuffix(ctxPrefix, "."))
+	if before, ok := strings.CutSuffix(ctxPrefix, "."); ok {
+		recv := extractReceiverBeforeDot(before)
 		if recv != "" {
 			if items, handled := dotCompletionItems(recv, sc); handled {
 				return finalizeCompletionItems(items)
@@ -1267,8 +1257,8 @@ func unionLiteralItems(ctxPrefix string, liveLines []string, lineIdx int, sc *ls
 	}
 
 	// 1. `<field> = ` inside a `with` expression or multiline `with` block.
-	if strings.HasSuffix(trimmed, "=") {
-		beforeEq := strings.TrimRight(strings.TrimSuffix(trimmed, "="), " \t")
+	if before, ok := strings.CutSuffix(trimmed, "="); ok {
+		beforeEq := strings.TrimRight(before, " \t")
 		fieldName := extractTrailingWord(beforeEq)
 		beforeField := strings.TrimSuffix(beforeEq, fieldName)
 		if fieldName != "" && isIdentOnly(fieldName) {

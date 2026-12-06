@@ -244,10 +244,8 @@ func (ev *Evaluator) RegisterDeclarations(prog *Program) error {
 		if fromIdx == depIdx {
 			return
 		}
-		for _, prev := range dependents[depIdx] {
-			if prev == fromIdx {
-				return
-			}
+		if slices.Contains(dependents[depIdx], fromIdx) {
+			return
 		}
 		dependents[depIdx] = append(dependents[depIdx], fromIdx)
 		inDegree[fromIdx]++

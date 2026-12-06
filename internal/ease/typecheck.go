@@ -2,6 +2,7 @@ package ease
 
 import (
 	"fmt"
+	"maps"
 	"sort"
 	"strings"
 )
@@ -95,9 +96,7 @@ func (s varTypeState) clone() varTypeState {
 	out := s
 	if len(s.excludedRecords) > 0 {
 		out.excludedRecords = make(map[string]bool, len(s.excludedRecords))
-		for k, v := range s.excludedRecords {
-			out.excludedRecords[k] = v
-		}
+		maps.Copy(out.excludedRecords, s.excludedRecords)
 	}
 	if len(s.remainingVariants) > 0 {
 		out.remainingVariants = append([]resolvedUnionVariant(nil), s.remainingVariants...)

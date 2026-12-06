@@ -393,7 +393,7 @@ func (ev *Evaluator) evalSortByList(lv *SequenceValue, keys []Expr, env *Env) (*
 	}
 	slices.SortStableFunc(order, func(a, b int) int {
 		ra, rb := rows[a], rows[b]
-		for j := 0; j < kCount; j++ {
+		for j := range kCount {
 			var c int
 			if colKinds[j] == sortKeyText {
 				c = cmp.Compare(ra[j].text, rb[j].text)

@@ -274,10 +274,7 @@ func allocPackedText(ctx context.Context, mod api.Module, s string) uint64 {
 }
 
 func buildWasmList(ctx context.Context, mod api.Module, elems []uint64) uint32 {
-	capN := len(elems)
-	if capN < 4 {
-		capN = 4
-	}
+	capN := max(len(elems), 4)
 	listNewFn := mod.ExportedFunction("ease_list_new")
 	res, err := listNewFn.Call(ctx, uint64(capN))
 	if err != nil || len(res) == 0 {
@@ -321,7 +318,7 @@ func readWasmList(mod api.Module, listPtr uint32) []uint64 {
 		panicRuntimeError("wasm list read failed")
 	}
 	out := make([]uint64, length)
-	for i := uint32(0); i < length; i++ {
+	for i := range length {
 		v, ok := mem.ReadUint64Le(dataPtr + i*8)
 		if !ok {
 			panicRuntimeError("wasm list element read failed")
@@ -751,10 +748,7 @@ func run(wasmBytes []byte) (exitCode int) {
 			if math.IsNaN(maxMB) || math.IsInf(maxMB, 0) || maxMB <= 0 || maxMB > 512 {
 				panicRuntimeError("system:run requires command.max_mb in (0..512]")
 			}
-			maxBytes := int(math.Round(maxMB * 1024 * 1024))
-			if maxBytes < 64 {
-				maxBytes = 64
-			}
+			maxBytes := max(int(math.Round(maxMB*1024*1024)), 64)
 			stdoutBuf := newRollingBuffer(maxBytes)
 			stderrBuf := newRollingBuffer(maxBytes)
 

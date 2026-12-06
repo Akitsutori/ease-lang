@@ -643,10 +643,10 @@ func (v *typeValidator) checkStmt(s Stmt, inFunction bool) error {
 			return err
 		}
 		v.applyCondNarrowing(v.scope, &BinaryExpr{
-			posInfo: posInfo{Line: st.Line, Col: st.Col},
-			Left:    st.Actual,
-			Op:      "is",
-			Right:   st.Expected,
+			Line: st.Line, Col: st.Col,
+			Left:  st.Actual,
+			Op:    "is",
+			Right: st.Expected,
 		}, true)
 		return nil
 

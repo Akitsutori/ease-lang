@@ -137,7 +137,7 @@ func CompareValues(a, b Value) int {
 			return strings.Compare(va.TypeName, vb.TypeName)
 		}
 		n := min(len(va.Order), len(vb.Order))
-		for i := 0; i < n; i++ {
+		for i := range n {
 			if va.Order[i] != vb.Order[i] {
 				return strings.Compare(va.Order[i], vb.Order[i])
 			}
@@ -155,7 +155,7 @@ func CompareValues(a, b Value) int {
 	case *SequenceValue:
 		vb := b.(*SequenceValue)
 		n := min(va.Len(), vb.Len())
-		for i := 0; i < n; i++ {
+		for i := range n {
 			if c := CompareValues(va.At(i), vb.At(i)); c != 0 {
 				return c
 			}
@@ -172,7 +172,7 @@ func CompareValues(a, b Value) int {
 		sa := va.ToSortedSlice()
 		sb := vb.ToSortedSlice()
 		n := min(len(sa), len(sb))
-		for i := 0; i < n; i++ {
+		for i := range n {
 			if c := CompareValues(sa[i], sb[i]); c != 0 {
 				return c
 			}
@@ -189,7 +189,7 @@ func CompareValues(a, b Value) int {
 		ea := va.ToSortedEntries()
 		eb := vb.ToSortedEntries()
 		n := min(len(ea), len(eb))
-		for i := 0; i < n; i++ {
+		for i := range n {
 			if c := CompareValues(ea[i].Value, eb[i].Value); c != 0 {
 				return c
 			}
@@ -212,7 +212,7 @@ func CompareValues(a, b Value) int {
 		ea := va.ToSortedEntries()
 		eb := vb.ToSortedEntries()
 		n := min(len(ea), len(eb))
-		for i := 0; i < n; i++ {
+		for i := range n {
 			if c := CompareValues(ea[i].Key, eb[i].Key); c != 0 {
 				return c
 			}

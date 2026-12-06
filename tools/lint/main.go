@@ -11,6 +11,7 @@ import (
 	"golang.org/x/tools/go/analysis/multichecker"
 	"golang.org/x/tools/go/analysis/passes/copylock"
 	"golang.org/x/tools/go/analysis/passes/lostcancel"
+	"golang.org/x/tools/go/analysis/passes/modernize"
 	"golang.org/x/tools/go/analysis/passes/nilness"
 	"golang.org/x/tools/go/analysis/passes/scannererr"
 	"golang.org/x/tools/go/analysis/passes/shadow"
@@ -57,6 +58,12 @@ func main() {
 	}
 	for _, a := range quickfix.Analyzers {
 		analyzers = append(analyzers, a.Analyzer)
+	}
+	for _, a := range modernize.Suite {
+		if a.Name == "newexpr" {
+			continue
+		}
+		analyzers = append(analyzers, a)
 	}
 
 	analyzers = append(analyzers,

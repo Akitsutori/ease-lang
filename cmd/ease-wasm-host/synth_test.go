@@ -61,7 +61,7 @@ func TestSynthBGMAndSFXPolyphonyAndStop(t *testing.T) {
 	m.PlayMelody([]string{"C4/8", "E4/8"}, 240, "square", 50, true)
 
 	// Stack multiple loud once-voices to verify soft-clipping prevents overflow.
-	for i := 0; i < 8; i++ {
+	for range 8 {
 		m.PlayMelody([]string{"G4/16"}, 240, "sine", 100, false)
 	}
 	if !m.HasOnceVoices() {

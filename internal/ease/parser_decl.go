@@ -2,6 +2,7 @@ package ease
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -11,17 +12,11 @@ import (
 
 func (p *Parser) collectSignatures(seen map[string]bool, activeStack []string, extraArities map[string]int) (map[string]int, error) {
 	arities := make(map[string]int, len(builtinArities)+len(extraArities))
-	for name, arity := range builtinArities {
-		arities[name] = arity
-	}
-	for name, arity := range extraArities {
-		arities[name] = arity
-	}
+	maps.Copy(arities, builtinArities)
+	maps.Copy(arities, extraArities)
 
 	importSeen := make(map[string]bool, len(seen))
-	for k, v := range seen {
-		importSeen[k] = v
-	}
+	maps.Copy(importSeen, seen)
 
 	blockDepth := 0
 	for i := 0; i < len(p.tokens); i++ {
@@ -273,7 +268,7 @@ func (p *Parser) parseProgram() (*Program, error) {
 					return nil, err
 				}
 				prog.Imports = append(prog.Imports, &ImportDecl{
-					posInfo:      posInfo{Line: impTok.Line, Col: impTok.Col},
+					Line: impTok.Line, Col: impTok.Col,
 					Name:         aliasTok.Lexeme,
 					Path:         pathTok.Lexeme,
 					Alias:        aliasTok.Lexeme,
@@ -314,7 +309,7 @@ func (p *Parser) parseProgram() (*Program, error) {
 				return nil, err
 			}
 			prog.Imports = append(prog.Imports, &ImportDecl{
-				posInfo:      posInfo{Line: impTok.Line, Col: impTok.Col},
+				Line: impTok.Line, Col: impTok.Col,
 				Name:         modTok.Lexeme,
 				Alias:        alias,
 				IsFileImport: false,
@@ -572,7 +567,7 @@ func (p *Parser) parseFuncDecl() (*FuncDecl, error) {
 	}
 
 	return &FuncDecl{
-		posInfo:        posInfo{Line: toTok.Line, Col: toTok.Col},
+		Line: toTok.Line, Col: toTok.Col,
 		Name:           nameTok.Lexeme,
 		Params:         params,
 		ReturnType:     returnType,
@@ -643,8 +638,8 @@ func (p *Parser) parseNumberConstraint() (Expr, error) {
 		}
 	}
 	return &NumberConstraintExpr{
-		posInfo: posInfo{Line: numTok.Line, Col: numTok.Col},
-		Bounds:  bounds,
+		Line: numTok.Line, Col: numTok.Col,
+		Bounds: bounds,
 	}, nil
 }
 
@@ -693,13 +688,13 @@ func (p *Parser) parseDefInterpOrPattern() (Expr, bool, error) {
 		var typeRef Expr
 		if subParser.check(TOK_IDENT) {
 			idTok := subParser.advance()
-			typeRef = &IdentExpr{posInfo: posInfo{Line: idTok.Line, Col: idTok.Col}, Name: idTok.Lexeme}
+			typeRef = &IdentExpr{Line: idTok.Line, Col: idTok.Col, Name: idTok.Lexeme}
 			if subParser.match(TOK_DOT) && subParser.check(TOK_IDENT) {
 				fldTok := subParser.advance()
 				typeRef = &FieldExpr{
-					posInfo: posInfo{Line: idTok.Line, Col: idTok.Col},
-					Target:  typeRef,
-					Field:   fldTok.Lexeme,
+					Line: idTok.Line, Col: idTok.Col,
+					Target: typeRef,
+					Field:  fldTok.Lexeme,
 				}
 			}
 		}
@@ -777,7 +772,7 @@ func (p *Parser) parseDefInterpOrPattern() (Expr, bool, error) {
 		}
 		p.advance() // consume TOK_INTERP_STRING
 		return &TextPatternExpr{
-			posInfo:  posInfo{Line: tok.Line, Col: tok.Col},
+			Line: tok.Line, Col: tok.Col,
 			Raw:      rawBuilder.String(),
 			Segments: segments,
 		}, false, nil
@@ -851,7 +846,7 @@ func interpToTextPatternIfTypeRefs(e Expr, knownTypes map[string]bool) (*TextPat
 	}
 	l, c := interp.Pos()
 	return &TextPatternExpr{
-		posInfo:  posInfo{Line: l, Col: c},
+		Line: l, Col: c,
 		Raw:      rawBuilder.String(),
 		Segments: segs,
 	}, true
@@ -928,7 +923,7 @@ func (p *Parser) parseUnionOrFieldExpr() (Expr, bool, error) {
 	}
 	if (p.check(TOK_TEXT) || p.check(TOK_NUMBER_KW)) && p.isUnionDelimiter(p.peekNext().Type) {
 		tok := p.advance()
-		return &IdentExpr{posInfo: posInfo{Line: tok.Line, Col: tok.Col}, Name: tok.Lexeme}, true, nil
+		return &IdentExpr{Line: tok.Line, Col: tok.Col, Name: tok.Lexeme}, true, nil
 	}
 	if p.check(TOK_INTERP_STRING) {
 		return p.parseDefInterpOrPattern()
@@ -972,7 +967,7 @@ func (p *Parser) parseDefOrUnion() (*DefDecl, *UnionDecl, Stmt, error) {
 				return nil, nil, nil, err
 			}
 			return nil, &UnionDecl{
-				posInfo:  posInfo{Line: defTok.Line, Col: defTok.Col},
+				Line: defTok.Line, Col: defTok.Col,
 				Name:     nameTok.Lexeme,
 				Variants: variants,
 			}, nil, nil
@@ -997,7 +992,7 @@ func (p *Parser) parseDefOrUnion() (*DefDecl, *UnionDecl, Stmt, error) {
 				return nil, nil, nil, err
 			}
 			return nil, &UnionDecl{
-				posInfo:  posInfo{Line: defTok.Line, Col: defTok.Col},
+				Line: defTok.Line, Col: defTok.Col,
 				Name:     nameTok.Lexeme,
 				Variants: []Expr{first},
 			}, nil, nil
@@ -1007,7 +1002,7 @@ func (p *Parser) parseDefOrUnion() (*DefDecl, *UnionDecl, Stmt, error) {
 				return nil, nil, nil, err
 			}
 			return nil, &UnionDecl{
-				posInfo:  posInfo{Line: defTok.Line, Col: defTok.Col},
+				Line: defTok.Line, Col: defTok.Col,
 				Name:     nameTok.Lexeme,
 				Variants: []Expr{first},
 			}, nil, nil
@@ -1016,9 +1011,9 @@ func (p *Parser) parseDefOrUnion() (*DefDecl, *UnionDecl, Stmt, error) {
 			return nil, nil, nil, err
 		}
 		return nil, nil, &ConstDeclStmt{
-			posInfo: posInfo{Line: defTok.Line, Col: defTok.Col},
-			Name:    nameTok.Lexeme,
-			Value:   first,
+			Line: defTok.Line, Col: defTok.Col,
+			Name:  nameTok.Lexeme,
+			Value: first,
 		}, nil
 	}
 	if err := p.expectStmtEnd("def header"); err != nil {
@@ -1105,9 +1100,9 @@ func (p *Parser) parseDefOrUnion() (*DefDecl, *UnionDecl, Stmt, error) {
 	p.advance() // consume `end`
 
 	return &DefDecl{
-		posInfo: posInfo{Line: defTok.Line, Col: defTok.Col},
-		Name:    nameTok.Lexeme,
-		Fields:  fields,
+		Line: defTok.Line, Col: defTok.Col,
+		Name:   nameTok.Lexeme,
+		Fields: fields,
 	}, nil, nil, nil
 }
 
@@ -1147,9 +1142,9 @@ func (p *Parser) parseTopTestBlock() (*CheckBlock, error) {
 	p.advance() // consume `end`
 
 	return &CheckBlock{
-		posInfo: posInfo{Line: tTok.Line, Col: tTok.Col},
-		Title:   title,
-		Body:    body,
+		Line: tTok.Line, Col: tTok.Col,
+		Title: title,
+		Body:  body,
 	}, nil
 }
 
@@ -1221,10 +1216,10 @@ func (p *Parser) parseTestItem() (Stmt, error) {
 	}
 	switch ex := expr.(type) {
 	case *CallExpr:
-		return &ExprStmt{posInfo: posInfo{Line: line, Col: col}, Expression: expr}, nil
+		return &ExprStmt{Line: line, Col: col, Expression: expr}, nil
 	case *CastExpr:
 		if call, isCall := ex.Target.(*CallExpr); isCall && call.Module == "" && call.Callee == "save" {
-			return &ExprStmt{posInfo: posInfo{Line: line, Col: col}, Expression: expr}, nil
+			return &ExprStmt{Line: line, Col: col, Expression: expr}, nil
 		}
 	}
 	return nil, newError(
@@ -1289,7 +1284,7 @@ func (p *Parser) parseExpectStmt() (Stmt, error) {
 			return nil, err
 		}
 		return &CheckErrorBlockStmt{
-			posInfo:    posInfo{Line: line, Col: col},
+			Line: line, Col: col,
 			Expression: expr,
 			Body:       body,
 		}, nil
@@ -1303,7 +1298,7 @@ func (p *Parser) parseExpectStmt() (Stmt, error) {
 				return nil, err
 			}
 			return &CheckIsErrorStmt{
-				posInfo:    posInfo{Line: line, Col: col},
+				Line: line, Col: col,
 				Expression: expr,
 				Negated:    negated,
 			}, nil
@@ -1315,15 +1310,15 @@ func (p *Parser) parseExpectStmt() (Stmt, error) {
 				return nil, err
 			}
 			tc := &TypeCheckExpr{
-				posInfo:  posInfo{Line: line, Col: col},
+				Line: line, Col: col,
 				Target:   expr,
 				TypeName: typeTok.Lexeme,
 				Negated:  negated,
 			}
 			return &CheckIsStmt{
-				posInfo:  posInfo{Line: line, Col: col},
+				Line: line, Col: col,
 				Actual:   tc,
-				Expected: &BoolExpr{posInfo: posInfo{Line: line, Col: col}, Value: true},
+				Expected: &BoolExpr{Line: line, Col: col, Value: true},
 			}, nil
 		}
 		rhs, err := p.parseTerm()
@@ -1335,7 +1330,7 @@ func (p *Parser) parseExpectStmt() (Stmt, error) {
 			if negated {
 				op = "is-not"
 			}
-			cond := Expr(&BinaryExpr{posInfo: posInfo{Line: line, Col: col}, Left: expr, Op: op, Right: rhs})
+			cond := Expr(&BinaryExpr{Line: line, Col: col, Left: expr, Op: op, Right: rhs})
 			cond, err = p.parseLogicTail(cond)
 			if err != nil {
 				return nil, err
@@ -1343,22 +1338,22 @@ func (p *Parser) parseExpectStmt() (Stmt, error) {
 			if err := p.expectStmtEnd("test condition"); err != nil {
 				return nil, err
 			}
-			return &CheckCondStmt{posInfo: posInfo{Line: line, Col: col}, Condition: cond}, nil
+			return &CheckCondStmt{Line: line, Col: col, Condition: cond}, nil
 		}
 		if negated {
 			if err := p.expectStmtEnd("'is not' assertion"); err != nil {
 				return nil, err
 			}
-			return &CheckIsNotStmt{posInfo: posInfo{Line: line, Col: col}, Actual: expr, Unexpected: rhs}, nil
+			return &CheckIsNotStmt{Line: line, Col: col, Actual: expr, Unexpected: rhs}, nil
 		}
 		if err := p.expectStmtEnd("'is' assertion"); err != nil {
 			return nil, err
 		}
-		return &CheckIsStmt{posInfo: posInfo{Line: line, Col: col}, Actual: expr, Expected: rhs}, nil
+		return &CheckIsStmt{Line: line, Col: col, Actual: expr, Expected: rhs}, nil
 	}
 
 	if err := p.expectStmtEnd("test assertion"); err != nil {
 		return nil, err
 	}
-	return &CheckCondStmt{posInfo: posInfo{Line: line, Col: col}, Condition: expr}, nil
+	return &CheckCondStmt{Line: line, Col: col, Condition: expr}, nil
 }

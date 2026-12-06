@@ -3,6 +3,7 @@ package ease
 import (
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -244,11 +245,9 @@ func (p *Parser) check(t TokenType) bool {
 }
 
 func (p *Parser) match(types ...TokenType) bool {
-	for _, t := range types {
-		if p.check(t) {
-			p.advance()
-			return true
-		}
+	if slices.ContainsFunc(types, p.check) {
+		p.advance()
+		return true
 	}
 	return false
 }
@@ -304,7 +303,7 @@ func (p *Parser) parseStmt() (Stmt, error) {
 		if err := p.expectStmtEnd("'say' statement"); err != nil {
 			return nil, err
 		}
-		return &SayStmt{posInfo: posInfo{Line: tok.Line, Col: tok.Col}, Value: val}, nil
+		return &SayStmt{Line: tok.Line, Col: tok.Col, Value: val}, nil
 	case TOK_LOOP:
 		return p.parseLoopStmt()
 	case TOK_FOR:
@@ -471,7 +470,7 @@ func (p *Parser) parseStmt() (Stmt, error) {
 		if err := p.expectStmtEnd("expression"); err != nil {
 			return nil, err
 		}
-		return &ExprStmt{posInfo: posInfo{Line: tok.Line, Col: tok.Col}, Expression: expr}, nil
+		return &ExprStmt{Line: tok.Line, Col: tok.Col, Expression: expr}, nil
 	}
 }
 
@@ -533,7 +532,7 @@ func (p *Parser) parseBareAssignStmt() (Stmt, error) {
 	if err := p.expectStmtEnd("assignment"); err != nil {
 		return nil, err
 	}
-	return &AssignStmt{posInfo: posInfo{Line: nameTok.Line, Col: nameTok.Col}, Name: nameTok.Lexeme, Value: val}, nil
+	return &AssignStmt{Line: nameTok.Line, Col: nameTok.Col, Name: nameTok.Lexeme, Value: val}, nil
 }
 
 func (p *Parser) parseLoopStmt() (Stmt, error) {
@@ -585,7 +584,7 @@ func (p *Parser) parseLoopStmt() (Stmt, error) {
 	}
 
 	return &LoopStmt{
-		posInfo:  posInfo{Line: loopTok.Line, Col: loopTok.Col},
+		Line: loopTok.Line, Col: loopTok.Col,
 		Iterable: nil,
 		Body:     body,
 	}, nil
@@ -659,9 +658,9 @@ func (p *Parser) parseForEachHeader(prefix string, startTok Token) (Expr, error)
 			return nil, err
 		}
 		return &CallExpr{
-			posInfo: posInfo{Line: rangeTok.Line, Col: rangeTok.Col},
-			Callee:  "range",
-			Args:    []Expr{startExpr, endExpr},
+			Line: rangeTok.Line, Col: rangeTok.Col,
+			Callee: "range",
+			Args:   []Expr{startExpr, endExpr},
 		}, nil
 	}
 	return p.parseExpr()
@@ -709,7 +708,7 @@ func (p *Parser) parseForEachStmt() (Stmt, error) {
 	}
 
 	return &LoopStmt{
-		posInfo:  posInfo{Line: forTok.Line, Col: forTok.Col},
+		Line: forTok.Line, Col: forTok.Col,
 		Iterable: iterExpr,
 		Body:     body,
 	}, nil
@@ -775,7 +774,7 @@ func (p *Parser) parseSwarmLoopExpr() (Expr, error) {
 		return nil, err
 	}
 	return &SwarmLoopExpr{
-		posInfo:  posInfo{Line: swarmTok.Line, Col: swarmTok.Col},
+		Line: swarmTok.Line, Col: swarmTok.Col,
 		Iterable: iterExpr,
 		Body:     val,
 	}, nil
@@ -819,8 +818,8 @@ func (p *Parser) parseSpawnStmt() (Stmt, error) {
 		return nil, err
 	}
 	return &SpawnStmt{
-		posInfo: posInfo{Line: spawnTok.Line, Col: spawnTok.Col},
-		Call:    call,
+		Line: spawnTok.Line, Col: spawnTok.Col,
+		Call: call,
 	}, nil
 }
 
@@ -884,9 +883,9 @@ func (p *Parser) parseTakeStmt() (Stmt, error) {
 		return nil, err
 	}
 	return &TakeStmt{
-		posInfo: posInfo{Line: takeTok.Line, Col: takeTok.Col},
-		Inbox:   inboxExpr,
-		Body:    body,
+		Line: takeTok.Line, Col: takeTok.Col,
+		Inbox: inboxExpr,
+		Body:  body,
 	}, nil
 }
 
@@ -927,7 +926,7 @@ func (p *Parser) parseCheckGuardStmt() (Stmt, error) {
 			return nil, err
 		}
 		return &CheckGuardStmt{
-			posInfo: posInfo{Line: ifTok.Line, Col: ifTok.Col},
+			Line: ifTok.Line, Col: ifTok.Col,
 			Rules: []CheckRule{
 				{Line: ifTok.Line, Col: ifTok.Col, Cond: cond, Action: action},
 			},
@@ -1019,7 +1018,7 @@ func (p *Parser) parseCheckGuardStmt() (Stmt, error) {
 		return nil, err
 	}
 	return &CheckGuardStmt{
-		posInfo:       posInfo{Line: ifTok.Line, Col: ifTok.Col},
+		Line: ifTok.Line, Col: ifTok.Col,
 		IsBlock:       true,
 		IsEffectBlock: true,
 		Cond:          cond,
@@ -1041,7 +1040,7 @@ func (p *Parser) parseArrowAction(arrowTok Token) (Stmt, error) {
 			if err := p.expectStmtEnd("'-> stop'"); err != nil {
 				return nil, err
 			}
-			return &LoopStopStmt{posInfo: posInfo{Line: kwTok.Line, Col: kwTok.Col}}, nil
+			return &LoopStopStmt{Line: kwTok.Line, Col: kwTok.Col}, nil
 		}
 	}
 	if p.check(TOK_END) {
@@ -1056,7 +1055,7 @@ func (p *Parser) parseArrowAction(arrowTok Token) (Stmt, error) {
 			if err := p.expectStmtEnd("'-> end'"); err != nil {
 				return nil, err
 			}
-			return &VoidReturnStmt{posInfo: posInfo{Line: endTok.Line, Col: endTok.Col}}, nil
+			return &VoidReturnStmt{Line: endTok.Line, Col: endTok.Col}, nil
 		}
 	}
 	if p.check(TOK_IDENT) && p.current().Lexeme == "return" {
@@ -1175,5 +1174,5 @@ func (p *Parser) parseArrowReturnValueOnly(arrowTok Token) (*ReturnStmt, error) 
 	if endErr := p.expectStmtEnd("'->' return value"); endErr != nil {
 		return nil, endErr
 	}
-	return &ReturnStmt{posInfo: posInfo{Line: arrowTok.Line, Col: arrowTok.Col}, Value: val}, nil
+	return &ReturnStmt{Line: arrowTok.Line, Col: arrowTok.Col, Value: val}, nil
 }

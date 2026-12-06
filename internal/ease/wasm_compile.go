@@ -2,6 +2,7 @@ package ease
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"sort"
@@ -425,7 +426,7 @@ func (wc *wasmCompiler) collectDecls() {
 
 	// Multi-pass type inference without prematurely defaulting unknown params to f64,
 	// so transitive callers (e.g. run_pacman -> ghost_step_x -> is_wall(maze)) propagate wkList cleanly.
-	for pass := 0; pass < 4; pass++ {
+	for range 4 {
 		for _, k := range funcKeys {
 			wc.inferFuncSig(wc.funcs[k], false)
 		}
@@ -805,9 +806,7 @@ func findFirstReturnExpr(stmts []Stmt) Expr {
 
 func cloneTypeEnv(env map[string]wasmTypeInfo, extraCap int) map[string]wasmTypeInfo {
 	out := make(map[string]wasmTypeInfo, len(env)+extraCap)
-	for k, v := range env {
-		out[k] = v
-	}
+	maps.Copy(out, env)
 	return out
 }
 
@@ -1622,9 +1621,7 @@ func (wc *wasmCompiler) inferExprTypeWithEnv(e Expr, env map[string]wasmTypeInfo
 		lt := wc.inferExprTypeWithEnv(ex.Source, env, modPrefix)
 		if lt.kind == wkMap {
 			projEnv := make(map[string]wasmTypeInfo, len(env)+2)
-			for k, v := range env {
-				projEnv[k] = v
-			}
+			maps.Copy(projEnv, env)
 			projEnv["it"] = wasmTypeInfo{kind: wkMapEntry, name: lt.name, elemKind: lt.elemKind, keyKind: lt.keyKind, keyName: lt.keyName}
 			projEnv["it.index"] = wasmTypeInfo{kind: wkNum}
 			bt := wc.inferExprTypeWithEnv(ex.Body, projEnv, modPrefix)
@@ -1635,9 +1632,7 @@ func (wc *wasmCompiler) inferExprTypeWithEnv(e Expr, env map[string]wasmTypeInfo
 		}
 		if lt.kind == wkGrid {
 			projEnv := make(map[string]wasmTypeInfo, len(env)+2)
-			for k, v := range env {
-				projEnv[k] = v
-			}
+			maps.Copy(projEnv, env)
 			projEnv["it"] = wasmTypeInfo{kind: wkGridCell, name: "grid_cell<" + lt.name + ">"}
 			projEnv["it.index"] = wasmTypeInfo{kind: wkNum}
 			bt := wc.inferExprTypeWithEnv(ex.Body, projEnv, modPrefix)
@@ -1660,9 +1655,7 @@ func (wc *wasmCompiler) inferExprTypeWithEnv(e Expr, env map[string]wasmTypeInfo
 			srcElem = wasmTypeInfo{kind: wkList, name: inner, elemKind: wc.typeKindForName(inner)}
 		}
 		projEnv := make(map[string]wasmTypeInfo, len(env)+2)
-		for k, v := range env {
-			projEnv[k] = v
-		}
+		maps.Copy(projEnv, env)
 		projEnv["it"] = srcElem
 		projEnv["it.index"] = wasmTypeInfo{kind: wkNum}
 		bt := wc.inferExprTypeWithEnv(ex.Body, projEnv, modPrefix)
@@ -1677,9 +1670,7 @@ func (wc *wasmCompiler) inferExprTypeWithEnv(e Expr, env map[string]wasmTypeInfo
 	case *SwarmLoopExpr:
 		lt := wc.inferExprTypeWithEnv(ex.Iterable, env, modPrefix)
 		swarmEnv := make(map[string]wasmTypeInfo, len(env)+4)
-		for k, v := range env {
-			swarmEnv[k] = v
-		}
+		maps.Copy(swarmEnv, env)
 		if lt.kind == wkGrid {
 			swarmEnv["it.x"] = wasmTypeInfo{kind: wkNum}
 			swarmEnv["it.y"] = wasmTypeInfo{kind: wkNum}
@@ -1712,9 +1703,7 @@ func (wc *wasmCompiler) inferExprTypeWithEnv(e Expr, env map[string]wasmTypeInfo
 		if len(ex.Arms) > 0 {
 			arm := ex.Arms[0]
 			armEnv := make(map[string]wasmTypeInfo, len(env)+len(arm.Pattern.Segments)+2)
-			for k, v := range env {
-				armEnv[k] = v
-			}
+			maps.Copy(armEnv, env)
 			if isList {
 				armEnv["it"] = wasmTypeInfo{kind: wkText}
 				armEnv["it.index"] = wasmTypeInfo{kind: wkNum}

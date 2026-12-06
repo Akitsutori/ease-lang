@@ -324,10 +324,7 @@ func renderMelodyPCM(m *synthMelody) []byte {
 	totalSamples := 0
 	for i, n := range m.Notes {
 		noteSec := (60.0 / m.BPM) * (4.0 / n.Length)
-		count := int(math.Round(noteSec * float64(synthSampleRate)))
-		if count < 1 {
-			count = 1
-		}
+		count := max(int(math.Round(noteSec*float64(synthSampleRate))), 1)
 		noteSampleCounts[i] = count
 		totalSamples += count
 	}
@@ -347,7 +344,7 @@ func renderMelodyPCM(m *synthMelody) []byte {
 			fade = half
 		}
 
-		for i := 0; i < count; i++ {
+		for i := range count {
 			phi := math.Mod(float64(i)*n.Freq/float64(synthSampleRate), 1.0)
 			w := sampleWaveform(m.Wave, phi)
 

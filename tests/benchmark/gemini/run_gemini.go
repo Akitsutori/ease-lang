@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -140,10 +141,7 @@ func main() {
 		os.Exit(1)
 	}
 
-	trials := *trialsFlag
-	if trials < 1 {
-		trials = 1
-	}
+	trials := max(*trialsFlag, 1)
 	temp := 0.0
 	if trials > 1 {
 		temp = 0.2
@@ -301,11 +299,8 @@ func (c *geminiClient) listGenerateModels() ([]geminiModelInfo, error) {
 	}
 	var out []geminiModelInfo
 	for _, m := range parsed.Models {
-		for _, method := range m.SupportedGenerationMethods {
-			if method == "generateContent" {
-				out = append(out, m)
-				break
-			}
+		if slices.Contains(m.SupportedGenerationMethods, "generateContent") {
+			out = append(out, m)
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
@@ -504,7 +499,7 @@ func parseArenaFilter(raw string) map[string]bool {
 		return nil
 	}
 	out := make(map[string]bool)
-	for _, p := range strings.Split(raw, ",") {
+	for p := range strings.SplitSeq(raw, ",") {
 		p = strings.TrimSpace(p)
 		if p != "" {
 			out[p] = true

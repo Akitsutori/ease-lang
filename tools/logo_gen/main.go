@@ -39,8 +39,8 @@ func newLogoImage(size int) *image.NRGBA {
 	for py := 0; py < size; py++ {
 		for px := 0; px < size; px++ {
 			var rSum, gSum, bSum, aSum float64
-			for sy := 0; sy < samples; sy++ {
-				for sx := 0; sx < samples; sx++ {
+			for sy := range samples {
+				for sx := range samples {
 					cx := (float64(px) + (float64(sx)+0.5)/float64(samples)) * scale
 					cy := (float64(py) + (float64(sy)+0.5)/float64(samples)) * scale
 					c := sampleLogoColor(cx, cy)

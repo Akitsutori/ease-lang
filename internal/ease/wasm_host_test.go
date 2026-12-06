@@ -1553,7 +1553,6 @@ func TestWasmExeAllGUIAndSynthExamples(t *testing.T) {
 	const maxSize = 6 * 1024 * 1024
 
 	for _, name := range examples {
-		name := name
 		t.Run(name, func(t *testing.T) {
 			rel := filepath.Join("..", "..", "examples", name)
 			raw, err := os.ReadFile(rel)
@@ -1610,7 +1609,7 @@ func TestWasmExeAllGUIAndSynthExamples(t *testing.T) {
 			}
 			if name == "13_tetris.ease" || name == "11_chords_and_melodies.ease" {
 				var peak int
-				for _, line := range strings.Split(stderr.String(), "\n") {
+				for line := range strings.SplitSeq(stderr.String(), "\n") {
 					if strings.HasPrefix(line, "EASE_AUDIO_PEAK=") {
 						_, _ = fmt.Sscanf(strings.TrimSpace(line), "EASE_AUDIO_PEAK=%d", &peak)
 					}

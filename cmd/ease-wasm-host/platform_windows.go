@@ -562,7 +562,7 @@ func (h *windowsPlatformHost) streamAudioLoop(hwo uintptr, mixer *Mixer, stopCh 
 	pinner.Pin(&hdrs[0])
 	byteLen := uint32(audioSamples * 2)
 
-	for i := 0; i < audioBufs; i++ {
+	for i := range audioBufs {
 		pcmBufs[i] = make([]int16, audioSamples)
 		pinner.Pin(&pcmBufs[i][0])
 		hdrs[i] = waveHdr{
@@ -585,13 +585,13 @@ func (h *windowsPlatformHost) streamAudioLoop(hwo uintptr, mixer *Mixer, stopCh 
 		select {
 		case <-stopCh:
 			_, _, _ = procWaveOutReset.Call(hwo)
-			for i := 0; i < audioBufs; i++ {
+			for i := range audioBufs {
 				_, _, _ = procWaveOutUnprepareHeader.Call(hwo, uintptr(unsafe.Pointer(&hdrs[i])), unsafe.Sizeof(hdrs[i]))
 			}
 			_, _, _ = procWaveOutClose.Call(hwo)
 			return
 		case <-ticker.C:
-			for i := 0; i < audioBufs; i++ {
+			for i := range audioBufs {
 				if (hdrs[i].dwFlags & whdrDone) != 0 {
 					mixer.RenderBlock(pcmBufs[i])
 					hdrs[i].dwFlags &^= whdrDone

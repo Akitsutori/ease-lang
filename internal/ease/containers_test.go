@@ -18,7 +18,7 @@ func TestSequenceValueBasicAndPersistence(t *testing.T) {
 	// Build sequence crossing multiple 32-way trie levels (> 1024 + 32 = 1056 elements).
 	const N = 2500
 	s := s0
-	for i := 0; i < N; i++ {
+	for i := range N {
 		s = s.Append(float64(i))
 	}
 	if s.Len() != N {
@@ -29,7 +29,7 @@ func TestSequenceValueBasicAndPersistence(t *testing.T) {
 	}
 
 	// Verify At across all trie depths and tail.
-	for i := 0; i < N; i++ {
+	for i := range N {
 		if got := s.At(i); got != float64(i) {
 			t.Fatalf("At(%d) = %v, want %v", i, got, float64(i))
 		}
@@ -70,10 +70,10 @@ func TestSequenceValueBranchingAndConcurrency(t *testing.T) {
 	// Concurrent lock-free reads & derived writes under -race.
 	var wg sync.WaitGroup
 	shared := NewSequence("number")
-	for i := 0; i < 1200; i++ {
+	for i := range 1200 {
 		shared = shared.Append(float64(i))
 	}
-	for w := 0; w < 8; w++ {
+	for w := range 8 {
 		wg.Add(1)
 		go func(worker int) {
 			defer wg.Done()
@@ -96,7 +96,7 @@ func TestSequenceValueConcatAndSlice(t *testing.T) {
 	if c.Len() != 5 {
 		t.Fatalf("Concat len = %d, want 5", c.Len())
 	}
-	for i := 0; i < 5; i++ {
+	for i := range 5 {
 		if c.At(i) != float64(i+1) {
 			t.Fatalf("Concat At(%d) = %v, want %v", i, c.At(i), float64(i+1))
 		}
@@ -265,7 +265,7 @@ func TestHAMT100kStructuralSharingAllocsAndRace(t *testing.T) {
 	const N = 100_000
 	s := NewSet("number")
 	b := NewBag("number")
-	for i := 0; i < N; i++ {
+	for i := range N {
 		v := float64(i)
 		s = s.Include(v)
 		b = b.Include(v)
@@ -317,7 +317,7 @@ func TestHAMT100kStructuralSharingAllocsAndRace(t *testing.T) {
 
 	// Concurrent lock-free reads & derived updates under -race.
 	var wg sync.WaitGroup
-	for w := 0; w < 8; w++ {
+	for w := range 8 {
 		wg.Add(1)
 		go func(id int) {
 			defer wg.Done()

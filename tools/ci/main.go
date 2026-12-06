@@ -59,9 +59,8 @@ func main() {
 		fatalf("unformatted Go files (run gofmt -w):\n%s", unformatted)
 	}
 	runStream("go", "vet", "./...")
-	if tidyDiff := runCapture("go", "mod", "tidy", "-diff"); strings.TrimSpace(tidyDiff) != "" {
-		fatalf("go.mod / go.sum are not tidy (run go mod tidy):\n%s", tidyDiff)
-	}
+	runModTidyDiff("")
+	runModTidyDiff(filepath.Join("tools", "lint"))
 	runGoplsCheck()
 	runStaticcheck()
 	runEaseLint()
@@ -315,7 +314,7 @@ func trackedEaseFiles(dir string) []string {
 	var stdout bytes.Buffer
 	cmd.Stdout = &stdout
 	if err := cmd.Run(); err == nil {
-		for _, line := range strings.Split(strings.ReplaceAll(stdout.String(), "\r\n", "\n"), "\n") {
+		for line := range strings.SplitSeq(strings.ReplaceAll(stdout.String(), "\r\n", "\n"), "\n") {
 			p := strings.TrimSpace(line)
 			if p == "" {
 				continue
@@ -520,6 +519,26 @@ func runCapture(name string, args ...string) string {
 	return out.String()
 }
 
+func runModTidyDiff(dir string) {
+	var args []string
+	if dir != "" {
+		args = append(args, "-C", dir)
+	}
+	args = append(args, "mod", "tidy", "-diff")
+	cmd := exec.Command("go", args...)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		label := "root"
+		if dir != "" {
+			label = dir
+		}
+		fatalf("%s go.mod / go.sum are not tidy (run go mod tidy) (%v):\n%s\n%s",
+			label, err, strings.TrimSpace(stdout.String()), strings.TrimSpace(stderr.String()))
+	}
+}
+
 func runGoplsCheck() {
 	goplsBin := findToolBinary("gopls")
 	if goplsBin == "" {
@@ -594,11 +613,11 @@ func runStaticcheck() {
 		"XDG_CACHE_HOME="+cacheDir,
 		"XDG_CONFIG_HOME="+cacheDir,
 	)
-	var out bytes.Buffer
-	cmd.Stdout = &out
-	cmd.Stderr = &out
-	if runErr := cmd.Run(); runErr != nil || strings.TrimSpace(out.String()) != "" {
-		fatalf("staticcheck failed (%v):\n%s", runErr, out.String())
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if runErr := cmd.Run(); runErr != nil || strings.TrimSpace(stdout.String()) != "" {
+		fatalf("staticcheck failed (%v):\n%s\n%s", runErr, strings.TrimSpace(stdout.String()), strings.TrimSpace(stderr.String()))
 	}
 	fmt.Println("  staticcheck passed (-checks=all,-ST*)")
 }
@@ -623,13 +642,13 @@ func runEaseLint() {
 	}
 
 	lintCmd := exec.Command(lintBin, "./...")
-	var lintOut bytes.Buffer
-	lintCmd.Stdout = &lintOut
-	lintCmd.Stderr = &lintOut
-	if lErr := lintCmd.Run(); lErr != nil || strings.TrimSpace(lintOut.String()) != "" {
-		fatalf("tools/lint failed (%v):\n%s", lErr, lintOut.String())
+	var stdout, stderr bytes.Buffer
+	lintCmd.Stdout = &stdout
+	lintCmd.Stderr = &stderr
+	if lErr := lintCmd.Run(); lErr != nil || strings.TrimSpace(stdout.String()) != "" {
+		fatalf("tools/lint failed (%v):\n%s\n%s", lErr, strings.TrimSpace(stdout.String()), strings.TrimSpace(stderr.String()))
 	}
-	fmt.Println("  tools/lint passed (SA*/S*/QF*/unparam/errcheck/nilness/shadow/scannererr/copylock/lostcancel/unusedresult)")
+	fmt.Println("  tools/lint passed (SA*/S*/QF*/modernize/unparam/errcheck/nilness/shadow/scannererr/copylock/lostcancel/unusedresult)")
 }
 
 func findToolBinary(name string) string {

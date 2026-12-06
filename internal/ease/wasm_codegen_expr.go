@@ -1791,7 +1791,7 @@ func (wc *wasmCompiler) emitExpr(c *wasmCodeBuf, e Expr, targetType wasmTypeInfo
 		keyBufs := make([]uint32, kCount)
 		keyTypes := make([]wasmTypeInfo, kCount)
 		savedKeys := make([]uint32, kCount)
-		for m := 0; m < kCount; m++ {
+		for m := range kCount {
 			keyBufs[m] = wc.allocLocal(wasmI32)
 			savedKeys[m] = wc.allocLocal(wasmI64)
 			c.localGet(nLocal)
@@ -1953,7 +1953,7 @@ func (wc *wasmCompiler) emitExpr(c *wasmCodeBuf, e Expr, targetType wasmTypeInfo
 		c.op(opI32Add)
 		c.memOp(opI64Load, 3, 0)
 		c.localSet(savedEl)
-		for m := 0; m < kCount; m++ {
+		for m := range kCount {
 			c.localGet(keyBufs[m])
 			c.localGet(iLocal)
 			c.i32Const(8)
@@ -1978,7 +1978,7 @@ func (wc *wasmCompiler) emitExpr(c *wasmCodeBuf, e Expr, targetType wasmTypeInfo
 		// Multi-key comparison: set cmpRes = -1 / 0 / 1 across keys 0..K-1.
 		c.i32Const(0)
 		c.localSet(cmpRes)
-		for m := 0; m < kCount; m++ {
+		for m := range kCount {
 			c.localGet(cmpRes)
 			c.op(opI32Eqz)
 			c.ifOp(wasmBlockVoid)
@@ -2013,7 +2013,7 @@ func (wc *wasmCompiler) emitExpr(c *wasmCodeBuf, e Expr, targetType wasmTypeInfo
 		c.op(opI32Add)
 		c.memOp(opI64Load, 3, 0)
 		c.memOp(opI64Store, 3, 0)
-		for m := 0; m < kCount; m++ {
+		for m := range kCount {
 			c.localGet(keyBufs[m])
 			c.localGet(jLocal)
 			c.i32Const(1)
@@ -2048,7 +2048,7 @@ func (wc *wasmCompiler) emitExpr(c *wasmCodeBuf, e Expr, targetType wasmTypeInfo
 		c.op(opI32Add)
 		c.localGet(savedEl)
 		c.memOp(opI64Store, 3, 0)
-		for m := 0; m < kCount; m++ {
+		for m := range kCount {
 			c.localGet(keyBufs[m])
 			c.localGet(jLocal)
 			c.i32Const(1)

@@ -324,8 +324,7 @@ func (s *DAPServer) runProgram() {
 			Debug: s.ctrl,
 		})
 		if execErr != nil && !errors.Is(execErr, errDebugAborted) {
-			var exitErr *ExitError
-			if errors.As(execErr, &exitErr) {
+			if exitErr, ok := errors.AsType[*ExitError](execErr); ok {
 				exitCode = exitErr.Code
 				if exitErr.Message != "" {
 					s.sendEvent("output", map[string]any{

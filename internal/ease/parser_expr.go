@@ -13,7 +13,7 @@ func (p *Parser) parseLogicTail(left Expr) (Expr, error) {
 			return nil, err
 		}
 		line, col := left.Pos()
-		left = &BinaryExpr{posInfo: posInfo{Line: line, Col: col}, Left: left, Op: opTok.Lexeme, Right: right}
+		left = &BinaryExpr{Line: line, Col: col, Left: left, Op: opTok.Lexeme, Right: right}
 	}
 	return left, nil
 }
@@ -49,10 +49,10 @@ func (p *Parser) parseQuantifierExpr() (Expr, error) {
 		return nil, err
 	}
 	return &QuantifierExpr{
-		posInfo: posInfo{Line: qTok.Line, Col: qTok.Col},
-		Kind:    qTok.Lexeme,
-		Source:  src,
-		Cond:    cond,
+		Line: qTok.Line, Col: qTok.Col,
+		Kind:   qTok.Lexeme,
+		Source: src,
+		Cond:   cond,
 	}, nil
 }
 
@@ -88,7 +88,7 @@ func (p *Parser) parseInboxExpr() (Expr, error) {
 		return nil, err
 	}
 	return &InboxExpr{
-		posInfo:  posInfo{Line: inboxTok.Line, Col: inboxTok.Col},
+		Line: inboxTok.Line, Col: inboxTok.Col,
 		ElemType: typeName,
 		TypeLine: typeLine,
 		TypeCol:  typeCol,
@@ -115,7 +115,7 @@ func (p *Parser) parseOr() (Expr, error) {
 		if err != nil {
 			return nil, err
 		}
-		left = &BinaryExpr{posInfo: posInfo{Line: line, Col: col}, Left: left, Op: "or", Right: right}
+		left = &BinaryExpr{Line: line, Col: col, Left: left, Op: "or", Right: right}
 	}
 	return left, nil
 }
@@ -131,7 +131,7 @@ func (p *Parser) parseAnd() (Expr, error) {
 		if err != nil {
 			return nil, err
 		}
-		left = &BinaryExpr{posInfo: posInfo{Line: line, Col: col}, Left: left, Op: "and", Right: right}
+		left = &BinaryExpr{Line: line, Col: col, Left: left, Op: "and", Right: right}
 	}
 	return left, nil
 }
@@ -143,7 +143,7 @@ func (p *Parser) parseNot() (Expr, error) {
 		if err != nil {
 			return nil, err
 		}
-		return &UnaryExpr{posInfo: posInfo{Line: tok.Line, Col: tok.Col}, Op: "not", Right: right}, nil
+		return &UnaryExpr{Line: tok.Line, Col: tok.Col, Op: "not", Right: right}, nil
 	}
 	return p.parseComparison()
 }
@@ -170,7 +170,7 @@ func (p *Parser) parseComparison() (Expr, error) {
 			if err != nil {
 				return nil, err
 			}
-			left = &BinaryExpr{posInfo: posInfo{Line: opTok.Line, Col: opTok.Col}, Left: left, Op: opTok.Lexeme, Right: right}
+			left = &BinaryExpr{Line: opTok.Line, Col: opTok.Col, Left: left, Op: opTok.Lexeme, Right: right}
 			hasComparison = true
 			continue
 		}
@@ -181,7 +181,7 @@ func (p *Parser) parseComparison() (Expr, error) {
 			if p.check(TOK_TEXT) || p.check(TOK_NUMBER_KW) || isBareContainerType {
 				typeTok := p.advance()
 				left = &TypeCheckExpr{
-					posInfo:  posInfo{Line: opTok.Line, Col: opTok.Col},
+					Line: opTok.Line, Col: opTok.Col,
 					Target:   left,
 					TypeName: typeTok.Lexeme,
 					Negated:  negated,
@@ -197,7 +197,7 @@ func (p *Parser) parseComparison() (Expr, error) {
 			if negated {
 				op = "is-not"
 			}
-			left = &BinaryExpr{posInfo: posInfo{Line: opTok.Line, Col: opTok.Col}, Left: left, Op: op, Right: right}
+			left = &BinaryExpr{Line: opTok.Line, Col: opTok.Col, Left: left, Op: op, Right: right}
 			hasComparison = true
 			continue
 		}
@@ -217,7 +217,7 @@ func (p *Parser) parseTerm() (Expr, error) {
 		if err != nil {
 			return nil, err
 		}
-		left = &BinaryExpr{posInfo: posInfo{Line: opTok.Line, Col: opTok.Col}, Left: left, Op: opTok.Lexeme, Right: right}
+		left = &BinaryExpr{Line: opTok.Line, Col: opTok.Col, Left: left, Op: opTok.Lexeme, Right: right}
 	}
 	return left, nil
 }
@@ -233,7 +233,7 @@ func (p *Parser) parseFactor() (Expr, error) {
 		if err != nil {
 			return nil, err
 		}
-		left = &BinaryExpr{posInfo: posInfo{Line: opTok.Line, Col: opTok.Col}, Left: left, Op: opTok.Lexeme, Right: right}
+		left = &BinaryExpr{Line: opTok.Line, Col: opTok.Col, Left: left, Op: opTok.Lexeme, Right: right}
 	}
 	return left, nil
 }
@@ -245,7 +245,7 @@ func (p *Parser) parseUnary() (Expr, error) {
 		if err != nil {
 			return nil, err
 		}
-		return &UnaryExpr{posInfo: posInfo{Line: tok.Line, Col: tok.Col}, Op: "-", Right: right}, nil
+		return &UnaryExpr{Line: tok.Line, Col: tok.Col, Op: "-", Right: right}, nil
 	}
 	return p.parsePostfix()
 }
@@ -274,7 +274,7 @@ func (p *Parser) parsePostfix() (Expr, error) {
 					}
 				}
 				line, col := expr.Pos()
-				expr = &FieldExpr{posInfo: posInfo{Line: line, Col: col}, Target: expr, Field: fieldTok.Lexeme}
+				expr = &FieldExpr{Line: line, Col: col, Target: expr, Field: fieldTok.Lexeme}
 				continue
 			}
 			if p.check(TOK_NUMBER) || p.check(TOK_LPAREN) {
@@ -361,7 +361,7 @@ func (p *Parser) parsePostfix() (Expr, error) {
 					return nil, err
 				}
 			}
-			expr = &WithExpr{posInfo: posInfo{Line: line, Col: col}, Base: expr, Updates: updates}
+			expr = &WithExpr{Line: line, Col: col, Base: expr, Updates: updates}
 			continue
 		}
 
@@ -428,7 +428,7 @@ func (p *Parser) parsePostfix() (Expr, error) {
 			}
 			line, col := expr.Pos()
 			expr = &CastExpr{
-				posInfo:    posInfo{Line: line, Col: col},
+				Line: line, Col: col,
 				Target:     expr,
 				TypeName:   typeName,
 				MapValType: mapValType,
@@ -483,7 +483,7 @@ func (p *Parser) parsePostfix() (Expr, error) {
 					return nil, err
 				}
 				line, col := id.Pos()
-				expr = &CallExpr{posInfo: posInfo{Line: line, Col: col}, Module: id.Name, Callee: fnTok.Lexeme, Args: args}
+				expr = &CallExpr{Line: line, Col: col, Module: id.Name, Callee: fnTok.Lexeme, Args: args}
 				continue
 			}
 			if arity, isFunc := p.funcArities[id.Name]; isFunc {
@@ -532,10 +532,10 @@ func (p *Parser) parsePostfix() (Expr, error) {
 					p.disallowAs = prevAs
 					p.disallowWhere = prevWhere
 					p.inCallArg = prevInCallArg
-					expr = &SortByExpr{posInfo: posInfo{Line: line, Col: col}, Target: args[0], Keys: keys}
+					expr = &SortByExpr{Line: line, Col: col, Target: args[0], Keys: keys}
 					continue
 				}
-				expr = &CallExpr{posInfo: posInfo{Line: line, Col: col}, Callee: id.Name, Args: args}
+				expr = &CallExpr{Line: line, Col: col, Callee: id.Name, Args: args}
 				if id.Name == "load" && !p.check(TOK_AS) && !p.inCallArg && p.match(TOK_OR) {
 					orTok := p.tokens[p.pos-1]
 					prevDisallowWhere := p.disallowWhere
@@ -546,7 +546,7 @@ func (p *Parser) parsePostfix() (Expr, error) {
 						return nil, err
 					}
 					expr = &CastExpr{
-						posInfo:  posInfo{Line: line, Col: col},
+						Line: line, Col: col,
 						Target:   expr,
 						TypeName: "text",
 						TypeLine: orTok.Line,
@@ -729,7 +729,7 @@ func (p *Parser) parseFilterExpr() (Expr, error) {
 
 	p.disallowTopIs = prevDisallowTopIs
 	p.stopChainedIs = prevStopChainedIs
-	return &WhereExpr{posInfo: posInfo{Line: fltTok.Line, Col: fltTok.Col}, Target: target, Conditions: conditions, IsBlock: isBlock}, nil
+	return &WhereExpr{Line: fltTok.Line, Col: fltTok.Col, Target: target, Conditions: conditions, IsBlock: isBlock}, nil
 }
 
 func (p *Parser) parseUpdateExpr() (Expr, error) {
@@ -832,11 +832,11 @@ func (p *Parser) parseUpdateExpr() (Expr, error) {
 			return nil, valErr
 		}
 		return &UpdateExpr{
-			posInfo: posInfo{Line: updTok.Line, Col: updTok.Col},
-			Target:  target,
-			Index:   posExpr,
-			Index2:  idx2Expr,
-			Val:     valExpr,
+			Line: updTok.Line, Col: updTok.Col,
+			Target: target,
+			Index:  posExpr,
+			Index2: idx2Expr,
+			Val:    valExpr,
 		}, nil
 	}
 
@@ -957,7 +957,7 @@ func (p *Parser) parseUpdateExpr() (Expr, error) {
 	}
 
 	return &UpdateExpr{
-		posInfo: posInfo{Line: updTok.Line, Col: updTok.Col},
+		Line: updTok.Line, Col: updTok.Col,
 		Target:  target,
 		Where:   whereCond,
 		Updates: updates,
@@ -973,10 +973,10 @@ func (p *Parser) parsePrimary() (Expr, error) {
 		if err != nil {
 			return nil, newError("SyntaxError", tok.Line, tok.Col, p.source, "Invalid number "+tok.Lexeme, "Use standard digits like 42 or 3.14.")
 		}
-		return &NumberExpr{posInfo: posInfo{Line: tok.Line, Col: tok.Col}, Value: val, Raw: tok.Lexeme}, nil
+		return &NumberExpr{Line: tok.Line, Col: tok.Col, Value: val, Raw: tok.Lexeme}, nil
 	case TOK_STRING:
 		p.advance()
-		return &StringExpr{posInfo: posInfo{Line: tok.Line, Col: tok.Col}, Value: tok.Lexeme}, nil
+		return &StringExpr{Line: tok.Line, Col: tok.Col, Value: tok.Lexeme}, nil
 	case TOK_INTERP_STRING:
 		p.advance()
 		return p.parseInterpString(tok)
@@ -1028,7 +1028,7 @@ func (p *Parser) parsePrimary() (Expr, error) {
 			}
 		}
 		p.advance()
-		return &IdentExpr{posInfo: posInfo{Line: tok.Line, Col: tok.Col}, Name: tok.Lexeme}, nil
+		return &IdentExpr{Line: tok.Line, Col: tok.Col, Name: tok.Lexeme}, nil
 	case TOK_FIRST, TOK_LAST, TOK_GET:
 		return p.parseLookupExpr()
 	case TOK_LPAREN:
@@ -1218,7 +1218,7 @@ func (p *Parser) parseInterpString(tok Token) (Expr, error) {
 		}
 		parts = append(parts, InterpPart{IsExpr: true, Expr: expr})
 	}
-	return &InterpStringExpr{posInfo: posInfo{Line: tok.Line, Col: tok.Col}, Parts: parts}, nil
+	return &InterpStringExpr{Line: tok.Line, Col: tok.Col, Parts: parts}, nil
 }
 
 func (p *Parser) parseLookupExpr() (Expr, error) {
@@ -1328,7 +1328,7 @@ func (p *Parser) parseLookupExpr() (Expr, error) {
 	}
 
 	return &LookupExpr{
-		posInfo:  posInfo{Line: startTok.Line, Col: startTok.Col},
+		Line: startTok.Line, Col: startTok.Col,
 		Kind:     kind,
 		Index:    idxExpr,
 		Index2:   idx2Expr,
@@ -1363,7 +1363,7 @@ func (p *Parser) parseTypedOrInlineSequence() (Expr, error) {
 		}
 		if !p.match(TOK_WITH) {
 			return &TypedSequenceExpr{
-				posInfo:  posInfo{Line: cTok.Line, Col: cTok.Col},
+				Line: cTok.Line, Col: cTok.Col,
 				Kind:     cKind,
 				ElemType: typeName,
 				TypeLine: typeLine,
@@ -1427,7 +1427,7 @@ func (p *Parser) parseTypedOrInlineSequence() (Expr, error) {
 		}
 		p.advance() // consume `end`
 		return &TypedSequenceExpr{
-			posInfo:  posInfo{Line: cTok.Line, Col: cTok.Col},
+			Line: cTok.Line, Col: cTok.Col,
 			Kind:     cKind,
 			ElemType: typeName,
 			TypeLine: typeLine,
@@ -1461,7 +1461,7 @@ func (p *Parser) parseTypedOrInlineSequence() (Expr, error) {
 		p.skipNewlines()
 	}
 	return &SequenceExpr{
-		posInfo:     posInfo{Line: cTok.Line, Col: cTok.Col},
+		Line: cTok.Line, Col: cTok.Col,
 		Kind:        cKind,
 		Elements:    elems,
 		Homogeneous: true,
@@ -1663,7 +1663,7 @@ func (p *Parser) parseMapExpr() (Expr, error) {
 	}
 
 	out := &MapExpr{
-		posInfo:     posInfo{Line: mapTok.Line, Col: mapTok.Col},
+		Line: mapTok.Line, Col: mapTok.Col,
 		ValType:     valType,
 		ValTypeLine: valLine,
 		ValTypeCol:  valCol,
@@ -1789,7 +1789,7 @@ func (p *Parser) parseCallArgs(callee string, arity int) ([]Expr, error) {
 		p.inCallArg = prevInCallArg
 	}()
 
-	for i := 0; i < arity; i++ {
+	for i := range arity {
 		if p.isCallArgBoundary() {
 			cur := p.current()
 			hint := fmt.Sprintf("Provide %d argument(s) for '%s', or wrap compound arguments in (...).", arity, callee)
@@ -1862,9 +1862,9 @@ func (p *Parser) parseForProjectExpr() (Expr, error) {
 		return nil, err
 	}
 	return &ProjectExpr{
-		posInfo: posInfo{Line: arrowTok.Line, Col: arrowTok.Col},
-		Source:  iterExpr,
-		Body:    body,
+		Line: arrowTok.Line, Col: arrowTok.Col,
+		Source: iterExpr,
+		Body:   body,
 	}, nil
 }
 
@@ -1910,7 +1910,7 @@ func (p *Parser) parseGridExpr() (Expr, error) {
 			return nil, err
 		}
 		return &GridExpr{
-			posInfo:    posInfo{Line: gridTok.Line, Col: gridTok.Col},
+			Line: gridTok.Line, Col: gridTok.Col,
 			WidthExpr:  wExpr,
 			HeightExpr: hExpr,
 			FillExpr:   fillExpr,
@@ -1981,7 +1981,7 @@ func (p *Parser) parseGridExpr() (Expr, error) {
 			fmt.Sprintf("Add at least one row or use 'grid width 1 height 1 of <fill>' instead of empty 'grid of %s'.", elemType))
 	}
 	return &GridExpr{
-		posInfo:      posInfo{Line: gridTok.Line, Col: gridTok.Col},
+		Line: gridTok.Line, Col: gridTok.Col,
 		ElemType:     elemType,
 		ElemTypeLine: elemLine,
 		ElemTypeCol:  elemCol,

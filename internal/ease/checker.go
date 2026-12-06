@@ -372,8 +372,7 @@ func (r *testRunner) runStmts(items []Stmt, env *Env) {
 }
 
 func errStage(err error) string {
-	var exitErr *ExitError
-	if errors.As(err, &exitErr) {
+	if _, ok := errors.AsType[*ExitError](err); ok {
 		return "ExitError"
 	}
 	var easeErr *EaseError
@@ -384,8 +383,7 @@ func errStage(err error) string {
 }
 
 func errMessage(err error) string {
-	var easeErr *EaseError
-	if errors.As(err, &easeErr) {
+	if easeErr, ok := errors.AsType[*EaseError](err); ok {
 		return easeErr.Message
 	}
 	return err.Error()

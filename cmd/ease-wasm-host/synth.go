@@ -133,10 +133,7 @@ func newSynthVoice(rawNotes []string, bpm float64, wave string, volume float64, 
 			continue
 		}
 		durSec := beatSec * (4.0 / n.len)
-		durSamples := int(math.Round(durSec * SynthSampleRate))
-		if durSamples < 1 {
-			durSamples = 1
-		}
+		durSamples := max(int(math.Round(durSec*SynthSampleRate)), 1)
 		fadeSamples := maxFade
 		limit := (durSamples * 2) / 5
 		if fadeSamples > limit {
@@ -272,7 +269,7 @@ func (m *Mixer) RenderBlock(dst []int16) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	for i := 0; i < frames; i++ {
+	for i := range frames {
 		var mix float64
 		if m.bgm != nil {
 			s, alive := m.bgm.nextSample()

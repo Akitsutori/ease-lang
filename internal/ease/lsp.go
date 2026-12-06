@@ -459,8 +459,7 @@ func DiagnoseSourceForURI(uri, source string) (diags []LSPDiagnostic) {
 		return []LSPDiagnostic{}
 	}
 
-	var easeErr *EaseError
-	if errors.As(err, &easeErr) {
+	if easeErr, ok := errors.AsType[*EaseError](err); ok {
 		line := max(0, easeErr.Line-1)
 		runeCol := max(0, easeErr.Col-1)
 		startChar, endChar := diagnosticUTF16Span(source, line, runeCol)

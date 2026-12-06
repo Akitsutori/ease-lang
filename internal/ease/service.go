@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"sort"
@@ -147,9 +148,7 @@ func (s *Service) logEvent(event string, fields map[string]any, humanMsg string,
 	if s.opts.JSONLogs {
 		payload := make(map[string]any, len(fields)+1)
 		payload["event"] = event
-		for k, v := range fields {
-			payload[k] = v
-		}
+		maps.Copy(payload, fields)
 		b, _ := json.Marshal(payload)
 		fmt.Fprintln(w, string(b))
 		return
@@ -389,7 +388,7 @@ func normalizeDebugChunk(chunk string) string {
 
 func chunkFuncHeaderNames(chunk string) map[string]bool {
 	names := make(map[string]bool)
-	for _, line := range strings.Split(chunk, "\n") {
+	for line := range strings.SplitSeq(chunk, "\n") {
 		trimmed := strings.TrimSpace(line)
 		if strings.HasPrefix(trimmed, "to ") {
 			fields := strings.Fields(trimmed)
@@ -535,9 +534,7 @@ func (s *Service) buildDebugPreamble(chunkFuncs map[string]bool) string {
 	s.mu.Lock()
 	prog := s.latestProg
 	dbgFuncs := make(map[string]*FuncDecl, len(s.debugFuncs))
-	for k, v := range s.debugFuncs {
-		dbgFuncs[k] = v
-	}
+	maps.Copy(dbgFuncs, s.debugFuncs)
 	s.mu.Unlock()
 
 	var b strings.Builder

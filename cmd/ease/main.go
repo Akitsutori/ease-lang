@@ -113,8 +113,7 @@ func runEmbeddedBundle(bundle *ease.EmbeddedBundle, args []string) int {
 	if len(bundle.Files) == 1 && !strings.Contains(bundle.Entry, "/") {
 		src := bundle.Files[bundle.Entry]
 		if _, err := ease.EvalProgramWithOptions(src, "", ease.EvalOptions{In: os.Stdin, Out: os.Stdout, Args: args, Env: os.Environ()}); err != nil {
-			var exitErr *ease.ExitError
-			if errors.As(err, &exitErr) {
+			if exitErr, ok := errors.AsType[*ease.ExitError](err); ok {
 				if exitErr.Message != "" {
 					fmt.Fprintln(os.Stderr, exitErr.Message)
 				}
@@ -153,8 +152,7 @@ func runEmbeddedBundle(bundle *ease.EmbeddedBundle, args []string) int {
 	entryFile := filepath.Join(tmpDir, filepath.FromSlash(bundle.Entry))
 	entrySrc := bundle.Files[bundle.Entry]
 	if _, err := ease.EvalProgramWithOptions(entrySrc, entryFile, ease.EvalOptions{In: os.Stdin, Out: os.Stdout, Args: args, Env: os.Environ()}); err != nil {
-		var exitErr *ease.ExitError
-		if errors.As(err, &exitErr) {
+		if exitErr, ok := errors.AsType[*ease.ExitError](err); ok {
 			if exitErr.Message != "" {
 				fmt.Fprintln(os.Stderr, exitErr.Message)
 			}
@@ -215,8 +213,7 @@ func toJSONError(err error) *jsonErrorInfo {
 	if err == nil {
 		return nil
 	}
-	var ee *ease.EaseError
-	if errors.As(err, &ee) {
+	if ee, ok := errors.AsType[*ease.EaseError](err); ok {
 		stage := ee.Stage
 		if stage == "" {
 			stage = "EaseError"
@@ -409,8 +406,7 @@ func cmdRunWithWriters(args []string, out, errOut io.Writer) int {
 		})
 	}
 	if errEval != nil {
-		var exitErr *ease.ExitError
-		if errors.As(errEval, &exitErr) {
+		if exitErr, ok := errors.AsType[*ease.ExitError](errEval); ok {
 			if jsonMode {
 				if exitErr.Code == 0 {
 					writeJSON(out, jsonRunResult{OK: true, File: file})
@@ -484,16 +480,16 @@ func cmdServeWithContext(parentCtx context.Context, args []string, out, errOut i
 			debugPort = dp
 			debugPortExplicit = true
 		default:
-			if strings.HasPrefix(arg, "--port=") {
-				val := strings.TrimPrefix(arg, "--port=")
+			if after, ok := strings.CutPrefix(arg, "--port="); ok {
+				val := after
 				p, err := strconv.Atoi(val)
 				if err != nil || p <= 0 || p > 65535 {
 					fmt.Fprintf(errOut, "Invalid --port value %q (must be 1..65535)\n", val)
 					return 2
 				}
 				portOverride = p
-			} else if strings.HasPrefix(arg, "--debug-port=") {
-				val := strings.TrimPrefix(arg, "--debug-port=")
+			} else if after, ok := strings.CutPrefix(arg, "--debug-port="); ok {
+				val := after
 				dp, err := strconv.Atoi(val)
 				if err != nil || dp < 0 || dp > 65535 {
 					fmt.Fprintf(errOut, "Invalid --debug-port value %q (must be 0..65535)\n", val)

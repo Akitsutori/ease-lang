@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -295,8 +296,8 @@ func (dc *DebugController) StackTrace() []DebugStackFrame {
 	dc.mu.Lock()
 	defer dc.mu.Unlock()
 	out := make([]DebugStackFrame, 0, len(dc.frames))
-	for i := len(dc.frames) - 1; i >= 0; i-- {
-		f := dc.frames[i]
+	for _, f := range slices.Backward(dc.frames) {
+
 		out = append(out, DebugStackFrame{
 			ID:     f.id,
 			Name:   f.name,

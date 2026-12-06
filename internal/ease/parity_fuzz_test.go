@@ -164,7 +164,7 @@ func (c *seedCursor) fuzzString() string {
 	}
 	length := c.intn(12)
 	var sb strings.Builder
-	for i := 0; i < length; i++ {
+	for range length {
 		sb.WriteString(alphabet[c.intn(len(alphabet))])
 	}
 	return sb.String()
@@ -330,7 +330,7 @@ func generateParityProgram(seed []byte) (src string, scenario int) {
 		fmt.Fprintf(&b, "n1 = hide_num (%s)\n", n1)
 		if c.intn(2) == 0 {
 			b.WriteString("inf_v = 1000000000000000\n")
-			for i := 0; i < 5; i++ {
+			for range 5 {
 				b.WriteString("inf_v = inf_v * inf_v\n")
 			}
 			if c.intn(2) == 0 {
@@ -461,7 +461,7 @@ func generateParityProgram(seed []byte) (src string, scenario int) {
 
 func FuzzWasmInterpreterParity(f *testing.F) {
 	// 24 curated seeds covering all 8 scenarios (0..7) x 3 variants each.
-	for i := byte(0); i < 24; i++ {
+	for i := range byte(24) {
 		f.Add([]byte{i % 8, i, i*3 + 1, i*5 + 2, i*7 + 3, i*11 + 4, i*13 + 5, i*17 + 6, i*19 + 7, i*23 + 8})
 	}
 
@@ -517,7 +517,7 @@ func TestParityGeneratorQuality(t *testing.T) {
 	var wasmExecs [8]int
 	var trapCount, nonTrapCount int
 
-	for i := 0; i < total; i++ {
+	for i := range total {
 		seed := []byte{
 			byte(i % 8),
 			byte(i / 8),
@@ -575,7 +575,7 @@ func TestParityGeneratorQuality(t *testing.T) {
 	if parsedOK*100/total < 95 {
 		t.Fatalf("expected >= 95%% of generated programs to pass ParseProgram, got %d/%d", parsedOK, total)
 	}
-	for s := 0; s < 8; s++ {
+	for s := range 8 {
 		if wasmExecs[s] < 50 {
 			t.Fatalf("scenario %d only reached WASM execution %d times (want >= 50)", s, wasmExecs[s])
 		}
