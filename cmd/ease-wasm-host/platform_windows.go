@@ -3,6 +3,7 @@
 package main
 
 import (
+	"os"
 	"runtime"
 	"sync"
 	"syscall"
@@ -18,6 +19,10 @@ var (
 	kernel32 = syscall.NewLazyDLL("kernel32.dll")
 
 	procGetModuleHandleW   = kernel32.NewProc("GetModuleHandleW")
+	procGetStdHandle       = kernel32.NewProc("GetStdHandle")
+	procGetFileType        = kernel32.NewProc("GetFileType")
+	procAttachConsole      = kernel32.NewProc("AttachConsole")
+	procMessageBoxW        = user32.NewProc("MessageBoxW")
 	procRegisterClassExW   = user32.NewProc("RegisterClassExW")
 	procCreateWindowExW    = user32.NewProc("CreateWindowExW")
 	procShowWindow         = user32.NewProc("ShowWindow")
@@ -71,6 +76,13 @@ const (
 	csOwnDC      = 0x0020
 	dibRGBColors = 0
 	srcCopy      = 0x00CC0020
+
+	stdOutputHandle     = ^uintptr(10) // STD_OUTPUT_HANDLE (-11)
+	stdErrorHandle      = ^uintptr(11) // STD_ERROR_HANDLE (-12)
+	attachParentProcess = ^uintptr(0)  // ATTACH_PARENT_PROCESS (-1)
+	fileTypeUnknown     = 0
+	mbOK                = 0x00000000
+	mbIconError         = 0x00000010
 
 	vkBack   = 0x08
 	vkTab    = 0x09
@@ -178,6 +190,44 @@ var (
 	winClassAtom    uintptr
 	winClassErr     error
 )
+
+func hasValidStdHandle(stdHandle uintptr) bool {
+	h, _, _ := procGetStdHandle.Call(stdHandle)
+	if h == 0 || h == uintptr(syscall.InvalidHandle) {
+		return false
+	}
+	ft, _, _ := procGetFileType.Call(h)
+	return ft != fileTypeUnknown
+}
+
+func initPlatformConsole() bool {
+	hasStdout := hasValidStdHandle(stdOutputHandle)
+	hasStderr := hasValidStdHandle(stdErrorHandle)
+	if !hasStdout || !hasStderr {
+		attached, _, _ := procAttachConsole.Call(attachParentProcess)
+		if attached != 0 {
+			if conOut, err := os.OpenFile("CONOUT$", os.O_WRONLY, 0); err == nil {
+				if !hasStdout {
+					os.Stdout = conOut
+				}
+				if !hasStderr {
+					os.Stderr = conOut
+					hasStderr = true
+				}
+			}
+		}
+	}
+	return hasStderr
+}
+
+func showPlatformErrorDialog(title, msg string) {
+	_, _, _ = procMessageBoxW.Call(
+		0,
+		uintptr(unsafe.Pointer(utf16Ptr(msg))),
+		uintptr(unsafe.Pointer(utf16Ptr(title))),
+		mbOK|mbIconError,
+	)
+}
 
 func newNativePlatformHost() platformHost {
 	return &windowsPlatformHost{

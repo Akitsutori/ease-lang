@@ -206,8 +206,39 @@ func (b *rollingBuffer) Bytes() []byte {
 	return out[skip:]
 }
 
+var hostHasStderr = true
+
+func shouldShowErrorDialog(hasStderr bool, exitCode int, errMsg string, getenv func(string) string) bool {
+	if exitCode == 0 || strings.TrimSpace(errMsg) == "" {
+		return false
+	}
+	if hasStderr {
+		return false
+	}
+	if getenv != nil {
+		if strings.TrimSpace(getenv("EASE_WASM_HEADLESS_FRAMES")) != "" {
+			return false
+		}
+		if strings.TrimSpace(getenv("EASE_NO_ERROR_DIALOG")) == "1" {
+			return false
+		}
+	}
+	return true
+}
+
+func maybeShowErrorDialog(hasStderr bool, exitCode int, errMsg string, getenv func(string) string, showFn func(title, msg string)) {
+	if !shouldShowErrorDialog(hasStderr, exitCode, errMsg, getenv) {
+		return
+	}
+	if showFn != nil {
+		showFn("Ease Runtime Error", errMsg)
+	}
+}
+
 func panicRuntimeError(msg string) {
-	fmt.Fprintf(os.Stderr, "RuntimeError: %s\n", msg)
+	full := "RuntimeError: " + msg
+	fmt.Fprintln(os.Stderr, full)
+	maybeShowErrorDialog(hostHasStderr, 1, full, os.Getenv, showPlatformErrorDialog)
 	os.Exit(1)
 }
 
@@ -328,7 +359,7 @@ func readWasmList(mod api.Module, listPtr uint32) []uint64 {
 	return out
 }
 
-func run(wasmBytes []byte) (exitCode int) {
+func run(wasmBytes []byte) (exitCode int, lastErrMsg string) {
 	ctx := context.Background()
 	rt := wazero.NewRuntimeWithConfig(ctx, wazero.NewRuntimeConfigCompiler())
 	defer func() { _ = rt.Close(ctx) }()
@@ -346,7 +377,9 @@ func run(wasmBytes []byte) (exitCode int) {
 		}
 	}
 	panicHost := func(msg string) {
-		fmt.Fprintf(os.Stderr, "RuntimeError: %s\n", msg)
+		full := "RuntimeError: " + msg
+		lastErrMsg = full
+		fmt.Fprintln(os.Stderr, full)
 		exitHost(1)
 	}
 
@@ -840,41 +873,46 @@ func run(wasmBytes []byte) (exitCode int) {
 				panicHost("Exit message cannot be empty; pass a message or 'system:exit system.ok'")
 				return
 			}
+			lastErrMsg = msg
 			fmt.Fprintln(os.Stderr, msg)
 			exitHost(1)
 		}).
 		Export("sys_exit_msg").
 		Instantiate(ctx)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Failed to instantiate env host module: %v\n", err)
-		return 1
+		lastErrMsg = fmt.Sprintf("Failed to instantiate env host module: %v", err)
+		fmt.Fprintln(os.Stderr, lastErrMsg)
+		return 1, lastErrMsg
 	}
 
 	mod, err := rt.Instantiate(ctx, wasmBytes)
 	if err != nil {
 		if hostExited {
-			return hostExitCode
+			return hostExitCode, lastErrMsg
 		}
-		fmt.Fprintf(os.Stderr, "Failed to instantiate embedded wasm module: %v\n", err)
-		return 1
+		lastErrMsg = fmt.Sprintf("Failed to instantiate embedded wasm module: %v", err)
+		fmt.Fprintln(os.Stderr, lastErrMsg)
+		return 1, lastErrMsg
 	}
 	activeMod = mod
 
 	initFn := mod.ExportedFunction("ease_init")
 	if initFn == nil {
-		fmt.Fprintln(os.Stderr, "Embedded wasm module missing 'ease_init' export")
-		return 1
+		lastErrMsg = "Embedded wasm module missing 'ease_init' export"
+		fmt.Fprintln(os.Stderr, lastErrMsg)
+		return 1, lastErrMsg
 	}
 	res, err := initFn.Call(ctx)
 	if err != nil {
 		if hostExited {
-			return hostExitCode
+			return hostExitCode, lastErrMsg
 		}
-		fmt.Fprintf(os.Stderr, "Execution failed: %v\n", err)
-		return 1
+		lastErrMsg = fmt.Sprintf("Execution failed: %v", err)
+		fmt.Fprintln(os.Stderr, lastErrMsg)
+		return 1, lastErrMsg
 	}
 	if hostExited {
-		return hostExitCode
+		return hostExitCode, lastErrMsg
 	}
 	if len(res) > 0 && res[0] != 0 {
 		stepFn := mod.ExportedFunction("ease_step")
@@ -884,13 +922,14 @@ func run(wasmBytes []byte) (exitCode int) {
 			sRes, sErr := stepFn.Call(ctx)
 			if sErr != nil {
 				if hostExited {
-					return hostExitCode
+					return hostExitCode, lastErrMsg
 				}
-				fmt.Fprintf(os.Stderr, "Execution failed: %v\n", sErr)
-				return 1
+				lastErrMsg = fmt.Sprintf("Execution failed: %v", sErr)
+				fmt.Fprintln(os.Stderr, lastErrMsg)
+				return 1, lastErrMsg
 			}
 			if hostExited {
-				return hostExitCode
+				return hostExitCode, lastErrMsg
 			}
 			host.PresentIfDirty(canvas)
 			if len(sRes) == 0 || sRes[0] == 0 {
@@ -923,19 +962,27 @@ func run(wasmBytes []byte) (exitCode int) {
 		hh.drainAudioBlock()
 		fmt.Fprintf(os.Stderr, "EASE_AUDIO_PEAK=%d\n", hh.peakAbs)
 	}
-	return 0
+	return 0, ""
 }
 
 func main() {
+	hostHasStderr = initPlatformConsole()
+
 	exePath, err := os.Executable()
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Failed to locate executable: %v\n", err)
+		msg := fmt.Sprintf("Failed to locate executable: %v", err)
+		fmt.Fprintln(os.Stderr, msg)
+		maybeShowErrorDialog(hostHasStderr, 2, msg, os.Getenv, showPlatformErrorDialog)
 		os.Exit(2)
 	}
 	wasmBytes, ok := extractEmbeddedWasm(exePath)
 	if !ok {
-		fmt.Fprintln(os.Stderr, "No embedded Ease Wasm payload found (missing EASE_WASM_V1 trailer)")
+		msg := "No embedded Ease Wasm payload found (missing EASE_WASM_V1 trailer)"
+		fmt.Fprintln(os.Stderr, msg)
+		maybeShowErrorDialog(hostHasStderr, 2, msg, os.Getenv, showPlatformErrorDialog)
 		os.Exit(2)
 	}
-	os.Exit(run(wasmBytes))
+	exitCode, errMsg := run(wasmBytes)
+	maybeShowErrorDialog(hostHasStderr, exitCode, errMsg, os.Getenv, showPlatformErrorDialog)
+	os.Exit(exitCode)
 }

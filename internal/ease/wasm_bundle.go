@@ -102,14 +102,20 @@ func ensureWasmHostStub() ([]byte, error) {
 		if runtime.GOOS == "windows" {
 			ext = ".exe"
 		}
-		cachedPath := filepath.Join(os.TempDir(), fmt.Sprintf("ease-wasm-host-%s-%s-%s%s", Version, runtime.GOOS, runtime.GOARCH, ext))
-		cmd := exec.Command("go", "build", "-trimpath", "-ldflags=-s -w", "-o", cachedPath, "./cmd/ease-wasm-host")
+		tmpDir, err := os.MkdirTemp("", "ease-wasm-host-*")
+		if err != nil {
+			wasmHostStubErr = fmt.Errorf("create temp dir for ease-wasm-host stub: %w", err)
+			return
+		}
+		defer func() { _ = os.RemoveAll(tmpDir) }()
+		stubPath := filepath.Join(tmpDir, "ease-wasm-host"+ext)
+		cmd := exec.Command("go", "build", "-trimpath", "-ldflags=-s -w", "-o", stubPath, "./cmd/ease-wasm-host")
 		cmd.Dir = repoRoot
 		if out, buildErr := cmd.CombinedOutput(); buildErr != nil {
 			wasmHostStubErr = fmt.Errorf("build ease-wasm-host stub: %w\n%s", buildErr, string(out))
 			return
 		}
-		data, err := os.ReadFile(cachedPath)
+		data, err := os.ReadFile(stubPath)
 		if err != nil {
 			wasmHostStubErr = fmt.Errorf("read built ease-wasm-host stub: %w", err)
 			return

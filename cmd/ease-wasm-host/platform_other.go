@@ -2,6 +2,12 @@
 
 package main
 
+func initPlatformConsole() bool {
+	return true
+}
+
+func showPlatformErrorDialog(title, msg string) {}
+
 func newNativePlatformHost() platformHost {
 	return &noopPlatformHost{}
 }
