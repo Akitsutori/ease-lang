@@ -47,11 +47,11 @@ func (v *typeValidator) unionContainsOnlyBaseType(variants []resolvedUnionVarian
 	for _, vr := range variants {
 		switch base {
 		case "number":
-			if vr.kind != variantNumberLit && vr.kind != variantNumberRange && !(vr.kind == variantBaseType && vr.baseType == "number") {
+			if vr.kind != variantNumberLit && vr.kind != variantNumberRange && (vr.kind != variantBaseType || vr.baseType != "number") {
 				return false
 			}
 		case "text":
-			if vr.kind != variantStringLit && vr.kind != variantTextPattern && !(vr.kind == variantBaseType && vr.baseType == "text") {
+			if vr.kind != variantStringLit && vr.kind != variantTextPattern && (vr.kind != variantBaseType || vr.baseType != "text") {
 				return false
 			}
 		default:

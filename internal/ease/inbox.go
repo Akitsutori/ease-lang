@@ -416,16 +416,6 @@ func (rt *runtimeLifecycle) ActiveWorkerCount() int64 {
 	return rt.activeWorkers.Load()
 }
 
-func (rt *runtimeLifecycle) getListener(id string) (*netListenerHandle, bool) {
-	if rt == nil || id == "" {
-		return nil, false
-	}
-	rt.mu.Lock()
-	h, ok := rt.listeners[id]
-	rt.mu.Unlock()
-	return h, ok
-}
-
 func (rt *runtimeLifecycle) closeListener(id string) {
 	if rt == nil || id == "" {
 		return

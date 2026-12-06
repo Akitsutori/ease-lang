@@ -181,9 +181,9 @@ func (c *Canvas) Clear(col rgba) {
 	c.dirty = true
 }
 
-func clampInt(v, lo, hi int) int {
-	if v < lo {
-		return lo
+func clampNonNeg(v, hi int) int {
+	if v < 0 {
+		return 0
 	}
 	if v > hi {
 		return hi
@@ -195,10 +195,10 @@ func (c *Canvas) FillRect(x, y, w, h float64, col rgba) {
 	if w <= 0 || h <= 0 || col.A == 0 {
 		return
 	}
-	x0 := clampInt(int(math.Floor(x)), 0, c.Width)
-	y0 := clampInt(int(math.Floor(y)), 0, c.Height)
-	x1 := clampInt(int(math.Ceil(x+w)), 0, c.Width)
-	y1 := clampInt(int(math.Ceil(y+h)), 0, c.Height)
+	x0 := clampNonNeg(int(math.Floor(x)), c.Width)
+	y0 := clampNonNeg(int(math.Floor(y)), c.Height)
+	x1 := clampNonNeg(int(math.Ceil(x+w)), c.Width)
+	y1 := clampNonNeg(int(math.Ceil(y+h)), c.Height)
 	for py := y0; py < y1; py++ {
 		for px := x0; px < x1; px++ {
 			c.blendPixel(px, py, col)
@@ -230,10 +230,10 @@ func (c *Canvas) FillCircle(cx, cy, r float64, col rgba) {
 	if r <= 0 || col.A == 0 {
 		return
 	}
-	x0 := clampInt(int(math.Floor(cx-r)), 0, c.Width)
-	y0 := clampInt(int(math.Floor(cy-r)), 0, c.Height)
-	x1 := clampInt(int(math.Ceil(cx+r)), 0, c.Width)
-	y1 := clampInt(int(math.Ceil(cy+r)), 0, c.Height)
+	x0 := clampNonNeg(int(math.Floor(cx-r)), c.Width)
+	y0 := clampNonNeg(int(math.Floor(cy-r)), c.Height)
+	x1 := clampNonNeg(int(math.Ceil(cx+r)), c.Width)
+	y1 := clampNonNeg(int(math.Ceil(cy+r)), c.Height)
 	r2 := r * r
 	for py := y0; py < y1; py++ {
 		dy := float64(py) + 0.5 - cy
@@ -262,10 +262,10 @@ func (c *Canvas) StrokeCircle(cx, cy, r, stroke float64, col rgba) {
 	}
 	rOut2 := rOut * rOut
 	rIn2 := rIn * rIn
-	x0 := clampInt(int(math.Floor(cx-rOut)), 0, c.Width)
-	y0 := clampInt(int(math.Floor(cy-rOut)), 0, c.Height)
-	x1 := clampInt(int(math.Ceil(cx+rOut)), 0, c.Width)
-	y1 := clampInt(int(math.Ceil(cy+rOut)), 0, c.Height)
+	x0 := clampNonNeg(int(math.Floor(cx-rOut)), c.Width)
+	y0 := clampNonNeg(int(math.Floor(cy-rOut)), c.Height)
+	x1 := clampNonNeg(int(math.Ceil(cx+rOut)), c.Width)
+	y1 := clampNonNeg(int(math.Ceil(cy+rOut)), c.Height)
 	for py := y0; py < y1; py++ {
 		dy := float64(py) + 0.5 - cy
 		dy2 := dy * dy
@@ -294,10 +294,10 @@ func (c *Canvas) DrawLine(x1, y1, x2, y2, width float64, col rgba) {
 	maxX := math.Max(x1, x2) + half + 1
 	maxY := math.Max(y1, y2) + half + 1
 
-	x0 := clampInt(int(math.Floor(minX)), 0, c.Width)
-	y0 := clampInt(int(math.Floor(minY)), 0, c.Height)
-	xEnd := clampInt(int(math.Ceil(maxX)), 0, c.Width)
-	yEnd := clampInt(int(math.Ceil(maxY)), 0, c.Height)
+	x0 := clampNonNeg(int(math.Floor(minX)), c.Width)
+	y0 := clampNonNeg(int(math.Floor(minY)), c.Height)
+	xEnd := clampNonNeg(int(math.Ceil(maxX)), c.Width)
+	yEnd := clampNonNeg(int(math.Ceil(maxY)), c.Height)
 
 	vx := x2 - x1
 	vy := y2 - y1
@@ -350,10 +350,10 @@ func (c *Canvas) FillTriangle(x1, y1, x2, y2, x3, y3 float64, col rgba) {
 	maxX := math.Max(x1, math.Max(x2, x3))
 	maxY := math.Max(y1, math.Max(y2, y3))
 
-	x0 := clampInt(int(math.Floor(minX)), 0, c.Width)
-	y0 := clampInt(int(math.Floor(minY)), 0, c.Height)
-	xEnd := clampInt(int(math.Ceil(maxX)), 0, c.Width)
-	yEnd := clampInt(int(math.Ceil(maxY)), 0, c.Height)
+	x0 := clampNonNeg(int(math.Floor(minX)), c.Width)
+	y0 := clampNonNeg(int(math.Floor(minY)), c.Height)
+	xEnd := clampNonNeg(int(math.Ceil(maxX)), c.Width)
+	yEnd := clampNonNeg(int(math.Ceil(maxY)), c.Height)
 
 	for py := y0; py < yEnd; py++ {
 		cy := float64(py) + 0.5

@@ -30,7 +30,7 @@ func loadStdModuleSource(name string) (string, error) {
 	return string(raw), nil
 }
 
-func resolveProgramImports(prog *Program, source string, seen map[string]bool) error {
+func resolveProgramImports(prog *Program, source string) error {
 	for _, imp := range prog.Imports {
 		if imp.IsFileImport || imp.ModuleProg != nil {
 			continue

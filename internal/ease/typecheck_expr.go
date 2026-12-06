@@ -1313,8 +1313,8 @@ func (v *typeValidator) checkExpr(e Expr) error {
 					"Use 'include', 'exclude', or 'merge' for set and bag operations.",
 				)
 			}
-			leftBadElem := leftSt.listElemType != "" && !v.isNumericElemType(leftSt.listElemType) && !(leftSt.listElemType == "any" && leftSt.fromParam)
-			rightBadElem := rightSt.listElemType != "" && !v.isNumericElemType(rightSt.listElemType) && !(rightSt.listElemType == "any" && rightSt.fromParam)
+			leftBadElem := leftSt.listElemType != "" && !v.isNumericElemType(leftSt.listElemType) && (leftSt.listElemType != "any" || !leftSt.fromParam)
+			rightBadElem := rightSt.listElemType != "" && !v.isNumericElemType(rightSt.listElemType) && (rightSt.listElemType != "any" || !rightSt.fromParam)
 			if leftBadElem || rightBadElem {
 				if ex.Op == "+" {
 					return newError(
@@ -1649,11 +1649,12 @@ func (v *typeValidator) checkExpr(e Expr) error {
 		if !v.inErrorTestExpr && baseSt.listElemType != "" {
 			cKind := baseSt.effectiveContainerKind()
 			hint := "Use 'update <seq> <pos> <val>' for positional sequence updates; 'with' is exclusively for 'def' records."
-			if cKind == "set" || cKind == "bag" {
+			switch cKind {
+			case "set", "bag":
 				hint = "Use 'include' or 'exclude' to modify a set or bag, or 'update <c> [where ...] with ...' for record fields."
-			} else if cKind == "map" {
+			case "map":
 				hint = "Use 'insert <map> <key> <val>' or 'update <map> <key> <val>' to modify a map; 'with' is exclusively for 'def' records."
-			} else if cKind == "grid" {
+			case "grid":
 				hint = "Use 'update <grid> <x> <y> <val>' to update a cell; 'with' is exclusively for 'def' records."
 			}
 			return newError(
@@ -2022,9 +2023,10 @@ func (v *typeValidator) checkExpr(e Expr) error {
 						case variantStringLit:
 							hasText = true
 						case variantBaseType:
-							if uv.baseType == "number" {
+							switch uv.baseType {
+							case "number":
 								hasNum = true
-							} else if uv.baseType == "text" {
+							case "text":
 								hasText = true
 							}
 						}

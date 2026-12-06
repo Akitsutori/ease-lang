@@ -299,12 +299,12 @@ func (wc *wasmCompiler) emitVectorBinaryExpr(c *wasmCodeBuf, ex *BinaryExpr, lt,
 	c.i32Const(0)
 	c.localSet(iLocal)
 
-	c.block(wasmBlockVoid)
-	c.loop(wasmBlockVoid)
+	c.block()
+	c.loop()
 	c.localGet(iLocal)
 	c.localGet(nLocal)
 	c.op(opI32GeS)
-	c.brIf(1)
+	c.brIf()
 
 	c.localGet(outList)
 	if leftIsList {
@@ -461,12 +461,12 @@ func (wc *wasmCompiler) emitGridBinaryExpr(c *wasmCodeBuf, ex *BinaryExpr, lt, r
 	c.i32Const(0)
 	c.localSet(iLocal)
 
-	c.block(wasmBlockVoid)
-	c.loop(wasmBlockVoid)
+	c.block()
+	c.loop()
 	c.localGet(iLocal)
 	c.localGet(totalL)
 	c.op(opI32GeS)
-	c.brIf(1)
+	c.brIf()
 
 	c.localGet(outData)
 	c.localGet(iLocal)

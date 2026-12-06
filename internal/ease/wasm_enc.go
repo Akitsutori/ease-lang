@@ -266,17 +266,17 @@ func (c *wasmCodeBuf) br(depth uint32) {
 	c.b = appendULEB128(c.b, depth)
 }
 
-func (c *wasmCodeBuf) brIf(depth uint32) {
+func (c *wasmCodeBuf) brIf() {
 	c.b = append(c.b, opBrIf)
-	c.b = appendULEB128(c.b, depth)
+	c.b = appendULEB128(c.b, 1)
 }
 
-func (c *wasmCodeBuf) block(blockType byte) {
-	c.b = append(c.b, opBlock, blockType)
+func (c *wasmCodeBuf) block() {
+	c.b = append(c.b, opBlock, wasmBlockVoid)
 }
 
-func (c *wasmCodeBuf) loop(blockType byte) {
-	c.b = append(c.b, opLoop, blockType)
+func (c *wasmCodeBuf) loop() {
+	c.b = append(c.b, opLoop, wasmBlockVoid)
 }
 
 func (c *wasmCodeBuf) ifOp(blockType byte) {
@@ -364,10 +364,10 @@ func bytesEqual(a, b []byte) bool {
 	return true
 }
 
-func (m *wasmModule) addImportFunc(mod, name string, params, results []byte) uint32 {
+func (m *wasmModule) addImportFunc(name string, params, results []byte) uint32 {
 	tIdx := m.addType(params, results)
 	fnIdx := uint32(len(m.imports))
-	m.imports = append(m.imports, wasmImport{module: mod, name: name, typeIdx: tIdx})
+	m.imports = append(m.imports, wasmImport{module: "env", name: name, typeIdx: tIdx})
 	return fnIdx
 }
 
@@ -384,9 +384,9 @@ func (m *wasmModule) setFuncBody(fnIdx uint32, locals []byte, code []byte) {
 	m.funcs[localIdx].code = code
 }
 
-func (m *wasmModule) addGlobal(valType byte, mutable bool, initOp byte, initVal int64) uint32 {
+func (m *wasmModule) addGlobal(valType byte, initOp byte) uint32 {
 	idx := uint32(len(m.globals))
-	m.globals = append(m.globals, wasmGlobal{valType: valType, mutable: mutable, initOp: initOp, initVal: initVal})
+	m.globals = append(m.globals, wasmGlobal{valType: valType, mutable: true, initOp: initOp, initVal: 0})
 	return idx
 }
 

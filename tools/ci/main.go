@@ -9,6 +9,7 @@ import (
 	goast "go/ast"
 	goparser "go/parser"
 	"go/token"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -37,8 +38,8 @@ func main() {
 	if err != nil {
 		fatalf("locate repo root: %v", err)
 	}
-	if err := os.Chdir(root); err != nil {
-		fatalf("chdir to repo root: %v", err)
+	if chErr := os.Chdir(root); chErr != nil {
+		fatalf("chdir to repo root: %v", chErr)
 	}
 
 	totalSteps := 8
@@ -52,12 +53,18 @@ func main() {
 	}
 
 	// 1. Formatting & Static Analysis
-	banner("Formatting (gofmt) & Static Analysis (go vet)")
+	banner("Formatting (gofmt) & Static Analysis (go vet, go mod tidy, gopls, staticcheck, tools/lint)")
 	unformatted := runCapture("gofmt", "-l", "./cmd", "./internal", "./editors", "./tools", "./tests/benchmark")
 	if strings.TrimSpace(unformatted) != "" {
 		fatalf("unformatted Go files (run gofmt -w):\n%s", unformatted)
 	}
 	runStream("go", "vet", "./...")
+	if tidyDiff := runCapture("go", "mod", "tidy", "-diff"); strings.TrimSpace(tidyDiff) != "" {
+		fatalf("go.mod / go.sum are not tidy (run go mod tidy):\n%s", tidyDiff)
+	}
+	runGoplsCheck()
+	runStaticcheck()
+	runEaseLint()
 
 	// 2. Go Unit & Integration Tests
 	banner("Go Unit & Integration Tests")
@@ -75,8 +82,8 @@ func main() {
 		fatalf("create temp stub file: %v", err)
 	}
 	rawStubPath := rawStubFile.Name()
-	rawStubFile.Close()
-	defer os.Remove(rawStubPath)
+	_ = rawStubFile.Close()
+	defer func() { _ = os.Remove(rawStubPath) }()
 
 	runStream("go", "build", "-trimpath", "-ldflags=-s -w", "-o", rawStubPath, "./cmd/ease-wasm-host")
 
@@ -85,27 +92,27 @@ func main() {
 		fatalf("read raw wasm host stub: %v", err)
 	}
 	gzStubPath := filepath.Join("internal", "ease", "wasm_host_stub.bin.gz")
-	defer os.Remove(gzStubPath)
+	defer func() { _ = os.Remove(gzStubPath) }()
 	gzFile, err := os.Create(gzStubPath)
 	if err != nil {
 		fatalf("create %s: %v", gzStubPath, err)
 	}
 	gw, err := gzip.NewWriterLevel(gzFile, gzip.BestCompression)
 	if err != nil {
-		gzFile.Close()
+		_ = gzFile.Close()
 		fatalf("create gzip writer: %v", err)
 	}
-	if _, err := gw.Write(rawStubBytes); err != nil {
-		gw.Close()
-		gzFile.Close()
-		fatalf("gzip wasm host stub: %v", err)
+	if _, wErr := gw.Write(rawStubBytes); wErr != nil {
+		_ = gw.Close()
+		_ = gzFile.Close()
+		fatalf("gzip wasm host stub: %v", wErr)
 	}
-	if err := gw.Close(); err != nil {
-		gzFile.Close()
-		fatalf("close gzip writer: %v", err)
+	if cErr := gw.Close(); cErr != nil {
+		_ = gzFile.Close()
+		fatalf("close gzip writer: %v", cErr)
 	}
-	if err := gzFile.Close(); err != nil {
-		fatalf("close %s: %v", gzStubPath, err)
+	if cErr := gzFile.Close(); cErr != nil {
+		fatalf("close %s: %v", gzStubPath, cErr)
 	}
 	gzInfo, err := os.Stat(gzStubPath)
 	if err != nil {
@@ -132,7 +139,7 @@ func main() {
 	// 4. Ease Feature & Conformance Tests
 	banner("Ease Feature & Conformance Tests")
 	testFiles := trackedEaseFiles("tests")
-	if _, err := os.Stat(filepath.Join("tests", "conformance")); err == nil {
+	if _, statErr := os.Stat(filepath.Join("tests", "conformance")); statErr == nil {
 		testFiles = append(testFiles, trackedEaseFiles(filepath.Join("tests", "conformance"))...)
 	}
 	if len(testFiles) == 0 {
@@ -189,7 +196,7 @@ func main() {
 	if err != nil {
 		fatalf("create temp dir: %v", err)
 	}
-	defer os.RemoveAll(tmpDir)
+	defer func() { _ = os.RemoveAll(tmpDir) }()
 
 	helloName := "hello"
 	if runtime.GOOS == "windows" {
@@ -511,6 +518,137 @@ func runCapture(name string, args ...string) string {
 		fatalf("command failed (%s %s): %v\n%s", name, strings.Join(args, " "), err, out.String())
 	}
 	return out.String()
+}
+
+func runGoplsCheck() {
+	goplsBin := findToolBinary("gopls")
+	if goplsBin == "" {
+		fmt.Println("  note: gopls not found in PATH or GOPATH/bin (install via: go install golang.org/x/tools/gopls@latest); skipping gopls check")
+		return
+	}
+
+	roots := []string{"cmd", "internal", "editors", "tools", "tests/benchmark"}
+	var goFiles []string
+	for _, root := range roots {
+		if _, err := os.Stat(root); err != nil {
+			continue
+		}
+		err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if !d.IsDir() && strings.HasSuffix(d.Name(), ".go") {
+				goFiles = append(goFiles, path)
+			}
+			return nil
+		})
+		if err != nil {
+			fatalf("walk %s for Go files: %v", root, err)
+		}
+	}
+	sort.Strings(goFiles)
+	if len(goFiles) == 0 {
+		return
+	}
+
+	cacheDir, err := os.MkdirTemp("", "ease-gopls-cache-*")
+	if err != nil {
+		fatalf("create temp dir for gopls: %v", err)
+	}
+	defer func() { _ = os.RemoveAll(cacheDir) }()
+
+	args := append([]string{"check"}, goFiles...)
+	cmd := exec.Command(goplsBin, args...)
+	cmd.Env = append(os.Environ(),
+		"LOCALAPPDATA="+cacheDir,
+		"APPDATA="+cacheDir,
+		"XDG_CACHE_HOME="+cacheDir,
+		"XDG_CONFIG_HOME="+cacheDir,
+	)
+	var out bytes.Buffer
+	cmd.Stdout = &out
+	cmd.Stderr = &out
+	runErr := cmd.Run()
+	if runErr != nil || strings.TrimSpace(out.String()) != "" {
+		fatalf("gopls check failed (%v):\n%s", runErr, out.String())
+	}
+	fmt.Printf("  gopls check passed (%d Go files)\n", len(goFiles))
+}
+
+func runStaticcheck() {
+	cacheDir, err := os.MkdirTemp("", "ease-staticcheck-cache-*")
+	if err != nil {
+		fatalf("create temp dir for staticcheck: %v", err)
+	}
+	defer func() { _ = os.RemoveAll(cacheDir) }()
+
+	var cmd *exec.Cmd
+	if scBin := findToolBinary("staticcheck"); scBin != "" {
+		cmd = exec.Command(scBin, "-checks=all,-ST*", "./...")
+	} else {
+		cmd = exec.Command("go", "run", "honnef.co/go/tools/cmd/staticcheck@latest", "-checks=all,-ST*", "./...")
+	}
+	cmd.Env = append(os.Environ(),
+		"LOCALAPPDATA="+cacheDir,
+		"APPDATA="+cacheDir,
+		"XDG_CACHE_HOME="+cacheDir,
+		"XDG_CONFIG_HOME="+cacheDir,
+	)
+	var out bytes.Buffer
+	cmd.Stdout = &out
+	cmd.Stderr = &out
+	if runErr := cmd.Run(); runErr != nil || strings.TrimSpace(out.String()) != "" {
+		fatalf("staticcheck failed (%v):\n%s", runErr, out.String())
+	}
+	fmt.Println("  staticcheck passed (-checks=all,-ST*)")
+}
+
+func runEaseLint() {
+	tmpDir, err := os.MkdirTemp("", "ease-lint-bin-*")
+	if err != nil {
+		fatalf("create temp dir for tools/lint: %v", err)
+	}
+	defer func() { _ = os.RemoveAll(tmpDir) }()
+
+	lintBin := filepath.Join(tmpDir, "ease-lint")
+	if runtime.GOOS == "windows" {
+		lintBin += ".exe"
+	}
+	buildCmd := exec.Command("go", "build", "-C", filepath.Join("tools", "lint"), "-o", lintBin, ".")
+	var buildOut bytes.Buffer
+	buildCmd.Stdout = &buildOut
+	buildCmd.Stderr = &buildOut
+	if bErr := buildCmd.Run(); bErr != nil {
+		fatalf("build tools/lint failed (%v):\n%s", bErr, buildOut.String())
+	}
+
+	lintCmd := exec.Command(lintBin, "./...")
+	var lintOut bytes.Buffer
+	lintCmd.Stdout = &lintOut
+	lintCmd.Stderr = &lintOut
+	if lErr := lintCmd.Run(); lErr != nil || strings.TrimSpace(lintOut.String()) != "" {
+		fatalf("tools/lint failed (%v):\n%s", lErr, lintOut.String())
+	}
+	fmt.Println("  tools/lint passed (SA*/S*/QF*/unparam/errcheck/nilness/shadow/scannererr/copylock/lostcancel/unusedresult)")
+}
+
+func findToolBinary(name string) string {
+	if p, err := exec.LookPath(name); err == nil {
+		return p
+	}
+	gopath := strings.TrimSpace(runCapture("go", "env", "GOPATH"))
+	if gopath == "" {
+		return ""
+	}
+	exeName := name
+	if runtime.GOOS == "windows" {
+		exeName += ".exe"
+	}
+	candidate := filepath.Join(gopath, "bin", exeName)
+	if _, err := os.Stat(candidate); err == nil {
+		return candidate
+	}
+	return ""
 }
 
 func fatalf(format string, args ...any) {

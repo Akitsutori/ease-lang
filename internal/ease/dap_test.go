@@ -38,7 +38,8 @@ func startTestDAPSession(t *testing.T) (*testDAPClient, func()) {
 	cleanup := func() {
 		_ = inW.Close()
 		select {
-		case <-done:
+		case err := <-done:
+			_ = err
 		case <-time.After(3 * time.Second):
 			t.Fatalf("DAP server did not exit cleanly")
 		}

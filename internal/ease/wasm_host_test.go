@@ -20,7 +20,7 @@ func readPESubsystem(t *testing.T, exePath string) uint16 {
 	if err != nil {
 		t.Fatalf("pe.Open(%s): %v", exePath, err)
 	}
-	defer pf.Close()
+	defer func() { _ = pf.Close() }()
 	switch oh := pf.OptionalHeader.(type) {
 	case *pe.OptionalHeader64:
 		return oh.Subsystem
@@ -63,8 +63,8 @@ func TestWasmExeBuildAndRun(t *testing.T) {
 				t.Fatalf("read %s: %v", tc.relPath, err)
 			}
 			outExe := filepath.Join(tmpDir, tc.name+ext)
-			if err := BuildWasmExeFromFile(string(src), tc.relPath, outExe); err != nil {
-				t.Fatalf("BuildWasmExeFromFile failed: %v", err)
+			if bErr := BuildWasmExeFromFile(string(src), tc.relPath, outExe); bErr != nil {
+				t.Fatalf("BuildWasmExeFromFile failed: %v", bErr)
 			}
 			info, err := os.Stat(outExe)
 			if err != nil {
@@ -154,8 +154,8 @@ say "{size xs}|{first xs}|{last xs}|{sum xs}"
 		}
 
 		outExe := filepath.Join(tmpDir, "cow_test"+ext)
-		if err := BuildWasmExeFromFile(src, "", outExe); err != nil {
-			t.Fatalf("BuildWasmExeFromFile failed: %v", err)
+		if bErr := BuildWasmExeFromFile(src, "", outExe); bErr != nil {
+			t.Fatalf("BuildWasmExeFromFile failed: %v", bErr)
 		}
 		var wasmOut, wasmErr bytes.Buffer
 		cmd := exec.Command(outExe)
@@ -192,8 +192,8 @@ say "{slice txt 2 5}|{slice txt -3 2}|{slice txt 5 99}|{slice txt 4 2}"
 		}
 
 		outExe := filepath.Join(tmpDir, "utf8_test"+ext)
-		if err := BuildWasmExeFromFile(src, "", outExe); err != nil {
-			t.Fatalf("BuildWasmExeFromFile failed: %v", err)
+		if bErr := BuildWasmExeFromFile(src, "", outExe); bErr != nil {
+			t.Fatalf("BuildWasmExeFromFile failed: %v", bErr)
 		}
 		var wasmOut, wasmErr bytes.Buffer
 		cmd := exec.Command(outExe)
@@ -268,8 +268,8 @@ joined = join system.arguments ","
 say "{size system.arguments}|{joined}|{port}|{region}|{size filtered}"
 `
 		outExe := filepath.Join(tmpDir, "sys_args_env"+ext)
-		if err := BuildWasmExeFromFile(src, "", outExe); err != nil {
-			t.Fatalf("BuildWasmExeFromFile failed: %v", err)
+		if bErr := BuildWasmExeFromFile(src, "", outExe); bErr != nil {
+			t.Fatalf("BuildWasmExeFromFile failed: %v", bErr)
 		}
 		var stdout, stderr bytes.Buffer
 		cmd := exec.Command(outExe, "--port", "8080", "alpha")
@@ -411,8 +411,8 @@ after_remove = load "` + txtPath + `" or "removed"
 say "{loaded_txt}|{size loaded_bytes}|{first loaded_bytes}|{last loaded_bytes}|{fb_missing}|{fb_dir}|{after_remove}"
 `
 		outExe := filepath.Join(tmpDir, "file_io_ask"+ext)
-		if err := BuildWasmExeFromFile(src, "", outExe); err != nil {
-			t.Fatalf("BuildWasmExeFromFile failed: %v", err)
+		if bErr := BuildWasmExeFromFile(src, "", outExe); bErr != nil {
+			t.Fatalf("BuildWasmExeFromFile failed: %v", bErr)
 		}
 		var stdout, stderr bytes.Buffer
 		cmd := exec.Command(outExe)
@@ -475,8 +475,8 @@ vb = get m5 "b"
 say "{size m5}|{vb}|{total}|{size ks}|{has_c}|{has_a}"
 `
 		outExe := filepath.Join(tmpDir, "map_ops"+ext)
-		if err := BuildWasmExeFromFile(src, "", outExe); err != nil {
-			t.Fatalf("BuildWasmExeFromFile failed: %v", err)
+		if bErr := BuildWasmExeFromFile(src, "", outExe); bErr != nil {
+			t.Fatalf("BuildWasmExeFromFile failed: %v", bErr)
 		}
 		var stdout, stderr bytes.Buffer
 		cmd := exec.Command(outExe)
@@ -505,8 +505,8 @@ func TestWasmExeSetSwarmAndMatchParity(t *testing.T) {
 			t.Fatalf("EvalProgram failed: %v", err)
 		}
 		outExe := filepath.Join(tmpDir, name+ext)
-		if err := BuildWasmExeFromFile(src, "", outExe); err != nil {
-			t.Fatalf("BuildWasmExeFromFile failed: %v", err)
+		if bErr := BuildWasmExeFromFile(src, "", outExe); bErr != nil {
+			t.Fatalf("BuildWasmExeFromFile failed: %v", bErr)
 		}
 		var wasmOut, wasmErr bytes.Buffer
 		cmd := exec.Command(outExe)
@@ -984,8 +984,8 @@ say "{cfg}|{join processed \"|\"}"
 		}
 
 		outExe := filepath.Join(tmpDir, "north_star"+ext)
-		if err := BuildWasmExeFromFile(northStarSrc, "", outExe); err != nil {
-			t.Fatalf("BuildWasmExeFromFile failed: %v", err)
+		if bErr := BuildWasmExeFromFile(northStarSrc, "", outExe); bErr != nil {
+			t.Fatalf("BuildWasmExeFromFile failed: %v", bErr)
 		}
 
 		// Verify EASE_WASM_V1 trailer magic
@@ -1152,8 +1152,8 @@ say "{v1}|{v2}|{v3}|{v4}|{v5}|{v6}"
 			t.Fatalf("EvalProgram failed: %v", err)
 		}
 		outExe := filepath.Join(tmpDir, "lookup_cast"+ext)
-		if err := BuildWasmExeFromFile(src, "", outExe); err != nil {
-			t.Fatalf("BuildWasmExeFromFile failed: %v", err)
+		if bErr := BuildWasmExeFromFile(src, "", outExe); bErr != nil {
+			t.Fatalf("BuildWasmExeFromFile failed: %v", bErr)
 		}
 		var wasmOut, wasmErr bytes.Buffer
 		cmd := exec.Command(outExe)
@@ -1244,8 +1244,8 @@ say joined
 		}
 
 		outExe := filepath.Join(tmpDir, "ytclip_v2"+ext)
-		if err := BuildWasmExeFromFile(src, "", outExe); err != nil {
-			t.Fatalf("BuildWasmExeFromFile failed: %v", err)
+		if bErr := BuildWasmExeFromFile(src, "", outExe); bErr != nil {
+			t.Fatalf("BuildWasmExeFromFile failed: %v", bErr)
 		}
 		info, err := os.Stat(outExe)
 		if err != nil {
@@ -1441,13 +1441,13 @@ run_ytclip`
 		if ok, reason := CanCompileToWasmExe(prog); !ok {
 			t.Fatalf("expected CanCompileToWasmExe=true, got false (%s)", reason)
 		}
-		if _, err := CompileProgramToWasmForHost(src, ""); err != nil {
-			t.Fatalf("CompileProgramToWasmForHost failed: %v", err)
+		if _, cErr := CompileProgramToWasmForHost(src, ""); cErr != nil {
+			t.Fatalf("CompileProgramToWasmForHost failed: %v", cErr)
 		}
 
 		outExe := filepath.Join(tmpDir, "ytclipv2_exact"+ext)
-		if err := BuildWasmExeFromFile(src, "", outExe); err != nil {
-			t.Fatalf("BuildWasmExeFromFile failed: %v", err)
+		if bErr := BuildWasmExeFromFile(src, "", outExe); bErr != nil {
+			t.Fatalf("BuildWasmExeFromFile failed: %v", bErr)
 		}
 		info, err := os.Stat(outExe)
 		if err != nil {
@@ -1520,8 +1520,8 @@ say "{acc1}#{acc2}#{acc3}#{f},{l},{g}"
 			t.Fatalf("EvalProgram failed: %v", err)
 		}
 		outExe := filepath.Join(tmpDir, "rec_seq_infer"+ext)
-		if err := BuildWasmExeFromFile(src, "", outExe); err != nil {
-			t.Fatalf("BuildWasmExeFromFile failed: %v", err)
+		if bErr := BuildWasmExeFromFile(src, "", outExe); bErr != nil {
+			t.Fatalf("BuildWasmExeFromFile failed: %v", bErr)
 		}
 		var wasmOut, wasmErr bytes.Buffer
 		cmd := exec.Command(outExe)
@@ -1569,8 +1569,8 @@ func TestWasmExeAllGUIAndSynthExamples(t *testing.T) {
 			}
 
 			outExe := filepath.Join(tmpDir, strings.TrimSuffix(name, ".ease")+".exe")
-			if err := BuildWasmExeFromFile(string(raw), rel, outExe); err != nil {
-				t.Fatalf("BuildWasmExeFromFile(%s) failed: %v", name, err)
+			if bErr := BuildWasmExeFromFile(string(raw), rel, outExe); bErr != nil {
+				t.Fatalf("BuildWasmExeFromFile(%s) failed: %v", name, bErr)
 			}
 
 			exeBytes, err := os.ReadFile(outExe)
@@ -1612,7 +1612,7 @@ func TestWasmExeAllGUIAndSynthExamples(t *testing.T) {
 				var peak int
 				for _, line := range strings.Split(stderr.String(), "\n") {
 					if strings.HasPrefix(line, "EASE_AUDIO_PEAK=") {
-						fmt.Sscanf(strings.TrimSpace(line), "EASE_AUDIO_PEAK=%d", &peak)
+						_, _ = fmt.Sscanf(strings.TrimSpace(line), "EASE_AUDIO_PEAK=%d", &peak)
 					}
 				}
 				t.Logf("%s audio peakAbs = %d", name, peak)

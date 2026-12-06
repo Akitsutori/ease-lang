@@ -198,7 +198,7 @@ func (ev *Evaluator) execNetReplyCommon(reqVal, statusVal Value, contentType, bo
 	)
 
 	ch.writeMu.Lock()
-	_, writeErr := writeAllBytes(ch.conn, []byte(payload))
+	writeErr := writeAllBytes(ch.conn, []byte(payload))
 	ch.writeMu.Unlock()
 	ev.rt.closeConn(id)
 
@@ -355,46 +355,46 @@ func readNetLineFromConn(ch *netConnHandle, rt *runtimeLifecycle) (string, bool)
 	return norm.NFC.String(string(lineBuf)), true
 }
 
-func (ev *Evaluator) execNetSend(args []Value, line, col int) (Value, error) {
+func (ev *Evaluator) execNetSend(args []Value, line, col int) error {
 	clientRec, ok := args[0].(*RecordValue)
 	if !ok {
-		return nil, newError("RuntimeError", line, col, ev.source,
+		return newError("RuntimeError", line, col, ev.source,
 			fmt.Sprintf("net_send requires a tcp_client record, got %s", TypeName(args[0])), "")
 	}
 	msg, ok := args[1].(string)
 	if !ok {
-		return nil, newError("RuntimeError", line, col, ev.source,
+		return newError("RuntimeError", line, col, ev.source,
 			fmt.Sprintf("net_send requires a text message, got %s", TypeName(args[1])), "")
 	}
 	id, _ := clientRec.Fields["id"].(string)
 	if id == "" {
-		return nil, newError("RuntimeError", line, col, ev.source,
+		return newError("RuntimeError", line, col, ev.source,
 			"cannot send to closed tcp_client", "")
 	}
 	ch, ok := ev.rt.getConn(id)
 	if !ok || ch.isClosed() || ev.rt.isAborted() {
-		return nil, newError("RuntimeError", line, col, ev.source,
+		return newError("RuntimeError", line, col, ev.source,
 			"cannot send to closed tcp_client", "")
 	}
 
 	ch.writeMu.Lock()
-	_, err := writeAllBytes(ch.conn, []byte(msg))
+	err := writeAllBytes(ch.conn, []byte(msg))
 	ch.writeMu.Unlock()
 	if err != nil {
-		return nil, newError("RuntimeError", line, col, ev.source,
+		return newError("RuntimeError", line, col, ev.source,
 			fmt.Sprintf("network:tcp_send failed: %v", err), "")
 	}
-	return nil, nil
+	return nil
 }
 
-func writeAllBytes(conn net.Conn, payload []byte) (int, error) {
+func writeAllBytes(conn net.Conn, payload []byte) error {
 	written := 0
 	for written < len(payload) {
 		n, err := conn.Write(payload[written:])
 		written += n
 		if err != nil {
-			return written, err
+			return err
 		}
 	}
-	return written, nil
+	return nil
 }

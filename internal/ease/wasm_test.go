@@ -119,8 +119,8 @@ func tryRunWasmInNode(t *testing.T, wasmBytes []byte, eventsJSON string, maxStep
 
 	dir := t.TempDir()
 	wasmPath := filepath.Join(dir, "app.wasm")
-	if err := os.WriteFile(wasmPath, wasmBytes, 0o644); err != nil {
-		t.Fatal(err)
+	if wErr := os.WriteFile(wasmPath, wasmBytes, 0o644); wErr != nil {
+		t.Fatal(wErr)
 	}
 
 	harness := `
@@ -340,8 +340,8 @@ const maxSteps = parseInt(process.argv[4], 10);
 });
 `
 	harnessPath := filepath.Join(dir, "run.js")
-	if err := os.WriteFile(harnessPath, []byte(harness), 0o644); err != nil {
-		t.Fatal(err)
+	if wErr := os.WriteFile(harnessPath, []byte(harness), 0o644); wErr != nil {
+		t.Fatal(wErr)
 	}
 
 	cmd := exec.Command(nodePath, harnessPath, wasmPath, eventsJSON, jsonInt(maxSteps))
@@ -445,12 +445,12 @@ func TestWasmGolden06Window(t *testing.T) {
 	}
 
 	outDir := t.TempDir()
-	if err := BuildWasmBundleFromFile(string(srcBytes), exPath, outDir); err != nil {
-		t.Fatalf("BuildWasmBundleFromFile failed: %v", err)
+	if bErr := BuildWasmBundleFromFile(string(srcBytes), exPath, outDir); bErr != nil {
+		t.Fatalf("BuildWasmBundleFromFile failed: %v", bErr)
 	}
 	for _, fname := range []string{"index.html", "ease_host.js", "app.wasm"} {
-		if _, err := os.Stat(filepath.Join(outDir, fname)); err != nil {
-			t.Fatalf("expected %s in bundle dir: %v", fname, err)
+		if _, statErr := os.Stat(filepath.Join(outDir, fname)); statErr != nil {
+			t.Fatalf("expected %s in bundle dir: %v", fname, statErr)
 		}
 	}
 
@@ -537,8 +537,8 @@ func TestWasmGolden12Pacman(t *testing.T) {
 	}
 
 	outDir := t.TempDir()
-	if err := BuildWasmBundleFromFile(string(srcBytes), exPath, outDir); err != nil {
-		t.Fatalf("BuildWasmBundleFromFile failed on 12_pacman.ease: %v", err)
+	if bErr := BuildWasmBundleFromFile(string(srcBytes), exPath, outDir); bErr != nil {
+		t.Fatalf("BuildWasmBundleFromFile failed on 12_pacman.ease: %v", bErr)
 	}
 	wasmBytes, err := os.ReadFile(filepath.Join(outDir, "app.wasm"))
 	if err != nil {

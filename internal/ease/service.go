@@ -677,9 +677,9 @@ func (s *Service) EvalDebugChunk(chunk string) (string, error) {
 
 	newDecls := make(map[string]Value)
 	if len(fullProg.Defs) > len(preProg.Defs) || len(fullProg.Unions) > len(preProg.Unions) {
-		_, stagedDecls, err := buildDeclValues(fullProg, fullSrc)
-		if err != nil {
-			return "", err
+		_, stagedDecls, declErr := buildDeclValues(fullProg, fullSrc)
+		if declErr != nil {
+			return "", declErr
 		}
 		for _, d := range fullProg.Defs[len(preProg.Defs):] {
 			if v, ok := stagedDecls[d.Name]; ok {

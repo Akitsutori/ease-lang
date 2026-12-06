@@ -184,7 +184,7 @@ func (dc *DebugController) BeforeStmt(file string, line, col int, env *Env) erro
 	reason := ""
 	key := normalizeDebugPath(file)
 	if lines := dc.breakpoints[key]; lines != nil && lines[line] {
-		if !(dc.lastStopFile == key && dc.lastStopLine == line) {
+		if dc.lastStopFile != key || dc.lastStopLine != line {
 			reason = "breakpoint"
 		}
 	}

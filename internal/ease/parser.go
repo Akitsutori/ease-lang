@@ -161,10 +161,6 @@ func ParseProgramWithAritiesForRepl(source string, extraArities map[string]int) 
 	return parseProgramWithContext(source, "", map[string]bool{}, nil, extraArities, false, true)
 }
 
-func parseProgramWithSeen(source string, seen map[string]bool) (*Program, error) {
-	return parseProgramWithContext(source, "", seen, nil, nil, false, false)
-}
-
 func parseProgramWithContext(source, sourcePath string, seen map[string]bool, activeStack []string, extraArities map[string]int, allowInternalBuiltins bool, allowTrailingValueExpr bool) (*Program, error) {
 	tokens, err := NewLexer(source).Tokenize()
 	if err != nil {
@@ -196,7 +192,7 @@ func parseProgramWithContext(source, sourcePath string, seen map[string]bool, ac
 	if err != nil {
 		return nil, err
 	}
-	if err := resolveProgramImports(prog, source, seen); err != nil {
+	if err := resolveProgramImports(prog, source); err != nil {
 		return nil, err
 	}
 	if err := validateProgramTypesWithOptions(prog, source, allowInternalBuiltins, allowTrailingValueExpr); err != nil {
@@ -327,11 +323,11 @@ func (p *Parser) parseStmt() (Stmt, error) {
 	case TOK_MATCH:
 		return p.parseMatchStmt()
 	case TOK_SWARM:
-		tok := p.current()
+		swarmStmtTok := p.current()
 		return nil, newError(
 			"SyntaxError",
-			tok.Line,
-			tok.Col,
+			swarmStmtTok.Line,
+			swarmStmtTok.Col,
 			p.source,
 			"'swarm for each in' is a projection expression, not a statement",
 			"Assign its result to a variable: res = swarm for each in <iterable> -> <expr> (with no 'end'), or use 'for each in <iterable> ... end' for side-effect loops.",
@@ -771,8 +767,8 @@ func (p *Parser) parseSwarmLoopExpr() (Expr, error) {
 			"Put the expression on the same line right after '->' (with no 'end'), or extract multi-line element logic into a 'to' function.",
 		)
 	}
-	if err := p.validateArrowExprStart(); err != nil {
-		return nil, err
+	if startErr := p.validateArrowExprStart(); startErr != nil {
+		return nil, startErr
 	}
 	val, err := p.parseExpr()
 	if err != nil {
@@ -1169,15 +1165,15 @@ func (p *Parser) parseArrowReturnValueOnly(arrowTok Token) (*ReturnStmt, error) 
 		return nil, err
 	}
 	defer func() { p.arrowLine = prevArrowLine }()
-	if err := p.validateArrowExprStart(); err != nil {
-		return nil, err
+	if startErr := p.validateArrowExprStart(); startErr != nil {
+		return nil, startErr
 	}
 	val, err := p.parseExpr()
 	if err != nil {
 		return nil, err
 	}
-	if err := p.expectStmtEnd("'->' return value"); err != nil {
-		return nil, err
+	if endErr := p.expectStmtEnd("'->' return value"); endErr != nil {
+		return nil, endErr
 	}
 	return &ReturnStmt{posInfo: posInfo{Line: arrowTok.Line, Col: arrowTok.Col}, Value: val}, nil
 }

@@ -29,21 +29,21 @@ func main() {
 		fatalf("read package.json: %v", err)
 	}
 	var pkg vsCodePackage
-	if err := json.Unmarshal(pkgBytes, &pkg); err != nil {
-		fatalf("parse package.json: %v", err)
+	if uErr := json.Unmarshal(pkgBytes, &pkg); uErr != nil {
+		fatalf("parse package.json: %v", uErr)
 	}
 
 	version := pkg.Version
 	if envVer := strings.TrimPrefix(strings.TrimSpace(os.Getenv("EASE_VERSION")), "v"); envVer != "" {
 		version = envVer
 		var raw map[string]any
-		if err := json.Unmarshal(pkgBytes, &raw); err != nil {
-			fatalf("parse raw package.json: %v", err)
+		if rawErr := json.Unmarshal(pkgBytes, &raw); rawErr != nil {
+			fatalf("parse raw package.json: %v", rawErr)
 		}
 		raw["version"] = version
-		patched, err := json.MarshalIndent(raw, "", "  ")
-		if err != nil {
-			fatalf("marshal patched package.json: %v", err)
+		patched, mErr := json.MarshalIndent(raw, "", "  ")
+		if mErr != nil {
+			fatalf("marshal patched package.json: %v", mErr)
 		}
 		pkgBytes = append(patched, '\n')
 	}
@@ -58,10 +58,10 @@ func main() {
 	if err != nil {
 		fatalf("create %s: %v", outPath, err)
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 
 	zw := zip.NewWriter(f)
-	defer zw.Close()
+	defer func() { _ = zw.Close() }()
 
 	contentTypes := `<?xml version="1.0" encoding="utf-8"?>
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
@@ -136,7 +136,7 @@ func verifyVSIX(vsixPath string) error {
 	if err != nil {
 		return err
 	}
-	defer zr.Close()
+	defer func() { _ = zr.Close() }()
 
 	present := make(map[string]uint64, len(zr.File))
 	for _, f := range zr.File {
@@ -180,7 +180,7 @@ func copyFileToZip(zw *zip.Writer, src, dst string) error {
 	if err != nil {
 		return err
 	}
-	defer in.Close()
+	defer func() { _ = in.Close() }()
 
 	w, err := zw.Create(dst)
 	if err != nil {

@@ -334,7 +334,7 @@ func readWasmList(mod api.Module, listPtr uint32) []uint64 {
 func run(wasmBytes []byte) (exitCode int) {
 	ctx := context.Background()
 	rt := wazero.NewRuntimeWithConfig(ctx, wazero.NewRuntimeConfigCompiler())
-	defer rt.Close(ctx)
+	defer func() { _ = rt.Close(ctx) }()
 
 	var (
 		hostExited   bool
@@ -531,7 +531,7 @@ func run(wasmBytes []byte) (exitCode int) {
 				if !strings.HasSuffix(promptText, " ") {
 					promptText += " "
 				}
-				os.Stdout.WriteString(promptText)
+				_, _ = os.Stdout.WriteString(promptText)
 			}
 			inputLine, err := stdinReader.ReadString('\n')
 			if err != nil && err != io.EOF {
@@ -566,7 +566,7 @@ func run(wasmBytes []byte) (exitCode int) {
 			if err != nil {
 				return setErr(1, fmt.Sprintf("Failed to read file %q: %v", pathStr, err))
 			}
-			defer f.Close()
+			defer func() { _ = f.Close() }()
 			if info, sErr := f.Stat(); sErr == nil {
 				if info.IsDir() {
 					return setErr(1, fmt.Sprintf("Cannot load %q: path is a directory", pathStr))

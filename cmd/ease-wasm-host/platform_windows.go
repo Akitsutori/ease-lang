@@ -297,7 +297,7 @@ func winWndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 		if hdc != 0 && h.canvas != nil {
 			h.blitToDC(hdc, h.canvas)
 		}
-		procEndPaint.Call(hwnd, uintptr(unsafe.Pointer(&ps)))
+		_, _, _ = procEndPaint.Call(hwnd, uintptr(unsafe.Pointer(&ps)))
 		return 0
 	case wmClose:
 		h.pushEvent(screenEvent{kind: 1})
@@ -391,7 +391,7 @@ func (h *windowsPlatformHost) OpenScreen(width, height int, title string, target
 	h.targetFps = targetFps
 
 	if h.hwnd != 0 {
-		procSetWindowTextW.Call(h.hwnd, uintptr(unsafe.Pointer(utf16Ptr(title))))
+		_, _, _ = procSetWindowTextW.Call(h.hwnd, uintptr(unsafe.Pointer(utf16Ptr(title))))
 		return
 	}
 
@@ -409,7 +409,7 @@ func (h *windowsPlatformHost) OpenScreen(width, height int, title string, target
 	activeWinHostMu.Unlock()
 
 	rc := rectWin{left: 0, top: 0, right: int32(width), bottom: int32(height)}
-	procAdjustWindowRectEx.Call(uintptr(unsafe.Pointer(&rc)), wsWindowStyle, 0, 0)
+	_, _, _ = procAdjustWindowRectEx.Call(uintptr(unsafe.Pointer(&rc)), wsWindowStyle, 0, 0)
 	winW := uintptr(rc.right - rc.left)
 	winH := uintptr(rc.bottom - rc.top)
 
@@ -428,8 +428,8 @@ func (h *windowsPlatformHost) OpenScreen(width, height int, title string, target
 	}
 	h.hwnd = hwnd
 	h.opened = true
-	procShowWindow.Call(hwnd, swShow)
-	procUpdateWindow.Call(hwnd)
+	_, _, _ = procShowWindow.Call(hwnd, swShow)
+	_, _, _ = procUpdateWindow.Call(hwnd)
 }
 
 func (h *windowsPlatformHost) blitToDC(hdc uintptr, canvas *Canvas) {
@@ -445,7 +445,7 @@ func (h *windowsPlatformHost) blitToDC(hdc uintptr, canvas *Canvas) {
 		biBitCount:    32,
 		biCompression: 0, // BI_RGB
 	}
-	procStretchDIBits.Call(
+	_, _, _ = procStretchDIBits.Call(
 		hdc,
 		0, 0, uintptr(canvas.Width), uintptr(canvas.Height),
 		0, 0, uintptr(canvas.Width), uintptr(canvas.Height),
@@ -463,7 +463,7 @@ func (h *windowsPlatformHost) PresentIfDirty(canvas *Canvas) {
 	hdc, _, _ := procGetDC.Call(h.hwnd)
 	if hdc != 0 {
 		h.blitToDC(hdc, canvas)
-		procReleaseDC.Call(h.hwnd, hdc)
+		_, _, _ = procReleaseDC.Call(h.hwnd, hdc)
 	}
 	canvas.ClearDirty()
 }
@@ -478,8 +478,8 @@ func (h *windowsPlatformHost) PumpEvents() {
 		if ret == 0 {
 			break
 		}
-		procTranslateMessage.Call(uintptr(unsafe.Pointer(&msg)))
-		procDispatchMessageW.Call(uintptr(unsafe.Pointer(&msg)))
+		_, _, _ = procTranslateMessage.Call(uintptr(unsafe.Pointer(&msg)))
+		_, _, _ = procDispatchMessageW.Call(uintptr(unsafe.Pointer(&msg)))
 	}
 }
 
@@ -569,7 +569,7 @@ func (h *windowsPlatformHost) streamAudioLoop(hwo uintptr, mixer *Mixer, stopCh 
 			lpData:         uintptr(unsafe.Pointer(&pcmBufs[i][0])),
 			dwBufferLength: byteLen,
 		}
-		procWaveOutPrepareHeader.Call(hwo, uintptr(unsafe.Pointer(&hdrs[i])), unsafe.Sizeof(hdrs[i]))
+		_, _, _ = procWaveOutPrepareHeader.Call(hwo, uintptr(unsafe.Pointer(&hdrs[i])), unsafe.Sizeof(hdrs[i]))
 		mixer.RenderBlock(pcmBufs[i])
 		if r, _, _ := procWaveOutWrite.Call(hwo, uintptr(unsafe.Pointer(&hdrs[i])), unsafe.Sizeof(hdrs[i])); r == 0 {
 			h.audioMu.Lock()
@@ -584,11 +584,11 @@ func (h *windowsPlatformHost) streamAudioLoop(hwo uintptr, mixer *Mixer, stopCh 
 	for {
 		select {
 		case <-stopCh:
-			procWaveOutReset.Call(hwo)
+			_, _, _ = procWaveOutReset.Call(hwo)
 			for i := 0; i < audioBufs; i++ {
-				procWaveOutUnprepareHeader.Call(hwo, uintptr(unsafe.Pointer(&hdrs[i])), unsafe.Sizeof(hdrs[i]))
+				_, _, _ = procWaveOutUnprepareHeader.Call(hwo, uintptr(unsafe.Pointer(&hdrs[i])), unsafe.Sizeof(hdrs[i]))
 			}
-			procWaveOutClose.Call(hwo)
+			_, _, _ = procWaveOutClose.Call(hwo)
 			return
 		case <-ticker.C:
 			for i := 0; i < audioBufs; i++ {
@@ -625,7 +625,7 @@ func (h *windowsPlatformHost) StopAudio() {
 func (h *windowsPlatformHost) Close() {
 	h.StopAudio()
 	if h.hwnd != 0 {
-		procDestroyWindow.Call(h.hwnd)
+		_, _, _ = procDestroyWindow.Call(h.hwnd)
 		h.hwnd = 0
 	}
 	h.opened = false

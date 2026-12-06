@@ -110,13 +110,13 @@ func TestUTF8ValidationNFCAndTextBuiltins(t *testing.T) {
 
 	// 2. Invalid UTF-8 in source code (lexer).
 	badSrc := "x = \"\xff\xfe\"\n"
-	if _, err := ParseProgram(badSrc); err == nil || !strings.Contains(err.Error(), "Invalid UTF-8 byte sequence (0xFF)") {
-		t.Fatalf("expected Invalid UTF-8 syntax error from lexer, got: %v", err)
+	if _, pErr := ParseProgram(badSrc); pErr == nil || !strings.Contains(pErr.Error(), "Invalid UTF-8 byte sequence (0xFF)") {
+		t.Fatalf("expected Invalid UTF-8 syntax error from lexer, got: %v", pErr)
 	}
 
 	// 3. Invalid UTF-8 from stdin (`ask`).
-	if _, err := EvalProgramWithInput("x = ask \"\"\n", bytes.NewReader([]byte{0xff, '\n'}), &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "Input from stdin contains invalid UTF-8 bytes") {
-		t.Fatalf("expected RuntimeError on invalid UTF-8 from ask, got: %v", err)
+	if _, askErr := EvalProgramWithInput("x = ask \"\"\n", bytes.NewReader([]byte{0xff, '\n'}), &bytes.Buffer{}); askErr == nil || !strings.Contains(askErr.Error(), "Input from stdin contains invalid UTF-8 bytes") {
+		t.Fatalf("expected RuntimeError on invalid UTF-8 from ask, got: %v", askErr)
 	}
 
 	// 4. Valid NFD over stdin (`ask`) is normalized to NFC.
@@ -467,10 +467,6 @@ end
 	}
 
 	// e) Non-exhaustive check on module union
-	nonExh := "import \"./billing.ease\" as billing\nr = billing.invoice with id = \"1\", net = 1\nif r\n  is billing.invoice -> say r.id\nend\n"
-	if _, err := ParseProgramFromFile(nonExh, mainPath); err != nil {
-		// Note: r is exactRecord billing.invoice here unless inferred as union, so test an inline/casted union value:
-	}
 	nonExhUnion := "import \"./billing.ease\" as billing\nr = (billing.invoice with id = \"1\", net = 1) as billing.outcome\nto check_r x\n  if x is billing.invoice -> x.id\nend\n"
 	if _, err := ParseProgramFromFile(nonExhUnion, mainPath); err == nil || !strings.Contains(err.Error(), "Non-exhaustive if") {
 		t.Fatalf("expected non-exhaustive if error for billing.outcome, got: %v", err)
@@ -519,8 +515,8 @@ end
 
 	// 2. `ease run --ci` (headless) exits cleanly at `ask` EOF without hanging or failing.
 	var headlessOut bytes.Buffer
-	if _, err := EvalProgramHeadlessWithTrace(interactiveSrc, strings.NewReader(""), &headlessOut, nil); err != nil {
-		t.Fatalf("EvalProgramHeadlessWithTrace failed on interactive ask loop: %v", err)
+	if _, hErr := EvalProgramHeadlessWithTrace(interactiveSrc, strings.NewReader(""), &headlessOut, nil); hErr != nil {
+		t.Fatalf("EvalProgramHeadlessWithTrace failed on interactive ask loop: %v", hErr)
 	}
 
 	// 3. Regular `ease run` aborts cleanly with RuntimeError when stdin reaches EOF inside a loop.
@@ -635,17 +631,17 @@ func TestStandaloneBundleMultiFileRoundTrip(t *testing.T) {
 	unpackDir := filepath.Join(dir, "unpacked")
 	for rel, content := range bundle.Files {
 		target := filepath.Join(unpackDir, filepath.FromSlash(rel))
-		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
-			t.Fatal(err)
+		if mkErr := os.MkdirAll(filepath.Dir(target), 0o755); mkErr != nil {
+			t.Fatal(mkErr)
 		}
-		if err := os.WriteFile(target, []byte(content), 0o644); err != nil {
-			t.Fatal(err)
+		if wErr := os.WriteFile(target, []byte(content), 0o644); wErr != nil {
+			t.Fatal(wErr)
 		}
 	}
 	unpackedEntry := filepath.Join(unpackDir, filepath.FromSlash(bundle.Entry))
 	var out bytes.Buffer
-	if _, err := EvalProgramFromFile(bundle.Files[bundle.Entry], unpackedEntry, &out); err != nil {
-		t.Fatalf("EvalProgramFromFile on unpacked bundle failed: %v", err)
+	if _, evErr := EvalProgramFromFile(bundle.Files[bundle.Entry], unpackedEntry, &out); evErr != nil {
+		t.Fatalf("EvalProgramFromFile on unpacked bundle failed: %v", evErr)
 	}
 	if out.String() != "10\n" {
 		t.Fatalf("unexpected unpacked output: got %q, want %q", out.String(), "10\n")
@@ -857,7 +853,7 @@ say "{p}|{r}|{u}|{size pos}"
 
 	// 3. Direct sys_env and sys_remove calls are statically forbidden
 	for _, bad := range []string{"say sys_env\n", "sys_remove \"./x\"\n", "import system\nx = system:remove \"./x\"\n"} {
-		if _, err := ParseProgram(bad); err == nil {
+		if _, pErr := ParseProgram(bad); pErr == nil {
 			t.Fatalf("expected TypeError for %q, got nil", bad)
 		}
 	}
@@ -907,14 +903,14 @@ end
 	tmpDir := t.TempDir()
 	targetFile := filepath.Join(tmpDir, "temp.txt")
 	targetDir := filepath.Join(tmpDir, "sub", "nested")
-	if err := os.WriteFile(targetFile, []byte("hi"), 0o644); err != nil {
-		t.Fatal(err)
+	if wErr := os.WriteFile(targetFile, []byte("hi"), 0o644); wErr != nil {
+		t.Fatal(wErr)
 	}
-	if err := os.MkdirAll(targetDir, 0o755); err != nil {
-		t.Fatal(err)
+	if mkErr := os.MkdirAll(targetDir, 0o755); mkErr != nil {
+		t.Fatal(mkErr)
 	}
-	if err := os.WriteFile(filepath.Join(targetDir, "a.txt"), []byte("1"), 0o644); err != nil {
-		t.Fatal(err)
+	if wErr := os.WriteFile(filepath.Join(targetDir, "a.txt"), []byte("1"), 0o644); wErr != nil {
+		t.Fatal(wErr)
 	}
 	subDir := filepath.Join(tmpDir, "sub")
 	missingPath := filepath.Join(tmpDir, "does_not_exist.txt")

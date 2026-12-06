@@ -125,12 +125,6 @@ func newTypeScope(parent *typeScope) *typeScope {
 	}
 }
 
-// validateProgramTypes verifies type targets in `as`, union rules (4 building blocks
-// and 3 guardrails), union type narrowing on field accesses, and check exhaustiveness.
-func validateProgramTypes(prog *Program, source string) error {
-	return validateProgramTypesWithMode(prog, source, false)
-}
-
 func validateProgramTypesWithMode(prog *Program, source string, allowInternalBuiltins bool) error {
 	return validateProgramTypesWithOptions(prog, source, allowInternalBuiltins, false)
 }
@@ -599,15 +593,6 @@ func (v *typeValidator) checkNotVoidValue(e Expr) error {
 		fmt.Sprintf("'%s' does not return a value", name),
 		hint,
 	)
-}
-
-func (v *typeValidator) isVoidCallStmt(s Stmt) bool {
-	es, ok := s.(*ExprStmt)
-	if !ok {
-		return false
-	}
-	_, isVoid := v.voidBuiltinCallName(es.Expression)
-	return isVoid
 }
 
 func (v *typeValidator) checkNameNotCallable(name string, line, col int, kind string) error {

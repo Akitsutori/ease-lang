@@ -176,12 +176,12 @@ func (wc *wasmCompiler) emitCastExpr(c *wasmCodeBuf, ex *CastExpr) error {
 		iL := wc.allocLocal(wasmI32)
 		c.i32Const(0)
 		c.localSet(iL)
-		c.block(wasmBlockVoid)
-		c.loop(wasmBlockVoid)
+		c.block()
+		c.loop()
 		c.localGet(iL)
 		c.localGet(lenL)
 		c.op(opI32GeS)
-		c.brIf(1)
+		c.brIf()
 		c.localGet(outSet)
 		c.localGet(dataL)
 		c.localGet(iL)
@@ -532,12 +532,12 @@ func (wc *wasmCompiler) emitCastExpr(c *wasmCodeBuf, ex *CastExpr) error {
 			c.localSet(outListL)
 			c.i32Const(0)
 			c.localSet(idxL)
-			c.block(wasmBlockVoid)
-			c.loop(wasmBlockVoid)
+			c.block()
+			c.loop()
 			c.localGet(idxL)
 			c.localGet(lenL)
 			c.op(opI32GeS)
-			c.brIf(1)
+			c.brIf()
 			c.localGet(dataL)
 			c.localGet(idxL)
 			c.i32Const(8)
@@ -813,12 +813,12 @@ func (wc *wasmCompiler) emitValidateReturnValue(c *wasmCodeBuf) {
 		c.localSet(lenL)
 		c.i32Const(0)
 		c.localSet(idxL)
-		c.block(wasmBlockVoid)
-		c.loop(wasmBlockVoid)
+		c.block()
+		c.loop()
 		c.localGet(idxL)
 		c.localGet(lenL)
 		c.op(opI32GeS)
-		c.brIf(1)
+		c.brIf()
 		c.localGet(dataL)
 		c.localGet(idxL)
 		c.i32Const(8)
@@ -1175,7 +1175,7 @@ func (wc *wasmCompiler) emitValidateRecordField(c *wasmCodeBuf, recName string, 
 
 func (wc *wasmCompiler) emitValueForField(c *wasmCodeBuf, valExpr Expr, targetType wasmTypeInfo) error {
 	vt := wc.inferExprTypeWithEnv(valExpr, wc.curEnvTypes(), "")
-	if targetType.kind == wkUnion && !(vt.kind == wkUnion && vt.name == targetType.name) {
+	if targetType.kind == wkUnion && (vt.kind != wkUnion || vt.name != targetType.name) {
 		var tag int32
 		var found bool
 		if ul := wc.unions[targetType.name]; ul != nil {

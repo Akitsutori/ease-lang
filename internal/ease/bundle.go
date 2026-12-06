@@ -136,8 +136,8 @@ func BuildStandaloneExeFromFile(baseExePath, source, sourcePath, outExePath stri
 		return errors.New("runtime binary is empty")
 	}
 
-	if err := os.MkdirAll(filepath.Dir(outExePath), 0o755); err != nil {
-		return fmt.Errorf("create output directory: %w", err)
+	if mkErr := os.MkdirAll(filepath.Dir(outExePath), 0o755); mkErr != nil {
+		return fmt.Errorf("create output directory: %w", mkErr)
 	}
 
 	var payload []byte
@@ -199,22 +199,22 @@ func buildMultiFileBundle(entrySource, entryPath string, entryProg *Program) (*E
 			if !imp.IsFileImport || imp.ModuleProg == nil {
 				continue
 			}
-			modAbs, err := filepath.Abs(filepath.Clean(filepath.Join(curDir, imp.Path)))
-			if err != nil {
-				return fmt.Errorf("resolve imported module %q: %w", imp.Path, err)
+			modAbs, absErr := filepath.Abs(filepath.Clean(filepath.Join(curDir, imp.Path)))
+			if absErr != nil {
+				return fmt.Errorf("resolve imported module %q: %w", imp.Path, absErr)
 			}
 			if _, seen := collected[modAbs]; seen {
 				continue
 			}
 			collected[modAbs] = imp.ModuleSource
-			if err := walk(modAbs, imp.ModuleProg); err != nil {
-				return err
+			if walkErr := walk(modAbs, imp.ModuleProg); walkErr != nil {
+				return walkErr
 			}
 		}
 		return nil
 	}
-	if err := walk(absEntry, entryProg); err != nil {
-		return nil, err
+	if walkErr := walk(absEntry, entryProg); walkErr != nil {
+		return nil, walkErr
 	}
 
 	rootDir := commonDir(collected)

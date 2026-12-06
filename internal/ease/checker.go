@@ -176,25 +176,25 @@ func (r *testRunner) recordFail(line int, varsDetail, msg string) {
 	})
 }
 
-func (r *testRunner) runStmts(items []Stmt, env *Env) bool {
+func (r *testRunner) runStmts(items []Stmt, env *Env) {
 	for _, item := range items {
 		switch c := item.(type) {
 		case *ConstDeclStmt, *AssignStmt, *SayStmt, *ExprStmt, *SpawnStmt, *TakeStmt:
 			if _, _, err := r.ev.execStmt(c, env); err != nil {
 				line, _ := c.Pos()
 				r.recordFail(line, errMessage(err), fmt.Sprintf("Setup error: %v", err))
-				return false
+				return
 			}
 
 		case *LoopStmt:
 			if c.Iterable == nil {
 				r.recordFail(c.Line, "", "Infinite 'loop' cannot run directly inside a 'test' block; call a 'to' function from 'test' instead.")
-				return false
+				return
 			}
 			iterVal, err := r.ev.EvalExpr(c.Iterable, env)
 			if err != nil {
 				r.recordFail(c.Line, errMessage(err), fmt.Sprintf("Loop iterable error: %v", err))
-				return false
+				return
 			}
 			var iterItems []Value
 			var isSeq bool
@@ -220,7 +220,7 @@ func (r *testRunner) runStmts(items []Stmt, env *Env) bool {
 				})
 			default:
 				r.recordFail(c.Line, fmt.Sprintf("iterable = %s", FormatValue(iterVal)), fmt.Sprintf("'for each in' requires a sequence, set, bag, or map, got %s", TypeName(iterVal)))
-				return false
+				return
 			}
 			r.contextLines = append(r.contextLines, c.Line)
 			for idx, el := range iterItems {
@@ -236,17 +236,17 @@ func (r *testRunner) runStmts(items []Stmt, env *Env) bool {
 		case *CheckGuardStmt:
 			if !c.IsEffectBlock {
 				r.recordFail(c.Line, "", "Single-line 'if' is not used in 'test'; use 'expect ...' for assertions.")
-				return false
+				return
 			}
 			condVal, err := r.ev.EvalExpr(c.Cond, env)
 			if err != nil {
 				r.recordFail(c.Line, r.buildVarsDetail([]Expr{c.Cond}, errMessage(err), env), fmt.Sprintf("Line %d ('if'): %v", c.Line, err))
-				return false
+				return
 			}
 			condBool, ok := condVal.(bool)
 			if !ok {
 				r.recordFail(c.Line, "", fmt.Sprintf("Line %d ('if'): condition must evaluate to a condition, got %s", c.Line, TypeName(condVal)))
-				return false
+				return
 			}
 			if condBool {
 				r.contextLines = append(r.contextLines, c.Line)
@@ -369,7 +369,6 @@ func (r *testRunner) runStmts(items []Stmt, env *Env) bool {
 			r.contextLines = r.contextLines[:len(r.contextLines)-1]
 		}
 	}
-	return true
 }
 
 func errStage(err error) string {

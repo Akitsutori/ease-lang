@@ -78,7 +78,7 @@ func gunzipBytes(data []byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer gr.Close()
+	defer func() { _ = gr.Close() }()
 	return io.ReadAll(gr)
 }
 
@@ -105,8 +105,8 @@ func ensureWasmHostStub() ([]byte, error) {
 		cachedPath := filepath.Join(os.TempDir(), fmt.Sprintf("ease-wasm-host-%s-%s-%s%s", Version, runtime.GOOS, runtime.GOARCH, ext))
 		cmd := exec.Command("go", "build", "-trimpath", "-ldflags=-s -w", "-o", cachedPath, "./cmd/ease-wasm-host")
 		cmd.Dir = repoRoot
-		if out, err := cmd.CombinedOutput(); err != nil {
-			wasmHostStubErr = fmt.Errorf("build ease-wasm-host stub: %w\n%s", err, string(out))
+		if out, buildErr := cmd.CombinedOutput(); buildErr != nil {
+			wasmHostStubErr = fmt.Errorf("build ease-wasm-host stub: %w\n%s", buildErr, string(out))
 			return
 		}
 		data, err := os.ReadFile(cachedPath)
@@ -319,7 +319,7 @@ func patchPESubsystemToGUI(peBytes []byte) error {
 	if err != nil {
 		return err
 	}
-	defer pf.Close()
+	defer func() { _ = pf.Close() }()
 
 	var curSub uint16
 	switch oh := pf.OptionalHeader.(type) {

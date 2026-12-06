@@ -47,7 +47,7 @@ func (wc *wasmCompiler) ensureVar(name string, wt wasmTypeInfo) wasmVarSlot {
 	} else if wt.wasmStorageType() == wasmI64 {
 		initOp = opI64Const
 	}
-	gIdx := wc.mod.addGlobal(wt.wasmStorageType(), true, initOp, 0)
+	gIdx := wc.mod.addGlobal(wt.wasmStorageType(), initOp)
 	s := wasmVarSlot{isGlobal: true, idx: gIdx, typ: wt}
 	wc.globals[name] = s
 	return s
@@ -505,8 +505,8 @@ func (wc *wasmCompiler) emitLoopStmt(c *wasmCodeBuf, s *LoopStmt) error {
 		cnt := wc.allocLocal(wasmF64)
 		c.f64Const(1)
 		c.localSet(cnt)
-		c.block(wasmBlockVoid)
-		c.loop(wasmBlockVoid)
+		c.block()
+		c.loop()
 		c.localGet(cnt)
 		wc.emitSetVar(c, idxSlot)
 		wc.loopDepth++
@@ -564,12 +564,12 @@ func (wc *wasmCompiler) emitLoopStmt(c *wasmCodeBuf, s *LoopStmt) error {
 		iL := wc.allocLocal(wasmI32)
 		c.i32Const(0)
 		c.localSet(iL)
-		c.block(wasmBlockVoid)
-		c.loop(wasmBlockVoid)
+		c.block()
+		c.loop()
 		c.localGet(iL)
 		c.localGet(lenL)
 		c.op(opI32GeS)
-		c.brIf(1)
+		c.brIf()
 
 		c.localGet(iL)
 		c.i32Const(1)
@@ -655,12 +655,12 @@ func (wc *wasmCompiler) emitLoopStmt(c *wasmCodeBuf, s *LoopStmt) error {
 		c.i32Const(1)
 		c.localSet(yL)
 
-		c.block(wasmBlockVoid)
-		c.loop(wasmBlockVoid)
+		c.block()
+		c.loop()
 		c.localGet(iL)
 		c.localGet(totalL)
 		c.op(opI32GeS)
-		c.brIf(1)
+		c.brIf()
 
 		c.localGet(iL)
 		c.i32Const(1)
@@ -749,12 +749,12 @@ func (wc *wasmCompiler) emitLoopStmt(c *wasmCodeBuf, s *LoopStmt) error {
 	c.i32Const(0)
 	c.localSet(iLocal)
 
-	c.block(wasmBlockVoid)
-	c.loop(wasmBlockVoid)
+	c.block()
+	c.loop()
 	c.localGet(iLocal)
 	c.localGet(nLocal)
 	c.op(opI32GeS)
-	c.brIf(1)
+	c.brIf()
 
 	c.localGet(iLocal)
 	c.i32Const(1)
@@ -885,12 +885,12 @@ func (wc *wasmCompiler) emitSwarmLoopExpr(c *wasmCodeBuf, ex *SwarmLoopExpr) err
 			wc.loopDepth--
 		}()
 
-		c.block(wasmBlockVoid)
-		c.loop(wasmBlockVoid)
+		c.block()
+		c.loop()
 		c.localGet(iL)
 		c.localGet(totalL)
 		c.op(opI32GeS)
-		c.brIf(1)
+		c.brIf()
 
 		c.localGet(iL)
 		c.i32Const(1)
@@ -995,12 +995,12 @@ func (wc *wasmCompiler) emitSwarmLoopExpr(c *wasmCodeBuf, ex *SwarmLoopExpr) err
 		wc.loopDepth--
 	}()
 
-	c.block(wasmBlockVoid)
-	c.loop(wasmBlockVoid)
+	c.block()
+	c.loop()
 	c.localGet(iL)
 	c.localGet(nLocal)
 	c.op(opI32GeS)
-	c.brIf(1)
+	c.brIf()
 
 	c.localGet(iL)
 	c.i32Const(1)

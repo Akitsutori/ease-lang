@@ -62,7 +62,7 @@ func main() {
 		os.Exit(1)
 	}
 	easeExe := filepath.Join(root, "ease.exe")
-	if _, err := os.Stat(easeExe); err != nil {
+	if _, statErr := os.Stat(easeExe); statErr != nil {
 		easeExe = "ease"
 	}
 
@@ -206,12 +206,13 @@ func main() {
 		}
 
 		stability := "FLAKY"
-		if tstCount == trials {
+		switch tstCount {
+		case trials:
 			stability = "STABLE PASS"
 			passAllK++
-		} else if tstCount == 0 {
+		case 0:
 			stability = "STABLE FAIL"
-		} else {
+		default:
 			flakyCount++
 		}
 
@@ -240,12 +241,13 @@ func main() {
 	var tracePerQ []string
 	for _, k := range qKeys {
 		p := qPass[k]
-		if p == trials {
+		switch p {
+		case trials:
 			traceAllK++
 			tracePerQ = append(tracePerQ, fmt.Sprintf("%s=%d/%d", k, p, trials))
-		} else if p == 0 {
+		case 0:
 			tracePerQ = append(tracePerQ, fmt.Sprintf("%s=0/%d (FAIL)", k, trials))
-		} else {
+		default:
 			tracePerQ = append(tracePerQ, fmt.Sprintf("%s=%d/%d (FLAKY)", k, p, trials))
 		}
 	}
@@ -257,22 +259,23 @@ func main() {
 	}
 
 	var md strings.Builder
-	md.WriteString(fmt.Sprintf("# Ease `llms.txt` Benchmark Scorecard (%s)\n\n", now.Format("2006-01-02 15:04:05")))
-	md.WriteString(fmt.Sprintf("- Run metadata: `llms_sha=%s` | `label=%s` | `lines=%d` | `chars=%d` | `trials=%d`\n\n", llmsSHA, labelVal, llmsLines, llmsChars, trials))
+	fmt.Fprintf(&md, "# Ease `llms.txt` Benchmark Scorecard (%s)\n\n", now.Format("2006-01-02 15:04:05"))
+	fmt.Fprintf(&md, "- Run metadata: `llms_sha=%s` | `label=%s` | `lines=%d` | `chars=%d` | `trials=%d`\n\n", llmsSHA, labelVal, llmsLines, llmsChars, trials)
 	md.WriteString("## 1. `llms.txt` Specification Audit\n\n")
 	budgetStatus := "PASS"
 	if llmsChars >= maxLlmsChars {
 		budgetStatus = "FAIL"
 	}
-	md.WriteString(fmt.Sprintf("- Character budget (< %d): **%s** (%d / %d chars)\n", maxLlmsChars, budgetStatus, llmsChars, maxLlmsChars))
-	md.WriteString(covReport + "\n")
+	fmt.Fprintf(&md, "- Character budget (< %d): **%s** (%d / %d chars)\n", maxLlmsChars, budgetStatus, llmsChars, maxLlmsChars)
+	md.WriteString(covReport)
+	md.WriteByte('\n')
 	if len(missingWords) > 0 {
-		md.WriteString(fmt.Sprintf("- Missing keywords/builtins: `%s`\n", strings.Join(missingWords, "`, `")))
+		fmt.Fprintf(&md, "- Missing keywords/builtins: `%s`\n", strings.Join(missingWords, "`, `"))
 	} else {
 		md.WriteString("- Missing keywords/builtins: none (100% covered)\n")
 	}
 	if snippetErr != nil {
-		md.WriteString(fmt.Sprintf("- Embedded `VERIFIED EXAMPLE` check: **FAIL** (`%v`)\n\n", snippetErr))
+		fmt.Fprintf(&md, "- Embedded `VERIFIED EXAMPLE` check: **FAIL** (`%v`)\n\n", snippetErr)
 	} else {
 		md.WriteString("- Embedded `VERIFIED EXAMPLE` check: **PASS**\n\n")
 	}
@@ -281,8 +284,8 @@ func main() {
 	md.WriteString("| Arena | Check@1 | Pass@1 | Stability | IdiomScore | MaxNest | Notes |\n")
 	md.WriteString("|---|---|---|---|---|---|---|\n")
 	for _, r := range arenaSummaries {
-		md.WriteString(fmt.Sprintf("| %s | %d/%d | %d/%d | %s | %d%% | %d | %s |\n",
-			r.Name, r.CheckPassCount, trials, r.TestPassCount, trials, r.Stability, r.AvgIdiom, r.MaxNest, r.Notes))
+		fmt.Fprintf(&md, "| %s | %d/%d | %d/%d | %s | %d%% | %d | %s |\n",
+			r.Name, r.CheckPassCount, trials, r.TestPassCount, trials, r.Stability, r.AvgIdiom, r.MaxNest, r.Notes)
 	}
 
 	avgIdiom := 0
@@ -294,19 +297,25 @@ func main() {
 		numQ = 5
 	}
 	md.WriteString("\n## 3. Reasoning Trace (`05_reasoning_trace`)\n\n")
-	md.WriteString(fmt.Sprintf("- Accuracy: **%d / %d** (Pass^%d: %d/%d)\n", traceScore, traceTotal, trials, traceAllK, numQ))
+	fmt.Fprintf(&md, "- Accuracy: **%d / %d** (Pass^%d: %d/%d)\n", traceScore, traceTotal, trials, traceAllK, numQ)
 	if len(tracePerTrial) > 0 {
-		md.WriteString("- Per-trial: " + strings.Join(tracePerTrial, ", ") + "\n")
+		md.WriteString("- Per-trial: ")
+		md.WriteString(strings.Join(tracePerTrial, ", "))
+		md.WriteByte('\n')
 	}
 	if len(tracePerQ) > 0 {
-		md.WriteString("- Per-question: " + strings.Join(tracePerQ, ", ") + "\n")
+		md.WriteString("- Per-question: ")
+		md.WriteString(strings.Join(tracePerQ, ", "))
+		md.WriteByte('\n')
 	}
 	if len(traceNotes) > 0 {
-		md.WriteString("- Failure details: " + strings.Join(traceNotes, "; ") + "\n")
+		md.WriteString("- Failure details: ")
+		md.WriteString(strings.Join(traceNotes, "; "))
+		md.WriteByte('\n')
 	}
 	md.WriteString("\n## Summary\n\n")
-	md.WriteString(fmt.Sprintf("- `Check@1`: %d/%d | `Pass@1`: %d/%d | `Pass^%d`: %d/%d | Flaky: %d/%d | Avg `IdiomScore`: %d%% | Trace: %d/%d (`Pass^%d`: %d/%d)\n",
-		checksPassed, totalArenaRuns, testsPassed, totalArenaRuns, trials, passAllK, len(arenaSummaries), flakyCount, len(arenaSummaries), avgIdiom, traceScore, traceTotal, trials, traceAllK, numQ))
+	fmt.Fprintf(&md, "- `Check@1`: %d/%d | `Pass@1`: %d/%d | `Pass^%d`: %d/%d | Flaky: %d/%d | Avg `IdiomScore`: %d%% | Trace: %d/%d (`Pass^%d`: %d/%d)\n",
+		checksPassed, totalArenaRuns, testsPassed, totalArenaRuns, trials, passAllK, len(arenaSummaries), flakyCount, len(arenaSummaries), avgIdiom, traceScore, traceTotal, trials, traceAllK, numQ)
 
 	out := md.String()
 	fmt.Print(out)
@@ -350,9 +359,9 @@ func main() {
 			hb.WriteString("\n")
 		}
 	}
-	hb.WriteString(fmt.Sprintf("| %s | `%s` | %d | %d | %s | %d/%d | %d/%d | %d/%d | %d/%d | %d%% | %d/%d |\n",
+	fmt.Fprintf(&hb, "| %s | `%s` | %d | %d | %s | %d/%d | %d/%d | %d/%d | %d/%d | %d%% | %d/%d |\n",
 		now.Format("2006-01-02 15:04"), llmsSHA, llmsChars, trials, strings.ReplaceAll(labelVal, "|", "/"),
-		checksPassed, totalArenaRuns, testsPassed, totalArenaRuns, passAllK, len(arenaSummaries), flakyCount, len(arenaSummaries), avgIdiom, traceScore, traceTotal))
+		checksPassed, totalArenaRuns, testsPassed, totalArenaRuns, passAllK, len(arenaSummaries), flakyCount, len(arenaSummaries), avgIdiom, traceScore, traceTotal)
 	_ = os.WriteFile(histPath, []byte(hb.String()), 0644)
 
 	if llmsChars >= maxLlmsChars {
@@ -387,9 +396,7 @@ func auditLlmsTxt(root string) (string, []string, error, string, int, int) {
 	}
 
 	var required []string
-	for _, k := range kwKeys {
-		required = append(required, k)
-	}
+	required = append(required, kwKeys...)
 	for _, b := range biKeys {
 		if !internalBuiltins[b] {
 			required = append(required, b)
@@ -523,7 +530,7 @@ func gradeCodingArena(easeExe, hiddenDir, subPath, name string) arenaReport {
 	subSrc := strings.TrimSpace(string(subBytes))
 
 	var rb rubric
-	if rbBytes, err := os.ReadFile(filepath.Join(hiddenDir, "rubric.json")); err == nil {
+	if rbBytes, rbErr := os.ReadFile(filepath.Join(hiddenDir, "rubric.json")); rbErr == nil {
 		_ = json.Unmarshal(rbBytes, &rb)
 	}
 
@@ -532,7 +539,7 @@ func gradeCodingArena(easeExe, hiddenDir, subPath, name string) arenaReport {
 	var chkOut bytes.Buffer
 	cmdChk.Stdout = &chkOut
 	cmdChk.Stderr = &chkOut
-	if err := cmdChk.Run(); err != nil {
+	if chkErr := cmdChk.Run(); chkErr != nil {
 		rep.ErrorMsg = strings.TrimSpace(chkOut.String())
 	} else {
 		rep.CheckPass = true
@@ -544,7 +551,7 @@ func gradeCodingArena(easeExe, hiddenDir, subPath, name string) arenaReport {
 		tmpPath := filepath.Join(os.TempDir(), fmt.Sprintf("ease_bench_%s_%d.ease", name, time.Now().UnixNano()))
 		combined := subSrc + "\n\n" + string(hiddenBytes) + "\n"
 		if wErr := os.WriteFile(tmpPath, []byte(combined), 0644); wErr == nil {
-			defer os.Remove(tmpPath)
+			defer func() { _ = os.Remove(tmpPath) }()
 			cmdTst := exec.Command(easeExe, "test", tmpPath)
 			var tstOut bytes.Buffer
 			cmdTst.Stdout = &tstOut
@@ -873,7 +880,7 @@ func gradeReasoningTrace(hiddenDir, subPath string) (int, int, map[string]bool, 
 		return 0, 5, qPass, []string{"missing expected.json"}
 	}
 	var exp map[string]any
-	if err := json.Unmarshal(expBytes, &exp); err != nil {
+	if uErr := json.Unmarshal(expBytes, &exp); uErr != nil {
 		return 0, 5, qPass, []string{"bad expected.json"}
 	}
 	keys := make([]string, 0, len(exp))

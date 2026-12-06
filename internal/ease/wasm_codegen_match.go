@@ -188,7 +188,7 @@ func (wc *wasmCompiler) emitMatchStmt(c *wasmCodeBuf, s *MatchStmt) error {
 	}
 	c.localSet(targetL)
 
-	c.block(wasmBlockVoid)
+	c.block()
 	for _, arm := range s.Arms {
 		descPtr, slots := wc.encodeMatchPattern(arm.Pattern)
 		outValsPtr := wc.allocLocal(wasmI32)
@@ -269,12 +269,12 @@ func (wc *wasmCompiler) emitMatchExpr(c *wasmCodeBuf, ex *MatchExpr, targetType 
 		c.i32Const(0)
 		c.localSet(iL)
 
-		c.block(wasmBlockVoid)
-		c.loop(wasmBlockVoid)
+		c.block()
+		c.loop()
 		c.localGet(iL)
 		c.localGet(nLocal)
 		c.op(opI32GeS)
-		c.brIf(1)
+		c.brIf()
 
 		c.localGet(iL)
 		c.i32Const(1)
@@ -291,7 +291,7 @@ func (wc *wasmCompiler) emitMatchExpr(c *wasmCodeBuf, ex *MatchExpr, targetType 
 		c.localTee(itemL)
 		wc.emitSetVar(c, itSlot)
 
-		c.block(wasmBlockVoid)
+		c.block()
 		for _, arm := range ex.Arms {
 			descPtr, slots := wc.encodeMatchPattern(arm.Pattern)
 			outValsPtr := wc.allocLocal(wasmI32)
@@ -362,7 +362,7 @@ func (wc *wasmCompiler) emitMatchExpr(c *wasmCodeBuf, ex *MatchExpr, targetType 
 	resWasm := resType.wasmStorageType()
 	resL := wc.allocLocal(resWasm)
 
-	c.block(wasmBlockVoid)
+	c.block()
 	for _, arm := range ex.Arms {
 		descPtr, slots := wc.encodeMatchPattern(arm.Pattern)
 		outValsPtr := wc.allocLocal(wasmI32)

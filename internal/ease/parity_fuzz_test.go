@@ -16,7 +16,7 @@ import (
 func runWasmInProcess(wasmBytes []byte) (stdout string, trapped bool, err error) {
 	ctx := context.Background()
 	rt := wazero.NewRuntimeWithConfig(ctx, wazero.NewRuntimeConfigCompiler())
-	defer rt.Close(ctx)
+	defer func() { _ = rt.Close(ctx) }()
 
 	var out bytes.Buffer
 	var activeMod api.Module
@@ -121,7 +121,7 @@ func runWasmInProcess(wasmBytes []byte) (stdout string, trapped bool, err error)
 		return "", false, fmt.Errorf("instantiate wasm: %w", err)
 	}
 	activeMod = mod
-	defer mod.Close(ctx)
+	defer func() { _ = mod.Close(ctx) }()
 
 	mainFn := mod.ExportedFunction("ease_init")
 	if mainFn == nil {
@@ -280,14 +280,16 @@ func generateParityProgram(seed []byte) (src string, scenario int) {
 	}
 
 	var b strings.Builder
-	b.WriteString(fmt.Sprintf("def LitA = %s\n", la.defExpr))
-	b.WriteString(fmt.Sprintf("def LitB = %s\n", lb.defExpr))
+	fmt.Fprintf(&b, "def LitA = %s\n", la.defExpr)
+	fmt.Fprintf(&b, "def LitB = %s\n", lb.defExpr)
 	// 3-level nested TextPattern composition exercising contPtr & remRepeat in wasm_rt.go!
-	b.WriteString(fmt.Sprintf("def Inner = \"{LitA: %d}B\"\n", rep))
+	fmt.Fprintf(&b, "def Inner = \"{LitA: %d}B\"\n", rep)
 	b.WriteString("def Mid = Inner | \"{LitA}-{LitB}!\"\n")
 	b.WriteString("def Outer = \"{Mid: 2}-{Inner}\"\n")
 	b.WriteString("def PatSuf = \"{LitA}-DE\" | \"{LitA}-US\"\n")
-	b.WriteString("def R1 = " + r1.defExpr + "\n")
+	b.WriteString("def R1 = ")
+	b.WriteString(r1.defExpr)
+	b.WriteByte('\n')
 	b.WriteString("def Mix = R1 | \"free\"\n")
 	b.WriteString("def PrioKey = \"low\" | \"urgent\" | \"routine\"\n")
 
@@ -304,20 +306,20 @@ func generateParityProgram(seed []byte) (src string, scenario int) {
 	b.WriteString("to dyn_r1 x returns R1\n    -> x - 5\nend\n")
 	b.WriteString("to dyn_mix x flag returns Mix\n    if flag is 1 -> \"free\"\n    -> x - 3\nend\n")
 	b.WriteString("to dyn_seq x returns sequence of R1\n    xs = sequence (x - 2), (x + 1)\n    -> xs\nend\n")
-	b.WriteString(fmt.Sprintf("to make_box_or_none s flag returns BoxOrNone\n    if flag is 1\n        -> Item with val = %s, code = s\n    end\n    -> \"none\"\nend\n\n", r1.validNum))
+	fmt.Fprintf(&b, "to make_box_or_none s flag returns BoxOrNone\n    if flag is 1\n        -> Item with val = %s, code = s\n    end\n    -> \"none\"\nend\n\n", r1.validNum)
 
 	switch scenario {
 	case 0:
 		// 3-level nested pattern casts, backtracking, is / is not, and strict cast.
 		s1 := pickStr()
 		s2 := pickStr()
-		b.WriteString(fmt.Sprintf("s1 = hide_txt %q\n", s1))
-		b.WriteString(fmt.Sprintf("s2 = hide_txt %q\n", s2))
+		fmt.Fprintf(&b, "s1 = hide_txt %q\n", s1)
+		fmt.Fprintf(&b, "s2 = hide_txt %q\n", s2)
 		b.WriteString("if s1 is Inner\n    say \"in:yes\"\nelse\n    say \"in:no\"\nend\n")
 		b.WriteString("if s1 is Outer\n    say \"out:yes\"\nelse\n    say \"out:no\"\nend\n")
 		b.WriteString("if s2 is not PatSuf\n    say \"suf:no\"\nelse\n    say \"suf:yes\"\nend\n")
-		b.WriteString(fmt.Sprintf("c1 = s1 as Outer or %q\n", validOuter))
-		b.WriteString(fmt.Sprintf("c2 = s2 as Mid or %q\n", validMid))
+		fmt.Fprintf(&b, "c1 = s1 as Outer or %q\n", validOuter)
+		fmt.Fprintf(&b, "c2 = s2 as Mid or %q\n", validMid)
 		b.WriteString("say \"{c1}|{c2}\"\n")
 		if c.intn(2) == 0 {
 			b.WriteString("strict_o = s1 as Outer\nsay strict_o\n")
@@ -325,7 +327,7 @@ func generateParityProgram(seed []byte) (src string, scenario int) {
 	case 1:
 		// Number bounds, +Inf / -Inf, as R1 [or valid_fb].
 		n1 := c.fuzzNumberExpr()
-		b.WriteString(fmt.Sprintf("n1 = hide_num (%s)\n", n1))
+		fmt.Fprintf(&b, "n1 = hide_num (%s)\n", n1)
 		if c.intn(2) == 0 {
 			b.WriteString("inf_v = 1000000000000000\n")
 			for i := 0; i < 5; i++ {
@@ -335,10 +337,10 @@ func generateParityProgram(seed []byte) (src string, scenario int) {
 				b.WriteString("inf_v = -inf_v\n")
 			}
 			b.WriteString("if inf_v is R1\n    say \"inf:in\"\nelse\n    say \"inf:out\"\nend\n")
-			b.WriteString(fmt.Sprintf("safe_inf = inf_v as R1 or %s\nsay safe_inf\n", r1.validNum))
+			fmt.Fprintf(&b, "safe_inf = inf_v as R1 or %s\nsay safe_inf\n", r1.validNum)
 		}
 		b.WriteString("if n1 is R1\n    say \"n1:in\"\nelse\n    say \"n1:out\"\nend\n")
-		b.WriteString(fmt.Sprintf("c_num = n1 as R1 or %s\nsay c_num\n", r1.validNum))
+		fmt.Fprintf(&b, "c_num = n1 as R1 or %s\nsay c_num\n", r1.validNum)
 		if c.intn(2) == 0 {
 			b.WriteString("strict_r = n1 as R1\nsay strict_r\n")
 		}
@@ -346,22 +348,22 @@ func generateParityProgram(seed []byte) (src string, scenario int) {
 		// Record construction & cloning with dynamic values (tests runtime with-validation).
 		n1 := c.fuzzNumberExpr()
 		s1 := pickStr()
-		b.WriteString(fmt.Sprintf("n1 = hide_num (%s)\n", n1))
-		b.WriteString(fmt.Sprintf("s1 = hide_txt %q\n", s1))
-		b.WriteString(fmt.Sprintf("it1 = Item with val = (n1 as R1 or %s), code = (s1 as Inner or %q)\n", r1.validNum, validInner))
+		fmt.Fprintf(&b, "n1 = hide_num (%s)\n", n1)
+		fmt.Fprintf(&b, "s1 = hide_txt %q\n", s1)
+		fmt.Fprintf(&b, "it1 = Item with val = (n1 as R1 or %s), code = (s1 as Inner or %q)\n", r1.validNum, validInner)
 		b.WriteString("say \"{it1.val}:{it1.code}:{it1.tag}\"\n")
 		delta := []string{"0", "1", "-20"}[c.intn(3)]
-		b.WriteString(fmt.Sprintf("it2 = it1 with val = (n1 + %s)\n", delta))
+		fmt.Fprintf(&b, "it2 = it1 with val = (n1 + %s)\n", delta)
 		b.WriteString("say it2.val\n")
 	case 3:
 		// Return contracts: returns R1, returns Mix, returns sequence of R1.
 		n1 := c.fuzzNumberExpr()
-		b.WriteString(fmt.Sprintf("n1 = hide_num (%s)\n", n1))
+		fmt.Fprintf(&b, "n1 = hide_num (%s)\n", n1)
 		switch c.intn(3) {
 		case 0:
 			b.WriteString("r = dyn_r1 n1\nsay r\n")
 		case 1:
-			b.WriteString(fmt.Sprintf("m = dyn_mix n1 %d\n", c.intn(2)))
+			fmt.Fprintf(&b, "m = dyn_mix n1 %d\n", c.intn(2))
 			b.WriteString("if m is \"free\"\n    say \"free\"\nelse\n    say \"num\"\nend\n")
 		case 2:
 			b.WriteString("rs = dyn_seq n1\nsay size rs\nsay sum rs\n")
@@ -371,9 +373,9 @@ func generateParityProgram(seed []byte) (src string, scenario int) {
 		n1 := c.fuzzNumberExpr()
 		n2 := c.fuzzNumberExpr()
 		if c.intn(2) == 0 {
-			b.WriteString(fmt.Sprintf("a = hide_num (%s)\nb = hide_num (%s)\n", n1, n2))
+			fmt.Fprintf(&b, "a = hide_num (%s)\nb = hide_num (%s)\n", n1, n2)
 			b.WriteString("raw_nums = sequence a, b\n")
-			b.WriteString(fmt.Sprintf("safe_r = raw_nums as R1 or %s\n", r1.validNum))
+			fmt.Fprintf(&b, "safe_r = raw_nums as R1 or %s\n", r1.validNum)
 			b.WriteString("scaled = safe_r * 2 + 1\n")
 			b.WriteString("say sum scaled\n")
 			if c.intn(2) == 0 {
@@ -383,10 +385,10 @@ func generateParityProgram(seed []byte) (src string, scenario int) {
 			numStrs := []string{"-50", "-5", "-1", "0", "0.1", "0.2", "0.5", "3.14", "9", "10", "57", "99", "100", "2.5", "bad", "free"}
 			t1 := numStrs[c.intn(len(numStrs))]
 			t2 := numStrs[c.intn(len(numStrs))]
-			b.WriteString(fmt.Sprintf("t1 = hide_txt %q\nt2 = hide_txt %q\n", t1, t2))
+			fmt.Fprintf(&b, "t1 = hide_txt %q\nt2 = hide_txt %q\n", t1, t2)
 			b.WriteString("lines = sequence t1, t2, \"free\"\n")
 			b.WriteString("nums_fb = lines as number or 0\n")
-			b.WriteString(fmt.Sprintf("r1_fb = lines as R1 or %s\n", r1.validNum))
+			fmt.Fprintf(&b, "r1_fb = lines as R1 or %s\n", r1.validNum)
 			b.WriteString("mix_fb = lines as Mix or \"free\"\n")
 			b.WriteString("say \"{sum nums_fb}|{sum r1_fb}|{size mix_fb}\"\n")
 			if c.intn(2) == 0 {
@@ -397,28 +399,28 @@ func generateParityProgram(seed []byte) (src string, scenario int) {
 		// Single-text match & sequence match sieve with 3-level Outer pattern.
 		s1 := pickStr()
 		s2 := pickStr()
-		b.WriteString(fmt.Sprintf("s1 = hide_txt %q\n", s1))
-		b.WriteString(fmt.Sprintf("s2 = hide_txt %q\n", s2))
+		fmt.Fprintf(&b, "s1 = hide_txt %q\n", s1)
+		fmt.Fprintf(&b, "s2 = hide_txt %q\n", s2)
 		b.WriteString("m1 = match s1\n    \"{p as Outer}\" -> p\n    else -> \"none\"\nend\n")
 		b.WriteString("say m1\n")
-		b.WriteString(fmt.Sprintf("lines = sequence s1, s2, %q\n", validOuter))
+		fmt.Fprintf(&b, "lines = sequence s1, s2, %q\n", validOuter)
 		b.WriteString("kept = match lines\n    \"{p as Outer}\" -> p\nend\n")
 		b.WriteString("say size kept\n")
 	case 6:
 		// Mixed record union return & narrowing (with dynamic Item construction).
 		s1 := pickStr()
-		b.WriteString(fmt.Sprintf("s1 = hide_txt %q\n", s1))
-		b.WriteString(fmt.Sprintf("bx = make_box_or_none s1 %d\n", c.intn(2)))
+		fmt.Fprintf(&b, "s1 = hide_txt %q\n", s1)
+		fmt.Fprintf(&b, "bx = make_box_or_none s1 %d\n", c.intn(2))
 		b.WriteString("if bx is Item\n    say bx.code\nelse\n    say \"none\"\nend\n")
 	case 7:
 		// Map + sort <map> by -it.value across all hashable key kinds with deliberate value collisions.
 		n1 := c.fuzzNumberExpr()
 		n2 := c.fuzzNumberExpr()
-		b.WriteString(fmt.Sprintf("v1 = (hide_num (%s)) as R1 or %s\n", n1, r1.validNum))
+		fmt.Fprintf(&b, "v1 = (hide_num (%s)) as R1 or %s\n", n1, r1.validNum)
 		if c.intn(2) == 0 {
 			b.WriteString("v2 = v1\n") // force tie-breaker
 		} else {
-			b.WriteString(fmt.Sprintf("v2 = (hide_num (%s)) as R1 or %s\n", n2, r1.validNum))
+			fmt.Fprintf(&b, "v2 = (hide_num (%s)) as R1 or %s\n", n2, r1.validNum)
 		}
 		switch c.intn(4) {
 		case 0:
@@ -431,15 +433,15 @@ func generateParityProgram(seed []byte) (src string, scenario int) {
 		case 1:
 			// Scalar TextPattern key
 			b.WriteString("mp = map of R1 by Inner\n")
-			b.WriteString(fmt.Sprintf("mp = insert mp %q v1\n", validInner))
-			b.WriteString(fmt.Sprintf("mp = insert mp %q v2\n", strings.Repeat(la.s1, rep)+"B"))
+			fmt.Fprintf(&b, "mp = insert mp %q v1\n", validInner)
+			fmt.Fprintf(&b, "mp = insert mp %q v2\n", strings.Repeat(la.s1, rep)+"B")
 			b.WriteString("ranked = sort mp by -it.value\n")
 			b.WriteString("say \"{(first ranked).key}:{(last ranked).value}\"\n")
 		case 2:
 			// Record key (Item)
 			b.WriteString("mp = map of R1 by Item\n")
-			b.WriteString(fmt.Sprintf("k1 = Item with val = %s, code = %q\n", r1.validNum, validInner))
-			b.WriteString(fmt.Sprintf("k2 = Item with val = %s, code = %q\n", r1.validNum, strings.Repeat(la.s1, rep)+"B"))
+			fmt.Fprintf(&b, "k1 = Item with val = %s, code = %q\n", r1.validNum, validInner)
+			fmt.Fprintf(&b, "k2 = Item with val = %s, code = %q\n", r1.validNum, strings.Repeat(la.s1, rep)+"B")
 			b.WriteString("mp = insert mp k1 v1\n")
 			b.WriteString("mp = insert mp k2 v2\n")
 			b.WriteString("ranked = sort mp by -it.value\n")
@@ -448,7 +450,7 @@ func generateParityProgram(seed []byte) (src string, scenario int) {
 			// Mixed union key (R1 | "free")
 			b.WriteString("mp = map of R1 by Mix\n")
 			b.WriteString("mp = insert mp \"free\" v1\n")
-			b.WriteString(fmt.Sprintf("mp = insert mp %s v2\n", r1.validNum))
+			fmt.Fprintf(&b, "mp = insert mp %s v2\n", r1.validNum)
 			b.WriteString("ranked = sort mp by -it.value\n")
 			b.WriteString("if (first ranked).key is \"free\"\n    say \"free\"\nelse\n    say \"num\"\nend\n")
 		}

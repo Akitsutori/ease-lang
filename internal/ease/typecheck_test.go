@@ -581,16 +581,16 @@ end
 		},
 	}
 	for _, tc := range leftTypeErrCases {
-		_, err := EvalProgram(tc.src, &bytes.Buffer{})
-		if err == nil {
+		_, evErr := EvalProgram(tc.src, &bytes.Buffer{})
+		if evErr == nil {
 			t.Fatalf("%s: expected TypeError when type is on left of 'is', got nil", tc.name)
 		}
 		var easeErr *EaseError
-		if !errors.As(err, &easeErr) || easeErr.Stage != "TypeError" {
-			t.Fatalf("%s: expected TypeError, got %v", tc.name, err)
+		if !errors.As(evErr, &easeErr) || easeErr.Stage != "TypeError" {
+			t.Fatalf("%s: expected TypeError, got %v", tc.name, evErr)
 		}
-		if !strings.Contains(err.Error(), tc.want) {
-			t.Fatalf("%s: expected %q in error, got:\n%s", tc.name, tc.want, err.Error())
+		if !strings.Contains(evErr.Error(), tc.want) {
+			t.Fatalf("%s: expected %q in error, got:\n%s", tc.name, tc.want, evErr.Error())
 		}
 	}
 
@@ -4483,8 +4483,8 @@ end
 say "CLI_BANNER"
 system:exit 2
 `
-	if err := os.WriteFile(cliModPath, []byte(cliModSrc), 0o644); err != nil {
-		t.Fatal(err)
+	if wErr := os.WriteFile(cliModPath, []byte(cliModSrc), 0o644); wErr != nil {
+		t.Fatal(wErr)
 	}
 	mainPath := filepath.Join(tmpDir, "app.ease")
 	mainSrc := `import "./cli_tool.ease" as cli
@@ -4497,8 +4497,8 @@ test "imported CLI script declarations work without running module body"
 end
 `
 	var evalOut bytes.Buffer
-	if _, err := EvalProgramFromFile(mainSrc, mainPath, &evalOut); err != nil {
-		t.Fatalf("EvalProgramFromFile with imported CLI script failed: %v", err)
+	if _, evErr := EvalProgramFromFile(mainSrc, mainPath, &evalOut); evErr != nil {
+		t.Fatalf("EvalProgramFromFile with imported CLI script failed: %v", evErr)
 	}
 	if strings.TrimSpace(evalOut.String()) != "1.0:42" {
 		t.Fatalf("expected only '1.0:42' (no module CLI_BANNER), got %q", evalOut.String())

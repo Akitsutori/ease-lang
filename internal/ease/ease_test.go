@@ -1020,8 +1020,8 @@ req = network.http_request with method = "GET", url = "%s/big", timeout = 5
 	}
 	ev := NewEvaluator("", prog, &bytes.Buffer{})
 	defer ev.Close()
-	if _, err := ev.ExecStatements(prog.Body, ev.global); err != nil {
-		t.Fatalf("ExecStatements failed: %v", err)
+	if _, execErr := ev.ExecStatements(prog.Body, ev.global); execErr != nil {
+		t.Fatalf("ExecStatements failed: %v", execErr)
 	}
 	bodyVal, _ := ev.global.Lookup("body")
 	if bodyVal != "" {
@@ -1042,19 +1042,19 @@ req = network.http_request with method = "GET", url = "%s/big", timeout = 5
 	// 4. Unopted-in ./std/<name>.ease in working directory must NOT silently override embedded stdlib.
 	tmpDir := t.TempDir()
 	stdDir := filepath.Join(tmpDir, "std")
-	if err := os.MkdirAll(stdDir, 0755); err != nil {
-		t.Fatalf("mkdir std: %v", err)
+	if mkErr := os.MkdirAll(stdDir, 0755); mkErr != nil {
+		t.Fatalf("mkdir std: %v", mkErr)
 	}
 	customMod := "def poisoned\n    flag = \"override\"\nend\n"
-	if err := os.WriteFile(filepath.Join(stdDir, "network.ease"), []byte(customMod), 0644); err != nil {
-		t.Fatalf("write override module: %v", err)
+	if wErr := os.WriteFile(filepath.Join(stdDir, "network.ease"), []byte(customMod), 0644); wErr != nil {
+		t.Fatalf("write override module: %v", wErr)
 	}
 	oldWd, err := os.Getwd()
 	if err != nil {
 		t.Fatalf("getwd: %v", err)
 	}
-	if err := os.Chdir(tmpDir); err != nil {
-		t.Fatalf("chdir: %v", err)
+	if chErr := os.Chdir(tmpDir); chErr != nil {
+		t.Fatalf("chdir: %v", chErr)
 	}
 	defer func() { _ = os.Chdir(oldWd) }()
 
@@ -1309,8 +1309,8 @@ c = network:fetch n "/fast"
 say "{a}-{b}-{c}"
 `, srv.URL)
 	var httpOut bytes.Buffer
-	if _, err := EvalProgram(httpSrc, &httpOut); err != nil {
-		t.Fatalf("expected pooled HTTP calls to succeed, got: %v", err)
+	if _, httpErr := EvalProgram(httpSrc, &httpOut); httpErr != nil {
+		t.Fatalf("expected pooled HTTP calls to succeed, got: %v", httpErr)
 	}
 	if got := strings.TrimSpace(httpOut.String()); got != "ok-ok-ok" {
 		t.Fatalf("unexpected HTTP output: got %q, want %q", got, "ok-ok-ok")
@@ -1331,8 +1331,8 @@ req = network.http_request with url = %q, timeout = 0.03
 	}
 	timeoutEv := NewEvaluator(timeoutSrc, timeoutProg, &bytes.Buffer{})
 	defer timeoutEv.Close()
-	if _, err := timeoutEv.ExecStatements(timeoutProg.Body, timeoutEv.global); err != nil {
-		t.Fatalf("expected timeout network:fetch to return empty string cleanly, got: %v", err)
+	if _, execErr := timeoutEv.ExecStatements(timeoutProg.Body, timeoutEv.global); execErr != nil {
+		t.Fatalf("expected timeout network:fetch to return empty string cleanly, got: %v", execErr)
 	}
 	reqVal, _ := timeoutEv.global.Lookup("req")
 	rRec, err := timeoutEv.execHTTPCall(reqVal.(*RecordValue), 1, 1)
@@ -1379,8 +1379,8 @@ items1 = append b1.items 3
 say "{size items1}-{size b2.items}-{size pouch.items}"
 `
 	var listOut bytes.Buffer
-	if _, err := EvalProgram(listDefaultSrc, &listOut); err != nil {
-		t.Fatalf("expected default list isolation program to succeed, got: %v", err)
+	if _, listErr := EvalProgram(listDefaultSrc, &listOut); listErr != nil {
+		t.Fatalf("expected default list isolation program to succeed, got: %v", listErr)
 	}
 	if got := strings.TrimSpace(listOut.String()); got != "3-2-2" {
 		t.Fatalf("expected isolated list lengths 3-2-2, got %q", got)
@@ -1661,8 +1661,8 @@ for each in range 1 3 say it end
 		},
 	}
 	for _, tc := range negCases {
-		if _, err := ParseProgram(tc.src); err == nil || !strings.Contains(err.Error(), tc.want) {
-			t.Fatalf("%s: expected error containing %q, got: %v", tc.name, tc.want, err)
+		if _, pErr := ParseProgram(tc.src); pErr == nil || !strings.Contains(pErr.Error(), tc.want) {
+			t.Fatalf("%s: expected error containing %q, got: %v", tc.name, tc.want, pErr)
 		}
 	}
 }
@@ -1918,8 +1918,8 @@ end
 		},
 	}
 	for _, tc := range negCases {
-		if _, err := ParseProgram(tc.src); err == nil || !strings.Contains(err.Error(), tc.want) {
-			t.Fatalf("%s: expected error containing %q, got: %v", tc.name, tc.want, err)
+		if _, pErr := ParseProgram(tc.src); pErr == nil || !strings.Contains(pErr.Error(), tc.want) {
+			t.Fatalf("%s: expected error containing %q, got: %v", tc.name, tc.want, pErr)
 		}
 	}
 

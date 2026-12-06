@@ -210,7 +210,7 @@ func TestHAMTSetAndBagBasicsHashDeltaAndCollisions(t *testing.T) {
 	if !ok || s2.Len() != 1 || s0.Len() != 2 {
 		t.Fatalf("Exclude mutated original or failed: ok=%v s2.Len=%d s0.Len=%d", ok, s2.Len(), s0.Len())
 	}
-	if _, ok := s0.Exclude("missing"); ok {
+	if _, missOK := s0.Exclude("missing"); missOK {
 		t.Fatalf("Exclude on missing element should return ok=false")
 	}
 	sA := NewSet("text", "a", "b")
@@ -344,7 +344,7 @@ func TestPersistentMapHAMT(t *testing.T) {
 	if !ok || m1.Len() != 1 || m0.Len() != 0 {
 		t.Fatalf("expected persistent insert")
 	}
-	if _, ok := m1.Insert("ada", float64(20)); ok {
+	if _, dupOK := m1.Insert("ada", float64(20)); dupOK {
 		t.Fatalf("expected duplicate insert to fail")
 	}
 	m2, ok := m1.Insert("bob", float64(25))
@@ -361,14 +361,14 @@ func TestPersistentMapHAMT(t *testing.T) {
 	if v, _ := m3.Get("ada"); v != float64(15) {
 		t.Fatalf("expected m3 updated to 15, got %v", v)
 	}
-	if _, ok := m3.Update("missing", float64(1)); ok {
+	if _, missOK := m3.Update("missing", float64(1)); missOK {
 		t.Fatalf("expected update on missing key to fail")
 	}
 	m4, ok := m3.Exclude("bob")
 	if !ok || m4.Len() != 1 || m4.Contains("bob") {
 		t.Fatalf("expected exclude to remove bob")
 	}
-	if _, ok := m4.Exclude("bob"); ok {
+	if _, missOK := m4.Exclude("bob"); missOK {
 		t.Fatalf("expected exclude on missing key to fail")
 	}
 

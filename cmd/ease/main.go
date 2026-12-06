@@ -131,7 +131,7 @@ func runEmbeddedBundle(bundle *ease.EmbeddedBundle, args []string) int {
 		fmt.Fprintf(os.Stderr, "Failed to unpack embedded bundle: %v\n", err)
 		return 1
 	}
-	defer os.RemoveAll(tmpDir)
+	defer func() { _ = os.RemoveAll(tmpDir) }()
 
 	for relSlash, src := range bundle.Files {
 		cleanRel := filepath.Clean(filepath.FromSlash(relSlash))
@@ -286,11 +286,11 @@ func cmdCheckWithWriters(args []string, out, errOut io.Writer) int {
 		}
 		return 1
 	}
-	if err := checkNonEmptySource(string(src)); err != nil {
+	if emptyErr := checkNonEmptySource(string(src)); emptyErr != nil {
 		if jsonMode {
-			writeJSON(out, jsonErrorResponse{OK: false, File: file, Error: toJSONError(err)})
+			writeJSON(out, jsonErrorResponse{OK: false, File: file, Error: toJSONError(emptyErr)})
 		} else {
-			fmt.Fprintln(errOut, err)
+			fmt.Fprintln(errOut, emptyErr)
 		}
 		return 1
 	}
@@ -369,11 +369,11 @@ func cmdRunWithWriters(args []string, out, errOut io.Writer) int {
 		}
 		return 1
 	}
-	if err := checkNonEmptySource(string(src)); err != nil {
+	if emptyErr := checkNonEmptySource(string(src)); emptyErr != nil {
 		if jsonMode {
-			writeJSON(out, jsonErrorResponse{OK: false, File: file, Error: toJSONError(err)})
+			writeJSON(out, jsonErrorResponse{OK: false, File: file, Error: toJSONError(emptyErr)})
 		} else {
-			fmt.Fprintln(errOut, err)
+			fmt.Fprintln(errOut, emptyErr)
 		}
 		return 1
 	}
@@ -614,11 +614,11 @@ func cmdTestWithWriters(args []string, out, errOut io.Writer) int {
 		}
 		return 1
 	}
-	if err := checkNonEmptySource(string(src)); err != nil {
+	if emptyErr := checkNonEmptySource(string(src)); emptyErr != nil {
 		if jsonMode {
-			writeJSON(out, jsonErrorResponse{OK: false, File: file, Error: toJSONError(err)})
+			writeJSON(out, jsonErrorResponse{OK: false, File: file, Error: toJSONError(emptyErr)})
 		} else {
-			fmt.Fprintln(errOut, err)
+			fmt.Fprintln(errOut, emptyErr)
 		}
 		return 1
 	}
@@ -1009,6 +1009,10 @@ func runRepl(in io.Reader, out, errOut io.Writer) int {
 					report.Passed, report.Failed, report.Total, report.TestBlocks)
 			}
 		}()
+	}
+	if err := scanner.Err(); err != nil {
+		fmt.Fprintf(errOut, "read input error: %v\n", err)
+		return 1
 	}
 	return 0
 }

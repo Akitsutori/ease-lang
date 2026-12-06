@@ -145,9 +145,7 @@ func (s *SequenceValue) AppendWithType(val Value, elemType string) *SequenceValu
 	}
 	// Tail is full (32 elements): promote tail into a leaf node in the trie.
 	tailNode := &seqNode{}
-	for i, v := range s.tail {
-		tailNode.children[i] = v
-	}
+	copy(tailNode.children[:], s.tail[:])
 	newShift := s.shift
 	var newRoot *seqNode
 	// Root overflow when (count >> 5) > (1 << shift)?

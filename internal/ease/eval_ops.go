@@ -283,7 +283,7 @@ func closedLiteralUnionIndex(allowed []Value, val Value) (int, bool) {
 	return 0, false
 }
 
-func (ev *Evaluator) evalSortByList(lv *SequenceValue, keys []Expr, env *Env, line, col int) (*SequenceValue, error) {
+func (ev *Evaluator) evalSortByList(lv *SequenceValue, keys []Expr, env *Env) (*SequenceValue, error) {
 	n := lv.Len()
 	if n == 0 {
 		return NewSequence(lv.ElemType), nil
@@ -319,9 +319,10 @@ func (ev *Evaluator) evalSortByList(lv *SequenceValue, keys []Expr, env *Env, li
 					} else if _, isEntry := targetVal.(*MapEntryValue); isEntry && strings.HasPrefix(lv.ElemType, "map_entry<") && strings.HasSuffix(lv.ElemType, ">") {
 						if kType, vType, okSplit := splitMapTypeArgs(lv.ElemType[10 : len(lv.ElemType)-1]); okSplit {
 							targetUName := ""
-							if fe.Field == "key" {
+							switch fe.Field {
+							case "key":
 								targetUName = kType
-							} else if fe.Field == "value" {
+							case "value":
 								targetUName = vType
 							}
 							if targetUName != "" {

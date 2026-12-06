@@ -112,11 +112,9 @@ type wasmCompiler struct {
 	curFn         *wasmFuncInfo
 	locals        map[string]wasmVarSlot
 	localTypes    []byte
-	nextLocal     uint32
 
 	// Browser screen-loop state machine
 	hasScreenLoop    bool
-	stepBodyFn       uint32
 	activeGlobal     uint32
 	frameIdxGlob     uint32
 	screenOpenedGlob uint32
@@ -322,10 +320,10 @@ func validateWasmTargetSupported(prog *Program, source string, allowHostCLI bool
 }
 
 func (wc *wasmCompiler) compile() error {
-	wc.screenOpenedGlob = wc.mod.addGlobal(wasmI32, true, opI32Const, 0)
+	wc.screenOpenedGlob = wc.mod.addGlobal(wasmI32, opI32Const)
 	if wc.allowHostCLI {
-		wc.sysArgsGlob = wc.mod.addGlobal(wasmI32, true, opI32Const, 0)
-		wc.sysEnvGlob = wc.mod.addGlobal(wasmI32, true, opI32Const, 0)
+		wc.sysArgsGlob = wc.mod.addGlobal(wasmI32, opI32Const)
+		wc.sysEnvGlob = wc.mod.addGlobal(wasmI32, opI32Const)
 	}
 	wc.collectDecls()
 	wc.rt.emitAllBodies()
@@ -460,7 +458,8 @@ func (wc *wasmCompiler) registerDef(name string, d *DefDecl) {
 	for i := range d.Fields {
 		f := &d.Fields[i]
 		ft := wc.inferStaticExprType(f.Default, "")
-		if ft.kind == wkUnion {
+		switch ft.kind {
+		case wkUnion:
 			if ul := wc.unions[ft.name]; ul != nil && len(ul.variants) > 0 {
 				allText, allNum := true, true
 				for _, uv := range ul.variants {
@@ -477,7 +476,7 @@ func (wc *wasmCompiler) registerDef(name string, d *DefDecl) {
 					ft = wasmTypeInfo{kind: wkNum}
 				}
 			}
-		} else if ft.kind == wkVoid {
+		case wkVoid:
 			if id, ok := f.Default.(*IdentExpr); ok {
 				if dot := strings.LastIndex(name, "."); dot > 0 {
 					qualU := name[:dot+1] + id.Name
@@ -614,13 +613,14 @@ func (wc *wasmCompiler) registerUnion(name string, u *UnionDecl, prefix string) 
 			pat := wc.resolveWasmTextPattern(v, name, prefix)
 			ul.variants = append(ul.variants, wasmUnionVariant{tag: tag, kind: wkText, isPattern: true, pattern: pat})
 		case *IdentExpr:
-			if v.Name == "text" {
+			switch v.Name {
+			case "text":
 				tag++
 				ul.variants = append(ul.variants, wasmUnionVariant{tag: tag, kind: wkText, name: "text", isBase: true})
-			} else if v.Name == "number" {
+			case "number":
 				tag++
 				ul.variants = append(ul.variants, wasmUnionVariant{tag: tag, kind: wkNum, name: "number", isBase: true})
-			} else {
+			default:
 				subUName := prefix + v.Name
 				if prefix != "" && wc.unionDecls[subUName] == nil && wc.unionDecls[v.Name] != nil {
 					subUName = v.Name
@@ -1502,18 +1502,20 @@ func (wc *wasmCompiler) inferExprTypeWithEnv(e Expr, env map[string]wasmTypeInfo
 		if elemName == "" && ex.FillExpr != nil {
 			ft := wc.inferExprTypeWithEnv(ex.FillExpr, env, modPrefix)
 			elemName = ft.name
-			if ft.kind == wkNum {
+			switch ft.kind {
+			case wkNum:
 				elemName = "number"
-			} else if ft.kind == wkText {
+			case wkText:
 				elemName = "text"
 			}
 		}
 		if elemName == "" && len(ex.Rows) > 0 && len(ex.Rows[0]) > 0 {
 			ft := wc.inferExprTypeWithEnv(ex.Rows[0][0], env, modPrefix)
 			elemName = ft.name
-			if ft.kind == wkNum {
+			switch ft.kind {
+			case wkNum:
 				elemName = "number"
-			} else if ft.kind == wkText {
+			case wkText:
 				elemName = "text"
 			}
 		}
@@ -1644,9 +1646,10 @@ func (wc *wasmCompiler) inferExprTypeWithEnv(e Expr, env map[string]wasmTypeInfo
 			}
 			ek := bt.kind
 			ename := bt.name
-			if ek == wkNum {
+			switch ek {
+			case wkNum:
 				ename = "number"
-			} else if ek == wkText {
+			case wkText:
 				ename = "text"
 			}
 			return wasmTypeInfo{kind: wkGrid, name: ename, elemKind: ek}
@@ -1693,9 +1696,10 @@ func (wc *wasmCompiler) inferExprTypeWithEnv(e Expr, env map[string]wasmTypeInfo
 		}
 		if lt.kind == wkGrid {
 			ename := retT.name
-			if retT.kind == wkNum {
+			switch retT.kind {
+			case wkNum:
 				ename = "number"
-			} else if retT.kind == wkText {
+			case wkText:
 				ename = "text"
 			}
 			return wasmTypeInfo{kind: wkGrid, name: ename, elemKind: retT.kind}
@@ -2084,12 +2088,12 @@ func (wc *wasmCompiler) emitPresentSceneHelper() {
 		c.localSet(14)
 		c.i32Const(0)
 		c.localSet(11)
-		c.block(wasmBlockVoid)
-		c.loop(wasmBlockVoid)
+		c.block()
+		c.loop()
 		c.localGet(11)
 		c.localGet(12)
 		c.op(opI32GeS)
-		c.brIf(1)
+		c.brIf()
 		c.localGet(14)
 		c.localGet(11)
 		c.i32Const(8)
@@ -2124,12 +2128,12 @@ func (wc *wasmCompiler) emitPresentSceneHelper() {
 	c.localSet(14)
 	c.i32Const(0)
 	c.localSet(11)
-	c.block(wasmBlockVoid)
-	c.loop(wasmBlockVoid)
+	c.block()
+	c.loop()
 	c.localGet(11)
 	c.localGet(12)
 	c.op(opI32GeS)
-	c.brIf(1)
+	c.brIf()
 	c.localGet(14)
 	c.localGet(11)
 	c.i32Const(8)

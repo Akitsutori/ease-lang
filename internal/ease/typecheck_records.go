@@ -269,7 +269,8 @@ func (v *typeValidator) checkRecordWithUpdates(recName string, updates []WithFie
 				}
 			}
 		case *IdentExpr:
-			if defEx.Name == "number" {
+			switch defEx.Name {
+			case "number":
 				if (valSt.exactBaseType != "" && valSt.exactBaseType != "number") || valSt.exactRecord != "" || valSt.listElemType != "" || valSt.inboxElemType != "" {
 					return newError(
 						"TypeError",
@@ -280,7 +281,7 @@ func (v *typeValidator) checkRecordWithUpdates(recName string, updates []WithFie
 						fmt.Sprintf("Assign a number to field %q.", f.Name),
 					)
 				}
-			} else if defEx.Name == "text" {
+			case "text":
 				if (valSt.exactBaseType != "" && valSt.exactBaseType != "text") || valSt.exactRecord != "" || valSt.listElemType != "" || valSt.inboxElemType != "" {
 					return newError(
 						"TypeError",

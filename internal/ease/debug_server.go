@@ -143,6 +143,9 @@ func (ds *debugServer) handleConn(conn net.Conn) {
 			_, _ = fmt.Fprintln(conn, "ok")
 		}
 	}
+	if err := scanner.Err(); err != nil {
+		_, _ = fmt.Fprintf(conn, "error: %v\n", err)
+	}
 }
 
 func (ds *debugServer) writeStatus(conn net.Conn) {

@@ -250,8 +250,8 @@ close done
 say sum_all
 `
 		var stressOut bytes.Buffer
-		if _, err := EvalProgram(stressSrc, &stressOut); err != nil {
-			t.Fatalf("stress EvalProgram failed: %v", err)
+		if _, stressErr := EvalProgram(stressSrc, &stressOut); stressErr != nil {
+			t.Fatalf("stress EvalProgram failed: %v", stressErr)
 		}
 		if stressOut.String() != "20400\n" {
 			t.Fatalf("unexpected stress output: got %q, want %q", stressOut.String(), "20400\n")

@@ -75,7 +75,11 @@ func (p *Parser) parseMatchPattern() (MatchPattern, error) {
 			var nameTok Token
 			if subParser.check(TOK_DOT) {
 				subParser.advance()
-				if !subParser.match(TOK_DOT) || !subParser.match(TOK_DOT) || subParser.check(TOK_DOT) {
+				matchedTwoDots := subParser.match(TOK_DOT)
+				if matchedTwoDots {
+					matchedTwoDots = subParser.match(TOK_DOT)
+				}
+				if !matchedTwoDots || subParser.check(TOK_DOT) {
 					cur := subParser.current()
 					return MatchPattern{}, newError(
 						"SyntaxError",
@@ -391,9 +395,9 @@ func (p *Parser) parseMatchStmt() (Stmt, error) {
 			)
 		}
 		armTok := p.current()
-		pat, err := p.parseMatchPattern()
-		if err != nil {
-			return nil, err
+		pat, patErr := p.parseMatchPattern()
+		if patErr != nil {
+			return nil, patErr
 		}
 		if arrowTok := p.current(); p.match(TOK_ARROW) {
 			if p.check(TOK_NEWLINE) || p.check(TOK_EOF) {
@@ -407,9 +411,9 @@ func (p *Parser) parseMatchStmt() (Stmt, error) {
 					"Put a value expression or 'end' on the same line as '->', or start an effect block on the next line without '->'.",
 				)
 			}
-			action, err := p.parseArrowAction(arrowTok)
-			if err != nil {
-				return nil, err
+			action, actErr := p.parseArrowAction(arrowTok)
+			if actErr != nil {
+				return nil, actErr
 			}
 			arms = append(arms, MatchArmStmt{
 				Line:    armTok.Line,
@@ -432,9 +436,9 @@ func (p *Parser) parseMatchStmt() (Stmt, error) {
 						"Close every 'match' block with 'end'.",
 					)
 				}
-				s, err := p.parseStmt()
-				if err != nil {
-					return nil, err
+				s, stmtErr := p.parseStmt()
+				if stmtErr != nil {
+					return nil, stmtErr
 				}
 				armBody = append(armBody, s)
 				p.skipNewlines()
@@ -568,9 +572,9 @@ func (p *Parser) parseMatchExpr() (Expr, error) {
 			)
 		}
 		armTok := p.current()
-		pat, err := p.parseMatchPattern()
-		if err != nil {
-			return nil, err
+		pat, patErr := p.parseMatchPattern()
+		if patErr != nil {
+			return nil, patErr
 		}
 		if !p.match(TOK_ARROW) {
 			cur := p.current()
@@ -584,9 +588,9 @@ func (p *Parser) parseMatchExpr() (Expr, error) {
 			)
 		}
 		arrowTok := p.tokens[p.pos-1]
-		prevArrowLine, err := p.enterArrowLine(arrowTok)
-		if err != nil {
-			return nil, err
+		prevArrowLine, arrowErr := p.enterArrowLine(arrowTok)
+		if arrowErr != nil {
+			return nil, arrowErr
 		}
 		defer func() { p.arrowLine = prevArrowLine }()
 		if p.check(TOK_NEWLINE) || p.check(TOK_EOF) {
@@ -600,12 +604,12 @@ func (p *Parser) parseMatchExpr() (Expr, error) {
 				"Write '\"pattern\" -> <expression>' on the same line.",
 			)
 		}
-		valExpr, err := p.parseExpr()
-		if err != nil {
-			return nil, err
+		valExpr, valErr := p.parseExpr()
+		if valErr != nil {
+			return nil, valErr
 		}
-		if err := p.expectStmtEnd("'match' branch"); err != nil {
-			return nil, err
+		if endErr := p.expectStmtEnd("'match' branch"); endErr != nil {
+			return nil, endErr
 		}
 		arms = append(arms, MatchArmExpr{
 			Line:    armTok.Line,

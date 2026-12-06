@@ -819,15 +819,15 @@ func recordToScreenScene(rec *RecordValue) screenScene {
 	return sc
 }
 
-func (ev *Evaluator) execScreenOpen(args []Value, line, col int) (Value, error) {
+func (ev *Evaluator) execScreenOpen(args []Value, line, col int) error {
 	winRec, ok := args[0].(*RecordValue)
 	if !ok {
-		return nil, newError("RuntimeError", line, col, ev.source,
+		return newError("RuntimeError", line, col, ev.source,
 			fmt.Sprintf("screen_open requires a screen record as first argument, got %s", TypeName(args[0])), "")
 	}
 	events, ok := args[1].(*InboxValue)
 	if !ok {
-		return nil, newError("TypeError", line, col, ev.source,
+		return newError("TypeError", line, col, ev.source,
 			fmt.Sprintf("screen_open requires an inbox as second argument, got %s", TypeName(args[1])),
 			"Create an inbox with 'events = inbox of screen.event' first.")
 	}
@@ -846,18 +846,18 @@ func (ev *Evaluator) execScreenOpen(args []Value, line, col int) (Value, error) 
 	}
 
 	if events.IsClosed() || ev.rt.isAborted() {
-		return nil, nil
+		return nil
 	}
 
 	if ev.headlessScreen {
-		return nil, nil
+		return nil
 	}
 
 	sess := startScreenSession(cfg, events)
 	ev.rt.screenMu.Lock()
 	ev.rt.activeScreen = sess
 	ev.rt.screenMu.Unlock()
-	return nil, nil
+	return nil
 }
 
 func (ev *Evaluator) execScreenPresent(args []Value, line, col int) (Value, error) {
@@ -984,14 +984,14 @@ func (ev *Evaluator) ensureScreenSession(winRec *RecordValue) *screenSession {
 	return sess
 }
 
-func (ev *Evaluator) execScreenClear(args []Value, line, col int) (Value, error) {
+func (ev *Evaluator) execScreenClear(args []Value, line, col int) error {
 	winRec, ok := args[0].(*RecordValue)
 	if !ok {
-		return nil, newError("RuntimeError", line, col, ev.source, "screen:clear requires a screen record as first argument", "")
+		return newError("RuntimeError", line, col, ev.source, "screen:clear requires a screen record as first argument", "")
 	}
 	bgColor, ok := args[1].(string)
 	if !ok {
-		return nil, newError("RuntimeError", line, col, ev.source, "screen:clear requires a text color as second argument", "")
+		return newError("RuntimeError", line, col, ev.source, "screen:clear requires a text color as second argument", "")
 	}
 	if !ev.headlessScreen {
 		ev.ensureScreenSession(winRec)
@@ -1000,13 +1000,13 @@ func (ev *Evaluator) execScreenClear(args []Value, line, col int) (Value, error)
 	ev.rt.pendingScene = screenScene{Background: bgColor}
 	ev.rt.hasPendingScene = true
 	ev.rt.screenMu.Unlock()
-	return nil, nil
+	return nil
 }
 
-func (ev *Evaluator) execScreenDraw(args []Value, line, col int) (Value, error) {
+func (ev *Evaluator) execScreenDraw(args []Value, line, col int) error {
 	winRec, ok := args[0].(*RecordValue)
 	if !ok {
-		return nil, newError("RuntimeError", line, col, ev.source, "screen:draw requires a screen record as first argument", "")
+		return newError("RuntimeError", line, col, ev.source, "screen:draw requires a screen record as first argument", "")
 	}
 	if !ev.headlessScreen {
 		ev.ensureScreenSession(winRec)
@@ -1020,7 +1020,7 @@ func (ev *Evaluator) execScreenDraw(args []Value, line, col int) (Value, error) 
 	case *RecordValue:
 		if err := appendRecordToScene(&ev.rt.pendingScene, item, line, col, ev.source); err != nil {
 			ev.rt.screenMu.Unlock()
-			return nil, err
+			return err
 		}
 	case *SequenceValue:
 		for i := 0; i < item.Len(); i++ {
@@ -1028,19 +1028,19 @@ func (ev *Evaluator) execScreenDraw(args []Value, line, col int) (Value, error) 
 			sr, ok := el.(*RecordValue)
 			if !ok {
 				ev.rt.screenMu.Unlock()
-				return nil, newError("RuntimeError", line, col, ev.source, fmt.Sprintf("screen:draw sequence contains non-drawable %s", TypeName(el)), "")
+				return newError("RuntimeError", line, col, ev.source, fmt.Sprintf("screen:draw sequence contains non-drawable %s", TypeName(el)), "")
 			}
 			if err := appendRecordToScene(&ev.rt.pendingScene, sr, line, col, ev.source); err != nil {
 				ev.rt.screenMu.Unlock()
-				return nil, err
+				return err
 			}
 		}
 	default:
 		ev.rt.screenMu.Unlock()
-		return nil, newError("RuntimeError", line, col, ev.source, fmt.Sprintf("screen:draw requires a drawable record or list, got %s", TypeName(args[1])), "")
+		return newError("RuntimeError", line, col, ev.source, fmt.Sprintf("screen:draw requires a drawable record or list, got %s", TypeName(args[1])), "")
 	}
 	ev.rt.screenMu.Unlock()
-	return nil, nil
+	return nil
 }
 
 func (ev *Evaluator) execScreenShow(args []Value, line, col int) (Value, error) {

@@ -484,10 +484,10 @@ end
 		{"append mismatch", "xs = sequence 1, 2\nys = append xs \"x\"", "TypeError"},
 	}
 	for _, tc := range typeErrCases {
-		_, err := EvalProgram(tc.src+"\n", &bytes.Buffer{})
+		_, typeErr := EvalProgram(tc.src+"\n", &bytes.Buffer{})
 		var easeErr *EaseError
-		if !errors.As(err, &easeErr) || easeErr.Stage != tc.stage {
-			t.Fatalf("%s: expected %s, got %v", tc.name, tc.stage, err)
+		if !errors.As(typeErr, &easeErr) || easeErr.Stage != tc.stage {
+			t.Fatalf("%s: expected %s, got %v", tc.name, tc.stage, typeErr)
 		}
 	}
 
@@ -507,8 +507,8 @@ moved = update cloud with x = it.x + it.vx
 	}
 	ev := NewEvaluator("", prog, &bytes.Buffer{})
 	defer ev.Close()
-	if _, err := ev.ExecStatements(prog.Body, ev.global); err != nil {
-		t.Fatalf("ExecStatements failed: %v", err)
+	if _, execErr := ev.ExecStatements(prog.Body, ev.global); execErr != nil {
+		t.Fatalf("ExecStatements failed: %v", execErr)
 	}
 	movedVal, ok := ev.global.Lookup("moved")
 	movedLV, isLV := movedVal.(*SequenceValue)

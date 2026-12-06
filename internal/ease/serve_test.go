@@ -83,7 +83,7 @@ say "PORT={port}"
 	if err != nil {
 		t.Fatalf("StartService failed: %v", err)
 	}
-	defer svc.ShutdownService(2 * time.Second)
+	defer func() { _ = svc.ShutdownService(2 * time.Second) }()
 
 	listeners := svc.Listeners()
 	if len(listeners) != 1 {
@@ -179,7 +179,7 @@ spawn serve_loop requests world
 	if err != nil {
 		t.Fatalf("StartService failed: %v", err)
 	}
-	defer svc.ShutdownService(2 * time.Second)
+	defer func() { _ = svc.ShutdownService(2 * time.Second) }()
 
 	dbgAddr := svc.DebugAddr()
 	if !strings.HasPrefix(dbgAddr, "127.0.0.1:") {
@@ -202,7 +202,7 @@ spawn serve_loop requests world
 	if err != nil {
 		t.Fatalf("dial debug port failed: %v", err)
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	reader := bufio.NewReader(conn)
 
 	banner, err := reader.ReadString('\n')
@@ -224,8 +224,8 @@ spawn serve_loop requests world
 
 	// 3. Broken edit fails :reload without touching live v1 state.
 	brokenSrc := strings.ReplaceAll(v1Src, "to calc_label count_val", "to calc_label count_val ->")
-	if err := os.WriteFile(path, []byte(brokenSrc), 0o644); err != nil {
-		t.Fatal(err)
+	if wErr := os.WriteFile(path, []byte(brokenSrc), 0o644); wErr != nil {
+		t.Fatal(wErr)
 	}
 	_, _ = fmt.Fprintln(conn, ":reload")
 	reloadErrLine, err := reader.ReadString('\n')
@@ -238,7 +238,7 @@ spawn serve_loop requests world
 	if err != nil {
 		t.Fatalf("dial debug port #2 failed: %v", err)
 	}
-	defer conn2.Close()
+	defer func() { _ = conn2.Close() }()
 	r2 := bufio.NewReader(conn2)
 	_, _ = r2.ReadString('\n')
 
@@ -249,8 +249,8 @@ spawn serve_loop requests world
 
 	// 4. Write valid v2 source on disk and trigger :reload -> state (`hits`) preserved (2 -> 3) with NEW code!
 	v2Src := strings.ReplaceAll(v1Src, `"v1:{count_val}"`, `"v2:{count_val * 10}"`)
-	if err := os.WriteFile(path, []byte(v2Src), 0o644); err != nil {
-		t.Fatal(err)
+	if wErr := os.WriteFile(path, []byte(v2Src), 0o644); wErr != nil {
+		t.Fatal(wErr)
 	}
 	_, _ = fmt.Fprintln(conn2, ":reload")
 	reloadOK, err := r2.ReadString('\n')
@@ -405,7 +405,7 @@ func mustHTTPGetText(t *testing.T, url string) string {
 	if err != nil {
 		t.Fatalf("GET %s failed: %v", url, err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	b, err := io.ReadAll(resp.Body)
 	if err != nil {
 		t.Fatalf("read body failed: %v", err)

@@ -652,7 +652,7 @@ func (v *typeValidator) checkReturnValueConforms(fn *FuncDecl, valExpr Expr, lin
 			}
 		}
 		if le, isList := valExpr.(*SequenceExpr); isList && len(le.Elements) == 0 || valSt.listElemType == "any" {
-			if !(isList && len(le.Elements) == 0) && v.exprDependsOnUnspecializedParam(valExpr) {
+			if (!isList || len(le.Elements) != 0) && v.exprDependsOnUnspecializedParam(valExpr) {
 				return nil
 			}
 			return newError(
@@ -665,7 +665,7 @@ func (v *typeValidator) checkReturnValueConforms(fn *FuncDecl, valExpr Expr, lin
 			)
 		}
 		if valSt.listElemType != "" && valSt.listElemType != "any" {
-			if !(valSt.containerKind == "" && valSt.fromParam && v.exprDependsOnUnspecializedParam(valExpr)) {
+			if valSt.containerKind != "" || !valSt.fromParam || !v.exprDependsOnUnspecializedParam(valExpr) {
 				gotKind := valSt.effectiveContainerKind()
 				if gotKind != wantKind {
 					return newError(

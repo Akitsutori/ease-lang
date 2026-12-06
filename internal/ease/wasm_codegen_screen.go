@@ -147,8 +147,8 @@ func (wc *wasmCompiler) tryCompileScreenApp(initFn, stepFn uint32) (bool, error)
 }
 
 func (wc *wasmCompiler) emitDirectLoopScreenApp(initFn, stepFn uint32, preLoop []Stmt, lp *LoopStmt) error {
-	wc.activeGlobal = wc.mod.addGlobal(wasmI32, true, opI32Const, 0)
-	wc.frameIdxGlob = wc.mod.addGlobal(wasmF64, true, opF64Const, 0)
+	wc.activeGlobal = wc.mod.addGlobal(wasmI32, opI32Const)
+	wc.frameIdxGlob = wc.mod.addGlobal(wasmF64, opF64Const)
 	wc.hasScreenLoop = true
 
 	wc.curFn = nil
@@ -188,7 +188,7 @@ func (wc *wasmCompiler) emitDirectLoopScreenApp(initFn, stepFn uint32, preLoop [
 	sc.globalGet(wc.frameIdxGlob)
 	wc.emitSetVar(&sc, idxSlot)
 
-	sc.block(wasmBlockVoid) // break target for `-> end` / `-> "..."` inside step
+	sc.block() // break target for `-> end` / `-> "..."` inside step
 	wc.loopDepth++
 	wc.breakDepth = 0
 	for _, st := range lp.Body {
@@ -211,8 +211,8 @@ func (wc *wasmCompiler) emitDirectLoopScreenApp(initFn, stepFn uint32, preLoop [
 }
 
 func (wc *wasmCompiler) emitSpawnTakeScreenApp(initFn, stepFn uint32, preOpenStmts, preTakeStmts []Stmt, openCall *CallExpr, renderFn *FuncDecl, takeStmt *TakeStmt, postBody []Stmt) error {
-	wc.activeGlobal = wc.mod.addGlobal(wasmI32, true, opI32Const, 0)
-	wc.frameIdxGlob = wc.mod.addGlobal(wasmF64, true, opF64Const, 0)
+	wc.activeGlobal = wc.mod.addGlobal(wasmI32, opI32Const)
+	wc.frameIdxGlob = wc.mod.addGlobal(wasmF64, opF64Const)
 	wc.hasScreenLoop = true
 
 	// ease_init: run pre-open and pre-take setup (e.g. win = screen.screen with ..., seen = list as text), open screen, set active = 1
@@ -255,12 +255,12 @@ func (wc *wasmCompiler) emitSpawnTakeScreenApp(initFn, stepFn uint32, preOpenStm
 
 	// Poll queued DOM events
 	evRecSlot := wc.ensureVar("it", wasmTypeInfo{kind: wkRec, name: "screen.event"})
-	sc.block(wasmBlockVoid)
-	sc.loop(wasmBlockVoid)
+	sc.block()
+	sc.loop()
 	sc.i32Const(int32(wasmEventBufAddr))
 	sc.call(wc.rt.impPollEvent)
 	sc.op(opI32Eqz)
-	sc.brIf(1)
+	sc.brIf()
 	wc.emitBuildEventRecordFromBuf(&sc)
 	wc.emitSetVar(&sc, evRecSlot)
 	// Execute takeStmt body (check close/escape -> activeGlobal = 0)
@@ -290,7 +290,7 @@ func (wc *wasmCompiler) emitSpawnTakeScreenApp(initFn, stepFn uint32, preOpenStm
 	idxSlot := wc.ensureVar("it.index", wasmTypeInfo{kind: wkNum})
 	sc.globalGet(wc.frameIdxGlob)
 	wc.emitSetVar(&sc, idxSlot)
-	sc.block(wasmBlockVoid)
+	sc.block()
 	wc.loopDepth++
 	wc.breakDepth = 0
 	for _, st := range renderFn.Body {
@@ -471,12 +471,12 @@ func (wc *wasmCompiler) emitBuildFrameStateFromBuf(c *wasmCodeBuf) {
 	ki := wc.allocLocal(wasmI32)
 	c.i32Const(0)
 	c.localSet(ki)
-	c.block(wasmBlockVoid)
-	c.loop(wasmBlockVoid)
+	c.block()
+	c.loop()
 	c.localGet(ki)
 	c.localGet(keyCount)
 	c.op(opI32GeS)
-	c.brIf(1)
+	c.brIf()
 	c.localGet(keysList)
 	c.localGet(keysBuf)
 	c.localGet(ki)

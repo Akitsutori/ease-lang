@@ -140,8 +140,8 @@ func (ev *Evaluator) execSysRun(args []Value, line, col int) (Value, error) {
 	cmdArgs := make([]string, rawArgs.Len())
 	for i := 0; i < rawArgs.Len(); i++ {
 		el := rawArgs.At(i)
-		s, ok := el.(string)
-		if !ok {
+		s, strOK := el.(string)
+		if !strOK {
 			return nil, newError(
 				"RuntimeError",
 				line,
@@ -396,10 +396,10 @@ func (ev *Evaluator) execSysRun(args []Value, line, col int) (Value, error) {
 	}, nil
 }
 
-func (ev *Evaluator) execSysRemove(args []Value, line, col int) (Value, error) {
+func (ev *Evaluator) execSysRemove(args []Value, line, col int) error {
 	pathStr, ok := args[0].(string)
 	if !ok {
-		return nil, newError(
+		return newError(
 			"TypeError",
 			line,
 			col,
@@ -410,7 +410,7 @@ func (ev *Evaluator) execSysRemove(args []Value, line, col int) (Value, error) {
 	}
 	trimmed := strings.TrimSpace(pathStr)
 	if trimmed == "" {
-		return nil, newError(
+		return newError(
 			"RuntimeError",
 			line,
 			col,
@@ -421,7 +421,7 @@ func (ev *Evaluator) execSysRemove(args []Value, line, col int) (Value, error) {
 	}
 	cleaned := filepath.Clean(pathStr)
 	if pathStr == "." || pathStr == ".." || cleaned == "." || cleaned == ".." {
-		return nil, newError(
+		return newError(
 			"RuntimeError",
 			line,
 			col,
@@ -431,7 +431,7 @@ func (ev *Evaluator) execSysRemove(args []Value, line, col int) (Value, error) {
 		)
 	}
 	if pathStr == "/" || pathStr == "\\" || (len(trimmed) == 2 && trimmed[1] == ':') {
-		return nil, newError(
+		return newError(
 			"RuntimeError",
 			line,
 			col,
@@ -443,7 +443,7 @@ func (ev *Evaluator) execSysRemove(args []Value, line, col int) (Value, error) {
 	abs, err := filepath.Abs(pathStr)
 	if err == nil {
 		if filepath.Dir(abs) == abs {
-			return nil, newError(
+			return newError(
 				"RuntimeError",
 				line,
 				col,
@@ -453,7 +453,7 @@ func (ev *Evaluator) execSysRemove(args []Value, line, col int) (Value, error) {
 			)
 		}
 		if cwd, wdErr := os.Getwd(); wdErr == nil && pathsEqual(abs, cwd) {
-			return nil, newError(
+			return newError(
 				"RuntimeError",
 				line,
 				col,
@@ -464,7 +464,7 @@ func (ev *Evaluator) execSysRemove(args []Value, line, col int) (Value, error) {
 		}
 	}
 	if err := os.RemoveAll(pathStr); err != nil {
-		return nil, newError(
+		return newError(
 			"RuntimeError",
 			line,
 			col,
@@ -473,5 +473,5 @@ func (ev *Evaluator) execSysRemove(args []Value, line, col int) (Value, error) {
 			"Check file permissions and ensure the target is not locked.",
 		)
 	}
-	return nil, nil
+	return nil
 }

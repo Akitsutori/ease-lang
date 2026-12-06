@@ -242,7 +242,7 @@ func (v *typeValidator) checkStmts(stmts []Stmt, inFunction bool) error {
 		var err error
 		switch st := s.(type) {
 		case *CheckGuardStmt:
-			err = v.checkCheckGuardStmt(stmts, i, st, inFunction)
+			err = v.checkCheckGuardStmt(st, inFunction)
 			if err == nil && v.callSpecDepth > 0 && v.checkGuardAlwaysExitsStatically(st, inFunction) {
 				return nil
 			}
@@ -584,7 +584,7 @@ func (v *typeValidator) checkStmt(s Stmt, inFunction bool) error {
 		return err
 
 	case *CheckGuardStmt:
-		return v.checkCheckGuardStmt([]Stmt{st}, 0, st, inFunction)
+		return v.checkCheckGuardStmt(st, inFunction)
 
 	case *MatchStmt:
 		return v.checkMatchStmt(st, inFunction)
@@ -783,7 +783,7 @@ func (v *typeValidator) checkGuardAlwaysExitsStatically(st *CheckGuardStmt, inFu
 	return false
 }
 
-func (v *typeValidator) checkCheckGuardStmt(blockStmts []Stmt, idx int, st *CheckGuardStmt, inFunction bool) error {
+func (v *typeValidator) checkCheckGuardStmt(st *CheckGuardStmt, inFunction bool) error {
 	if st.IsEffectBlock {
 		if err := v.checkExpr(st.Cond); err != nil {
 			return err
@@ -942,9 +942,10 @@ func (v *typeValidator) subtractRemainingVariants(next *varTypeState, removed []
 	for _, rv := range removed {
 		coveredKeys[rv.key()] = true
 		if rv.kind == variantBaseType {
-			if rv.baseType == "text" {
+			switch rv.baseType {
+			case "text":
 				coveredText = true
-			} else if rv.baseType == "number" {
+			case "number":
 				coveredNumber = true
 			}
 		}
@@ -974,10 +975,10 @@ func (v *typeValidator) subtractRemainingVariants(next *varTypeState, removed []
 		allText := true
 		allNumber := true
 		for _, vr := range kept {
-			if !((vr.kind == variantBaseType && vr.baseType == "text") || vr.kind == variantStringLit) {
+			if (vr.kind != variantBaseType || vr.baseType != "text") && vr.kind != variantStringLit {
 				allText = false
 			}
-			if !((vr.kind == variantBaseType && vr.baseType == "number") || vr.kind == variantNumberLit) {
+			if (vr.kind != variantBaseType || vr.baseType != "number") && vr.kind != variantNumberLit {
 				allNumber = false
 			}
 		}
@@ -1104,9 +1105,10 @@ func (v *typeValidator) applyCondNarrowing(scope *typeScope, cond Expr, truthy b
 						next.exactRecord = ""
 						next.exactNonRecord = true
 						next.knownVariants = matched
-						if matched[0].kind == variantStringLit {
+						switch matched[0].kind {
+						case variantStringLit:
 							next.exactBaseType = "text"
-						} else if matched[0].kind == variantNumberLit {
+						case variantNumberLit:
 							next.exactBaseType = "number"
 						}
 						updated = true

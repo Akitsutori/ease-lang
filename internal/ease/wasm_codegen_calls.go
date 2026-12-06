@@ -195,12 +195,12 @@ func (wc *wasmCompiler) emitCallExpr(c *wasmCodeBuf, ex *CallExpr) error {
 					c.localSet(dataLocal)
 					c.i32Const(0)
 					c.localSet(iLocal)
-					c.block(wasmBlockVoid)
-					c.loop(wasmBlockVoid)
+					c.block()
+					c.loop()
 					c.localGet(iLocal)
 					c.localGet(nLocal)
 					c.op(opI32GeS)
-					c.brIf(1)
+					c.brIf()
 					c.localGet(dataLocal)
 					c.localGet(iLocal)
 					c.i32Const(8)
@@ -536,15 +536,16 @@ func (wc *wasmCompiler) emitCallExpr(c *wasmCodeBuf, ex *CallExpr) error {
 			if err := wc.emitExpr(c, ex.Args[0], at); err != nil {
 				return err
 			}
-			if at.kind == wkText {
+			switch at.kind {
+			case wkText:
 				c.call(wc.rt.fnUtf8RuneLen)
 				c.op(opF64ConvertI32U)
-			} else if at.kind == wkGrid {
+			case wkGrid:
 				c.call(wc.rt.fnGridSize)
-			} else if at.kind == wkMap {
+			case wkMap:
 				c.memOp(opI32Load, 2, 0)
 				c.call(wc.rt.fnListLen)
-			} else {
+			default:
 				c.call(wc.rt.fnListLen)
 			}
 			return nil
@@ -600,12 +601,12 @@ func (wc *wasmCompiler) emitCallExpr(c *wasmCodeBuf, ex *CallExpr) error {
 			c.localSet(iL)
 			c.i32Const(0)
 			c.localSet(hitsL)
-			c.block(wasmBlockVoid)
-			c.loop(wasmBlockVoid)
+			c.block()
+			c.loop()
 			c.localGet(iL)
 			c.localGet(nL)
 			c.op(opI32GeS)
-			c.brIf(1)
+			c.brIf()
 			c.localGet(dL)
 			c.localGet(iL)
 			c.i32Const(8)
@@ -668,12 +669,12 @@ func (wc *wasmCompiler) emitCallExpr(c *wasmCodeBuf, ex *CallExpr) error {
 			c.localSet(dL)
 			c.i32Const(0)
 			c.localSet(iL)
-			c.block(wasmBlockVoid)
-			c.loop(wasmBlockVoid)
+			c.block()
+			c.loop()
 			c.localGet(iL)
 			c.localGet(nL)
 			c.op(opI32GeS)
-			c.brIf(1)
+			c.brIf()
 			c.localGet(outL)
 			c.localGet(dL)
 			c.localGet(iL)

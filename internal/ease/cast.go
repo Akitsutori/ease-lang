@@ -605,9 +605,9 @@ func (ev *Evaluator) castWithFallback(e *CastExpr, targetVal Value, env *Env, li
 		if fbLoaded {
 			return fbCached, nil
 		}
-		fbVal, err := ev.evalValidatedCastFallback(e, env)
-		if err != nil {
-			return nil, err
+		fbVal, fbErr := ev.evalValidatedCastFallback(e, env)
+		if fbErr != nil {
+			return nil, fbErr
 		}
 		fbCached = fbVal
 		fbLoaded = true
@@ -632,9 +632,9 @@ func (ev *Evaluator) castWithFallback(e *CastExpr, targetVal Value, env *Env, li
 		out := make([]Value, 0, lv.Len())
 		var castErr error
 		lv.ForEach(func(_ int, item Value) bool {
-			converted, ok, err := ev.castScalarForFallback(item, e.TypeName, union, env, line, col)
-			if err != nil {
-				castErr = err
+			converted, ok, itemErr := ev.castScalarForFallback(item, e.TypeName, union, env, line, col)
+			if itemErr != nil {
+				castErr = itemErr
 				return false
 			}
 			if ok {

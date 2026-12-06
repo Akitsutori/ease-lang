@@ -418,12 +418,12 @@ func (wc *wasmCompiler) emitExpr(c *wasmCodeBuf, e Expr, targetType wasmTypeInfo
 					cellL := wc.allocLocal(wasmI32)
 					c.i32Const(0)
 					c.localSet(iL)
-					c.block(wasmBlockVoid)
-					c.loop(wasmBlockVoid)
+					c.block()
+					c.loop()
 					c.localGet(iL)
 					c.localGet(totalL)
 					c.op(opI32GeS)
-					c.brIf(1)
+					c.brIf()
 					c.i32Const(int32(lay.size))
 					c.call(wc.rt.fnAlloc)
 					c.localTee(cellL)
@@ -541,12 +541,12 @@ func (wc *wasmCompiler) emitExpr(c *wasmCodeBuf, e Expr, targetType wasmTypeInfo
 			valRawL := wc.allocLocal(wasmI64)
 			c.i32Const(0)
 			c.localSet(iL)
-			c.block(wasmBlockVoid)
-			c.loop(wasmBlockVoid)
+			c.block()
+			c.loop()
 			c.localGet(iL)
 			c.localGet(lenL)
 			c.op(opI32GeS)
-			c.brIf(1)
+			c.brIf()
 
 			c.localGet(iL)
 			c.i32Const(1)
@@ -672,12 +672,12 @@ func (wc *wasmCompiler) emitExpr(c *wasmCodeBuf, e Expr, targetType wasmTypeInfo
 			c.i32Const(1)
 			c.localSet(yL)
 
-			c.block(wasmBlockVoid)
-			c.loop(wasmBlockVoid)
+			c.block()
+			c.loop()
 			c.localGet(iL)
 			c.localGet(totalL)
 			c.op(opI32GeS)
-			c.brIf(1)
+			c.brIf()
 
 			c.localGet(iL)
 			c.i32Const(1)
@@ -785,12 +785,12 @@ func (wc *wasmCompiler) emitExpr(c *wasmCodeBuf, e Expr, targetType wasmTypeInfo
 		elI64 := wc.allocLocal(wasmI64)
 		c.i32Const(0)
 		c.localSet(iLocal)
-		c.block(wasmBlockVoid)
-		c.loop(wasmBlockVoid)
+		c.block()
+		c.loop()
 		c.localGet(iLocal)
 		c.localGet(nLocal)
 		c.op(opI32GeS)
-		c.brIf(1)
+		c.brIf()
 
 		c.localGet(iLocal)
 		c.i32Const(1)
@@ -888,12 +888,12 @@ func (wc *wasmCompiler) emitExpr(c *wasmCodeBuf, e Expr, targetType wasmTypeInfo
 			iL := wc.allocLocal(wasmI32)
 			c.i32Const(0)
 			c.localSet(iL)
-			c.block(wasmBlockVoid)
-			c.loop(wasmBlockVoid)
+			c.block()
+			c.loop()
 			c.localGet(iL)
 			c.localGet(lenL)
 			c.op(opI32GeS)
-			c.brIf(1)
+			c.brIf()
 
 			c.localGet(iL)
 			c.i32Const(1)
@@ -1001,12 +1001,12 @@ func (wc *wasmCompiler) emitExpr(c *wasmCodeBuf, e Expr, targetType wasmTypeInfo
 			c.i32Const(1)
 			c.localSet(yL)
 
-			c.block(wasmBlockVoid)
-			c.loop(wasmBlockVoid)
+			c.block()
+			c.loop()
 			c.localGet(iL)
 			c.localGet(totalL)
 			c.op(opI32GeS)
-			c.brIf(1)
+			c.brIf()
 
 			c.localGet(iL)
 			c.i32Const(1)
@@ -1112,12 +1112,12 @@ func (wc *wasmCompiler) emitExpr(c *wasmCodeBuf, e Expr, targetType wasmTypeInfo
 		iLocal := wc.allocLocal(wasmI32)
 		c.i32Const(0)
 		c.localSet(iLocal)
-		c.block(wasmBlockVoid)
-		c.loop(wasmBlockVoid)
+		c.block()
+		c.loop()
 		c.localGet(iLocal)
 		c.localGet(nLocal)
 		c.op(opI32GeS)
-		c.brIf(1)
+		c.brIf()
 
 		c.localGet(iLocal)
 		c.i32Const(1)
@@ -1208,12 +1208,12 @@ func (wc *wasmCompiler) emitExpr(c *wasmCodeBuf, e Expr, targetType wasmTypeInfo
 			iL := wc.allocLocal(wasmI32)
 			c.i32Const(0)
 			c.localSet(iL)
-			c.block(wasmBlockVoid)
-			c.loop(wasmBlockVoid)
+			c.block()
+			c.loop()
 			c.localGet(iL)
 			c.localGet(lenL)
 			c.op(opI32GeS)
-			c.brIf(1)
+			c.brIf()
 
 			c.localGet(iL)
 			c.i32Const(1)
@@ -1320,12 +1320,12 @@ func (wc *wasmCompiler) emitExpr(c *wasmCodeBuf, e Expr, targetType wasmTypeInfo
 			c.i32Const(1)
 			c.localSet(yL)
 
-			c.block(wasmBlockVoid)
-			c.loop(wasmBlockVoid)
+			c.block()
+			c.loop()
 			c.localGet(iL)
 			c.localGet(totalL)
 			c.op(opI32GeS)
-			c.brIf(1)
+			c.brIf()
 
 			c.localGet(iL)
 			c.i32Const(1)
@@ -1422,12 +1422,12 @@ func (wc *wasmCompiler) emitExpr(c *wasmCodeBuf, e Expr, targetType wasmTypeInfo
 		iLocal := wc.allocLocal(wasmI32)
 		c.i32Const(0)
 		c.localSet(iLocal)
-		c.block(wasmBlockVoid)
-		c.loop(wasmBlockVoid)
+		c.block()
+		c.loop()
 		c.localGet(iLocal)
 		c.localGet(nLocal)
 		c.op(opI32GeS)
-		c.brIf(1)
+		c.brIf()
 
 		c.localGet(iLocal)
 		c.i32Const(1)
@@ -1566,12 +1566,12 @@ func (wc *wasmCompiler) emitExpr(c *wasmCodeBuf, e Expr, targetType wasmTypeInfo
 
 		c.i32Const(0)
 		c.localSet(iLocal)
-		c.block(wasmBlockVoid)
-		c.loop(wasmBlockVoid)
+		c.block()
+		c.loop()
 		c.localGet(iLocal)
 		c.localGet(nLocal)
 		c.op(opI32GeS)
-		c.brIf(1)
+		c.brIf()
 
 		c.localGet(iLocal)
 		c.i32Const(1)
@@ -1698,12 +1698,12 @@ func (wc *wasmCompiler) emitExpr(c *wasmCodeBuf, e Expr, targetType wasmTypeInfo
 			entryPtr := wc.allocLocal(wasmI32)
 			c.i32Const(0)
 			c.localSet(iFill)
-			c.block(wasmBlockVoid)
-			c.loop(wasmBlockVoid)
+			c.block()
+			c.loop()
 			c.localGet(iFill)
 			c.localGet(nLocal)
 			c.op(opI32GeS)
-			c.brIf(1)
+			c.brIf()
 
 			c.i32Const(16)
 			c.call(wc.rt.fnAlloc)
@@ -1807,12 +1807,12 @@ func (wc *wasmCompiler) emitExpr(c *wasmCodeBuf, e Expr, targetType wasmTypeInfo
 		iLocal := wc.allocLocal(wasmI32)
 		c.i32Const(0)
 		c.localSet(iLocal)
-		c.block(wasmBlockVoid)
-		c.loop(wasmBlockVoid)
+		c.block()
+		c.loop()
 		c.localGet(iLocal)
 		c.localGet(nLocal)
 		c.op(opI32GeS)
-		c.brIf(1)
+		c.brIf()
 
 		c.localGet(iLocal)
 		c.i32Const(1)
@@ -1900,18 +1900,19 @@ func (wc *wasmCompiler) emitExpr(c *wasmCodeBuf, e Expr, targetType wasmTypeInfo
 				}
 			} else {
 				kt := wc.inferExprTypeWithEnv(keyExpr, wc.curEnvTypes(), "")
-				if kt.kind == wkText {
+				switch kt.kind {
+				case wkText:
 					keyTypes[m] = kt
 					if err := wc.emitExpr(c, keyExpr, wasmTypeInfo{kind: wkText}); err != nil {
 						return err
 					}
-				} else if kt.kind == wkRec || kt.kind == wkUnion {
+				case wkRec, wkUnion:
 					keyTypes[m] = kt
 					if err := wc.emitExpr(c, keyExpr, kt); err != nil {
 						return err
 					}
 					c.op(opI64ExtendI32U)
-				} else {
+				default:
 					keyTypes[m] = wasmTypeInfo{kind: wkNum}
 					if err := wc.emitExpr(c, keyExpr, wasmTypeInfo{kind: wkNum}); err != nil {
 						return err
@@ -1938,12 +1939,12 @@ func (wc *wasmCompiler) emitExpr(c *wasmCodeBuf, e Expr, targetType wasmTypeInfo
 
 		c.i32Const(1)
 		c.localSet(iLocal)
-		c.block(wasmBlockVoid)
-		c.loop(wasmBlockVoid)
+		c.block()
+		c.loop()
 		c.localGet(iLocal)
 		c.localGet(nLocal)
 		c.op(opI32GeS)
-		c.brIf(1)
+		c.brIf()
 
 		c.localGet(outData)
 		c.localGet(iLocal)
@@ -1967,12 +1968,12 @@ func (wc *wasmCompiler) emitExpr(c *wasmCodeBuf, e Expr, targetType wasmTypeInfo
 		c.op(opI32Sub)
 		c.localSet(jLocal)
 
-		c.block(wasmBlockVoid)
-		c.loop(wasmBlockVoid)
+		c.block()
+		c.loop()
 		c.localGet(jLocal)
 		c.i32Const(0)
 		c.op(opI32LtS)
-		c.brIf(1)
+		c.brIf()
 
 		// Multi-key comparison: set cmpRes = -1 / 0 / 1 across keys 0..K-1.
 		c.i32Const(0)
@@ -1995,7 +1996,7 @@ func (wc *wasmCompiler) emitExpr(c *wasmCodeBuf, e Expr, targetType wasmTypeInfo
 		c.localGet(cmpRes)
 		c.i32Const(0)
 		c.op(opI32LeS)
-		c.brIf(1)
+		c.brIf()
 
 		// Shift element and keys from j to j+1.
 		c.localGet(outData)

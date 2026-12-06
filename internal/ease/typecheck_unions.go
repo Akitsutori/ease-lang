@@ -457,9 +457,10 @@ func (v *typeValidator) validateFlattenedUnion(u *UnionDecl, variants []resolved
 		seen[k] = vr
 		switch vr.kind {
 		case variantBaseType:
-			if vr.baseType == "text" {
+			switch vr.baseType {
+			case "text":
 				hasText = true
-			} else if vr.baseType == "number" {
+			case "number":
 				hasNumber = true
 			}
 		case variantRecord:
@@ -828,9 +829,10 @@ func (v *typeValidator) mergeExprIntoSchema(s *fieldSchema, expr Expr, defaultWi
 			for _, vr := range variants {
 				switch vr.kind {
 				case variantBaseType:
-					if vr.baseType == "text" {
+					switch vr.baseType {
+					case "text":
 						s.anyText = true
-					} else if vr.baseType == "number" {
+					case "number":
 						s.anyNumber = true
 					}
 				case variantStringLit:
@@ -919,7 +921,7 @@ func (v *typeValidator) schemasOverlap(s1, s2 fieldSchema, visiting map[string]b
 		return true
 	}
 	if s1.isList || s2.isList {
-		if !(s1.isList && s2.isList) {
+		if !s1.isList || !s2.isList {
 			return false
 		}
 		if s1.listElem == "" || s2.listElem == "" || s1.listElem == "any" || s2.listElem == "any" {
@@ -1082,155 +1084,6 @@ func (v *typeValidator) findMatchingUnionForVariants(tested []resolvedUnionVaria
 		return candidates[0].name, true
 	}
 	return "", false
-}
-
-func (v *typeValidator) checkCheckExhaustiveness(st *CheckGuardStmt, hasFallback bool) error {
-	if !st.IsBlock || len(st.ElseBody) > 0 || hasFallback || len(st.Rules) == 0 {
-		return nil
-	}
-	for _, r := range st.Rules {
-		if r.Action == nil {
-			return nil
-		}
-	}
-
-	var targetVar string
-	var testedVariants []resolvedUnionVariant
-	for _, r := range st.Rules {
-		tVar, vars, ok := v.collectRuleIsCases(r.Cond)
-		if !ok {
-			return nil
-		}
-		if targetVar == "" {
-			targetVar = tVar
-		} else if tVar != targetVar {
-			return nil
-		}
-		testedVariants = append(testedVariants, vars...)
-	}
-	if targetVar == "" || len(testedVariants) == 0 {
-		return nil
-	}
-
-	var unionName string
-	if varSt, ok := v.lookupVar(targetVar); ok {
-		if varSt.unionName != "" {
-			unionName = varSt.unionName
-		} else if varSt.exactRecord != "" || varSt.exactNonRecord {
-			return nil
-		}
-	}
-	if unionName == "" {
-		distinct := make(map[string]bool, len(testedVariants))
-		for _, tv := range testedVariants {
-			distinct[tv.key()] = true
-		}
-		if len(distinct) < 2 {
-			return nil
-		}
-		matched, ok := v.findMatchingUnionForVariants(testedVariants, false)
-		if !ok {
-			return nil
-		}
-		unionName = matched
-	}
-
-	uVariants, exists := v.resolvedUnions[unionName]
-	if !exists || len(uVariants) == 0 {
-		return nil
-	}
-
-	covered := make(map[string]bool, len(testedVariants))
-	coveredText := false
-	coveredNumber := false
-	for _, tv := range testedVariants {
-		covered[tv.key()] = true
-		if tv.kind == variantBaseType {
-			if tv.baseType == "text" {
-				coveredText = true
-			} else if tv.baseType == "number" {
-				coveredNumber = true
-			}
-		}
-	}
-
-	var missing []resolvedUnionVariant
-	for _, uv := range uVariants {
-		if covered[uv.key()] {
-			continue
-		}
-		if uv.kind == variantStringLit && coveredText {
-			continue
-		}
-		if uv.kind == variantNumberLit && coveredNumber {
-			continue
-		}
-		missing = append(missing, uv)
-	}
-
-	if len(missing) == 0 {
-		return nil
-	}
-
-	missingLabels := make([]string, len(missing))
-	for i, mv := range missing {
-		missingLabels[i] = mv.display()
-	}
-	missingText := strings.Join(missingLabels, ", ")
-	caseWord := "Missing case"
-	branchWord := "a branch"
-	if len(missingLabels) > 1 {
-		caseWord = "Missing cases"
-		branchWord = "branches"
-	}
-
-	return newError(
-		"TypeError",
-		st.Line,
-		st.Col,
-		v.source,
-		fmt.Sprintf("Non-exhaustive if on '%s' (%s: %s)", unionName, caseWord, missingText),
-		fmt.Sprintf("Add %s for %s or add an 'else -> ...' fallback.", branchWord, missingText),
-	)
-}
-
-func (v *typeValidator) collectRuleIsCases(cond Expr) (string, []resolvedUnionVariant, bool) {
-	switch c := cond.(type) {
-	case *BinaryExpr:
-		if c.Op == "is" {
-			id, ok := c.Left.(*IdentExpr)
-			if !ok {
-				return "", nil, false
-			}
-			vars, ok := v.exprToPatternVariants(c.Right)
-			if !ok {
-				return "", nil, false
-			}
-			return id.Name, vars, true
-		}
-		if c.Op == "or" {
-			t1, v1, ok1 := v.collectRuleIsCases(c.Left)
-			t2, v2, ok2 := v.collectRuleIsCases(c.Right)
-			if !ok1 || !ok2 || t1 != t2 {
-				return "", nil, false
-			}
-			return t1, append(v1, v2...), true
-		}
-		if c.Op == "and" {
-			// Guarded patterns like `res is ErrorMessage and res.code >= 500` do not cover the whole variant.
-			t1, _, ok1 := v.collectRuleIsCases(c.Left)
-			if ok1 {
-				return t1, nil, true
-			}
-		}
-	case *TypeCheckExpr:
-		if !c.Negated && (c.TypeName == "text" || c.TypeName == "number") {
-			if id, ok := c.Target.(*IdentExpr); ok {
-				return id.Name, []resolvedUnionVariant{{kind: variantBaseType, baseType: c.TypeName}}, true
-			}
-		}
-	}
-	return "", nil, false
 }
 
 func (v *typeValidator) fieldUnionVariants(recName, fieldName string) ([]resolvedUnionVariant, string, bool) {

@@ -1090,8 +1090,8 @@ func (ev *Evaluator) callBuiltin(name string, args []Value, line, col int) (Valu
 		if len(args) != 2 {
 			return nil, true, newError("RuntimeError", line, col, ev.source, "screen_open takes 2 arguments (screen, events)", "")
 		}
-		v, err := ev.execScreenOpen(args, line, col)
-		return v, true, err
+		err := ev.execScreenOpen(args, line, col)
+		return nil, true, err
 
 	case "screen_present":
 		if len(args) != 2 {
@@ -1104,15 +1104,15 @@ func (ev *Evaluator) callBuiltin(name string, args []Value, line, col int) (Valu
 		if len(args) != 2 {
 			return nil, true, newError("RuntimeError", line, col, ev.source, "screen_clear takes 2 arguments (screen, color)", "")
 		}
-		v, err := ev.execScreenClear(args, line, col)
-		return v, true, err
+		err := ev.execScreenClear(args, line, col)
+		return nil, true, err
 
 	case "screen_draw":
 		if len(args) != 2 {
 			return nil, true, newError("RuntimeError", line, col, ev.source, "screen_draw takes 2 arguments (screen, drawable_or_list)", "")
 		}
-		v, err := ev.execScreenDraw(args, line, col)
-		return v, true, err
+		err := ev.execScreenDraw(args, line, col)
+		return nil, true, err
 
 	case "screen_show":
 		if len(args) != 1 {
@@ -1138,8 +1138,8 @@ func (ev *Evaluator) callBuiltin(name string, args []Value, line, col int) (Valu
 		return v, true, err
 
 	case "net_send":
-		v, err := ev.execNetSend(args, line, col)
-		return v, true, err
+		err := ev.execNetSend(args, line, col)
+		return nil, true, err
 
 	case "rand_roll":
 		v, err := ev.execRandRoll(args, line, col)
@@ -1158,16 +1158,16 @@ func (ev *Evaluator) callBuiltin(name string, args []Value, line, col int) (Valu
 		return v, true, err
 
 	case "synth_stop":
-		v, err := ev.execSynthStop(line, col)
-		return v, true, err
+		ev.execSynthStop()
+		return nil, true, nil
 
 	case "sys_run":
 		v, err := ev.execSysRun(args, line, col)
 		return v, true, err
 
 	case "sys_remove":
-		v, err := ev.execSysRemove(args, line, col)
-		return v, true, err
+		err := ev.execSysRemove(args, line, col)
+		return nil, true, err
 
 	case "sys_env":
 		m := NewMap("text", "text")
@@ -1310,7 +1310,7 @@ func (ev *Evaluator) execHTTPCall(reqRec *RecordValue, line, col int) (*RecordVa
 	if err != nil {
 		return ev.newHTTPResponseRecord(0, "", err.Error()), nil
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	rawBody, err := io.ReadAll(io.LimitReader(resp.Body, maxHTTPBodyBytes+1))
 	if err != nil {
@@ -1674,9 +1674,9 @@ func (ev *Evaluator) evalLoad(pathStr, mode string, line, col int) (Value, error
 	if err != nil {
 		return nil, &loadIOError{err: newError("RuntimeError", line, col, ev.source, fmt.Sprintf("Failed to read file %q: %v", pathStr, err), "Check that the file path exists and is readable.")}
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 
-	if info, err := f.Stat(); err == nil {
+	if info, statErr := f.Stat(); statErr == nil {
 		if info.IsDir() {
 			return nil, &loadIOError{err: newError("RuntimeError", line, col, ev.source, fmt.Sprintf("Cannot load %q: path is a directory", pathStr), "Pass a file path to 'load'.")}
 		}

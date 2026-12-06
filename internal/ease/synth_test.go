@@ -48,14 +48,14 @@ func TestParseNoteTokenValidAndInvalid(t *testing.T) {
 		t.Fatalf("expected enharmonic equivalence C#4 == Db4, got %v vs %v", cSharp4.Freq, dFlat4.Freq)
 	}
 
-	if bb3, err := parseNoteToken("Bb3/4"); err != nil || bb3.Freq <= 0 {
-		t.Fatalf("expected valid Bb3/4, got (%+v, %v)", bb3, err)
+	if bb3, nErr := parseNoteToken("Bb3/4"); nErr != nil || bb3.Freq <= 0 {
+		t.Fatalf("expected valid Bb3/4, got (%+v, %v)", bb3, nErr)
 	}
-	if c0, err := parseNoteToken("C0/4"); err != nil || c0.Freq <= 0 {
-		t.Fatalf("expected valid C0/4, got (%+v, %v)", c0, err)
+	if c0, nErr := parseNoteToken("C0/4"); nErr != nil || c0.Freq <= 0 {
+		t.Fatalf("expected valid C0/4, got (%+v, %v)", c0, nErr)
 	}
-	if b8, err := parseNoteToken("B8/16"); err != nil || b8.Freq <= 0 {
-		t.Fatalf("expected valid B8/16, got (%+v, %v)", b8, err)
+	if b8, nErr := parseNoteToken("B8/16"); nErr != nil || b8.Freq <= 0 {
+		t.Fatalf("expected valid B8/16, got (%+v, %v)", b8, nErr)
 	}
 
 	rest, err := parseNoteToken("REST/4")
@@ -102,8 +102,8 @@ empty = synth.melody
 	}
 	ev := NewEvaluator(src, prog, &bytes.Buffer{})
 	defer ev.Close()
-	if _, err := ev.ExecStatements(prog.Body, ev.global); err != nil {
-		t.Fatalf("ExecStatements failed: %v", err)
+	if _, execErr := ev.ExecStatements(prog.Body, ev.global); execErr != nil {
+		t.Fatalf("ExecStatements failed: %v", execErr)
 	}
 
 	melVal, _ := ev.global.Lookup("mel")

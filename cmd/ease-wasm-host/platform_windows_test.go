@@ -36,8 +36,8 @@ func TestWinMMWaveOutOpensAndWritesBuffer(t *testing.T) {
 	if rOpen != 0 || hwo == 0 {
 		t.Fatalf("waveOutOpen failed: MMRESULT=%d", rOpen)
 	}
-	defer procWaveOutClose.Call(hwo)
-	defer procWaveOutReset.Call(hwo)
+	defer func() { _, _, _ = procWaveOutClose.Call(hwo) }()
+	defer func() { _, _, _ = procWaveOutReset.Call(hwo) }()
 
 	m := NewMixer()
 	m.PlayMelody([]string{"A4/8"}, 120, "square", 50, false)
@@ -54,7 +54,9 @@ func TestWinMMWaveOutOpensAndWritesBuffer(t *testing.T) {
 	if rPrep != 0 {
 		t.Fatalf("waveOutPrepareHeader failed: MMRESULT=%d", rPrep)
 	}
-	defer procWaveOutUnprepareHeader.Call(hwo, uintptr(unsafe.Pointer(&hdr)), unsafe.Sizeof(hdr))
+	defer func() {
+		_, _, _ = procWaveOutUnprepareHeader.Call(hwo, uintptr(unsafe.Pointer(&hdr)), unsafe.Sizeof(hdr))
+	}()
 
 	rWrite, _, _ := procWaveOutWrite.Call(hwo, uintptr(unsafe.Pointer(&hdr)), unsafe.Sizeof(hdr))
 	t.Logf("waveOutWrite MMRESULT = %d, dwFlags = 0x%x", rWrite, hdr.dwFlags)

@@ -174,7 +174,7 @@ func (p *Parser) parseComparison() (Expr, error) {
 			hasComparison = true
 			continue
 		}
-		if !p.disallowTopIs && !(hasComparison && p.stopChainedIs) && p.check(TOK_IS) {
+		if !p.disallowTopIs && (!hasComparison || !p.stopChainedIs) && p.check(TOK_IS) {
 			opTok := p.advance()
 			negated := p.match(TOK_NOT)
 			isBareContainerType := (p.check(TOK_SEQUENCE_KW) || p.check(TOK_SET_KW) || p.check(TOK_BAG_KW) || p.check(TOK_MAP_KW) || p.check(TOK_GRID_KW)) && p.isTypeAssertionEnd(p.peekNext().Type)
@@ -1854,8 +1854,8 @@ func (p *Parser) parseForProjectExpr() (Expr, error) {
 			"Put the expression on the same line right after '->' (with no 'end'), or extract multi-line element logic into a 'to' function.",
 		)
 	}
-	if err := p.validateArrowExprStart(); err != nil {
-		return nil, err
+	if startErr := p.validateArrowExprStart(); startErr != nil {
+		return nil, startErr
 	}
 	body, err := p.parseExpr()
 	if err != nil {

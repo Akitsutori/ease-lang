@@ -203,8 +203,8 @@ func parseMelodyRecord(val Value, line, col int, src string) (*synthMelody, erro
 
 	volVal := 50.0
 	if rawVol, hasVol := rec.Fields["volume"]; hasVol && rawVol != nil {
-		v, ok := rawVol.(float64)
-		if !ok || math.IsNaN(v) || math.IsInf(v, 0) || v < 0 || v > 100 {
+		v, volOK := rawVol.(float64)
+		if !volOK || math.IsNaN(v) || math.IsInf(v, 0) || v < 0 || v > 100 {
 			return nil, newError(
 				"RuntimeError",
 				line,
@@ -219,8 +219,8 @@ func parseMelodyRecord(val Value, line, col int, src string) (*synthMelody, erro
 
 	repeatVal := "once"
 	if rawRep, hasRep := rec.Fields["repeat"]; hasRep && rawRep != nil {
-		r, ok := rawRep.(string)
-		if !ok || (r != "once" && r != "forever") {
+		r, repOK := rawRep.(string)
+		if !repOK || (r != "once" && r != "forever") {
 			return nil, newError(
 				"RuntimeError",
 				line,
@@ -408,14 +408,14 @@ func (ev *Evaluator) execSynthPlay(args []Value, line, col int) (Value, error) {
 
 	if melody.Repeat == "forever" {
 		ev.rt.stopBGM()
-		player, err := newSynthPlayerFn(pcm)
-		if err != nil {
+		player, playErr := newSynthPlayerFn(pcm)
+		if playErr != nil {
 			return nil, newError(
 				"RuntimeError",
 				line,
 				col,
 				ev.source,
-				fmt.Sprintf("synth:play audio device initialization failed: %v", err),
+				fmt.Sprintf("synth:play audio device initialization failed: %v", playErr),
 				"Check audio output device availability or run headless with '--ci'.",
 			)
 		}
@@ -429,10 +429,8 @@ func (ev *Evaluator) execSynthPlay(args []Value, line, col int) (Value, error) {
 				p.Play()
 				ticker := time.NewTicker(10 * time.Millisecond)
 				stopped := false
-				for {
-					if !p.IsPlaying() {
-						break
-					}
+				for p.IsPlaying() {
+
 					select {
 					case <-bgmCtx.Done():
 						p.Pause()
@@ -494,9 +492,8 @@ func (ev *Evaluator) execSynthPlay(args []Value, line, col int) (Value, error) {
 	}
 }
 
-func (ev *Evaluator) execSynthStop(line, col int) (Value, error) {
+func (ev *Evaluator) execSynthStop() {
 	if ev.rt != nil {
 		ev.rt.stopBGM()
 	}
-	return nil, nil
 }

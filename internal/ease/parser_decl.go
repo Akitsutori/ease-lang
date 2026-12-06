@@ -831,7 +831,9 @@ func interpToTextPatternIfTypeRefs(e Expr, knownTypes map[string]bool) (*TextPat
 			}
 			hasTypeRef = true
 			rawBuilder.WriteByte('{')
-			rawBuilder.WriteString(id.Name + "." + pt.Field)
+			rawBuilder.WriteString(id.Name)
+			rawBuilder.WriteByte('.')
+			rawBuilder.WriteString(pt.Field)
 			rawBuilder.WriteByte('}')
 			segs = append(segs, TextPatternSegment{
 				Line:    pt.Line,

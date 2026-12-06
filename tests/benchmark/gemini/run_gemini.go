@@ -160,8 +160,8 @@ func main() {
 	promptsDir := filepath.Join(root, "tests", "benchmark", "prompts")
 	subRoot := filepath.Join(root, "tests", "benchmark", "submissions")
 	cacheDir := filepath.Join(subRoot, ".cache")
-	if err := os.MkdirAll(cacheDir, 0o755); err != nil {
-		fmt.Fprintf(os.Stderr, "mkdir cache: %v\n", err)
+	if mkErr := os.MkdirAll(cacheDir, 0o755); mkErr != nil {
+		fmt.Fprintf(os.Stderr, "mkdir cache: %v\n", mkErr)
 		os.Exit(1)
 	}
 
@@ -287,7 +287,7 @@ func (c *geminiClient) listGenerateModels() ([]geminiModelInfo, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
 		return nil, err
@@ -337,7 +337,7 @@ func (c *geminiClient) generateWithRetry(modelID, sysPrompt, userPrompt string, 
 		}
 
 		body, readErr := io.ReadAll(resp.Body)
-		resp.Body.Close()
+		_ = resp.Body.Close()
 		if readErr != nil {
 			return "", readErr
 		}

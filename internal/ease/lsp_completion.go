@@ -200,9 +200,10 @@ func extractReceiverBeforeDot(beforeDot string) string {
 	for i > 0 {
 		r := runes[i-1]
 		if parenDepth > 0 {
-			if r == ')' {
+			switch r {
+			case ')':
 				parenDepth++
-			} else if r == '(' {
+			case '(':
 				parenDepth--
 			}
 			i--
@@ -1271,7 +1272,7 @@ func unionLiteralItems(ctxPrefix string, liveLines []string, lineIdx int, sc *ls
 		fieldName := extractTrailingWord(beforeEq)
 		beforeField := strings.TrimSuffix(beforeEq, fieldName)
 		if fieldName != "" && isIdentOnly(fieldName) {
-			if d, modAlias, _, _, ok := findWithTargetRecord(beforeField, liveLines, lineIdx, sc); ok && d != nil {
+			if d, modAlias, _, ok := findWithTargetRecord(beforeField, liveLines, lineIdx, sc); ok && d != nil {
 				for _, f := range d.Fields {
 					if f.Name != fieldName {
 						continue
@@ -1411,20 +1412,20 @@ func extractLHSBeforeComparison(s string) string {
 
 // findWithTargetRecord resolves whether `beforeField` / enclosing lines sit inside a `with` clause/block,
 // returning the target `DefDecl`, optional module alias, whether it is a table block, and already-set fields.
-func findWithTargetRecord(beforeCurrent string, liveLines []string, lineIdx int, sc *lspScopeInfo) (d *DefDecl, modAlias string, isTable bool, setFields map[string]bool, ok bool) {
+func findWithTargetRecord(beforeCurrent string, liveLines []string, lineIdx int, sc *lspScopeInfo) (d *DefDecl, modAlias string, setFields map[string]bool, ok bool) {
 	setFields = make(map[string]bool)
 	trimmed := strings.TrimSpace(beforeCurrent)
 
 	// Case A: Single-line `... with [f1 = v1, ...]` on the current line.
-	if rec, mAlias, tableFlag, inlineSet, hit := parseWithHeaderOnClause(trimmed, sc); hit {
-		return rec, mAlias, tableFlag, inlineSet, true
+	if rec, mAlias, _, inlineSet, hit := parseWithHeaderOnClause(trimmed, sc); hit {
+		return rec, mAlias, inlineSet, true
 	}
 
 	// Case B: Multiline `with` block above `lineIdx`.
 	// First verify current line does NOT have an open `field = <val>` without a trailing `,`.
 	curBefore := trimmed
 	if hasUnclosedFieldAssign(curBefore) {
-		return nil, "", false, nil, false
+		return nil, "", nil, false
 	}
 	for name := range extractAssignedFieldsOnRow(curBefore) {
 		setFields[name] = true
@@ -1447,7 +1448,7 @@ func findWithTargetRecord(beforeCurrent string, liveLines []string, lineIdx int,
 			}
 			continue
 		}
-		if rec, mAlias, tableFlag, _, hit := parseWithHeaderFromMultilineHeader(rawLine, sc); hit {
+		if rec, mAlias, tableFlag, hit := parseWithHeaderFromMultilineHeader(rawLine, sc); hit {
 			if !tableFlag {
 				for _, r := range rowLines {
 					for name := range extractAssignedFieldsOnRow(r) {
@@ -1455,14 +1456,14 @@ func findWithTargetRecord(beforeCurrent string, liveLines []string, lineIdx int,
 					}
 				}
 			}
-			return rec, mAlias, tableFlag, setFields, true
+			return rec, mAlias, setFields, true
 		}
 		if isBlockOpeningHeader(rawLine) || strings.HasPrefix(rawLine, "to ") || strings.HasPrefix(rawLine, "def ") || strings.HasPrefix(rawLine, "test") {
-			return nil, "", false, nil, false
+			return nil, "", nil, false
 		}
 		rowLines = append(rowLines, rawLine)
 	}
-	return nil, "", false, nil, false
+	return nil, "", nil, false
 }
 
 func hasUnclosedFieldAssign(s string) bool {
@@ -1676,16 +1677,16 @@ func parseWithHeaderOnClause(trimmed string, sc *lspScopeInfo) (*DefDecl, string
 	return d, mAlias, tableFlag, extractAssignedFieldsOnRow(afterWith), true
 }
 
-func parseWithHeaderFromMultilineHeader(rawLine string, sc *lspScopeInfo) (*DefDecl, string, bool, map[string]bool, bool) {
+func parseWithHeaderFromMultilineHeader(rawLine string, sc *lspScopeInfo) (*DefDecl, string, bool, bool) {
 	if !strings.HasSuffix(rawLine, " with") && rawLine != "with" {
-		return nil, "", false, nil, false
+		return nil, "", false, false
 	}
 	beforeWith := strings.TrimSpace(strings.TrimSuffix(rawLine, "with"))
 	d, mAlias, tableFlag, ok := resolveWithTargetFromBeforeWith(beforeWith, sc)
 	if !ok {
-		return nil, "", false, nil, false
+		return nil, "", false, false
 	}
-	return d, mAlias, tableFlag, nil, true
+	return d, mAlias, tableFlag, true
 }
 
 func withFieldCompletionItems(ctxPrefix string, liveLines []string, lineIdx int, sc *lspScopeInfo) ([]LSPCompletionItem, bool) {
@@ -1701,7 +1702,7 @@ func withFieldCompletionItems(ctxPrefix string, liveLines []string, lineIdx int,
 		return nil, false
 	}
 
-	d, modAlias, _, setFields, ok := findWithTargetRecord(ctxPrefix, liveLines, lineIdx, sc)
+	d, modAlias, setFields, ok := findWithTargetRecord(ctxPrefix, liveLines, lineIdx, sc)
 	if !ok || d == nil {
 		return nil, false
 	}

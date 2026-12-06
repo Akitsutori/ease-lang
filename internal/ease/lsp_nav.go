@@ -1130,39 +1130,6 @@ func lspInferExprType(e Expr, sc *lspScopeInfo) string {
 	return ""
 }
 
-func (s *LSPServer) lookupDefDecl(sc *lspScopeInfo, typeName string) (*DefDecl, string, []string) {
-	if dot := strings.IndexByte(typeName, '.'); dot > 0 {
-		modAlias := typeName[:dot]
-		defName := typeName[dot+1:]
-		if imp, ok := sc.imports[modAlias]; ok && imp.IsFileImport {
-			return s.lookupImportedDef(imp, defName)
-		}
-		if imp, ok := sc.imports[modAlias]; ok && imp.ModuleProg != nil {
-			for _, d := range imp.ModuleProg.Defs {
-				if d.Name == defName {
-					return d, "", splitLinesNormalized(imp.ModuleSource)
-				}
-			}
-		}
-		return nil, "", nil
-	}
-	if d := sc.defs[typeName]; d != nil {
-		return d, "", nil
-	}
-	return nil, "", nil
-}
-
-func (s *LSPServer) lookupImportedDef(imp *ImportDecl, defName string) (*DefDecl, string, []string) {
-	if imp.ModuleProg != nil {
-		for _, d := range imp.ModuleProg.Defs {
-			if d.Name == defName {
-				return d, imp.Path, splitLinesNormalized(imp.ModuleSource)
-			}
-		}
-	}
-	return nil, "", nil
-}
-
 // DefinitionForURI resolves Go-to-Definition locations for a single source string (exported for tests).
 func DefinitionForURI(uri, source string, pos LSPPosition) []LSPLocation {
 	s := NewLSPServer(nil, nil)
@@ -1446,7 +1413,9 @@ func hoverFromProgram(prog *Program, name, modPrefix string) string {
 		var b strings.Builder
 		b.WriteString("```ease\ndef ")
 		if modPrefix != "" {
-			b.WriteString(modPrefix + "." + d.Name)
+			b.WriteString(modPrefix)
+			b.WriteByte('.')
+			b.WriteString(d.Name)
 		} else {
 			b.WriteString(d.Name)
 		}
@@ -1456,17 +1425,21 @@ func hoverFromProgram(prog *Program, name, modPrefix string) string {
 			if f.Required {
 				reqTag = "  # required"
 			}
+			b.WriteString("    ")
+			b.WriteString(f.Name)
 			if len(f.Allowed) > 0 {
 				opts := make([]string, len(f.Allowed))
 				for i, opt := range f.Allowed {
 					opts[i] = formatExprStub(opt)
 				}
-				b.WriteString("    " + f.Name + " = " + strings.Join(opts, " | ") + reqTag + "\n")
+				b.WriteString(" = ")
+				b.WriteString(strings.Join(opts, " | "))
 			} else if f.Default != nil {
-				b.WriteString("    " + f.Name + " = " + formatExprStub(f.Default) + reqTag + "\n")
-			} else {
-				b.WriteString("    " + f.Name + reqTag + "\n")
+				b.WriteString(" = ")
+				b.WriteString(formatExprStub(f.Default))
 			}
+			b.WriteString(reqTag)
+			b.WriteByte('\n')
 		}
 		b.WriteString("end\n```")
 		return b.String()

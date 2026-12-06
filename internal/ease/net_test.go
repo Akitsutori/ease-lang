@@ -112,13 +112,13 @@ say "PORT={port}"
 	}
 
 	// Execute top-level statements (`clients`, `port`, `spawn accept_clients`).
-	if _, err := ev.ExecStatements(prog.Body, ev.global); err != nil {
-		t.Fatalf("ExecStatements failed: %v", err)
+	if _, execErr := ev.ExecStatements(prog.Body, ev.global); execErr != nil {
+		t.Fatalf("ExecStatements failed: %v", execErr)
 	}
 
 	outStr := strings.TrimSpace(out.String())
 	var port int
-	if _, err := fmt.Sscanf(outStr, "PORT=%d", &port); err != nil || port <= 0 {
+	if _, scanErr := fmt.Sscanf(outStr, "PORT=%d", &port); scanErr != nil || port <= 0 {
 		t.Fatalf("expected valid bound port, got %q", outStr)
 	}
 
@@ -126,7 +126,7 @@ say "PORT={port}"
 	if err != nil {
 		t.Fatalf("net.DialTimeout failed: %v", err)
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 
 	_, _ = fmt.Fprint(conn, "ping\nbye\n")
 	br := bufio.NewReader(conn)
