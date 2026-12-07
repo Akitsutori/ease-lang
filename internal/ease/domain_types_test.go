@@ -200,8 +200,13 @@ func TestTextPatternStaticErrors(t *testing.T) {
 		},
 		{
 			name: "indistinguishable_range_records_in_union",
-			src:  "def A\n  v = number >= 0\nend\ndef B\n  v = number >= 10\nend\ndef U = A | B\n",
+			src:  "def Pos = number >= 0\ndef Ten = number >= 10\ndef A\n  v = Pos\nend\ndef B\n  v = Ten\nend\ndef U = A | B\n",
 			want: "indistinguishable",
+		},
+		{
+			name: "inline_domain_in_record_field_rejected",
+			src:  "def Ticket\n  id = number >= 1\nend\n",
+			want: "Inline domain constraint in record field",
 		},
 	}
 	for _, tc := range cases {
@@ -357,6 +362,7 @@ func TestDynamicDomainExpressions(t *testing.T) {
 	src := `def Digit = "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9"
 def BoxId = "BX-{Digit: 4}"
 def Cents = number >= 0
+def Freq  = number >= 1
 
 def Money
     cents = Cents
@@ -364,7 +370,7 @@ end
 
 def BoxFreq
     box  = BoxId
-    freq = number >= 1
+    freq = Freq
 end
 
 to make_cents x returns Cents

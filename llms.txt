@@ -39,7 +39,7 @@ Blocks
 
 Every block closes with `end` on its own line.
 
-Record (`def`): fields with `number`, `text`, domains, required records, or unions starting with one are required (construct via `<Rec> with ...`; no commas).
+Record (`def`): fields with `number`, `text`, named `def` domain types, required records, or unions starting with one are required (no inline constraints like `number >= 1` in record fields — define a `def` domain type first; construct via `<Rec> with ...`; no commas).
 ```ease
 def Ticket
   id = TicketId

@@ -1070,6 +1070,26 @@ func (p *Parser) parseDefOrUnion() (*DefDecl, *UnionDecl, Stmt, error) {
 		if err != nil {
 			return nil, nil, nil, err
 		}
+		if _, isNumC := valExpr.(*NumberConstraintExpr); isNumC {
+			return nil, nil, nil, newError(
+				"SyntaxError",
+				fieldTok.Line,
+				fieldTok.Col,
+				p.source,
+				fmt.Sprintf("Inline domain constraint in record field '%s' of 'def %s' is not allowed", fieldTok.Lexeme, nameTok.Lexeme),
+				fmt.Sprintf("Define a named domain type first (e.g. 'def %s_type = number >= 1') and use '%s = %s_type' in 'def %s'.", fieldTok.Lexeme, fieldTok.Lexeme, fieldTok.Lexeme, nameTok.Lexeme),
+			)
+		}
+		if _, isTextPat := valExpr.(*TextPatternExpr); isTextPat {
+			return nil, nil, nil, newError(
+				"SyntaxError",
+				fieldTok.Line,
+				fieldTok.Col,
+				p.source,
+				fmt.Sprintf("Inline text pattern in record field '%s' of 'def %s' is not allowed", fieldTok.Lexeme, nameTok.Lexeme),
+				fmt.Sprintf("Define a named pattern type first (e.g. 'def %s_type = \"...\"') and use '%s = %s_type' in 'def %s'.", fieldTok.Lexeme, fieldTok.Lexeme, fieldTok.Lexeme, nameTok.Lexeme),
+			)
+		}
 		var allowed []Expr
 		if p.match(TOK_PIPE) {
 			allowed = append(allowed, valExpr)
