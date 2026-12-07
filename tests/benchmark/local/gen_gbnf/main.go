@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 )
 
@@ -63,8 +63,8 @@ func init() {
 	for c := byte('0'); c <= byte('9'); c++ {
 		identContBytes = append(identContBytes, c)
 	}
-	sort.Slice(identStartBytes, func(i, j int) bool { return identStartBytes[i] < identStartBytes[j] })
-	sort.Slice(identContBytes, func(i, j int) bool { return identContBytes[i] < identContBytes[j] })
+	slices.Sort(identStartBytes)
+	slices.Sort(identContBytes)
 }
 
 func formatCharClassComplement(allowed []byte, excluded map[byte]bool) string {
@@ -120,7 +120,7 @@ func emitExclusionTrie(rulePrefix string, words []string) string {
 		for k := range node.children {
 			keys = append(keys, k)
 		}
-		sort.Slice(keys, func(i, j int) bool { return keys[i] < keys[j] })
+		slices.Sort(keys)
 		for _, k := range keys {
 			assignNames(node.children[k], path+string(k))
 		}
@@ -135,7 +135,7 @@ func emitExclusionTrie(rulePrefix string, words []string) string {
 			keys = append(keys, k)
 			excludedChars[k] = true
 		}
-		sort.Slice(keys, func(i, j int) bool { return keys[i] < keys[j] })
+		slices.Sort(keys)
 
 		var parts []string
 		for _, k := range keys {

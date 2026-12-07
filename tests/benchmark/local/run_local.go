@@ -106,7 +106,7 @@ func main() {
 	promptsDir := filepath.Join(root, "tests", "benchmark", "prompts")
 	subRoot := filepath.Join(root, "tests", "benchmark", "submissions")
 	cacheDir := filepath.Join(subRoot, ".cache")
-	if err := os.MkdirAll(cacheDir, 0o755); err != nil {
+	if err = os.MkdirAll(cacheDir, 0o755); err != nil {
 		fmt.Fprintf(os.Stderr, "mkdir cache: %v\n", err)
 		os.Exit(1)
 	}
@@ -125,7 +125,7 @@ func main() {
 
 	ts := time.Now().Format("20060102_150405")
 	iterDir := filepath.Join(root, "tests", "benchmark", "results", fmt.Sprintf("%s_%s", slugify(*tagFlag), ts))
-	if err := os.MkdirAll(iterDir, 0o755); err != nil {
+	if err = os.MkdirAll(iterDir, 0o755); err != nil {
 		fmt.Fprintf(os.Stderr, "mkdir iterDir: %v\n", err)
 		os.Exit(1)
 	}
@@ -373,7 +373,7 @@ func callCompletion(client *http.Client, baseURL, model, llmsText, promptText, g
 	if grammarText != "" {
 		stopSeq = []string{"```"}
 	}
-	for attempt := 0; attempt < 2; attempt++ {
+	for range 2 {
 		payload := chatRequest{
 			Model:              model,
 			Messages:           buildMessages(useSystem),
@@ -481,7 +481,7 @@ func extractFencedOrRaw(raw, lang string) string {
 }
 
 func extractSummaryLine(md string) string {
-	for _, line := range strings.Split(md, "\n") {
+	for line := range strings.SplitSeq(md, "\n") {
 		if strings.HasPrefix(line, "- `Check@1`:") {
 			return strings.TrimPrefix(line, "- ")
 		}
@@ -548,7 +548,7 @@ func slugify(s string) string {
 
 func splitNonEmpty(raw string) []string {
 	var out []string
-	for _, part := range strings.Split(raw, ",") {
+	for part := range strings.SplitSeq(raw, ",") {
 		part = strings.TrimSpace(part)
 		if part != "" {
 			out = append(out, part)
@@ -563,7 +563,7 @@ func parseArenaFilter(raw string) map[string]bool {
 		return nil
 	}
 	out := make(map[string]bool)
-	for _, p := range strings.Split(raw, ",") {
+	for p := range strings.SplitSeq(raw, ",") {
 		p = strings.TrimSpace(p)
 		if p != "" {
 			out[p] = true
