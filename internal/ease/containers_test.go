@@ -1114,3 +1114,29 @@ say scale_grid 2 2 "bad" 3
 		})
 	}
 }
+
+func TestTypedSetAndBagCasts(t *testing.T) {
+	okSrc := `
+xs = sequence 1, 2, 2
+s = xs as set of number
+b = xs as bag of number
+say size s
+say count b 2
+`
+	var buf bytes.Buffer
+	if _, err := EvalProgram(okSrc, &buf); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if strings.TrimSpace(buf.String()) != "2\n2" {
+		t.Fatalf("expected 2\\n2, got %q", buf.String())
+	}
+
+	badSrc := `
+xs = sequence "a", "b"
+s = xs as set of number
+say size s
+`
+	if _, err := EvalProgram(badSrc, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "TypeError") {
+		t.Fatalf("expected TypeError for mismatched 'as set of number', got %v", err)
+	}
+}

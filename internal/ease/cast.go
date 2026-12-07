@@ -744,6 +744,41 @@ func (ev *Evaluator) castValue(e *CastExpr, targetVal Value, env *Env) (Value, e
 		return nil, newError("TypeError", line, col, ev.source, "Cannot convert container to 'sequence' with 'as sequence'", "Use 'sort <c>' to convert a set or bag into an ordered sequence.")
 	}
 
+	if strings.HasPrefix(e.TypeName, "set<") && strings.HasSuffix(e.TypeName, ">") {
+		elemType := e.TypeName[4 : len(e.TypeName)-1]
+		baseCast := *e
+		baseCast.TypeName = "set"
+		resVal, err := ev.castValue(&baseCast, targetVal, env)
+		if err != nil {
+			return nil, err
+		}
+		sv := resVal.(*SetValue)
+		for _, item := range sv.ToSortedSlice() {
+			if !matchesListElemType(item, elemType, env) {
+				return nil, newError("TypeError", line, col, ev.source, fmt.Sprintf("Cannot convert element %s to %q in 'as set of %s'", FormatValue(item), elemType, elemType), fmt.Sprintf("All elements must match %s.", elemType))
+			}
+		}
+		sv.ElemType = elemType
+		return sv, nil
+	}
+	if strings.HasPrefix(e.TypeName, "bag<") && strings.HasSuffix(e.TypeName, ">") {
+		elemType := e.TypeName[4 : len(e.TypeName)-1]
+		baseCast := *e
+		baseCast.TypeName = "bag"
+		resVal, err := ev.castValue(&baseCast, targetVal, env)
+		if err != nil {
+			return nil, err
+		}
+		bv := resVal.(*BagValue)
+		for _, ent := range bv.ToSortedEntries() {
+			if !matchesListElemType(ent.Value, elemType, env) {
+				return nil, newError("TypeError", line, col, ev.source, fmt.Sprintf("Cannot convert element %s to %q in 'as bag of %s'", FormatValue(ent.Value), elemType, elemType), fmt.Sprintf("All elements must match %s.", elemType))
+			}
+		}
+		bv.ElemType = elemType
+		return bv, nil
+	}
+
 	if e.MapKeyType != "" && e.MapValType != "" {
 		if e.Fallback != nil {
 			return nil, newError("TypeError", e.OrLine, e.OrCol, ev.source, "'or' fallback cannot be used with 'as map of ...'", "Convert directly with '<expr> as map of <Val> by text'.")

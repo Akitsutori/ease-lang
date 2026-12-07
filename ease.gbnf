@@ -80,7 +80,7 @@ expr-tail ::= " " binop " " term-expr | " is " ("not " ("error" | term-expr) | "
 binop     ::= "+" | "-" | "*" | "/" | "%" | "<=" | ">=" | "<" | ">" | "and" | "or"
 num-cmp   ::= "<=" | ">=" | "<" | ">"
 
-cast-target   ::= "json" | "csv" | "bytes" | type-expr
+cast-target   ::= "json" | "csv" | "bytes" | "set" (" of " elem-type)? | "bag" (" of " elem-type)? | type-expr
 field-assigns ::= field-assign (", " field-assign)*
 field-assign  ::= field-ident " = " term-expr (" " ("+" | "-" | "*" | "/") " " term-expr)*
 

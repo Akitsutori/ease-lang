@@ -62,6 +62,12 @@ func (v *typeValidator) inferExprTypeState(e Expr) varTypeState {
 			}
 			return varTypeState{containerKind: "sequence", listElemType: "any"}
 		default:
+			if strings.HasPrefix(ex.TypeName, "set<") && strings.HasSuffix(ex.TypeName, ">") {
+				return varTypeState{containerKind: "set", listElemType: ex.TypeName[4 : len(ex.TypeName)-1]}
+			}
+			if strings.HasPrefix(ex.TypeName, "bag<") && strings.HasSuffix(ex.TypeName, ">") {
+				return varTypeState{containerKind: "bag", listElemType: ex.TypeName[4 : len(ex.TypeName)-1]}
+			}
 			targetSt := v.inferExprTypeState(ex.Target)
 			if targetSt.listElemType != "" {
 				return varTypeState{containerKind: targetSt.effectiveContainerKind(), listElemType: ex.TypeName}
@@ -783,16 +789,36 @@ func (v *typeValidator) checkExpr(e Expr) error {
 			}
 			return nil
 		}
-		if !v.inErrorTestExpr && (ex.TypeName == "set" || ex.TypeName == "bag" || ex.TypeName == "sequence") {
+		typedSetBagKind, typedSetBagElem, isTypedSetBag := "", "", false
+		if strings.HasPrefix(ex.TypeName, "set<") && strings.HasSuffix(ex.TypeName, ">") {
+			typedSetBagKind, typedSetBagElem, isTypedSetBag = "set", ex.TypeName[4:len(ex.TypeName)-1], true
+		} else if strings.HasPrefix(ex.TypeName, "bag<") && strings.HasSuffix(ex.TypeName, ">") {
+			typedSetBagKind, typedSetBagElem, isTypedSetBag = "bag", ex.TypeName[4:len(ex.TypeName)-1], true
+		}
+		if !v.inErrorTestExpr && (ex.TypeName == "set" || ex.TypeName == "bag" || ex.TypeName == "sequence" || isTypedSetBag) {
+			displayTarget := ex.TypeName
+			kindName := ex.TypeName
+			if isTypedSetBag {
+				kindName = typedSetBagKind
+				displayTarget = typedSetBagKind + " of " + typedSetBagElem
+			}
 			if ex.Fallback != nil {
 				return newError(
 					"TypeError",
 					ex.OrLine,
 					ex.OrCol,
 					v.source,
-					fmt.Sprintf("'or' fallback cannot be used with 'as %s'", ex.TypeName),
-					fmt.Sprintf("Convert directly with '<expr> as %s'.", ex.TypeName),
+					fmt.Sprintf("'or' fallback cannot be used with 'as %s'", displayTarget),
+					fmt.Sprintf("Convert directly with '<expr> as %s'.", displayTarget),
 				)
+			}
+			if isTypedSetBag {
+				if err := v.validateTypeTarget(typedSetBagElem, ex.TypeLine, ex.TypeCol, "as "+kindName+" of", false); err != nil {
+					return err
+				}
+				if err := v.checkHashableElemType(typedSetBagElem, ex.TypeLine, ex.TypeCol, "as "+kindName+" of", make(map[string]bool)); err != nil {
+					return err
+				}
 			}
 			targetSt := v.inferExprTypeState(ex.Target)
 			if ex.TypeName == "sequence" {
@@ -828,12 +854,22 @@ func (v *typeValidator) checkExpr(e Expr) error {
 					ex.TypeLine,
 					ex.TypeCol,
 					v.source,
-					fmt.Sprintf("Cannot convert %s with 'as %s'", got, ex.TypeName),
-					fmt.Sprintf("'as %s' requires a sequence, set, bag, or map (map values).", ex.TypeName),
+					fmt.Sprintf("Cannot convert %s with 'as %s'", got, displayTarget),
+					fmt.Sprintf("'as %s' requires a sequence, set, bag, or map (map values).", displayTarget),
+				)
+			}
+			if isTypedSetBag && targetSt.listElemType != "any" && targetSt.listElemType != typedSetBagElem {
+				return newError(
+					"TypeError",
+					ex.TypeLine,
+					ex.TypeCol,
+					v.source,
+					fmt.Sprintf("Cannot convert %s of %s with 'as %s'", targetSt.effectiveContainerKind(), targetSt.listElemType, displayTarget),
+					fmt.Sprintf("Element type mismatch: expected %s, got %s.", typedSetBagElem, targetSt.listElemType),
 				)
 			}
 			if targetSt.listElemType != "any" {
-				if err := v.checkHashableElemType(targetSt.listElemType, ex.TypeLine, ex.TypeCol, "as "+ex.TypeName, make(map[string]bool)); err != nil {
+				if err := v.checkHashableElemType(targetSt.listElemType, ex.TypeLine, ex.TypeCol, "as "+displayTarget, make(map[string]bool)); err != nil {
 					return err
 				}
 			}
