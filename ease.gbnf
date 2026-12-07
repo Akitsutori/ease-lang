@@ -48,7 +48,7 @@ for-block ::= "for each in " expr "\n" stmt-line* indent "end\n"
 loop-stmt ::= "loop\n" stmt-line* indent "end\n"
 take-stmt ::= "take " expr "\n" stmt-line* indent "end\n"
 
-match-stmt ::= "match " expr "\n" match-arm+ (indent "else" (" -> " expr "\n" | "\n" stmt-line*))? indent "end\n"
+match-stmt ::= "match " expr "\n" match-arm+ indent "else" (" -> " expr "\n" | "\n" stmt-line*) indent "end\n"
 match-arm  ::= indent string-lit (" -> " expr "\n" | "\n" stmt-line*)
 
 spawn-stmt  ::= "spawn " lhs-ident (":" field-ident)? (" " arg)+ "\n"
@@ -70,7 +70,7 @@ map-block       ::= "map of " type-expr " by " key-type "\n" (indent expr " -> "
 grid-block      ::= "grid of " elem-type "\n" (indent arg (" " arg)* "\n")+ indent "end\n"
 with-block      ::= (std-type | var-ref) " with\n" (indent field-ident " = " expr ",\n")* indent field-ident " = " expr "\n" indent "end\n"
 seq-rec-block   ::= "sequence of " (std-type | var-ref) " with\n" (indent field-assign (", " field-assign)* "\n")+ indent "end\n"
-match-rhs-block ::= "match " expr "\n" match-arm+ (indent "else -> " expr "\n")? indent "end\n"
+match-rhs-block ::= "match " expr "\n" match-arm+ indent "else -> " expr "\n" indent "end\n"
 
 projection-expr ::= ("swarm ")? "for each in " expr " -> " expr "\n"
 

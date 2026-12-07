@@ -905,7 +905,7 @@ r = match s
   "hello" -> "hi"
 end
 `,
-			wantSub: "'match' expression on text requires an 'else' branch",
+			wantSub: "'match' requires an 'else' branch",
 		},
 		{
 			name: "top level match returning value rejected",
@@ -913,6 +913,7 @@ end
 s = "hello"
 match s
   "hello" -> 42
+  else -> 0
 end
 `,
 			wantSub: "Cannot use '-> <value>' at top level",
@@ -923,6 +924,7 @@ end
 xs = sequence "a", "b"
 match xs
   "{v}" -> v
+  else -> ""
 end
 `,
 			wantSub: "List 'match' is a transformation expression and cannot be used as a standalone statement",
@@ -935,6 +937,8 @@ to f
   match xs
     "{v}"
       say v
+    else
+      say "none"
   end
 end
 `,
@@ -947,6 +951,8 @@ n = 10
 match n
   "10"
     say "ten"
+  else
+    say "other"
 end
 `,
 			wantSub: "'match' requires text or a list of text, got number",
@@ -957,6 +963,7 @@ end
 nums = sequence 1, 2
 res = match nums
   "{v}" -> v
+  else -> ""
 end
 `,
 			wantSub: "'match' requires text or a list of text, got sequence of number",
@@ -968,6 +975,8 @@ s = "hi"
 match s
   "{v as string}"
     say v
+  else
+    say "no"
 end
 `,
 			wantSub: "Did you mean 'text'?",
@@ -979,6 +988,8 @@ s = "true"
 match s
   "{v as bool}"
     say v
+  else
+    say "no"
 end
 `,
 			wantSub: `Boolean ("bool") is not a built-in type`,
@@ -993,6 +1004,8 @@ s = "hi"
 match s
   "{v as Item}"
     say "ok"
+  else
+    say "no"
 end
 `,
 			wantSub: `Record type "Item" cannot be used directly in match capture`,
@@ -1011,6 +1024,8 @@ s = "hi"
 match s
   "{v as RecOnly}"
     say "ok"
+  else
+    say "no"
 end
 `,
 			wantSub: `Union "RecOnly" contains only record variants`,
@@ -1022,6 +1037,8 @@ s = "1-1"
 match s
   "{n as number}-{n as text}"
     say n
+  else
+    say "no"
 end
 `,
 			wantSub: `Conflicting types for repeated capture "n"`,
@@ -1033,6 +1050,8 @@ s = "1-1"
 match s
   "{n}-{n as number}"
     say n
+  else
+    say "no"
 end
 `,
 			wantSub: `Conflicting types for repeated capture "n"`,
@@ -1040,13 +1059,15 @@ end
 		{
 			name: "capture variable shadowing function rejected",
 			src: `
-to helper x
+to helper x returns text
   -> x
 end
 s = "abc"
 match s
   "{helper}"
     say "ok"
+  else
+    say "no"
 end
 `,
 			wantSub: `Cannot name capture variable "helper" the same as a 'to' function`,
@@ -1069,6 +1090,7 @@ xs = sequence "1", "a"
 res = match xs
   "{n as number}" -> n
   "{t}" -> t
+  else -> 0
 end
 `,
 			wantSub: "Mixed result types in list 'match': expected number, got text",
@@ -1082,6 +1104,7 @@ end
 lines = sequence "NAME:ada"
 entries = match lines
   "NAME:{n}" -> Entry with name = n
+  else -> Entry with name = ""
 end
 bad = filter entries where it.missing is "x"
 `,
@@ -1093,6 +1116,7 @@ bad = filter entries where it.missing is "x"
 lines = sequence "a", "b"
 texts = match lines
   "{m}" -> m
+  else -> ""
 end
 total = sum texts
 `,
@@ -1313,6 +1337,8 @@ s = "KEY=1"
 match s
   "KEY={val}"
     say "ok"
+  else
+    say "no"
 end
 `,
 			wantSub: `Match capture "val" is never used`,
@@ -1354,6 +1380,7 @@ end
 lines = sequence "INFO: ok", "10"
 nums = match lines
   "{n as number}" -> n
+  else -> 0
 end
 total = sum nums
 
@@ -2430,9 +2457,7 @@ end
 to parse_cmd raw returns text
     res = match raw
         "ping" -> "pong"
-        else
-            log_note "fallback:{raw}"
-            -> "unknown"
+        else -> "unknown"
     end
     -> res
 end
@@ -2516,7 +2541,7 @@ end
 		{
 			name:    "match expr else without explicit arrow rejected",
 			src:     "to f raw\n  res = match raw\n    \"a\" -> 1\n    else\n      say raw\n      2\n  end\n  -> res\nend\n",
-			wantSub: "must end with '-> <expression>'",
+			wantSub: "'match' expression 'else' branch must be a single-line 'else -> <expr>'",
 		},
 		{
 			name:    "empty void procedure rejected",

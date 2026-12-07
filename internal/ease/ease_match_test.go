@@ -15,6 +15,8 @@ to route_cmd cmd returns text
     "PING" -> "PONG"
     "ECHO: {body}" -> "echo={body}"
     "PING" -> "UNREACHABLE"
+  else
+    -> "IGNORED"
   end
   -> "IGNORED"
 end
@@ -53,6 +55,8 @@ line = "PING"
 match line
   "PING"
     say "top_ok"
+  else
+    say "top_other"
 end
 `
 		var out bytes.Buffer
@@ -89,9 +93,7 @@ to classify msg returns text
       "OK" -> "wrapped-ok"
       else -> "wrapped-other"
     end
-  else
-    fallback = "unknown"
-    -> "{fallback}:{msg}"
+    else -> "unknown:{msg}"
   end
   -> res
 end
@@ -137,6 +139,7 @@ end
 to extract_errors lines returns sequence of LogEntry
   -> match lines
     "{lvl as Level}: {body}" -> LogEntry with idx = it.index, level = lvl, msg = body
+    else -> LogEntry with idx = it.index, level = "INFO", msg = "skip"
   end
 end
 
@@ -153,19 +156,20 @@ test "list extraction and transformations"
 
   only_missing = match raw_lines
     "NOMATCH:{x}" -> x
+    else -> "none"
   end
 
-  expect size entries is 3
+  expect size entries is 4
   expect (first entries).idx is 1
-  expect (get entries 2).idx is 3
-  expect (get entries 2).level is "ERR"
-  expect (get entries 2).msg is "disk full"
+  expect (get entries 3).idx is 3
+  expect (get entries 3).level is "ERR"
+  expect (get entries 3).msg is "disk full"
   expect (first bumped).idx is 103
   expect size errs is 1
   expect size labeled is 4
   expect get labeled 2 is "skip:2"
   expect get labeled 3 is "3:ERR: disk full=>disk full"
-  expect size only_missing is 0
+  expect get only_missing 1 is "none"
 end
 `
 		report, err := RunChecks(src)
@@ -338,6 +342,8 @@ to run_match x
   match x
     "A"
       say "ok"
+    else
+      say "other"
   end
 end
 run_match 123
@@ -348,16 +354,18 @@ run_match 123
 
 		// Mixed list outputs when branches return dynamic/untyped results
 		mixedOutDyn := `
-to id x
+def NumOrText = number | text
+to id x returns NumOrText
   -> x
 end
 lines = sequence "N=1", "T=hi"
 res = match lines
   "N={n as number}" -> id n
   "T={t}" -> id t
+  else -> 0
 end
 `
-		if _, err := EvalProgram(mixedOutDyn, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "Mixed result types in list 'match'") {
+		if _, err := EvalProgram(mixedOutDyn, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "Mixed result types in") {
 			t.Fatalf("expected runtime mixed result type error, got: %v", err)
 		}
 	})
@@ -452,8 +460,9 @@ test "symmetric wildcard matrix"
   lines = sequence "200:ok", "abc:skip", "404:missing"
   labels = match lines
     "{... as number}:{label}" -> label
+    else -> "skip"
   end
-  expect labels is (sequence "ok", "missing")
+  expect labels is (sequence "ok", "skip", "missing")
 
   # 6. Backreference without body read stays allowed
   expect (match "<h1>Hallo</h1>"

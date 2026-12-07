@@ -76,10 +76,11 @@ loop
 end
 ```
 
-Pattern match (`match`): `{...}`, `{...: N}`, `{<var>}`, `{<var>: N}`, `{<var> as number}`, `{<var> as <Union>}`, `'raw'` (unused `{<var>}` errors; use `{...}`). Text `match` needs `else -> <fb>`. Sequence `match` (split lines) drops non-matches:
+Pattern match (`match`): `{...}`, `{...: N}`, `{<var>}`, `{<var>: N}`, `{<var> as number}`, `{<var> as <Union>}`, `'raw'` (unused `{<var>}` errors; use `{...}`). Every `match` MUST have an `else` branch (both `text` and `sequence` `match`; no silent drops). Value-returning `match` (`res = match ...`) allows only a single-line expression `else -> <fb>`:
 ```ease
 valid = match lines
   "{id as BoxId}" -> id
+  else -> "invalid"
 end
 ```
 

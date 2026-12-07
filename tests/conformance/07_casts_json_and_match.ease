@@ -34,6 +34,7 @@ end
 
 entries = match (sequence "INFO [200] up", "skip me", "WARN [503] slow")
     "{lvl as log_level} [{code as number}] {msg}" -> log_entry with level = lvl, code = code, msg = msg
+    else -> log_entry with level = "ERROR", code = 0, msg = "skip"
 end
 
 port = "not_num" as number or 8080
@@ -44,6 +45,7 @@ json_entry = json_map as log_entry
 test "casts, fallback or, json two-step, and match forms"
     entries = match (sequence "INFO [200] up", "skip me", "WARN [503] slow")
         "{lvl as log_level} [{code as number}] {msg}" -> log_entry with level = lvl, code = code, msg = msg
+        else -> log_entry with level = "ERROR", code = 0, msg = "skip"
     end
 
     port = "not_num" as number or 8080
@@ -73,8 +75,8 @@ test "casts, fallback or, json two-step, and match forms"
         "[{... as log_level}] {... as number} {msg}" -> msg
         else -> "no"
     end) is "ok"
-    expect size entries is 2
-    expect (get entries 2).code is 503
+    expect size entries is 3
+    expect (get entries 3).code is 503
     expect port is 8080
     expect parsed_lvl is "WARN"
     expect json_entry.code is 201

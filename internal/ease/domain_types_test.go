@@ -415,10 +415,14 @@ func TestMatchSieveForDomainTypes(t *testing.T) {
 	src := `def Digit = "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9"
 def BoxId = "BOX-{Digit: 4}"
 
+def BoxMatch = BoxId | "INVALID"
+
 to parse_valid_boxes lines returns sequence of BoxId
-    -> match lines
-        "{id as BoxId}" -> id
+    parsed = match lines
+        "{id as BoxId}" -> id as BoxMatch
+        else -> "INVALID" as BoxMatch
     end
+    -> (filter parsed where it is BoxId) as BoxId
 end
 
 test "match sieve for domain types"

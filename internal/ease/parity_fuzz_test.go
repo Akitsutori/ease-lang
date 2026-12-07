@@ -404,7 +404,7 @@ func generateParityProgram(seed []byte) (src string, scenario int) {
 		b.WriteString("m1 = match s1\n    \"{p as Outer}\" -> p\n    else -> \"none\"\nend\n")
 		b.WriteString("say m1\n")
 		fmt.Fprintf(&b, "lines = sequence s1, s2, %q\n", validOuter)
-		b.WriteString("kept = match lines\n    \"{p as Outer}\" -> p\nend\n")
+		b.WriteString("kept = match lines\n    \"{p as Outer}\" -> p\n    else -> \"none\"\nend\n")
 		b.WriteString("say size kept\n")
 	case 6:
 		// Mixed record union return & narrowing (with dynamic Item construction).

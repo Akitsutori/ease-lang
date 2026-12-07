@@ -468,11 +468,10 @@ func (v *typeValidator) inferMatchExprTypeState(ex *MatchExpr) varTypeState {
 		return varTypeState{}
 	}
 	if !isList && !isText {
-		if ex.HasElse {
-			isText = true
-		} else {
-			isList = true
+		if v.exprDependsOnUnspecializedParam(ex.Target) {
+			return varTypeState{fromParam: true}
 		}
+		isText = true
 	}
 
 	if isList {

@@ -642,6 +642,7 @@ say "{utf}|{bref}"
 lines = sequence "200:ok", "bad", "404:missing"
 sieved = match lines
   "{... as number}:{lbl}" -> "{it.index}:{lbl}"
+  else -> "skip"
 end
 say (join sieved "|")
 `
@@ -723,6 +724,8 @@ to complex_swarm_step n returns number
     end
     match "{n}"
         "3" -> 999
+        else
+            acc = acc
     end
     -> acc + 1
 end
@@ -759,27 +762,22 @@ end
 # Numeric backreference ("007" == "7") + negative float + strict whitespace rejection + multi-line else
 nb1 = match "007=-7.25:7"
     "{a as number}={b as number}:{a}" -> "{a + b}"
-    else
-        fb = "bad"
-        -> "{fb}:num"
+    else -> "bad:num"
 end
 nb2 = match " 42"
     "{n as number}" -> "{n}"
-    else
-        p = "rejected"
-        -> "{p}:space"
+    else -> "rejected:space"
 end
 
-# List-sieve match with 5C fixed/typed wildcards, union, UTF-8 runes, and multi-line else
+# List-sieve match with 5C fixed/typed wildcards, union, UTF-8 runes, and single-line else
 raw_lines = sequence "[prod] 200 äöü-480 --> ignore", "[dev] 200 skip", "[stage] 404 🚀🎉👍-005 --> tail"
 sieved = match raw_lines
     "[{... as Env}] {c as Code} {key:3 as text}-{...:3 as number} --> {...}" -> "#{it.index}:{c}:{key}"
+    else -> "skip"
 end
 with_else = match (sequence "OK:10", "BAD")
     "OK:{n as number}" -> n * 2
-    else
-        base = it.index * 100
-        -> base
+    else -> it.index * 100
 end
 
 # Set order independence, deterministic iteration, record set value-equality, and record field isolation

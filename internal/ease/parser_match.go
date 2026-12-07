@@ -237,7 +237,19 @@ func (p *Parser) parseMatchPattern() (MatchPattern, error) {
 
 func (p *Parser) parseMatchElseBlock(matchTok Token, isExpr bool) ([]Stmt, Expr, bool, error) {
 	if !p.match(TOK_ELSE) {
-		return nil, nil, false, nil
+		cur := p.current()
+		hint := "Add 'else' before 'end' to handle non-matching cases."
+		if isExpr {
+			hint = "Add 'else -> <fallback>' before 'end' to handle non-matching cases."
+		}
+		return nil, nil, false, newError(
+			"SyntaxError",
+			cur.Line,
+			cur.Col,
+			p.source,
+			"'match' requires an 'else' branch",
+			hint,
+		)
 	}
 	var elseBody []Stmt
 	if arrowTok := p.current(); p.match(TOK_ARROW) {
@@ -287,6 +299,17 @@ func (p *Parser) parseMatchElseBlock(matchTok Token, isExpr bool) ([]Stmt, Expr,
 		return elseBody, nil, true, nil
 	}
 
+	if isExpr {
+		cur := p.current()
+		return nil, nil, true, newError(
+			"SyntaxError",
+			cur.Line,
+			cur.Col,
+			p.source,
+			"'match' expression 'else' branch must be a single-line 'else -> <expr>'",
+			"Write 'else -> <fallback_expression>' on the same line, or use statement-form 'match ... end' for multi-line actions.",
+		)
+	}
 	if !p.match(TOK_NEWLINE) {
 		cur := p.current()
 		hint := "Write 'else -> <action>' or start a block on the next line."
