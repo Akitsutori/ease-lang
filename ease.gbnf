@@ -28,7 +28,7 @@ union-atom ::= string-lit | number-lit | var-ref | std-type
 domain-rhs ::= "number " num-cmp " " term-expr (" " ("and" | "or") " " num-cmp " " term-expr)?
 const-rhs  ::= expr
 
-func-decl ::= "to " lhs-ident ((" " lhs-ident) ((" " lhs-ident) ((" " lhs-ident) ((" " lhs-ident) ((" " lhs-ident) (" " lhs-ident)?)?)?)?)?)? (" returns " type-expr)? "\n" stmt-line* "end\n"
+func-decl ::= "to " lhs-ident (" " lhs-ident)* (" returns " type-expr)? "\n" stmt-line* "end\n"
 
 test-block ::= "test " string-lit "\n" stmt-line* "end\n"
 
