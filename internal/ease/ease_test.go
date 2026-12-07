@@ -2670,3 +2670,40 @@ end
 		t.Fatalf("expected %q, got %q", want, out.String())
 	}
 }
+
+func TestMultilineWithCommas(t *testing.T) {
+	okSrc := `
+def Ticket
+  id = 0
+  name = ""
+end
+
+t = Ticket with
+  id = 1,
+  name = "Bram"
+end
+say t.name
+`
+	var buf bytes.Buffer
+	if _, err := EvalProgram(okSrc, &buf); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if strings.TrimSpace(buf.String()) != "Bram" {
+		t.Fatalf("expected Bram, got %q", buf.String())
+	}
+
+	badSrc := `
+def Ticket
+  id = 0
+  name = ""
+end
+
+t = Ticket with
+  id = 1,
+  name = "Bram",
+end
+`
+	if _, err := EvalProgram(badSrc, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "Trailing comma before 'end'") {
+		t.Fatalf("expected trailing comma error, got %v", err)
+	}
+}

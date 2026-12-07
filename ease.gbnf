@@ -68,7 +68,7 @@ rhs-block  ::= map-block | grid-block | with-block | seq-rec-block | match-rhs-b
 
 map-block       ::= "map of " type-expr " by " key-type "\n" (indent expr " -> " expr "\n")+ indent "end\n"
 grid-block      ::= "grid of " elem-type "\n" (indent arg (" " arg)* "\n")+ indent "end\n"
-with-block      ::= (std-type | var-ref) " with\n" (indent field-ident " = " expr "\n")+ indent "end\n"
+with-block      ::= (std-type | var-ref) " with\n" (indent field-ident " = " expr ",\n")* indent field-ident " = " expr "\n" indent "end\n"
 seq-rec-block   ::= "sequence of " (std-type | var-ref) " with\n" (indent field-assign (", " field-assign)* "\n")+ indent "end\n"
 match-rhs-block ::= "match " expr "\n" match-arm+ (indent "else -> " expr "\n")? indent "end\n"
 

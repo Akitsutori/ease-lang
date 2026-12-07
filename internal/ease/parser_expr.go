@@ -337,10 +337,22 @@ func (p *Parser) parsePostfix() (Expr, error) {
 					if err := appendWithUpdate(); err != nil {
 						return nil, err
 					}
+					hadComma := p.match(TOK_COMMA)
 					if err := p.expectStmtEnd("'with' entry"); err != nil {
 						return nil, err
 					}
 					p.skipNewlines()
+					if hadComma && p.check(TOK_END) {
+						tok := p.current()
+						return nil, newError(
+							"SyntaxError",
+							tok.Line,
+							tok.Col,
+							p.source,
+							"Trailing comma before 'end' in multiline 'with' block",
+							"Omit the comma on the last field line before 'end'.",
+						)
+					}
 				}
 				p.advance() // consume `end`
 			} else {
@@ -932,10 +944,22 @@ func (p *Parser) parseUpdateExpr() (Expr, error) {
 			if err := parseFieldInto(); err != nil {
 				return nil, err
 			}
+			hadComma := p.match(TOK_COMMA)
 			if err := p.expectStmtEnd("'update' field"); err != nil {
 				return nil, err
 			}
 			p.skipNewlines()
+			if hadComma && p.check(TOK_END) {
+				tok := p.current()
+				return nil, newError(
+					"SyntaxError",
+					tok.Line,
+					tok.Col,
+					p.source,
+					"Trailing comma before 'end' in multiline 'update ... with' block",
+					"Omit the comma on the last field line before 'end'.",
+				)
+			}
 		}
 		p.advance() // consume `end`
 	} else {
