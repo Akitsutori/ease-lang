@@ -51,7 +51,7 @@ end
 
 client = network.network with url = %q, timeout = 5
 
-to fetch_item idx
+to fetch_item idx returns ItemResp
   say "say:{idx}"
   raw = network:fetch client "/item/{idx}"
   parsed = raw as json
@@ -90,7 +90,7 @@ to shipping_cost order returns number
   -> 5.90
 end
 
-to calc_shipping orders
+to calc_shipping orders returns sequence of number
   res = swarm for each in orders -> shipping_cost it
   -> res
 end
@@ -100,7 +100,7 @@ to nested_sum_item n returns number
   -> sum row + n
 end
 
-to nested_sums n
+to nested_sums n returns sequence of number
   res = swarm for each in range 1 n -> nested_sum_item it
   -> res
 end
@@ -114,7 +114,7 @@ to inner_seq_item limit returns number
   -> acc
 end
 
-to inner_seq_loop items
+to inner_seq_loop items returns sequence of number
   res = swarm for each in items -> inner_seq_item it
   -> res
 end
@@ -170,7 +170,7 @@ end
 		src := fmt.Sprintf(`
 import network
 client = network.network with url = %q, timeout = 5
-to fetch_and_check idx cl
+to fetch_and_check idx cl returns text
   txt = network:fetch cl "/{idx}"
   if txt is "4"
     bad4 = "err-at-4" as number
@@ -180,7 +180,7 @@ to fetch_and_check idx cl
     bad2 = "err-at-2" as number
     -> "{bad2}"
   end
-  -> txt
+  -> txt as text
 end
 res = swarm for each in range 0 5 -> fetch_and_check it client
 `, srv.URL)
@@ -199,7 +199,7 @@ end
 
 shared = sequence 10, 20
 
-to transform n base_list
+to transform n base_list returns Point
   xs = append base_list n
   p = Point with x = sum xs, label = "n={n}"
   raw = p as json
@@ -318,7 +318,8 @@ s = sum res
 
 	// Dynamic mixed return types via untyped helper
 	dynMixed := `
-to id_or_text x
+def NumOrText = number | text
+to id_or_text x returns NumOrText
   if x is 1 -> 10
   -> "two"
 end

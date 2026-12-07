@@ -39,11 +39,11 @@ func TestLexerAndIsNotTokens(t *testing.T) {
 
 func TestToWhereAndCheckBlockExecution(t *testing.T) {
 	src := `
-to double x
+to double x returns number
   -> x * 2
 end
 
-to divide a b
+to divide a b returns number
   -> a / b
 end
 
@@ -85,7 +85,7 @@ say "result={res}"
 
 func TestCheckFailureAndImmutabilityHint(t *testing.T) {
 	badCheck := `
-to square n
+to square n returns number
   -> n * n
 end
 
@@ -186,7 +186,7 @@ end
 
 func TestEntryCheckFeatures(t *testing.T) {
 	src := `
-to allow_entry name age
+to allow_entry name age returns text
     if name is not text  -> "Name muss Text sein"
     if name is ""        -> "Name darf nicht leer sein"
     if age is not number -> "Alter muss eine Zahl sein"
@@ -196,7 +196,7 @@ to allow_entry name age
     -> "Willkommen {name}, du darfst rein!"
 end
 
-to is_valid_vip code age
+to is_valid_vip code age returns text
     if code is not text      -> "invalid"
     if code is not "VIP2026" -> "invalid"
     if age is not number     -> "invalid"
@@ -337,7 +337,7 @@ func TestUnionTypesAndBareCalls(t *testing.T) {
 	src := `
 def ticket = "vip" | "standard" | "none"
 
-to check_access age pass
+to check_access age pass returns text
     if pass is not ticket -> "Ungültiges Ticket"
     if age < 18           -> "Abgelehnt: zu jung"
     if pass is "none"     -> "Abgelehnt: kein Ticket"
@@ -371,7 +371,7 @@ def player
     state = "idle" | "running" | "KO"
 end
 
-to take_damage p amount
+to take_damage p amount returns player
     next_hp = p.hp - amount
     if next_hp <= 0 -> p with hp = 0, state = "KO"
     -> p with hp = next_hp
@@ -432,7 +432,7 @@ say "Hello, {name}"
 def x = 1
 def y = 0.5
 
-to add a b
+to add a b returns number
   -> a + b
 end
 
@@ -469,7 +469,7 @@ def particle
     state = "active" | "dead"
 end
 
-to update_particles items dt
+to update_particles items dt returns number
     total = size items
     -> total + dt
 end
@@ -565,13 +565,13 @@ func TestInclusiveRangeAndHeadlessScreen(t *testing.T) {
 	src := `
 import screen
 
-to move_x x key
+to move_x x key returns number
     if key is "right" -> x + 6
     if key is "left"  -> x - 6
     -> x
 end
 
-to run_window
+to run_window returns text
     win = screen.screen with
         width  = 800
         height = 600
@@ -650,11 +650,11 @@ end
 
 func TestCommaFreeFunctionCalls(t *testing.T) {
 	src := `
-to greet name suffix
+to greet name suffix returns text
   -> "Hallo {name}{suffix}"
 end
 
-to add_three a b c
+to add_three a b c returns number
   -> a + b + c
 end
 
@@ -694,19 +694,19 @@ func TestUnicodeIdentifierLexer(t *testing.T) {
 
 func TestMinusRuleAtomicLiteralVsSubtraction(t *testing.T) {
 	src := `
-to classify n
+to classify n returns text
     if n > 0 -> "positive"
     -> "non-positive"
 end
 
-to get_count
+to get_count returns number
   -> 10
 end
 
-to negate x
+to negate x returns number
   -> -x
 end
-to add a b
+to add a b returns number
   -> a + b
 end
 
@@ -913,7 +913,7 @@ def particle
     vx = 0
 end
 
-to check_param_and_field vx items
+to check_param_and_field vx items returns number
     outer_seen = 0
     field_seen = 0
     for each in items
@@ -1088,7 +1088,7 @@ func TestFunctionScopingReadOnlyGlobalsBlockScopeAndNoIf(t *testing.T) {
 tax_rate = 0.2
 total = 100
 
-to sum_to n
+to sum_to n returns number
     total = 0
     for each in range 1 n
         total = total + it
@@ -1096,7 +1096,7 @@ to sum_to n
     -> total
 end
 
-to with_tax price
+to with_tax price returns number
   -> price + (price * tax_rate)
 end
 
@@ -1127,7 +1127,7 @@ bump
 	// 3. Reading a global earlier in a function when it is assigned later in a block also fails cleanly.
 	mixedScopeSrc := `
 total = 100
-to mixed n
+to mixed n returns number
     for each in range 1 n
         total = 0
     end
@@ -1141,7 +1141,7 @@ say mixed 2
 
 	// 4. Block scope in check effect block keeps newly assigned variables local to the branch.
 	checkArrowLeakSrc := `
-to describe x
+to describe x returns text
     if x > 0
         r = "pos"
     end
@@ -1154,7 +1154,7 @@ say describe 1
 	}
 
 	checkElseLeakSrc := `
-to describe x
+to describe x returns text
     if x > 0
         r = "pos"
     else
@@ -1170,7 +1170,7 @@ say describe 0
 
 	// Updating a pre-declared local variable inside check effect block works.
 	checkUpdateLocalSrc := `
-to describe x
+to describe x returns text
     r = "non-pos"
     if x > 0
         r = "pos"
@@ -1228,7 +1228,7 @@ func TestIssue8CheckFormsArrowSemanticsAndTopLevelValueError(t *testing.T) {
 	//    - `-> <expr>` returns from the entire function (even inside loops)
 	//    - `check <cond> ... end` effect block runs statements and continues to next iteration/line
 	arrowLoopSrc := `
-to count_a words
+to count_a words returns number
     cnt = 0
     for each in words
         if it is "a"
@@ -1238,7 +1238,7 @@ to count_a words
     -> cnt
 end
 
-to first_big xs
+to first_big xs returns number
     for each in xs
         if it > 1 -> it
     end
@@ -1448,7 +1448,7 @@ say get seq size seq
 
 	// 2. check -> end exits ONLY innermost loop (not enclosing `to` function or outer loop)
 	nestedAndFnSrc := `
-to find_first_over limit xs
+to find_first_over limit xs returns number
     found = -1
     for each in xs
         if it <= limit
@@ -1554,19 +1554,19 @@ end
 
 say greet "Ada"
 
-to greet name
+to greet name returns text
   -> "Hi {name}"
 end
 
-to ping
+to ping returns text
   -> "pong"
 end
 
-to add a b
+to add a b returns number
   -> a + b
 end
 
-to sum_squares xs
+to sum_squares xs returns number
     total = 0
     for each in xs
         total = total + (it * it)
@@ -1574,7 +1574,7 @@ to sum_squares xs
     -> total
 end
 
-to fib n
+to fib n returns number
     if n <= 1 -> n
     -> fib (n - 1) + fib (n - 2)
 end
@@ -1656,7 +1656,7 @@ for each in range 1 3 say it end
 		},
 		{
 			name: "param collides with function",
-			src:  "to add a b\n  -> a + b\nend\nto f add\n  -> 1\nend\n",
+			src:  "to add a b returns number\n  -> a + b\nend\nto f add returns number\n  -> 1\nend\n",
 			want: "Cannot name parameter \"add\" the same as a 'to' function",
 		},
 	}
@@ -1787,7 +1787,7 @@ def div_case
     b = 0
 end
 
-to safe_div a b
+to safe_div a b returns number
   -> a / b
 end
 
@@ -1830,7 +1830,7 @@ end
     b = 0
 end
 
-to safe_div a b
+to safe_div a b returns number
     # native division by zero
     -> a / b
 end
@@ -2050,7 +2050,7 @@ say "a" + "\u0308" is "ä"
   name = "Ada"
 end
 
-to bad_add a b
+to bad_add a b returns number
   -> a + b
 end
 
@@ -2163,7 +2163,7 @@ end
 	}
 
 	// Recursion limit message and hint
-	recSrc := "to down n\n  if n <= 0 -> 0\n  -> down (n - 1)\nend\nsay down 300\n"
+	recSrc := "to down n returns number\n  if n <= 0 -> 0\n  -> down (n - 1)\nend\nsay down 300\n"
 	if _, err := EvalProgram(recSrc, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "Maximum recursion depth (256) exceeded") || !strings.Contains(err.Error(), "use a 'loop' over 'range'") {
 		t.Fatalf("expected recursion limit (256) message and loop hint, got: %v", err)
 	}
@@ -2257,7 +2257,7 @@ say "bye"
 	}
 
 	// Infinite loop inside a `to` function tested from a `test` block (early return exit)
-	fnSrc := `to find_first_over limit
+	fnSrc := `to find_first_over limit returns number
   n = 1
   loop
     if n > limit -> n
@@ -2287,7 +2287,7 @@ end
 
 func TestHalfValueReturningFunctionRejected(t *testing.T) {
 	badLoop := `
-to find_even xs
+to find_even xs returns number
   for each in xs
     if it % 2 is 0 -> it
     say it
@@ -2306,7 +2306,7 @@ end
 	}
 
 	badTake := `
-to drain_until_zero ch
+to drain_until_zero ch returns number
   take ch
     if it is 0 -> it
     say it
@@ -2330,7 +2330,7 @@ end
 	}
 
 	okConsistentReturn := `
-to find_even_or_zero xs
+to find_even_or_zero xs returns number
   for each in xs
     if it % 2 is 0 -> it
   end
@@ -2404,12 +2404,12 @@ end
 
 def BookingResult = CinemaHall | BookingRejected
 
-to book_seat ok
+to book_seat ok returns BookingResult
     if ok is 1 -> CinemaHall with rows = sequence 10, 20
     -> BookingRejected with reason = "full"
 end
 
-to first_row hall
+to first_row hall returns number
     -> first hall.rows
 end
 
@@ -2462,7 +2462,7 @@ func TestElseAfterSingleLineCheckAndContinueHints(t *testing.T) {
 func TestContainsOnAtomicListsRuntime(t *testing.T) {
 	src := `
 def Role = "admin" | "guest"
-to check_dynamic_bad xs item
+to check_dynamic_bad xs item returns text
   if contains xs item
     -> "yes"
   end
@@ -2598,12 +2598,15 @@ names = for each in (filter users where it.age >= 18) -> "{it.index}:{it.name}"
 doubled = for each in range 1 4 -> it * 2
 empty_proj = for each in (sequence of user) -> it.name
 matrix = sequence (sequence 1, 2), (sequence 3, 4)
-to scale_row row
-    out = for each in row -> it * 10 + it.index
+to scale_row row returns sequence of number
+    out = sequence of number
+    for each in row
+        out = append out (it * 10 + it.index)
+    end
     -> out
 end
 
-to count_doubled row
+to count_doubled row returns number
     d = for each in row -> it * 2
     -> size d
 end
@@ -2705,5 +2708,17 @@ end
 `
 	if _, err := EvalProgram(badSrc, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "Trailing comma before 'end'") {
 		t.Fatalf("expected trailing comma error, got %v", err)
+	}
+}
+
+func TestProcedureReturnWithoutReturnsError(t *testing.T) {
+	badSrc := `
+to helper x
+  -> x + 1
+end
+say helper 5
+`
+	if _, err := EvalProgram(badSrc, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "without declaring 'returns <type>'") {
+		t.Fatalf("expected TypeError for procedure returning value without 'returns', got %v", err)
 	}
 }

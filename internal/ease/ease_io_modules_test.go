@@ -21,7 +21,7 @@ func TestStandaloneBundleRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	programSrc := "to greet who\n  -> \"Hi \" + who\nend\ntest\n  expect greet \"Ease\" is \"Hi Ease\"\nend\nsay greet \"Go\"\n"
+	programSrc := "to greet who returns text\n  -> \"Hi \" + who\nend\ntest\n  expect greet \"Ease\" is \"Hi Ease\"\nend\nsay greet \"Go\"\n"
 	if err := BuildStandaloneExe(hostPath, programSrc, outPath); err != nil {
 		t.Fatalf("BuildStandaloneExe failed: %v", err)
 	}
@@ -67,7 +67,7 @@ func TestUTF8ValidationNFCAndTextBuiltins(t *testing.T) {
 	happySrc := "def user\n" +
 		"    email = \"\"\n" +
 		"end\n\n" +
-		"to classify_msg s\n" +
+		"to classify_msg s returns text\n" +
 		"    if contains s \"ok\" -> \"accepted\"\n" +
 		"    -> \"rejected\"\n" +
 		"end\n\n" +
@@ -316,15 +316,15 @@ end
 
 def outcome = invoice | "empty"
 
-to version
+to version returns text
   -> "v1"
 end
 
-to total inv
+to total inv returns number
   -> inv.net * (1 + default_tax)
 end
 
-to apply_tax amount rate
+to apply_tax amount rate returns number
   -> amount * (1 + rate)
 end
 
@@ -339,10 +339,10 @@ end
 	// 2. Write two sibling modules with colliding names to verify encapsulation.
 	aPath := filepath.Join(dir, "mod_a.ease")
 	bPath := filepath.Join(dir, "mod_b.ease")
-	if err := os.WriteFile(aPath, []byte("def rate = 10\ndef item\n  label = \"A\"\nend\nto tag x\n  -> \"A:\" + x\nend\n"), 0o644); err != nil {
+	if err := os.WriteFile(aPath, []byte("def rate = 10\ndef item\n  label = \"A\"\nend\nto tag x returns text\n  -> \"A:\" + x\nend\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(bPath, []byte("def rate = 20\ndef item\n  label = \"B\"\nend\nto tag x\n  -> \"B:\" + x\nend\n"), 0o644); err != nil {
+	if err := os.WriteFile(bPath, []byte("def rate = 20\ndef item\n  label = \"B\"\nend\nto tag x returns text\n  -> \"B:\" + x\nend\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -352,7 +352,7 @@ end
 		t.Fatal(err)
 	}
 	helperPath := filepath.Join(subDir, "helper.ease")
-	if err := os.WriteFile(helperPath, []byte("import \"../mod_a.ease\" as ma\nto double_rate\n  -> ma.rate * 2\nend\n"), 0o644); err != nil {
+	if err := os.WriteFile(helperPath, []byte("import \"../mod_a.ease\" as ma\nto double_rate returns number\n  -> ma.rate * 2\nend\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -366,7 +366,7 @@ def item
   label = "local"
 end
 
-to tag x
+to tag x returns text
   -> "L:" + x
 end
 
@@ -467,7 +467,7 @@ end
 	}
 
 	// e) Non-exhaustive check on module union
-	nonExhUnion := "import \"./billing.ease\" as billing\nr = (billing.invoice with id = \"1\", net = 1) as billing.outcome\nto check_r x\n  if x is billing.invoice -> x.id\nend\n"
+	nonExhUnion := "import \"./billing.ease\" as billing\nr = (billing.invoice with id = \"1\", net = 1) as billing.outcome\nto check_r x returns text\n  if x is billing.invoice -> x.id\nend\n"
 	if _, err := ParseProgramFromFile(nonExhUnion, mainPath); err == nil || !strings.Contains(err.Error(), "Non-exhaustive if") {
 		t.Fatalf("expected non-exhaustive if error for billing.outcome, got: %v", err)
 	}
@@ -486,7 +486,7 @@ end
 func TestAskEOFLoopPreventionAndTestChecks(t *testing.T) {
 	interactiveSrc := `def prompt_label = "> "
 
-to format_cmd c
+to format_cmd c returns text
   -> "{prompt_label}{c}"
 end
 
@@ -593,12 +593,12 @@ func TestStandaloneBundleMultiFileRoundTrip(t *testing.T) {
 	}
 
 	utilPath := filepath.Join(sharedDir, "util.ease")
-	if err := os.WriteFile(utilPath, []byte("to bonus x\n  -> x + 5\nend\n"), 0o644); err != nil {
+	if err := os.WriteFile(utilPath, []byte("to bonus x returns number\n  -> x + 5\nend\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
 	combatPath := filepath.Join(subDir, "combat.ease")
-	combatSrc := "import \"../shared/util.ease\" as util\ndef crit = 1.5\ndef fighter\n  hp = 100\nend\nto strike f power\n  -> f with hp = f.hp - util:bonus (power * crit)\nend\n"
+	combatSrc := "import \"../shared/util.ease\" as util\ndef crit = 1.5\ndef fighter\n  hp = 100\nend\nto strike f power returns fighter\n  -> f with hp = f.hp - util:bonus (power * crit)\nend\n"
 	if err := os.WriteFile(combatPath, []byte(combatSrc), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -657,7 +657,7 @@ func TestSystemModuleArgsExitAndImmutability(t *testing.T) {
 	dir := t.TempDir()
 	modPath := filepath.Join(dir, "cli_mod.ease")
 	modSrc := `import system
-to first_arg
+to first_arg returns text
     if size system.arguments is 0 -> ""
     -> first system.arguments
 end
@@ -965,7 +965,7 @@ func TestLoadOrFallbackRuntime(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	src := fmt.Sprintf(`to panic_if_eval
+	src := fmt.Sprintf(`to panic_if_eval returns text
     x = 1 / 0
     -> "never:{x}"
 end

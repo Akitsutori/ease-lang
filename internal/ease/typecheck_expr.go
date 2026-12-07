@@ -69,7 +69,7 @@ func (v *typeValidator) inferExprTypeState(e Expr) varTypeState {
 				return varTypeState{containerKind: "bag", listElemType: ex.TypeName[4 : len(ex.TypeName)-1]}
 			}
 			targetSt := v.inferExprTypeState(ex.Target)
-			if targetSt.listElemType != "" {
+			if targetSt.listElemType != "" && !targetSt.isMap() {
 				return varTypeState{containerKind: targetSt.effectiveContainerKind(), listElemType: ex.TypeName}
 			}
 			if !hasConcreteTypeInfo(targetSt) && v.exprDependsOnUnspecializedParam(ex.Target) {

@@ -599,11 +599,7 @@ func (s *Service) buildDebugPreamble(chunkFuncs map[string]bool) string {
 			if len(fn.Params) > 0 {
 				params = " " + strings.Join(fn.Params, " ")
 			}
-			if stmtsHaveReturn(fn.Body) {
-				fmt.Fprintf(&b, "to %s%s\n  -> 0\nend\n", fn.Name, params)
-			} else {
-				fmt.Fprintf(&b, "to %s%s\n  say \"\"\nend\n", fn.Name, params)
-			}
+			writeFuncStub(&b, fn, params)
 		}
 	}
 
@@ -620,11 +616,7 @@ func (s *Service) buildDebugPreamble(chunkFuncs map[string]bool) string {
 		if len(fn.Params) > 0 {
 			params = " " + strings.Join(fn.Params, " ")
 		}
-		if stmtsHaveReturn(fn.Body) {
-			fmt.Fprintf(&b, "to %s%s\n  -> 0\nend\n", fn.Name, params)
-		} else {
-			fmt.Fprintf(&b, "to %s%s\n  say \"\"\nend\n", fn.Name, params)
-		}
+		writeFuncStub(&b, fn, params)
 	}
 
 	bindings := s.ev.global.SnapshotBindings()
@@ -653,6 +645,18 @@ func (s *Service) buildDebugPreamble(chunkFuncs map[string]bool) string {
 	}
 
 	return b.String()
+}
+
+func writeFuncStub(b *strings.Builder, fn *FuncDecl, params string) {
+	if stmtsHaveReturn(fn.Body) {
+		if fn.ReturnType == "text" {
+			fmt.Fprintf(b, "to %s%s returns text\n  -> \"\"\nend\n", fn.Name, params)
+		} else {
+			fmt.Fprintf(b, "to %s%s returns number\n  -> 0\nend\n", fn.Name, params)
+		}
+		return
+	}
+	fmt.Fprintf(b, "to %s%s\n  say \"\"\nend\n", fn.Name, params)
 }
 
 // EvalDebugChunk parses, typechecks, and runs an Ease snippet or live `to` definition against the running service.

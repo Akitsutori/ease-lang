@@ -50,7 +50,7 @@ to step_world state ev returns world_state
     end
 end
 
-to run_world world
+to run_world world returns world_state
     state = world_state
     take world
         state = step_world state it

@@ -174,7 +174,7 @@ to ghost_step_y maze gx gy gdx gdy px py fright chosen_dx returns number
     -> best_dy
 end
 
-to add_ghost_shapes shapes gx gy body_color fright tick
+to add_ghost_shapes shapes gx gy body_color fright tick returns sequence of screen.shape
     cx = ((gx - 1) * 40) + 20
     cy = 60 + ((gy - 1) * 40) + 20
     col = body_color

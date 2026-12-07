@@ -175,7 +175,7 @@ say "args={count_args}:{first_arg}"
 func TestDAPSteppingOverIntoAndOut(t *testing.T) {
 	dir := t.TempDir()
 	progPath := filepath.Join(dir, "step.ease")
-	src := `to helper x
+	src := `to helper x returns number
     y = x + 1
     -> y * 2
 end
@@ -250,7 +250,7 @@ func TestDAPVariablesTreeAndEvaluate(t *testing.T) {
     name = "Ada"
 end
 
-to inspect u nums
+to inspect u nums returns text
     total = sum nums
     -> "{u.name}:{total}"
 end
@@ -327,7 +327,7 @@ say inspect u xs
 func TestDAPCrossFileBreakpointAndDisconnect(t *testing.T) {
 	dir := t.TempDir()
 	modPath := filepath.Join(dir, "mod.ease")
-	modSrc := `to compute n
+	modSrc := `to compute n returns number
     res = n * 10
     -> res
 end

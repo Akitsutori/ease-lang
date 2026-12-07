@@ -10,7 +10,7 @@ import (
 func TestMatchStatementsExpressionsAndPatterns(t *testing.T) {
 	t.Run("text statement forms, routing, early return, and loop exit", func(t *testing.T) {
 		src := `
-to route_cmd cmd
+to route_cmd cmd returns text
   match cmd
     "PING" -> "PONG"
     "ECHO: {body}" -> "echo={body}"
@@ -19,7 +19,7 @@ to route_cmd cmd
   -> "IGNORED"
 end
 
-to route_with_else cmd
+to route_with_else cmd returns text
   match cmd
     "A" -> "alpha"
   else
@@ -28,7 +28,7 @@ to route_with_else cmd
   end
 end
 
-to run_side_effects items
+to run_side_effects items returns text
   hits = 0
   log = ""
   for each in items
@@ -82,7 +82,7 @@ end
 		src := `
 def Role = "admin" | "guest"
 
-to classify msg
+to classify msg returns text
   res = match msg
     "ROLE:{r as Role}" -> "role={r}"
     "WRAP:{inner}" -> match inner
@@ -96,7 +96,7 @@ to classify msg
   -> res
 end
 
-to must_parse msg
+to must_parse msg returns number
   -> match msg
     "ID={id as number}" -> id * 2
     else -> 1 / 0
@@ -134,7 +134,7 @@ def LogEntry
   msg   = ""
 end
 
-to extract_errors lines
+to extract_errors lines returns sequence of LogEntry
   -> match lines
     "{lvl as Level}: {body}" -> LogEntry with idx = it.index, level = lvl, msg = body
   end
@@ -181,14 +181,15 @@ end
 		src := `
 def HttpCode = 200 | 404 | 500
 
-to check_anchor s
+to check_anchor s returns text
   match s
     "MSG: {body}" -> body
     else -> "NO"
   end
 end
 
-to check_nums s
+def NumOrText = number | text
+to check_nums s returns NumOrText
   match s
     "{a as number} - {b as number}" -> a + b
     "{a} - {b} - {...}" -> "{a}&{b}"
@@ -196,7 +197,7 @@ to check_nums s
   end
 end
 
-to check_fixed_and_raw s
+to check_fixed_and_raw s returns text
   match s
     "{a: 2}{b}" -> "{a}|{b}"
     else -> "MISS"
@@ -367,35 +368,35 @@ func TestMatchSymmetricWildcardsAndTypedMatrix(t *testing.T) {
 def Env = "prod" | "staging"
 def Code = 200 | 404
 
-to parse_srt line
+to parse_srt line returns text
   -> match line
     "{h as number}:{m as number}:{s as number},{...:3 as number} --> {...}" -> "{h}:{m}:{s}"
     else -> "no"
   end
 end
 
-to parse_srt_spaced line
+to parse_srt_spaced line returns text
   -> match line
     "{h as number}:{m as number}:{s as number},{...: 3 as number} --> {...}" -> "{h}:{m}:{s}"
     else -> "no"
   end
 end
 
-to parse_env_log line
+to parse_env_log line returns text
   -> match line
     "[{... as Env}] {... as Code} {msg}" -> msg
     else -> "no"
   end
 end
 
-to parse_id_backtrack line
+to parse_id_backtrack line returns text
   -> match line
     "id={... as number}-{rest}" -> rest
     else -> "no"
   end
 end
 
-to parse_trailing_num line
+to parse_trailing_num line returns text
   -> match line
     "prefix:{... as number}" -> "ok"
     else -> "no"

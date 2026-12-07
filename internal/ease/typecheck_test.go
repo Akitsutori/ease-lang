@@ -138,7 +138,7 @@ to handle res
     end
 end
 
-to process_response res
+to process_response res returns text
     if res is "OK"         -> "Erfolgreich verarbeitet"
     if res is "FEHLER"     -> "Unbekannter Fehler"
     if res is ErrorMessage -> "Fehler {res.code}: {res.message}"
@@ -152,17 +152,17 @@ to log_only_success res
     end
 end
 
-to inspect_check res
+to inspect_check res returns text
     if res is ErrorMessage -> "check:{res.code}:{res.message}"
     -> "other"
 end
 
-to unwrap_err_guard res
+to unwrap_err_guard res returns text
     if res is not ErrorMessage -> "not-error"
     -> "guard:{res.code}"
 end
 
-to server_error_only res
+to server_error_only res returns text
     if res is ErrorMessage and res.code >= 500 -> "server:{res.code}:{res.message}"
     -> "handled"
 end
@@ -257,7 +257,7 @@ end
 def status = "OK" | "FEHLER"
 def outcome = status | ErrorMessage
 
-to process res
+to process res returns text
     if res is status       -> "status-ok"
     if res is ErrorMessage -> "err:{res.code}"
 end
@@ -446,7 +446,7 @@ end
 
 def outcome = "OK" | "FEHLER" | "TIMEOUT" | ErrorMessage
 
-to process_response res
+to process_response res returns text
     if res is "OK"         -> "Erfolgreich verarbeitet"
     if res is "FEHLER"     -> "Unbekannter Fehler"
     if res is ErrorMessage -> "Fehler {res.code}: {res.message}"
@@ -481,7 +481,7 @@ def ErrorMessage
     message = "Unknown error"
 end
 def outcome = "OK" | "FEHLER" | ErrorMessage
-to check_item x
+to check_item x returns text
     if x is "OK"         -> "ok"
     if x is ErrorMessage -> "{x.code}"
 end
@@ -675,7 +675,7 @@ func TestIssue7NoBoolConditionJsonBoolAndStrictUnionLiteral(t *testing.T) {
 	// Union-based domain outcome works cleanly.
 	unionOutcomeSrc := `
 def ergebnis = "👍" | "👎"
-to check_ready score
+to check_ready score returns ergebnis
     if score >= 100 -> "👍" as ergebnis
     -> "👎" as ergebnis
 end
@@ -1338,7 +1338,7 @@ def Entry
   msg = ""
 end
 
-to loop_with_match_exit cmds
+to loop_with_match_exit cmds returns number
   i = 1
   loop
     if i > size cmds -> stop
@@ -1795,7 +1795,7 @@ end
 func TestArrowLawVoidProceduresEffectBlocksAndNoFail(t *testing.T) {
 	// 1. Happy path: one-liner `to`, void procedure, check effect block + early `->`, verdict table, match effect arms, swarm loop `->`
 	happySrc := `
-to add a b
+to add a b returns number
     -> a + b
 end
 
@@ -1803,7 +1803,7 @@ to log_step msg
     say "LOG:{msg}"
 end
 
-to shipping weight
+to shipping weight returns number
     porto = 5
     if weight > 10
         porto = porto + 4
@@ -1814,13 +1814,13 @@ to shipping weight
     -> porto
 end
 
-to classify n
+to classify n returns text
     if n < 0  -> "neg"
     if n is 0 -> "zero"
     -> "pos"
 end
 
-to dispatch cmd
+to dispatch cmd returns text
     out = ""
     match cmd
         "PING"
@@ -1879,7 +1879,7 @@ end
 		},
 		{
 			name:    "partial return function rejected",
-			src:     "to maybe n\n  if n > 0 -> 1\nend\n",
+			src:     "to maybe n returns number\n  if n > 0 -> 1\nend\n",
 			wantSub: "returns a value on some paths via '->' but can finish without returning a value",
 		},
 		{
@@ -2152,7 +2152,7 @@ def Child
     label = "nested"
 end
 
-to book_hall
+to book_hall returns Hall
     c1 = Chair with state = "free"
     c2 = Chair with state = "occupied"
     c3 = Chair with state = "reserved"
@@ -2161,7 +2161,7 @@ to book_hall
     -> Hall with rows = sequence r1, r2
 end
 
-to describe_outcome out
+to describe_outcome out returns text
     if out is Hall            -> (get (get out.rows 2).chairs 3).state
     if out is BookingRejected -> out.reason
 end
@@ -2366,7 +2366,7 @@ say (first orders).amnt
 
 	// 5. Recursive function (fib) terminates cleanly and infers number return
 	recSrc := `
-to fib n
+to fib n returns number
   if n <= 1 -> n
   -> (fib (n - 1)) + (fib (n - 2))
 end
@@ -2393,7 +2393,7 @@ def Result = Ok | Err
 def MaybeNum = number | "none"
 def Light = "red" | "yellow" | "green"
 
-to bump_local x
+to bump_local x returns number
     cur = x
     cur = cur + 1
     -> cur
@@ -2403,12 +2403,12 @@ to log_note msg
     say "note:{msg}"
 end
 
-to unwrap_form1 r
+to unwrap_form1 r returns number
     if r is Err -> 0
     -> r.value
 end
 
-to unwrap_form2 r
+to unwrap_form2 r returns number
     if r is Err
         log_note r.msg
         -> 0
@@ -2416,18 +2416,18 @@ to unwrap_form2 r
     -> r.value
 end
 
-to plus_one v
+to plus_one v returns number
     if v is "none" -> 0
     -> v + 1
 end
 
-to light_action l
+to light_action l returns text
     if l is "red"    -> "stop"
     if l is "yellow" -> "slow"
     if l is "green"  -> "go"
 end
 
-to parse_cmd raw
+to parse_cmd raw returns text
     res = match raw
         "ping" -> "pong"
         else
@@ -2535,7 +2535,7 @@ end
 		},
 		{
 			name:    "non-exhaustive sequential union check",
-			src:     "def RGB = \"r\" | \"g\" | \"b\"\nto pick c\n  if c is \"r\" -> 1\n  if c is \"g\" -> 2\nend\n",
+			src:     "def RGB = \"r\" | \"g\" | \"b\"\nto pick c returns number\n  if c is \"r\" -> 1\n  if c is \"g\" -> 2\nend\n",
 			wantSub: `Non-exhaustive if on 'RGB' (Missing case: "b")`,
 		},
 	}
@@ -2564,17 +2564,17 @@ end
 
 def Resp = Config | Err
 
-to load_cfg raw
+to load_cfg raw returns Config
     m = raw as json
     -> m as Config
 end
 
-to load_resp raw
+to load_resp raw returns Resp
     m = raw as json
     -> m as Resp
 end
 
-to unwrap_port resp
+to unwrap_port resp returns number
     if resp is Err -> 0
     -> resp.port
 end
@@ -2931,7 +2931,7 @@ end
 		},
 		{
 			name:     "item7 final call in function missing arrow",
-			src:      "to add a b\n  -> a + b\nend\nto f x\n  add x 1\nend\n",
+			src:      "to add a b returns number\n  -> a + b\nend\nto f x\n  add x 1\nend\n",
 			wantSubs: []string{"TypeError", "Return value of 'add' is unused", "prefix the final line with '-> add ...'"},
 		},
 	}
@@ -2980,14 +2980,14 @@ def item
     badge = tag
 end
 
-to make_items
+to make_items returns sequence of item
     -> sequence of item with
         name = "Ada", score = 10, role = "guest"
         name = "Bob", score = 20, role = "admin"
     end
 end
 
-to bump_guests xs delta
+to bump_guests xs delta returns sequence of item
     -> update xs where it.role is "guest" with
         score = it.score + delta + it.index
         role  = "member"
@@ -3092,7 +3092,7 @@ def patient
     age      = 0
 end
 
-to order_queue items
+to order_queue items returns sequence of patient
   -> sort items by it.priority, -it.age, it.name
 end
 
@@ -3417,7 +3417,7 @@ end
 to read_a returns number
     -> A
 end
-to set_status w s
+to set_status w s returns job
     -> w with status = s, named = s
 end
 
@@ -3440,7 +3440,7 @@ end
 to read_a returns number
     -> A
 end
-to set_status w s
+to set_status w s returns job
     -> w with status = s, named = s
 end
 

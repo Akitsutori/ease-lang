@@ -13,7 +13,7 @@ import (
 
 func TestDiagnoseSourceValidAndInvalid(t *testing.T) {
 	valid := `
-to greet name
+to greet name returns text
     -> "Hello {name}"
 end
 
@@ -59,7 +59,7 @@ def Player
     hp = 100
 end
 
-to heal amount
+to heal amount returns number
     -> amount + 10
 end
 `
@@ -218,7 +218,7 @@ func TestLSPUnicodeUTF16DiagnosticsAndSymbols(t *testing.T) {
 			diags[0].Range.Start.Character, diags[0].Range.End.Character)
 	}
 
-	symSrc := "def größe\n    länge = 1\nend\nto prüfe ö\n    -> ö\nend\n"
+	symSrc := "def größe\n    länge = 1\nend\nto prüfe ö returns number\n    -> ö\nend\n"
 	syms := DocumentSymbolsForSource(symSrc)
 	if len(syms) != 2 {
 		t.Fatalf("expected 2 symbols, got %d", len(syms))
@@ -259,7 +259,7 @@ func TestLSPDiagnoseRelativeModuleImportInSubdir(t *testing.T) {
 		t.Fatal(err)
 	}
 	billingPath := filepath.Join(srcDir, "billing.ease")
-	billingSrc := "def invoice\n  net = 0\nend\nto total inv\n  -> inv.net * 1.19\nend\n"
+	billingSrc := "def invoice\n  net = 0\nend\nto total inv returns number\n  -> inv.net * 1.19\nend\n"
 	if err := os.WriteFile(billingPath, []byte(billingSrc), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -325,7 +325,7 @@ x = synth:play m
 func TestDocumentSymbolsImportsConstsAndFilter(t *testing.T) {
 	dir := t.TempDir()
 	helperPath := filepath.Join(dir, "helper.ease")
-	if err := os.WriteFile(helperPath, []byte("def Remote\n    id = 0\nend\nto ping\n    -> \"pong\"\nend\n"), 0o644); err != nil {
+	if err := os.WriteFile(helperPath, []byte("def Remote\n    id = 0\nend\nto ping returns text\n    -> \"pong\"\nend\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	mainPath := filepath.Join(dir, "main.ease")
@@ -340,7 +340,7 @@ end
 
 def Status = "ok" | "err"
 
-to run
+to run returns text
     -> "ok"
 end
 `
@@ -372,7 +372,7 @@ func TestLSPDefinitionLocalCrossFileAndFields(t *testing.T) {
     role = "admin"
 end
 
-to greet u
+to greet u returns text
     -> "Hi {u.name}"
 end
 `
@@ -387,7 +387,7 @@ def Local
 end
 
 x = 10
-to shadow x
+to shadow x returns number
     -> x + 1
 end
 
@@ -428,7 +428,7 @@ say loc.label
 		t.Fatalf("expected import path def at helper.ease:0, got: %+v", impLocs)
 	}
 
-	// 5. Parameter `x` inside `to shadow x` jumps to `to shadow x` (line 7), not global `x = 10` (line 6).
+	// 5. Parameter `x` inside `to shadow x returns number` jumps to `to shadow x returns number` (line 7), not global `x = 10` (line 6).
 	paramLocs := s.definitionForURI(mainURI, LSPPosition{Line: 8, Character: 7})
 	if len(paramLocs) != 1 || paramLocs[0].Range.Start.Line != 7 {
 		t.Fatalf("expected param x def at line 7, got: %+v", paramLocs)
@@ -448,7 +448,7 @@ func TestLSPHoverAndReferences(t *testing.T) {
     x = 0
 end
 
-to double n
+to double n returns number
     -> n * 2
 end
 
@@ -475,7 +475,7 @@ say size system.arguments
 
 	// Hover on `m:double` -> shows `to m:double n` and `returns value`.
 	hDouble := s.hoverForURI(appURI, LSPPosition{Line: 4, Character: 7})
-	if hDouble == nil || !strings.Contains(hDouble.Contents.Value, "to m:double n") || !strings.Contains(hDouble.Contents.Value, "returns value") {
+	if hDouble == nil || !strings.Contains(hDouble.Contents.Value, "to m:double n") || !strings.Contains(hDouble.Contents.Value, "returns number") {
 		t.Fatalf("unexpected hover for m:double: %+v", hDouble)
 	}
 
@@ -513,7 +513,7 @@ func TestLSPLastGoodASTFallbackOnSyntaxError(t *testing.T) {
     name = "Ada"
 end
 
-to greet u
+to greet u returns text
     -> "Hi {u.name}"
 end
 
@@ -654,7 +654,7 @@ def Player
     addr = Addr with city = "Berlin"
 end
 
-to helper_fn x
+to helper_fn x returns number
     -> x
 end
 `

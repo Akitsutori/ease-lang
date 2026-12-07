@@ -138,7 +138,7 @@ def world_event
     req  = network.http_request
 end
 
-to calc_label count_val
+to calc_label count_val returns text
     -> "v1:{count_val}"
 end
 
@@ -223,7 +223,7 @@ spawn serve_loop requests world
 	}
 
 	// 3. Broken edit fails :reload without touching live v1 state.
-	brokenSrc := strings.ReplaceAll(v1Src, "to calc_label count_val", "to calc_label count_val ->")
+	brokenSrc := strings.ReplaceAll(v1Src, "to calc_label count_val returns text", "to calc_label count_val ->")
 	if wErr := os.WriteFile(path, []byte(brokenSrc), 0o644); wErr != nil {
 		t.Fatal(wErr)
 	}
@@ -263,7 +263,7 @@ spawn serve_loop requests world
 	}
 
 	// 5. Live multi-line `to` redefinition + live evaluation over debug socket!
-	_, _ = fmt.Fprintln(conn2, "to calc_label count_val\n    -> \"live:{count_val + 100}\"\nend")
+	_, _ = fmt.Fprintln(conn2, "to calc_label count_val returns text\n    -> \"live:{count_val + 100}\"\nend")
 	liveSwapLine, err := r2.ReadString('\n')
 	if err != nil || !strings.Contains(liveSwapLine, "ok: updated to calc_label") {
 		t.Fatalf("expected live swap ack, got %q (%v)", liveSwapLine, err)
@@ -284,7 +284,7 @@ func TestServePortOverrideWatchAndGracefulShutdown(t *testing.T) {
 	path := filepath.Join(dir, "watch.ease")
 	v1 := `import network
 
-to version_tag
+to version_tag returns text
     -> "alpha"
 end
 

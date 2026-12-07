@@ -130,6 +130,20 @@ func (v *typeValidator) checkFuncReturnConsistency(fn *FuncDecl, fnScope *typeSc
 		}
 		return nil
 	}
+	if fn.ReturnType == "" && !v.allowInternalBuiltins {
+		line, col, hasRet := v.findFirstReturn(fn.Body)
+		if !hasRet {
+			line, col = fn.Pos()
+		}
+		return newError(
+			"TypeError",
+			line,
+			col,
+			v.source,
+			fmt.Sprintf("Procedure '%s' returns a value without declaring 'returns <type>'", fn.Name),
+			fmt.Sprintf("Add 'returns <type>' to 'to %s' for a value function, or remove '-> <value>' for a void procedure.", fn.Name),
+		)
+	}
 	if v.stmtAlwaysReturnsExpr(fn.Body) {
 		return nil
 	}
@@ -408,9 +422,6 @@ func (v *typeValidator) checkStmt(s Stmt, inFunction bool) error {
 				ee.Hint += " Use a multi-line 'if <cond> ... end' block without '->' for void side effects."
 			}
 			return err
-		}
-		if v.currentReturnFunc != nil && v.currentReturnFunc.ReturnType != "" && !v.inErrorTestExpr {
-			return v.checkReturnValueConforms(v.currentReturnFunc, st.Value, st.Line, st.Col)
 		}
 		return nil
 

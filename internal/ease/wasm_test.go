@@ -382,12 +382,12 @@ def point
   y = 0
 end
 
-to fib n
+to fib n returns number
   if n <= 1 -> n
   -> (fib (n - 1)) + (fib (n - 2))
 end
 
-to rebind_add n
+to rebind_add n returns number
   res = n + 10
   -> res
 end

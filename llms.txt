@@ -32,7 +32,7 @@ to <verb_proc> <p1> ... end
 test "<name>" ... end
 say <expr>
 ```
-Function declarations ALWAYS start with `to`, with optional `returns <Type>` at the end if it returns a value (omit `returns` for procedures; run script calls at top level, no `to main`).
+Function declarations ALWAYS start with `to`; value functions MUST declare `returns <Type>` at the end (omit `returns` only for void procedures; run script calls at top level, no `to main`).
 `def` declares constants, records, constrained domains, and union types. `def` is always a top-level declaration, never nested. Use `number` and `text` directly (no bare type aliases).
 
 Blocks

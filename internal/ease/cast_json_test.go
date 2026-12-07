@@ -62,11 +62,13 @@ func TestStdNetworkImportAndHTTPCall(t *testing.T) {
 	src := fmt.Sprintf(`
 import network
 
-to parse_age raw
+def AgeValidation = number | text
+
+to parse_age raw returns number
     -> raw as number
 end
 
-to validate_age age
+to validate_age age returns AgeValidation
     if age is not number -> "Ungültiges Zahlenformat"
     if age < 0           -> "Alter kann nicht negativ sein"
     if age > 130         -> "Alter ist unrealistisch"
@@ -188,8 +190,9 @@ def my_record
     second = ""
 end
 
-to make_pair a b
-    -> ("\{\"first\": \"{a}\", \"second\": \"{b}\"\}") as json
+to make_pair a b returns my_record
+    raw_map = ("\{\"first\": \"{a}\", \"second\": \"{b}\"\}") as json
+    -> raw_map as my_record
 end
 
 x = make_pair "a" "b" as my_record
@@ -217,8 +220,9 @@ def my_record
     second = ""
 end
 
-to make_pair a b
-    -> ("\{\"first\": \"{a}\", \"second\": \"{b}\"\}") as json
+to make_pair a b returns my_record
+    raw_map = ("\{\"first\": \"{a}\", \"second\": \"{b}\"\}") as json
+    -> raw_map as my_record
 end
 
 test "as binds to whole do-call"
@@ -544,17 +548,17 @@ def Config
   lvl = "INFO" | "WARN" | "ERROR"
 end
 
-to fallback_port
+to fallback_port returns number
     -> 9090
 end
 
-to check_guard raw flag
+to check_guard raw flag returns text
   if raw as number or 0 > 5 -> "big"
   if raw as number or 0 > 2 or flag is "force" -> "medium_or_forced"
   -> "small"
 end
 
-to test_logical_or a b
+to test_logical_or a b returns text
   if a is 1 or b is 2 -> "ok"
   -> "no"
 end
@@ -646,7 +650,7 @@ end
 
 	t.Run("lazy and memoized batch fallback evaluation", func(t *testing.T) {
 		src := `
-to make_default tag
+to make_default tag returns number
   say "CALLED:{tag}"
   -> -1
 end
@@ -694,11 +698,11 @@ say "{p1}|{p2}"
 		src := `
 def Level = "INFO" | "WARN"
 
-to dyn_num raw fb
+to dyn_num raw fb returns number
     -> raw as number or fb
 end
 
-to dyn_lvl raw fb
+to dyn_lvl raw fb returns Level
     -> raw as Level or fb
 end
 
@@ -715,7 +719,7 @@ say "{good1}|{good2}"
 		}
 
 		badDynNum := `
-to dyn_num raw fb
+to dyn_num raw fb returns number
     -> raw as number or fb
 end
 say dyn_num "nope" "still-bad"
@@ -726,7 +730,7 @@ say dyn_num "nope" "still-bad"
 
 		badDynLvl := `
 def Level = "INFO" | "WARN"
-to dyn_lvl raw fb
+to dyn_lvl raw fb returns Level
     -> raw as Level or fb
 end
 say dyn_lvl "nope" "TYPO"
