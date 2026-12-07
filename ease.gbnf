@@ -26,7 +26,7 @@ def-rhs    ::= union-rhs | domain-rhs | const-rhs
 union-rhs  ::= union-atom (" | " union-atom)+
 union-atom ::= string-lit | number-lit | var-ref | std-type
 domain-rhs ::= "number " num-cmp " " term-expr (" " ("and" | "or") " " num-cmp " " term-expr)?
-const-rhs  ::= string-lit | "-"? number-lit | "(" expr ")" | var-ref | std-val
+const-rhs  ::= expr
 
 func-decl ::= "to " lhs-ident ((" " lhs-ident) ((" " lhs-ident) ((" " lhs-ident) ((" " lhs-ident) ((" " lhs-ident) (" " lhs-ident)?)?)?)?)?)? (" returns " type-expr)? "\n" stmt-line* "end\n"
 
