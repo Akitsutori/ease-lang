@@ -1,205 +1,388 @@
-# Ease — Strict Rules, Annotated Reference & Execution Semantics
+EASE POCKET REFERENCE
 
-Ease is a bracket-free, immutable-by-default language. Every construct has one canonical syntax and zero silent fallbacks.
+Immutable-by-default, bracket-free, 1 statement/line, zero silent fallbacks.
 
-## 1. Critical Compiler & Semantics Laws
+Notation & Character Rules
 
-| Rule | Forbidden | Required Form |
-|---|---|---|
-| **`def` vs `to`** | `def fn a b` (Python reflex!) | `def` = types/records/constants ONLY; `to` = functions ONLY (`to fn a b returns T ... end`) |
-| **Top-Level Declarations Only** | `def`, `to`, `test`, or `import` nested inside `to`, `if`, `for`, `loop`, or `test` | Declare ALL `import`, `def`, `to`, `test` at **top-level only** — define helper records (`def Pair ... end`) *before* `to`! |
-| **Zero Dead Code / Unused Vars** | Unused scratchpad vars, unused `import`s, or expecting `to main` auto-run | Every local var & `import` MUST be used (`load`/`save` are built-in, no `import system`!); top-level statements start execution (`to main` is NOT auto-called) |
-| **1-Line Projections & Max 1 `->`** | `[swarm] for each in xs ->\n expr \nend`, `-> [swarm] for each in xs -> expr` | NEVER `-> for each in xs -> ...`! Bind `res = [swarm] for each in xs -> expr` on **ONE line** (no newline after `->`, no `end`), then newline `-> res` |
-| **Block Loops (`... end`)** | `for each in items -> put ch it`, `loop xs ... end`, `for x in xs` | `for each in items` + newline + statements (`put`/`append`/`-> val` early return) + `end` \| `loop ... end` (infinite; `-> stop`/`val`) |
-| **Plain-English Lookups** | `first in xs`, `at i in xs`, `xs.1`, `xs with 1 = v` | Read: `first xs`, `last xs`, `get xs pos [or fb]` \| Update: `update xs pos val` (`with` is record-only!) |
-| **`filter` & `<Verb> <Container>`** | `xs where cond`, `count xs` (1-arg), `count item in bag` | `filter xs where cond`, `size xs` (len), `count bag_or_seq item` (occurrences), `sort`, `update` |
-| **Single Rec vs Sequence** | `sequence of Rec with a = 1 end` for 1 rec; `sequence\n 1, 2\n end` | 1 rec: `Rec with a = 1, b = 2` \| scalar: `sequence 1, 2,\n 3` (same line, wrap after `,`, NO `end`!) \| recs: `sequence of Rec with ... end` \| `update xs [where c] with f = v` |
-| **`of` vs `returns` vs `as`** | `sequence as number`, `inbox as T`, `to f x as T` | `sequence/set/bag/inbox of <T>`, `map of <V> by <K>` \| `to f x returns <T>` \| `x as <T>` |
-| **`append` vs `include` vs `insert`** | `append s x` on `set`/`bag`/`map`; `insert` as upsert | `sequence`: `append`/`concat` \| `set`/`bag`: `include`/`exclude`/`merge` \| `map`: `insert` (new key ONLY; crashes if present), `update` (existing key ONLY — NO upsert! Use `if contains m k` or `xs as bag` + `count`), `exclude`/`merge` |
-| **Unordered `set` / `bag` / `map`** | `first m`, `get s 1`, `m as sequence`, bare `sort m`, `it.index` | `set`/`bag`: `sort s` -> `sequence` \| `map`: `sort m by -it.value` -> `sequence` of `.key`/`.value` entries, `keys m` -> `set`, `m as bag`/`set` -> values, `for each in m -> expr` -> `bag` |
-| **Exhaustive Return** | Value `to` ending with `if ... end` and no final `->` | Always end `to` with an unconditional `-> fallback` (or bind `res` before `if` and `-> res`) |
-| **No `else if`** | `else if cond` on one line; multi-line `if cond ->` | Sequential `if` blocks, or `else` + newline + indented `if` + `end` |
-| **Block Scoping** | Reading vars first assigned inside `if`/`for`/`loop` after `end` | Initialize `acc = 0` BEFORE `if`/`for`/`loop`; params & globals are read-only inside `to` |
-| **No Booleans & `expect`** | `bool`, `true`, `false`, `==`, `!=`, bare test assertions | `is`, `is not`, `contains`, `<`, `<=`, `>`, `>=`, `and`, `or`, `not` only in `if`/`where`/`expect`; prefix every assertion inside `test` with `expect` |
-| **Hermetic `test` Blocks** | Reading top-level script vars (`x = 1`) inside `test` | Define test fixtures inside `test ... end`, or share pure constants via `def x = ...` (`ease test` & `import` skip top-level script statements) |
-| **`where` Re-Indexing** | Assuming `it.index` keeps original positions after `filter ... where` | `filter` creates a NEW `1..M` sequence first: `nums = sequence 1, 2, 3` -> `filter nums where it > 1` yields `[2, 3]` with fresh `it.index` `1, 2`, so `it * 10 + it.index` is `[21, 32]` |
-| **Short-Circuit Predicates** | Storing `any`/`none` in a var or eager eval | `any`/`none` live ONLY in conditions (`if`/`expect`), never in vars (`TypeError`); `xs = sequence 2, 0`: `any xs where (10 / it) is 5` stops at index 1 (`2`) and **passes without dividing by 0** |
-| **Union `sort by` Order** | Sorting closed literal unions alphabetically | Closed literal unions (`def P = "urgent" \| "routine" \| "low"`) ALWAYS sort in **declaration order** (`"urgent"` first!) |
-| **`` `to` `` Action Naming** | Nouns or `-er` agents (`ticket_summary`, `validator`, `total_price`) | Verb-first domain actions (`summarize_ticket`, `validate_entry`, `calculate_total`) |
+Words in `<...>` (`<var>`, `<fn>`, `<Rec>`, `<Type>`, `<V>`, `<K>`, `<expr>`, `<cond>`, `<stmts>`, `<xs>`, `<mod>`) are placeholders to replace; text outside `<...>` is literal Ease syntax.
 
-Reserved names (FORBIDDEN as vars/params/`to` names): `ask`, `size`, `count`, `type`, `fields`, `abs`, `floor`, `round`, `min`, `max`, `range`, `append`, `concat`, `include`, `exclude`, `merge`, `insert`, `keys`, `slice`, `split`, `join`, `trim`, `upper`, `lower`, `replace`, `contains`, `sum`, `avg`, `sort`, `load`, `save`, `put`, `close`, `of`, `returns`, `it`, `for`, `in`, `first`, `last`, `get`, `filter`, `map`, `grid` (`def` fields cannot be `index`; `first`/`last`/`get`/`size`/`map`/`grid` are ok as `def` fields). Unused locals or discarded non-void returns are static TypeErrors.
+Character rules:
+`{ }` ONLY for interpolation and match (`"Hello, {name}"`, `"{id as number}" -> id`); NO `{ }` blocks/JSON.
+`:` ONLY for `<mod>:<fn>` and match widths (`{id: 4}`).
+`.` ONLY for `<rec>.<field>`, `<mod>.<Type>`, `it.*`, decimals.
+`|` ONLY for closed unions (`def <Type> = "a" | "b"`).
+`->` ONLY for returns, `-> end`, `-> stop`, 1-line projections, map entries, match arms.
+`[ ]` and `;` do not exist.
 
-## 2. VERIFIED EXAMPLE
+Top-Level Declarations
+
+Only `import`, `def`, `to`, `test`, and top-level script calls appear at top level (never nested inside any block). `load`, `save`, `say` are built-in. Verb-first names for `to` (`summarize_ticket`, `validate_entry`). Define helper `def` records BEFORE `to`.
+
+```ease
+import <mod>
+import "./file.ease" as <mod>
+def <Rec> ... end
+def <Type> = <Var1> | <Var2>
+def <Type> = number >= 1
+def <Tag4> = "{Digit: 4}"
+def <const> = <expr>
+to <verb_fn> <p1> returns <Type> ... end
+to <verb_grid> <p1> returns grid of number ... end
+to <verb_proc> <p1> ... end
+test "<name>" ... end
+say <expr>
+```
+Function declarations ALWAYS start with `to`, with optional `returns <Type>` at the end if it returns a value (omit `returns` for procedures; run script calls at top level, no `to main`).
+`def` declares constants, records, constrained domains, and union types. `def` is always a top-level declaration, never nested. Use `number` and `text` directly (no bare type aliases).
+
+Blocks
+
+Every block closes with `end` on its own line.
+
+Record (`def`): fields with `number`, `text`, domains, required records, or unions starting with one are required (construct via `<Rec> with ...`; no commas).
+```ease
+def Ticket
+  id = TicketId
+  name = "Guest"
+  prio = Priority
+end
+```
+
+Function (`to`): value functions MUST specify `returns <Type>` (e.g. `returns grid of number`, NEVER bare `returns grid`) and end with `-> <expr>` outside `if ... end`. Procedure `to` omits `returns`.
+```ease
+to scale_grid g k returns grid of number
+  res = for each in g -> it.value * k
+  -> res
+end
+```
+
+Branch (`if` / `else`): use sequential `if ... end` or `else` + newline + indented `if ... end` (NEVER `else if <cond>`, NEVER inline `if ... else ... end` expression inside `->`; call helper `to`: `nxt = for each in cur -> step_cell cur it`).
+
+Loops (`for each in`, `loop`, `take`): item is always `it` (NEVER `for x in xs`, `loop xs`). Exit loop/take early with `-> stop` (exits ENTIRE loop; use `if` to skip). `-> end` exits void procedures only.
+```ease
+for each in lines
+  line = trim it
+  if line is not ""
+    acc = append acc line
+  end
+end
+```
+
+Pattern match (`match`): placeholders `{...}`, `{...: N}`, `{<var>}`, `{<var>: N}`, `{<var> as number}`, `{<var> as <Union>}`, `'raw'` (unused `{<var>}` errors; use `{...}`). Text `match` needs `else -> <fallback>`. Sequence `match` (split lines first) drops non-matches:
+```ease
+valid = match lines
+  "{id as BoxId}" -> id
+end
+```
+
+Empty map vs multi-line blocks: an empty map `m = map of <V> by <K>` is ONE line with NO `end`! Multi-line `map`, `grid`, `with`, and `sequence of <Rec>` close with `end` and MUST be bound to `<var> = ...` first (NEVER placed directly after `->` or inside `fn (...)`):
+```ease
+empty_m = map of number by text
+
+scores = map of number by text
+  "Ada" -> 10
+  "Bob" -> 25
+end
+
+g = grid of number
+  1 2
+  3 4
+end
+
+sc = screen.scene with
+  background = bg
+  boxes = sequence box
+end
+
+tickets = sequence of Ticket with
+  id = 1, name = "Bram", prio = "low"
+  id = 2, name = "Aria", prio = "urgent"
+end
+```
+NO: commas inside multi-line `with ... end` (newlines only); NO `map of V by K with ...`.
+
+Scoping
+
+Params and globals are read-only inside `to`. Variables first assigned inside `if`/`for`/`loop`/`take`/`match` stay inside that block; initialize accumulators BEFORE the block. `ease test` and `import` skip top-level script statements (`x = 1`); share constants via `def` or declare fixtures inside `test`. Unused vars/imports or discarded non-void returns are TypeErrors.
+```ease
+import "./palette.ease" as palette
+
+# NO: x = 1 at top level is undefined inside test
+def LIMIT = 10
+
+to sum_above nums returns number
+  acc = 0
+  for each in nums
+    if it > LIMIT
+      acc = acc + it
+    end
+  end
+  -> acc
+end
+
+test "scope"
+  local_nums = sequence 5, 15
+  expect sum_above local_nums is 15
+  expect palette:make_label_text "hi" 1 is "hi:1"
+end
+```
+
+Concurrency
+
+`swarm` maps in parallel on ONE line (outer vars read-only). `spawn <fn> <arg1> ...` MUST call a `to` function with args (never bare `spawn <fn>`). Inboxes hold up to 64 items (`put <ch> <val>`, `take <ch> ... end`, `close <ch>`). `network:fetch` and `network:send` automatically return `""` on HTTP >= 400 or error (`or <fb>` is ONLY for `as`, `get`, `load`).
+```ease
+import network
+
+to batch_echo items returns sequence of text
+  res = swarm for each in items -> "ok:{it}"
+  -> res
+end
+
+to handle_http reqs
+  take reqs
+    if it.path is "/ping"
+      network:reply_text it 200 "pong"
+    else
+      network:reply_text it 404 "missing"
+    end
+  end
+end
+
+to probe returns text
+  reqs = inbox of network.http_request
+  spawn handle_http reqs
+  port = network:serve_http 0 reqs
+  api = network.network with url = "http://127.0.0.1:{port}"
+  ok = network:fetch api "/ping"
+  miss = network:fetch api "/none"
+  close reqs
+  -> "{ok}|{miss}"
+end
+```
+
+Expressions & One-Line Forms
+
+One-line projections (NO `end`, max one `->`, no newline after `->`; multi-line `for each` is a block statement and CANNOT be assigned to a variable — move branching into a helper `to` function; in nested `for each` loops, save outer `y = it.index` before the inner loop):
+```ease
+res = for each in <xs> -> <expr>
+nxt = for each in g -> next_cell g it
+-> res
+```
+
+Single-line `with` & scalars (WITH commas, NO `end`; wrap scalars only after `,`). ALL record constructions — including module records (`screen.*`, `synth.melody`, `system.command`) — require named fields via `with` (NEVER positional `<Rec> a b`). Parenthesize `sequence ...` inside single-line `with`:
+```ease
+cmd = system.command with program = prog, args = args_list
+sc = screen.scene with background = bg, boxes = (sequence box), circles = (sequence circle)
+r2 = existing with a = 1
+xs2 = update recs [where <cond>] with f = v
+```
+(`with` is record-only; use `update xs pos val` for sequences/grids.)
+
+Lookups, updates, filter & sort (1-based; NO `xs[1]`, `xs.1`, `first 3 xs`, `first in xs`, `at i in xs`):
+```ease
+first <xs>
+last <xs>
+get <xs> <pos> [or <fb>]
+slice <xs> 1 3
+update <xs> <pos> <val>
+kept = filter <xs> where <cond>
+ordered = sort <xs> [by <k1>, -<k2>]
+```
+`filter` creates a NEW `1..M` sequence, re-indexing `it.index` to `1..M` (`filter (sequence 1, 2, 3) where it > 1` yields `2, 3` with `it.index` `1, 2`). Closed literal unions sort in declaration order (`"urgent"` < `"routine"` < `"low"`), NOT alphabetical.
+
+Casts, IO & Conditions:
+```ease
+x = raw as <Type> [or <fb>]
+m = raw as json
+r = m as <Rec>
+rows = load csv_path as csv
+raw = load path as text or ""
+data = load path as bytes or (sequence of number)
+valid_lines = filter lines where it is BoxId
+```
+Conditions (ONLY in `if`, `where`, `expect`; no `bool`, `true`, `false`, `==`, `!=`, `starts with`; never store `any`/`none` in vars): `is`, `is not`, `contains`, `<`, `<=`, `>`, `>=`, `and`, `or`, `not`, `any <xs> where <cond>`, `none <xs> where <cond>` (short-circuits: `xs = sequence 2, 0 -> any xs where (10 / it) is 5` stops at 1). Prefix check: `slice s 1 1 is "#"`.
+Precedence: 1 `() . : with first/last/get[or]`; 2 `<fn> (a + b) c`; 3 `as[or], -x`; 4 `* / %` (`/` float; `get xs ((floor (s / 60)) + 1)`); 5 `+ -` (same-type; mix `"{a}{b}"`); 6 `< <= > >= is is not`; 7 `not, and, or`. Strings: `"..."` escapes `\n \r \t \" \\ \{ \}`; `'...'` raw.
+
+Types, Containers & Reserved Names
+
+Types: `number`, `text`, `<Def>`, `<mod>.<Def>`, `sequence/set/bag/grid/inbox of <T>`, `map of <V> by <K>` (`sequence of` takes `number`, `text`, or `<Def>`, NEVER `map`). NO `returns grid`, `bag of xs`, `inbox as T`, `to f x as T`. `if x is Variant` narrows; `x is Type` checks type.
+
+Containers (immutable writes: `<var> = <op> <x> ...`):
+`sequence`: `sequence a, b` or `sequence of <T>`. Read `first`/`last`, `get s i [or fb]`, `slice s a b`, `size`, `count s x`, `sum`, `avg`. Write `append`, `concat`, `update s i v`, `update recs [where c] with f = v`, `sort`. Loop `it`, `it.index`; SIMD `+ - * / %`.
+`set`: `set a, b`, `set of <T>`, `xs as set`. Read `size`, `contains`, `sort s` -> `sequence`. Write `include`, `exclude`, `merge`. Unordered (no `get`/`first`/`append`).
+`bag`: `bag a, b`, `bag of <T>`, `xs as bag`. Read `size`, `count b x`, `contains`, `sort b` -> `sequence`. Write `include`, `exclude`, `merge`. Unordered (no `keys`/`-it.count`/`append`).
+`map`: `map of <V> by <K>` (empty) or multi-line `map of <V> by <K> ... end`. Read `get m k [or fb]`, `contains`, `size`, `keys m` -> `set`, `m as bag/set`. Write `insert m k v` (new ONLY), `update m k v` (existing ONLY; guard `if contains m k`), `exclude`, `merge`, `sort m by -it.value` -> `.key`/`.value`. Loop `it.key`, `it.value` (projection -> `bag`; no `it.index`, `first m`, `m as sequence`, bare `sort m`).
+`grid`: `grid width w height h of 0` (dynamic) or `grid of <T> ... end` (static). Read `get g x y [or fb]`, `.width`, `.height`, `size`, `count`, `sum`, `avg`. Write `update g x y v`, `for each`/`swarm` -> `grid`, `filter` -> `sequence` of cells. Loop `it.x`, `it.y`, `it.value`; SIMD `+ - * / %`. No `json`/`csv`/`sort`/`with`.
+
+Reserved (FORBIDDEN as var/param/to; common traps first!):
+`fields, size, count, map, get, first, last, range, slice, sort, filter, sum, avg, type, min, max, abs, floor, round, ask, append, concat, include, exclude, merge, insert, update, keys, split, join, trim, upper, lower, replace, contains, load, save, put, close, of, returns, it, for, in, grid`.
+(`def` record fields: no `index`; `first`/`last`/`get`/`size`/`map`/`grid` ok.)
+
+Built-ins & Modules
+
+Built-ins: `say`, `ask`, `type`, `fields`, `abs`, `floor`, `round`, `min`, `max`, `size`, `count`, `range` (`low..high`, not random), `append`, `concat`, `include`, `exclude`, `merge`, `insert`, `update`, `keys`, `slice`, `split`, `join`, `trim`, `upper`, `lower`, `replace`, `contains`, `sum`, `avg`, `sort`, `load`, `save`.
+
+Modules (`<mod>:<fn>`, `<mod>.<Type>`; records use `with`):
+`random`: `roll low high`, `pick seq`, `shuffle seq`.
+`network`: `http_request` (`method`, `path`, `body`), `network` (`url`, `timeout`), `serve_http port inbox` -> port, `fetch client path`, `send client path body`, `reply_text req status body`, `reply_json req status bound_map`, `serve_tcp port inbox`, `tcp_send conn data`.
+`screen`: `screen.screen` (`width`, `height`, `title`, `fps`), `screen.box` (`x`, `y`, `width`, `height`, `color`), `screen.circle` (`x`, `y`, `size`, `color`), `screen.line` (`x1`, `y1`, `x2`, `y2`, `color`), `screen.triangle` (`x1`, `y1`, `x2`, `y2`, `x3`, `y3`, `color`), `screen.label` (`content`, `x`, `y`, `size`, `color`), `screen.shape`, `screen.scene` (`background`, `boxes`, `circles`, `lines`, `triangles`, `labels`, `shapes`), `screen.event`, `screen.frame_state` (`status`), `screen:draw win item_or_seq`, `screen:clear win color`, `screen:show win`.
+`screen:open` is a procedure (no return value); close via `close events` (no `screen:close`); check `st.status` (`"open"` or `"closed"`).
+```ease
+win = screen.screen with width = 320, height = 200, title = title_text, fps = 60
+events = inbox of screen.event
+screen:open win events
+raw = screen:present win scene
+decoded = raw as json
+st = decoded as screen.frame_state
+close events
+```
+`synth`: `mel = synth.melody with notes = notes, bpm = tempo, wave = "sine", volume = 50, repeat = "once"` (`wave`: `"triangle" | "square" | "sine"`, `repeat`: `"once" | "forever"`), `synth:play mel`, `synth:stop` (0 args).
+`system`: `system.arguments`, `system.environment`, `system.ok`, `system:exit code`, `system.command` (`program`, `args`, `dir`, `stdin`, `env`, `timeout`, `max_mb`), `system:run cmd` -> `system.process_report` (`code`, `stdout`, `stderr`), `system:remove path`.
+
+VERIFIED EXAMPLE
 
 ```ease
 import random
 
-# Closed literal union: declaration order ("urgent" < "routine" < "low"), NOT alphabetical
 def Priority = "urgent" | "routine" | "low"
 def TicketId = number >= 1
-def Digit    = "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9"
-def Tag4     = "{Digit: 4}"
+def Digit = "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9"
+def Tag4 = "{Digit: 4}"
 
 def Ticket
-    id   = TicketId    # Required field (no 0-dummy!)
-    name = "Guest"
-    prio = Priority    # Reference union name, NOT "low"
+  id = TicketId
+  name = "Guest"
+  prio = Priority
 end
 
 def Summary
-    id    = TicketId
-    label = ""
+  id = TicketId
+  label = ""
 end
 
-def base_score = 10    # Order-independent immutable constant
+def base_score = 10
 
 to classify_ticket t returns text
-    if t.prio is "urgent"
-        -> "fast"
-    end
-    if t.prio is "routine"
-        -> "normal"
-    end
-    -> "backlog"       # Mandatory unconditional fallback
+  if t.prio is "urgent"
+    -> "fast"
+  end
+  if t.prio is "routine"
+    -> "normal"
+  end
+  -> "backlog"
 end
 
 to summarize_urgent items returns sequence of Summary
-    kept = filter items where it.prio is "urgent"
-    ordered = sort kept by it.prio, it.id
-    res = for each in ordered -> Summary with id = it.id, label = "{it.index}:{it.name}"
-    -> res
+  kept = filter items where it.prio is "urgent"
+  ordered = sort kept by it.prio, it.id
+  res = for each in ordered -> Summary with id = it.id, label = "{it.index}:{it.name}"
+  -> res
 end
 
 to relay_items src dst
-    take src
-        if it < 0
-            close dst
-            -> end
-        end
-        if it is 0
-            -> stop
-        end
-        put dst (it * 2)
+  take src
+    if it < 0
+      close dst
+      -> end
     end
-    close dst
+    if it is 0
+      -> stop
+    end
+    put dst (it * 2)
+  end
+  close dst
 end
 
 to run_relay nums returns sequence of number
-    src = inbox of number
-    dst = inbox of number
-    spawn relay_items src dst
-    for each in nums
-        put src it
-    end
-    close src
-    out = sequence of number
-    take dst
-        out = append out it
-    end
-    -> out
+  src = inbox of number
+  dst = inbox of number
+  spawn relay_items src dst
+  for each in nums
+    put src it
+  end
+  close src
+  out = sequence of number
+  take dst
+    out = append out it
+  end
+  -> out
 end
 
 to parse_line line returns text
-    match line
-        "{lvl as Priority} [{code as number}] {msg}" -> "{lvl}:{code}:{msg}"
-        else -> "invalid"
-    end
+  match line
+    "{lvl as Priority} [{code as number}] {msg}" -> "{lvl}:{code}:{msg}"
+    else -> "invalid"
+  end
 end
 
-to batch_scores nums returns sequence of number
-    scaled = swarm for each in nums -> it * base_score
-    -> scaled
+to top_k_frequent nums k returns sequence of number
+  counts = map of number by number
+  for each in nums
+    if contains counts it
+      counts = update counts it ((get counts it) + 1)
+    else
+      counts = insert counts it 1
+    end
+  end
+  ranked = sort counts by -it.value, it.key
+  top = slice ranked 1 k
+  ids = for each in top -> it.key
+  -> ids
 end
 
-test "sandwich_reference"
-    slots = (range 1 4) * 0
-    bumped = update slots 2 ((get slots 2) + 1)
-    joined = concat (sequence 1, 2) (sequence 3,
-        4)
-    tickets = sequence of Ticket with
-        id = 1, name = "Bram", prio = "low"
-        id = 2, name = "Aria", prio = "urgent"
-    end
-    escalated = update tickets where it.name is "Bram" with prio = "routine"
-    ordered = sort escalated by it.prio, it.id
-    renamed = (first ordered) with name = "Aria!"
-    rolled = random:roll 1 1
+to scale_grid g k returns grid of number
+  res = for each in g -> it.value * k
+  -> res
+end
 
-    raw_json = '{"id": 9, "label": "ok"}'
-    m = raw_json as json
-    parsed_summary = m as Summary
+test "reference"
+  slots = (range 1 4) * 0
+  bumped = update slots 2 ((get slots 2) + 1)
+  joined = concat (sequence 1, 2) (sequence 3,
+    4)
+  tickets = sequence of Ticket with
+    id = 1, name = "Bram", prio = "low"
+    id = 2, name = "Aria", prio = "urgent"
+  end
+  escalated = update tickets where it.name is "Bram" with prio = "routine"
+  ordered = sort escalated by it.prio, it.id
+  renamed = (first ordered) with name = "Aria!"
+  m = '{"id": 9, "label": "ok"}' as json
+  parsed = m as Summary
 
-    tags = include (set "b", "a", "a") "c"
-    unique_nums = (sequence 3, 1, 3) as set
-    counts = merge (bag "a", "b") (bag "a")
-    scores = map of number by text
-        "Ada" -> 10
-        "Bob" -> 25
-    end
-    scores = insert scores "Cy" 30
-    scores = update scores "Ada" 12
-    score_labels = for each in scores -> "{it.key}:{it.value}"
-    ranked_scores = sort scores by -it.value
-    board = grid width 2 height 2 of 1
-    board = update board 2 1 5
-    board2 = for each in board -> it.value + it.x
+  tags = include (set "b", "a", "a") "c"
+  counts = merge (bag "a", "b") (bag "a")
+  scores = map of number by text
+    "Ada" -> 10
+    "Bob" -> 25
+  end
+  scores = insert scores "Cy" 30
+  scores = update scores "Ada" 12
+  board = grid width 2 height 2 of 1
+  board = update board 2 1 5
+  board2 = for each in board -> it.value + it.x
 
-    expect size bumped is 4
-    expect tags is set "a", "b", "c"
-    expect sort unique_nums is sequence 1, 3
-    expect count counts "a" is 2
-    expect count (sequence 1, 2, 1) 1 is 2
-    expect exclude counts "a" is bag "a", "b"
-    expect (counts as bag) is bag "a", "a", "b"
-    expect size scores is 3
-    expect get scores "Ada" is 12
-    expect keys scores is set "Ada", "Bob", "Cy"
-    expect contains (scores as bag) 25
-    expect score_labels is bag "Ada:12", "Bob:25", "Cy:30"
-    expect (first ranked_scores).key is "Cy"
-    expect bumped is sequence 0, 1, 0, 0
-    expect joined is sequence 1, 2, 3, 4
-    expect (first ordered).name is "Aria"
-    expect (last ordered).name is "Bram"
-    expect get bumped 99 or -1 is -1
-    expect renamed.name is "Aria!"
-    expect (get ordered 2).prio is "routine"
-    expect (classify_ticket (first ordered)) is "fast"
-    expect (classify_ticket (get ordered 2)) is "normal"
-    summaries = summarize_urgent ordered
-    expect (first summaries).label is "1:Aria"
-    expect (batch_scores (range 1 3)) is sequence 10, 20, 30
-    expect (run_relay (sequence 3, 0, 4)) is sequence 6
-    expect (parse_line "urgent [42] down") is "urgent:42:down"
-    expect parsed_summary.id is 9
-    expect rolled is 1
-    expect ("abc" as number or 0) is 0
-    expect "abc" as number is error
-    expect ("0042" as Tag4) is "0042"
-    expect ("0O42" as Tag4) is error
-    expect board.width is 2
-    expect get board 2 1 is 5
-    expect get board2 2 1 is 7
-    expect sum (board * 2) is 16
+  expect bumped is sequence 0, 1, 0, 0
+  expect joined is sequence 1, 2, 3, 4
+  expect exclude counts "a" is bag "a", "b"
+  expect count counts "a" is 2
+  expect keys scores is set "Ada", "Bob", "Cy"
+  expect get scores "Ada" is 12
+  expect (first (sort scores by -it.value)).key is "Cy"
+  expect (last ordered).name is "Bram"
+  expect renamed.name is "Aria!"
+  expect get bumped 99 or -1 is -1
+  expect classify_ticket (get ordered 2) is "normal"
+  expect (first (summarize_urgent ordered)).label is "1:Aria"
+  expect run_relay (sequence 3, 0, 4) is sequence 6
+  expect parse_line "urgent [42] down" is "urgent:42:down"
+  expect parsed.id is 9
+  expect random:roll 1 1 is 1
+  expect ("abc" as number or 0) is 0
+  expect "abc" as number is error
+  expect ("0O42" as Tag4) is error
+  expect get board2 2 1 is 7
+  expect sum (scale_grid board 2) is 16
+  expect top_k_frequent (sequence 5, 5, 2, 5, 9, 2) 2 is sequence 5, 2
 end
 ```
-
-## 3. Grammar, Precedence & Built-ins
-
-- **Contracts, domain types & narrowing**: `to fn p returns <type>` (`number`, `text`, `<Def>`, `<mod>.<Def>`, `sequence|set|bag|grid of <type>`, `map of <Val> by <Key>`). Domain types: `def Cents = number >= 0`, `def Port = number >= 1 and <= 65535` (`< <= > >=`, `and`), `def CardLast4 = "{Digit: 4}"`, `def Postal = "{Country}-{Digit: 5}"` (no regex; no bare aliases like `def Id = number` — must constrain or use `A | B`). In `def` records, `number`, `text`, domain types, required records, or unions starting with one are **required** (must be set in `Rec with ...`; bare `Rec` forbidden; `existing with ...` clones). `def U = A | B` (2+ unique variants; union records differ in mandatory field/type/disjoint union). `if x is Variant` narrows `x`; `<val> is <type>` checks membership (no type on left of `is`). `any`/`none xs where cond` are short-circuit conditions only. In `test ... end` (hermetic: `def` constants ok, script vars forbidden), prefix assertions with `expect` (`expect x is 5`, `expect f 1 is error`).
-- **Containers (`sequence`, `set`, `bag`, `map`, `grid`)**: `set` (unique hashables: `number`, `text`, scalar/domain unions, hashable `def` records without `inbox`/`map`) and `bag` use `set a, b`, `set of T`, `set of Rec with ... end`, `include`, `exclude`, `merge`, `count`, `as set`/`bag`. `map` (persistent HAMT, hashable keys) uses `map of <Val> by <Key>` or multi-line `map of <Val> by <Key>\n k -> v\nend`, `insert` (new key only)/`update` (existing key only)/`exclude`/`merge`, `get m k [or fb]`, `contains`, `size`, `keys`, `as bag`/`set` (no `first`/`last`/`slice`/`count`/`as sequence`/bare `sort` or `it.index`; `sort m by -it.value` -> `sequence` of `.key`/`.value` entries; `for each`/`swarm`/`filter`/`any`/`none` bind `it.key`, `it.value`; projection -> `bag`). `grid` (2D 1-based `(x, y)`): `grid width W height H of val` or `grid of T\n  r1\nend`, `.width`/`.height`, `get g x y [or fb]`, `update g x y val`, `size`/`count`/`contains`/`sum`/`avg`, SIMD `+ - * / %`, `as bag`/`set` (no `json`/`csv`/`first`/`last`/`slice`/`append`/`concat`/`sort`/`with`; `it.x`, `it.y`, `it.value`, no `it.index`; `for each`/`swarm` -> `grid`, `filter` -> `sequence` of cells).
-- **Lookups, `filter` & updates**: `first target [or fb]`, `last target [or fb]`, `get target pos_or_key [or fb]` work on `sequence` (1-based int), `text` (1-based rune), `map` (`get m key`), and JSON/CSV `map` (`get row "Key"` / `get row 1`). `or fb` handles out-of-bounds/empty/missing key lazily; `get/first/last ... as T or fb` also catches misses (invalid index types stay errors). Filter with `filter c where cond` (or `where\n...\nend`). Immutable updates: `rec with field = v` (records only!), `update seq pos val`, `update map key val`, `update recs [where cond] with f = v`.
-- **Casts & `match`**: Two-step JSON cast: `m = raw as json` then `m as User` or `m as map of <Val> by text` (strict: rejects `null`/mismatched values). `<expr> as <type> or <fallback>` works on `number`, `text`, scalar unions (without `or`, invalid casts yield `error`). Batch sequence casts: `seq as <Type> [or <fb>]` casts every element directly (`lines as Cents`), avoiding manual `for each` loops. `match <txt_or_seq> ... end` supports `{...}`, `{...: N}`, `{... as number|Union}`, `{...: N as number|Union}`, `{name}`, `{name: N}`, `{name as number|Union}`, `'raw'`; unused single `{name}` is `TypeError` (use `{...}`), text expression `match` requires `else`. On `sequence of text` (`lines = split (trim raw) "\n"`, NEVER unsplit single `text`!), `match` without `else` drops non-matching lines and returns `sequence of BoxId` directly:
-  ```ease
-  valid_ids = match lines
-      "{id as BoxId}" -> id
-  end
-  ```
-- **Concurrency & Precedence**: `swarm for each in xs -> <expr>` runs parallel workers (1-line only, no `end`; multi-line -> `to` verb; outer read-only; `-> stop` halts `loop`/`for`/`take`; `-> end` exits void `to`). `loop ... end` is strictly for infinite loops. `inbox` cap 64; `put`/`close` are void. Precedence (high->low): `1: () . : with first/last/get[or]` | `2: prefix fn (a + b) c` | `3: as[or], -x` | `4: * / %` (`/` divides as float; wrap computed index expressions like `get xs ((floor (s / 60)) + 1)`) | `5: + -` (strict `num+num`, `txt+txt`, numeric sequence; mix via `"{a}{b}"`) | `6: < <= > >= is is not` | `7: not, and, or`. `"..."` escapes: `\n \r \t \" \\ \{ \}`; `'...'` is raw.
-- **Built-ins**: `say val` (void), `ask prompt`, `type val`, `fields rec_or_raw_map`, `abs n`, `floor n`, `round n`, `min a b`, `max a b`, `size c_or_txt`, `count bag_or_seq item`, `range low high` (int sequence `low..high`, NOT random!), `append seq item`, `concat seq1 seq2`, `include c item`, `exclude c item`, `merge c1 c2`, `insert m k v`, `keys m`, `slice`, `split`, `join`, `trim`, `upper`, `lower`, `replace`, `contains` (cond), `sum`, `avg`, `sort [by k1, -k2]` (stable asc, `-it.x` desc, union declaration order), vector `+ - * / %`, `load path [as text|bytes] [or fb]`, `load`/`save path [as text | json | csv | bytes]`.
-- **Modules (`import mod; mod:verb; mod.type`)**:
-  - `random`: `random:roll low high`, `random:pick non_empty_seq`, `random:shuffle seq`.
-  - `screen`: `screen.screen` (`width`, `height`, `title`, `fps`), `screen.box`, `screen.circle`, `screen.line`, `screen.triangle`, `screen.label`, `screen.scene`, `screen.event`, `screen.frame_state`; `screen:clear`, `screen:draw`, `screen:show`, `screen:open`, `screen:present`.
-  - `network`: `network.network`, `network:fetch`, `network:send`, `network:serve_http`, `network:reply_text`, `network:reply_json`, `network:serve_tcp`, `network:tcp_send`.
-  - `synth`: `synth.melody` (`notes`, `bpm`, `wave`, `volume`, `repeat`), `synth:play`, `synth:stop`.
-  - `system`: `system.arguments`, `system.environment` (`map` of `text`), `system.ok`, `system:exit`, `system.command` (`program`, `args`, `dir`, `stdin`, `env`, `timeout`, `max_mb`), `system:run` -> `system.process_report`, `system:remove path` (`void`, idempotent).
