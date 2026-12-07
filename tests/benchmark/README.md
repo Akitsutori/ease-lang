@@ -15,12 +15,12 @@ This folder measures whether `llms.txt` alone is sufficient for a small LLM (`fl
 - `local/run_local.go` — Local `llama.cpp` runner (`--offline`, per-model server lifecycle, thinking budget, and optional Two-Pass GBNF).
 - `local/gen_gbnf/main.go` — Formal GBNF grammar generator producing `ease.gbnf` in the repo root.
 
-## Local `llama.cpp` Runner (Offline / `D:\DOWNLOADS\LLAMA`)
+## Local `llama.cpp` Runner (Offline)
 
-Runs all 14 arenas sequentially across the local GGUF models cached under `HF_HOME` (`D:\DOWNLOADS\LLAMA\hf_cache`), grades each model via `grade.go`, and archives per-iteration scorecards under `tests/benchmark/results/<tag>_<timestamp>/`:
+Runs all 14 arenas sequentially across the local GGUF models cached under `HF_HOME` (configurable via `-llama-bin` and `-hf-home`), grades each model via `grade.go`, and archives per-iteration scorecards under `tests/benchmark/results/<tag>_<timestamp>/`:
 
 ```powershell
-go run ./tests/benchmark/local -tag iter0_baseline -budget 512 -trials 1 -ctx-size 10240
+go run ./tests/benchmark/local -llama-bin <path-to-llama-server> -hf-home <path-to-hf-cache> -tag iter0_baseline -budget 512 -trials 1 -ctx-size 10240
 ```
 
 ### Grammar-Constrained Decoding (GBNF) with Local Models
@@ -44,10 +44,12 @@ The on-disk response cache key under `submissions/.cache/` includes `sha256(ease
 
 ```powershell
 # Full 14-arena GBNF run across all configured local models
-go run ./tests/benchmark/local -grammar ease.gbnf -tag gbnf_run -budget 512 -trials 1
+go run ./tests/benchmark/local -llama-bin <path-to-llama-server> -hf-home <path-to-hf-cache> -grammar ease.gbnf -tag gbnf_run -budget 512 -trials 1
 
 # Filter specific models and arenas without cache
 go run ./tests/benchmark/local `
+  -llama-bin <path-to-llama-server> `
+  -hf-home <path-to-hf-cache> `
   -models "unsloth/gemma-4-26B-A4B-it-GGUF:UD-IQ4_XS,unsloth/Qwen3.8-27B-GGUF:UD-IQ4_XS" `
   -arenas 08,09,13 `
   -grammar ease.gbnf `

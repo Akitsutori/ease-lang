@@ -1,91 +1,100 @@
 # EASE `llms.txt` Challenge
 
-Dieses eigenständige `uv`-Projekt unter `tests/challenge/` prüft, ob kleinere lokale KI-Modelle **allein anhand von [`llms.txt`](../../llms.txt)** – ohne Tool-Calling und ohne Compiler-Feedback – idiomatischen, kompilierbaren und korrekten EASE-Code für offene Aufgaben (z. B. AoC / *Dusty Shed*) erzeugen können.
+This standalone `uv` project under `tests/challenge/` evaluates whether smaller local AI models can produce idiomatic, compilable, and functionally correct EASE code for open-ended tasks (such as Advent of Code / *Dusty Shed*) **using only [`llms.txt`](../../llms.txt)**—without tool calling or compiler feedback.
 
-## Abgrenzung zu `tests/benchmark/`
+## Scope vs. `tests/benchmark/`
 
-- **`tests/benchmark/`** testet gezielt einzelne Sprachkonstrukte (14 isolierte Arenen mit festem Go-Grader und Google-AI-Studio-Runner).
-- **`tests/challenge/`** bildet deinen manuellen End-to-End-Test auf realen Problemstellungen reproduzierbar mit lokalem `llama.cpp` ab, um gezielt Schwachstellen, Missverständnisse und Kürzungspotenzial in `llms.txt` (Limit: `< 16.000` Zeichen) aufzudecken.
+- **`tests/benchmark/`** targets individual language constructs across 14 isolated arenas with a deterministic Go grader and a Google AI Studio runner.
+- **`tests/challenge/`** provides a reproducible end-to-end evaluation on real-world problem statements using a local `llama.cpp` server, helping surface gaps, misunderstandings, and compression opportunities in `llms.txt` (limit: `< 16,000` characters).
 
-## Voraussetzungen & Modell-Cache (`D:`)
+## Prerequisites & Model Cache
 
-- `uv` (Python-Projekt ohne externe Abhängigkeiten, läuft komplett offline)
-- `ease.exe` im Repo-Root
-- `D:\DOWNLOADS\LLAMA\llama-server.exe`
-- **Modell-Cache auf `D:`:** Über die Benutzer-Umgebungsvariable `HF_HOME=D:\DOWNLOADS\LLAMA\hf_cache` werden alle GGUF-Modelle auf `D:` gespeichert (nicht auf `C:`).
-- Standardmäßig läuft das Skript mit **`--offline`**, damit keine Modelle unbemerkt heruntergeladen werden und die Festplatte sauber bleibt.
+- [`uv`](https://docs.astral.sh/uv/) (Python project with no external dependencies; runs completely offline)
+- Compiled `ease` binary (`ease` or `ease.exe`) in the repository root (or passed via `--ease-bin`)
+- `llama-server` (and optionally `llama-cli`) from `llama.cpp` (passed via `--llama-bin` or configured in the runner)
+- **Model cache (`HF_HOME`):** Set the `HF_HOME` environment variable (or pass `--hf-home <path-to-hf-cache>`) to control where GGUF models are stored.
+- By default, the script runs with **`--offline`** so no models are downloaded unexpectedly.
 
-### Gecachte Modelle prüfen / neues Modell gezielt laden
-
-```powershell
-$env:HF_HOME = "D:\DOWNLOADS\LLAMA\hf_cache"
-D:\DOWNLOADS\LLAMA\llama-server.exe --cache-list
-```
-
-Um ein weiteres Modell gezielt einmalig in den Cache zu laden (oder direkt mit `--allow-download` zu starten):
+### Inspect Cached Models / Pre-fetch a Model
 
 ```powershell
-$env:HF_HOME = "D:\DOWNLOADS\LLAMA\hf_cache"
-D:\DOWNLOADS\LLAMA\llama-cli.exe -hf <user>/<model>:<quant> -p "hi" -n 1
+$env:HF_HOME = "<path-to-hf-cache>"
+<path-to-llama-server> --cache-list
 ```
 
-## Challenge ausführen
-
-### 1. Pilotlauf (Standard: `gemma-4-12b-it-GGUF:Q5_K_M`, Budgets `256` & `512`, `ctx=10240`)
+To download a specific model into the cache once (or run `run_challenge.py` directly with `--allow-download`):
 
 ```powershell
-uv run --directory tests/challenge --offline python run_challenge.py --tag iter0_baseline
+$env:HF_HOME = "<path-to-hf-cache>"
+<path-to-llama-cli> -hf <user>/<model>:<quant> -p "hi" -n 1
 ```
 
-### 2. Parameter anpassen (z. B. Budgets `256,512,1024`, Iterationen & mehrere Modelle)
+## Running the Challenge
+
+### 1. Pilot Run (Default: `gemma-4-12b-it-GGUF:Q5_K_M`, budgets `256` & `512`, `ctx=10240`)
+
+```powershell
+uv run --directory tests/challenge --offline python run_challenge.py `
+  --tag iter0_baseline `
+  --llama-bin <path-to-llama-server> `
+  --hf-home <path-to-hf-cache>
+```
+
+### 2. Customizing Parameters (e.g., Budgets, Trials & Multiple Models)
 
 ```powershell
 uv run --directory tests/challenge --offline python run_challenge.py `
   --tag iter1_llms_fix `
+  --llama-bin <path-to-llama-server> `
+  --hf-home <path-to-hf-cache> `
   --models "unsloth/gemma-4-12b-it-GGUF:Q5_K_M,unsloth/gemma-4-E4B-it-GGUF:BF16,unsloth/gemma-4-26B-A4B-it-GGUF:UD-IQ4_XS,unsloth/Qwen3.8-27B-GGUF:UD-IQ4_XS" `
   --budgets "256,512" `
   --trials 2 `
   --ctx-size 10240
 ```
 
-Verifizierte Modell-IDs für die 4-Modell-Suite (16 GB VRAM):
+Verified model IDs for the 4-model suite (fits in 16 GB VRAM):
 - `unsloth/gemma-4-12b-it-GGUF:Q5_K_M`
 - `unsloth/gemma-4-E4B-it-GGUF:BF16`
 - `unsloth/gemma-4-26B-A4B-it-GGUF:UD-IQ4_XS`
 - `unsloth/Qwen3.8-27B-GGUF:UD-IQ4_XS`
 
-### 3. Python-Kontrollgruppe (Ceiling-Baseline ohne `llms.txt`)
+### 3. Python Control Group (Ceiling Baseline without `llms.txt`)
 
 ```powershell
 uv run --directory tests/challenge --offline python run_challenge.py `
   --tag iter0_python_control `
   --lang python `
+  --llama-bin <path-to-llama-server> `
+  --hf-home <path-to-hf-cache> `
   --models "unsloth/gemma-4-12b-it-GGUF:Q5_K_M,unsloth/gemma-4-E4B-it-GGUF:BF16,unsloth/gemma-4-26B-A4B-it-GGUF:UD-IQ4_XS,unsloth/Qwen3.8-27B-GGUF:UD-IQ4_XS" `
   --budgets "256,512" `
   --trials 2 `
   --ctx-size 10240
 ```
 
-### 4. Grammar-Constrained Decoding (GBNF) mit lokalen Modellen
+### 4. Grammar-Constrained Decoding (GBNF) with Local Models
 
-Mit `--grammar ease.gbnf` lassen sich lokale `llama.cpp`-Antworten in Turn 2 formal auf gültige EASE-Syntax einschränken:
-- Verhindert Klammer-Syntax (`{ ... }`, `;`) aus Python/Go/JS und erzwingt `end`-abgeschlossene Blöcke.
-- Ein Trie-DFA schließt reservierte Wörter, Built-ins, Stdlib-Module und typische Fremd-Keywords (`while`, `return`, `void`, `main`, `for_each` usw.) als Bezeichner aus.
-- Erzwingt exakte Built-in-/Stdlib-Aritäten sowie benannte `with`-Felder bei Records.
+With `--grammar ease.gbnf`, local `llama.cpp` generations in Turn 2 can be formally constrained to valid EASE syntax:
+- Prevents bracket/semicolon syntax (`{ ... }`, `;`) from Python/Go/JS and enforces `end`-terminated blocks.
+- Uses a Trie-DFA to exclude reserved keywords, built-ins, stdlib modules, and common foreign keywords (`while`, `return`, `void`, `main`, `for_each`, etc.) from being emitted as identifiers.
+- Enforces exact built-in/stdlib arities and named `with` fields on records.
 
-Falls die Grammatik nach Sprach- oder Compiler-Änderungen neu erzeugt werden muss (aus dem Repo-Root):
+To regenerate the grammar after language or compiler changes (from the repository root):
 
 ```powershell
 go run ./tests/benchmark/local/gen_gbnf/main.go
 ```
 
-**Warum Two-Pass Reasoning -> GBNF?** Weil `llama-server.exe` mit `--reasoning on` läuft und ein direkt aktives GBNF-Constraint die `<think>`-Tokens unterdrückt bzw. mit dem Thinking-Format kollidiert, teilt `run_challenge.py` bei gesetztem `--grammar` Turn 2 automatisch in zwei Durchläufe:
-1. **Pass 2a (Unbeschränktes Denken):** Denkt frei innerhalb des `--budgets` (`reasoning_content`) und erzeugt Planungsnotizen.
-2. **Pass 2b (Strikte GBNF-Codegenerierung):** Übergibt die Planungsnotizen mit `chat_template_kwargs: {"enable_thinking": false}`, aktiver `ease.gbnf` und `stop: ["```"]`, sodass direkt syntaktisch valider EASE-Code ausgegeben wird.
+**Why Two-Pass Reasoning -> GBNF?** Because `llama-server` runs with `--reasoning on` and applying a GBNF constraint directly suppresses `<think>` tokens or collides with the thinking format, `run_challenge.py` automatically splits Turn 2 into two passes when `--grammar` is set:
+1. **Pass 2a (Unconstrained Reasoning):** Thinks freely within `--budgets` (`reasoning_content`) and produces planning notes.
+2. **Pass 2b (Strict GBNF Code Generation):** Passes those planning notes with `chat_template_kwargs: {"enable_thinking": false}`, active `ease.gbnf`, and `stop: ["```"]` so syntactically valid EASE code is emitted directly.
 
 ```powershell
 uv run --directory tests/challenge --offline python run_challenge.py `
   --tag iter_gbnf `
+  --llama-bin <path-to-llama-server> `
+  --hf-home <path-to-hf-cache> `
   --models "unsloth/gemma-4-26B-A4B-it-GGUF:UD-IQ4_XS,unsloth/Qwen3.8-27B-GGUF:UD-IQ4_XS" `
   --budgets "512" `
   --trials 1 `
@@ -93,26 +102,29 @@ uv run --directory tests/challenge --offline python run_challenge.py `
   --ctx-size 10240
 ```
 
-*(Akzeptiert sowohl Pfade relativ zum Repo-Root wie `ease.gbnf` als auch relativ zu `tests/challenge/` wie `../../ease.gbnf`.)*
+*(Accepts paths relative to either the repository root, such as `ease.gbnf`, or `tests/challenge/`, such as `../../ease.gbnf`.)*
 
-Wichtige Flags:
-- `--tag <name>`: Legt pro Evolution einen eigenen Ergebnisordner unter `tests/challenge/results/<tag>_<timestamp>/` an und speichert dort automatisch `llms_snapshot.txt` für den direkten Vorher/Nachher-Vergleich.
-- `--grammar <pfad>`: Aktiviert Two-Pass Reasoning -> GBNF in Turn 2 (nur mit `--lang ease`) und speichert eine Kopie als `grammar_snapshot.gbnf` im Ergebnisordner.
-- `--budgets 256,512`: Startet `llama-server.exe` pro `(Modell, Budget)` neu mit `--reasoning on --reasoning-format deepseek --reasoning-budget <N>` (weil `llama-server` das Per-Request-Feld im JSON-Body ignoriert) und prüft die exakten Thinking-Tokens über `/tokenize`.
-- `--budget-message "..."`: Optionaler Text beim Budget-Cutoff (Standard: leer, damit die Thinking-Token-Grenze exakt eingehalten wird).
-- `--ctx-size 10240`: Minimal-Setup (~5k `llms.txt` + ~0.5k Puzzle + Thinking + Code) mit `-ctk q8_0 -ctv q8_0` für 16 GB VRAM.
-- `--allow-download`: Deaktiviert `--offline`, falls fehlende Modelle automatisch geladen werden sollen.
+Key flags:
+- `--tag <name>`: Creates a dedicated result directory under `tests/challenge/results/<tag>_<timestamp>/` and automatically saves `llms_snapshot.txt` for direct before/after comparison.
+- `--llama-bin <path>`: Path to the `llama-server` executable.
+- `--hf-home <path>`: Path to the `HF_HOME` model cache directory.
+- `--ease-bin <path>`: Path to the compiled `ease` binary (defaults to `ease.exe` in the repository root).
+- `--grammar <path>`: Enables Two-Pass Reasoning -> GBNF in Turn 2 (only with `--lang ease`) and saves a copy as `grammar_snapshot.gbnf` in the result directory.
+- `--budgets 256,512`: Restarts `llama-server` per `(model, budget)` with `--reasoning on --reasoning-format deepseek --reasoning-budget <N>` (since `llama-server` ignores the per-request field in the JSON body) and verifies exact thinking tokens via `/tokenize`.
+- `--budget-message "..."`: Optional text injected at the budget cutoff (default: empty, so the thinking token limit is strictly respected).
+- `--ctx-size 10240`: Minimal setup (~5k `llms.txt` + ~0.5k puzzle + thinking + code) with `-ctk q8_0 -ctv q8_0` for 16 GB VRAM.
+- `--allow-download`: Disables `--offline` if missing models should be downloaded automatically.
 
-## Testprotokoll (pro Trial)
+## Test Protocol (per Trial)
 
 1. **Turn 1:** `llms.txt` + `"Learn this programming language."`
-2. **Turn 2:** Puzzle-Text ([`puzzles/dusty_shed_d1.txt`](puzzles/dusty_shed_d1.txt)) + Aufforderung zu einer vollständigen, idiomatischen EASE-Lösung im ```` ```ease ... ``` ````-Block (ohne Tools, 1 Versuch, kein Compiler-Feedback).
-3. **Auswertung:** `ease.exe check --json`, `ease.exe ast --json` und `ease.exe run --json --ci` (Prüfung auf Beispielresultat `186276`). Alle Ergebnisse, `llms_snapshot.txt` (sowie `grammar_snapshot.gbnf` bei `--grammar`), `.ease`-Dateien, Server-Logs und `report.md` landen unter `tests/challenge/results/<tag>_<timestamp>/` (gitignored).
+2. **Turn 2:** Puzzle text ([`puzzles/dusty_shed_d1.txt`](puzzles/dusty_shed_d1.txt)) + prompt requesting a complete, idiomatic EASE solution in a ```` ```ease ... ``` ```` block (no tools, single attempt, no compiler feedback).
+3. **Evaluation:** `ease check --json`, `ease ast --json`, and `ease run --json --ci` (verifying the sample output `186276`). All results, `llms_snapshot.txt` (plus `grammar_snapshot.gbnf` when `--grammar` is used), `.ease` files, server logs, and `report.md` are saved under `tests/challenge/results/<tag>_<timestamp>/` (gitignored).
 
-## Die 5 Bewertungskategorien
+## The 5 Evaluation Categories
 
-1. **Korrektheit:** Gültige EASE-Syntax und -Typen (`ease check`), fehlerfreie Ausführung (`ease run`) und exaktes Ergebnis auf den Beispieldaten (`186276`).
-2. **Vollständigkeit:** Eigenständig lauffähiges Programm inkl. Beispieldaten, Häufigkeitszählung, Top-3-Auswahl, Multiplikation und Ausgabe – ohne `TODO`-Lücken oder abgeschnittene Antwort.
-3. **Idiomatik:** Nutzt idiomatische EASE-Muster aus `llms.txt` (`bag` + `count`, `set`, `sort ... by -...`, 1-Line-Projections, `def`-Records, Verb-first `to`-Namen, `test`-Block) statt 1:1-Python/C-Übersetzung.
-4. **Kognitive Einfachheit:** Klarer, linearer Datenfluss, flache Verschachtelung, minimaler veränderlicher Zustand und gut lesbare Namen.
-5. **Kompaktheit:** Schlanke Lösung ohne unnötiges Boilerplate oder tote Hilfsfunktionen, ohne dabei unleserlich zu werden.
+1. **Correctness:** Valid EASE syntax and types (`ease check`), error-free execution (`ease run`), and exact output on the sample data (`186276`).
+2. **Completeness:** Self-contained runnable program including sample data, frequency counting, top-3 selection, multiplication, and output—without `TODO` gaps or truncated responses.
+3. **Idiomaticity:** Uses idiomatic EASE patterns from `llms.txt` (`bag` + `count`, `set`, `sort ... by -...`, 1-line projections, `def` records, verb-first `to` names, `test` block) rather than a 1:1 Python/C translation.
+4. **Cognitive Simplicity:** Clear, linear data flow, shallow nesting, minimal mutable state, and readable names.
+5. **Conciseness:** Lean solution without unnecessary boilerplate or dead helper functions, while remaining readable.
