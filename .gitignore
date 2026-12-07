@@ -19,6 +19,10 @@ coverage.html
 tests/benchmark/submissions/
 tests/benchmark/results/
 
+# Challenge runtime outputs & local venv
+tests/challenge/results/
+tests/challenge/.venv/
+
 # OS & editor files
 .DS_Store
 Thumbs.db

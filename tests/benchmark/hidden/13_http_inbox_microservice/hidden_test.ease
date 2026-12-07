@@ -1,0 +1,27 @@
+test "13_http_inbox_microservice_batch"
+    res = batch_echo (sequence "alpha", "beta", "gamma")
+    expect size res is 3
+    joined = join res ","
+    expect contains joined "ok:alpha"
+    expect contains joined "ok:beta"
+    expect contains joined "ok:gamma"
+
+    empty_res = batch_echo (sequence of text)
+    expect size empty_res is 0
+end
+
+test "13_http_inbox_microservice_http"
+    out = probe_routes "hello-ease" "/unknown"
+    parts = split out "|"
+    expect size parts is 4
+    expect get parts 1 is "pong"
+    expect contains (get parts 2) "healthy"
+    expect contains (get parts 2) "bench"
+    expect get parts 3 is "posted:hello-ease"
+    expect get parts 4 is ""
+
+    p1 = probe_routes "" "/missing2"
+    expect contains p1 "pong|"
+    expect contains p1 "posted:"
+    expect last p1 is "|"
+end

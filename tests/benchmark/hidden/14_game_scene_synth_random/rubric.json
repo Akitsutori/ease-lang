@@ -1,0 +1,8 @@
+{
+  "arena": "14_game_scene_synth_random",
+  "required_constructs": [
+    "return_type"
+  ],
+  "max_nesting": 3,
+  "forbid_loop_append": false
+}

@@ -1,0 +1,60 @@
+test "12_cli_csv_and_system_csv_and_fallback"
+    csv_a = "./ease_bench_12_in.csv"
+    save csv_a "item,category,amount\napples,food,12\npen,office,4\nchair,office,50\nbread,food,8\n" as text
+
+    totals = summarize_csv csv_a 10
+    expect get totals "food" is 12
+    expect get totals "office" is 50
+
+    missing_totals = summarize_csv "./ease_bench_12_missing.csv" 5
+    expect size missing_totals is 0
+
+    expect load_text_or_default "./ease_bench_12_missing.txt" "fallback-ok" is "fallback-ok"
+    expect contains (load_text_or_default csv_a "fallback-ok") "apples"
+
+    csv_out = "./ease_bench_12_out.csv"
+    written = export_report_csv csv_out totals
+    expect written is 2
+    out_txt = load_text_or_default csv_out ""
+    expect contains out_txt "office"
+    expect contains out_txt "50"
+end
+
+test "12_cli_csv_and_system_bytes_and_sys"
+    bin_p = "./ease_bench_12_bin.dat"
+    save bin_p "AB" as text
+
+    info = inspect_bytes bin_p
+    expect info.status is "ok"
+    expect info.byte_count is 2
+    expect info.first_byte is 65
+
+    miss = inspect_bytes "./ease_bench_12_nope.dat"
+    expect miss.status is "missing"
+    expect miss.byte_count is 0
+    expect miss.first_byte is -1
+
+    snap = system_snapshot "EASE_BENCH_UNLIKELY_ENV_VAR_999" "default-val"
+    expect snap.env_val is "default-val"
+    expect snap.arg_count >= 0
+    expect snap.ok_code is 0
+
+    ver_out = run_command_capture "go" (sequence "version")
+    expect contains ver_out "0:"
+    expect contains ver_out "go version"
+
+    goos_out = run_command_capture "go" (sequence "env", "GOOS")
+    goos_parts = split goos_out ":"
+    expect size goos_parts >= 2
+    expect get goos_parts 1 is "0"
+    expect size (get goos_parts 2) > 0
+
+    tmp_clean = "./ease_bench_12_cleanup.txt"
+    save tmp_clean "bye" as text
+    expect load_text_or_default tmp_clean "gone" is "bye"
+    cleanup_file tmp_clean
+    expect load_text_or_default tmp_clean "gone" is "gone"
+
+    cleanup_file "./ease_bench_12_never_existed.txt"
+    expect load_text_or_default "./ease_bench_12_never_existed.txt" "gone" is "gone"
+end

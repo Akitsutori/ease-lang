@@ -1,0 +1,13 @@
+def Theme
+    bg      = "#0A192F"
+    accent  = "#64FFDA"
+    note_c4 = "C4/4"
+    note_e4 = "E4/4"
+    note_g4 = "G4/4"
+end
+
+def theme = Theme
+
+to make_label_text tag score returns text
+    -> "{tag}:{score}"
+end

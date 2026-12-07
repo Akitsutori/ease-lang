@@ -1,0 +1,8 @@
+{
+  "arena": "09_aoc_list_reconcile",
+  "required_constructs": [
+    "return_type"
+  ],
+  "max_nesting": 3,
+  "forbid_loop_append": false
+}

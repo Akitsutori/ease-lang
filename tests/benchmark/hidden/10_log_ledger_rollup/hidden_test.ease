@@ -1,0 +1,29 @@
+test "10_log_ledger_rollup_basic"
+    log = "# header\r\nDEPOSIT alice 100\r\nDEPOSIT bob 50\nTRANSFER alice bob 30\nWITHDRAW alice 10\nBAD_CMD alice 999\nDEPOSIT carol oops\n\nDEPOSIT carol 80\n"
+    bal = compute_balances log
+    expect get bal "alice" is 60
+    expect get bal "bob" is 80
+    expect get bal "carol" is 80
+
+    top = top_accounts bal 70
+    expect size top is 2
+
+    summary = rollup_summary log 70
+    expect summary.total_balance is 220
+    expect summary.account_count is 3
+    expect size summary.flagged is 2
+end
+
+test "10_log_ledger_rollup_order_and_empty"
+    log = "DEPOSIT zoe 120\nDEPOSIT amy 200\nWITHDRAW bob 10\n"
+    summary = rollup_summary log 100
+    expect summary.total_balance is 310
+    expect summary.account_count is 3
+    expect get summary.flagged 1 is "amy"
+    expect get summary.flagged 2 is "zoe"
+
+    empty_sum = rollup_summary "# only comment\n  \n" 10
+    expect empty_sum.total_balance is 0
+    expect empty_sum.account_count is 0
+    expect size empty_sum.flagged is 0
+end

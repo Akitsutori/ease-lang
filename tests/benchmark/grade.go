@@ -277,7 +277,7 @@ func main() {
 		md.WriteString("- Embedded `VERIFIED EXAMPLE` check: **PASS**\n\n")
 	}
 
-	md.WriteString("## 2. Coding Arenas (`01`–`04`)\n\n")
+	md.WriteString("## 2. Coding Arenas\n\n")
 	md.WriteString("| Arena | Check@1 | Pass@1 | Stability | IdiomScore | MaxNest | Notes |\n")
 	md.WriteString("|---|---|---|---|---|---|---|\n")
 	for _, r := range arenaSummaries {
@@ -531,8 +531,37 @@ func gradeCodingArena(easeExe, hiddenDir, subPath, name string) arenaReport {
 		_ = json.Unmarshal(rbBytes, &rb)
 	}
 
+	arenaDir, dirErr := os.MkdirTemp("", "ease_bench_arena_*")
+	if dirErr != nil {
+		rep.ErrorMsg = "mkdir temp arena: " + dirErr.Error()
+		return rep
+	}
+	defer func() { _ = os.RemoveAll(arenaDir) }()
+
+	if entries, readErr := os.ReadDir(hiddenDir); readErr == nil {
+		for _, entry := range entries {
+			if entry.IsDir() {
+				continue
+			}
+			fname := entry.Name()
+			if !strings.HasSuffix(fname, ".ease") || fname == "hidden_test.ease" {
+				continue
+			}
+			if data, fErr := os.ReadFile(filepath.Join(hiddenDir, fname)); fErr == nil {
+				_ = os.WriteFile(filepath.Join(arenaDir, fname), data, 0644)
+			}
+		}
+	}
+
+	subCopyPath := filepath.Join(arenaDir, filepath.Base(subPath))
+	if wErr := os.WriteFile(subCopyPath, subBytes, 0644); wErr != nil {
+		rep.ErrorMsg = "write arena submission: " + wErr.Error()
+		return rep
+	}
+
 	// 1. Check@1
-	cmdChk := exec.Command(easeExe, "check", subPath)
+	cmdChk := exec.Command(easeExe, "check", subCopyPath)
+	cmdChk.Dir = arenaDir
 	var chkOut bytes.Buffer
 	cmdChk.Stdout = &chkOut
 	cmdChk.Stderr = &chkOut
@@ -543,17 +572,17 @@ func gradeCodingArena(easeExe, hiddenDir, subPath, name string) arenaReport {
 	}
 
 	// 2. Pass@1 with hidden_test.ease
-	hiddenBytes, err := os.ReadFile(filepath.Join(hiddenDir, "hidden_test.ease"))
-	if err == nil && rep.CheckPass {
-		tmpPath := filepath.Join(os.TempDir(), fmt.Sprintf("ease_bench_%s_%d.ease", name, time.Now().UnixNano()))
+	hiddenBytes, hErr := os.ReadFile(filepath.Join(hiddenDir, "hidden_test.ease"))
+	if hErr == nil && rep.CheckPass {
+		tmpPath := filepath.Join(arenaDir, fmt.Sprintf("combined_%s.ease", name))
 		combined := subSrc + "\n\n" + string(hiddenBytes) + "\n"
 		if wErr := os.WriteFile(tmpPath, []byte(combined), 0644); wErr == nil {
-			defer func() { _ = os.Remove(tmpPath) }()
 			cmdTst := exec.Command(easeExe, "test", tmpPath)
+			cmdTst.Dir = arenaDir
 			var tstOut bytes.Buffer
 			cmdTst.Stdout = &tstOut
 			cmdTst.Stderr = &tstOut
-			if err := cmdTst.Run(); err != nil {
+			if tstErr := cmdTst.Run(); tstErr != nil {
 				rep.ErrorMsg = strings.TrimSpace(tstOut.String())
 			} else {
 				rep.TestPass = true
@@ -562,7 +591,7 @@ func gradeCodingArena(easeExe, hiddenDir, subPath, name string) arenaReport {
 	}
 
 	// 3. AST Idiom Score
-	prog, parseErr := ease.ParseProgram(subSrc)
+	prog, parseErr := ease.ParseProgramFromFile(subSrc, subCopyPath)
 	if parseErr == nil && prog != nil {
 		score, maxNest, notes := scoreProgramAST(prog, rb)
 		rep.IdiomScore = score

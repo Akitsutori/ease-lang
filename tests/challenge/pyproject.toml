@@ -1,0 +1,13 @@
+[project]
+name = "ease-llms-challenge"
+version = "0.1.0"
+description = "Standalone uv harness to challenge local LLMs on EASE code generation using llms.txt only."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.scripts]
+ease-challenge = "run_challenge:main"
+
+[tool.uv]
+package = false

@@ -1,0 +1,9 @@
+{
+  "arena": "10_log_ledger_rollup",
+  "required_constructs": [
+    "map",
+    "return_type"
+  ],
+  "max_nesting": 3,
+  "forbid_loop_append": false
+}

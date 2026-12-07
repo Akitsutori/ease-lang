@@ -1,0 +1,42 @@
+test "11_grid_neighbor_sim_blinker_and_block"
+    blinker = ".....\n..#..\n..#..\n..#..\n....."
+    g0 = parse_grid blinker
+    expect live_count g0 is 3
+
+    g1 = step_grid g0 1
+    expect live_count g1 is 3
+    expect get g1 3 2 is 0
+    expect get g1 2 3 is 1
+    expect get g1 3 3 is 1
+    expect get g1 4 3 is 1
+    expect get g1 3 4 is 0
+
+    g2 = step_grid g0 2
+    expect get g2 3 2 is 1
+    expect get g2 3 3 is 1
+    expect get g2 3 4 is 1
+    expect get g2 2 3 is 0
+
+    block = "##\r\n##\r\n"
+    gb = step_grid (parse_grid block) 3
+    expect live_count gb is 4
+    expect get gb 1 1 is 1
+    expect get gb 2 2 is 1
+end
+
+test "11_grid_neighbor_sim_asymmetric_rect"
+    rect = "###\n..."
+    gr0 = parse_grid rect
+    expect gr0.width is 3
+    expect gr0.height is 2
+    expect live_count gr0 is 3
+
+    gr1 = step_grid gr0 1
+    expect gr1.width is 3
+    expect gr1.height is 2
+    expect live_count gr1 is 2
+    expect get gr1 2 1 is 1
+    expect get gr1 2 2 is 1
+    expect get gr1 1 1 is 0
+    expect get gr1 3 1 is 0
+end

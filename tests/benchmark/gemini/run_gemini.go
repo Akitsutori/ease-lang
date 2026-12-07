@@ -17,6 +17,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -54,8 +55,8 @@ type geminiContent struct {
 }
 
 type geminiGenConfig struct {
-	Temperature     float64 `json:"temperature"`
-	MaxOutputTokens int     `json:"maxOutputTokens"`
+	Temperature     *float64 `json:"temperature,omitempty"`
+	MaxOutputTokens int      `json:"maxOutputTokens"`
 }
 
 type geminiReq struct {
@@ -188,6 +189,9 @@ func main() {
 
 	modelID := strings.TrimPrefix(strings.TrimSpace(*modelFlag), "models/")
 	cacheHits, apiCalls := 0, 0
+	totalItems := len(arenas) * trials
+	itemIdx := 0
+	isTTY := isTerminal(os.Stdout)
 
 	for t := 1; t <= trials; t++ {
 		outDir := subRoot
@@ -200,6 +204,9 @@ func main() {
 		}
 
 		for _, arena := range arenas {
+			itemIdx++
+			prefix := fmt.Sprintf("[%d/%d] [trial %d/%d] %-30s", itemIdx, totalItems, t, trials, arena)
+
 			promptBytes, err := os.ReadFile(filepath.Join(promptsDir, arena+".md"))
 			if err != nil {
 				fmt.Fprintf(os.Stderr, "read prompt %s: %v\n", arena, err)
@@ -214,15 +221,18 @@ func main() {
 				if cached, readErr := os.ReadFile(cachePath); readErr == nil && len(cached) > 0 {
 					rawOut = string(cached)
 					cacheHits++
-					fmt.Printf("[trial %d/%d] %-30s (cache hit)\n", t, trials, arena)
+					fmt.Printf("%s PASS (cached, 0s)\n", prefix)
 				}
 			}
 
 			if rawOut == "" {
-				fmt.Printf("[trial %d/%d] %-30s (calling %s)... ", t, trials, arena, modelID)
-				respText, callErr := client.generateWithRetry(modelID, llmsText, promptText, temp)
+				tracker := newStatusTracker(os.Stdout, isTTY, prefix)
+				tracker.setMessage("calling " + modelID)
+				tracker.start()
+
+				respText, callErr := client.generateWithRetryProgress(modelID, llmsText, promptText, temp, tracker)
 				if callErr != nil {
-					fmt.Printf("FAILED: %v\n", callErr)
+					tracker.finish(fmt.Sprintf("FAIL: %v", callErr))
 					if errors.Is(callErr, errDailyQuotaExhausted) {
 						fmt.Fprintf(os.Stderr, "\nStopped cleanly due to daily quota limit (completed: %d cached, %d API calls).\n", cacheHits, apiCalls)
 						os.Exit(2)
@@ -232,7 +242,7 @@ func main() {
 				apiCalls++
 				rawOut = respText
 				_ = os.WriteFile(cachePath, []byte(rawOut), 0o644)
-				fmt.Println("ok")
+				tracker.finish("PASS")
 			}
 
 			ext := ".ease"
@@ -255,6 +265,8 @@ func main() {
 		if label == "" {
 			label = modelID
 		}
+		fmt.Printf("\nRunning evaluation (grade.go)...\n")
+		gradeStart := time.Now()
 		args := []string{"run", "./tests/benchmark/grade.go", "-trials", strconv.Itoa(trials), "-label", label}
 		if *arenasFlag != "" {
 			args = append(args, "-arenas", *arenasFlag)
@@ -264,18 +276,196 @@ func main() {
 		cmd.Stdout = os.Stdout
 		cmd.Stderr = os.Stderr
 		if err := cmd.Run(); err != nil {
+			fmt.Printf("Evaluation FAIL (%s)\n", time.Since(gradeStart).Round(100*time.Millisecond))
 			os.Exit(1)
 		}
+		fmt.Printf("Evaluation PASS (%s)\n", time.Since(gradeStart).Round(100*time.Millisecond))
 	}
 }
 
-func (c *geminiClient) waitForSlot() {
+var spinnerFrames = []string{"|", "/", "-", "\\"}
+
+type statusTracker struct {
+	out            io.Writer
+	isTTY          bool
+	prefix         string
+	started        time.Time
+	mu             sync.Mutex
+	message        string
+	countdownFmt   string
+	countdownUntil time.Time
+	frameIdx       int
+	lastLen        int
+	stopCh         chan struct{}
+	doneCh         chan struct{}
+}
+
+func isTerminal(f *os.File) bool {
+	if f == nil {
+		return false
+	}
+	info, err := f.Stat()
+	if err != nil {
+		return false
+	}
+	return (info.Mode() & os.ModeCharDevice) != 0
+}
+
+func newStatusTracker(out io.Writer, isTTY bool, prefix string) *statusTracker {
+	return &statusTracker{
+		out:     out,
+		isTTY:   isTTY,
+		prefix:  prefix,
+		started: time.Now(),
+	}
+}
+
+func (s *statusTracker) start() {
+	if !s.isTTY {
+		return
+	}
+	s.mu.Lock()
+	if s.stopCh != nil {
+		s.mu.Unlock()
+		return
+	}
+	stopCh := make(chan struct{})
+	doneCh := make(chan struct{})
+	s.stopCh = stopCh
+	s.doneCh = doneCh
+	s.renderLocked()
+	s.mu.Unlock()
+
+	go func(stopCh, doneCh chan struct{}) {
+		defer close(doneCh)
+		ticker := time.NewTicker(1 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-stopCh:
+				return
+			case <-ticker.C:
+				s.mu.Lock()
+				s.frameIdx = (s.frameIdx + 1) % len(spinnerFrames)
+				s.renderLocked()
+				s.mu.Unlock()
+			}
+		}
+	}(stopCh, doneCh)
+}
+
+func (s *statusTracker) setMessage(msg string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.message == msg && s.countdownFmt == "" {
+		return
+	}
+	s.message = msg
+	s.countdownFmt = ""
+	s.countdownUntil = time.Time{}
+	if !s.isTTY {
+		_, _ = fmt.Fprintf(s.out, "%s %s\n", s.prefix, msg)
+		return
+	}
+	if s.stopCh != nil {
+		s.renderLocked()
+	}
+}
+
+func (s *statusTracker) setCountdown(d time.Duration, tmpl string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.message = ""
+	secs := max(int(d.Round(time.Second).Seconds()), 1)
+	if !s.isTTY {
+		_, _ = fmt.Fprintf(s.out, "%s "+tmpl+"\n", s.prefix, secs)
+		return
+	}
+	s.countdownFmt = tmpl
+	s.countdownUntil = time.Now().Add(d)
+	if s.stopCh != nil {
+		s.renderLocked()
+	}
+}
+
+func (s *statusTracker) clearCountdown() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.countdownFmt = ""
+	s.countdownUntil = time.Time{}
+}
+
+func (s *statusTracker) renderLocked() {
+	spin := spinnerFrames[s.frameIdx%len(spinnerFrames)]
+	var detail string
+	if s.countdownFmt != "" {
+		rem := max(int(time.Until(s.countdownUntil).Round(time.Second).Seconds()), 0)
+		detail = fmt.Sprintf(s.countdownFmt, rem)
+	} else {
+		elapsed := int(time.Since(s.started).Seconds())
+		detail = fmt.Sprintf("%s (%ds elapsed)", s.message, elapsed)
+	}
+	line := fmt.Sprintf("%s %s %s", s.prefix, spin, detail)
+	pad := ""
+	if len(line) < s.lastLen {
+		pad = strings.Repeat(" ", s.lastLen-len(line))
+	}
+	s.lastLen = len(line)
+	_, _ = fmt.Fprintf(s.out, "\r%s%s", line, pad)
+}
+
+func (s *statusTracker) finish(status string) {
+	s.mu.Lock()
+	stopCh := s.stopCh
+	doneCh := s.doneCh
+	s.stopCh = nil
+	s.mu.Unlock()
+
+	if stopCh != nil {
+		close(stopCh)
+		<-doneCh
+	}
+
+	elapsed := time.Since(s.started).Round(100 * time.Millisecond)
+	final := fmt.Sprintf("%s %s (%s)", s.prefix, status, elapsed)
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.isTTY {
+		pad := ""
+		if len(final) < s.lastLen {
+			pad = strings.Repeat(" ", s.lastLen-len(final))
+		}
+		s.lastLen = 0
+		_, _ = fmt.Fprintf(s.out, "\r%s%s\n", final, pad)
+		return
+	}
+	_, _ = fmt.Fprintf(s.out, "%s\n", final)
+}
+
+func (c *geminiClient) sleepWithStatus(d time.Duration, tracker *statusTracker, tmpl string) {
+	if d <= 0 {
+		return
+	}
+	if tracker != nil && tmpl != "" {
+		tracker.setCountdown(d, tmpl)
+		defer tracker.clearCountdown()
+	}
+	if c.sleepFn != nil {
+		c.sleepFn(d)
+		return
+	}
+	time.Sleep(d)
+}
+
+func (c *geminiClient) waitForSlot(tracker *statusTracker) {
 	if c.minSpacing <= 0 || c.lastReqAt.IsZero() {
 		return
 	}
 	elapsed := time.Since(c.lastReqAt)
 	if elapsed < c.minSpacing {
-		c.sleepFn(c.minSpacing - elapsed)
+		rem := c.minSpacing - elapsed
+		c.sleepWithStatus(rem, tracker, "rate-limit pacing (%ds)...")
 	}
 }
 
@@ -308,14 +498,23 @@ func (c *geminiClient) listGenerateModels() ([]geminiModelInfo, error) {
 }
 
 func (c *geminiClient) generateWithRetry(modelID, sysPrompt, userPrompt string, temp float64) (string, error) {
-	useSysInst := true
-	backoffs := []time.Duration{10 * time.Second, 20 * time.Second, 40 * time.Second, 60 * time.Second}
+	return c.generateWithRetryProgress(modelID, sysPrompt, userPrompt, temp, nil)
+}
 
-	for attempt := 0; attempt < 5; attempt++ {
-		c.waitForSlot()
+func (c *geminiClient) generateWithRetryProgress(modelID, sysPrompt, userPrompt string, temp float64, tracker *statusTracker) (string, error) {
+	useSysInst := true
+	sendTemp := true
+	backoffs := []time.Duration{10 * time.Second, 20 * time.Second, 40 * time.Second, 60 * time.Second}
+	const maxAttempts = 5
+
+	for attempt := 0; attempt < maxAttempts; attempt++ {
+		c.waitForSlot(tracker)
+		if tracker != nil {
+			tracker.setMessage("calling " + modelID)
+		}
 		c.lastReqAt = time.Now()
 
-		reqPayload := buildGeminiRequest(sysPrompt, userPrompt, temp, useSysInst)
+		reqPayload := buildGeminiRequest(sysPrompt, userPrompt, temp, useSysInst, sendTemp)
 		reqBytes, err := json.Marshal(reqPayload)
 		if err != nil {
 			return "", err
@@ -325,7 +524,7 @@ func (c *geminiClient) generateWithRetry(modelID, sysPrompt, userPrompt string, 
 		resp, err := c.httpClient.Post(url, "application/json", bytes.NewReader(reqBytes))
 		if err != nil {
 			if attempt < len(backoffs) {
-				c.sleepFn(backoffs[attempt])
+				c.sleepWithStatus(backoffs[attempt], tracker, fmt.Sprintf("request error (attempt %d/%d) - retrying in %%ds...", attempt+1, maxAttempts))
 				continue
 			}
 			return "", err
@@ -343,6 +542,12 @@ func (c *geminiClient) generateWithRetry(modelID, sysPrompt, userPrompt string, 
 			attempt--
 			continue
 		}
+		if resp.StatusCode == http.StatusBadRequest && sendTemp && isTemperatureRejected(body) {
+			// Some models reject explicit temperature; fall back to omitting it.
+			sendTemp = false
+			attempt--
+			continue
+		}
 
 		if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusServiceUnavailable {
 			if isDailyQuotaError(body) {
@@ -352,8 +557,7 @@ func (c *geminiClient) generateWithRetry(modelID, sysPrompt, userPrompt string, 
 				return "", fmt.Errorf("HTTP %d after retries: %s", resp.StatusCode, extractAPIErrorMessage(body))
 			}
 			delay := parseRetryDelay(resp.Header.Get("Retry-After"), body, backoffs[attempt])
-			fmt.Printf("(HTTP %d, waiting %s) ", resp.StatusCode, delay.Round(time.Second))
-			c.sleepFn(delay)
+			c.sleepWithStatus(delay, tracker, fmt.Sprintf("HTTP %d (attempt %d/%d) - retrying in %%ds...", resp.StatusCode, attempt+1, maxAttempts))
 			continue
 		}
 
@@ -386,10 +590,13 @@ func (c *geminiClient) generateWithRetry(modelID, sysPrompt, userPrompt string, 
 	return "", fmt.Errorf("exhausted retries")
 }
 
-func buildGeminiRequest(sysPrompt, userPrompt string, temp float64, useSysInst bool) geminiReq {
+func buildGeminiRequest(sysPrompt, userPrompt string, temp float64, useSysInst, sendTemp bool) geminiReq {
 	cfg := geminiGenConfig{
-		Temperature:     temp,
 		MaxOutputTokens: 16384,
+	}
+	if sendTemp {
+		t := temp
+		cfg.Temperature = &t
 	}
 	if useSysInst {
 		return geminiReq{
@@ -415,6 +622,11 @@ func finishReasonOf(r geminiResp) string {
 func isSystemInstructionRejected(body []byte) bool {
 	s := strings.ToLower(string(body))
 	return strings.Contains(s, "systeminstruction") || strings.Contains(s, "developer instruction is not enabled") || strings.Contains(s, "system instruction")
+}
+
+func isTemperatureRejected(body []byte) bool {
+	s := strings.ToLower(string(body))
+	return strings.Contains(s, "temperature")
 }
 
 func isDailyQuotaError(body []byte) bool {

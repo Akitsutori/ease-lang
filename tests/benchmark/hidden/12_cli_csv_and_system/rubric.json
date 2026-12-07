@@ -1,0 +1,9 @@
+{
+  "arena": "12_cli_csv_and_system",
+  "required_constructs": [
+    "cast_fallback",
+    "return_type"
+  ],
+  "max_nesting": 3,
+  "forbid_loop_append": false
+}

@@ -1,0 +1,24 @@
+test "14_game_scene_synth_random_roll_pick_shuffle"
+    items = sequence "alpha", "beta", "gamma"
+    res = roll_and_pick 6 items
+    expect res.rolled >= 1
+    expect res.rolled <= 6
+    expect contains items res.chosen
+    expect size res.shuffled is 3
+    expect res.badge is "{res.chosen}:{res.rolled}"
+end
+
+test "14_game_scene_synth_random_scene_and_synth"
+    sc = build_preview_scene "Arena14"
+    expect sc.background is "#0A192F"
+    expect size sc.labels >= 1
+    expect (first sc.labels).content is "Arena14"
+    geom_count = (size sc.boxes) + (size sc.circles) + (size sc.lines) + (size sc.triangles) + (size sc.shapes)
+    expect geom_count >= 4
+
+    status = render_preview_frame "Arena14"
+    expect (status is "open") or (status is "closed")
+
+    notes_played = play_chime 120
+    expect notes_played >= 3
+end

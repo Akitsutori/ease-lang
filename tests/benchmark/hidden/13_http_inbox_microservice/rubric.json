@@ -1,0 +1,11 @@
+{
+  "arena": "13_http_inbox_microservice",
+  "required_constructs": [
+    "inbox",
+    "spawn",
+    "swarm",
+    "return_type"
+  ],
+  "max_nesting": 3,
+  "forbid_loop_append": false
+}
