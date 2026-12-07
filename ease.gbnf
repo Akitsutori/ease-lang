@@ -12,8 +12,8 @@ dquote-char ::= [^"\n\\{] | "\\" ["\\nrt{}] | "{" [^}\n]* "}"
 squote-str ::= "'" [^'\n]* "'"
 string-lit ::= dquote-str | squote-str
 
-# Top-level items (strictly keyword-started)
-top-item ::= import-decl | def-decl | func-decl | test-block
+# Top-level items
+top-item ::= import-decl | def-decl | func-decl | test-block | say-stmt | std-proc-stmt | lhs-stmt
 
 import-decl ::= "import " (std-mod | string-lit " as " lhs-ident) "\n"
 std-mod     ::= "random" | "screen" | "network" | "synth" | "system"
