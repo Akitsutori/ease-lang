@@ -27,11 +27,14 @@ type chatMessage struct {
 }
 
 type chatRequest struct {
-	Model       string        `json:"model"`
-	Messages    []chatMessage `json:"messages"`
-	Temperature float64       `json:"temperature"`
-	MaxTokens   int           `json:"max_tokens"`
-	Seed        int           `json:"seed"`
+	Model              string         `json:"model"`
+	Messages           []chatMessage  `json:"messages"`
+	Temperature        float64        `json:"temperature"`
+	MaxTokens          int            `json:"max_tokens"`
+	Seed               int            `json:"seed"`
+	Grammar            string         `json:"grammar,omitempty"`
+	Stop               []string       `json:"stop,omitempty"`
+	ChatTemplateKwargs map[string]any `json:"chat_template_kwargs,omitempty"`
 }
 
 type chatResponse struct {
@@ -69,12 +72,27 @@ func main() {
 	offlineFlag := flag.Bool("offline", true, "pass --offline to llama-server")
 	noCacheFlag := flag.Bool("no-cache", false, "bypass on-disk response cache")
 	gradeFlag := flag.Bool("grade", true, "run grade.go after each model")
+	grammarFlag := flag.String("grammar", "", "optional path to GBNF grammar file for coding arenas (runs two-pass reasoning + GBNF)")
 	flag.Parse()
 
 	root, err := os.Getwd()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "getwd: %v\n", err)
 		os.Exit(1)
+	}
+
+	var grammarText, grammarHash string
+	if gPath := strings.TrimSpace(*grammarFlag); gPath != "" {
+		if !filepath.IsAbs(gPath) {
+			gPath = filepath.Join(root, gPath)
+		}
+		gBytes, gErr := os.ReadFile(gPath)
+		if gErr != nil {
+			fmt.Fprintf(os.Stderr, "read grammar: %v\n", gErr)
+			os.Exit(1)
+		}
+		grammarText = string(gBytes)
+		grammarHash = sha256Hex(grammarText)
 	}
 
 	llmsBytes, err := os.ReadFile(filepath.Join(root, "llms.txt"))
@@ -112,6 +130,9 @@ func main() {
 		os.Exit(1)
 	}
 	_ = os.WriteFile(filepath.Join(iterDir, "llms_snapshot.txt"), llmsBytes, 0o644)
+	if grammarText != "" {
+		_ = os.WriteFile(filepath.Join(iterDir, "grammar_snapshot.gbnf"), []byte(grammarText), 0o644)
+	}
 
 	models := splitNonEmpty(*modelsFlag)
 	if len(models) == 0 {
@@ -137,7 +158,11 @@ func main() {
 						allCached = false
 						break
 					}
-					cPath := filepath.Join(cacheDir, "local_"+cacheKeyFor(model, llmsHash, sha256Hex(string(pBytes)), t, *budgetFlag, temp)+".txt")
+					arenaGrammarHash := grammarHash
+					if arena == "05_reasoning_trace" {
+						arenaGrammarHash = ""
+					}
+					cPath := filepath.Join(cacheDir, "local_"+cacheKeyFor(model, llmsHash, sha256Hex(string(pBytes)), t, *budgetFlag, temp, arenaGrammarHash)+".txt")
 					if info, sErr := os.Stat(cPath); sErr != nil || info.Size() == 0 {
 						allCached = false
 						break
@@ -191,7 +216,7 @@ func main() {
 			}
 		}
 
-		modelErr := runModelArenas(client, baseURL, model, llmsText, llmsHash, promptsDir, subRoot, cacheDir, arenas, trials, *maxTokensFlag, *budgetFlag, temp, *noCacheFlag)
+		modelErr := runModelArenas(client, baseURL, model, llmsText, llmsHash, grammarText, grammarHash, promptsDir, subRoot, cacheDir, arenas, trials, *maxTokensFlag, *budgetFlag, temp, *noCacheFlag)
 		if cmd != nil {
 			stopProcess(cmd)
 			_ = logFile.Close()
@@ -236,7 +261,7 @@ func main() {
 
 func runModelArenas(
 	client *http.Client,
-	baseURL, model, llmsText, llmsHash, promptsDir, subRoot, cacheDir string,
+	baseURL, model, llmsText, llmsHash, grammarText, grammarHash, promptsDir, subRoot, cacheDir string,
 	arenas []string,
 	trials, maxTokens, budget int,
 	temp float64,
@@ -263,7 +288,13 @@ func runModelArenas(
 				return err
 			}
 			promptText := string(promptBytes)
-			cKey := cacheKeyFor(model, llmsHash, sha256Hex(promptText), t, budget, temp)
+			arenaGrammarText := grammarText
+			arenaGrammarHash := grammarHash
+			if arena == "05_reasoning_trace" {
+				arenaGrammarText = ""
+				arenaGrammarHash = ""
+			}
+			cKey := cacheKeyFor(model, llmsHash, sha256Hex(promptText), t, budget, temp, arenaGrammarHash)
 			cPath := filepath.Join(cacheDir, "local_"+cKey+".txt")
 
 			var rawOut string
@@ -276,7 +307,31 @@ func runModelArenas(
 
 			if rawOut == "" {
 				start := time.Now()
-				respText, sysSupported, callErr := callCompletion(client, baseURL, model, llmsText, promptText, temp, maxTokens+budget, seed, useSystem)
+				var respText string
+				var sysSupported bool
+				var callErr error
+				if arenaGrammarText != "" {
+					c1, r1, s1, e1 := callCompletion(client, baseURL, model, llmsText, promptText, "", nil, temp, budget+128, seed, useSystem)
+					if e1 != nil {
+						return fmt.Errorf("%s (pass1): %w", arena, e1)
+					}
+					useSystem = s1
+					planNotes := strings.TrimSpace(r1)
+					if planNotes == "" {
+						planNotes = strings.TrimSpace(c1)
+					}
+					if len(planNotes) > 4000 {
+						planNotes = planNotes[:4000]
+					}
+					pass2Prompt := promptText
+					if planNotes != "" {
+						pass2Prompt += "\n\n## Planning Notes\n" + planNotes
+					}
+					pass2Prompt += "\n\nNow output ONLY the final valid Ease program conforming to the grammar. Stop immediately after the final 'end'."
+					respText, _, sysSupported, callErr = callCompletion(client, baseURL, model, llmsText, pass2Prompt, arenaGrammarText, map[string]any{"enable_thinking": false}, temp, maxTokens, seed, useSystem)
+				} else {
+					respText, _, sysSupported, callErr = callCompletion(client, baseURL, model, llmsText, promptText, "", nil, temp, maxTokens+budget, seed, useSystem)
+				}
 				if callErr != nil {
 					return fmt.Errorf("%s: %w", arena, callErr)
 				}
@@ -302,7 +357,7 @@ func runModelArenas(
 	return nil
 }
 
-func callCompletion(client *http.Client, baseURL, model, llmsText, promptText string, temp float64, maxTokens, seed int, useSystem bool) (string, bool, error) {
+func callCompletion(client *http.Client, baseURL, model, llmsText, promptText, grammarText string, chatKwargs map[string]any, temp float64, maxTokens, seed int, useSystem bool) (string, string, bool, error) {
 	buildMessages := func(sys bool) []chatMessage {
 		if sys {
 			return []chatMessage{
@@ -314,47 +369,55 @@ func callCompletion(client *http.Client, baseURL, model, llmsText, promptText st
 		return []chatMessage{{Role: "user", Content: combined}}
 	}
 
+	var stopSeq []string
+	if grammarText != "" {
+		stopSeq = []string{"```"}
+	}
 	for attempt := 0; attempt < 2; attempt++ {
 		payload := chatRequest{
-			Model:       model,
-			Messages:    buildMessages(useSystem),
-			Temperature: temp,
-			MaxTokens:   maxTokens,
-			Seed:        seed,
+			Model:              model,
+			Messages:           buildMessages(useSystem),
+			Temperature:        temp,
+			MaxTokens:          maxTokens,
+			Seed:               seed,
+			Grammar:            grammarText,
+			Stop:               stopSeq,
+			ChatTemplateKwargs: chatKwargs,
 		}
 		rawReq, err := json.Marshal(payload)
 		if err != nil {
-			return "", useSystem, err
+			return "", "", useSystem, err
 		}
 		resp, err := client.Post(baseURL+"/v1/chat/completions", "application/json", bytes.NewReader(rawReq))
 		if err != nil {
-			return "", useSystem, err
+			return "", "", useSystem, err
 		}
 		body, rErr := io.ReadAll(resp.Body)
 		_ = resp.Body.Close()
 		if rErr != nil {
-			return "", useSystem, rErr
+			return "", "", useSystem, rErr
 		}
 		if resp.StatusCode == http.StatusBadRequest && useSystem && strings.Contains(strings.ToLower(string(body)), "system") {
 			useSystem = false
 			continue
 		}
 		if resp.StatusCode != http.StatusOK {
-			return "", useSystem, fmt.Errorf("HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
+			return "", "", useSystem, fmt.Errorf("HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
 		}
 		var parsed chatResponse
 		if err := json.Unmarshal(body, &parsed); err != nil {
-			return "", useSystem, err
+			return "", "", useSystem, err
 		}
 		if parsed.Error != nil {
-			return "", useSystem, fmt.Errorf("API error: %s", parsed.Error.Message)
+			return "", "", useSystem, fmt.Errorf("API error: %s", parsed.Error.Message)
 		}
 		if len(parsed.Choices) == 0 {
-			return "", useSystem, fmt.Errorf("empty choices")
+			return "", "", useSystem, fmt.Errorf("empty choices")
 		}
-		return parsed.Choices[0].Message.Content, useSystem, nil
+		msg := parsed.Choices[0].Message
+		return msg.Content, msg.ReasoningContent, useSystem, nil
 	}
-	return "", useSystem, fmt.Errorf("completion failed after fallback")
+	return "", "", useSystem, fmt.Errorf("completion failed after fallback")
 }
 
 func waitForHealth(cmd *exec.Cmd, baseURL string, timeout time.Duration) error {
@@ -465,8 +528,12 @@ func loadArenas(promptsDir, arenasFlag string) ([]string, error) {
 	return arenas, nil
 }
 
-func cacheKeyFor(model, llmsHash, promptHash string, trial, budget int, temp float64) string {
-	return sha256Hex(fmt.Sprintf("%s|%s|%s|%d|%d|%.2f", model, llmsHash, promptHash, trial, budget, temp))
+func cacheKeyFor(model, llmsHash, promptHash string, trial, budget int, temp float64, grammarHash string) string {
+	base := fmt.Sprintf("%s|%s|%s|%d|%d|%.2f", model, llmsHash, promptHash, trial, budget, temp)
+	if grammarHash != "" {
+		base += "|gbnf2=" + grammarHash
+	}
+	return sha256Hex(base)
 }
 
 func sha256Hex(s string) string {

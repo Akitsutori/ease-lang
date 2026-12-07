@@ -66,8 +66,38 @@ uv run --directory tests/challenge --offline python run_challenge.py `
   --ctx-size 10240
 ```
 
+### 4. Grammar-Constrained Decoding (GBNF) mit lokalen Modellen
+
+Mit `--grammar ease.gbnf` lassen sich lokale `llama.cpp`-Antworten in Turn 2 formal auf gültige EASE-Syntax einschränken:
+- Verhindert Klammer-Syntax (`{ ... }`, `;`) aus Python/Go/JS und erzwingt `end`-abgeschlossene Blöcke.
+- Ein Trie-DFA schließt reservierte Wörter, Built-ins, Stdlib-Module und typische Fremd-Keywords (`while`, `return`, `void`, `main`, `for_each` usw.) als Bezeichner aus.
+- Erzwingt exakte Built-in-/Stdlib-Aritäten sowie benannte `with`-Felder bei Records.
+
+Falls die Grammatik nach Sprach- oder Compiler-Änderungen neu erzeugt werden muss (aus dem Repo-Root):
+
+```powershell
+go run ./tests/benchmark/local/gen_gbnf/main.go
+```
+
+**Warum Two-Pass Reasoning -> GBNF?** Weil `llama-server.exe` mit `--reasoning on` läuft und ein direkt aktives GBNF-Constraint die `<think>`-Tokens unterdrückt bzw. mit dem Thinking-Format kollidiert, teilt `run_challenge.py` bei gesetztem `--grammar` Turn 2 automatisch in zwei Durchläufe:
+1. **Pass 2a (Unbeschränktes Denken):** Denkt frei innerhalb des `--budgets` (`reasoning_content`) und erzeugt Planungsnotizen.
+2. **Pass 2b (Strikte GBNF-Codegenerierung):** Übergibt die Planungsnotizen mit `chat_template_kwargs: {"enable_thinking": false}`, aktiver `ease.gbnf` und `stop: ["```"]`, sodass direkt syntaktisch valider EASE-Code ausgegeben wird.
+
+```powershell
+uv run --directory tests/challenge --offline python run_challenge.py `
+  --tag iter_gbnf `
+  --models "unsloth/gemma-4-26B-A4B-it-GGUF:UD-IQ4_XS,unsloth/Qwen3.8-27B-GGUF:UD-IQ4_XS" `
+  --budgets "512" `
+  --trials 1 `
+  --grammar ease.gbnf `
+  --ctx-size 10240
+```
+
+*(Akzeptiert sowohl Pfade relativ zum Repo-Root wie `ease.gbnf` als auch relativ zu `tests/challenge/` wie `../../ease.gbnf`.)*
+
 Wichtige Flags:
 - `--tag <name>`: Legt pro Evolution einen eigenen Ergebnisordner unter `tests/challenge/results/<tag>_<timestamp>/` an und speichert dort automatisch `llms_snapshot.txt` für den direkten Vorher/Nachher-Vergleich.
+- `--grammar <pfad>`: Aktiviert Two-Pass Reasoning -> GBNF in Turn 2 (nur mit `--lang ease`) und speichert eine Kopie als `grammar_snapshot.gbnf` im Ergebnisordner.
 - `--budgets 256,512`: Startet `llama-server.exe` pro `(Modell, Budget)` neu mit `--reasoning on --reasoning-format deepseek --reasoning-budget <N>` (weil `llama-server` das Per-Request-Feld im JSON-Body ignoriert) und prüft die exakten Thinking-Tokens über `/tokenize`.
 - `--budget-message "..."`: Optionaler Text beim Budget-Cutoff (Standard: leer, damit die Thinking-Token-Grenze exakt eingehalten wird).
 - `--ctx-size 10240`: Minimal-Setup (~5k `llms.txt` + ~0.5k Puzzle + Thinking + Code) mit `-ctk q8_0 -ctv q8_0` für 16 GB VRAM.
@@ -77,7 +107,7 @@ Wichtige Flags:
 
 1. **Turn 1:** `llms.txt` + `"Learn this programming language."`
 2. **Turn 2:** Puzzle-Text ([`puzzles/dusty_shed_d1.txt`](puzzles/dusty_shed_d1.txt)) + Aufforderung zu einer vollständigen, idiomatischen EASE-Lösung im ```` ```ease ... ``` ````-Block (ohne Tools, 1 Versuch, kein Compiler-Feedback).
-3. **Auswertung:** `ease.exe check --json`, `ease.exe ast --json` und `ease.exe run --json --ci` (Prüfung auf Beispielresultat `186276`). Alle Ergebnisse, `llms_snapshot.txt`, `.ease`-Dateien, Server-Logs und `report.md` landen unter `tests/challenge/results/<tag>_<timestamp>/` (gitignored).
+3. **Auswertung:** `ease.exe check --json`, `ease.exe ast --json` und `ease.exe run --json --ci` (Prüfung auf Beispielresultat `186276`). Alle Ergebnisse, `llms_snapshot.txt` (sowie `grammar_snapshot.gbnf` bei `--grammar`), `.ease`-Dateien, Server-Logs und `report.md` landen unter `tests/challenge/results/<tag>_<timestamp>/` (gitignored).
 
 ## Die 5 Bewertungskategorien
 

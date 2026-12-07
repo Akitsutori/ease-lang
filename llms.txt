@@ -56,9 +56,9 @@ to scale_grid g k returns grid of number
 end
 ```
 
-Branch (`if` / `else`): use sequential `if ... end` or `else` + newline + indented `if ... end` (NEVER `else if <cond>`, NEVER inline `if ... else ... end` expression inside `->`; call helper `to`: `nxt = for each in cur -> step_cell cur it`).
+Branch (`if`/`else`): use sequential `if ... end` or `else` + indented `if ... end` (NEVER `else if`, NEVER inline `if` inside `->`; extract helper `to` function).
 
-Loops (`for each in`, `loop`, `take`): item is always `it` (NEVER `for x in xs`, `loop xs`). Exit loop/take early with `-> stop` (exits ENTIRE loop; use `if` to skip). `-> end` exits void procedures only.
+Loops (`for each in`, `loop`, `take`): item is always `it` (no `for x in xs`, `loop xs`, or `while`). Conditional loops use `loop` + `if ... -> stop` (`-> stop` exits ENTIRE loop; skip via `if`); `-> end` exits void procedures only.
 ```ease
 for each in lines
   line = trim it
@@ -66,16 +66,24 @@ for each in lines
     acc = append acc line
   end
 end
+
+cur = s
+loop
+  if not (contains cur "  ")
+    -> stop
+  end
+  cur = replace cur "  " " "
+end
 ```
 
-Pattern match (`match`): placeholders `{...}`, `{...: N}`, `{<var>}`, `{<var>: N}`, `{<var> as number}`, `{<var> as <Union>}`, `'raw'` (unused `{<var>}` errors; use `{...}`). Text `match` needs `else -> <fallback>`. Sequence `match` (split lines first) drops non-matches:
+Pattern match (`match`): `{...}`, `{...: N}`, `{<var>}`, `{<var>: N}`, `{<var> as number}`, `{<var> as <Union>}`, `'raw'` (unused `{<var>}` errors; use `{...}`). Text `match` needs `else -> <fb>`. Sequence `match` (split lines) drops non-matches:
 ```ease
 valid = match lines
   "{id as BoxId}" -> id
 end
 ```
 
-Empty map vs multi-line blocks: an empty map `m = map of <V> by <K>` is ONE line with NO `end`! Multi-line `map`, `grid`, `with`, and `sequence of <Rec>` close with `end` and MUST be bound to `<var> = ...` first (NEVER placed directly after `->` or inside `fn (...)`):
+Empty vs multi-line blocks: empty `map of <V> by <K>` has NO `end`. Multi-line `map`, `grid`, `with`, `sequence of <Rec> with` end with `end` and bind `<var> = ...` (not inside `->` or `fn (...)`):
 ```ease
 empty_m = map of number by text
 
@@ -103,7 +111,7 @@ NO: commas inside multi-line `with ... end` (newlines only); NO `map of V by K w
 
 Scoping
 
-Params and globals are read-only inside `to`. Variables first assigned inside `if`/`for`/`loop`/`take`/`match` stay inside that block; initialize accumulators BEFORE the block. `ease test` and `import` skip top-level script statements (`x = 1`); share constants via `def` or declare fixtures inside `test`. Unused vars/imports or discarded non-void returns are TypeErrors.
+Params and globals are read-only inside `to` (copy `cur = x` before reassigning). Block locals stay inside `if`/`for`/`loop`/`take`/`match`; init accumulators BEFORE the block. `ease test`/`import` skip top-level assignments; share via `def` or put fixtures inside `test`. Unused vars/imports or ignored returns fail TypeError.
 ```ease
 import "./palette.ease" as palette
 
@@ -129,7 +137,7 @@ end
 
 Concurrency
 
-`swarm` maps in parallel on ONE line (outer vars read-only). `spawn <fn> <arg1> ...` MUST call a `to` function with args (never bare `spawn <fn>`). Inboxes hold up to 64 items (`put <ch> <val>`, `take <ch> ... end`, `close <ch>`). `network:fetch` and `network:send` automatically return `""` on HTTP >= 400 or error (`or <fb>` is ONLY for `as`, `get`, `load`).
+`swarm` maps in parallel on ONE line (outer vars read-only). `spawn <fn> <arg> ...` requires a `to` function with args. Inboxes hold 64 items (`put <ch> <val>`, `take <ch> ... end`, `close <ch>`). `network:fetch`/`send` return `""` on HTTP >= 400/error (`or <fb>` is ONLY for `as`, `get`, `load`).
 ```ease
 import network
 
@@ -162,14 +170,14 @@ end
 
 Expressions & One-Line Forms
 
-One-line projections (NO `end`, max one `->`, no newline after `->`; multi-line `for each` is a block statement and CANNOT be assigned to a variable — move branching into a helper `to` function; in nested `for each` loops, save outer `y = it.index` before the inner loop):
+One-line projections (bind `res = for each ...` then `-> res`, NEVER `-> for each`; max one `->`, NO `end`/newline; multi-line `for each` cannot be assigned — use helper `to` for branching; `.index` is ONLY on `it`, save `y = it.index` before inner loops):
 ```ease
 res = for each in <xs> -> <expr>
 nxt = for each in g -> next_cell g it
 -> res
 ```
 
-Single-line `with` & scalars (WITH commas, NO `end`; wrap scalars only after `,`). ALL record constructions — including module records (`screen.*`, `synth.melody`, `system.command`) — require named fields via `with` (NEVER positional `<Rec> a b`). Parenthesize `sequence ...` inside single-line `with`:
+Single-line `with` & scalars (WITH commas, NO `end`; wrap only after `,`). ALL record constructions — including module records (`screen.*`, `synth.melody`, `system.command`) — require `with` fields (NEVER `<Rec> a b`). Parenthesize `sequence ...` in single-line `with`:
 ```ease
 cmd = system.command with program = prog, args = args_list
 sc = screen.scene with background = bg, boxes = (sequence box), circles = (sequence circle)
@@ -188,7 +196,7 @@ update <xs> <pos> <val>
 kept = filter <xs> where <cond>
 ordered = sort <xs> [by <k1>, -<k2>]
 ```
-`filter` creates a NEW `1..M` sequence, re-indexing `it.index` to `1..M` (`filter (sequence 1, 2, 3) where it > 1` yields `2, 3` with `it.index` `1, 2`). Closed literal unions sort in declaration order (`"urgent"` < `"routine"` < `"low"`), NOT alphabetical.
+`filter` returns a new `1..M` sequence (`it.index` re-indexed `1..M`). Closed literal unions sort in declaration order (`"urgent"` < `"routine"` < `"low"`), NOT alphabetical.
 
 Casts, IO & Conditions:
 ```ease
@@ -210,8 +218,8 @@ Types: `number`, `text`, `<Def>`, `<mod>.<Def>`, `sequence/set/bag/grid/inbox of
 Containers (immutable writes: `<var> = <op> <x> ...`):
 `sequence`: `sequence a, b` or `sequence of <T>`. Read `first`/`last`, `get s i [or fb]`, `slice s a b`, `size`, `count s x`, `sum`, `avg`. Write `append`, `concat`, `update s i v`, `update recs [where c] with f = v`, `sort`. Loop `it`, `it.index`; SIMD `+ - * / %`.
 `set`: `set a, b`, `set of <T>`, `xs as set`. Read `size`, `contains`, `sort s` -> `sequence`. Write `include`, `exclude`, `merge`. Unordered (no `get`/`first`/`append`).
-`bag`: `bag a, b`, `bag of <T>`, `xs as bag`. Read `size`, `count b x`, `contains`, `sort b` -> `sequence`. Write `include`, `exclude`, `merge`. Unordered (no `keys`/`-it.count`/`append`).
-`map`: `map of <V> by <K>` (empty) or multi-line `map of <V> by <K> ... end`. Read `get m k [or fb]`, `contains`, `size`, `keys m` -> `set`, `m as bag/set`. Write `insert m k v` (new ONLY), `update m k v` (existing ONLY; guard `if contains m k`), `exclude`, `merge`, `sort m by -it.value` -> `.key`/`.value`. Loop `it.key`, `it.value` (projection -> `bag`; no `it.index`, `first m`, `m as sequence`, bare `sort m`).
+`bag`: `bag a, b`, `bag of <T>`, `xs as bag`. Read `size`, `count b x`, `contains`, `sum`, `sort b` -> `sequence`. Write `include`, `exclude`, `merge`. Unordered (no `keys`/`join`/`-it.count`/`append`).
+`map`: `map of <V> by <K>` (empty) or multi-line `... end`. Read `get m k [or fb]`, `contains`, `size`, `keys m` -> `set`, `m as bag/set` (`sum (m as bag)`). Write `insert m k v` (new ONLY), `update m k v` (existing ONLY; guard `contains`), `exclude`, `merge`, `sort m by -it.value` -> `.key`/`.value`. Loop `it.key`, `it.value`: `for each in m -> ...` yields unordered `bag` (`sort` it before `join`; `keys` takes `map` only; no `it.index`, `first m`, `m as sequence`, bare `sort m`).
 `grid`: `grid width w height h of 0` (dynamic) or `grid of <T> ... end` (static). Read `get g x y [or fb]`, `.width`, `.height`, `size`, `count`, `sum`, `avg`. Write `update g x y v`, `for each`/`swarm` -> `grid`, `filter` -> `sequence` of cells. Loop `it.x`, `it.y`, `it.value`; SIMD `+ - * / %`. No `json`/`csv`/`sort`/`with`.
 
 Reserved (FORBIDDEN as var/param/to; common traps first!):

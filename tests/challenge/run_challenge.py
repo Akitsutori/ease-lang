@@ -72,7 +72,7 @@ def stop_server(proc: subprocess.Popen[str]) -> None:
         proc.wait(timeout=5)
 
 
-def extract_code_block(content: str, lang: str) -> tuple[str | None, str]:
+def extract_code_block(content: str, lang: str, allow_raw: bool = False) -> tuple[str | None, str]:
     lang_match = re.search(rf"```{re.escape(lang)}\s*\r?\n(.*?)```", content, re.IGNORECASE | re.DOTALL)
     if lang_match:
         return lang_match.group(1).strip() + "\n", f"fenced_{lang}"
@@ -83,6 +83,12 @@ def extract_code_block(content: str, lang: str) -> tuple[str | None, str]:
     any_match = re.search(r"```[a-zA-Z0-9_-]*\s*\r?\n(.*?)```", content, re.DOTALL)
     if any_match:
         return any_match.group(1).strip() + "\n", "fenced_generic"
+    if allow_raw:
+        raw = content.strip()
+        if raw.endswith("```"):
+            raw = raw[:-3].rstrip()
+        if raw:
+            return raw + "\n", "gbnf_raw"
     return None, "missing"
 
 
@@ -372,6 +378,7 @@ def run_single_trial(
     temperature: float,
     max_tokens: int,
     budget_message: str,
+    grammar_text: str = "",
 ) -> dict[str, Any]:
     turn1_prompt = f"{llms_txt}\n\nLearn this programming language."
     turn1_max_tokens = max(512, (budget if budget > 0 else 512) + 256)
@@ -406,24 +413,80 @@ def run_single_trial(
         {"role": "user", "content": turn2_prompt},
     ]
 
-    t2_max_tokens = max_tokens + (budget if budget > 0 else 0)
-    t2_start = time.time()
-    t2_res = http_json(
-        f"{base_url}/v1/chat/completions",
-        {
-            "model": model,
-            "messages": messages,
-            "temperature": temperature,
-            "seed": seed,
-            "max_tokens": t2_max_tokens,
-        },
-        timeout=300,
-    )
-    t2_dt = time.time() - t2_start
-    t2_choice = t2_res["choices"][0]
-    t2_msg = t2_choice["message"]
-    t2_content = t2_msg.get("content") or ""
-    t2_reasoning = t2_msg.get("reasoning_content") or ""
+    if grammar_text:
+        pass1_max_tokens = (budget if budget > 0 else 512) + 128
+        t2a_start = time.time()
+        t2a_res = http_json(
+            f"{base_url}/v1/chat/completions",
+            {
+                "model": model,
+                "messages": messages,
+                "temperature": temperature,
+                "seed": seed,
+                "max_tokens": pass1_max_tokens,
+            },
+            timeout=300,
+        )
+        t2a_dt = time.time() - t2a_start
+        t2a_msg = t2a_res["choices"][0]["message"]
+        t2a_reasoning = t2a_msg.get("reasoning_content") or ""
+        t2a_content = t2a_msg.get("content") or ""
+        plan_notes = (t2a_reasoning.strip() or t2a_content.strip())[:4000]
+
+        pass2_prompt = (
+            f"{puzzle_txt.strip()}\n\n"
+            "Write a complete, standalone, idiomatic EASE solution for this Dusty Shed puzzle "
+            "that runs on the example list in the puzzle text and outputs the result."
+        )
+        if plan_notes:
+            pass2_prompt += f"\n\n## Planning Notes\n{plan_notes}"
+        pass2_prompt += "\n\nNow output ONLY the final valid Ease program conforming to the grammar. Stop immediately after the final 'end'."
+        pass2_messages = [
+            messages[0],
+            messages[1],
+            {"role": "user", "content": pass2_prompt},
+        ]
+
+        t2b_start = time.time()
+        t2_res = http_json(
+            f"{base_url}/v1/chat/completions",
+            {
+                "model": model,
+                "messages": pass2_messages,
+                "temperature": temperature,
+                "seed": seed,
+                "max_tokens": max_tokens,
+                "grammar": grammar_text,
+                "stop": ["```"],
+                "chat_template_kwargs": {"enable_thinking": False},
+            },
+            timeout=300,
+        )
+        t2_dt = t2a_dt + (time.time() - t2b_start)
+        t2_choice = t2_res["choices"][0]
+        t2_msg = t2_choice["message"]
+        t2_content = t2_msg.get("content") or ""
+        t2_reasoning = t2a_reasoning
+    else:
+        t2_max_tokens = max_tokens + (budget if budget > 0 else 0)
+        t2_start = time.time()
+        t2_res = http_json(
+            f"{base_url}/v1/chat/completions",
+            {
+                "model": model,
+                "messages": messages,
+                "temperature": temperature,
+                "seed": seed,
+                "max_tokens": t2_max_tokens,
+            },
+            timeout=300,
+        )
+        t2_dt = time.time() - t2_start
+        t2_choice = t2_res["choices"][0]
+        t2_msg = t2_choice["message"]
+        t2_content = t2_msg.get("content") or ""
+        t2_reasoning = t2_msg.get("reasoning_content") or ""
+
     t2_reasoning_tokens = count_tokens(base_url, t2_reasoning)
     t2_content_tokens = count_tokens(base_url, t2_content)
     msg_tokens = count_tokens(base_url, budget_message) if budget_message else 0
@@ -568,6 +631,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--budget-message", default="", help="Optional message injected when reasoning budget is exhausted")
     parser.add_argument("--startup-timeout", type=int, default=None, help="Seconds to wait for llama-server /health (default: 1800 with --allow-download, else 180)")
     parser.add_argument("--allow-download", action="store_true", help="Allow llama-server to download missing models")
+    parser.add_argument("--grammar", type=Path, default=None, help="Optional GBNF grammar file for EASE Turn 2 (enables Two-Pass Reasoning -> GBNF)")
     parser.add_argument("--out-dir", type=Path, default=None, help="Output directory for run artifacts")
     return parser.parse_args(argv)
 
@@ -583,6 +647,24 @@ def main(argv: list[str] | None = None) -> int:
         if not path.exists():
             print(f"ERROR: Missing {label} at {path}", file=sys.stderr)
             return 1
+
+    grammar_path: Path | None = None
+    grammar_text = ""
+    grammar_sha = ""
+    if args.grammar is not None:
+        if args.lang != "ease":
+            print("ERROR: --grammar is only supported with --lang ease", file=sys.stderr)
+            return 1
+        grammar_path = args.grammar
+        if not grammar_path.is_absolute() and not grammar_path.exists():
+            candidate = REPO_ROOT / grammar_path
+            if candidate.exists():
+                grammar_path = candidate
+        if not grammar_path.exists():
+            print(f"ERROR: Missing grammar file at {args.grammar}", file=sys.stderr)
+            return 1
+        grammar_text = grammar_path.read_text(encoding="utf-8")
+        grammar_sha = hashlib.sha256(grammar_text.encode("utf-8")).hexdigest()
 
     llms_txt = ""
     llms_sha = ""
@@ -601,6 +683,8 @@ def main(argv: list[str] | None = None) -> int:
     out_dir.mkdir(parents=True, exist_ok=True)
     if args.lang == "ease":
         (out_dir / "llms_snapshot.txt").write_text(llms_txt, encoding="utf-8")
+    if grammar_text:
+        (out_dir / "grammar_snapshot.gbnf").write_text(grammar_text, encoding="utf-8")
 
     models = [m.strip() for m in args.models.split(",") if m.strip()]
     budgets = [int(b.strip()) for b in args.budgets.split(",") if b.strip()]
@@ -614,6 +698,8 @@ def main(argv: list[str] | None = None) -> int:
         "llms_chars": llms_chars,
         "llms_under_16k": llms_chars < 16000,
         "llms_sha256": llms_sha,
+        "grammar_path": str(grammar_path) if grammar_path else None,
+        "grammar_sha256": grammar_sha,
         "puzzle_path": str(args.puzzle),
         "expected": args.expected,
         "ctx_size": args.ctx_size,
@@ -683,9 +769,10 @@ def main(argv: list[str] | None = None) -> int:
                                 temperature=args.temperature,
                                 max_tokens=args.max_tokens,
                                 budget_message=args.budget_message,
+                                grammar_text=grammar_text,
                             )
                         rec["slug"] = slug
-                        code, ext_kind = extract_code_block(rec["turn2"]["content"], args.lang)
+                        code, ext_kind = extract_code_block(rec["turn2"]["content"], args.lang, allow_raw=bool(grammar_text))
                         rec["extraction_kind"] = ext_kind
 
                         if code is not None:
