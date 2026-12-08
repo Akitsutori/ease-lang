@@ -12,8 +12,8 @@ dquote-char ::= [^"\n\\{] | "\\" ["\\nrt{}] | "{" [^}\n]* "}"
 squote-str ::= "'" [^'\n]* "'"
 string-lit ::= dquote-str | squote-str
 
-# Top-level items
-top-item ::= import-decl | def-decl | func-decl | test-block | say-stmt | std-proc-stmt | lhs-stmt
+# Top-level items (strictly keyword-started)
+top-item ::= import-decl | def-decl | func-decl | test-block | step-block
 
 import-decl ::= "import " (std-mod | string-lit " as " lhs-ident) "\n"
 std-mod     ::= "random" | "screen" | "network" | "synth" | "system"
@@ -26,11 +26,12 @@ def-rhs    ::= union-rhs | domain-rhs | const-rhs
 union-rhs  ::= union-atom (" | " union-atom)+
 union-atom ::= string-lit | number-lit | var-ref | std-type
 domain-rhs ::= "number " num-cmp " " term-expr (" " ("and" | "or") " " num-cmp " " term-expr)?
-const-rhs  ::= expr
+const-rhs  ::= string-lit | "-"? number-lit | "(" expr ")" | var-ref | std-val
 
-func-decl ::= "to " lhs-ident (" " lhs-ident)* (" returns " type-expr)? "\n" stmt-line* "end\n"
+func-decl ::= "to " lhs-ident ((" " lhs-ident) ((" " lhs-ident) ((" " lhs-ident) ((" " lhs-ident) ((" " lhs-ident) (" " lhs-ident)?)?)?)?)?)? (" returns " type-expr)? "\n" stmt-line* "end\n"
 
-test-block ::= "test " string-lit "\n" stmt-line* "end\n"
+test-block ::= "test " string-lit "\n" ("\n" | indent (expect-stmt | stmt-body))* "end\n"
+step-block ::= "step " dquote-str "\n" ("\n" | indent (step-expect-stmt | stmt-body))+ "end\n"
 
 # Types (forbids bare 'grid', 'map', 'void', and 'sequence of map')
 std-type  ::= "network.network" | "network.http_request" | "network.http_response" | "network.tcp_client" | "screen.screen" | "screen.event" | "screen.event_kind" | "screen.fps_mode" | "screen.circle" | "screen.box" | "screen.line" | "screen.triangle" | "screen.label" | "screen.shape" | "screen.drawable" | "screen.scene" | "screen.frame_state" | "synth.melody" | "synth.wave_kind" | "synth.repeat_mode" | "system.command" | "system.process_report"
@@ -41,14 +42,14 @@ key-type  ::= "number" | "text" | std-type | var-ref
 
 # Statements inside blocks
 stmt-line ::= "\n" | indent stmt-body
-stmt-body ::= if-stmt | for-block | loop-stmt | take-stmt | match-stmt | spawn-stmt | put-stmt | close-stmt | say-stmt | save-stmt | expect-stmt | return-stmt | std-proc-stmt | lhs-stmt
+stmt-body ::= if-stmt | for-block | loop-stmt | take-stmt | match-stmt | spawn-stmt | put-stmt | close-stmt | say-stmt | save-stmt | return-stmt | std-proc-stmt | lhs-stmt
 
 if-stmt   ::= "if " expr (" -> " ("end" | "stop" | expr) "\n" | "\n" stmt-line* (indent "else\n" stmt-line*)? indent "end\n")
 for-block ::= "for each in " expr "\n" stmt-line* indent "end\n"
 loop-stmt ::= "loop\n" stmt-line* indent "end\n"
 take-stmt ::= "take " expr "\n" stmt-line* indent "end\n"
 
-match-stmt ::= "match " expr "\n" match-arm+ indent "else" (" -> " expr "\n" | "\n" stmt-line*) indent "end\n"
+match-stmt ::= "match " expr "\n" match-arm+ (indent "else" (" -> " expr "\n" | "\n" stmt-line*))? indent "end\n"
 match-arm  ::= indent string-lit (" -> " expr "\n" | "\n" stmt-line*)
 
 spawn-stmt  ::= "spawn " lhs-ident (":" field-ident)? (" " arg)+ "\n"
@@ -56,7 +57,8 @@ put-stmt    ::= "put " arg " " arg "\n"
 close-stmt  ::= "close " expr "\n"
 say-stmt    ::= "say " expr "\n"
 save-stmt   ::= "save " arg " " arg (" as " ("text" | "json" | "csv" | "bytes"))? "\n"
-expect-stmt ::= "expect " expr (" is error")? "\n"
+expect-stmt      ::= "expect " expr (" is " ("not ")? "error")? "\n"
+step-expect-stmt ::= "expect " expr "\n"
 return-stmt ::= "-> " ("end" | "stop" | expr) "\n"
 
 std-proc-stmt ::= "network:reply_text " arg " " arg " " arg "\n" | "network:reply_json " arg " " arg " " arg "\n" | "network:tcp_send " arg " " arg "\n" | "screen:open " arg " " arg "\n" | "screen:clear " arg " " arg "\n" | "screen:draw " arg " " arg "\n" | "synth:play " arg "\n" | "synth:stop\n" | "system:exit " arg "\n" | "system:remove " arg "\n"
@@ -68,9 +70,9 @@ rhs-block  ::= map-block | grid-block | with-block | seq-rec-block | match-rhs-b
 
 map-block       ::= "map of " type-expr " by " key-type "\n" (indent expr " -> " expr "\n")+ indent "end\n"
 grid-block      ::= "grid of " elem-type "\n" (indent arg (" " arg)* "\n")+ indent "end\n"
-with-block      ::= (std-type | var-ref) " with\n" (indent field-ident " = " expr ",\n")* indent field-ident " = " expr "\n" indent "end\n"
+with-block      ::= (std-type | var-ref) " with\n" (indent field-ident " = " expr "\n")+ indent "end\n"
 seq-rec-block   ::= "sequence of " (std-type | var-ref) " with\n" (indent field-assign (", " field-assign)* "\n")+ indent "end\n"
-match-rhs-block ::= "match " expr "\n" match-arm+ indent "else -> " expr "\n" indent "end\n"
+match-rhs-block ::= "match " expr "\n" match-arm+ (indent "else -> " expr "\n")? indent "end\n"
 
 projection-expr ::= ("swarm ")? "for each in " expr " -> " expr "\n"
 
@@ -80,7 +82,7 @@ expr-tail ::= " " binop " " term-expr | " is " ("not " ("error" | term-expr) | "
 binop     ::= "+" | "-" | "*" | "/" | "%" | "<=" | ">=" | "<" | ">" | "and" | "or"
 num-cmp   ::= "<=" | ">=" | "<" | ">"
 
-cast-target   ::= "json" | "csv" | "bytes" | "set" (" of " elem-type)? | "bag" (" of " elem-type)? | type-expr
+cast-target   ::= "json" | "csv" | "bytes" | type-expr
 field-assigns ::= field-assign (", " field-assign)*
 field-assign  ::= field-ident " = " term-expr (" " ("+" | "-" | "*" | "/") " " term-expr)*
 
@@ -98,7 +100,7 @@ builtin-1    ::= "ask" | "size" | "type" | "abs" | "floor" | "round" | "upper" |
 builtin-2    ::= "count" | "range" | "append" | "concat" | "include" | "exclude" | "merge" | "split" | "join" | "contains" | "min" | "max"
 builtin-3    ::= "insert" | "replace" | "slice"
 
-std-val-call ::= "random:roll " arg " " arg | "random:pick " arg | "random:shuffle " arg | "network:fetch " arg " " arg | "network:send " arg " " arg " " arg | "network:serve_http " arg " " arg | "network:serve_tcp " arg " " arg | "screen:present " arg " " arg | "screen:show " arg | "system:run " arg
+std-val-call ::= "random:roll " arg " " arg | "random:pick " arg | "random:shuffle " arg | "network:fetch " arg " " arg | "network:send " arg " " arg " " arg | "network:serve_http " arg " " arg | "network:serve_tcp " arg " " arg | "screen:present " arg " " arg | "screen:show " arg | "system:run " arg | "system:now" | "system:clock"
 
 container-expr ::= ("sequence" | "set" | "bag") (" of " elem-type | " " arg (", " "\n"? " "* arg)*) | "map of " type-expr " by " key-type | "grid width " arg " height " arg " of " arg | "inbox of " type-expr
 
@@ -113,7 +115,7 @@ var-ref     ::= ("it" | lhs-ident) ("." field-ident)*
 arg         ::= "-"? (number-lit | string-lit | paren-expr | std-val | std-type | var-ref)
 
 # Excluded keyword/builtin DFA for variable & function identifiers
-lhs-ident ::= "N" lhs-ident-n1 | "a" lhs-ident-n5 | "b" lhs-ident-n20 | "c" lhs-ident-n31 | "d" lhs-ident-n55 | "e" lhs-ident-n67 | "f" lhs-ident-n101 | "g" lhs-ident-n137 | "i" lhs-ident-n143 | "j" lhs-ident-n165 | "k" lhs-ident-n169 | "l" lhs-ident-n173 | "m" lhs-ident-n187 | "n" lhs-ident-n202 | "o" lhs-ident-n220 | "p" lhs-ident-n223 | "r" lhs-ident-n226 | "s" lhs-ident-n249 | "t" lhs-ident-n301 | "u" lhs-ident-n319 | "v" lhs-ident-n328 | "w" lhs-ident-n334 | [A-MO-Z_hqx-z] id-tail
+lhs-ident ::= "N" lhs-ident-n1 | "a" lhs-ident-n5 | "b" lhs-ident-n20 | "c" lhs-ident-n31 | "d" lhs-ident-n55 | "e" lhs-ident-n67 | "f" lhs-ident-n101 | "g" lhs-ident-n137 | "i" lhs-ident-n143 | "j" lhs-ident-n165 | "k" lhs-ident-n169 | "l" lhs-ident-n173 | "m" lhs-ident-n187 | "n" lhs-ident-n202 | "o" lhs-ident-n220 | "p" lhs-ident-n223 | "r" lhs-ident-n226 | "s" lhs-ident-n249 | "t" lhs-ident-n303 | "u" lhs-ident-n321 | "v" lhs-ident-n330 | "w" lhs-ident-n336 | [A-MO-Z_hqx-z] id-tail
 lhs-ident-n1 ::= ("o" lhs-ident-n2 | [0-9A-Z_a-np-z] id-tail)?
 lhs-ident-n2 ::= ("n" lhs-ident-n3 | [0-9A-Z_a-mo-z] id-tail)?
 lhs-ident-n3 ::= ("e" lhs-ident-n4 | [0-9A-Z_a-df-z] id-tail)?
@@ -362,7 +364,7 @@ lhs-ident-n245 ::= ("u" lhs-ident-n246 | [0-9A-Z_a-tv-z] id-tail)?
 lhs-ident-n246 ::= ("n" lhs-ident-n247 | [0-9A-Z_a-mo-z] id-tail)?
 lhs-ident-n247 ::= ("d" lhs-ident-n248 | [0-9A-Z_a-ce-z] id-tail)?
 lhs-ident-n248 ::= [0-9A-Z_a-z] id-tail
-lhs-ident-n249 ::= ("a" lhs-ident-n250 | "c" lhs-ident-n254 | "e" lhs-ident-n259 | "i" lhs-ident-n267 | "l" lhs-ident-n270 | "o" lhs-ident-n274 | "p" lhs-ident-n277 | "t" lhs-ident-n284 | "u" lhs-ident-n287 | "w" lhs-ident-n289 | "y" lhs-ident-n293 | [0-9A-Z_bdf-hjkmnq-svxz] id-tail)?
+lhs-ident-n249 ::= ("a" lhs-ident-n250 | "c" lhs-ident-n254 | "e" lhs-ident-n259 | "i" lhs-ident-n267 | "l" lhs-ident-n270 | "o" lhs-ident-n274 | "p" lhs-ident-n277 | "t" lhs-ident-n284 | "u" lhs-ident-n289 | "w" lhs-ident-n291 | "y" lhs-ident-n295 | [0-9A-Z_bdf-hjkmnq-svxz] id-tail)?
 lhs-ident-n250 ::= ("v" lhs-ident-n251 | "y" lhs-ident-n253 | [0-9A-Z_a-uwxz] id-tail)?
 lhs-ident-n251 ::= ("e" lhs-ident-n252 | [0-9A-Z_a-df-z] id-tail)?
 lhs-ident-n252 ::= [0-9A-Z_a-z] id-tail
@@ -397,78 +399,75 @@ lhs-ident-n280 ::= [0-9A-Z_a-z] id-tail
 lhs-ident-n281 ::= ("i" lhs-ident-n282 | [0-9A-Z_a-hj-z] id-tail)?
 lhs-ident-n282 ::= ("t" lhs-ident-n283 | [0-9A-Z_a-su-z] id-tail)?
 lhs-ident-n283 ::= [0-9A-Z_a-z] id-tail
-lhs-ident-n284 ::= ("o" lhs-ident-n285 | [0-9A-Z_a-np-z] id-tail)?
+lhs-ident-n284 ::= ("e" lhs-ident-n285 | "o" lhs-ident-n287 | [0-9A-Z_a-df-np-z] id-tail)?
 lhs-ident-n285 ::= ("p" lhs-ident-n286 | [0-9A-Z_a-oq-z] id-tail)?
 lhs-ident-n286 ::= [0-9A-Z_a-z] id-tail
-lhs-ident-n287 ::= ("m" lhs-ident-n288 | [0-9A-Z_a-ln-z] id-tail)?
+lhs-ident-n287 ::= ("p" lhs-ident-n288 | [0-9A-Z_a-oq-z] id-tail)?
 lhs-ident-n288 ::= [0-9A-Z_a-z] id-tail
-lhs-ident-n289 ::= ("a" lhs-ident-n290 | [0-9A-Z_b-z] id-tail)?
-lhs-ident-n290 ::= ("r" lhs-ident-n291 | [0-9A-Z_a-qs-z] id-tail)?
-lhs-ident-n291 ::= ("m" lhs-ident-n292 | [0-9A-Z_a-ln-z] id-tail)?
-lhs-ident-n292 ::= [0-9A-Z_a-z] id-tail
-lhs-ident-n293 ::= ("n" lhs-ident-n294 | "s" lhs-ident-n297 | [0-9A-Z_a-mo-rt-z] id-tail)?
-lhs-ident-n294 ::= ("t" lhs-ident-n295 | [0-9A-Z_a-su-z] id-tail)?
-lhs-ident-n295 ::= ("h" lhs-ident-n296 | [0-9A-Z_a-gi-z] id-tail)?
-lhs-ident-n296 ::= [0-9A-Z_a-z] id-tail
-lhs-ident-n297 ::= ("t" lhs-ident-n298 | [0-9A-Z_a-su-z] id-tail)?
-lhs-ident-n298 ::= ("e" lhs-ident-n299 | [0-9A-Z_a-df-z] id-tail)?
-lhs-ident-n299 ::= ("m" lhs-ident-n300 | [0-9A-Z_a-ln-z] id-tail)?
-lhs-ident-n300 ::= [0-9A-Z_a-z] id-tail
-lhs-ident-n301 ::= ("a" lhs-ident-n302 | "e" lhs-ident-n305 | "o" lhs-ident-n310 | "r" lhs-ident-n311 | "y" lhs-ident-n316 | [0-9A-Z_b-df-npqs-xz] id-tail)?
-lhs-ident-n302 ::= ("k" lhs-ident-n303 | [0-9A-Z_a-jl-z] id-tail)?
-lhs-ident-n303 ::= ("e" lhs-ident-n304 | [0-9A-Z_a-df-z] id-tail)?
-lhs-ident-n304 ::= [0-9A-Z_a-z] id-tail
-lhs-ident-n305 ::= ("s" lhs-ident-n306 | "x" lhs-ident-n308 | [0-9A-Z_a-rt-wyz] id-tail)?
-lhs-ident-n306 ::= ("t" lhs-ident-n307 | [0-9A-Z_a-su-z] id-tail)?
-lhs-ident-n307 ::= [0-9A-Z_a-z] id-tail
+lhs-ident-n289 ::= ("m" lhs-ident-n290 | [0-9A-Z_a-ln-z] id-tail)?
+lhs-ident-n290 ::= [0-9A-Z_a-z] id-tail
+lhs-ident-n291 ::= ("a" lhs-ident-n292 | [0-9A-Z_b-z] id-tail)?
+lhs-ident-n292 ::= ("r" lhs-ident-n293 | [0-9A-Z_a-qs-z] id-tail)?
+lhs-ident-n293 ::= ("m" lhs-ident-n294 | [0-9A-Z_a-ln-z] id-tail)?
+lhs-ident-n294 ::= [0-9A-Z_a-z] id-tail
+lhs-ident-n295 ::= ("n" lhs-ident-n296 | "s" lhs-ident-n299 | [0-9A-Z_a-mo-rt-z] id-tail)?
+lhs-ident-n296 ::= ("t" lhs-ident-n297 | [0-9A-Z_a-su-z] id-tail)?
+lhs-ident-n297 ::= ("h" lhs-ident-n298 | [0-9A-Z_a-gi-z] id-tail)?
+lhs-ident-n298 ::= [0-9A-Z_a-z] id-tail
+lhs-ident-n299 ::= ("t" lhs-ident-n300 | [0-9A-Z_a-su-z] id-tail)?
+lhs-ident-n300 ::= ("e" lhs-ident-n301 | [0-9A-Z_a-df-z] id-tail)?
+lhs-ident-n301 ::= ("m" lhs-ident-n302 | [0-9A-Z_a-ln-z] id-tail)?
+lhs-ident-n302 ::= [0-9A-Z_a-z] id-tail
+lhs-ident-n303 ::= ("a" lhs-ident-n304 | "e" lhs-ident-n307 | "o" lhs-ident-n312 | "r" lhs-ident-n313 | "y" lhs-ident-n318 | [0-9A-Z_b-df-npqs-xz] id-tail)?
+lhs-ident-n304 ::= ("k" lhs-ident-n305 | [0-9A-Z_a-jl-z] id-tail)?
+lhs-ident-n305 ::= ("e" lhs-ident-n306 | [0-9A-Z_a-df-z] id-tail)?
+lhs-ident-n306 ::= [0-9A-Z_a-z] id-tail
+lhs-ident-n307 ::= ("s" lhs-ident-n308 | "x" lhs-ident-n310 | [0-9A-Z_a-rt-wyz] id-tail)?
 lhs-ident-n308 ::= ("t" lhs-ident-n309 | [0-9A-Z_a-su-z] id-tail)?
 lhs-ident-n309 ::= [0-9A-Z_a-z] id-tail
-lhs-ident-n310 ::= [0-9A-Z_a-z] id-tail
-lhs-ident-n311 ::= ("i" lhs-ident-n312 | "u" lhs-ident-n314 | [0-9A-Z_a-hj-tv-z] id-tail)?
-lhs-ident-n312 ::= ("m" lhs-ident-n313 | [0-9A-Z_a-ln-z] id-tail)?
-lhs-ident-n313 ::= [0-9A-Z_a-z] id-tail
-lhs-ident-n314 ::= ("e" lhs-ident-n315 | [0-9A-Z_a-df-z] id-tail)?
+lhs-ident-n310 ::= ("t" lhs-ident-n311 | [0-9A-Z_a-su-z] id-tail)?
+lhs-ident-n311 ::= [0-9A-Z_a-z] id-tail
+lhs-ident-n312 ::= [0-9A-Z_a-z] id-tail
+lhs-ident-n313 ::= ("i" lhs-ident-n314 | "u" lhs-ident-n316 | [0-9A-Z_a-hj-tv-z] id-tail)?
+lhs-ident-n314 ::= ("m" lhs-ident-n315 | [0-9A-Z_a-ln-z] id-tail)?
 lhs-ident-n315 ::= [0-9A-Z_a-z] id-tail
-lhs-ident-n316 ::= ("p" lhs-ident-n317 | [0-9A-Z_a-oq-z] id-tail)?
-lhs-ident-n317 ::= ("e" lhs-ident-n318 | [0-9A-Z_a-df-z] id-tail)?
-lhs-ident-n318 ::= [0-9A-Z_a-z] id-tail
-lhs-ident-n319 ::= ("p" lhs-ident-n320 | [0-9A-Z_a-oq-z] id-tail)?
-lhs-ident-n320 ::= ("d" lhs-ident-n321 | "p" lhs-ident-n325 | [0-9A-Z_a-ce-oq-z] id-tail)?
-lhs-ident-n321 ::= ("a" lhs-ident-n322 | [0-9A-Z_b-z] id-tail)?
-lhs-ident-n322 ::= ("t" lhs-ident-n323 | [0-9A-Z_a-su-z] id-tail)?
-lhs-ident-n323 ::= ("e" lhs-ident-n324 | [0-9A-Z_a-df-z] id-tail)?
-lhs-ident-n324 ::= [0-9A-Z_a-z] id-tail
+lhs-ident-n316 ::= ("e" lhs-ident-n317 | [0-9A-Z_a-df-z] id-tail)?
+lhs-ident-n317 ::= [0-9A-Z_a-z] id-tail
+lhs-ident-n318 ::= ("p" lhs-ident-n319 | [0-9A-Z_a-oq-z] id-tail)?
+lhs-ident-n319 ::= ("e" lhs-ident-n320 | [0-9A-Z_a-df-z] id-tail)?
+lhs-ident-n320 ::= [0-9A-Z_a-z] id-tail
+lhs-ident-n321 ::= ("p" lhs-ident-n322 | [0-9A-Z_a-oq-z] id-tail)?
+lhs-ident-n322 ::= ("d" lhs-ident-n323 | "p" lhs-ident-n327 | [0-9A-Z_a-ce-oq-z] id-tail)?
+lhs-ident-n323 ::= ("a" lhs-ident-n324 | [0-9A-Z_b-z] id-tail)?
+lhs-ident-n324 ::= ("t" lhs-ident-n325 | [0-9A-Z_a-su-z] id-tail)?
 lhs-ident-n325 ::= ("e" lhs-ident-n326 | [0-9A-Z_a-df-z] id-tail)?
-lhs-ident-n326 ::= ("r" lhs-ident-n327 | [0-9A-Z_a-qs-z] id-tail)?
-lhs-ident-n327 ::= [0-9A-Z_a-z] id-tail
-lhs-ident-n328 ::= ("a" lhs-ident-n329 | "o" lhs-ident-n331 | [0-9A-Z_b-np-z] id-tail)?
-lhs-ident-n329 ::= ("r" lhs-ident-n330 | [0-9A-Z_a-qs-z] id-tail)?
-lhs-ident-n330 ::= [0-9A-Z_a-z] id-tail
-lhs-ident-n331 ::= ("i" lhs-ident-n332 | [0-9A-Z_a-hj-z] id-tail)?
-lhs-ident-n332 ::= ("d" lhs-ident-n333 | [0-9A-Z_a-ce-z] id-tail)?
-lhs-ident-n333 ::= [0-9A-Z_a-z] id-tail
-lhs-ident-n334 ::= ("h" lhs-ident-n335 | "i" lhs-ident-n342 | [0-9A-Z_a-gj-z] id-tail)?
-lhs-ident-n335 ::= ("e" lhs-ident-n336 | "i" lhs-ident-n339 | [0-9A-Z_a-df-hj-z] id-tail)?
-lhs-ident-n336 ::= ("r" lhs-ident-n337 | [0-9A-Z_a-qs-z] id-tail)?
-lhs-ident-n337 ::= ("e" lhs-ident-n338 | [0-9A-Z_a-df-z] id-tail)?
-lhs-ident-n338 ::= [0-9A-Z_a-z] id-tail
-lhs-ident-n339 ::= ("l" lhs-ident-n340 | [0-9A-Z_a-km-z] id-tail)?
-lhs-ident-n340 ::= ("e" lhs-ident-n341 | [0-9A-Z_a-df-z] id-tail)?
-lhs-ident-n341 ::= [0-9A-Z_a-z] id-tail
-lhs-ident-n342 ::= ("t" lhs-ident-n343 | [0-9A-Z_a-su-z] id-tail)?
-lhs-ident-n343 ::= ("h" lhs-ident-n344 | [0-9A-Z_a-gi-z] id-tail)?
-lhs-ident-n344 ::= [0-9A-Z_a-z] id-tail
+lhs-ident-n326 ::= [0-9A-Z_a-z] id-tail
+lhs-ident-n327 ::= ("e" lhs-ident-n328 | [0-9A-Z_a-df-z] id-tail)?
+lhs-ident-n328 ::= ("r" lhs-ident-n329 | [0-9A-Z_a-qs-z] id-tail)?
+lhs-ident-n329 ::= [0-9A-Z_a-z] id-tail
+lhs-ident-n330 ::= ("a" lhs-ident-n331 | "o" lhs-ident-n333 | [0-9A-Z_b-np-z] id-tail)?
+lhs-ident-n331 ::= ("r" lhs-ident-n332 | [0-9A-Z_a-qs-z] id-tail)?
+lhs-ident-n332 ::= [0-9A-Z_a-z] id-tail
+lhs-ident-n333 ::= ("i" lhs-ident-n334 | [0-9A-Z_a-hj-z] id-tail)?
+lhs-ident-n334 ::= ("d" lhs-ident-n335 | [0-9A-Z_a-ce-z] id-tail)?
+lhs-ident-n335 ::= [0-9A-Z_a-z] id-tail
+lhs-ident-n336 ::= ("h" lhs-ident-n337 | "i" lhs-ident-n344 | [0-9A-Z_a-gj-z] id-tail)?
+lhs-ident-n337 ::= ("e" lhs-ident-n338 | "i" lhs-ident-n341 | [0-9A-Z_a-df-hj-z] id-tail)?
+lhs-ident-n338 ::= ("r" lhs-ident-n339 | [0-9A-Z_a-qs-z] id-tail)?
+lhs-ident-n339 ::= ("e" lhs-ident-n340 | [0-9A-Z_a-df-z] id-tail)?
+lhs-ident-n340 ::= [0-9A-Z_a-z] id-tail
+lhs-ident-n341 ::= ("l" lhs-ident-n342 | [0-9A-Z_a-km-z] id-tail)?
+lhs-ident-n342 ::= ("e" lhs-ident-n343 | [0-9A-Z_a-df-z] id-tail)?
+lhs-ident-n343 ::= [0-9A-Z_a-z] id-tail
+lhs-ident-n344 ::= ("t" lhs-ident-n345 | [0-9A-Z_a-su-z] id-tail)?
+lhs-ident-n345 ::= ("h" lhs-ident-n346 | [0-9A-Z_a-gi-z] id-tail)?
+lhs-ident-n346 ::= [0-9A-Z_a-z] id-tail
 
-# Field identifiers (excludes 'end', 'else', and 'index')
-field-ident ::= "e" field-ident-n1 | "i" field-ident-n7 | [A-Z_a-dfhj-z] id-tail
+# Field identifiers (excludes only 'end' and 'else')
+field-ident ::= "e" field-ident-n1 | [A-Z_a-df-z] id-tail
 field-ident-n1 ::= ("l" field-ident-n2 | "n" field-ident-n5 | [0-9A-Z_a-kmo-z] id-tail)?
 field-ident-n2 ::= ("s" field-ident-n3 | [0-9A-Z_a-rt-z] id-tail)?
 field-ident-n3 ::= ("e" field-ident-n4 | [0-9A-Z_a-df-z] id-tail)?
 field-ident-n4 ::= [0-9A-Z_a-z] id-tail
 field-ident-n5 ::= ("d" field-ident-n6 | [0-9A-Z_a-ce-z] id-tail)?
 field-ident-n6 ::= [0-9A-Z_a-z] id-tail
-field-ident-n7 ::= ("n" field-ident-n8 | [0-9A-Z_a-mo-z] id-tail)?
-field-ident-n8 ::= ("d" field-ident-n9 | [0-9A-Z_a-ce-z] id-tail)?
-field-ident-n9 ::= ("e" field-ident-n10 | [0-9A-Z_a-df-z] id-tail)?
-field-ident-n10 ::= ("x" field-ident-n11 | [0-9A-Z_a-wy-z] id-tail)?
-field-ident-n11 ::= [0-9A-Z_a-z] id-tail

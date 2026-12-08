@@ -478,6 +478,8 @@ var internalStdlibBuiltins = map[string]string{
 	"sys_exit":       "system:exit",
 	"sys_remove":     "system:remove",
 	"sys_run":        "system:run",
+	"sys_now":        "system:now",
+	"sys_clock":      "system:clock",
 }
 
 func (v *typeValidator) voidBuiltinCallName(e Expr) (string, bool) {

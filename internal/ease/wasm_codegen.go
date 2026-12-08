@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"sort"
+	"strings"
 )
 
 func (wc *wasmCompiler) allocLocal(t byte) uint32 {
@@ -494,6 +495,85 @@ func (wc *wasmCompiler) emitStmt(c *wasmCodeBuf, st Stmt) error {
 			return wc.emitCallExpr(c, s.Call)
 		}
 		return nil
+
+	case *StepBlock:
+		return wc.emitStepBlock(c, s)
+	}
+	return nil
+}
+
+func (wc *wasmCompiler) sourceLineText(line int) string {
+	if line <= 0 || wc.source == "" {
+		return ""
+	}
+	lines := strings.Split(strings.ReplaceAll(wc.source, "\r\n", "\n"), "\n")
+	if line > len(lines) {
+		return ""
+	}
+	return lines[line-1]
+}
+
+func (wc *wasmCompiler) emitStepBlock(c *wasmCodeBuf, s *StepBlock) error {
+	emitStrPtrLen := func(str string) {
+		packed := wc.mod.internString(str)
+		c.i32Const(int32(packed >> 32))
+		c.i32Const(int32(packed & 0xFFFFFFFF))
+	}
+
+	if wc.allowHostCLI {
+		wc.stepIndex++
+		idx := wc.stepIndex
+		total := max(wc.stepTotal, idx)
+		c.i32Const(int32(idx))
+		c.i32Const(int32(total))
+		emitStrPtrLen(s.Title)
+		c.i32Const(int32(s.Line))
+		c.call(wc.rt.impStepBegin)
+	}
+
+	stepLineText := wc.sourceLineText(s.Line)
+	for _, st := range s.Body {
+		var cond Expr
+		var failLine int
+		var detail string
+		switch cs := st.(type) {
+		case *CheckIsStmt:
+			cond = &BinaryExpr{Line: cs.Line, Col: cs.Col, Left: cs.Actual, Op: "is", Right: cs.Expected}
+			failLine = cs.Line
+			detail = strings.TrimSpace(wc.sourceLineText(cs.Line))
+		case *CheckIsNotStmt:
+			cond = &BinaryExpr{Line: cs.Line, Col: cs.Col, Left: cs.Actual, Op: "is-not", Right: cs.Unexpected}
+			failLine = cs.Line
+			detail = strings.TrimSpace(wc.sourceLineText(cs.Line))
+		case *CheckCondStmt:
+			cond = cs.Condition
+			failLine = cs.Line
+			detail = strings.TrimSpace(wc.sourceLineText(cs.Line))
+		}
+		if cond != nil {
+			if err := wc.emitExpr(c, cond, wasmTypeInfo{kind: wkCond}); err != nil {
+				return err
+			}
+			c.op(opI32Eqz)
+			c.ifOp(wasmBlockVoid)
+			if wc.allowHostCLI {
+				c.i32Const(int32(failLine))
+				emitStrPtrLen(detail)
+				emitStrPtrLen(stepLineText)
+				emitStrPtrLen(wc.sourceLineText(failLine))
+				c.call(wc.rt.impStepFail)
+			}
+			c.op(opUnreachable)
+			c.op(opEnd)
+			continue
+		}
+		if err := wc.emitStmt(c, st); err != nil {
+			return err
+		}
+	}
+
+	if wc.allowHostCLI {
+		c.call(wc.rt.impStepEnd)
 	}
 	return nil
 }

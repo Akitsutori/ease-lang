@@ -498,10 +498,7 @@ end
 
 test "interactive loop does not hang ease test and ask EOF is RuntimeError"
   expect format_cmd "help" is "> help"
-  expect (ask "?") ->
-    expect error.type is "RuntimeError"
-    expect error.message is "Unexpected end of input (EOF) in 'ask'"
-  end
+  expect (ask "?") is error
 end
 `
 	// 1. `ease test` stops top-level setup cleanly at `ask` EOF and runs all test blocks.
@@ -509,8 +506,8 @@ end
 	if err != nil {
 		t.Fatalf("RunChecks failed on interactive ask loop: %v", err)
 	}
-	if report.Passed != 3 || report.Failed != 0 {
-		t.Fatalf("expected 3 passed / 0 failed, got %+v", report)
+	if report.Passed != 2 || report.Failed != 0 {
+		t.Fatalf("expected 2 passed / 0 failed, got %+v", report)
 	}
 
 	// 2. `ease run --ci` (headless) exits cleanly at `ask` EOF without hanging or failing.
@@ -550,9 +547,7 @@ def cap = 40
 
 test "trailing const visible and worker does not hang"
   expect cap is 40
-  expect (ask "?") ->
-    expect error.type is "RuntimeError"
-  end
+  expect (ask "?") is error
 end
 `
 	report2, err := RunChecks(spawnAndTrailingConstSrc)

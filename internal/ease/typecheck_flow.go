@@ -235,6 +235,10 @@ type typeValidator struct {
 	inErrorTestExpr        bool
 	inErrorBlock           bool
 	inTestBlock            bool
+	inStepBlock            bool
+	currentStepTitle       string
+	stepBoundVars          map[string]string
+	stepCurrentVars        map[string]bool
 	loopDepth              int
 	unorderedIterDepth     int
 	swarmDepth             int
@@ -369,6 +373,21 @@ func (v *typeValidator) checkStmt(s Stmt, inFunction bool) error {
 		return nil
 
 	case *AssignStmt:
+		if v.inStepBlock {
+			if prevStep, boundEarlier := v.stepBoundVars[st.Name]; boundEarlier {
+				return newError(
+					"TypeError",
+					st.Line,
+					st.Col,
+					v.source,
+					fmt.Sprintf("Cannot reassign variable %q bound in earlier step %q", st.Name, prevStep),
+					"Each step must bind unique names so steps stay self-contained and safe to reorder (e.g. 'go_rep', 'git_rep').",
+				)
+			}
+			if v.scope == v.globalScope && v.stepCurrentVars != nil {
+				v.stepCurrentVars[st.Name] = true
+			}
+		}
 		if err := v.checkNameNotCallable(st.Name, st.Line, st.Col, "variable"); err != nil {
 			return err
 		}
@@ -501,13 +520,17 @@ func (v *typeValidator) checkStmt(s Stmt, inFunction bool) error {
 
 	case *ReturnStmt:
 		if !inFunction && !v.inErrorTestExpr {
+			hint := "Return values with '-> <value>' only inside 'to' functions or 'swarm loop'."
+			if v.inStepBlock {
+				hint = "'step' blocks export top-level assignments directly without '->'."
+			}
 			return newError(
 				"TypeError",
 				st.Line,
 				st.Col,
 				v.source,
 				"Cannot use '-> <value>' at top level",
-				"Return values with '-> <value>' only inside 'to' functions or 'swarm loop'.",
+				hint,
 			)
 		}
 		if err := v.checkExpr(st.Value); err != nil {
@@ -674,27 +697,62 @@ func (v *typeValidator) checkStmt(s Stmt, inFunction bool) error {
 		return v.checkMustBeCondition(st.Condition, "expect")
 
 	case *CheckIsErrorStmt:
+		if v.inStepBlock {
+			return newError(
+				"TypeError",
+				st.Line,
+				st.Col,
+				v.source,
+				"'expect ... is [not] error' cannot be used inside a 'step' block",
+				"'expect ... is [not] error' is only for 'test' blocks; in 'step' blocks, handle expected failures explicitly via domain values (e.g. 'rep.code', 'load ... or \"\"') or let unexpected runtime errors fail fast.",
+			)
+		}
 		prevErrTest := v.inErrorTestExpr
 		v.inErrorTestExpr = true
 		err := v.checkExpr(st.Expression)
 		v.inErrorTestExpr = prevErrTest
 		return err
 
-	case *CheckErrorBlockStmt:
-		prevErrTest := v.inErrorTestExpr
-		v.inErrorTestExpr = true
-		err := v.checkExpr(st.Expression)
-		v.inErrorTestExpr = prevErrTest
-		if err != nil {
-			return err
+	case *StepBlock:
+		if inFunction || v.inTestBlock || v.inStepBlock {
+			return newError(
+				"TypeError",
+				st.Line,
+				st.Col,
+				v.source,
+				"Nested 'step' blocks are not allowed inside functions or other blocks",
+				"Place 'step ... end' blocks only at the top level of the script.",
+			)
 		}
-		prevErrBlk := v.inErrorBlock
-		v.inErrorBlock = true
-		v.pushScope()
-		bodyErr := v.checkStmts(st.Body, inFunction)
-		v.popScope()
-		v.inErrorBlock = prevErrBlk
-		return bodyErr
+		if len(st.Body) == 0 {
+			return newError(
+				"TypeError",
+				st.Line,
+				st.Col,
+				v.source,
+				fmt.Sprintf("Step %q has an empty body", st.Title),
+				"Add statements or 'expect' checks inside the 'step' block.",
+			)
+		}
+		if v.stepBoundVars == nil {
+			v.stepBoundVars = make(map[string]string)
+		}
+		prevInStep := v.inStepBlock
+		prevTitle := v.currentStepTitle
+		prevCurVars := v.stepCurrentVars
+		v.inStepBlock = true
+		v.currentStepTitle = st.Title
+		v.stepCurrentVars = make(map[string]bool)
+		err := v.checkStmts(st.Body, false)
+		if err == nil {
+			for name := range v.stepCurrentVars {
+				v.stepBoundVars[name] = st.Title
+			}
+		}
+		v.inStepBlock = prevInStep
+		v.currentStepTitle = prevTitle
+		v.stepCurrentVars = prevCurVars
+		return err
 	}
 	return nil
 }

@@ -29,3 +29,11 @@ end
 to remove path
     sys_remove path
 end
+
+to now returns text
+    -> sys_now
+end
+
+to clock returns number
+    -> sys_clock
+end

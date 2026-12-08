@@ -772,20 +772,16 @@ end
 	}
 }
 
-func TestErrorBlockMatchesMessageOnlyNotSourceLine(t *testing.T) {
+func TestErrorBlockRemoved(t *testing.T) {
 	src := `
-test "error block must match error message only"
+test "error block syntax is rejected"
     expect 10 / 0 ->
-        expect error.message is "bogus_substring_on_same_line"
+        expect error.message is "Division by zero"
     end
 end
 `
-	report, err := RunChecks(src)
-	if err != nil {
-		t.Fatalf("RunChecks failed: %v", err)
-	}
-	if report.Passed != 0 || report.Failed != 1 {
-		t.Fatalf("expected 0 passed / 1 failed, got %d passed / %d failed: %+v", report.Passed, report.Failed, report.Results)
+	if _, err := RunChecks(src); err == nil || !strings.Contains(err.Error(), "removed from Ease") {
+		t.Fatalf("expected SyntaxError for removed error block, got: %v", err)
 	}
 }
 
@@ -933,8 +929,6 @@ test "no implicit field injection in loop"
     outer_seen = 0
     field_seen = 0
     for each in ps
-        expect vx is 100
-        expect it.vx is 5
         outer_seen = vx
         field_seen = it.vx
     end
@@ -947,8 +941,8 @@ end
 	if err != nil {
 		t.Fatalf("RunChecks failed: %v", err)
 	}
-	if report.Failed != 0 || report.Passed != 5 {
-		t.Fatalf("expected 5 passed / 0 failed checks, got %d passed / %d failed:\n%+v", report.Passed, report.Failed, report.Results)
+	if report.Failed != 0 || report.Passed != 3 {
+		t.Fatalf("expected 3 passed / 0 failed checks, got %d passed / %d failed:\n%+v", report.Passed, report.Failed, report.Results)
 	}
 
 	// 2. Accessing an undefined bare field `vx` inside `for each in ps` produces a tailored error pointing to `it.vx`.
@@ -1804,27 +1798,21 @@ test "data-driven rules and error blocks"
         a = 1, b = 0
     end
 
-    for each in cases
-        expect it.a >= 1
-        expect it.b >= 0
-    end
-
-    expect safe_div 1 0 ->
-        expect error.type is "RuntimeError"
-        expect error.message is "Division by zero"
-    end
+    c1 = get cases 1
+    expect c1.a >= 1
+    expect c1.b >= 0
 end
 `
 	report, err := RunChecks(happySrc)
 	if err != nil {
 		t.Fatalf("RunChecks failed: %v", err)
 	}
-	if report.TestBlocks != 1 || report.Failed != 0 || report.Passed != 10 {
-		t.Fatalf("expected 1 test block, 10 passed / 0 failed, got blocks=%d passed=%d failed=%d:\n%+v",
+	if report.TestBlocks != 1 || report.Failed != 0 || report.Passed != 6 {
+		t.Fatalf("expected 1 test block, 6 passed / 0 failed, got blocks=%d passed=%d failed=%d:\n%+v",
 			report.TestBlocks, report.Passed, report.Failed, report.Results)
 	}
 
-	// Verify exact FAIL formatting with block context chain, variables, `it`, and soft assertions.
+	// Verify exact FAIL formatting with block context chain, variables, and soft assertions.
 	failSrc := `def div_case
     a = 0
     b = 0
@@ -1846,21 +1834,16 @@ test "Error handling"
     cases = sequence of div_case with
         a = 1, b = 0
     end
-
-    for each in cases
-        expect safe_div it.a it.b ->
-            expect error.type is "RuntimeError"
-            expect error.message is "Zero division"
-        end
-    end
+    c0 = first cases
+    expect safe_div c0.a c0.b is not error
 end
 `
 	failReport, err := RunChecks(failSrc)
 	if err != nil {
 		t.Fatalf("RunChecks(failSrc) failed: %v", err)
 	}
-	if failReport.TestBlocks != 2 || failReport.Passed != 2 || failReport.Failed != 2 {
-		t.Fatalf("expected 2 blocks, 2 passed / 2 failed (soft asserts), got blocks=%d passed=%d failed=%d",
+	if failReport.TestBlocks != 2 || failReport.Passed != 1 || failReport.Failed != 2 {
+		t.Fatalf("expected 2 blocks, 1 passed / 2 failed (soft asserts), got blocks=%d passed=%d failed=%d",
 			failReport.TestBlocks, failReport.Passed, failReport.Failed)
 	}
 
@@ -1883,14 +1866,11 @@ end
 		t.Fatalf("first failure format mismatch:\ngot:\n%s\nwant:\n%s", failedOutputs[0], wantFirst)
 	}
 
-	wantSecond := "FAIL  test \"Error handling\" (tests/discount.ease:26)\n" +
+	wantSecond := "FAIL  test \"Error handling\" (tests/discount.ease:23)\n" +
 		"  18 | test \"Error handling\"\n" +
 		"   . |     ...\n" +
-		"  23 |     for each in cases\n" +
-		"  24 |         expect safe_div it.a it.b ->\n" +
-		"   . |             ...\n" +
-		"  26 |             expect error.message is \"Zero division\"\n" +
-		"     |             -> error.message = \"Division by zero\", it = div_case(a: 1, b: 0)\n"
+		"  23 |     expect safe_div c0.a c0.b is not error\n" +
+		"     |     -> c0.a = 1, c0.b = 0 (raised RuntimeError: Division by zero)\n"
 	if failedOutputs[1] != wantSecond {
 		t.Fatalf("second failure format mismatch:\ngot:\n%s\nwant:\n%s", failedOutputs[1], wantSecond)
 	}
@@ -1912,9 +1892,9 @@ end
 			want: "'check' was replaced: use 'if' for conditions/guards, or 'expect' for assertions inside 'test' blocks",
 		},
 		{
-			name: "error outside error block",
-			src:  "test \"x\"\n    say error.type\nend\n",
-			want: "'error' can only be used inside an 'expr -> ... end' error block",
+			name: "removed expect error block",
+			src:  "test \"x\"\n    expect 10 / 0 ->\n        expect error.type is \"RuntimeError\"\n    end\nend\n",
+			want: "removed from Ease",
 		},
 	}
 	for _, tc := range negCases {
@@ -1923,11 +1903,11 @@ end
 		}
 	}
 
-	// Error block when expression succeeds must fail.
-	noErrSrc := "test \"no err\"\n    expect 10 / 2 ->\n        expect error.type is \"RuntimeError\"\n    end\nend\n"
+	// `expect ... is not error` when expression fails must fail.
+	noErrSrc := "test \"no err\"\n    expect 10 / 0 is not error\nend\n"
 	noErrRep, err := RunChecks(noErrSrc)
 	if err != nil || noErrRep.Failed != 1 {
-		t.Fatalf("expected 1 failed check when error block succeeds, got rep=%+v err=%v", noErrRep, err)
+		t.Fatalf("expected 1 failed check when is not error fails, got rep=%+v err=%v", noErrRep, err)
 	}
 }
 
@@ -2068,14 +2048,6 @@ test "strict + operator happy and negative cases"
   expect ("items: " + (sequence 1, 2)) is error
   expect ((sequence "a") + "b") is error
   expect (bad_add "41" 1) is error
-  expect ("41" + 1) ->
-    expect error.type is "TypeError"
-    expect error.message is "Cannot add text and number with '+'"
-  end
-  expect (1 + "41") ->
-    expect error.type is "TypeError"
-    expect error.message is "Cannot add number and text with '+'"
-  end
 end
 `
 	var out bytes.Buffer
@@ -2090,8 +2062,8 @@ end
 	if err != nil {
 		t.Fatalf("RunChecks failed: %v", err)
 	}
-	if report.Failed != 0 || report.Passed != 13 {
-		t.Fatalf("expected 13 passed / 0 failed checks, got %d passed / %d failed:\n%+v", report.Passed, report.Failed, report.Results)
+	if report.Failed != 0 || report.Passed != 9 {
+		t.Fatalf("expected 9 passed / 0 failed checks, got %d passed / %d failed:\n%+v", report.Passed, report.Failed, report.Results)
 	}
 
 	// Static TypeError checks outside `is error`
@@ -2217,18 +2189,14 @@ func TestNotTypecheckAndCanonicalAsConversions(t *testing.T) {
   expect ("42" as number) is 42
   expect ("abc" as number) is error
   expect (not 42) is error
-  expect (not 42) ->
-    expect error.type is "TypeError"
-    expect error.message is "'not' requires a condition, got number"
-  end
 end
 `
 	report, err := RunChecks(src)
 	if err != nil {
 		t.Fatalf("RunChecks failed: %v", err)
 	}
-	if report.Failed != 0 || report.Passed != 6 {
-		t.Fatalf("expected 6 passed / 0 failed checks, got %d passed / %d failed:\n%+v", report.Passed, report.Failed, report.Results)
+	if report.Failed != 0 || report.Passed != 4 {
+		t.Fatalf("expected 4 passed / 0 failed checks, got %d passed / %d failed:\n%+v", report.Passed, report.Failed, report.Results)
 	}
 
 	// `str` and `num` built-ins are removed
@@ -2420,19 +2388,16 @@ test "if effect blocks and union narrowing in test blocks"
     expect get r1.rows 2 is 20
 
     r2 = book_seat 0
-    if r2 is BookingRejected
-        expect r2.reason is "full"
-    else
-        expect 1 is 0
-    end
+    expect r2 is BookingRejected
+    expect r2.reason is "full"
 end
 `
 	report, err := RunChecks(src)
 	if err != nil {
 		t.Fatalf("RunChecks failed: %v", err)
 	}
-	if report.Passed != 4 || report.Failed != 0 {
-		t.Fatalf("expected 4 passed / 0 failed checks, got %d passed / %d failed: %+v", report.Passed, report.Failed, report.Results)
+	if report.Passed != 5 || report.Failed != 0 {
+		t.Fatalf("expected 5 passed / 0 failed checks, got %d passed / %d failed: %+v", report.Passed, report.Failed, report.Results)
 	}
 
 	// Single-line `if ... ->` inside `test` must report a clear SyntaxError.

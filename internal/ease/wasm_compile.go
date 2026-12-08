@@ -97,8 +97,12 @@ type wasmVarSlot struct {
 
 type wasmCompiler struct {
 	prog          *Program
+	source        string
+	filePath      string
 	mod           *wasmModule
 	rt            *wasmRuntime
+	stepTotal     int
+	stepIndex     int
 	records       map[string]*wasmRecordLayout
 	unions        map[string]*wasmUnionLayout
 	unionDecls    map[string]*UnionDecl
@@ -173,12 +177,21 @@ func compileProgramToWasmWithOpts(source, filePath string, allowHostCLI bool) ([
 		return nil, err
 	}
 
+	stepTotal := 0
+	for _, st := range prog.Body {
+		if _, isStep := st.(*StepBlock); isStep {
+			stepTotal++
+		}
+	}
 	mod := newWasmModule(wasmStaticBase, 4) // 256 KB initial memory
 	rt := newWasmRuntime(mod, allowHostCLI)
 	wc := &wasmCompiler{
 		prog:          prog,
+		source:        source,
+		filePath:      filePath,
 		mod:           mod,
 		rt:            rt,
+		stepTotal:     stepTotal,
 		records:       make(map[string]*wasmRecordLayout),
 		unions:        make(map[string]*wasmUnionLayout),
 		unionDecls:    make(map[string]*UnionDecl),
@@ -381,7 +394,7 @@ func (wc *wasmCompiler) collectDecls() {
 			}
 			for _, fn := range imp.ModuleProg.Functions {
 				if !imp.IsFileImport {
-					if imp.Name == "system" && (fn.Name == "exit" || fn.Name == "run" || fn.Name == "remove") {
+					if imp.Name == "system" && (fn.Name == "exit" || fn.Name == "run" || fn.Name == "remove" || fn.Name == "now" || fn.Name == "clock") {
 						continue
 					}
 					if fn.Name == "open" || fn.Name == "present" || fn.Name == "clear" || fn.Name == "draw" || fn.Name == "show" || fn.Name == "roll" || fn.Name == "pick" || fn.Name == "shuffle" || fn.Name == "play" || fn.Name == "stop" {
@@ -776,6 +789,8 @@ func (wc *wasmCompiler) collectLocalTypes(stmts []Stmt, env map[string]wasmTypeI
 		case *CheckGuardStmt:
 			wc.collectLocalTypes(s.Body, env, modPrefix)
 			wc.collectLocalTypes(s.ElseBody, env, modPrefix)
+		case *StepBlock:
+			wc.collectLocalTypes(s.Body, env, modPrefix)
 		}
 	}
 }
@@ -1017,11 +1032,8 @@ func (wc *wasmCompiler) walkScopedStmts(stmts []Stmt, env map[string]wasmTypeInf
 			if !wc.walkScopedExpr(s.Expression, env, onExpr) {
 				return false
 			}
-		case *CheckErrorBlockStmt:
-			if !wc.walkScopedExpr(s.Expression, env, onExpr) {
-				return false
-			}
-			if !wc.walkScopedStmts(s.Body, cloneTypeEnv(env, 2), onExpr) {
+		case *StepBlock:
+			if !wc.walkScopedStmts(s.Body, env, onExpr) {
 				return false
 			}
 		}
@@ -1757,6 +1769,10 @@ func (wc *wasmCompiler) inferExprTypeWithEnv(e Expr, env map[string]wasmTypeInfo
 				switch ex.Callee {
 				case "run":
 					return wasmTypeInfo{kind: wkRec, name: "system.process_report"}
+				case "now":
+					return wasmTypeInfo{kind: wkText}
+				case "clock":
+					return wasmTypeInfo{kind: wkNum}
 				case "remove", "exit":
 					return wasmTypeInfo{kind: wkVoid}
 				}

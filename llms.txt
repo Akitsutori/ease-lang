@@ -4,7 +4,7 @@ Immutable-by-default, bracket-free, 1 statement/line, zero silent fallbacks.
 
 Notation & Character Rules
 
-Words in `<...>` (`<var>`, `<fn>`, `<Rec>`, `<Type>`, `<V>`, `<K>`, `<expr>`, `<cond>`, `<stmts>`, `<xs>`, `<mod>`) are placeholders to replace; text outside `<...>` is literal Ease syntax.
+`<...>` are placeholders; other text is literal Ease syntax.
 
 Character rules:
 `{ }` ONLY for interpolation and match (`"Hello, {name}"`, `"{id as number}" -> id`); NO `{ }` blocks/JSON.
@@ -16,7 +16,7 @@ Character rules:
 
 Top-Level Declarations
 
-Only `import`, `def`, `to`, `test`, and top-level script calls appear at top level (never nested inside any block). `load`, `save`, `say` are built-in. Verb-first names for `to` (`summarize_ticket`, `validate_entry`). Define helper `def` records BEFORE `to`.
+Only `import`, `def`, `to`, `test`, `step`, and top-level calls appear at top level (never nested). `load`, `save`, `say` are built-in. Verb-first names for `to` (`summarize_ticket`). Define helper `def` records BEFORE `to`.
 
 ```ease
 import <mod>
@@ -30,10 +30,13 @@ to <verb_fn> <p1> returns <Type> ... end
 to <verb_grid> <p1> returns grid of number ... end
 to <verb_proc> <p1> ... end
 test "<name>" ... end
+step "<title>" ... end
 say <expr>
 ```
-Function declarations ALWAYS start with `to`; value functions MUST declare `returns <Type>` at the end (omit `returns` only for void procedures; run script calls at top level, no `to main`).
-`def` declares constants, records, constrained domains, and union types. `def` is always a top-level declaration, never nested. Use `number` and `text` directly (no bare type aliases).
+Function declarations start with `to`; value functions MUST declare `returns <Type>` (omit only for void procedures; run scripts at top level, no `to main`).
+`def` declares constants, records, constrained domains, and unions at top level. Use `number` and `text` directly (no bare type aliases).
+
+Runbooks (`step`): files with `step "<title>" ... end` allow only `import`/`def`/`to`/`test`/`step` at top level. `step` exports top-level bindings (SSA: later steps cannot reassign them), allows flat `expect` (no `is error`/nested `expect`), and fails fast (exit 1).
 
 Blocks
 
@@ -48,7 +51,7 @@ def Ticket
 end
 ```
 
-Function (`to`): value functions MUST specify `returns <Type>` (e.g. `returns grid of number`, NEVER bare `returns grid`) and end with `-> <expr>` outside `if ... end`. Procedure `to` omits `returns`.
+Function (`to`): value functions MUST specify `returns <Type>` (e.g. `returns grid of number`) and end with `-> <expr>` outside `if ... end`. Procedure `to` omits `returns`.
 ```ease
 to scale_grid g k returns grid of number
   res = for each in g -> it.value * k
@@ -171,14 +174,14 @@ end
 
 Expressions & One-Line Forms
 
-One-line projections (bind `res = for each ...` then `-> res`, NEVER `-> for each`; max one `->`, NO `end`/newline; multi-line `for each` cannot be assigned — use helper `to` for branching; `.index` is ONLY on `it`, save `y = it.index` before inner loops):
+One-line projections (bind `res = for each ...` then `-> res`, NEVER `-> for each`; max one `->`, NO `end`/newline; multi-line `for each` cannot be assigned; `.index` is ONLY on `it`, save `y = it.index` before inner loops):
 ```ease
 res = for each in <xs> -> <expr>
 nxt = for each in g -> next_cell g it
 -> res
 ```
 
-Single-line `with` & scalars (WITH commas, NO `end`; wrap only after `,`). ALL record constructions — including module records (`screen.*`, `synth.melody`, `system.command`) — require `with` fields (NEVER `<Rec> a b`). Parenthesize `sequence ...` in single-line `with`:
+Single-line `with` & scalars (WITH commas, NO `end`; wrap only after `,`). ALL record constructions — including module records (`screen.*`, `system.command`) — require `with` fields (NEVER `<Rec> a b`). Parenthesize `sequence ...` in `with`:
 ```ease
 cmd = system.command with program = prog, args = args_list
 sc = screen.scene with background = bg, boxes = (sequence box), circles = (sequence circle)
@@ -223,13 +226,12 @@ Containers (immutable writes: `<var> = <op> <x> ...`):
 `map`: `map of <V> by <K>` (empty) or multi-line `... end`. Read `get m k [or fb]`, `contains`, `size`, `keys m` -> `set`, `m as bag/set` (`sum (m as bag)`). Write `insert m k v` (new ONLY), `update m k v` (existing ONLY; guard `contains`), `exclude`, `merge`, `sort m by -it.value` -> `.key`/`.value`. Loop `it.key`, `it.value`: `for each in m -> ...` yields unordered `bag` (`sort` it before `join`; `keys` takes `map` only; no `it.index`, `first m`, `m as sequence`, bare `sort m`).
 `grid`: `grid width w height h of 0` (dynamic) or `grid of <T> ... end` (static). Read `get g x y [or fb]`, `.width`, `.height`, `size`, `count`, `sum`, `avg`. Write `update g x y v`, `for each`/`swarm` -> `grid`, `filter` -> `sequence` of cells. Loop `it.x`, `it.y`, `it.value`; SIMD `+ - * / %`. No `json`/`csv`/`sort`/`with`.
 
-Reserved (FORBIDDEN as var/param/to; common traps first!):
-`fields, size, count, map, get, first, last, range, slice, sort, filter, sum, avg, type, min, max, abs, floor, round, ask, append, concat, include, exclude, merge, insert, update, keys, split, join, trim, upper, lower, replace, contains, load, save, put, close, of, returns, it, for, in, grid`.
-(`def` record fields: no `index`; `first`/`last`/`get`/`size`/`map`/`grid` ok.)
+Reserved (FORBIDDEN as var/param/to): `fields, size, count, map, get, first, last, range, slice, sort, filter, sum, avg, type, min, max, abs, floor, round, ask, append, concat, include, exclude, merge, insert, update, keys, split, join, trim, upper, lower, replace, contains, load, save, put, close, of, returns, it, for, in, grid`.
+(`def` fields: no `index`; `first`/`last`/`get`/`size`/`map`/`grid` ok.)
 
 Built-ins & Modules
 
-Built-ins: `say`, `ask`, `type`, `fields`, `abs`, `floor`, `round`, `min`, `max`, `size`, `count`, `range` (`low..high`, not random), `append`, `concat`, `include`, `exclude`, `merge`, `insert`, `update`, `keys`, `slice`, `split`, `join`, `trim`, `upper`, `lower`, `replace`, `contains`, `sum`, `avg`, `sort`, `load`, `save`.
+Built-ins: `say`, `ask`, `type`, `fields`, `abs`, `floor`, `round`, `min`, `max`, `size`, `count`, `range` (`low..high`), `append`, `concat`, `include`, `exclude`, `merge`, `insert`, `update`, `keys`, `slice`, `split`, `join`, `trim`, `upper`, `lower`, `replace`, `contains`, `sum`, `avg`, `sort`, `load`, `save`.
 
 Modules (`<mod>:<fn>`, `<mod>.<Type>`; records use `with`):
 `random`: `roll low high`, `pick seq`, `shuffle seq`.
@@ -246,7 +248,7 @@ st = decoded as screen.frame_state
 close events
 ```
 `synth`: `mel = synth.melody with notes = notes, bpm = tempo, wave = "sine", volume = 50, repeat = "once"` (`wave`: `"triangle" | "square" | "sine"`, `repeat`: `"once" | "forever"`), `synth:play mel`, `synth:stop` (0 args).
-`system`: `system.arguments`, `system.environment`, `system.ok`, `system:exit code`, `system.command` (`program`, `args`, `dir`, `stdin`, `env`, `timeout`, `max_mb`), `system:run cmd` -> `system.process_report` (`code`, `stdout`, `stderr`), `system:remove path`.
+`system`: `system.arguments`, `system.environment`, `system.ok`, `system:now` (UTC ISO-8601), `system:clock` (monotonic ms), `system:exit code`, `system.command` (`program`, `args`, `dir`, `stdin`, `env`, `timeout`, `max_mb`), `system:run cmd` -> `system.process_report` (`code`, `stdout`, `stderr`), `system:remove path`.
 
 VERIFIED EXAMPLE
 

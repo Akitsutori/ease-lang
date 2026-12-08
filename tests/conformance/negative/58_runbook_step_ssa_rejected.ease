@@ -1,0 +1,8 @@
+# expect: TypeError: Cannot reassign variable "x" bound in earlier step "s1"
+step "s1"
+    x = 1
+end
+
+step "s2"
+    x = 2
+end

@@ -1,8 +1,14 @@
 package ease
 
 import (
+	"errors"
 	"fmt"
+	"math"
+	"os"
+	"path/filepath"
 	"strings"
+	"sync"
+	"time"
 )
 
 func (ev *Evaluator) ExecTopLevel(stmts []Stmt) (Value, error) {
@@ -17,6 +23,13 @@ func (ev *Evaluator) ExecStatements(stmts []Stmt, env *Env) (Value, error) {
 	var last Value
 	skipConsts := false
 	if env == ev.global {
+		if ev.stepTotal == 0 {
+			for _, st := range stmts {
+				if _, isStep := st.(*StepBlock); isStep {
+					ev.stepTotal++
+				}
+			}
+		}
 		sortedConsts, err := toposortConsts(stmts, ev.source)
 		if err != nil {
 			return nil, err
@@ -94,6 +107,9 @@ func (ev *Evaluator) execStmt(stmt Stmt, env *Env) (Value, *reportSignal, error)
 		ev.logTrace("line %d: -> stop", line)
 	case *VoidReturnStmt:
 		ev.logTrace("line %d: -> end", line)
+	case *StepBlock:
+		ev.logTrace("line %d: step %q", line, s.Title)
+		return nil, nil, ev.execStepBlock(s, env)
 	}
 	switch s := stmt.(type) {
 	case *ConstDeclStmt:
@@ -608,3 +624,218 @@ func (ev *Evaluator) checkReturnContractRuntime(fn *FuncDecl, val Value, line, c
 
 // buildDeclValues evaluates `prog`'s function, def blueprint, and union declarations
 // in an isolated staging evaluator so hot-reload never mutates live state on error.
+
+func (ev *Evaluator) currentClockMs() float64 {
+	if ev.clockFunc != nil {
+		return ev.clockFunc()
+	}
+	return float64(time.Since(ev.startMono).Microseconds()) / 1000.0
+}
+
+func (ev *Evaluator) isStepTTY() bool {
+	if ev.suppressStepOut {
+		return false
+	}
+	if ev.stepTTY != nil {
+		return *ev.stepTTY
+	}
+	f, ok := ev.out.(*os.File)
+	if !ok {
+		return false
+	}
+	fi, err := f.Stat()
+	if err != nil {
+		return false
+	}
+	return fi.Mode()&os.ModeCharDevice != 0
+}
+
+func (ev *Evaluator) stepFileLabel() string {
+	if ev.filePath == "" {
+		return "<runbook>"
+	}
+	return filepath.Base(ev.filePath)
+}
+
+func (ev *Evaluator) execStepBlock(s *StepBlock, env *Env) error {
+	ev.stepIndex++
+	idx := ev.stepIndex
+	total := max(ev.stepTotal, idx)
+	startMs := ev.currentClockMs()
+	tty := ev.isStepTTY()
+	prefix := fmt.Sprintf("==> [%d/%d] %s ... ", idx, total, s.Title)
+
+	var stopCh chan struct{}
+	var tickWg sync.WaitGroup
+	if tty {
+		if ev.ioMu != nil {
+			ev.ioMu.Lock()
+		}
+		fmt.Fprint(ev.out, prefix)
+		ev.activeStepOpen = true
+		ev.activeStepInterrupted = false
+		ev.activeStepLastLen = len(prefix)
+		ev.activeStepPrefix = prefix
+		if ev.ioMu != nil {
+			ev.ioMu.Unlock()
+		}
+
+		interval := ev.stepTickInterval
+		if interval <= 0 {
+			interval = 100 * time.Millisecond
+		}
+		stopCh = make(chan struct{})
+		tickWg.Go(func() {
+			ticker := time.NewTicker(interval)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-stopCh:
+					return
+				case <-ticker.C:
+					if ev.ioMu != nil {
+						ev.ioMu.Lock()
+					}
+					if ev.activeStepOpen {
+						ms := max(int64(math.Round(ev.currentClockMs()-startMs)), 0)
+						line := fmt.Sprintf("%s(%dms)", prefix, ms)
+						if ev.activeStepInterrupted {
+							fmt.Fprint(ev.out, line)
+							ev.activeStepInterrupted = false
+							ev.activeStepLastLen = len(line)
+						} else {
+							pad := ""
+							if len(line) < ev.activeStepLastLen {
+								pad = strings.Repeat(" ", ev.activeStepLastLen-len(line))
+							}
+							fmt.Fprintf(ev.out, "\r%s%s", line, pad)
+							ev.activeStepLastLen = len(line)
+						}
+					}
+					if ev.ioMu != nil {
+						ev.ioMu.Unlock()
+					}
+				}
+			}
+		})
+	}
+
+	var failErr error
+	var failLine int
+	var failDetail string
+
+	for _, st := range s.Body {
+		switch st.(type) {
+		case *CheckIsStmt, *CheckIsNotStmt, *CheckCondStmt, *CheckIsErrorStmt:
+			res := evalExpectStmt(ev, st, env)
+			if !res.passed {
+				failLine = res.line
+				failDetail = res.varsDetail
+				if failDetail == "" {
+					failDetail = res.failMsg
+				}
+			}
+		default:
+			if _, _, err := ev.execStmt(st, env); err != nil {
+				failErr = err
+				failLine, _ = st.Pos()
+				if ee, ok := errors.AsType[*EaseError](err); ok && ee.Line > 0 {
+					failLine = ee.Line
+				}
+				failDetail = errMessage(err)
+			}
+		}
+		if failErr != nil || failLine != 0 {
+			break
+		}
+	}
+
+	if stopCh != nil {
+		close(stopCh)
+		tickWg.Wait()
+	}
+
+	elapsedMs := max(int64(math.Round(ev.currentClockMs()-startMs)), 0)
+	failed := failErr != nil || failLine != 0
+	status := "ok"
+	if failed {
+		status = "FAILED"
+	}
+
+	if !ev.suppressStepOut {
+		if ev.ioMu != nil {
+			ev.ioMu.Lock()
+		}
+		if tty {
+			ev.activeStepOpen = false
+			finalLine := fmt.Sprintf("%s%s (%dms)", prefix, status, elapsedMs)
+			if ev.activeStepInterrupted {
+				fmt.Fprintf(ev.out, "%s\n", finalLine)
+			} else {
+				pad := ""
+				if len(finalLine) < ev.activeStepLastLen {
+					pad = strings.Repeat(" ", ev.activeStepLastLen-len(finalLine))
+				}
+				fmt.Fprintf(ev.out, "\r%s%s\n", finalLine, pad)
+			}
+			ev.activeStepLastLen = 0
+			ev.activeStepInterrupted = false
+		} else {
+			fmt.Fprintf(ev.out, "%s%s (%dms)\n", prefix, status, elapsedMs)
+		}
+		if ev.ioMu != nil {
+			ev.ioMu.Unlock()
+		}
+	}
+
+	if failed {
+		if exitErr, ok := errors.AsType[*ExitError](failErr); ok {
+			if ev.stepResults != nil {
+				*ev.stepResults = append(*ev.stepResults, StepOutcome{
+					Index:      idx,
+					Total:      total,
+					Title:      s.Title,
+					OK:         false,
+					DurationMs: elapsedMs,
+					Error:      exitErr.Error(),
+				})
+			}
+			return exitErr
+		}
+		ctxLines := []int{s.Line}
+		if failLine > 0 && failLine != s.Line {
+			ctxLines = append(ctxLines, failLine)
+		}
+		outcome := CheckOutcome{
+			Scope:        "step",
+			TestTitle:    s.Title,
+			Line:         failLine,
+			ContextLines: ctxLines,
+			VarsDetail:   failDetail,
+			Passed:       false,
+		}
+		formatted := strings.TrimRight(FormatFailure(outcome, ev.stepFileLabel(), ev.source), "\n")
+		if ev.stepResults != nil {
+			*ev.stepResults = append(*ev.stepResults, StepOutcome{
+				Index:      idx,
+				Total:      total,
+				Title:      s.Title,
+				OK:         false,
+				DurationMs: elapsedMs,
+				Error:      formatted,
+			})
+		}
+		return &ExitError{Code: 1, Message: formatted}
+	}
+
+	if ev.stepResults != nil {
+		*ev.stepResults = append(*ev.stepResults, StepOutcome{
+			Index:      idx,
+			Total:      total,
+			Title:      s.Title,
+			OK:         true,
+			DurationMs: elapsedMs,
+		})
+	}
+	return nil
+}

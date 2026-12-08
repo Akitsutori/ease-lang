@@ -1,0 +1,5 @@
+# expect: SyntaxError: cannot mix loose top-level statements
+x = 1
+step "s1"
+    say x
+end

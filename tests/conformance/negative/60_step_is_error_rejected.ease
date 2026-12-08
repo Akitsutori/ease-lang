@@ -1,0 +1,4 @@
+# expect: TypeError: 'expect ... is [not] error' cannot be used inside a 'step' block
+step "bad expect"
+    expect (1 / 0) is error
+end

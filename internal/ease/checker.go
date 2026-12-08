@@ -240,7 +240,7 @@ func (r *testRunner) runStmts(items []Stmt, env *Env) {
 			}
 			condVal, err := r.ev.EvalExpr(c.Cond, env)
 			if err != nil {
-				r.recordFail(c.Line, r.buildVarsDetail([]Expr{c.Cond}, errMessage(err), env), fmt.Sprintf("Line %d ('if'): %v", c.Line, err))
+				r.recordFail(c.Line, buildVarsDetail(r.ev, []Expr{c.Cond}, errMessage(err), env), fmt.Sprintf("Line %d ('if'): %v", c.Line, err))
 				return
 			}
 			condBool, ok := condVal.(bool)
@@ -258,117 +258,104 @@ func (r *testRunner) runStmts(items []Stmt, env *Env) {
 				r.contextLines = r.contextLines[:len(r.contextLines)-1]
 			}
 
-		case *CheckIsStmt:
-			actual, errA := r.ev.EvalExpr(c.Actual, env)
-			if errA != nil {
-				r.recordFail(c.Line, r.buildVarsDetail([]Expr{c.Actual, c.Expected}, errMessage(errA), env), fmt.Sprintf("Line %d ('is'): %v", c.Line, errA))
-				continue
-			}
-			expected, errE := r.ev.EvalExpr(c.Expected, env)
-			if errE != nil {
-				r.recordFail(c.Line, r.buildVarsDetail([]Expr{c.Actual, c.Expected}, errMessage(errE), env), fmt.Sprintf("Line %d ('is'): %v", c.Line, errE))
-				continue
-			}
-			matched, errM := r.ev.evalIs(actual, expected, c.Line, c.Col)
-			if errM != nil {
-				r.recordFail(c.Line, r.buildVarsDetail([]Expr{c.Actual, c.Expected}, errMessage(errM), env), fmt.Sprintf("Line %d ('is'): %v", c.Line, errM))
-				continue
-			}
-			if matched {
-				r.recordPass(c.Line, fmt.Sprintf("Line %d: %s (ok)", c.Line, FormatValue(actual)))
+		case *CheckIsStmt, *CheckIsNotStmt, *CheckCondStmt, *CheckIsErrorStmt:
+			res := evalExpectStmt(r.ev, item, env)
+			if res.passed {
+				r.recordPass(res.line, res.passMsg)
 			} else {
-				detail := r.buildVarsDetail([]Expr{c.Actual, c.Expected}, "", env)
-				if detail == "" {
-					detail = fmt.Sprintf("%s is not %s", FormatValue(actual), FormatValue(expected))
-				}
-				r.recordFail(c.Line, detail, fmt.Sprintf("Line %d: %s", c.Line, detail))
+				r.recordFail(res.line, res.varsDetail, res.failMsg)
 			}
-
-		case *CheckIsNotStmt:
-			actual, errA := r.ev.EvalExpr(c.Actual, env)
-			if errA != nil {
-				r.recordFail(c.Line, r.buildVarsDetail([]Expr{c.Actual, c.Unexpected}, errMessage(errA), env), fmt.Sprintf("Line %d ('is not'): %v", c.Line, errA))
-				continue
-			}
-			unexpected, errU := r.ev.EvalExpr(c.Unexpected, env)
-			if errU != nil {
-				r.recordFail(c.Line, r.buildVarsDetail([]Expr{c.Actual, c.Unexpected}, errMessage(errU), env), fmt.Sprintf("Line %d ('is not'): %v", c.Line, errU))
-				continue
-			}
-			matched, errM := r.ev.evalIs(actual, unexpected, c.Line, c.Col)
-			if errM != nil {
-				r.recordFail(c.Line, r.buildVarsDetail([]Expr{c.Actual, c.Unexpected}, errMessage(errM), env), fmt.Sprintf("Line %d ('is not'): %v", c.Line, errM))
-				continue
-			}
-			if !matched {
-				r.recordPass(c.Line, fmt.Sprintf("Line %d: %s != %s (ok)", c.Line, FormatValue(actual), FormatValue(unexpected)))
-			} else {
-				detail := r.buildVarsDetail([]Expr{c.Actual, c.Unexpected}, "", env)
-				if detail == "" {
-					detail = fmt.Sprintf("both sides evaluated to %s", FormatValue(actual))
-				}
-				r.recordFail(c.Line, detail, fmt.Sprintf("Line %d: %s", c.Line, detail))
-			}
-
-		case *CheckCondStmt:
-			val, err := r.ev.EvalExpr(c.Condition, env)
-			if err != nil {
-				r.recordFail(c.Line, r.buildVarsDetail([]Expr{c.Condition}, errMessage(err), env), fmt.Sprintf("Line %d: %v", c.Line, err))
-				continue
-			}
-			b, ok := val.(bool)
-			if !ok {
-				r.recordFail(c.Line, r.buildVarsDetail([]Expr{c.Condition}, fmt.Sprintf("got %s instead of condition", TypeName(val)), env), fmt.Sprintf("Line %d: assertion must be a condition, got %s", c.Line, TypeName(val)))
-				continue
-			}
-			if b {
-				r.recordPass(c.Line, fmt.Sprintf("Line %d: condition holds (ok)", c.Line))
-			} else {
-				suffix := r.condComparisonSuffix(c.Condition, env)
-				detail := r.buildVarsDetail([]Expr{c.Condition}, suffix, env)
-				r.recordFail(c.Line, detail, fmt.Sprintf("Line %d: %s", c.Line, detail))
-			}
-
-		case *CheckIsErrorStmt:
-			val, err := r.ev.EvalExpr(c.Expression, env)
-			if c.Negated {
-				if err == nil {
-					r.recordPass(c.Line, fmt.Sprintf("Line %d: succeeded with %s (ok)", c.Line, FormatValue(val)))
-				} else {
-					detail := r.buildVarsDetail([]Expr{c.Expression}, fmt.Sprintf("raised %s: %s", errStage(err), errMessage(err)), env)
-					r.recordFail(c.Line, detail, fmt.Sprintf("Line %d: %s", c.Line, detail))
-				}
-			} else {
-				if err != nil {
-					r.recordPass(c.Line, fmt.Sprintf("Line %d: raised %s (ok)", c.Line, errStage(err)))
-				} else {
-					detail := r.buildVarsDetail([]Expr{c.Expression}, fmt.Sprintf("succeeded with %s", FormatValue(val)), env)
-					r.recordFail(c.Line, detail, fmt.Sprintf("Line %d: %s", c.Line, detail))
-				}
-			}
-
-		case *CheckErrorBlockStmt:
-			val, err := r.ev.EvalExpr(c.Expression, env)
-			if err == nil {
-				detail := r.buildVarsDetail([]Expr{c.Expression}, fmt.Sprintf("succeeded with %s", FormatValue(val)), env)
-				r.recordFail(c.Line, detail, fmt.Sprintf("Line %d: expected error, succeeded with %s", c.Line, FormatValue(val)))
-				continue
-			}
-			errRec := &RecordValue{
-				TypeName: "error",
-				Fields: map[string]Value{
-					"type":    errStage(err),
-					"message": errMessage(err),
-				},
-				Order: []string{"type", "message"},
-			}
-			errEnv := NewEnv(env)
-			errEnv.Define("error", errRec, false)
-			r.contextLines = append(r.contextLines, c.Line)
-			r.runStmts(c.Body, errEnv)
-			r.contextLines = r.contextLines[:len(r.contextLines)-1]
 		}
 	}
+}
+
+type expectEvalResult struct {
+	handled    bool
+	passed     bool
+	line       int
+	varsDetail string
+	passMsg    string
+	failMsg    string
+}
+
+func evalExpectStmt(ev *Evaluator, item Stmt, env *Env) expectEvalResult {
+	switch c := item.(type) {
+	case *CheckIsStmt:
+		actual, errA := ev.EvalExpr(c.Actual, env)
+		if errA != nil {
+			return expectEvalResult{handled: true, line: c.Line, varsDetail: buildVarsDetail(ev, []Expr{c.Actual, c.Expected}, errMessage(errA), env), failMsg: fmt.Sprintf("Line %d ('is'): %v", c.Line, errA)}
+		}
+		expected, errE := ev.EvalExpr(c.Expected, env)
+		if errE != nil {
+			return expectEvalResult{handled: true, line: c.Line, varsDetail: buildVarsDetail(ev, []Expr{c.Actual, c.Expected}, errMessage(errE), env), failMsg: fmt.Sprintf("Line %d ('is'): %v", c.Line, errE)}
+		}
+		matched, errM := ev.evalIs(actual, expected, c.Line, c.Col)
+		if errM != nil {
+			return expectEvalResult{handled: true, line: c.Line, varsDetail: buildVarsDetail(ev, []Expr{c.Actual, c.Expected}, errMessage(errM), env), failMsg: fmt.Sprintf("Line %d ('is'): %v", c.Line, errM)}
+		}
+		if matched {
+			return expectEvalResult{handled: true, passed: true, line: c.Line, passMsg: fmt.Sprintf("Line %d: %s (ok)", c.Line, FormatValue(actual))}
+		}
+		detail := buildVarsDetail(ev, []Expr{c.Actual, c.Expected}, "", env)
+		if detail == "" {
+			detail = fmt.Sprintf("%s is not %s", FormatValue(actual), FormatValue(expected))
+		}
+		return expectEvalResult{handled: true, line: c.Line, varsDetail: detail, failMsg: fmt.Sprintf("Line %d: %s", c.Line, detail)}
+
+	case *CheckIsNotStmt:
+		actual, errA := ev.EvalExpr(c.Actual, env)
+		if errA != nil {
+			return expectEvalResult{handled: true, line: c.Line, varsDetail: buildVarsDetail(ev, []Expr{c.Actual, c.Unexpected}, errMessage(errA), env), failMsg: fmt.Sprintf("Line %d ('is not'): %v", c.Line, errA)}
+		}
+		unexpected, errU := ev.EvalExpr(c.Unexpected, env)
+		if errU != nil {
+			return expectEvalResult{handled: true, line: c.Line, varsDetail: buildVarsDetail(ev, []Expr{c.Actual, c.Unexpected}, errMessage(errU), env), failMsg: fmt.Sprintf("Line %d ('is not'): %v", c.Line, errU)}
+		}
+		matched, errM := ev.evalIs(actual, unexpected, c.Line, c.Col)
+		if errM != nil {
+			return expectEvalResult{handled: true, line: c.Line, varsDetail: buildVarsDetail(ev, []Expr{c.Actual, c.Unexpected}, errMessage(errM), env), failMsg: fmt.Sprintf("Line %d ('is not'): %v", c.Line, errM)}
+		}
+		if !matched {
+			return expectEvalResult{handled: true, passed: true, line: c.Line, passMsg: fmt.Sprintf("Line %d: %s != %s (ok)", c.Line, FormatValue(actual), FormatValue(unexpected))}
+		}
+		detail := buildVarsDetail(ev, []Expr{c.Actual, c.Unexpected}, "", env)
+		if detail == "" {
+			detail = fmt.Sprintf("both sides evaluated to %s", FormatValue(actual))
+		}
+		return expectEvalResult{handled: true, line: c.Line, varsDetail: detail, failMsg: fmt.Sprintf("Line %d: %s", c.Line, detail)}
+
+	case *CheckCondStmt:
+		val, err := ev.EvalExpr(c.Condition, env)
+		if err != nil {
+			return expectEvalResult{handled: true, line: c.Line, varsDetail: buildVarsDetail(ev, []Expr{c.Condition}, errMessage(err), env), failMsg: fmt.Sprintf("Line %d: %v", c.Line, err)}
+		}
+		b, ok := val.(bool)
+		if !ok {
+			return expectEvalResult{handled: true, line: c.Line, varsDetail: buildVarsDetail(ev, []Expr{c.Condition}, fmt.Sprintf("got %s instead of condition", TypeName(val)), env), failMsg: fmt.Sprintf("Line %d: assertion must be a condition, got %s", c.Line, TypeName(val))}
+		}
+		if b {
+			return expectEvalResult{handled: true, passed: true, line: c.Line, passMsg: fmt.Sprintf("Line %d: condition holds (ok)", c.Line)}
+		}
+		suffix := condComparisonSuffix(ev, c.Condition, env)
+		detail := buildVarsDetail(ev, []Expr{c.Condition}, suffix, env)
+		return expectEvalResult{handled: true, line: c.Line, varsDetail: detail, failMsg: fmt.Sprintf("Line %d: %s", c.Line, detail)}
+
+	case *CheckIsErrorStmt:
+		val, err := ev.EvalExpr(c.Expression, env)
+		if c.Negated {
+			if err == nil {
+				return expectEvalResult{handled: true, passed: true, line: c.Line, passMsg: fmt.Sprintf("Line %d: succeeded with %s (ok)", c.Line, FormatValue(val))}
+			}
+			detail := buildVarsDetail(ev, []Expr{c.Expression}, fmt.Sprintf("raised %s: %s", errStage(err), errMessage(err)), env)
+			return expectEvalResult{handled: true, line: c.Line, varsDetail: detail, failMsg: fmt.Sprintf("Line %d: %s", c.Line, detail)}
+		}
+		if err != nil {
+			return expectEvalResult{handled: true, passed: true, line: c.Line, passMsg: fmt.Sprintf("Line %d: raised %s (ok)", c.Line, errStage(err))}
+		}
+		detail := buildVarsDetail(ev, []Expr{c.Expression}, fmt.Sprintf("succeeded with %s", FormatValue(val)), env)
+		return expectEvalResult{handled: true, line: c.Line, varsDetail: detail, failMsg: fmt.Sprintf("Line %d: %s", c.Line, detail)}
+	}
+	return expectEvalResult{}
 }
 
 func errStage(err error) string {
@@ -389,15 +376,15 @@ func errMessage(err error) string {
 	return err.Error()
 }
 
-func (r *testRunner) condComparisonSuffix(cond Expr, env *Env) string {
+func condComparisonSuffix(ev *Evaluator, cond Expr, env *Env) string {
 	be, ok := cond.(*BinaryExpr)
 	if !ok {
 		return ""
 	}
 	switch be.Op {
 	case "<", "<=", ">", ">=", "is", "is-not":
-		lv, errL := r.ev.EvalExpr(be.Left, env)
-		rv, errR := r.ev.EvalExpr(be.Right, env)
+		lv, errL := ev.EvalExpr(be.Left, env)
+		rv, errR := ev.EvalExpr(be.Right, env)
 		if errL != nil || errR != nil {
 			return ""
 		}
@@ -410,7 +397,7 @@ func (r *testRunner) condComparisonSuffix(cond Expr, env *Env) string {
 	return ""
 }
 
-func (r *testRunner) buildVarsDetail(exprs []Expr, suffix string, env *Env) string {
+func buildVarsDetail(ev *Evaluator, exprs []Expr, suffix string, env *Env) string {
 	seen := make(map[string]bool)
 	var parts []string
 
@@ -429,8 +416,8 @@ func (r *testRunner) buildVarsDetail(exprs []Expr, suffix string, env *Env) stri
 		}
 		switch ex := e.(type) {
 		case *IdentExpr:
-			if r.ev.global != nil {
-				if _, isFunc := r.ev.global.LookupFunc(ex.Name); isFunc {
+			if ev.global != nil {
+				if _, isFunc := ev.global.LookupFunc(ex.Name); isFunc {
 					return
 				}
 			}
@@ -448,7 +435,7 @@ func (r *testRunner) buildVarsDetail(exprs []Expr, suffix string, env *Env) stri
 			}
 		case *FieldExpr:
 			if path, ok := fieldExprPath(ex); ok {
-				if val, err := r.ev.EvalExpr(ex, env); err == nil {
+				if val, err := ev.EvalExpr(ex, env); err == nil {
 					addVar(path, val)
 					return
 				}
@@ -571,7 +558,11 @@ func FormatFailure(r CheckOutcome, fileLabel, source string) string {
 	if fileLabel != "" {
 		loc = fmt.Sprintf("%s:%d", fileLabel, r.Line)
 	}
-	fmt.Fprintf(&b, "FAIL  test %q (%s)\n", r.TestTitle, loc)
+	kind := "test"
+	if r.Scope == "step" {
+		kind = "step"
+	}
+	fmt.Fprintf(&b, "FAIL  %s %q (%s)\n", kind, r.TestTitle, loc)
 
 	srcLines := strings.Split(strings.ReplaceAll(source, "\r\n", "\n"), "\n")
 	lines := r.ContextLines

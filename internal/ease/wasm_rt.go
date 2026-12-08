@@ -34,6 +34,11 @@ type wasmRuntime struct {
 	impSysRemove   uint32
 	impSysExitCode uint32
 	impSysExitMsg  uint32
+	impSysNow      uint32
+	impSysClock    uint32
+	impStepBegin   uint32
+	impStepEnd     uint32
+	impStepFail    uint32
 
 	// Runtime functions
 	fnAlloc              uint32
@@ -129,6 +134,11 @@ func newWasmRuntime(mod *wasmModule, allowHostCLI bool) *wasmRuntime {
 		rt.impSysRemove = mod.addImportFunc("sys_remove", []byte{wasmI32, wasmI32}, nil)
 		rt.impSysExitCode = mod.addImportFunc("sys_exit_code", []byte{wasmF64}, nil)
 		rt.impSysExitMsg = mod.addImportFunc("sys_exit_msg", []byte{wasmI32, wasmI32}, nil)
+		rt.impSysNow = mod.addImportFunc("sys_now", nil, []byte{wasmI64})
+		rt.impSysClock = mod.addImportFunc("sys_clock", nil, []byte{wasmF64})
+		rt.impStepBegin = mod.addImportFunc("step_begin", []byte{wasmI32, wasmI32, wasmI32, wasmI32, wasmI32}, nil)
+		rt.impStepEnd = mod.addImportFunc("step_end", nil, nil)
+		rt.impStepFail = mod.addImportFunc("step_fail", []byte{wasmI32, wasmI32, wasmI32, wasmI32, wasmI32, wasmI32, wasmI32}, nil)
 	}
 
 	// Globals (heapPtr initialized after static data is finalized).

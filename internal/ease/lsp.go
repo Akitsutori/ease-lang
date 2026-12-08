@@ -668,6 +668,18 @@ func documentSymbolsFromProgram(prog *Program, lines []string) []LSPDocumentSymb
 		})
 	}
 
+	for _, st := range prog.Body {
+		if sb, ok := st.(*StepBlock); ok {
+			r := symbolRange(lines, sb.Line, sb.Col, utf16Len(sb.Title)+5)
+			symbols = append(symbols, LSPDocumentSymbol{
+				Name:           "step: " + sb.Title,
+				Kind:           3, // Namespace
+				Range:          r,
+				SelectionRange: r,
+			})
+		}
+	}
+
 	return symbols
 }
 

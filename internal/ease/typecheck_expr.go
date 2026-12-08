@@ -406,6 +406,10 @@ func (v *typeValidator) inferExprTypeState(e Expr) varTypeState {
 			return varTypeState{containerKind: "map", mapKeyType: "text", listElemType: "text"}
 		case "sys_run":
 			return varTypeState{exactRecord: "process_report"}
+		case "sys_now":
+			return varTypeState{exactNonRecord: true, exactBaseType: "text"}
+		case "sys_clock":
+			return varTypeState{exactNonRecord: true, exactBaseType: "number"}
 		case "screen_show":
 			return varTypeState{exactRecord: "frame_state"}
 		case "append":

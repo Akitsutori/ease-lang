@@ -90,6 +90,15 @@ type CheckBlock struct {
 	Body  []Stmt
 }
 
+// StepBlock defines a top-level `step "title" ... end` runbook block.
+type StepBlock struct {
+	posInfo
+	Title string
+	Body  []Stmt
+}
+
+func (*StepBlock) stmtNode() {}
+
 // ConstDeclStmt represents an immutable `def name = expr` constant declaration.
 type ConstDeclStmt struct {
 	posInfo
@@ -246,15 +255,6 @@ type CheckIsErrorStmt struct {
 }
 
 func (*CheckIsErrorStmt) stmtNode() {}
-
-// CheckErrorBlockStmt represents `expr -> ... end` for inspecting `error.type` and `error.message`.
-type CheckErrorBlockStmt struct {
-	posInfo
-	Expression Expr
-	Body       []Stmt
-}
-
-func (*CheckErrorBlockStmt) stmtNode() {}
 
 // MatchSegKind identifies the kind of segment in a parsed `match` pattern.
 type MatchSegKind int

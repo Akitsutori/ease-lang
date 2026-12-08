@@ -390,6 +390,7 @@ func auditLlmsTxt(root string) (string, []string, error, string, int, int) {
 		"screen_clear": true, "screen_draw": true, "screen_show": true, "rand_roll": true,
 		"rand_pick": true, "rand_shuffle": true, "synth_play": true, "synth_stop": true,
 		"sys_args": true, "sys_env": true, "sys_exit": true, "sys_remove": true, "sys_run": true,
+		"sys_now": true, "sys_clock": true,
 	}
 
 	var required []string

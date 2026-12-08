@@ -31,6 +31,7 @@ type Parser struct {
 	arrowLine          int
 	inCallArg          bool
 	inTestBlock        bool
+	inStepBlock        bool
 	inSingleLineWith   bool
 	blockStack         []openBlock
 	funcArities        map[string]int
@@ -311,13 +312,23 @@ func (p *Parser) parseStmt() (Stmt, error) {
 	case TOK_IF:
 		return p.parseCheckGuardStmt()
 	case TOK_EXPECT:
+		if p.inStepBlock || p.inTestBlock {
+			return nil, newError(
+				"SyntaxError",
+				tok.Line,
+				tok.Col,
+				p.source,
+				"'expect' cannot be nested inside control-flow blocks",
+				"'expect' is only allowed directly at the top level of a 'step' or 'test' block, not nested inside control-flow blocks.",
+			)
+		}
 		return nil, newError(
 			"SyntaxError",
 			tok.Line,
 			tok.Col,
 			p.source,
-			"'expect' can only be used inside a 'test ... end' block; use 'if' for runtime guards",
-			"Write 'if <cond> -> ...' or 'if <cond> ... end' for runtime guards, and 'expect ...' only inside 'test ... end'.",
+			"'expect' can only be used inside a 'step ... end' or 'test ... end' block; use 'if' for runtime guards",
+			"Write 'if <cond> -> ...' or 'if <cond> ... end' for runtime guards, or place 'expect ...' inside 'step ... end' or 'test ... end'.",
 		)
 	case TOK_MATCH:
 		return p.parseMatchStmt()
@@ -373,6 +384,15 @@ func (p *Parser) parseStmt() (Stmt, error) {
 			p.source,
 			"Nested 'test' blocks are not allowed inside functions or statements",
 			p.unclosedBlockHint("test", "Close the enclosing block with 'end' before starting a 'test ... end' block."),
+		)
+	case TOK_STEP:
+		return nil, newError(
+			"SyntaxError",
+			tok.Line,
+			tok.Col,
+			p.source,
+			"Nested 'step' blocks are not allowed inside functions or other blocks",
+			p.unclosedBlockHint("step", "Place 'step ... end' blocks only at the top level of the script."),
 		)
 	default:
 		if tok.Type == TOK_IDENT && p.peekNext().Type != TOK_ASSIGN {
@@ -565,13 +585,7 @@ func (p *Parser) parseLoopStmt() (Stmt, error) {
 				p.eofBlockHint("Close every 'loop' block with 'end'."),
 			)
 		}
-		var s Stmt
-		var err error
-		if p.inTestBlock {
-			s, err = p.parseTestItem()
-		} else {
-			s, err = p.parseStmt()
-		}
+		s, err := p.parseStmt()
 		if err != nil {
 			return nil, err
 		}
@@ -689,13 +703,7 @@ func (p *Parser) parseForEachStmt() (Stmt, error) {
 				p.eofBlockHint("Close every 'for each in' block with 'end'."),
 			)
 		}
-		var s Stmt
-		var err error
-		if p.inTestBlock {
-			s, err = p.parseTestItem()
-		} else {
-			s, err = p.parseStmt()
-		}
+		s, err := p.parseStmt()
 		if err != nil {
 			return nil, err
 		}
@@ -953,13 +961,7 @@ func (p *Parser) parseCheckGuardStmt() (Stmt, error) {
 				p.eofBlockHint("Close every 'if' block with 'end'."),
 			)
 		}
-		var s Stmt
-		var err error
-		if p.inTestBlock {
-			s, err = p.parseTestItem()
-		} else {
-			s, err = p.parseStmt()
-		}
+		s, err := p.parseStmt()
 		if err != nil {
 			return nil, err
 		}
@@ -1085,7 +1087,7 @@ func (p *Parser) validateArrowExprStart() error {
 		)
 	}
 	switch tok.Type {
-	case TOK_SAY, TOK_LOOP, TOK_FOR, TOK_IF, TOK_EXPECT, TOK_SPAWN, TOK_TAKE, TOK_TO, TOK_DEF, TOK_TEST, TOK_END:
+	case TOK_SAY, TOK_LOOP, TOK_FOR, TOK_IF, TOK_EXPECT, TOK_SPAWN, TOK_TAKE, TOK_TO, TOK_DEF, TOK_TEST, TOK_STEP, TOK_END:
 		if tok.Type == TOK_LOOP || tok.Type == TOK_FOR {
 			return newError(
 				"SyntaxError",

@@ -186,7 +186,7 @@ func simulateTrieAccepts(root *trieNode, s string) bool {
 func main() {
 	lhsExcluded := []string{
 		// Keywords & core tokens
-		"import", "def", "to", "test", "returns", "if", "else", "end",
+		"import", "def", "to", "test", "step", "returns", "if", "else", "end",
 		"for", "each", "in", "loop", "take", "match", "spawn", "put",
 		"close", "say", "save", "expect", "swarm", "stop", "error",
 		"with", "where", "by", "of", "as", "or", "and", "not", "is",
@@ -214,7 +214,7 @@ func main() {
 		lhsTrie.insert(w)
 	}
 	mustReject := []string{
-		"def", "to", "grid", "map", "where", "void", "main", "fields", "while",
+		"def", "to", "step", "grid", "map", "where", "void", "main", "fields", "while",
 		"size", "count", "it", "in", "is", "as", "or", "first", "last", "get",
 		"filter", "sort", "update", "random", "screen", "network", "synth", "system",
 		"bool", "true", "false", "None", "return", "decode_json", "for_each",
@@ -256,7 +256,7 @@ squote-str ::= "'" [^'\n]* "'"
 string-lit ::= dquote-str | squote-str
 
 # Top-level items (strictly keyword-started)
-top-item ::= import-decl | def-decl | func-decl | test-block
+top-item ::= import-decl | def-decl | func-decl | test-block | step-block
 
 import-decl ::= "import " (std-mod | string-lit " as " lhs-ident) "\n"
 std-mod     ::= "random" | "screen" | "network" | "synth" | "system"
@@ -273,7 +273,8 @@ const-rhs  ::= string-lit | "-"? number-lit | "(" expr ")" | var-ref | std-val
 
 func-decl ::= "to " lhs-ident ((" " lhs-ident) ((" " lhs-ident) ((" " lhs-ident) ((" " lhs-ident) ((" " lhs-ident) (" " lhs-ident)?)?)?)?)?)? (" returns " type-expr)? "\n" stmt-line* "end\n"
 
-test-block ::= "test " string-lit "\n" stmt-line* "end\n"
+test-block ::= "test " string-lit "\n" ("\n" | indent (expect-stmt | stmt-body))* "end\n"
+step-block ::= "step " dquote-str "\n" ("\n" | indent (step-expect-stmt | stmt-body))+ "end\n"
 
 # Types (forbids bare 'grid', 'map', 'void', and 'sequence of map')
 std-type  ::= "network.network" | "network.http_request" | "network.http_response" | "network.tcp_client" | "screen.screen" | "screen.event" | "screen.event_kind" | "screen.fps_mode" | "screen.circle" | "screen.box" | "screen.line" | "screen.triangle" | "screen.label" | "screen.shape" | "screen.drawable" | "screen.scene" | "screen.frame_state" | "synth.melody" | "synth.wave_kind" | "synth.repeat_mode" | "system.command" | "system.process_report"
@@ -284,7 +285,7 @@ key-type  ::= "number" | "text" | std-type | var-ref
 
 # Statements inside blocks
 stmt-line ::= "\n" | indent stmt-body
-stmt-body ::= if-stmt | for-block | loop-stmt | take-stmt | match-stmt | spawn-stmt | put-stmt | close-stmt | say-stmt | save-stmt | expect-stmt | return-stmt | std-proc-stmt | lhs-stmt
+stmt-body ::= if-stmt | for-block | loop-stmt | take-stmt | match-stmt | spawn-stmt | put-stmt | close-stmt | say-stmt | save-stmt | return-stmt | std-proc-stmt | lhs-stmt
 
 if-stmt   ::= "if " expr (" -> " ("end" | "stop" | expr) "\n" | "\n" stmt-line* (indent "else\n" stmt-line*)? indent "end\n")
 for-block ::= "for each in " expr "\n" stmt-line* indent "end\n"
@@ -299,7 +300,8 @@ put-stmt    ::= "put " arg " " arg "\n"
 close-stmt  ::= "close " expr "\n"
 say-stmt    ::= "say " expr "\n"
 save-stmt   ::= "save " arg " " arg (" as " ("text" | "json" | "csv" | "bytes"))? "\n"
-expect-stmt ::= "expect " expr (" is error")? "\n"
+expect-stmt      ::= "expect " expr (" is " ("not ")? "error")? "\n"
+step-expect-stmt ::= "expect " expr "\n"
 return-stmt ::= "-> " ("end" | "stop" | expr) "\n"
 
 std-proc-stmt ::= "network:reply_text " arg " " arg " " arg "\n" | "network:reply_json " arg " " arg " " arg "\n" | "network:tcp_send " arg " " arg "\n" | "screen:open " arg " " arg "\n" | "screen:clear " arg " " arg "\n" | "screen:draw " arg " " arg "\n" | "synth:play " arg "\n" | "synth:stop\n" | "system:exit " arg "\n" | "system:remove " arg "\n"
@@ -341,7 +343,7 @@ builtin-1    ::= "ask" | "size" | "type" | "abs" | "floor" | "round" | "upper" |
 builtin-2    ::= "count" | "range" | "append" | "concat" | "include" | "exclude" | "merge" | "split" | "join" | "contains" | "min" | "max"
 builtin-3    ::= "insert" | "replace" | "slice"
 
-std-val-call ::= "random:roll " arg " " arg | "random:pick " arg | "random:shuffle " arg | "network:fetch " arg " " arg | "network:send " arg " " arg " " arg | "network:serve_http " arg " " arg | "network:serve_tcp " arg " " arg | "screen:present " arg " " arg | "screen:show " arg | "system:run " arg
+std-val-call ::= "random:roll " arg " " arg | "random:pick " arg | "random:shuffle " arg | "network:fetch " arg " " arg | "network:send " arg " " arg " " arg | "network:serve_http " arg " " arg | "network:serve_tcp " arg " " arg | "screen:present " arg " " arg | "screen:show " arg | "system:run " arg | "system:now" | "system:clock"
 
 container-expr ::= ("sequence" | "set" | "bag") (" of " elem-type | " " arg (", " "\n"? " "* arg)*) | "map of " type-expr " by " key-type | "grid width " arg " height " arg " of " arg | "inbox of " type-expr
 

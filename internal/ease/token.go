@@ -21,6 +21,7 @@ const (
 	TOK_UPDATE  TokenType = "update"
 	TOK_END     TokenType = "end"
 	TOK_TEST    TokenType = "test"
+	TOK_STEP    TokenType = "step"
 	TOK_IF      TokenType = "if"
 	TOK_EXPECT  TokenType = "expect"
 	TOK_IS      TokenType = "is"
@@ -86,6 +87,7 @@ var keywords = map[string]TokenType{
 	"update":   TOK_UPDATE,
 	"end":      TOK_END,
 	"test":     TOK_TEST,
+	"step":     TOK_STEP,
 	"if":       TOK_IF,
 	"expect":   TOK_EXPECT,
 	"is":       TOK_IS,

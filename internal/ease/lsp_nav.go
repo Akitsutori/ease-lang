@@ -599,6 +599,8 @@ func collectVarsFromStmts(stmts []Stmt, sc *lspScopeInfo, cursorLine int, allowS
 				collectVarsFromStmts(arm.Body, sc, cursorLine, allowShadow)
 			}
 			collectVarsFromStmts(s.ElseBody, sc, cursorLine, allowShadow)
+		case *StepBlock:
+			collectVarsFromStmts(s.Body, sc, cursorLine, allowShadow)
 		}
 	}
 }
@@ -1768,8 +1770,7 @@ func walkStmtsAndExprs(stmts []Stmt, onStmt func(Stmt), onExpr func(Expr)) {
 			walkExprTree(s.Condition, onExpr)
 		case *CheckIsErrorStmt:
 			walkExprTree(s.Expression, onExpr)
-		case *CheckErrorBlockStmt:
-			walkExprTree(s.Expression, onExpr)
+		case *StepBlock:
 			walkStmtsAndExprs(s.Body, onStmt, onExpr)
 		}
 	}

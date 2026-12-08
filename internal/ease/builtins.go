@@ -74,6 +74,8 @@ var builtinArities = map[string]int{
 	"sys_exit":       1,
 	"sys_remove":     1,
 	"sys_run":        1,
+	"sys_now":        0,
+	"sys_clock":      0,
 }
 
 func (ev *Evaluator) callBuiltin(name string, args []Value, line, col int) (Value, bool, error) {
@@ -1168,6 +1170,12 @@ func (ev *Evaluator) callBuiltin(name string, args []Value, line, col int) (Valu
 	case "sys_remove":
 		err := ev.execSysRemove(args, line, col)
 		return nil, true, err
+
+	case "sys_now":
+		return ev.execSysNow(), true, nil
+
+	case "sys_clock":
+		return ev.execSysClock(), true, nil
 
 	case "sys_env":
 		m := NewMap("text", "text")

@@ -101,6 +101,21 @@ func (b *rollingBuffer) Bytes() []byte {
 	return out[skip:]
 }
 
+func (ev *Evaluator) execSysNow() Value {
+	now := time.Now()
+	if ev.nowFunc != nil {
+		now = ev.nowFunc()
+	}
+	return now.UTC().Format(time.RFC3339)
+}
+
+func (ev *Evaluator) execSysClock() Value {
+	if ev.clockFunc != nil {
+		return ev.clockFunc()
+	}
+	return float64(time.Since(ev.startMono).Microseconds()) / 1000.0
+}
+
 func (ev *Evaluator) execSysRun(args []Value, line, col int) (Value, error) {
 	rec, ok := args[0].(*RecordValue)
 	if !ok || rec.TypeName != "command" {

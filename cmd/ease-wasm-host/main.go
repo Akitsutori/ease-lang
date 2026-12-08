@@ -368,7 +368,92 @@ func run(wasmBytes []byte) (exitCode int, lastErrMsg string) {
 		hostExited   bool
 		hostExitCode int
 		activeMod    api.Module
+		ioMu         sync.Mutex
+		startMono    = time.Now()
 	)
+	isStdoutTTY := func() bool {
+		fi, err := os.Stdout.Stat()
+		if err != nil {
+			return false
+		}
+		return fi.Mode()&os.ModeCharDevice != 0
+	}()
+	progLabel := "runbook"
+	if exePath, exeErr := os.Executable(); exeErr == nil {
+		progLabel = filepath.Base(exePath)
+	}
+	var (
+		stepOpen        bool
+		stepInterrupted bool
+		stepIdx         uint32
+		stepTotal       uint32
+		stepTitle       string
+		stepStartLine   uint32
+		stepStartTime   time.Time
+		stepLastLen     int
+		stepPrefix      string
+		stepStopCh      chan struct{}
+		stepTickWg      sync.WaitGroup
+	)
+	stopStepTicker := func() {
+		if stepStopCh != nil {
+			close(stepStopCh)
+			stepTickWg.Wait()
+			stepStopCh = nil
+		}
+	}
+	finishStepLine := func(status string) {
+		stopStepTicker()
+		elapsedMs := max(int64(math.Round(float64(time.Since(stepStartTime).Microseconds())/1000.0)), 0)
+		ioMu.Lock()
+		if stepOpen {
+			stepOpen = false
+			finalLine := fmt.Sprintf("%s%s (%dms)", stepPrefix, status, elapsedMs)
+			if isStdoutTTY {
+				if stepInterrupted {
+					fmt.Fprintf(os.Stdout, "%s\n", finalLine)
+				} else {
+					pad := ""
+					if len(finalLine) < stepLastLen {
+						pad = strings.Repeat(" ", stepLastLen-len(finalLine))
+					}
+					fmt.Fprintf(os.Stdout, "\r%s%s\n", finalLine, pad)
+				}
+			} else {
+				fmt.Fprintf(os.Stdout, "%s\n", finalLine)
+			}
+			stepLastLen = 0
+			stepInterrupted = false
+		}
+		ioMu.Unlock()
+	}
+	formatStepFailure := func(title string, startLine, failLine uint32, stepLineText, failLineText, detail string) string {
+		var b strings.Builder
+		locLine := failLine
+		if locLine == 0 {
+			locLine = startLine
+		}
+		fmt.Fprintf(&b, "FAIL  step %q (%s:%d)\n", title, progLabel, locLine)
+		if stepLineText != "" {
+			maxLine := max(startLine, locLine)
+			width := max(2, len(strconv.Itoa(int(maxLine))))
+			fmt.Fprintf(&b, "  %*d | %s\n", width, startLine, stepLineText)
+			indent := "    "
+			if locLine != startLine && failLineText != "" {
+				if locLine-startLine > 1 {
+					fmt.Fprintf(&b, "  %*s | %s...\n", width, ".", indent)
+				}
+				fmt.Fprintf(&b, "  %*d | %s\n", width, locLine, failLineText)
+			}
+			if detail != "" {
+				fmt.Fprintf(&b, "  %*s | %s-> %s\n", width, "", indent, detail)
+			}
+		} else if detail != "" {
+			fmt.Fprintf(&b, "      -> %s\n", detail)
+		}
+		return strings.TrimRight(b.String(), "\n")
+	}
+
 	exitHost := func(code int) {
 		hostExited = true
 		hostExitCode = code
@@ -377,6 +462,16 @@ func run(wasmBytes []byte) (exitCode int, lastErrMsg string) {
 		}
 	}
 	panicHost := func(msg string) {
+		if stepOpen {
+			title := stepTitle
+			sLine := stepStartLine
+			finishStepLine("FAILED")
+			full := formatStepFailure(title, sLine, sLine, "", "", msg)
+			lastErrMsg = full
+			fmt.Fprintln(os.Stderr, full)
+			exitHost(1)
+			return
+		}
 		full := "RuntimeError: " + msg
 		lastErrMsg = full
 		fmt.Fprintln(os.Stderr, full)
@@ -405,7 +500,15 @@ func run(wasmBytes []byte) (exitCode int, lastErrMsg string) {
 	_, err := rt.NewHostModuleBuilder("env").
 		NewFunctionBuilder().
 		WithFunc(func(_ context.Context, mod api.Module, ptr, length uint32) {
-			fmt.Fprintln(os.Stdout, readWasmString(mod, ptr, length))
+			s := readWasmString(mod, ptr, length)
+			ioMu.Lock()
+			if stepOpen {
+				fmt.Fprint(os.Stdout, "\n")
+				stepInterrupted = true
+				stepLastLen = 0
+			}
+			fmt.Fprintln(os.Stdout, s)
+			ioMu.Unlock()
 		}).
 		Export("log").
 		NewFunctionBuilder().
@@ -878,6 +981,88 @@ func run(wasmBytes []byte) (exitCode int, lastErrMsg string) {
 			exitHost(1)
 		}).
 		Export("sys_exit_msg").
+		NewFunctionBuilder().
+		WithFunc(func(ctx context.Context, mod api.Module) uint64 {
+			return allocPackedText(ctx, mod, time.Now().UTC().Format(time.RFC3339))
+		}).
+		Export("sys_now").
+		NewFunctionBuilder().
+		WithFunc(func() float64 {
+			return float64(time.Since(startMono).Microseconds()) / 1000.0
+		}).
+		Export("sys_clock").
+		NewFunctionBuilder().
+		WithFunc(func(_ context.Context, mod api.Module, idx, total, titlePtr, titleLen, startLine uint32) {
+			title := readWasmString(mod, titlePtr, titleLen)
+			stepIdx = idx
+			stepTotal = total
+			stepTitle = title
+			stepStartLine = startLine
+			stepStartTime = time.Now()
+			stepPrefix = fmt.Sprintf("==> [%d/%d] %s ... ", stepIdx, stepTotal, stepTitle)
+			ioMu.Lock()
+			stepOpen = true
+			stepInterrupted = false
+			stepLastLen = 0
+			if isStdoutTTY {
+				fmt.Fprint(os.Stdout, stepPrefix)
+				stepLastLen = len(stepPrefix)
+			}
+			ioMu.Unlock()
+			if isStdoutTTY {
+				stepStopCh = make(chan struct{})
+				stopCh := stepStopCh
+				stepTickWg.Go(func() {
+					ticker := time.NewTicker(100 * time.Millisecond)
+					defer ticker.Stop()
+					for {
+						select {
+						case <-stopCh:
+							return
+						case <-ticker.C:
+							ioMu.Lock()
+							if stepOpen {
+								ms := max(int64(math.Round(float64(time.Since(stepStartTime).Microseconds())/1000.0)), 0)
+								line := fmt.Sprintf("%s(%dms)", stepPrefix, ms)
+								if stepInterrupted {
+									fmt.Fprint(os.Stdout, line)
+									stepInterrupted = false
+									stepLastLen = len(line)
+								} else {
+									pad := ""
+									if len(line) < stepLastLen {
+										pad = strings.Repeat(" ", stepLastLen-len(line))
+									}
+									fmt.Fprintf(os.Stdout, "\r%s%s", line, pad)
+									stepLastLen = len(line)
+								}
+							}
+							ioMu.Unlock()
+						}
+					}
+				})
+			}
+		}).
+		Export("step_begin").
+		NewFunctionBuilder().
+		WithFunc(func() {
+			finishStepLine("ok")
+		}).
+		Export("step_end").
+		NewFunctionBuilder().
+		WithFunc(func(_ context.Context, mod api.Module, failLine, detailPtr, detailLen, stepLinePtr, stepLineLen, failLinePtr, failLineLen uint32) {
+			detail := readWasmString(mod, detailPtr, detailLen)
+			stepLineText := readWasmString(mod, stepLinePtr, stepLineLen)
+			failLineText := readWasmString(mod, failLinePtr, failLineLen)
+			title := stepTitle
+			sLine := stepStartLine
+			finishStepLine("FAILED")
+			full := formatStepFailure(title, sLine, failLine, stepLineText, failLineText, detail)
+			lastErrMsg = full
+			fmt.Fprintln(os.Stderr, full)
+			exitHost(1)
+		}).
+		Export("step_fail").
 		Instantiate(ctx)
 	if err != nil {
 		lastErrMsg = fmt.Sprintf("Failed to instantiate env host module: %v", err)

@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 )
 
 type reportSignal struct {
@@ -31,28 +32,51 @@ const (
 	maxHTTPBodyBytes = 10 * 1024 * 1024
 )
 
+// StepOutcome records the execution result of a single `step ... end` runbook block.
+type StepOutcome struct {
+	Index      int
+	Total      int
+	Title      string
+	OK         bool
+	DurationMs int64
+	Error      string
+}
+
 // Evaluator executes parsed Ease programs.
 type Evaluator struct {
-	source         string
-	out            io.Writer
-	trace          io.Writer
-	ioMu           *sync.Mutex
-	rt             *runtimeLifecycle
-	isChild        bool
-	inReader       *bufio.Reader
-	modules        map[string]*Evaluator
-	global         *Env
-	callDepth      int
-	inSwarmWorker  bool
-	initErr        error
-	headlessScreen bool
-	headlessNet    bool
-	headlessAudio  bool
-	httpClient     *http.Client
-	programArgs    []string
-	programEnv     []string
-	filePath       string
-	debug          *DebugController
+	source                string
+	out                   io.Writer
+	trace                 io.Writer
+	ioMu                  *sync.Mutex
+	rt                    *runtimeLifecycle
+	isChild               bool
+	inReader              *bufio.Reader
+	modules               map[string]*Evaluator
+	global                *Env
+	callDepth             int
+	inSwarmWorker         bool
+	initErr               error
+	headlessScreen        bool
+	headlessNet           bool
+	headlessAudio         bool
+	httpClient            *http.Client
+	programArgs           []string
+	programEnv            []string
+	filePath              string
+	debug                 *DebugController
+	startMono             time.Time
+	nowFunc               func() time.Time
+	clockFunc             func() float64
+	stepTTY               *bool
+	stepTickInterval      time.Duration
+	suppressStepOut       bool
+	stepResults           *[]StepOutcome
+	stepTotal             int
+	stepIndex             int
+	activeStepOpen        bool
+	activeStepInterrupted bool
+	activeStepLastLen     int
+	activeStepPrefix      string
 }
 
 // SetHeadlessScreen toggles headless screen simulation for `--ci` / CI tests.
@@ -115,9 +139,14 @@ func (ev *Evaluator) writeOutString(s string) {
 	if s == "" {
 		return
 	}
-	if ev.ioMu != nil && !ev.inSwarmWorker {
+	if ev.ioMu != nil {
 		ev.ioMu.Lock()
 		defer ev.ioMu.Unlock()
+	}
+	if ev.activeStepOpen {
+		fmt.Fprint(ev.out, "\n")
+		ev.activeStepInterrupted = true
+		ev.activeStepLastLen = 0
 	}
 	fmt.Fprint(ev.out, s)
 }
@@ -152,6 +181,7 @@ func newEvaluatorWithOptions(source string, prog *Program, in io.Reader, out io.
 		programEnv:  slices.Clone(env),
 		filePath:    filePath,
 		debug:       dbg,
+		startMono:   time.Now(),
 	}
 	if err := ev.RegisterDeclarations(prog); err != nil {
 		ev.initErr = err
@@ -183,6 +213,9 @@ func (ev *Evaluator) RegisterDeclarations(prog *Program) error {
 		modEv := newEvaluatorWithOptions(imp.ModuleSource, imp.ModuleProg, ev.inReader, ev.out, ev.programArgs, ev.programEnv, modPath, ev.debug)
 		modEv.ioMu = ev.ioMu
 		modEv.rt = ev.rt
+		modEv.startMono = ev.startMono
+		modEv.nowFunc = ev.nowFunc
+		modEv.clockFunc = ev.clockFunc
 		modEv.isChild = true
 		modEv.httpClient = ev.httpClient
 		modEv.SetHeadlessScreen(ev.headlessScreen)
@@ -611,41 +644,56 @@ func EvalProgramWithInput(source string, in io.Reader, out io.Writer) (Value, er
 
 // EvalOptions configures program execution for CLI and embedded runs.
 type EvalOptions struct {
-	In       io.Reader
-	Out      io.Writer
-	Trace    io.Writer
-	Headless bool
-	Args     []string
-	Env      []string
-	Debug    *DebugController
+	In                 io.Reader
+	Out                io.Writer
+	Trace              io.Writer
+	Headless           bool
+	Args               []string
+	Env                []string
+	Debug              *DebugController
+	Now                func() time.Time
+	Clock              func() float64
+	StepTTY            *bool
+	StepTickInterval   time.Duration
+	SuppressStepOutput bool
+	StepResults        *[]StepOutcome
 }
 
 // EvalProgramWithOptions parses and executes `source` resolved relative to `filePath` with `opts`.
 func EvalProgramWithOptions(source string, filePath string, opts EvalOptions) (Value, error) {
-	return evalProgramWithOptions(source, filePath, opts.In, opts.Out, opts.Trace, opts.Headless, opts.Args, opts.Env, opts.Debug)
+	return evalProgramWithEvalOptions(source, filePath, opts)
 }
 
 // EvalProgramWithTrace parses and executes `source` with custom stdin, stdout, and optional trace output.
 func EvalProgramWithTrace(source string, in io.Reader, out io.Writer, trace io.Writer) (Value, error) {
-	return evalProgramWithOptions(source, "", in, out, trace, false, nil, nil, nil)
+	return evalProgramWithOptions(source, "", in, out, trace, false)
 }
 
 // EvalProgramWithTraceFromFile parses and executes `source` resolved relative to `filePath`.
 func EvalProgramWithTraceFromFile(source string, filePath string, in io.Reader, out io.Writer, trace io.Writer) (Value, error) {
-	return evalProgramWithOptions(source, filePath, in, out, trace, false, nil, nil, nil)
+	return evalProgramWithOptions(source, filePath, in, out, trace, false)
 }
 
 // EvalProgramHeadlessWithTrace parses and executes `source` with headless screen simulation.
 func EvalProgramHeadlessWithTrace(source string, in io.Reader, out io.Writer, trace io.Writer) (Value, error) {
-	return evalProgramWithOptions(source, "", in, out, trace, true, nil, nil, nil)
+	return evalProgramWithOptions(source, "", in, out, trace, true)
 }
 
 // EvalProgramHeadlessWithTraceFromFile parses and executes `source` resolved relative to `filePath` with headless screen simulation.
 func EvalProgramHeadlessWithTraceFromFile(source string, filePath string, in io.Reader, out io.Writer, trace io.Writer) (Value, error) {
-	return evalProgramWithOptions(source, filePath, in, out, trace, true, nil, nil, nil)
+	return evalProgramWithOptions(source, filePath, in, out, trace, true)
 }
 
-func evalProgramWithOptions(source string, filePath string, in io.Reader, out io.Writer, trace io.Writer, headless bool, args []string, env []string, dbg *DebugController) (Value, error) {
+func evalProgramWithOptions(source string, filePath string, in io.Reader, out io.Writer, trace io.Writer, headless bool) (Value, error) {
+	return evalProgramWithEvalOptions(source, filePath, EvalOptions{
+		In:       in,
+		Out:      out,
+		Trace:    trace,
+		Headless: headless,
+	})
+}
+
+func evalProgramWithEvalOptions(source string, filePath string, opts EvalOptions) (Value, error) {
 	var prog *Program
 	var err error
 	if filePath != "" {
@@ -656,22 +704,37 @@ func evalProgramWithOptions(source string, filePath string, in io.Reader, out io
 	if err != nil {
 		return nil, err
 	}
-	ev := newEvaluatorWithOptions(source, prog, in, out, args, env, filePath, dbg)
-	if dbg != nil {
-		dbg.setProgramContext(prog, source, ev)
-		dbg.PushFrame("<main>", filePath, 1, 1, ev.global)
-		defer dbg.PopFrame()
+	ev := newEvaluatorWithOptions(source, prog, opts.In, opts.Out, opts.Args, opts.Env, filePath, opts.Debug)
+	ev.nowFunc = opts.Now
+	ev.clockFunc = opts.Clock
+	ev.stepTTY = opts.StepTTY
+	ev.stepTickInterval = opts.StepTickInterval
+	ev.suppressStepOut = opts.SuppressStepOutput
+	ev.stepResults = opts.StepResults
+	for _, modEv := range ev.modules {
+		modEv.nowFunc = ev.nowFunc
+		modEv.clockFunc = ev.clockFunc
+	}
+	for _, st := range prog.Body {
+		if _, isStep := st.(*StepBlock); isStep {
+			ev.stepTotal++
+		}
+	}
+	if opts.Debug != nil {
+		opts.Debug.setProgramContext(prog, source, ev)
+		opts.Debug.PushFrame("<main>", filePath, 1, 1, ev.global)
+		defer opts.Debug.PopFrame()
 	}
 	defer ev.Close()
-	ev.SetHeadlessScreen(headless)
-	ev.SetHeadlessNet(headless)
-	ev.SetHeadlessAudio(headless)
-	ev.SetTrace(trace)
+	ev.SetHeadlessScreen(opts.Headless)
+	ev.SetHeadlessNet(opts.Headless)
+	ev.SetHeadlessAudio(opts.Headless)
+	ev.SetTrace(opts.Trace)
 	ev.logTrace("parsed %d def(s), %d function(s), %d check block(s), %d top-level statement(s)",
 		len(prog.Defs), len(prog.Functions), len(prog.Checks), len(prog.Body))
 	res, execErr := ev.ExecStatements(prog.Body, ev.global)
 	if execErr != nil {
-		if headless && isAskEOFError(execErr) {
+		if opts.Headless && isAskEOFError(execErr) {
 			ev.logTrace("headless execution stopped on interactive 'ask' (EOF)")
 			ev.Close()
 			return nil, nil
@@ -687,12 +750,12 @@ func evalProgramWithOptions(source string, filePath string, in io.Reader, out io
 
 // EvalProgram parses and executes `source`, writing `say` output to `out`.
 func EvalProgram(source string, out io.Writer) (Value, error) {
-	return evalProgramWithOptions(source, "", os.Stdin, out, nil, false, nil, nil, nil)
+	return evalProgramWithOptions(source, "", os.Stdin, out, nil, false)
 }
 
 // EvalProgramFromFile parses and executes `source` resolved relative to `filePath`, writing `say` output to `out`.
 func EvalProgramFromFile(source string, filePath string, out io.Writer) (Value, error) {
-	return evalProgramWithOptions(source, filePath, os.Stdin, out, nil, false, nil, nil, nil)
+	return evalProgramWithOptions(source, filePath, os.Stdin, out, nil, false)
 }
 
 // ExecTopLevel runs a sequence of top-level statements in the evaluator's global environment.

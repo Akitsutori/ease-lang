@@ -1620,3 +1620,115 @@ func TestWasmExeAllGUIAndSynthExamples(t *testing.T) {
 		})
 	}
 }
+
+func TestWasmExeRunbookAndSystemClock(t *testing.T) {
+	tmpDir := t.TempDir()
+	ext := ""
+	if runtime.GOOS == "windows" {
+		ext = ".exe"
+	}
+
+	t.Run("happy path 2-step runbook with system:now and system:clock", func(t *testing.T) {
+		src := `import system
+
+step "Init"
+    started = system:now
+    t0 = system:clock
+    expect contains started "T"
+    expect contains started "Z"
+    expect t0 >= 0
+end
+
+step "Check"
+    t1 = system:clock
+    expect t1 >= t0
+    say "DONE:{started}"
+end
+`
+		outExe := filepath.Join(tmpDir, "runbook_ok"+ext)
+		if err := BuildWasmExeFromFile(src, "", outExe); err != nil {
+			t.Fatalf("BuildWasmExeFromFile failed: %v", err)
+		}
+		var stdout, stderr bytes.Buffer
+		cmd := exec.Command(outExe)
+		cmd.Stdout = &stdout
+		cmd.Stderr = &stderr
+		if err := cmd.Run(); err != nil {
+			t.Fatalf("wasm-exe failed: %v\nstderr:\n%s\nstdout:\n%s", err, stderr.String(), stdout.String())
+		}
+		got := stdout.String()
+		if !strings.Contains(got, "==> [1/2] Init ... ok (") ||
+			!strings.Contains(got, "==> [2/2] Check ... ok (") ||
+			!strings.Contains(got, "DONE:") {
+			t.Fatalf("unexpected wasm-exe runbook stdout:\n%s", got)
+		}
+	})
+
+	t.Run("expect failure in step 1 stops before step 2", func(t *testing.T) {
+		src := `step "Budget"
+    n = 16420
+    expect n < 16000
+end
+
+step "Second"
+    say "STEP2_RAN"
+end
+`
+		outExe := filepath.Join(tmpDir, "runbook_expect_fail"+ext)
+		if err := BuildWasmExeFromFile(src, "", outExe); err != nil {
+			t.Fatalf("BuildWasmExeFromFile failed: %v", err)
+		}
+		var stdout, stderr bytes.Buffer
+		cmd := exec.Command(outExe)
+		cmd.Stdout = &stdout
+		cmd.Stderr = &stderr
+		err := cmd.Run()
+		var exitErr *exec.ExitError
+		if !errors.As(err, &exitErr) || exitErr.ExitCode() != 1 {
+			t.Fatalf("expected exit code 1, got %v", err)
+		}
+		if strings.Contains(stdout.String(), "STEP2_RAN") {
+			t.Fatalf("step 2 must not run after step 1 failure, stdout:\n%s", stdout.String())
+		}
+		if !strings.Contains(stdout.String(), "==> [1/2] Budget ... FAILED (") {
+			t.Fatalf("expected FAILED on stdout, got:\n%s", stdout.String())
+		}
+		if !strings.Contains(stderr.String(), `FAIL  step "Budget"`) || !strings.Contains(stderr.String(), "expect n < 16000") {
+			t.Fatalf("expected FAIL step diagnostic on stderr, got:\n%s", stderr.String())
+		}
+	})
+
+	t.Run("OS file error in step 1 formats FAIL step and exits 1", func(t *testing.T) {
+		src := `step "Load missing"
+    doc = load "definitely_missing_12345.txt" as text
+    say doc
+end
+
+step "Second"
+    say "STEP2_RAN"
+end
+`
+		outExe := filepath.Join(tmpDir, "runbook_os_fail"+ext)
+		if err := BuildWasmExeFromFile(src, "", outExe); err != nil {
+			t.Fatalf("BuildWasmExeFromFile failed: %v", err)
+		}
+		var stdout, stderr bytes.Buffer
+		cmd := exec.Command(outExe)
+		cmd.Stdout = &stdout
+		cmd.Stderr = &stderr
+		err := cmd.Run()
+		var exitErr *exec.ExitError
+		if !errors.As(err, &exitErr) || exitErr.ExitCode() != 1 {
+			t.Fatalf("expected exit code 1, got %v", err)
+		}
+		if strings.Contains(stdout.String(), "STEP2_RAN") {
+			t.Fatalf("step 2 must not run after OS error, stdout:\n%s", stdout.String())
+		}
+		if !strings.Contains(stdout.String(), "==> [1/2] Load missing ... FAILED (") {
+			t.Fatalf("expected FAILED on stdout, got:\n%s", stdout.String())
+		}
+		if !strings.Contains(stderr.String(), `FAIL  step "Load missing"`) {
+			t.Fatalf("expected FAIL step diagnostic on stderr, got:\n%s", stderr.String())
+		}
+	})
+}

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -312,5 +313,60 @@ func TestBuildRoutingOutputMessages(t *testing.T) {
 	}
 	if !strings.Contains(string(out), "Built standalone bundle (") || !strings.Contains(string(out), "): "+outBagBundle) {
 		t.Fatalf("expected bundle fallback message with reason, got:\n%s", out)
+	}
+}
+
+func TestRunbookJSONOutput(t *testing.T) {
+	tmp := t.TempDir()
+	okFile := filepath.Join(tmp, "ok_runbook.ease")
+	okSrc := `import system
+step "First"
+    t0 = system:clock
+    expect t0 >= 0
+end
+step "Second"
+    expect (system:clock) >= 0
+end
+`
+	if err := os.WriteFile(okFile, []byte(okSrc), 0o644); err != nil {
+		t.Fatalf("write ok_runbook: %v", err)
+	}
+	var out, errOut bytes.Buffer
+	code := cmdRunWithWriters([]string{"--json", okFile}, &out, &errOut)
+	if code != 0 {
+		t.Fatalf("expected exit 0, got %d, stderr=%s", code, errOut.String())
+	}
+	var res jsonRunResult
+	if err := json.Unmarshal(out.Bytes(), &res); err != nil {
+		t.Fatalf("invalid JSON on happy path: %v\nraw:\n%s", err, out.String())
+	}
+	if !res.OK || len(res.Steps) != 2 || !res.Steps[0].OK || !res.Steps[1].OK {
+		t.Fatalf("unexpected jsonRunResult: %+v", res)
+	}
+
+	failFile := filepath.Join(tmp, "fail_runbook.ease")
+	failSrc := `step "Will fail"
+    n = 10
+    expect n < 5
+end
+step "Skipped"
+    say "NO"
+end
+`
+	if err := os.WriteFile(failFile, []byte(failSrc), 0o644); err != nil {
+		t.Fatalf("write fail_runbook: %v", err)
+	}
+	out.Reset()
+	errOut.Reset()
+	code = cmdRunWithWriters([]string{"--json", failFile}, &out, &errOut)
+	if code != 1 {
+		t.Fatalf("expected exit 1, got %d", code)
+	}
+	var errRes jsonErrorResponse
+	if err := json.Unmarshal(out.Bytes(), &errRes); err != nil {
+		t.Fatalf("invalid JSON on failure: %v\nraw:\n%s", err, out.String())
+	}
+	if errRes.OK || errRes.Error == nil || errRes.Error.Stage != "ExitError" || len(errRes.Steps) != 1 || errRes.Steps[0].OK {
+		t.Fatalf("unexpected jsonErrorResponse: %+v", errRes)
 	}
 }

@@ -62,7 +62,6 @@ test "Listen, Schleifen & Verzweigungen"
     seen_outer = 0
     seen_vx = 0
     for each in cloud
-        expect vx is 100
         seen_outer = vx
         seen_vx = seen_vx + it.vx
     end

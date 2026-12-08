@@ -340,6 +340,12 @@ func (p *Parser) parseProgram() (*Program, error) {
 				return nil, err
 			}
 			prog.Checks = append(prog.Checks, blk)
+		case TOK_STEP:
+			blk, err := p.parseStepBlock()
+			if err != nil {
+				return nil, err
+			}
+			prog.Body = append(prog.Body, blk)
 		default:
 			stmt, err := p.parseStmt()
 			if err != nil {
@@ -348,6 +354,32 @@ func (p *Parser) parseProgram() (*Program, error) {
 			prog.Body = append(prog.Body, stmt)
 		}
 		p.skipNewlines()
+	}
+
+	hasStep := false
+	for _, st := range prog.Body {
+		if _, isStep := st.(*StepBlock); isStep {
+			hasStep = true
+			break
+		}
+	}
+	if hasStep {
+		for _, st := range prog.Body {
+			switch st.(type) {
+			case *StepBlock, *ConstDeclStmt:
+				continue
+			default:
+				line, col := st.Pos()
+				return nil, newError(
+					"SyntaxError",
+					line,
+					col,
+					p.source,
+					"Loose top-level statements are not allowed in a runbook file with 'step' blocks",
+					"Files containing 'step' blocks cannot mix loose top-level statements; move setup and summary statements inside 'step ... end' blocks.",
+				)
+			}
+		}
 	}
 
 	p.resolveDefTextPatterns(prog)
@@ -1168,6 +1200,88 @@ func (p *Parser) parseTopTestBlock() (*CheckBlock, error) {
 	}, nil
 }
 
+func (p *Parser) parseStepBlock() (*StepBlock, error) {
+	sTok := p.advance() // consume `step`
+	if p.check(TOK_INTERP_STRING) {
+		tok := p.current()
+		return nil, newError(
+			"SyntaxError",
+			tok.Line,
+			tok.Col,
+			p.source,
+			"'step' title must be a plain string literal (no '{...}' interpolation)",
+			"Use a static string literal, e.g. step \"Check config\".",
+		)
+	}
+	if !p.check(TOK_STRING) {
+		tok := p.current()
+		return nil, newError(
+			"SyntaxError",
+			tok.Line,
+			tok.Col,
+			p.source,
+			"Expected string title after 'step'",
+			"Example: step \"Build check\" ... end",
+		)
+	}
+	title := p.advance().Lexeme
+	if err := p.expectStmtEnd("'step' header"); err != nil {
+		return nil, err
+	}
+	p.skipNewlines()
+
+	prevInStep := p.inStepBlock
+	p.inStepBlock = true
+	defer func() { p.inStepBlock = prevInStep }()
+	p.pushBlock("step", title, sTok.Line)
+	defer p.popBlock()
+
+	var body []Stmt
+	for !p.check(TOK_END) {
+		if p.check(TOK_EOF) {
+			return nil, newError(
+				"SyntaxError",
+				sTok.Line,
+				sTok.Col,
+				p.source,
+				"'step' block is missing 'end'",
+				p.eofBlockHint("Close every 'step' block with 'end'."),
+			)
+		}
+		var item Stmt
+		var err error
+		if p.check(TOK_EXPECT) {
+			item, err = p.parseExpectStmt()
+		} else {
+			item, err = p.parseStmt()
+		}
+		if err != nil {
+			return nil, err
+		}
+		body = append(body, item)
+		p.skipNewlines()
+	}
+	p.advance() // consume `end`
+	if err := p.expectStmtEnd("'step' block"); err != nil {
+		return nil, err
+	}
+	if len(body) == 0 {
+		return nil, newError(
+			"TypeError",
+			sTok.Line,
+			sTok.Col,
+			p.source,
+			fmt.Sprintf("Step %q has an empty body", title),
+			"Add statements or 'expect' checks inside the 'step' block.",
+		)
+	}
+	return &StepBlock{
+		Line: sTok.Line, Col: sTok.Col,
+		Title: title,
+		Body:  body,
+	}, nil
+}
+
 func (p *Parser) parseTestItem() (Stmt, error) {
 	switch p.current().Type {
 	case TOK_LOOP, TOK_FOR, TOK_SAY, TOK_SPAWN, TOK_TAKE:
@@ -1276,38 +1390,16 @@ func (p *Parser) parseExpectStmt() (Stmt, error) {
 	}
 	line, col := expTok.Line, expTok.Col
 
-	if p.match(TOK_ARROW) {
-		p.skipNewlines()
-		p.pushBlock("expect", "", expTok.Line)
-		defer p.popBlock()
-		var body []Stmt
-		for !p.check(TOK_END) {
-			if p.check(TOK_EOF) {
-				return nil, newError(
-					"SyntaxError",
-					line,
-					col,
-					p.source,
-					"Error assertion block 'expect ... ->' is missing 'end'",
-					p.eofBlockHint("Close every 'expect <expr> -> ... end' block with 'end'."),
-				)
-			}
-			item, err := p.parseTestItem()
-			if err != nil {
-				return nil, err
-			}
-			body = append(body, item)
-			p.skipNewlines()
-		}
-		p.advance() // consume `end`
-		if err := p.expectStmtEnd("error assertion block"); err != nil {
-			return nil, err
-		}
-		return &CheckErrorBlockStmt{
-			Line: line, Col: col,
-			Expression: expr,
-			Body:       body,
-		}, nil
+	if p.check(TOK_ARROW) {
+		arrowTok := p.current()
+		return nil, newError(
+			"SyntaxError",
+			arrowTok.Line,
+			arrowTok.Col,
+			p.source,
+			"'expect ... -> ... end' error blocks have been removed from Ease",
+			"Use 'expect <expr> is error' or 'expect <expr> is not error' inside a 'test' block instead.",
+		)
 	}
 
 	if p.match(TOK_IS) {

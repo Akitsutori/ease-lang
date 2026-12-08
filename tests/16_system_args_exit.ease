@@ -9,20 +9,9 @@ test "system.ok and deterministic empty system.arguments in ease test"
 end
 
 test "system:exit produces testable ExitError for codes and messages"
-    expect system:exit system.ok ->
-        expect error.type is "ExitError"
-        expect error.message is "exit code 0"
-    end
-
-    expect system:exit 2 ->
-        expect error.type is "ExitError"
-        expect error.message is "exit code 2"
-    end
-
-    expect system:exit "Konfiguration fehlt" ->
-        expect error.type is "ExitError"
-        expect error.message is "Konfiguration fehlt"
-    end
+    expect system:exit system.ok is error
+    expect system:exit 2 is error
+    expect system:exit "Konfiguration fehlt" is error
 end
 
 test "system:exit rejects invalid exit codes, empty messages, and wrong types"

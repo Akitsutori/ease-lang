@@ -287,6 +287,12 @@ func (wc *wasmCompiler) emitCallExpr(c *wasmCodeBuf, ex *CallExpr) error {
 			emitUnpackLen(c)
 			c.call(wc.rt.impSysRemove)
 			return nil
+		case "now":
+			c.call(wc.rt.impSysNow)
+			return nil
+		case "clock":
+			c.call(wc.rt.impSysClock)
+			return nil
 		}
 	}
 	if ex.Module == "random" {

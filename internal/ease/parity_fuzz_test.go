@@ -111,6 +111,21 @@ func runWasmInProcess(wasmBytes []byte) (stdout string, trapped bool, err error)
 		NewFunctionBuilder().
 		WithFunc(func(_ context.Context, _ api.Module, _, _ uint32) { noopVoid() }).
 		Export("sys_exit_msg").
+		NewFunctionBuilder().
+		WithFunc(func(_ context.Context, _ api.Module) uint64 { return 0 }).
+		Export("sys_now").
+		NewFunctionBuilder().
+		WithFunc(func() float64 { return 0 }).
+		Export("sys_clock").
+		NewFunctionBuilder().
+		WithFunc(func(_ context.Context, _ api.Module, _, _, _, _, _ uint32) { noopVoid() }).
+		Export("step_begin").
+		NewFunctionBuilder().
+		WithFunc(noopVoid).
+		Export("step_end").
+		NewFunctionBuilder().
+		WithFunc(func(_ context.Context, _ api.Module, _, _, _, _, _, _, _ uint32) { noopVoid() }).
+		Export("step_fail").
 		Instantiate(ctx)
 	if err != nil {
 		return "", false, fmt.Errorf("instantiate host env: %w", err)

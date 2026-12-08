@@ -1,0 +1,6 @@
+# expect: SyntaxError: 'expect' cannot be nested inside control-flow blocks
+test "nested expect"
+    if 1 is 1
+        expect 1 is 1
+    end
+end

@@ -173,9 +173,10 @@ type jsonErrorInfo struct {
 }
 
 type jsonErrorResponse struct {
-	OK    bool           `json:"ok"`
-	File  string         `json:"file"`
-	Error *jsonErrorInfo `json:"error"`
+	OK    bool             `json:"ok"`
+	File  string           `json:"file"`
+	Error *jsonErrorInfo   `json:"error"`
+	Steps []jsonStepResult `json:"steps,omitempty"`
 }
 
 type jsonCheckResult struct {
@@ -204,9 +205,37 @@ type jsonTestResult struct {
 	Failures   []jsonTestFailure `json:"failures"`
 }
 
+type jsonStepResult struct {
+	Index      int    `json:"index"`
+	Total      int    `json:"total"`
+	Title      string `json:"title"`
+	OK         bool   `json:"ok"`
+	DurationMs int64  `json:"duration_ms"`
+	Error      string `json:"error,omitempty"`
+}
+
 type jsonRunResult struct {
-	OK   bool   `json:"ok"`
-	File string `json:"file"`
+	OK    bool             `json:"ok"`
+	File  string           `json:"file"`
+	Steps []jsonStepResult `json:"steps,omitempty"`
+}
+
+func toJSONSteps(steps []ease.StepOutcome) []jsonStepResult {
+	if len(steps) == 0 {
+		return nil
+	}
+	out := make([]jsonStepResult, len(steps))
+	for i, s := range steps {
+		out[i] = jsonStepResult{
+			Index:      s.Index,
+			Total:      s.Total,
+			Title:      s.Title,
+			OK:         s.OK,
+			DurationMs: s.DurationMs,
+			Error:      s.Error,
+		}
+	}
+	return out
 }
 
 func toJSONError(err error) *jsonErrorInfo {
@@ -386,32 +415,37 @@ func cmdRunWithWriters(args []string, out, errOut io.Writer) int {
 	if traceMode {
 		traceOut = errOut
 	}
+	var stepResults []ease.StepOutcome
 	var errEval error
 	if ciMode {
 		_, errEval = ease.EvalProgramWithOptions(string(src), file, ease.EvalOptions{
-			In:       strings.NewReader(""),
-			Out:      out,
-			Trace:    traceOut,
-			Headless: true,
-			Args:     nil,
+			In:                 strings.NewReader(""),
+			Out:                out,
+			Trace:              traceOut,
+			Headless:           true,
+			Args:               nil,
+			SuppressStepOutput: jsonMode,
+			StepResults:        &stepResults,
 		})
 	} else {
 		_, errEval = ease.EvalProgramWithOptions(string(src), file, ease.EvalOptions{
-			In:       os.Stdin,
-			Out:      out,
-			Trace:    traceOut,
-			Headless: false,
-			Args:     progArgs,
-			Env:      os.Environ(),
+			In:                 os.Stdin,
+			Out:                out,
+			Trace:              traceOut,
+			Headless:           false,
+			Args:               progArgs,
+			Env:                os.Environ(),
+			SuppressStepOutput: jsonMode,
+			StepResults:        &stepResults,
 		})
 	}
 	if errEval != nil {
 		if exitErr, ok := errors.AsType[*ease.ExitError](errEval); ok {
 			if jsonMode {
 				if exitErr.Code == 0 {
-					writeJSON(out, jsonRunResult{OK: true, File: file})
+					writeJSON(out, jsonRunResult{OK: true, File: file, Steps: toJSONSteps(stepResults)})
 				} else {
-					writeJSON(out, jsonErrorResponse{OK: false, File: file, Error: &jsonErrorInfo{Stage: "ExitError", Message: exitErr.Error()}})
+					writeJSON(out, jsonErrorResponse{OK: false, File: file, Error: &jsonErrorInfo{Stage: "ExitError", Message: exitErr.Error()}, Steps: toJSONSteps(stepResults)})
 				}
 			} else if exitErr.Message != "" {
 				fmt.Fprintln(errOut, exitErr.Message)
@@ -419,14 +453,14 @@ func cmdRunWithWriters(args []string, out, errOut io.Writer) int {
 			return exitErr.Code
 		}
 		if jsonMode {
-			writeJSON(out, jsonErrorResponse{OK: false, File: file, Error: toJSONError(errEval)})
+			writeJSON(out, jsonErrorResponse{OK: false, File: file, Error: toJSONError(errEval), Steps: toJSONSteps(stepResults)})
 		} else {
 			fmt.Fprintln(errOut, errEval)
 		}
 		return 1
 	}
 	if jsonMode {
-		writeJSON(out, jsonRunResult{OK: true, File: file})
+		writeJSON(out, jsonRunResult{OK: true, File: file, Steps: toJSONSteps(stepResults)})
 	}
 	return 0
 }

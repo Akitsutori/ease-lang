@@ -1790,22 +1790,10 @@ test "1-based indexing and immutable sequence updates"
     expect first "äöü" is "ä"
     expect get "äöü" 3 is "ü"
 
-    expect get seats zero_idx ->
-        expect error.type is "RuntimeError"
-        expect error.message is "Sequence index 0 out of range (1..4)"
-    end
-    expect first empty_nums ->
-        expect error.type is "RuntimeError"
-        expect error.message is "Cannot read 'first' from an empty sequence"
-    end
-    expect get "ä" zero_idx ->
-        expect error.type is "RuntimeError"
-        expect error.message is "String index 0 out of range (1..1)"
-    end
-    expect (update seats zero_idx "taken") ->
-        expect error.type is "RuntimeError"
-        expect error.message is "Sequence index 0 out of range (1..4)"
-    end
+    expect get seats zero_idx is error
+    expect first empty_nums is error
+    expect get "ä" zero_idx is error
+    expect (update seats zero_idx "taken") is error
     expect (update seats 5 "taken") is error
     expect (update empty_nums 1 10) is error
 end
@@ -1814,8 +1802,8 @@ end
 	if err != nil {
 		t.Fatalf("RunChecks failed: %v", err)
 	}
-	if report.Failed != 0 || report.Passed != 21 {
-		t.Fatalf("expected 21 passed / 0 failed, got %+v", report)
+	if report.Failed != 0 || report.Passed != 17 {
+		t.Fatalf("expected 17 passed / 0 failed, got %+v", report)
 	}
 }
 

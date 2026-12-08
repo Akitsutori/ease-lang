@@ -1631,7 +1631,7 @@ func isMapBlockEntryStart(tokens []Token, idx int) bool {
 	first := tokens[idx]
 	switch first.Type {
 	case TOK_EOF, TOK_END, TOK_ELSE, TOK_ARROW,
-		TOK_TO, TOK_DEF, TOK_TEST, TOK_IMPORT,
+		TOK_TO, TOK_DEF, TOK_TEST, TOK_STEP, TOK_IMPORT,
 		TOK_SAY, TOK_LOOP, TOK_FOR, TOK_SWARM,
 		TOK_IF, TOK_EXPECT, TOK_MATCH, TOK_SPAWN, TOK_TAKE:
 		return false
