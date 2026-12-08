@@ -1,10 +1,10 @@
 # Feature 02: Funktionen (to ... end & explizite Rückgabe mit ->)
 
-to add a b
+to add a b returns number
     -> a + b
 end
 
-to safe_div a b
+to safe_div a b returns number
     -> a / b
 end
 

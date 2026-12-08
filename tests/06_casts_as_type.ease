@@ -14,7 +14,7 @@ def api_user
     role = "member" | "admin"
 end
 
-to bad_interp val
+to bad_interp val returns text
     -> "Wert: {val}"
 end
 

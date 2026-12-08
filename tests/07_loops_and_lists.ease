@@ -7,7 +7,7 @@ def particle
     state = "active" | "dead"
 end
 
-to sum_squares xs
+to sum_squares xs returns number
     total = 0
     for each in xs
         total = total + (it * it)
@@ -15,7 +15,7 @@ to sum_squares xs
     -> total
 end
 
-to count_down start
+to count_down start returns sequence of number
     out = sequence of number
     cur = start
     for each in range 1 start
@@ -25,7 +25,7 @@ to count_down start
     -> out
 end
 
-to classify n
+to classify n returns text
     if n > 0 -> "positiv"
     -> "nicht-positiv"
 end

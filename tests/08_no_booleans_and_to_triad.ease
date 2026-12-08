@@ -12,7 +12,7 @@
 #    - In Ease klingt `to user_data` ("zu Nutzerdaten") oder `to can_ship` ("zu können verschicken")
 #      beim lauten Lesen sofort falsch und lenkt automatisch auf ein echtes Handlungsverb:
 #        def = Substantiv (passiver Bauplan:  def shipment)
-#        to  = Infinitiv  (Absicht/Fähigkeit:  to prepare_shipment amount)
+#        to  = Infinitiv  (Absicht/Fähigkeit:  to prepare_shipment amount returns shipment)
 #         = Imperativ  (konkrete Ausführung: prepare_shipment 80)
 
 # --- Schritt 1: Echter Ding-Zustand statt anonymem Boolean oder "yes"/"no"-Flag ---
@@ -22,7 +22,7 @@ def shipment
 end
 
 # Statt `to can_ship amount` (-> klingt falsch!) zwingt `to` zu einer klaren Handlung:
-to prepare_shipment amount
+to prepare_shipment amount returns shipment
     if amount >= 50 -> shipment with state = "ready"
     -> shipment with state = "held"
 end
@@ -48,7 +48,7 @@ def shipping_plan
     reason = "ok"
 end
 
-to plan_shipment amount risk_level
+to plan_shipment amount risk_level returns shipping_plan
     if risk_level is "high" -> shipping_plan with status = "manual_review", reason = "high risk"
     if amount < 50          -> shipping_plan with status = "below_minimum", reason = "minimum 50"
     -> shipping_plan with status = "ship", reason = "ready"

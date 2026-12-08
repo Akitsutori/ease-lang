@@ -1,6 +1,6 @@
 # Feature 05: if-Guards (Einzeiler `if <cond> -> <val>` & Block `if <cond> ... end`)
 
-to validate_score name score
+to validate_score name score returns text
     if name is not text    -> "Name muss Text sein"
     if name is ""          -> "Name fehlt"
     if score is not number -> "Punktzahl muss Zahl sein"
@@ -8,7 +8,7 @@ to validate_score name score
     -> "OK: {name} hat {score} Punkte"
 end
 
-to review_article title words
+to review_article title words returns text
     if title is not text   -> "rejected"
     if title is ""         -> "rejected"
     if words is not number -> "rejected"

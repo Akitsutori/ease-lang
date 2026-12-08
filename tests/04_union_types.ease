@@ -19,7 +19,7 @@ def entry_gate
     door = "open" | "locked"
 end
 
-to evaluate_entry pass door
+to evaluate_entry pass door returns text
     if pass is not ticket     -> "Ungültiger Ticket-Typ"
     if door is not door_state -> "Unbekannter Türzustand"
     if door is "locked"       -> "Tür ist verschlossen"
@@ -28,13 +28,13 @@ to evaluate_entry pass door
     -> "Standard-Einlass gewährt"
 end
 
-to process_response res
+to process_response res returns text
     if res is "OK"         -> "Erfolgreich verarbeitet"
     if res is "FEHLER"     -> "Unbekannter Fehler"
     if res is ErrorMessage -> "Fehler {res.code}: {res.message}"
 end
 
-to log_only_success res
+to log_only_success res returns text
     if res is "OK" -> "Hat geklappt"
     -> "Irgendetwas anderes ist passiert"
 end

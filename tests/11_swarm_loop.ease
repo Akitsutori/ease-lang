@@ -15,7 +15,7 @@ to shipping_cost_for order returns Summary
   -> Summary with id = order.id, cost = 5.90
 end
 
-to shipping_costs orders
+to shipping_costs orders returns sequence of Summary
   res = swarm for each in orders -> shipping_cost_for it
   -> res
 end
@@ -25,7 +25,7 @@ to double_plus_one x returns number
   -> local + 1
 end
 
-to double_range n
+to double_range n returns sequence of number
   res = swarm for each in range 1 n -> double_plus_one it
   -> res
 end
@@ -34,8 +34,8 @@ to parse_log_tag line returns text
   match line
     "ERR:{msg}" -> "fail:{msg}"
     "OK:{msg}" -> "pass:{msg}"
+    else -> "unknown"
   end
-  -> "unknown"
 end
 
 test "swarm for each in transforms, guards, scoping, and downstream type inference"
