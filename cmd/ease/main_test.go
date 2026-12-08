@@ -114,7 +114,7 @@ func TestCLIRunCIFlagAndSystemRunSubprocess(t *testing.T) {
 
 	// 1. `ease run <file> --ci` runs tests then headless program (ask EOF exits cleanly).
 	ciScript := filepath.Join(tmpDir, "ci_demo.ease")
-	ciSrc := `to dbl x
+	ciSrc := `to dbl x returns number
     -> x * 2
 end
 
