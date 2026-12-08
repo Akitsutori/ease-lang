@@ -1,0 +1,12 @@
+#!/bin/sh
+set -e
+
+echo "[pre-push] Running go run ./tools/ci ..."
+case "$(uname -s)" in
+  MINGW*|MSYS*|CYGWIN*)
+    go run ./tools/ci
+    ;;
+  *)
+    go run ./tools/ci -race
+    ;;
+esac
