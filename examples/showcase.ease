@@ -66,16 +66,17 @@ end
 to parse_port line returns number
     port = match line
         "PORT={p as number}" -> p
-        else
-            -> 8080
+        else -> 8080
     end
     -> port
 end
 
 to extract_admin_names lines returns sequence of text
-    -> match lines
+    matched = match lines
         "admin:{name}" -> name
+        else -> ""
     end
+    -> filter matched where it is not ""
 end
 
 # 5. Loops, Sequences, `where`, `contains` & Immutable Parameters

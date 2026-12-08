@@ -22,8 +22,10 @@ to parse_age raw returns number
     -> raw as number
 end
 
+def AgeValidation = number | text
+
 # 2. Stufe: Inhaltsvalidität in der Fachlogik (Bedeutung via 'to' + 'if')
-to validate_age age
+to validate_age age returns AgeValidation
     if age is not number -> "Ungültiges Zahlenformat"
     if age < 0           -> "Alter kann nicht negativ sein"
     if age > 130         -> "Alter ist unrealistisch"

@@ -12,11 +12,11 @@ counter = counter + 5
 greeting = "Hallo \{Ease\}: {counter}"
 
 # 2. Funktionen (ohne Kommas!)
-to add a b
+to add a b returns number
     -> a + b
 end
 
-to mock_fetch client path
+to mock_fetch client path returns text
     -> "{client.url}{path}"
 end
 
@@ -46,17 +46,17 @@ to classify n returns text
 end
 
 # 5. Typ- & Logik-Hilfsfunktionen für Negativtests
-to bad_lt a b
+to bad_lt a b returns text
     if a < b -> "ok"
     -> "done"
 end
 
-to bad_interp val
+to bad_interp val returns text
     -> "Wert: {val}"
 end
 
 # 6. Schleifen-Hilfsfunktionen für Negativtests
-to bad_loop x
+to bad_loop x returns number
     seen = 0
     for each in x
         seen = seen + it
@@ -64,7 +64,7 @@ to bad_loop x
     -> seen
 end
 
-to bad_loop_range a b
+to bad_loop_range a b returns number
     seen = 0
     for each in range a b
         seen = seen + it
