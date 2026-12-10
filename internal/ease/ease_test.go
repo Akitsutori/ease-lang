@@ -63,8 +63,11 @@ test "loops and mutability"
   expect acc is 12
 end
 
-res = double 7
-say "result={res}"
+to start
+    res = double 7
+    say "result={res}"
+end
+start
 `
 	report, err := RunChecks(src)
 	if err != nil {
@@ -103,7 +106,10 @@ end
 
 	immutableAssign := `
 def speed = 10
-speed = 20
+to start
+    speed = 20
+end
+start
 `
 	_, err = EvalProgram(immutableAssign, &bytes.Buffer{})
 	if err == nil {
@@ -126,10 +132,13 @@ func TestFriendlySyntaxHints(t *testing.T) {
 
 func TestBareAssignment(t *testing.T) {
 	src := `
-x = 1
-y = 0.5
-x = x + 2
-say "Sum of {x} and {y} is {x+y}"
+to start
+    x = 1
+    y = 0.5
+    x = x + 2
+    say "Sum of {x} and {y} is {x+y}"
+end
+start
 test "bare assignment in test block"
   z = 10
   z = z + 5
@@ -219,11 +228,14 @@ test
     expect is_valid_vip "VIP2026" "x" is "invalid"
 end
 
-user_name = ask "Wie heißt du?"
-user_age  = ask "Wie alt bist du?"
-if user_age is not number
-    say "Bitte beim nächsten Mal eine Zahl eingeben."
+to start
+    user_name = ask "Wie heißt du?"
+    user_age  = ask "Wie alt bist du?"
+    if user_age is not number
+        say "{user_name}: Bitte beim nächsten Mal eine Zahl eingeben."
+    end
 end
+start
 `
 	report, err := RunChecks(src)
 	if err != nil {
@@ -250,15 +262,18 @@ def player
     speed = 400
 end
 
-greg = player with x = 10
-moved = greg with x = 20
+to start
+    greg = player with x = 10
+    moved = greg with x = 20
 
-boss = player with
-    x = 500
-    speed = 150
+    boss = player with
+        x = 500
+        speed = 150
+    end
+
+    say "{greg.x},{greg.speed}|{moved.x},{moved.speed}|{boss.x},{boss.speed}"
 end
-
-say "{greg.x},{greg.speed}|{moved.x},{moved.speed}|{boss.x},{boss.speed}"
+start
 
 test
     greg_t = player with x = 10
@@ -297,7 +312,10 @@ end
 def player
     x = 360
 end
-bad = player with speeed = 10
+to start
+    bad = player with speeed = 10
+    say bad.x
+end
 `
 	if _, err := EvalProgram(typoSrc, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "no field") {
 		t.Fatalf("expected unknown field error, got: %v", err)
@@ -310,11 +328,14 @@ def player
     x = 360
     speed = 400
 end
-greg = player with x = 10
-say type greg
-say fields greg
-name = ask "Name?"
-say name
+to start
+    greg = player with x = 10
+    say type greg
+    say fields greg
+    name = ask "Name?"
+    say name
+end
+start
 `
 	var out, trace bytes.Buffer
 	in := strings.NewReader("Ada\n")
@@ -401,7 +422,10 @@ end
 def player
     state = "idle" | "running" | "KO"
 end
-bad = player with state = "flying"
+to start
+    bad = player with state = "flying"
+    say bad.state
+end
 `
 	if _, err := EvalProgram(invalidSrc, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "Invalid value") {
 		t.Fatalf("expected invalid union field value error, got: %v", err)
@@ -409,14 +433,17 @@ bad = player with state = "flying"
 }
 
 func TestDefConstantsAndDoActions(t *testing.T) {
-	// Variant 1: flat top-level def constants + runtime assignment + ask
+	// Variant 1: flat top-level def constants + runtime assignment + ask inside to start
 	src1 := `
-say "Hello World"
 def x = 1
 def y = 0.5
-say "Sum of {x} and {y} is {x+y}"
-name = ask "Wie heißt du?"
-say "Hello, {name}"
+to start
+    say "Hello World"
+    say "Sum of {x} and {y} is {x+y}"
+    name = ask "Wie heißt du?"
+    say "Hello, {name}"
+end
+start
 `
 	var out1 bytes.Buffer
 	if _, err := EvalProgramWithInput(src1, strings.NewReader("Ada\n"), &out1); err != nil {
@@ -513,17 +540,17 @@ end
 	}
 
 	// Mixed types in `sequence` must fail
-	if _, err := EvalProgram("bad = sequence 10, \"hi\"\n", &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "Mixed types") {
+	if _, err := EvalProgram("to start\n  bad = sequence 10, \"hi\"\n  say size bad\nend\nstart\n", &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "Mixed types") {
 		t.Fatalf("expected mixed types error, got: %v", err)
 	}
 
 	// Pushing wrong type into `sequence of number` must fail
-	if _, err := EvalProgram("xs = sequence of number\nxs = append xs \"bad\"\n", &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "Cannot append") {
+	if _, err := EvalProgram("to start\n  xs = sequence of number\n  xs = append xs \"bad\"\n  say size xs\nend\nstart\n", &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "Cannot append") {
 		t.Fatalf("expected append type error, got: %v", err)
 	}
 
 	// Strict field type check in `with`
-	if _, err := EvalProgram("def p\n    hp = 100\nend\nbad = p with hp = \"high\"\n", &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "Field 'p.hp' expected number, got text") {
+	if _, err := EvalProgram("def p\n    hp = 100\nend\nto start\n    bad = p with hp = \"high\"\n    say bad.hp\nend\n", &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "Field 'p.hp' expected number, got text") {
 		t.Fatalf("expected strict 'with' field type error, got: %v", err)
 	}
 }
@@ -621,7 +648,10 @@ end
 
 func TestSingleLineLoopExpressions(t *testing.T) {
 	src := `
-for each in range 1 10 say it end
+to start
+    for each in range 1 10 say it end
+end
+start
 `
 	var out bytes.Buffer
 	if _, err := EvalProgram(src, &out); err != nil {
@@ -848,35 +878,44 @@ func TestInterpStringErrorLineAndColOffset(t *testing.T) {
 	}{
 		{
 			name: "division by zero inside interpolation",
-			src: `a = 1
+			src: `to start
+a = 1
 b = 2
 c = 3
-say "result={10 / 0}"
+say "{a}{b}{c} result={10 / 0}"
+end
+start
 `,
 			wantSub:  "Division by zero",
-			wantLine: 4,
-			wantCol:  17,
+			wantLine: 5,
+			wantCol:  27,
 		},
 		{
 			name: "non-atomic record interpolated on later line",
 			src: `def hero
     hp = 100
 end
+to start
 say "hero={hero}"
+end
+start
 `,
 			wantSub:  "Cannot interpolate hero into text",
-			wantLine: 4,
+			wantLine: 5,
 			wantCol:  12,
 		},
 		{
 			name: "unknown variable inside interpolation",
-			src: `x = 1
+			src: `to start
+x = 1
 y = 2
-say "val={missing_var}"
+say "{x}{y} val={missing_var}"
+end
+start
 `,
 			wantSub:  `Unknown variable "missing_var"`,
-			wantLine: 3,
-			wantCol:  11,
+			wantLine: 4,
+			wantCol:  18,
 		},
 	}
 
@@ -951,13 +990,16 @@ def particle
     vx = 0
 end
 
-p = particle with vx = 5
-ps = sequence of particle
-ps = append ps p
+to start
+    p = particle with vx = 5
+    ps = sequence of particle
+    ps = append ps p
 
-for each in ps
-    say "{vx}"
+    for each in ps
+        say "{vx}"
+    end
 end
+start
 `
 	_, err = EvalProgram(missingFieldSrc, &bytes.Buffer{})
 	if err == nil {
@@ -973,14 +1015,14 @@ end
 
 func TestLargeInputsAndResourceLimitsIssue13(t *testing.T) {
 	// 1. Huge `range 1 1000000000` must fail with RuntimeError instead of Go OOM.
-	_, err := EvalProgram("xs = range 1 1000000000\nsay size xs\n", &bytes.Buffer{})
+	_, err := EvalProgram("to start\n  xs = range 1 1000000000\n  say size xs\nend\nstart\n", &bytes.Buffer{})
 	var easeErr *EaseError
 	if !errors.As(err, &easeErr) || easeErr.Stage != "RuntimeError" || !strings.Contains(easeErr.Message, "range too large") {
 		t.Fatalf("expected RuntimeError 'range too large', got: %v", err)
 	}
 
 	// Huge bounds beyond int64 range must also fail cleanly.
-	_, err = EvalProgram("xs = range 1 100000000000000000000\n", &bytes.Buffer{})
+	_, err = EvalProgram("to start\n  xs = range 1 100000000000000000000\n  say size xs\nend\nstart\n", &bytes.Buffer{})
 	if !errors.As(err, &easeErr) || !strings.Contains(easeErr.Message, "range too large") {
 		t.Fatalf("expected RuntimeError 'range too large' for huge float bound, got: %v", err)
 	}
@@ -1004,9 +1046,11 @@ func TestLargeInputsAndResourceLimitsIssue13(t *testing.T) {
 
 	httpSrc := fmt.Sprintf(`
 import network
-n = network.network with url = %q, timeout = 5
-body = network:fetch n "/big"
-req = network.http_request with method = "GET", url = "%s/big", timeout = 5
+step "s"
+  n = network.network with url = %q, timeout = 5
+  body = network:fetch n "/big"
+  req = network.http_request with method = "GET", url = "%s/big", timeout = 5
+end
 `, srv.URL, srv.URL)
 	prog, err := ParseProgram(httpSrc)
 	if err != nil {
@@ -1054,7 +1098,7 @@ req = network.http_request with method = "GET", url = "%s/big", timeout = 5
 
 	// Without EASE_STD, the poisoned disk file must be ignored.
 	t.Setenv("EASE_STD", "")
-	pEmbedded, err := ParseProgram("import network\nn = network.network with url = \"https://example.test\"\n")
+	pEmbedded, err := ParseProgram("import network\nto start\n  n = network.network with url = \"https://example.test\"\n  say n.url\nend\n")
 	if err != nil || len(pEmbedded.Imports) == 0 || pEmbedded.Imports[0].ModuleProg == nil || len(pEmbedded.Imports[0].ModuleProg.Defs) == 0 {
 		t.Fatalf("expected embedded network stdlib to load cleanly, got err=%v", err)
 	}
@@ -1066,21 +1110,20 @@ req = network.http_request with method = "GET", url = "%s/big", timeout = 5
 
 	// With EASE_STD=1, disk override is honored explicitly.
 	t.Setenv("EASE_STD", "1")
-	pOverride, err := ParseProgram("import network\nx = network.poisoned with flag = \"ok\"\n")
+	pOverride, err := ParseProgram("import network\nto start\n  x = network.poisoned with flag = \"ok\"\n  say x.flag\nend\n")
 	if err != nil {
 		t.Fatalf("expected EASE_STD=1 to load ./std/network.ease override, got err=%v", err)
 	}
-	if _, err := EvalProgram("import network\nx = network.poisoned with flag = \"ok\"\n", &bytes.Buffer{}); err != nil {
+	if _, err := EvalProgram("import network\nto start\n  x = network.poisoned with flag = \"ok\"\n  say x.flag\nend\nstart\n", &bytes.Buffer{}); err != nil {
 		t.Fatalf("expected EvalProgram with EASE_STD=1 override to succeed, got: %v", err)
 	}
 	_ = pOverride
 }
 
 func TestFunctionScopingReadOnlyGlobalsBlockScopeAndNoIf(t *testing.T) {
-	// 1. Function local assignment does not overwrite global, and reading global works.
+	// 1. Function local assignment does not overwrite outer variables, and reading def constants works.
 	src := `
-tax_rate = 0.2
-total = 100
+def tax_rate = 0.2
 
 to sum_to n returns number
     total = 0
@@ -1094,9 +1137,14 @@ to with_tax price returns number
   -> price + (price * tax_rate)
 end
 
-say sum_to 3
-say total
-say with_tax 10
+to start
+    total = 100
+    say sum_to 3
+    say total
+    say with_tax 10
+end
+
+start
 `
 	var out bytes.Buffer
 	if _, err := EvalProgram(src, &out); err != nil {
@@ -1106,31 +1154,17 @@ say with_tax 10
 		t.Fatalf("unexpected output: got %q, want %q", got, want)
 	}
 
-	// 2. Attempting to mutate a global (read before local assignment) raises clear RuntimeError.
-	mutateGlobalSrc := `
-counter = 0
-to bump
-    counter = counter + 1
+	// 2. Attempting to read a step variable inside a function raises TypeError.
+	readStepSrc := `
+to bump returns number
+    -> counter + 1
 end
-bump
-`
-	if _, err := EvalProgram(mutateGlobalSrc, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "Cannot modify global 'counter' inside a function; pass it in and return the new value instead.") {
-		t.Fatalf("expected global mutation error, got: %v", err)
-	}
-
-	// 3. Reading a global earlier in a function when it is assigned later in a block also fails cleanly.
-	mixedScopeSrc := `
-total = 100
-to mixed n returns number
-    for each in range 1 n
-        total = 0
-    end
-    -> total
+step "init"
+    counter = 0
 end
-say mixed 2
 `
-	if _, err := EvalProgram(mixedScopeSrc, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "Cannot modify global 'total' inside a function") {
-		t.Fatalf("expected mixed global/local error, got: %v", err)
+	if _, err := EvalProgram(readStepSrc, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), `Cannot access step variable "counter" inside 'to bump'`) {
+		t.Fatalf("expected step variable isolation error, got: %v", err)
 	}
 
 	// 4. Block scope in check effect block keeps newly assigned variables local to the branch.
@@ -1208,12 +1242,12 @@ end
 
 func TestIssue8CheckFormsArrowSemanticsAndTopLevelValueError(t *testing.T) {
 	// 1. Parse-time rejection of unclosed effect check and bare rules inside verdict table.
-	bareSingle := "x = 1\nif x > 0\n"
+	bareSingle := "to start\n  x = 1\n  if x > 0\n"
 	if _, err := ParseProgram(bareSingle); err == nil || !strings.Contains(err.Error(), "'if' block is missing 'end'") {
 		t.Fatalf("expected parse error for unclosed check effect block, got: %v", err)
 	}
 
-	bareBlock := "x = 1\nif\n    x > 0\nend\n"
+	bareBlock := "to start\n  x = 1\n  if\n    x > 0\n  end\nend\n"
 	if _, err := ParseProgram(bareBlock); err == nil || !strings.Contains(err.Error(), "Expected condition expression after 'if'") {
 		t.Fatalf("expected parse error for bare check verdict block, got: %v", err)
 	}
@@ -1239,10 +1273,13 @@ to first_big xs returns number
     -> 0
 end
 
-words = sequence "a", "b", "a"
-nums = sequence 1, 2, 3
-say count_a words
-say first_big nums
+to start
+    words = sequence "a", "b", "a"
+    nums = sequence 1, 2, 3
+    say count_a words
+    say first_big nums
+end
+start
 `
 	var out bytes.Buffer
 	if _, err := EvalProgram(arrowLoopSrc, &out); err != nil {
@@ -1254,15 +1291,15 @@ say first_big nums
 
 	// 3. Top-level value after `->` is rejected statically (both when true and when false).
 	for _, xVal := range []string{"1", "0"} {
-		topValSrc := "x = " + xVal + "\nif x > 0 -> \"A\"\n"
+		topValSrc := "step \"s\"\n  x = " + xVal + "\n  if x > 0 -> \"A\"\nend\n"
 		if _, err := EvalProgram(topValSrc, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "Cannot use '-> <value>' at top level") {
 			t.Fatalf("expected top-level check value error (x=%s), got: %v", xVal, err)
 		}
 	}
 
-	// Top-level effect block works cleanly.
+	// Effect block inside to start works cleanly.
 	var topOut bytes.Buffer
-	if _, err := EvalProgram("x = 1\nif x > 0\n    say \"ok\"\nend\n", &topOut); err != nil {
+	if _, err := EvalProgram("to start\n  x = 1\n  if x > 0\n    say \"ok\"\n  end\nend\nstart\n", &topOut); err != nil {
 		t.Fatalf("expected top-level check effect block to succeed, got: %v", err)
 	}
 	if got := strings.TrimSpace(topOut.String()); got != "ok" {
@@ -1272,7 +1309,7 @@ say first_big nums
 
 func TestHardeningEvalRepeatHTTPPoolingScreenCloseAndListDefaults(t *testing.T) {
 	// 1. Loop range limit (Finding 2 / maxListSize)
-	_, err := EvalProgram("for each in range 1 1000001\n    say it\nend\n", &bytes.Buffer{})
+	_, err := EvalProgram("to start\n    for each in range 1 1000001\n        say it\n    end\nend\nstart\n", &bytes.Buffer{})
 	var easeErr *EaseError
 	if err == nil || !errors.As(err, &easeErr) || easeErr.Stage != "RuntimeError" || !strings.Contains(easeErr.Message, "range too large") {
 		t.Fatalf("expected RuntimeError for oversized loop range, got: %v", err)
@@ -1296,11 +1333,14 @@ func TestHardeningEvalRepeatHTTPPoolingScreenCloseAndListDefaults(t *testing.T) 
 
 	httpSrc := fmt.Sprintf(`
 import network
-n = network.network with url = %q, timeout = 2
-a = network:fetch n "/fast"
-b = network:fetch n "/fast"
-c = network:fetch n "/fast"
-say "{a}-{b}-{c}"
+to start
+  n = network.network with url = %q, timeout = 2
+  a = network:fetch n "/fast"
+  b = network:fetch n "/fast"
+  c = network:fetch n "/fast"
+  say "{a}-{b}-{c}"
+end
+start
 `, srv.URL)
 	var httpOut bytes.Buffer
 	if _, httpErr := EvalProgram(httpSrc, &httpOut); httpErr != nil {
@@ -1315,9 +1355,11 @@ say "{a}-{b}-{c}"
 
 	timeoutSrc := fmt.Sprintf(`
 import network
-n = network.network with url = %q, timeout = 0.03
-body = network:fetch n "/slow"
-req = network.http_request with url = %q, timeout = 0.03
+step "s"
+  n = network.network with url = %q, timeout = 0.03
+  body = network:fetch n "/slow"
+  req = network.http_request with url = %q, timeout = 0.03
+end
 `, srv.URL, srv.URL+"/slow")
 	timeoutProg, err := ParseProgram(timeoutSrc)
 	if err != nil {
@@ -1367,10 +1409,13 @@ def pouch
     items = sequence 1, 2
     pts = sequence pt
 end
-b1 = pouch with items = pouch.items
-b2 = pouch with items = pouch.items
-items1 = append b1.items 3
-say "{size items1}-{size b2.items}-{size pouch.items}"
+to start
+    b1 = pouch with items = pouch.items
+    b2 = pouch with items = pouch.items
+    items1 = append b1.items 3
+    say "{size items1}-{size b2.items}-{size pouch.items}"
+end
+start
 `
 	var listOut bytes.Buffer
 	if _, listErr := EvalProgram(listDefaultSrc, &listOut); listErr != nil {
@@ -1381,7 +1426,7 @@ say "{size items1}-{size b2.items}-{size pouch.items}"
 	}
 
 	// Also verify nested record inside default list is instantiated (IsPrototype == false).
-	prog, err := ParseProgram("def pt\n    x = 0\nend\ndef pouch\n    pts = sequence pt\nend\nb = pouch with pts = pouch.pts\n")
+	prog, err := ParseProgram("def pt\n    x = 0\nend\ndef pouch\n    pts = sequence pt\nend\nstep \"s\"\n    b = pouch with pts = pouch.pts\nend\n")
 	if err != nil {
 		t.Fatalf("parse failed: %v", err)
 	}
@@ -1408,28 +1453,31 @@ def item
     label = ""
 end
 
-items = sequence of item with
-    label = "a"
-    label = "b"
-end
-
-for each in items
-    say "{it.index}:{(get items it.index).label}"
-end
-
-# Fibonacci with loop range 1 100, seq.(it.index - 1), and check -> end
-seq = sequence 0, 1
-for each in range 1 100
-    if it.index <= 2
-        say "seed:{get seq it.index}"
-    else
-        next = (get seq (it.index - 1)) + (get seq (it.index - 2))
-        if next > 25 -> stop
-        seq = append seq next
+to start
+    items = sequence of item with
+        label = "a"
+        label = "b"
     end
+
+    for each in items
+        say "{it.index}:{(get items it.index).label}"
+    end
+
+    # Fibonacci with loop range 1 100, seq.(it.index - 1), and check -> end
+    seq = sequence 0, 1
+    for each in range 1 100
+        if it.index <= 2
+            say "seed:{get seq it.index}"
+        else
+            next = (get seq (it.index - 1)) + (get seq (it.index - 2))
+            if next > 25 -> stop
+            seq = append seq next
+        end
+    end
+    say size seq
+    say get seq size seq
 end
-say size seq
-say get seq size seq
+start
 `
 	var out bytes.Buffer
 	if _, err := EvalProgram(happySrc, &out); err != nil {
@@ -1455,20 +1503,23 @@ to find_first_over limit xs returns number
     -> found + 100
 end
 
-xs_in = sequence 1, 8, 12
-say find_first_over 5 xs_in
+to start
+    xs_in = sequence 1, 8, 12
+    say find_first_over 5 xs_in
 
-pairs = sequence of text
-for each in range 1 2
-    outer = it
-    for each in range 10 12
-        if it is 11 -> stop
-        pairs = append pairs "{outer}:{it}:{it.index}"
+    pairs = sequence of text
+    for each in range 1 2
+        outer = it
+        for each in range 10 12
+            if it is 11 -> stop
+            pairs = append pairs "{outer}:{it}:{it.index}"
+        end
     end
+    say size pairs
+    say first pairs
+    say get pairs 2
 end
-say size pairs
-say first pairs
-say get pairs 2
+start
 `
 	var out2 bytes.Buffer
 	if _, err := EvalProgram(nestedAndFnSrc, &out2); err != nil {
@@ -1487,32 +1538,32 @@ say get pairs 2
 	}{
 		{
 			name: "loop scalar number",
-			src:  "for each in 3\n    say it\nend\n",
+			src:  "to start\n  for each in 3\n    say it\n  end\nend\n",
 			want: "requires a",
 		},
 		{
 			name: "loop scalar text",
-			src:  "for each in \"abc\"\n    say it\nend\n",
+			src:  "to start\n  for each in \"abc\"\n    say it\n  end\nend\n",
 			want: "requires a",
 		},
 		{
 			name: "loop named var",
-			src:  "xs = sequence 1, 2\nfor x in xs\n    say x\nend\n",
+			src:  "to start\n  xs = sequence 1, 2\n  for x in xs\n    say x\n  end\nend\n",
 			want: "Named loop variables like 'for x in ...' are not supported",
 		},
 		{
 			name: "legacy for",
-			src:  "xs = sequence 1\nfor xs do\n    say it\nend\n",
+			src:  "to start\n  xs = sequence 1\n  for xs do\n    say it\n  end\nend\n",
 			want: "Expected 'each' after 'for'",
 		},
 		{
 			name: "legacy repeat",
-			src:  "repeat 3\n    say 1\nend\n",
+			src:  "to start\n    repeat 3\n        say 1\n    end\nend\n",
 			want: "'repeat' loops were removed; use 'loop range' instead",
 		},
 		{
 			name: "arrow stop at top level",
-			src:  "x = 1\nif x > 0 -> stop\n",
+			src:  "to start\n    x = 1\n    if x > 0 -> stop\nend\n",
 			want: "'-> stop' can only be used inside a 'loop', 'for each in', or 'take' block",
 		},
 		{
@@ -1527,7 +1578,7 @@ say get pairs 2
 		},
 		{
 			name: "reassign it inside loop",
-			src:  "for each in range 1 3\n    it = 99\nend\n",
+			src:  "to start\n    for each in range 1 3\n        it = 99\n        say it\n    end\nend\nstart\n",
 			want: "Cannot reassign constant \"it\"",
 		},
 	}
@@ -1573,15 +1624,18 @@ to fib n returns number
     -> fib (n - 1) + fib (n - 2)
 end
 
-say ping
-say add (1 + 2) 3
-say sum_squares range 1 5
-say fib 7
-raw = '{"id": 1, "name": "Ada"}'
-decoded_u = raw as json
-u = decoded_u as user
-say u.name
-for each in range 1 3 say it end
+to start
+    say ping
+    say add (1 + 2) 3
+    say sum_squares range 1 5
+    say fib 7
+    raw = '{"id": 1, "name": "Ada"}'
+    decoded_u = raw as json
+    u = decoded_u as user
+    say u.name
+    for each in range 1 3 say it end
+end
+start
 `
 	var out bytes.Buffer
 	if _, err := EvalProgram(happySrc, &out); err != nil {
@@ -1594,7 +1648,7 @@ for each in range 1 3 say it end
 
 	// Fixed arity 1 for ask ""
 	var askOut bytes.Buffer
-	val, err := EvalProgramWithInput("ans = ask \"\"\nsay ans\n", strings.NewReader("hello\n"), &askOut)
+	val, err := EvalProgramWithInput("to start\n  ans = ask \"\"\n  say ans\nend\nstart\n", strings.NewReader("hello\n"), &askOut)
 	if err != nil {
 		t.Fatalf("ask \"\" failed: %v", err)
 	}
@@ -1625,7 +1679,7 @@ for each in range 1 3 say it end
 		},
 		{
 			name: "var collides with function",
-			src:  "to add a b\n  a + b\nend\nadd = 5\n",
+			src:  "to add a b returns number\n  -> a + b\nend\nadd = 5\n",
 			want: "Cannot name variable \"add\" the same as a 'to' function",
 		},
 		{
@@ -1636,7 +1690,7 @@ for each in range 1 3 say it end
 		{
 			name: "var collides with builtin before later read",
 			src:  "count = 5\nsay \"{count}\"\n",
-			want: "TypeError at line 1",
+			want: "TypeError at line 2",
 		},
 		{
 			name: "param collides with builtin before later read",
@@ -1655,7 +1709,7 @@ for each in range 1 3 say it end
 		},
 	}
 	for _, tc := range negCases {
-		if _, pErr := ParseProgram(tc.src); pErr == nil || !strings.Contains(pErr.Error(), tc.want) {
+		if _, pErr := ParseProgram(wrapDomainCase(tc.src)); pErr == nil || !strings.Contains(pErr.Error(), tc.want) {
 			t.Fatalf("%s: expected error containing %q, got: %v", tc.name, tc.want, pErr)
 		}
 	}
@@ -1663,39 +1717,42 @@ for each in range 1 3 say it end
 
 func TestVectorArithmeticAppendAndAggregations(t *testing.T) {
 	happySrc := `
-prices = sequence 10, 20, 30
-shipping = sequence 5, 5, 10
-totals = prices * 2 + shipping
-say totals
-say 100 - (sequence 10, 25)
-say (sequence 10, 20) / (sequence 2, 5)
-say (sequence 10, 7) % (sequence 3, 4)
+to start
+    prices = sequence 10, 20, 30
+    shipping = sequence 5, 5, 10
+    totals = prices * 2 + shipping
+    say totals
+    say 100 - (sequence 10, 25)
+    say (sequence 10, 20) / (sequence 2, 5)
+    say (sequence 10, 7) % (sequence 3, 4)
 
-seq = sequence 1, 1
-for each in range 1 3
-    next = (last seq) + (get seq ((size seq) - 1))
-    seq = append seq next
+    seq = sequence 1, 1
+    for each in range 1 3
+        next = (last seq) + (get seq ((size seq) - 1))
+        seq = append seq next
+    end
+    say seq
+    say concat (sequence 1, 2) (sequence 3, 4)
+
+    say sum prices
+    say sum (sequence of number)
+    say avg prices
+
+    unsorted_nums = sequence 3, 1, 2
+    sorted_nums = sort unsorted_nums
+    say sorted_nums
+    say unsorted_nums
+
+    unsorted_words = sequence "c", "a", "b"
+    say sort unsorted_words
+
+    # Typecheck inference for vectorized arithmetic and loop over result
+    scaled = (sequence 1, 2) * 3
+    for each in scaled
+        say it
+    end
 end
-say seq
-say concat (sequence 1, 2) (sequence 3, 4)
-
-say sum prices
-say sum (sequence of number)
-say avg prices
-
-unsorted_nums = sequence 3, 1, 2
-sorted_nums = sort unsorted_nums
-say sorted_nums
-say unsorted_nums
-
-unsorted_words = sequence "c", "a", "b"
-say sort unsorted_words
-
-# Typecheck inference for vectorized arithmetic and loop over result
-scaled = (sequence 1, 2) * 3
-for each in scaled
-    say it
-end
+start
 `
 	var out bytes.Buffer
 	if _, err := EvalProgram(happySrc, &out); err != nil {
@@ -1758,7 +1815,7 @@ end
 		},
 		{
 			name: "sort on record sequence",
-			src:  "def p\n  x = 0\nend\nxs = sequence of p with\n  x = 1\nend\nsay sort xs\n",
+			src:  "def p\n  x = 0\nend\nto start\n  xs = sequence of p with\n    x = 1\n  end\n  say sort xs\nend\nstart\n",
 			want: "sort requires a homogeneous sequence of numbers or text",
 		},
 		{
@@ -1898,7 +1955,7 @@ end
 		},
 	}
 	for _, tc := range negCases {
-		if _, pErr := ParseProgram(tc.src); pErr == nil || !strings.Contains(pErr.Error(), tc.want) {
+		if _, pErr := ParseProgram(wrapDomainCase(tc.src)); pErr == nil || !strings.Contains(pErr.Error(), tc.want) {
 			t.Fatalf("%s: expected error containing %q, got: %v", tc.name, tc.want, pErr)
 		}
 	}
@@ -2007,7 +2064,7 @@ end
 		},
 		{
 			name: "update without it prefix fails",
-			src:  "def particle\n  x = 0\n  vx = 0\nend\ncloud = sequence of particle with\n  x = 1, vx = 2\nend\nmoved = update cloud with x = x + vx\n",
+			src:  "def particle\n  x = 0\n  vx = 0\nend\nto start\n  cloud = sequence of particle with\n    x = 1, vx = 2\n  end\n  moved = update cloud with x = x + vx\n  say size moved\nend\nstart\n",
 			want: "Unknown variable \"x\"",
 		},
 	}
@@ -2071,10 +2128,19 @@ end
 		code string
 		want string
 	}{
-		{`x = "41" + 1`, `Cannot add text and number with '+'`},
-		{`x = 1 + "41"`, `Cannot add number and text with '+'`},
-		{"def user\n  name = \"Ada\"\nend\nx = \"user: \" + user\n", `Cannot add text and user with '+'`},
-		{`x = "items: " + (sequence 1, 2)`, `Cannot add text and sequence with '+'`},
+		{`to start
+  x = "41" + 1
+  say x
+end`, `Cannot add text and number with '+'`},
+		{`to start
+  x = 1 + "41"
+  say x
+end`, `Cannot add number and text with '+'`},
+		{"def user\n  name = \"Ada\"\nend\nto start\n  x = \"user: \" + user\n  say x\nend\n", `Cannot add text and user with '+'`},
+		{`to start
+  x = "items: " + (sequence 1, 2)
+  say x
+end`, `Cannot add text and sequence with '+'`},
 	} {
 		if _, err := ParseProgram(bad.code); err == nil || !strings.Contains(err.Error(), bad.want) {
 			t.Fatalf("expected static TypeError %q for %q, got: %v", bad.want, bad.code, err)
@@ -2082,7 +2148,7 @@ end
 	}
 
 	// Runtime TypeError for dynamically typed parameters
-	if _, err := EvalProgram("to f a b\n  -> a + b\nend\nx = f \"41\" 1\n", &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "Cannot add text and number with '+'") {
+	if _, err := EvalProgram("to f a b returns number\n  -> a + b\nend\nto start\n  x = f \"41\" 1\n  say x\nend\nstart\n", &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "Cannot add text and number with '+'") {
 		t.Fatalf("expected runtime TypeError for dynamic mixed '+', got: %v", err)
 	}
 }
@@ -2124,13 +2190,13 @@ end
 	}
 
 	// Did you mean hints for variables, functions, and record fields
-	if _, err := EvalProgram("user = \"Ada\"\nsay usr\n", &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), `Did you mean "user"?`) {
+	if _, err := EvalProgram("to start\n  user = \"Ada\"\n  say \"{user}:{usr}\"\nend\nstart\n", &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), `Did you mean "user"?`) {
 		t.Fatalf("expected Did you mean hint for variable, got: %v", err)
 	}
 	if _, err := EvalProgram("say cunt\n", &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), `Did you mean "count"?`) {
 		t.Fatalf("expected Did you mean hint for function, got: %v", err)
 	}
-	if _, err := EvalProgram("def player\n  speed = 10\nend\np = player with speed = 5\nsay p.speeed\n", &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), `Did you mean "speed"?`) {
+	if _, err := EvalProgram("def player\n  speed = 10\nend\nto start\n  p = player with speed = 5\n  say p.speeed\nend\n", &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), `Did you mean "speed"?`) {
 		t.Fatalf("expected Did you mean hint for field, got: %v", err)
 	}
 
@@ -2141,12 +2207,12 @@ end
 	}
 
 	// Standard module encapsulation, `as <alias>`, and migration hints
-	aliasSrc := "import network as net\napi = net.network with url = \"http://127.0.0.1:1\", timeout = 1\nsay net:fetch api \"/x\"\n"
+	aliasSrc := "import network as net\nto start\n  api = net.network with url = \"http://127.0.0.1:1\", timeout = 1\n  say net:fetch api \"/x\"\nend\nstart\n"
 	var aliasOut bytes.Buffer
 	if _, err := EvalProgram(aliasSrc, &aliasOut); err != nil {
 		t.Fatalf("expected import network as net to succeed, got: %v", err)
 	}
-	if _, err := ParseProgram("import network\nx = network with url = \"http://127.0.0.1:1\"\n"); err == nil || !strings.Contains(err.Error(), "Use 'network.network with ...'") {
+	if _, err := ParseProgram("import network\nto start\n  x = network with url = \"http://127.0.0.1:1\"\n  say x\nend\n"); err == nil || !strings.Contains(err.Error(), "Use 'network.network with ...'") {
 		t.Fatalf("expected migration hint for 'network with ...', got: %v", err)
 	}
 	if _, err := EvalProgram("import network\nsay fetch\n", &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "Did you mean 'network:fetch'?") {
@@ -2155,14 +2221,14 @@ end
 }
 
 func TestErgonomicParserHintsForMultilineArrowCheckAndLoopExpr(t *testing.T) {
-	multilineCheck := "x = 1\nif x > 0 ->\n  say x\nend\n"
+	multilineCheck := "to start\n  x = 1\n  if x > 0 ->\n    say x\n  end\nend\n"
 	if _, err := ParseProgram(multilineCheck); err == nil ||
 		!strings.Contains(err.Error(), "Single-line 'if <cond> -> <value | stop | end>' cannot span multiple lines") ||
 		!strings.Contains(err.Error(), "Start the action on the same line right after '->'") {
 		t.Fatalf("expected multiline single-line if hint, got: %v", err)
 	}
 
-	loopExpr := "xs = for each in range 1 3\n  it * 2\nend\n"
+	loopExpr := "to start\n  xs = for each in range 1 3\n    it * 2\n  end\nend\n"
 	if _, err := ParseProgram(loopExpr); err == nil ||
 		!strings.Contains(err.Error(), "Expected '-> <expr>' after 'for each in' iterable in expression") ||
 		!strings.Contains(err.Error(), "Inline projection syntax: for each in") {
@@ -2173,10 +2239,10 @@ func TestErgonomicParserHintsForMultilineArrowCheckAndLoopExpr(t *testing.T) {
 func TestNotTypecheckAndCanonicalAsConversions(t *testing.T) {
 	// Static TypeError for `not <non-condition>`
 	for _, bad := range []string{
-		"if not 42\n  say 1\nend\n",
-		"if not \"hi\"\n  say 1\nend\n",
-		"x = 1\nif not x\n  say 1\nend\n",
-		"if not (size (sequence 1, 2))\n  say 1\nend\n",
+		"to start\n  if not 42\n    say 1\n  end\nend\n",
+		"to start\n  if not \"hi\"\n    say 1\n  end\nend\n",
+		"to start\n  x = 1\n  if not x\n    say 1\n  end\nend\n",
+		"to start\n  if not (size (sequence 1, 2))\n    say 1\n  end\nend\n",
 	} {
 		if _, err := ParseProgram(bad); err == nil || !strings.Contains(err.Error(), "'not' requires a condition") {
 			t.Fatalf("expected static TypeError for %q, got: %v", bad, err)
@@ -2209,12 +2275,15 @@ end
 
 func TestInfiniteLoopWithExitCondition(t *testing.T) {
 	// Happy path: command loop reading stdin with `it.index` and exiting on `"quit"`
-	cmdSrc := `loop
-  cmd = ask "> "
-  if cmd is "quit" -> stop
-  say "{it.index}:{cmd}"
+	cmdSrc := `to start
+  loop
+    cmd = ask "> "
+    if cmd is "quit" -> stop
+    say "{it.index}:{cmd}"
+  end
+  say "bye"
 end
-say "bye"
+start
 `
 	var out bytes.Buffer
 	if _, err := EvalProgramWithInput(cmdSrc, strings.NewReader("look\nfight\nquit\n"), &out); err != nil {
@@ -2246,7 +2315,7 @@ end
 	}
 
 	// Negative test: infinite loop with no exit condition
-	if _, err := ParseProgram("loop\n  say it.index\nend\n"); err == nil ||
+	if _, err := ParseProgram("to start\n  loop\n    say it.index\n  end\nend\n"); err == nil ||
 		!strings.Contains(err.Error(), "Infinite 'loop' has no exit condition") ||
 		!strings.Contains(err.Error(), "if <condition> -> stop") {
 		t.Fatalf("expected infinite loop exit condition TypeError, got: %v", err)
@@ -2417,7 +2486,7 @@ func TestElseAfterSingleLineCheckAndContinueHints(t *testing.T) {
 		t.Fatalf("expected hint %q, got: %v", wantElseHint, err)
 	}
 
-	contSrc := "for each in range 1 3\n  if it is 2\n    continue\n  end\n  say it\nend\n"
+	contSrc := "to start\n  for each in range 1 3\n    if it is 2\n      continue\n    end\n    say it\n  end\nend\n"
 	wantContHint := "Ease has no 'continue' keyword; wrap the remaining loop body in 'check <inverted_cond> ... end' instead."
 	if _, err := ParseProgram(contSrc); err == nil || !strings.Contains(err.Error(), wantContHint) {
 		t.Fatalf("expected hint %q, got: %v", wantContHint, err)
@@ -2463,8 +2532,11 @@ func TestReturnTypeRuntimeEnforcement(t *testing.T) {
 to extract_age raw returns number
     -> raw
 end
-raw = '{"age":"not_a_number"}' as json
-say extract_age (get raw "age")
+to start
+    raw = '{"age":"not_a_number"}' as json
+    say extract_age (get raw "age")
+end
+start
 `
 	if _, err := ParseProgram(src); err != nil {
 		t.Fatalf("ParseProgram failed: %v", err)
@@ -2524,14 +2596,17 @@ to find_first_gt limit
     say "none"
 end
 
-for each in range 1 5
-    if it is 3
-        log_nonzero 0
-    else
-        log_nonzero it
+to start
+    for each in range 1 5
+        if it is 3
+            log_nonzero 0
+        else
+            log_nonzero it
+        end
     end
+    find_first_gt 2
 end
-find_first_gt 2
+start
 `
 	if _, err := ParseProgram(src); err != nil {
 		t.Fatalf("ParseProgram failed: %v", err)
@@ -2553,16 +2628,6 @@ def user
     age  = 0
 end
 
-users = sequence of user with
-    name = "Ada", age = 30
-    name = "Bob", age = 15
-    name = "Eve", age = 25
-end
-
-names = for each in (filter users where it.age >= 18) -> "{it.index}:{it.name}"
-doubled = for each in range 1 4 -> it * 2
-empty_proj = for each in (sequence of user) -> it.name
-matrix = sequence (sequence 1, 2), (sequence 3, 4)
 to scale_row row returns sequence of number
     out = sequence of number
     for each in row
@@ -2576,14 +2641,28 @@ to count_doubled row returns number
     -> size d
 end
 
-nested = for each in matrix -> scale_row it
-outer_idx = for each in matrix -> (count_doubled it) + it.index
+to start
+    users = sequence of user with
+        name = "Ada", age = 30
+        name = "Bob", age = 15
+        name = "Eve", age = 25
+    end
 
-say join names ","
-say sum doubled
-say size empty_proj
-say get (get nested 2) 2
-say get outer_idx 2
+    names = for each in (filter users where it.age >= 18) -> "{it.index}:{it.name}"
+    doubled = for each in range 1 4 -> it * 2
+    empty_proj = for each in (sequence of user) -> it.name
+    matrix = sequence (sequence 1, 2), (sequence 3, 4)
+
+    nested = for each in matrix -> scale_row it
+    outer_idx = for each in matrix -> (count_doubled it) + it.index
+
+    say join names ","
+    say sum doubled
+    say size empty_proj
+    say get (get nested 2) 2
+    say get outer_idx 2
+end
+start
 `
 	if _, err := ParseProgram(src); err != nil {
 		t.Fatalf("ParseProgram failed: %v", err)
@@ -2600,31 +2679,34 @@ say get outer_idx 2
 
 func TestQuantifiersEvalShortCircuitAndEmpty(t *testing.T) {
 	src := `
-# Short-circuit: second element (0) would divide by zero if evaluated!
-xs = sequence 2, 0
-if any xs where (10 / it) is 5
-    say "any_short"
-end
-if none xs where (10 / it) is 5
-    say "bad"
-else
-    say "none_short"
-end
+to start
+    # Short-circuit: second element (0) would divide by zero if evaluated!
+    xs = sequence 2, 0
+    if any xs where (10 / it) is 5
+        say "any_short"
+    end
+    if none xs where (10 / it) is 5
+        say "bad"
+    else
+        say "none_short"
+    end
 
-empty = sequence of number
-if any empty where it > 0
-    say "bad_empty_any"
-else
-    say "empty_any_false"
-end
-if none empty where it > 0
-    say "empty_none_true"
-end
+    empty = sequence of number
+    if any empty where it > 0
+        say "bad_empty_any"
+    else
+        say "empty_any_false"
+    end
+    if none empty where it > 0
+        say "empty_none_true"
+    end
 
-nums = sequence 10, 20, 30
-if 1 is 1 and any nums where it.index is 2 and it is 20
-    say "idx_ok"
+    nums = sequence 10, 20, 30
+    if 1 is 1 and any nums where it.index is 2 and it is 20
+        say "idx_ok"
+    end
 end
+start
 `
 	if _, err := ParseProgram(src); err != nil {
 		t.Fatalf("ParseProgram failed: %v", err)
@@ -2646,11 +2728,14 @@ def Ticket
   name = ""
 end
 
-t = Ticket with
-  id = 1,
-  name = "Bram"
+to start
+    t = Ticket with
+      id = 1,
+      name = "Bram"
+    end
+    say t.name
 end
-say t.name
+start
 `
 	var buf bytes.Buffer
 	if _, err := EvalProgram(okSrc, &buf); err != nil {

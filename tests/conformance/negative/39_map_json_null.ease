@@ -1,3 +1,5 @@
 # expect: TypeError: JSON map keys must be 'text'
-raw = '{"a": 1}' as json
-m = raw as map of number by number
+to run_case
+    raw = '{"a": 1}' as json
+    m = raw as map of number by number
+end

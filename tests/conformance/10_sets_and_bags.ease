@@ -7,44 +7,6 @@ def Tag
     score = 0
 end
 
-s1 = set 10, 20, 10, 30
-s2 = set 30, 10, 20
-s_empty = set of number
-s_inc = include s1 40
-s_idem = include s1 20
-s_exc = exclude s_inc 10
-s_merged = merge (set 1, 2) (set 2, 3)
-
-b1 = bag "a",
-    "b", "a"
-b2 = bag "b", "a", "a"
-b_empty = bag of text
-b_inc = include b1 "a"
-b_exc = exclude b_inc "a"
-b_drop = exclude b1 "b"
-b_merged = merge (bag 2, 4) (bag 4, 6)
-
-tags_set = set of Tag with
-    name = "alpha", score = 1
-    name = "beta",  score = 2
-end
-tags_bag = bag of Tag with
-    name = "x", score = 5
-    name = "x", score = 5
-end
-
-bumped_tags = update tags_set where it.name is "alpha" with score = 10
-filtered_bag = filter b_merged where it >= 4
-projected_from_set = for each in s1 -> it * 2
-swarm_from_bag = swarm for each in (bag 1, 2, 2) -> it + 10
-as_set_val = (sequence 5, 5, 6) as set
-as_bag_val = (sequence 5, 5, 6) as bag
-sorted_set = sort s1
-picked_s = random:pick s1
-picked_b = random:pick b1
-json_s = s_empty as json
-json_b = b_empty as json
-
 test "sets_and_bags"
     s1 = set 10, 20, 10, 30
     s2 = set 30, 10, 20
@@ -125,4 +87,13 @@ test "sets_and_bags"
     expect json_b is "[]"
 end
 
-say "{size s1}|{count b_inc "a"}|{sum b_merged}"
+to start
+    s1 = set 10, 20, 10, 30
+    b1 = bag "a",
+        "b", "a"
+    b_inc = include b1 "a"
+    b_merged = merge (bag 2, 4) (bag 4, 6)
+    say "{size s1}|{count b_inc "a"}|{sum b_merged}"
+end
+
+start

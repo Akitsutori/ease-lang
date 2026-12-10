@@ -350,12 +350,12 @@ func (s *Service) ActiveWorkers() int64 {
 	return s.ev.rt.ActiveWorkerCount()
 }
 
-// Inboxes returns snapshots of all top-level inbox variables.
+// Inboxes returns snapshots of all named inbox instances registered on the service runtime.
 func (s *Service) Inboxes() []InboxStatus {
-	if s == nil || s.ev == nil || s.ev.global == nil {
+	if s == nil || s.ev == nil || s.ev.rt == nil {
 		return nil
 	}
-	return s.ev.global.SnapshotInboxes()
+	return s.ev.rt.SnapshotInboxes()
 }
 
 // Funcs returns sorted function declarations currently active on the root Env.
@@ -665,7 +665,7 @@ func (s *Service) EvalDebugChunk(chunk string) (string, error) {
 	chunkFuncs := chunkFuncHeaderNames(norm)
 	preamble := s.buildDebugPreamble(chunkFuncs)
 
-	preProg, err := ParseProgramFromFile(preamble, s.entryPath)
+	preProg, err := ParseProgramFromFileForRepl(preamble, s.entryPath)
 	if err != nil {
 		return "", err
 	}

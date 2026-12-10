@@ -53,16 +53,19 @@ to serve_loop requests
     end
 end
 
-requests = inbox of network.http_request
-port = network:serve_http 0 requests
-spawn serve_loop requests
+to start
+    requests = inbox of network.http_request
+    port = network:serve_http 0 requests
+    spawn serve_loop requests
 
-api = network.network with url = "http://127.0.0.1:{port}"
-paths = sequence "/hello", "/json", "/hello", "/missing"
-bodies = swarm for each in paths -> network:fetch api it
+    api = network.network with url = "http://127.0.0.1:{port}"
+    paths = sequence "/hello", "/json", "/hello", "/missing"
+    bodies = swarm for each in paths -> network:fetch api it
 
-say bodies
-close requests
+    say bodies
+    close requests
+end
+start
 `
 	var out bytes.Buffer
 	if _, err := EvalProgram(src, &out); err != nil {
@@ -95,10 +98,13 @@ to accept_clients clients
     end
 end
 
-clients = inbox of network.tcp_client
-port = network:serve_tcp 0 clients
-spawn accept_clients clients
-say "PORT={port}"
+to start
+    clients = inbox of network.tcp_client
+    port = network:serve_tcp 0 clients
+    spawn accept_clients clients
+    say "PORT={port}"
+end
+start
 `
 	prog, err := ParseProgram(src)
 	if err != nil {
@@ -143,10 +149,13 @@ say "PORT={port}"
 func TestNetHeadlessCheckReturnsZeroPort(t *testing.T) {
 	src := `import network
 
-requests = inbox of network.http_request
-port = network:serve_http 8080 requests
-say port
-close requests
+to start
+    requests = inbox of network.http_request
+    port = network:serve_http 8080 requests
+    say port
+    close requests
+end
+start
 `
 	var out bytes.Buffer
 	if _, err := EvalProgramHeadlessWithTrace(src, strings.NewReader(""), &out, nil); err != nil {
@@ -170,9 +179,13 @@ to serve_loop requests
     end
 end
 
-requests = inbox of network.http_request
-port = network:serve_http 0 requests
-spawn serve_loop requests
+to start
+    requests = inbox of network.http_request
+    port = network:serve_http 0 requests
+    say "PORT={port}"
+    spawn serve_loop requests
+end
+start
 `
 	prog, err := ParseProgram(src)
 	if err != nil {

@@ -18,27 +18,28 @@ type openBlock struct {
 
 // Parser converts Ease tokens into an AST Program using recursive descent.
 type Parser struct {
-	tokens             []Token
-	source             string
-	sourcePath         string
-	pos                int
-	depth              int
-	disallowTopIs      bool
-	stopChainedIs      bool
-	disallowAs         bool
-	disallowWhere      bool
-	disallowWith       bool
-	arrowLine          int
-	inCallArg          bool
-	inTestBlock        bool
-	inStepBlock        bool
-	inSingleLineWith   bool
-	blockStack         []openBlock
-	funcArities        map[string]int
-	moduleArities      map[string]map[string]int
-	stdModuleOrigNames map[string]string
-	fileImports        map[string]*Program
-	fileImportSrcs     map[string]string
+	tokens                  []Token
+	source                  string
+	sourcePath              string
+	pos                     int
+	depth                   int
+	disallowTopIs           bool
+	stopChainedIs           bool
+	disallowAs              bool
+	disallowWhere           bool
+	disallowWith            bool
+	arrowLine               int
+	inCallArg               bool
+	inTestBlock             bool
+	inStepBlock             bool
+	inSingleLineWith        bool
+	allowTopLevelStatements bool
+	blockStack              []openBlock
+	funcArities             map[string]int
+	moduleArities           map[string]map[string]int
+	stdModuleOrigNames      map[string]string
+	fileImports             map[string]*Program
+	fileImportSrcs          map[string]string
 }
 
 func (p *Parser) enterArrowLine(arrowTok Token) (int, error) {
@@ -177,13 +178,14 @@ func parseProgramWithContext(source, sourcePath string, seen map[string]bool, ac
 		}
 	}
 	p := &Parser{
-		tokens:             tokens,
-		source:             source,
-		sourcePath:         sourcePath,
-		moduleArities:      make(map[string]map[string]int),
-		stdModuleOrigNames: make(map[string]string),
-		fileImports:        make(map[string]*Program),
-		fileImportSrcs:     make(map[string]string),
+		tokens:                  tokens,
+		source:                  source,
+		sourcePath:              sourcePath,
+		allowTopLevelStatements: allowTrailingValueExpr,
+		moduleArities:           make(map[string]map[string]int),
+		stdModuleOrigNames:      make(map[string]string),
+		fileImports:             make(map[string]*Program),
+		fileImportSrcs:          make(map[string]string),
 	}
 	arities, err := p.collectSignatures(seen, activeStack, extraArities)
 	if err != nil {

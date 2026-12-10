@@ -54,36 +54,40 @@ to publish_article client draft returns post_receipt
 end
 
 # 3. Ausführbares Hauptprogramm (läuft direkt bei `ease.exe examples/051_network.ease`)
-say "=== Starte Live-REST-Test gegen jsonplaceholder.typicode.com ==="
+to start
+    say "=== Starte Live-REST-Test gegen jsonplaceholder.typicode.com ==="
 
-api = network.network with
-    url     = "https://jsonplaceholder.typicode.com"
-    timeout = 10
+    api = network.network with
+        url     = "https://jsonplaceholder.typicode.com"
+        timeout = 10
+    end
+
+    # Schritt 1: Echten Nutzer #1 abrufen (HTTP 200 -> Leanne Graham)
+    say "[1/4] GET /users/1 ..."
+    r1 = load_verified_user api 1
+    say " -> Status: {r1.status} | Name: {r1.user.name} ({r1.user.email})"
+
+    # Schritt 2: Nutzer #8 abrufen (HTTP 200, wird aber von Fachregel in Stufe 2 abgewiesen)
+    say "[2/4] GET /users/8 (Fachregel-Test) ..."
+    r2 = load_verified_user api 8
+    say " -> Status: {r2.status} | Grund: {r2.note}"
+
+    # Schritt 3: Nicht existierenden Nutzer #999 abrufen (echtes HTTP 404 -> Stufe 1 greift)
+    say "[3/4] GET /users/999 (404-Fehler-Test) ..."
+    r3 = load_verified_user api 999
+    say " -> Status: {r3.status} | Grund: {r3.note}"
+
+    # Schritt 4: Echten POST-Request an /posts absenden (HTTP 201 Created)
+    say "[4/4] POST /posts ..."
+    article = new_post with
+        title  = "Ease Live-Test"
+        body   = "Gesendet aus ease.exe ohne Klammern"
+        userId = r1.user.id
+    end
+
+    created = publish_article api article
+    say " -> Gespeichert mit Server-ID: {created.id} | Titel: {created.title}"
+    say "=== Alle Live-Requests abgeschlossen ==="
 end
 
-# Schritt 1: Echten Nutzer #1 abrufen (HTTP 200 -> Leanne Graham)
-say "[1/4] GET /users/1 ..."
-r1 = load_verified_user api 1
-say " -> Status: {r1.status} | Name: {r1.user.name} ({r1.user.email})"
-
-# Schritt 2: Nutzer #8 abrufen (HTTP 200, wird aber von Fachregel in Stufe 2 abgewiesen)
-say "[2/4] GET /users/8 (Fachregel-Test) ..."
-r2 = load_verified_user api 8
-say " -> Status: {r2.status} | Grund: {r2.note}"
-
-# Schritt 3: Nicht existierenden Nutzer #999 abrufen (echtes HTTP 404 -> Stufe 1 greift)
-say "[3/4] GET /users/999 (404-Fehler-Test) ..."
-r3 = load_verified_user api 999
-say " -> Status: {r3.status} | Grund: {r3.note}"
-
-# Schritt 4: Echten POST-Request an /posts absenden (HTTP 201 Created)
-say "[4/4] POST /posts ..."
-article = new_post with
-    title  = "Ease Live-Test"
-    body   = "Gesendet aus ease.exe ohne Klammern"
-    userId = r1.user.id
-end
-
-created = publish_article api article
-say " -> Gespeichert mit Server-ID: {created.id} | Titel: {created.title}"
-say "=== Alle Live-Requests abgeschlossen ==="
+start

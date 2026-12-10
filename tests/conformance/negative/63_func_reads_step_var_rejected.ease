@@ -1,0 +1,8 @@
+# expect: TypeError: Cannot access step variable "x" inside 'to read_x'
+to read_x returns number
+    -> x
+end
+
+step "setup"
+    x = 42
+end

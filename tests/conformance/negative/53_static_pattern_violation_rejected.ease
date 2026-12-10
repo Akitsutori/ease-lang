@@ -6,4 +6,6 @@ def Card
     last4 = CardLast4
 end
 
-c = Card with last4 = "0O42"
+to run_case
+    c = Card with last4 = "0O42"
+end

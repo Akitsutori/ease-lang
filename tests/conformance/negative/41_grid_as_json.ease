@@ -1,3 +1,5 @@
 # expect: TypeError: Cannot format grid with 'as json'
-g = grid width 2 height 2 of 0
-s = g as json
+to run_case
+    g = grid width 2 height 2 of 0
+    s = g as json
+end

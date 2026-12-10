@@ -1,2 +1,4 @@
 # expect: TypeError: Conditions cannot be
-ok = 5 > 3
+to run_case
+    ok = 5 > 3
+end

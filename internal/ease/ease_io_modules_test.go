@@ -47,9 +47,12 @@ func TestStandaloneBundleRoundTrip(t *testing.T) {
 
 func TestAskInput(t *testing.T) {
 	src := `
-name = ask "Wie heißt du?"
-city = ask "Wo wohnst du?"
-say "Hallo {name} aus {city}!"
+to start
+    name = ask "Wie heißt du?"
+    city = ask "Wo wohnst du?"
+    say "Hallo {name} aus {city}!"
+end
+start
 `
 	var out bytes.Buffer
 	in := strings.NewReader("Ada\nBerlin\n")
@@ -115,17 +118,17 @@ func TestUTF8ValidationNFCAndTextBuiltins(t *testing.T) {
 	}
 
 	// 3. Invalid UTF-8 from stdin (`ask`).
-	if _, askErr := EvalProgramWithInput("x = ask \"\"\n", bytes.NewReader([]byte{0xff, '\n'}), &bytes.Buffer{}); askErr == nil || !strings.Contains(askErr.Error(), "Input from stdin contains invalid UTF-8 bytes") {
+	if _, askErr := EvalProgramWithInput("to start\n    x = ask \"\"\n    say x\nend\nstart\n", bytes.NewReader([]byte{0xff, '\n'}), &bytes.Buffer{}); askErr == nil || !strings.Contains(askErr.Error(), "Input from stdin contains invalid UTF-8 bytes") {
 		t.Fatalf("expected RuntimeError on invalid UTF-8 from ask, got: %v", askErr)
 	}
 
 	// 4. Valid NFD over stdin (`ask`) is normalized to NFC.
-	nfdVal, err := EvalProgramWithInput("res = ask \"\"\n", strings.NewReader("a\u0308\n"), &bytes.Buffer{})
-	if err != nil {
+	var nfdOut bytes.Buffer
+	if _, err := EvalProgramWithInput("to start\n    res = ask \"\"\n    say res\nend\nstart\n", strings.NewReader("a\u0308\n"), &nfdOut); err != nil {
 		t.Fatalf("ask NFD failed: %v", err)
 	}
-	if nfdVal != "ä" {
-		t.Fatalf("expected NFC %q from ask, got %q", "ä", nfdVal)
+	if strings.TrimSpace(nfdOut.String()) != "ä" {
+		t.Fatalf("expected NFC %q from ask, got %q", "ä", nfdOut.String())
 	}
 
 	// 5. Invalid UTF-8 and NFC normalization in `http_call`.
@@ -141,12 +144,12 @@ func TestUTF8ValidationNFCAndTextBuiltins(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	badHTTPSrc := fmt.Sprintf("import network\nn = network.network with url = %q\nres = network:fetch n \"/bad\"\n", srv.URL)
+	badHTTPSrc := fmt.Sprintf("import network\nto start\n    n = network.network with url = %q\n    res = network:fetch n \"/bad\"\n    say res\nend\nstart\n", srv.URL)
 	if _, err := EvalProgram(badHTTPSrc, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "HTTP response body contains invalid UTF-8 bytes") {
 		t.Fatalf("expected RuntimeError on invalid UTF-8 HTTP body, got: %v", err)
 	}
 
-	nfdHTTPSrc := fmt.Sprintf("import network\nn = network.network with url = %q\nsay (network:fetch n \"/nfd\")\n", srv.URL)
+	nfdHTTPSrc := fmt.Sprintf("import network\nto start\n    n = network.network with url = %q\n    say (network:fetch n \"/nfd\")\nend\nstart\n", srv.URL)
 	var httpOut bytes.Buffer
 	if _, err := EvalProgram(nfdHTTPSrc, &httpOut); err != nil {
 		t.Fatalf("expected valid NFD HTTP body to succeed, got: %v", err)
@@ -157,7 +160,7 @@ func TestUTF8ValidationNFCAndTextBuiltins(t *testing.T) {
 
 	// 6. Storing or printing `contains` is forbidden (condition guardrail).
 	for _, badCondSrc := range []string{
-		"ok = contains \"abc\" \"a\"\n",
+		"to start\n  ok = contains \"abc\" \"a\"\nend\n",
 		"say contains \"abc\" \"a\"\n",
 	} {
 		if _, err := ParseProgram(badCondSrc); err == nil || !strings.Contains(err.Error(), "Conditions cannot be stored or printed") {
@@ -286,15 +289,15 @@ end
 	}
 
 	// Verify static TypeError when `as bytes` is used outside `load`/`save`.
-	if _, err := ParseProgram("x = (sequence 1, 2) as bytes\n"); err == nil || !strings.Contains(err.Error(), "can only be used with 'load <path> as bytes' or 'save <path> <data> as bytes'") {
+	if _, err := ParseProgram("to start\n    x = (sequence 1, 2) as bytes\n    say size x\nend\n"); err == nil || !strings.Contains(err.Error(), "can only be used with 'load <path> as bytes' or 'save <path> <data> as bytes'") {
 		t.Fatalf("expected static TypeError for bare 'as bytes', got: %v", err)
 	}
 
 	// Verify specific English error messages for duplicate CSV header & NaN CSV cell.
-	if _, err := EvalProgram(fmt.Sprintf("x = load %q as csv\n", dupCSVPath), &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "Duplicate CSV header") {
+	if _, err := EvalProgram(fmt.Sprintf("to start\n    x = load %q as csv\n    say size x\nend\nstart\n", dupCSVPath), &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "Duplicate CSV header") {
 		t.Fatalf("expected Duplicate CSV header error, got: %v", err)
 	}
-	if _, err := EvalProgram(fmt.Sprintf("def s\n  product = \"\"\n  price = 0\n  status = \"paid\"\nend\nrows = load %q as csv\nx = rows as s\n", nanCSVPath), &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "expected number") {
+	if _, err := EvalProgram(fmt.Sprintf("def s\n  product = \"\"\n  price = 0\n  status = \"paid\"\nend\nto start\n    rows = load %q as csv\n    x = rows as s\n    say size x\nend\nstart\n", nanCSVPath), &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "expected number") {
 		t.Fatalf("expected NaN CSV number error, got: %v", err)
 	}
 }
@@ -370,38 +373,42 @@ to tag x returns text
   -> "L:" + x
 end
 
-inv = billing.invoice with id = "INV-1", net = 100
-inv2 = billing.invoice with id = "INV-1", net = 100
+to start
+    inv = billing.invoice with id = "INV-1", net = 100
+    inv2 = billing.invoice with id = "INV-1", net = 100
 
-raw = '[{"id": "INV-2", "net": 200, "state": "paid"}]' as json
-typed_list = raw as billing.invoice
-first_item = first typed_list
+    raw = '[{"id": "INV-2", "net": 200, "state": "paid"}]' as json
+    typed_list = raw as billing.invoice
+    first_item = first typed_list
 
-res = (billing.invoice with id = "INV-3", net = 50) as billing.outcome
-res_label = ""
-if res is billing.invoice
-  res_label = res.id
-else
-  res_label = "none"
+    res = (billing.invoice with id = "INV-3", net = 50) as billing.outcome
+    res_label = ""
+    if res is billing.invoice
+      res_label = res.id
+    else
+      res_label = "none"
+    end
+
+    say billing:version
+    say billing.default_tax
+    say billing:total inv
+    say billing:apply_tax 100 0.05
+    if inv is billing.invoice
+      say "inv_type_ok"
+    end
+    if inv is inv2
+      say "inv_eq_ok"
+    end
+    if first_item.state is "paid"
+      say "first_paid_ok"
+    end
+    say res_label
+    say (a:tag "x") + "|" + (b:tag "y") + "|" + (tag "z")
+    say a.rate + b.rate
+    say helper:double_rate
 end
 
-say billing:version
-say billing.default_tax
-say billing:total inv
-say billing:apply_tax 100 0.05
-if inv is billing.invoice
-  say "inv_type_ok"
-end
-if inv is inv2
-  say "inv_eq_ok"
-end
-if first_item.state is "paid"
-  say "first_paid_ok"
-end
-say res_label
-say (a:tag "x") + "|" + (b:tag "y") + "|" + (tag "z")
-say a.rate + b.rate
-say helper:double_rate
+start
 
 test "main checks pass without running billing's failing test"
   inv = billing.invoice with id = "INV-1", net = 100
@@ -454,31 +461,31 @@ end
 	}
 
 	// c) Dot call on module function (both without and with arguments)
-	if _, err := ParseProgramFromFile("import \"./billing.ease\" as billing\nx = billing.total\n", mainPath); err == nil || !strings.Contains(err.Error(), "Use ':' to call module functions") {
+	if _, err := ParseProgramFromFile("import \"./billing.ease\" as billing\nto start\n  x = billing.total\n  say x\nend\n", mainPath); err == nil || !strings.Contains(err.Error(), "Use ':' to call module functions") {
 		t.Fatalf("expected ':' hint for billing.total, got: %v", err)
 	}
-	if _, err := ParseProgram("import system\ncmd = system.command\nsystem.run cmd\n"); err == nil || !strings.Contains(err.Error(), "Use ':' to call module functions, e.g. 'system:run ...'") {
+	if _, err := ParseProgram("import system\nto start\n  cmd = system.command\n  system.run cmd\nend\n"); err == nil || !strings.Contains(err.Error(), "Use ':' to call module functions, e.g. 'system:run ...'") {
 		t.Fatalf("expected ':' hint for system.run cmd, got: %v", err)
 	}
 
 	// d) Unknown module function
-	if _, err := ParseProgramFromFile("import \"./billing.ease\" as billing\nx = billing:nope\n", mainPath); err == nil || !strings.Contains(err.Error(), "has no function \"nope\"") {
+	if _, err := ParseProgramFromFile("import \"./billing.ease\" as billing\nto start\n  x = billing:nope\n  say x\nend\n", mainPath); err == nil || !strings.Contains(err.Error(), "has no function \"nope\"") {
 		t.Fatalf("expected unknown module function error, got: %v", err)
 	}
 
 	// e) Non-exhaustive check on module union
-	nonExhUnion := "import \"./billing.ease\" as billing\nr = (billing.invoice with id = \"1\", net = 1) as billing.outcome\nto check_r x returns text\n  if x is billing.invoice -> x.id\nend\n"
+	nonExhUnion := "import \"./billing.ease\" as billing\nto check_r x returns text\n  if x is billing.invoice -> x.id\nend\nto start\n  r = (billing.invoice with id = \"1\", net = 1) as billing.outcome\n  say check_r r\nend\n"
 	if _, err := ParseProgramFromFile(nonExhUnion, mainPath); err == nil || !strings.Contains(err.Error(), "Non-exhaustive if") {
 		t.Fatalf("expected non-exhaustive if error for billing.outcome, got: %v", err)
 	}
 
 	// f) Reassigning module alias
-	if _, err := EvalProgramFromFile("import \"./billing.ease\" as billing\nbilling = 1\n", mainPath, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "imported module alias") {
+	if _, err := EvalProgramFromFile("import \"./billing.ease\" as billing\nto start\n  billing = 1\nend\n", mainPath, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "imported module alias") {
 		t.Fatalf("expected module alias reassignment error, got: %v", err)
 	}
 
 	// g) `with` on module alias
-	if _, err := ParseProgramFromFile("import \"./billing.ease\" as billing\nx = billing with net = 1\n", mainPath); err == nil || !strings.Contains(err.Error(), "Cannot use 'with' on module") {
+	if _, err := ParseProgramFromFile("import \"./billing.ease\" as billing\nto start\n  x = billing with net = 1\n  say x\nend\n", mainPath); err == nil || !strings.Contains(err.Error(), "Cannot use 'with' on module") {
 		t.Fatalf("expected with-on-module error, got: %v", err)
 	}
 }
@@ -490,11 +497,14 @@ to format_cmd c returns text
   -> "{prompt_label}{c}"
 end
 
-loop
-  cmd = ask prompt_label
-  if cmd is "quit" -> stop
-  say format_cmd cmd
+to start
+    loop
+      cmd = ask prompt_label
+      if cmd is "quit" -> stop
+      say format_cmd cmd
+    end
 end
+start
 
 test "interactive loop does not hang ease test and ask EOF is RuntimeError"
   expect format_cmd "help" is "> help"
@@ -533,15 +543,19 @@ end
   end
 end
 
-box = inbox of text
-spawn drain box
+to start
+    box = inbox of text
+    spawn drain box
 
-loop
-  cmd = ask "> "
-  if cmd is "q" -> stop
-  put box cmd
+    loop
+      cmd = ask "> "
+      if cmd is "q" -> stop
+      put box cmd
+    end
+    close box
 end
-close box
+
+start
 
 def cap = 40
 
@@ -562,9 +576,13 @@ end
 	}
 
 	// 5. Final line without trailing newline is read normally by `ask`; only the subsequent `ask` triggers EOF.
-	noNewlineSrc := `first_line = ask ""
-say first_line
-second = ask ""
+	noNewlineSrc := `to start
+    first_line = ask ""
+    say first_line
+    second = ask ""
+    say second
+end
+start
 `
 	var noNLOut bytes.Buffer
 	_, noNLErr := EvalProgramWithInput(noNewlineSrc, strings.NewReader("Ada"), &noNLOut)
@@ -599,7 +617,7 @@ func TestStandaloneBundleMultiFileRoundTrip(t *testing.T) {
 	}
 
 	mainPath := filepath.Join(subDir, "main.ease")
-	mainSrc := "import \"./combat.ease\" as combat\ng = combat.fighter with hp = 30\nhit = combat:strike g 10\nsay hit.hp\ntest \"bundled\"\n  g_t = combat.fighter with hp = 30\n  hit_t = combat:strike g_t 10\n  expect hit_t.hp is 10\nend\n"
+	mainSrc := "import \"./combat.ease\" as combat\nto start\n  g = combat.fighter with hp = 30\n  hit = combat:strike g 10\n  say hit.hp\nend\nstart\ntest \"bundled\"\n  g_t = combat.fighter with hp = 30\n  hit_t = combat:strike g_t 10\n  expect hit_t.hp is 10\nend\n"
 	if err := os.WriteFile(mainPath, []byte(mainSrc), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -821,11 +839,15 @@ end
 	// 2. EvalOptions{Env: ...}: valid entries NFC-normalized, invalid UTF-8 entries skipped, no extra parens needed
 	envSrc := `import system
 
-p = get system.environment "PORT" as number or 8080
-r = get system.environment "REGION" or "eu-central-1"
-u = get system.environment "GREET" or ""
-pos = filter system.environment where (it.value as number or -1) >= 1
-say "{p}|{r}|{u}|{size pos}"
+to start
+    p = get system.environment "PORT" as number or 8080
+    r = get system.environment "REGION" or "eu-central-1"
+    u = get system.environment "GREET" or ""
+    pos = filter system.environment where (it.value as number or -1) >= 1
+    say "{p}|{r}|{u}|{size pos}"
+end
+
+start
 `
 	var envOut bytes.Buffer
 	_, err = EvalProgramWithOptions(envSrc, "", EvalOptions{

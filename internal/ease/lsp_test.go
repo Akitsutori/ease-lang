@@ -205,7 +205,7 @@ func TestLSPRejectsOversizedContentLength(t *testing.T) {
 func TestLSPUnicodeUTF16DiagnosticsAndSymbols(t *testing.T) {
 	// Surrogate-pair emoji "👍" = 2 UTF-16 code units, 4 UTF-8 bytes, 1 rune.
 	// Umlaut "ä" / "ö" = 1 UTF-16 code unit, 2 UTF-8 bytes, 1 rune.
-	diagSrc := "msg = \"👍\" as unknown_type\n"
+	diagSrc := "to start\nmsg = \"👍\" as unknown_type\nend\n"
 	diags := DiagnoseSource(diagSrc)
 	if len(diags) == 0 {
 		t.Fatalf("expected diagnostic for unknown_type")
@@ -264,7 +264,7 @@ func TestLSPDiagnoseRelativeModuleImportInSubdir(t *testing.T) {
 		t.Fatal(err)
 	}
 	mainPath := filepath.Join(srcDir, "main.ease")
-	mainSrc := "import \"./billing.ease\" as billing\n\ndef order\n  id = 1\nend\n\ninv = billing.invoice with net = 100\nsay billing:total inv\n"
+	mainSrc := "import \"./billing.ease\" as billing\n\ndef order\n  id = 1\nend\n\nto start\n  inv = billing.invoice with net = 100\n  say billing:total inv\nend\nstart\n"
 	if err := os.WriteFile(mainPath, []byte(mainSrc), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -280,8 +280,8 @@ func TestLSPDiagnoseRelativeModuleImportInSubdir(t *testing.T) {
 		t.Fatalf("expected 0 diagnostics for valid relative module import, got: %+v", diags)
 	}
 	syms := DocumentSymbolsForURI(uri, mainSrc)
-	if len(syms) != 2 || syms[0].Name != "billing" || syms[0].Kind != 2 || syms[1].Name != "order" || syms[1].Kind != 23 {
-		t.Fatalf("expected [billing (Module), order (Struct)], got: %+v", syms)
+	if len(syms) != 3 || syms[0].Name != "billing" || syms[0].Kind != 2 || syms[1].Name != "order" || syms[1].Kind != 23 || syms[2].Name != "start" {
+		t.Fatalf("expected [billing (Module), order (Struct), start (Function)], got: %+v", syms)
 	}
 	items := CompletionItemsForURI(uri, mainSrc)
 	if len(items) == 0 {
@@ -292,29 +292,38 @@ func TestLSPDiagnoseRelativeModuleImportInSubdir(t *testing.T) {
 func TestLSPDiagnoseStdSynthModule(t *testing.T) {
 	validSrc := `import synth
 
-mel = synth.melody with
-    notes = split "E4/8 G4/8 C5/4 REST/8 B4/8 C5/2" " "
-    bpm   = 160
-    wave  = "square"
-end
+to start
+    mel = synth.melody with
+        notes = split "E4/8 G4/8 C5/4 REST/8 B4/8 C5/2" " "
+        bpm   = 160
+        wave  = "square"
+    end
 
-synth:play mel
-spawn synth:play mel
+    synth:play mel
+    spawn synth:play mel
+end
+start
 `
 	if diags := DiagnoseSource(validSrc); len(diags) != 0 {
 		t.Fatalf("expected 0 diagnostics for valid synth usage, got: %+v", diags)
 	}
 
 	badWaveSrc := `import synth
-w = "sine" as synth.wave_kind or "sawtooth"
+to start
+    w = "sine" as synth.wave_kind or "sawtooth"
+    say w
+end
 `
 	if diags := DiagnoseSource(badWaveSrc); len(diags) == 0 || !strings.Contains(diags[0].Message, `"sawtooth" is not a valid value`) {
 		t.Fatalf("expected diagnostic for invalid synth.wave_kind fallback, got: %+v", diags)
 	}
 
 	voidAssignSrc := `import synth
-m = synth.melody with notes = sequence "C4/4"
-x = synth:play m
+to start
+    m = synth.melody with notes = sequence "C4/4"
+    x = synth:play m
+    say x
+end
 `
 	diags := DiagnoseSource(voidAssignSrc)
 	if len(diags) == 0 || !strings.Contains(diags[0].Message, "does not return a value") {
@@ -386,17 +395,19 @@ def Local
     label = "äöü"
 end
 
-x = 10
 to shadow x returns number
     -> x + 1
 end
 
-u = h.User with name = "Grace"
-say u.name
-say h:greet u
-say shadow 5
-loc = Local with label = "ok"
-say loc.label
+to start
+    u = h.User with name = "Grace"
+    say u.name
+    say h:greet u
+    say shadow 5
+    loc = Local with label = "ok"
+    say loc.label
+end
+start
 `
 	s := NewLSPServer(nil, nil)
 	mainURI := pathToFileURI(mainPath)
@@ -405,19 +416,19 @@ say loc.label
 	s.setDoc(helperURI, helperSrc)
 
 	// 1. Click on `h:greet` -> jumps to `to greet` in helper.ease (line 5, 0-based).
-	locs := s.definitionForURI(mainURI, LSPPosition{Line: 13, Character: 7})
+	locs := s.definitionForURI(mainURI, LSPPosition{Line: 13, Character: 11})
 	if len(locs) != 1 || !pathsEqual(fileURIToPath(locs[0].URI), helperPath) || locs[0].Range.Start.Line != 5 {
 		t.Fatalf("expected cross-file def for h:greet at helper.ease:5, got: %+v", locs)
 	}
 
 	// 2. Click on `u.name` -> jumps to `name = "Ada"` in helper.ease (line 1, 0-based).
-	fieldLocs := s.definitionForURI(mainURI, LSPPosition{Line: 12, Character: 7})
+	fieldLocs := s.definitionForURI(mainURI, LSPPosition{Line: 12, Character: 11})
 	if len(fieldLocs) != 1 || !pathsEqual(fileURIToPath(fieldLocs[0].URI), helperPath) || fieldLocs[0].Range.Start.Line != 1 {
 		t.Fatalf("expected field def for u.name at helper.ease:1, got: %+v", fieldLocs)
 	}
 
 	// 3. Click on `name` inside `h.User with name = "Grace"` -> jumps to `name` in helper.ease (line 1).
-	withLocs := s.definitionForURI(mainURI, LSPPosition{Line: 11, Character: 17})
+	withLocs := s.definitionForURI(mainURI, LSPPosition{Line: 11, Character: 21})
 	if len(withLocs) != 1 || !pathsEqual(fileURIToPath(withLocs[0].URI), helperPath) || withLocs[0].Range.Start.Line != 1 {
 		t.Fatalf("expected field def for with name at helper.ease:1, got: %+v", withLocs)
 	}
@@ -428,14 +439,14 @@ say loc.label
 		t.Fatalf("expected import path def at helper.ease:0, got: %+v", impLocs)
 	}
 
-	// 5. Parameter `x` inside `to shadow x returns number` jumps to `to shadow x returns number` (line 7), not global `x = 10` (line 6).
-	paramLocs := s.definitionForURI(mainURI, LSPPosition{Line: 8, Character: 7})
-	if len(paramLocs) != 1 || paramLocs[0].Range.Start.Line != 7 {
-		t.Fatalf("expected param x def at line 7, got: %+v", paramLocs)
+	// 5. Parameter `x` inside `to shadow x returns number` jumps to `to shadow x returns number` (line 6).
+	paramLocs := s.definitionForURI(mainURI, LSPPosition{Line: 7, Character: 7})
+	if len(paramLocs) != 1 || paramLocs[0].Range.Start.Line != 6 {
+		t.Fatalf("expected param x def at line 6, got: %+v", paramLocs)
 	}
 
 	// 6. Click on `loc.label` -> jumps to `label` in Local (line 3).
-	localFieldLocs := s.definitionForURI(mainURI, LSPPosition{Line: 16, Character: 8})
+	localFieldLocs := s.definitionForURI(mainURI, LSPPosition{Line: 16, Character: 12})
 	if len(localFieldLocs) != 1 || localFieldLocs[0].Range.Start.Line != 3 {
 		t.Fatalf("expected local field def at line 3, got: %+v", localFieldLocs)
 	}
@@ -463,9 +474,13 @@ end
 	appSrc := `import "./math_mod.ease" as m
 import system
 
-p = m.Point with x = 3
-v = m:double p.x
-say size system.arguments
+to start
+    p = m.Point with x = 3
+    v = m:double p.x
+    say v
+    say size system.arguments
+end
+start
 `
 	s := NewLSPServer(nil, nil)
 	modURI := pathToFileURI(modPath)
@@ -474,7 +489,7 @@ say size system.arguments
 	s.setDoc(appURI, appSrc)
 
 	// Hover on `m:double` -> shows `to m:double n` and `returns value`.
-	hDouble := s.hoverForURI(appURI, LSPPosition{Line: 4, Character: 7})
+	hDouble := s.hoverForURI(appURI, LSPPosition{Line: 5, Character: 11})
 	if hDouble == nil || !strings.Contains(hDouble.Contents.Value, "to m:double n") || !strings.Contains(hDouble.Contents.Value, "returns number") {
 		t.Fatalf("unexpected hover for m:double: %+v", hDouble)
 	}
@@ -486,21 +501,21 @@ say size system.arguments
 	}
 
 	// Hover on built-in `size` and module `system`.
-	hCount := s.hoverForURI(appURI, LSPPosition{Line: 5, Character: 5})
+	hCount := s.hoverForURI(appURI, LSPPosition{Line: 7, Character: 9})
 	if hCount == nil || !strings.Contains(hCount.Contents.Value, "size <container_or_text>") {
 		t.Fatalf("unexpected hover for builtin size: %+v", hCount)
 	}
-	hSys := s.hoverForURI(appURI, LSPPosition{Line: 5, Character: 11})
+	hSys := s.hoverForURI(appURI, LSPPosition{Line: 7, Character: 15})
 	if hSys == nil || !strings.Contains(hSys.Contents.Value, "system.arguments") {
 		t.Fatalf("unexpected hover for stdlib system: %+v", hSys)
 	}
 
 	// Cross-file references for `double`: declaration in math_mod.ease + call in app.ease.
-	refsWithDecl := s.referencesForURI(appURI, LSPPosition{Line: 4, Character: 7}, true)
+	refsWithDecl := s.referencesForURI(appURI, LSPPosition{Line: 5, Character: 11}, true)
 	if len(refsWithDecl) != 2 {
 		t.Fatalf("expected 2 references for double (decl + call), got: %+v", refsWithDecl)
 	}
-	refsNoDecl := s.referencesForURI(appURI, LSPPosition{Line: 4, Character: 7}, false)
+	refsNoDecl := s.referencesForURI(appURI, LSPPosition{Line: 5, Character: 11}, false)
 	if len(refsNoDecl) != 1 || !pathsEqual(fileURIToPath(refsNoDecl[0].URI), appPath) {
 		t.Fatalf("expected 1 call-site reference for double in app.ease, got: %+v", refsNoDecl)
 	}
@@ -517,8 +532,11 @@ to greet u returns text
     -> "Hi {u.name}"
 end
 
-u = User with name = "Grace"
-say greet u
+to start
+    u = User with name = "Grace"
+    say greet u
+end
+start
 `
 	s.setDoc(uri, goodSrc)
 
@@ -530,15 +548,15 @@ say greet u
 	if len(syms) == 0 {
 		t.Fatalf("expected lastGoodAST fallback symbols during syntax error, got 0")
 	}
-	locs := s.definitionForURI(uri, LSPPosition{Line: 9, Character: 5})
+	locs := s.definitionForURI(uri, LSPPosition{Line: 10, Character: 9})
 	if len(locs) != 1 || locs[0].Range.Start.Line != 4 {
 		t.Fatalf("expected lastGoodAST fallback definition for 'greet' at line 4, got: %+v", locs)
 	}
-	hov := s.hoverForURI(uri, LSPPosition{Line: 9, Character: 5})
+	hov := s.hoverForURI(uri, LSPPosition{Line: 10, Character: 9})
 	if hov == nil || !strings.Contains(hov.Contents.Value, "to greet u") {
 		t.Fatalf("expected lastGoodAST fallback hover for 'greet', got: %+v", hov)
 	}
-	refs := s.referencesForURI(uri, LSPPosition{Line: 9, Character: 5}, true)
+	refs := s.referencesForURI(uri, LSPPosition{Line: 10, Character: 9}, true)
 	if len(refs) != 2 {
 		t.Fatalf("expected lastGoodAST fallback references for 'greet', got: %+v", refs)
 	}
@@ -553,12 +571,15 @@ to make_block v returns block
     -> block with x = v
 end
 
-b = make_block 5
-say b.x
+to start
+    b = make_block 5
+    say b.x
+end
+start
 `
 	uri := "file:///ret.ease"
-	// Hover on `make_block` call at line 8, col 5
-	hov := HoverForURI(uri, src, LSPPosition{Line: 8, Character: 5})
+	// Hover on `make_block` call at line 9, col 9
+	hov := HoverForURI(uri, src, LSPPosition{Line: 9, Character: 9})
 	if hov == nil || !strings.Contains(hov.Contents.Value, "to make_block v returns block") {
 		t.Fatalf("expected hover with 'returns block', got: %+v", hov)
 	}
@@ -567,8 +588,8 @@ say b.x
 	if len(locs) != 1 || locs[0].Range.Start.Line != 0 {
 		t.Fatalf("expected definition jump to def block at line 0, got: %+v", locs)
 	}
-	// Go-to-Definition on `b.x` (line 9, col 6) relies on lspInferExprType(make_block 5) -> block
-	fieldLocs := DefinitionForURI(uri, src, LSPPosition{Line: 9, Character: 6})
+	// Go-to-Definition on `b.x` (line 10, col 10) relies on lspInferExprType(make_block 5) -> block
+	fieldLocs := DefinitionForURI(uri, src, LSPPosition{Line: 10, Character: 10})
 	if len(fieldLocs) != 1 || fieldLocs[0].Range.Start.Line != 1 {
 		t.Fatalf("expected definition jump to block.x at line 1, got: %+v", fieldLocs)
 	}
@@ -599,13 +620,16 @@ func TestLSPListProjectionItFieldDefinition(t *testing.T) {
     name = ""
 end
 
-users = sequence of user
-names = for each in users -> it.name
-say size names
+to start
+    users = sequence of user
+    names = for each in users -> it.name
+    say size names
+end
+start
 `
 	uri := "file:///proj.ease"
-	// Cursor on `name` in `for each in users -> it.name` (line 5, col 33)
-	locs := DefinitionForURI(uri, src, LSPPosition{Line: 5, Character: 33})
+	// Cursor on `name` in `for each in users -> it.name` (line 6, col 37)
+	locs := DefinitionForURI(uri, src, LSPPosition{Line: 6, Character: 37})
 	if len(locs) != 1 || locs[0].Range.Start.Line != 1 {
 		t.Fatalf("expected definition jump to user.name at line 1, got: %+v", locs)
 	}
@@ -616,14 +640,17 @@ func TestLSPQuantifierItFieldDefinition(t *testing.T) {
     name = ""
 end
 
-users = sequence of user
-if any users where it.name is "Ada"
-    say 1
+to start
+    users = sequence of user
+    if any users where it.name is "Ada"
+        say 1
+    end
 end
+start
 `
 	uri := "file:///quant.ease"
-	// Cursor on `name` in `if any users where it.name is "Ada"` (line 5, col 23)
-	locs := DefinitionForURI(uri, src, LSPPosition{Line: 5, Character: 23})
+	// Cursor on `name` in `if any users where it.name is "Ada"` (line 6, col 27)
+	locs := DefinitionForURI(uri, src, LSPPosition{Line: 6, Character: 27})
 	if len(locs) != 1 || locs[0].Range.Start.Line != 1 {
 		t.Fatalf("expected definition jump to user.name at line 1, got: %+v", locs)
 	}
@@ -668,6 +695,7 @@ def Item
     title = ""
 end
 
+step "s"
 p = w.Player with name = "Grace"
 players = sequence p
 role_set = set p
@@ -682,11 +710,12 @@ loop role_set
     say it.
 end
 res6 = filter bag_items where it.
+end
 `
 	mainURI := pathToFileURI(mainPath)
 
 	// 1. p. -> Player fields only (no keywords/builtins)
-	dotPlayer := completionLabels(CompletionItemsForURIAt(mainURI, mainSrc, LSPPosition{Line: 11, Character: 9}))
+	dotPlayer := completionLabels(CompletionItemsForURIAt(mainURI, mainSrc, LSPPosition{Line: 12, Character: 9}))
 	if dotPlayer["name"].Kind != lspKindField || dotPlayer["hp"].Kind != lspKindField || dotPlayer["addr"].Kind != lspKindField {
 		t.Fatalf("expected Player fields for p., got: %+v", dotPlayer)
 	}
@@ -695,19 +724,19 @@ res6 = filter bag_items where it.
 	}
 
 	// 2. p.addr. -> Addr fields
-	dotAddr := completionLabels(CompletionItemsForURIAt(mainURI, mainSrc, LSPPosition{Line: 12, Character: 14}))
+	dotAddr := completionLabels(CompletionItemsForURIAt(mainURI, mainSrc, LSPPosition{Line: 13, Character: 14}))
 	if dotAddr["city"].Kind != lspKindField || dotAddr["zip"].Kind != lspKindField || len(dotAddr) != 2 {
 		t.Fatalf("expected only Addr fields (city, zip) for p.addr., got: %+v", dotAddr)
 	}
 
 	// 3. (first players). -> Player fields
-	dotFirst := completionLabels(CompletionItemsForURIAt(mainURI, mainSrc, LSPPosition{Line: 13, Character: 23}))
+	dotFirst := completionLabels(CompletionItemsForURIAt(mainURI, mainSrc, LSPPosition{Line: 14, Character: 23}))
 	if _, ok := dotFirst["hp"]; !ok {
 		t.Fatalf("expected Player fields for (first players)., got: %+v", dotFirst)
 	}
 
 	// 4. w. -> Defs (Addr, Player), Unions (Element), Consts (max_hp), NO `to` functions
-	dotMod := completionLabels(CompletionItemsForURIAt(mainURI, mainSrc, LSPPosition{Line: 14, Character: 9}))
+	dotMod := completionLabels(CompletionItemsForURIAt(mainURI, mainSrc, LSPPosition{Line: 15, Character: 9}))
 	if dotMod["Player"].Kind != lspKindStruct || dotMod["Element"].Kind != lspKindEnum || dotMod["max_hp"].Kind != lspKindConstant {
 		t.Fatalf("expected Def/Union/Const in w., got: %+v", dotMod)
 	}
@@ -716,7 +745,7 @@ res6 = filter bag_items where it.
 	}
 
 	// 5. `for each in players -> it.` (sequence) -> Player fields + `index`
-	dotSeqIt := completionLabels(CompletionItemsForURIAt(mainURI, mainSrc, LSPPosition{Line: 15, Character: 33}))
+	dotSeqIt := completionLabels(CompletionItemsForURIAt(mainURI, mainSrc, LSPPosition{Line: 16, Character: 33}))
 	if _, ok := dotSeqIt["name"]; !ok {
 		t.Fatalf("expected Player field 'name' on sequence it., got: %+v", dotSeqIt)
 	}
@@ -725,7 +754,7 @@ res6 = filter bag_items where it.
 	}
 
 	// 6. `loop role_set` -> `it.` has Player fields, MUST NOT have `index`
-	dotSetIt := completionLabels(CompletionItemsForURIAt(mainURI, mainSrc, LSPPosition{Line: 17, Character: 11}))
+	dotSetIt := completionLabels(CompletionItemsForURIAt(mainURI, mainSrc, LSPPosition{Line: 18, Character: 11}))
 	if _, ok := dotSetIt["name"]; !ok {
 		t.Fatalf("expected Player field 'name' on set it., got: %+v", dotSetIt)
 	}
@@ -734,7 +763,7 @@ res6 = filter bag_items where it.
 	}
 
 	// 7. `filter bag_items where it.` -> `it.` has Item.title, MUST NOT have `index`
-	dotBagIt := completionLabels(CompletionItemsForURIAt(mainURI, mainSrc, LSPPosition{Line: 19, Character: 33}))
+	dotBagIt := completionLabels(CompletionItemsForURIAt(mainURI, mainSrc, LSPPosition{Line: 20, Character: 33}))
 	if _, ok := dotBagIt["title"]; !ok {
 		t.Fatalf("expected Item field 'title' on bag it., got: %+v", dotBagIt)
 	}
@@ -785,6 +814,7 @@ func TestLSPCompletionVerbContainerFiltering(t *testing.T) {
     id = 0
 end
 
+step "s"
 seq_nums = sequence 1, 2, 3
 seq_words = sequence "a", "b"
 set_nums = set 1, 2
@@ -802,11 +832,12 @@ a5 = join
 a6 = put 
 a7 = first 
 a8 = size 
+end
 `
 	uri := "file:///verbs.ease"
 
 	// append -> sequences only
-	cAppend := completionLabels(CompletionItemsForURIAt(uri, src, LSPPosition{Line: 13, Character: 12}))
+	cAppend := completionLabels(CompletionItemsForURIAt(uri, src, LSPPosition{Line: 14, Character: 12}))
 	if _, ok := cAppend["seq_nums"]; !ok {
 		t.Fatalf("expected seq_nums for append, got: %+v", cAppend)
 	}
@@ -818,7 +849,7 @@ a8 = size
 	}
 
 	// count -> bag & sequence, STRICTLY NOT set
-	cCount := completionLabels(CompletionItemsForURIAt(uri, src, LSPPosition{Line: 14, Character: 11}))
+	cCount := completionLabels(CompletionItemsForURIAt(uri, src, LSPPosition{Line: 15, Character: 11}))
 	if _, ok := cCount["bag_words"]; !ok {
 		t.Fatalf("expected bag_words for count, got: %+v", cCount)
 	}
@@ -830,7 +861,7 @@ a8 = size
 	}
 
 	// include -> set & bag only
-	cInclude := completionLabels(CompletionItemsForURIAt(uri, src, LSPPosition{Line: 15, Character: 13}))
+	cInclude := completionLabels(CompletionItemsForURIAt(uri, src, LSPPosition{Line: 16, Character: 13}))
 	if _, ok := cInclude["set_words"]; !ok {
 		t.Fatalf("expected set_words for include, got: %+v", cInclude)
 	}
@@ -842,7 +873,7 @@ a8 = size
 	}
 
 	// sum -> number containers only
-	cSum := completionLabels(CompletionItemsForURIAt(uri, src, LSPPosition{Line: 16, Character: 9}))
+	cSum := completionLabels(CompletionItemsForURIAt(uri, src, LSPPosition{Line: 17, Character: 9}))
 	if _, ok := cSum["seq_nums"]; !ok {
 		t.Fatalf("expected seq_nums for sum, got: %+v", cSum)
 	}
@@ -854,7 +885,7 @@ a8 = size
 	}
 
 	// join -> sequence<text> only
-	cJoin := completionLabels(CompletionItemsForURIAt(uri, src, LSPPosition{Line: 17, Character: 10}))
+	cJoin := completionLabels(CompletionItemsForURIAt(uri, src, LSPPosition{Line: 18, Character: 10}))
 	if _, ok := cJoin["seq_words"]; !ok {
 		t.Fatalf("expected seq_words for join, got: %+v", cJoin)
 	}
@@ -866,13 +897,13 @@ a8 = size
 	}
 
 	// put -> inbox only
-	cPut := completionLabels(CompletionItemsForURIAt(uri, src, LSPPosition{Line: 18, Character: 9}))
+	cPut := completionLabels(CompletionItemsForURIAt(uri, src, LSPPosition{Line: 19, Character: 9}))
 	if _, ok := cPut["ch"]; !ok || len(cPut) != 1 {
 		t.Fatalf("expected only ch inbox for put, got: %+v", cPut)
 	}
 
 	// first -> sequence & text
-	cFirst := completionLabels(CompletionItemsForURIAt(uri, src, LSPPosition{Line: 19, Character: 11}))
+	cFirst := completionLabels(CompletionItemsForURIAt(uri, src, LSPPosition{Line: 20, Character: 11}))
 	if _, ok := cFirst["seq_nums"]; !ok {
 		t.Fatalf("expected seq_nums for first, got: %+v", cFirst)
 	}
@@ -884,7 +915,7 @@ a8 = size
 	}
 
 	// size -> sequence, set, bag, text
-	cSize := completionLabels(CompletionItemsForURIAt(uri, src, LSPPosition{Line: 20, Character: 10}))
+	cSize := completionLabels(CompletionItemsForURIAt(uri, src, LSPPosition{Line: 21, Character: 10}))
 	for _, want := range []string{"seq_nums", "set_nums", "bag_words", "txt"} {
 		if _, ok := cSize[want]; !ok {
 			t.Fatalf("expected %s for size, got: %+v", want, cSize)
@@ -903,6 +934,7 @@ def Task
     prio = "low" | "med" | "urgent"
 end
 
+step "s"
 p = "low" as Priority
 t = Task with prio = "low"
 roles = set of Priority
@@ -917,47 +949,48 @@ to build x returns
 to build2 x returns sequence of 
 ch = inbox of 
 raw = load "data.json" as 
+end
 `
 	uri := "file:///union_types.ease"
 
 	// 1. No opening quote (`if p is `) -> InsertText includes both quotes
-	u1 := completionLabels(CompletionItemsForURIAt(uri, src, LSPPosition{Line: 11, Character: 8}))
+	u1 := completionLabels(CompletionItemsForURIAt(uri, src, LSPPosition{Line: 12, Character: 8}))
 	if it, ok := u1[`"urgent"`]; !ok || it.Kind != lspKindEnumMember || it.InsertText != `"urgent"` {
 		t.Fatalf("expected EnumMember \"urgent\" with quoted InsertText, got: %+v", u1)
 	}
 
 	// 2. Auto-closed quotes in VS Code (`if p is "|"`) -> InsertText has NO outer quotes (`urgent`)
-	u2 := completionLabels(CompletionItemsForURIAt(uri, src, LSPPosition{Line: 12, Character: 9}))
+	u2 := completionLabels(CompletionItemsForURIAt(uri, src, LSPPosition{Line: 13, Character: 9}))
 	if it, ok := u2[`"urgent"`]; !ok || it.InsertText != "urgent" {
 		t.Fatalf("expected InsertText \"urgent\" inside auto-closed quotes, got: %+v", u2)
 	}
 
 	// 3. Open quote without right closing quote (`if p is "`) -> InsertText adds closing quote (`urgent"`)
-	u3 := completionLabels(CompletionItemsForURIAt(uri, src, LSPPosition{Line: 13, Character: 9}))
+	u3 := completionLabels(CompletionItemsForURIAt(uri, src, LSPPosition{Line: 14, Character: 9}))
 	if it, ok := u3[`"urgent"`]; !ok || it.InsertText != `urgent"` {
 		t.Fatalf("expected InsertText `urgent\"` inside unclosed quote, got: %+v", u3)
 	}
 
 	// 4. Inline union on DefField (`if t.prio is not "`)
-	u4 := completionLabels(CompletionItemsForURIAt(uri, src, LSPPosition{Line: 14, Character: 18}))
+	u4 := completionLabels(CompletionItemsForURIAt(uri, src, LSPPosition{Line: 15, Character: 18}))
 	if _, ok := u4[`"med"`]; !ok {
 		t.Fatalf("expected inline union literal \"med\" for t.prio, got: %+v", u4)
 	}
 
 	// 5. Collection verb 2nd arg (`include roles "`)
-	u5 := completionLabels(CompletionItemsForURIAt(uri, src, LSPPosition{Line: 15, Character: 24}))
+	u5 := completionLabels(CompletionItemsForURIAt(uri, src, LSPPosition{Line: 16, Character: 24}))
 	if _, ok := u5[`"urgent"`]; !ok {
 		t.Fatalf("expected Priority literal for include 2nd arg, got: %+v", u5)
 	}
 
 	// 6. Field assignment inside `with` (`Task with prio = "`)
-	u6 := completionLabels(CompletionItemsForURIAt(uri, src, LSPPosition{Line: 16, Character: 23}))
+	u6 := completionLabels(CompletionItemsForURIAt(uri, src, LSPPosition{Line: 17, Character: 23}))
 	if _, ok := u6[`"urgent"`]; !ok {
 		t.Fatalf("expected inline union literal for Task.prio in with, got: %+v", u6)
 	}
 
 	// 7. Return type targets (`returns ` and `returns sequence of `)
-	tRet := completionLabels(CompletionItemsForURIAt(uri, src, LSPPosition{Line: 17, Character: 19}))
+	tRet := completionLabels(CompletionItemsForURIAt(uri, src, LSPPosition{Line: 18, Character: 19}))
 	for _, want := range []string{"number", "text", "sequence", "set", "bag", "Task", "Priority"} {
 		if _, ok := tRet[want]; !ok {
 			t.Fatalf("expected %s after returns, got: %+v", want, tRet)
@@ -967,7 +1000,7 @@ raw = load "data.json" as
 		t.Fatalf("did not expect format 'json' after returns, got: %+v", tRet)
 	}
 
-	tRetSeq := completionLabels(CompletionItemsForURIAt(uri, src, LSPPosition{Line: 18, Character: 32}))
+	tRetSeq := completionLabels(CompletionItemsForURIAt(uri, src, LSPPosition{Line: 19, Character: 32}))
 	for _, want := range []string{"number", "text", "Task", "Priority"} {
 		if _, ok := tRetSeq[want]; !ok {
 			t.Fatalf("expected %s after returns sequence of, got: %+v", want, tRetSeq)
@@ -978,11 +1011,11 @@ raw = load "data.json" as
 	}
 
 	// 8. `inbox of ` and `load ... as `
-	tInbox := completionLabels(CompletionItemsForURIAt(uri, src, LSPPosition{Line: 19, Character: 14}))
+	tInbox := completionLabels(CompletionItemsForURIAt(uri, src, LSPPosition{Line: 20, Character: 14}))
 	if _, ok := tInbox["Task"]; !ok {
 		t.Fatalf("expected Task after inbox of, got: %+v", tInbox)
 	}
-	tLoadAs := completionLabels(CompletionItemsForURIAt(uri, src, LSPPosition{Line: 20, Character: 26}))
+	tLoadAs := completionLabels(CompletionItemsForURIAt(uri, src, LSPPosition{Line: 21, Character: 26}))
 	if _, ok := tLoadAs["json"]; !ok || len(tLoadAs) != 4 {
 		t.Fatalf("expected 4 I/O formats for load ... as, got: %+v", tLoadAs)
 	}
@@ -995,6 +1028,7 @@ func TestLSPCompletionWithFields(t *testing.T) {
     score = 0
 end
 
+step "s"
 players = sequence of Player
 p1 = Player with 
 p2 = Player with name = "Grace", 
@@ -1007,17 +1041,18 @@ rows = sequence of Player with
     
 end
 u1 = update players where it.hp < 50 with 
+end
 `
 	uri := "file:///with.ease"
 
 	// 1. Single-line `Player with ` -> all 3 fields
-	w1 := completionLabels(CompletionItemsForURIAt(uri, src, LSPPosition{Line: 7, Character: 17}))
+	w1 := completionLabels(CompletionItemsForURIAt(uri, src, LSPPosition{Line: 8, Character: 17}))
 	if len(w1) != 3 || w1["name"].Kind != lspKindField || w1["hp"].Kind != lspKindField || w1["score"].Kind != lspKindField {
 		t.Fatalf("expected all 3 Player fields for `Player with `, got: %+v", w1)
 	}
 
 	// 2. Single-line `Player with name = "Grace", ` -> hp, score only (`name` excluded)
-	w2 := completionLabels(CompletionItemsForURIAt(uri, src, LSPPosition{Line: 8, Character: 33}))
+	w2 := completionLabels(CompletionItemsForURIAt(uri, src, LSPPosition{Line: 9, Character: 33}))
 	if _, bad := w2["name"]; bad {
 		t.Fatalf("expected already-set field 'name' to be excluded, got: %+v", w2)
 	}
@@ -1026,19 +1061,19 @@ u1 = update players where it.hp < 50 with
 	}
 
 	// 3. Multiline record `with`: excludes `name` set on previous line
-	w3 := completionLabels(CompletionItemsForURIAt(uri, src, LSPPosition{Line: 11, Character: 4}))
+	w3 := completionLabels(CompletionItemsForURIAt(uri, src, LSPPosition{Line: 12, Character: 4}))
 	if _, bad := w3["name"]; bad || len(w3) != 2 {
 		t.Fatalf("expected hp and score in multiline record with, got: %+v", w3)
 	}
 
 	// 4. Multiline table `sequence of Player with`: new row starts fresh with all 3 fields
-	w4 := completionLabels(CompletionItemsForURIAt(uri, src, LSPPosition{Line: 15, Character: 4}))
+	w4 := completionLabels(CompletionItemsForURIAt(uri, src, LSPPosition{Line: 16, Character: 4}))
 	if len(w4) != 3 {
 		t.Fatalf("expected all 3 Player fields on new table row, got: %+v", w4)
 	}
 
 	// 5. `update players where ... with `
-	w5 := completionLabels(CompletionItemsForURIAt(uri, src, LSPPosition{Line: 17, Character: 42}))
+	w5 := completionLabels(CompletionItemsForURIAt(uri, src, LSPPosition{Line: 18, Character: 42}))
 	if len(w5) != 3 || w5["score"].Kind != lspKindField {
 		t.Fatalf("expected Player fields after update ... with, got: %+v", w5)
 	}
@@ -1052,45 +1087,55 @@ func TestLSPCompletionIncompleteLineWithLastGoodAndUTF16(t *testing.T) {
     age = 30
 end
 
+step "s"
 u = User with name = "Grace"
+end
 `
 	s.setDoc(uri, goodSrc)
 
 	// Add broken lines including UTF-16 surrogate pair emoji "👍", string suppression, interpolation, and comment.
-	brokenSrc := goodSrc +
-		"say \"👍\" + u.\n" +
-		"say \"Hello world \"\n" +
-		"say 'raw text '\n" +
-		"say \"Hello {u.}\"\n" +
-		"# comment u.\n"
+	brokenSrc := `def User
+    name = "Ada"
+    age = 30
+end
+
+step "s"
+u = User with name = "Grace"
+say "👍" + u.
+say "Hello world "
+say 'raw text '
+say "Hello {u.}"
+# comment u.
+end
+`
 	s.setDoc(uri, brokenSrc)
 
 	// 1. `say "👍" + u.` -> runes: `say "`(5) + 👍(2 UTF-16) + `" + u.`(7) = char 14!
-	itemsEmoji := completionLabels(s.completionItemsForURIAt(uri, LSPPosition{Line: 6, Character: 14}))
+	itemsEmoji := completionLabels(s.completionItemsForURIAt(uri, LSPPosition{Line: 7, Character: 14}))
 	if itemsEmoji["name"].Kind != lspKindField || itemsEmoji["age"].Kind != lspKindField {
 		t.Fatalf("expected User fields after UTF-16 emoji + lastGood fallback, got: %+v", itemsEmoji)
 	}
 
 	// 2. Normal string `say "Hello world "` -> MUST return empty [] (no autocomplete spam!)
-	itemsStr := s.completionItemsForURIAt(uri, LSPPosition{Line: 7, Character: 17})
+	itemsStr := s.completionItemsForURIAt(uri, LSPPosition{Line: 8, Character: 17})
 	if len(itemsStr) != 0 {
 		t.Fatalf("expected empty completions inside normal string, got: %+v", itemsStr)
 	}
 
 	// 3. Raw string `say 'raw text '` -> MUST return empty []
-	itemsRaw := s.completionItemsForURIAt(uri, LSPPosition{Line: 8, Character: 14})
+	itemsRaw := s.completionItemsForURIAt(uri, LSPPosition{Line: 9, Character: 14})
 	if len(itemsRaw) != 0 {
 		t.Fatalf("expected empty completions inside raw string, got: %+v", itemsRaw)
 	}
 
 	// 4. Interpolation `say "Hello {u.}"` -> cursor right after `u.` (char 14) gives User fields
-	itemsInterp := completionLabels(s.completionItemsForURIAt(uri, LSPPosition{Line: 9, Character: 14}))
+	itemsInterp := completionLabels(s.completionItemsForURIAt(uri, LSPPosition{Line: 10, Character: 14}))
 	if itemsInterp["name"].Kind != lspKindField || itemsInterp["age"].Kind != lspKindField {
 		t.Fatalf("expected User fields inside {u.} interpolation, got: %+v", itemsInterp)
 	}
 
 	// 5. Comment `# comment u.` -> empty []
-	itemsComment := s.completionItemsForURIAt(uri, LSPPosition{Line: 10, Character: 12})
+	itemsComment := s.completionItemsForURIAt(uri, LSPPosition{Line: 11, Character: 12})
 	if len(itemsComment) != 0 {
 		t.Fatalf("expected empty completions inside comment, got: %+v", itemsComment)
 	}
@@ -1165,17 +1210,17 @@ func TestMapLSPCompletions(t *testing.T) {
 	}
 
 	// 1. `it.` inside `for each in m -> "{it.}"` (string interpolation), `filter m where it.`, `any m where it.`, `swarm for each in m`
-	src1 := "def User\n    name = \"\"\nend\nusers = map of User by text\n    \"u1\" -> User with name = \"Ada\"\nend\nlabels = for each in users -> \"{it.}\"\nkept = filter users where it.\nhas_ada = any users where it.\nres = swarm for each in users -> it.\n"
+	src1 := "def User\n    name = \"\"\nend\nstep \"s\"\nusers = map of User by text\n    \"u1\" -> User with name = \"Ada\"\nend\nlabels = for each in users -> \"{it.}\"\nkept = filter users where it.\nhas_ada = any users where it.\nres = swarm for each in users -> it.\nend\n"
 
 	for _, tc := range []struct {
 		name string
 		line int
 		char int
 	}{
-		{"interp", 6, 35},
-		{"filter", 7, 29},
-		{"any", 8, 29},
-		{"swarm", 9, 36},
+		{"interp", 7, 35},
+		{"filter", 8, 29},
+		{"any", 9, 29},
+		{"swarm", 10, 36},
 	} {
 		items := CompletionItemsForURIAt("file:///map_it.ease", src1, LSPPosition{Line: tc.line, Character: tc.char})
 		if !hasLabel(items, "key") || !hasLabel(items, "value") {
@@ -1187,25 +1232,25 @@ func TestMapLSPCompletions(t *testing.T) {
 	}
 
 	// 2. `it.value.` and `(get users "u1").` suggest Record fields (`name`)
-	src2 := "def User\n    name = \"\"\nend\nusers = map of User by text\n    \"u1\" -> User with name = \"Ada\"\nend\nnames = for each in users -> it.value.\nfirst_name = (get users \"u1\").\n"
-	itValItems := CompletionItemsForURIAt("file:///map_rec.ease", src2, LSPPosition{Line: 6, Character: 38})
+	src2 := "def User\n    name = \"\"\nend\nstep \"s\"\nusers = map of User by text\n    \"u1\" -> User with name = \"Ada\"\nend\nnames = for each in users -> it.value.\nfirst_name = (get users \"u1\").\nend\n"
+	itValItems := CompletionItemsForURIAt("file:///map_rec.ease", src2, LSPPosition{Line: 7, Character: 38})
 	if !hasLabel(itValItems, "name") {
 		t.Fatalf("expected User.name on it.value., got %+v", itValItems)
 	}
-	getItems := CompletionItemsForURIAt("file:///map_rec.ease", src2, LSPPosition{Line: 7, Character: 31})
+	getItems := CompletionItemsForURIAt("file:///map_rec.ease", src2, LSPPosition{Line: 8, Character: 31})
 	if !hasLabel(getItems, "name") {
 		t.Fatalf("expected User.name on (get users \"u1\")., got %+v", getItems)
 	}
 
 	// 3. Verb filtering: `insert `, `keys ` include `users` and exclude `nums`; `count ` excludes `users`
-	src3 := "users = map of number by text\nnums = sequence 1, 2, 3\nx = insert \ny = keys \nz = 0\nw = count \nt = map of \nu = map of number by \n"
+	src3 := "step \"s\"\nusers = map of number by text\nnums = sequence 1, 2, 3\nx = insert \ny = keys \nz = 0\nw = count \nt = map of \nu = map of number by \nend\n"
 	for _, tc := range []struct {
 		verb string
 		line int
 		char int
 	}{
-		{"insert", 2, 11},
-		{"keys", 3, 9},
+		{"insert", 3, 11},
+		{"keys", 4, 9},
 	} {
 		items := CompletionItemsForURIAt("file:///map_verbs.ease", src3, LSPPosition{Line: tc.line, Character: tc.char})
 		if !hasLabel(items, "users") {
@@ -1215,15 +1260,15 @@ func TestMapLSPCompletions(t *testing.T) {
 			t.Fatalf("%s: did NOT expect sequence 'nums' for map-only verb", tc.verb)
 		}
 	}
-	cntItems := CompletionItemsForURIAt("file:///map_verbs.ease", src3, LSPPosition{Line: 5, Character: 10})
+	cntItems := CompletionItemsForURIAt("file:///map_verbs.ease", src3, LSPPosition{Line: 6, Character: 10})
 	if hasLabel(cntItems, "users") {
 		t.Fatalf("count: did NOT expect map 'users' in 'count ' completions")
 	}
-	ofItems := CompletionItemsForURIAt("file:///map_verbs.ease", src3, LSPPosition{Line: 6, Character: 11})
+	ofItems := CompletionItemsForURIAt("file:///map_verbs.ease", src3, LSPPosition{Line: 7, Character: 11})
 	if !hasLabel(ofItems, "number") || !hasLabel(ofItems, "text") {
 		t.Fatalf("map of: expected type completions, got %+v", ofItems)
 	}
-	byItems := CompletionItemsForURIAt("file:///map_verbs.ease", src3, LSPPosition{Line: 7, Character: 21})
+	byItems := CompletionItemsForURIAt("file:///map_verbs.ease", src3, LSPPosition{Line: 8, Character: 21})
 	if !hasLabel(byItems, "text") || !hasLabel(byItems, "number") {
 		t.Fatalf("map of ... by: expected key type completions, got %+v", byItems)
 	}
@@ -1240,8 +1285,8 @@ func TestGridLSPCompletions(t *testing.T) {
 	}
 
 	// 1. `board.` suggests `width` and `height`; `it.` in `for each in board -> "{it.}"` and `for each in (filter board where ...) -> it.` suggests `x`, `y`, `value` (no `index`)
-	src1 := "board = grid width 3 height 2 of 0\nw = board.\nlabels = for each in board -> \"{it.}\"\ndiag = filter board where it.x is it.y\ndiag_vals = for each in diag -> it.\n"
-	boardItems := CompletionItemsForURIAt("file:///grid_dot.ease", src1, LSPPosition{Line: 1, Character: 10})
+	src1 := "step \"s\"\nboard = grid width 3 height 2 of 0\nw = board.\nlabels = for each in board -> \"{it.}\"\ndiag = filter board where it.x is it.y\ndiag_vals = for each in diag -> it.\nend\n"
+	boardItems := CompletionItemsForURIAt("file:///grid_dot.ease", src1, LSPPosition{Line: 2, Character: 10})
 	if !hasLabel(boardItems, "width") || !hasLabel(boardItems, "height") || len(boardItems) != 2 {
 		t.Fatalf("expected only 'width' and 'height' on board., got %+v", boardItems)
 	}
@@ -1250,8 +1295,8 @@ func TestGridLSPCompletions(t *testing.T) {
 		line int
 		char int
 	}{
-		{"interp", 2, 35},
-		{"filtered", 4, 35},
+		{"interp", 3, 35},
+		{"filtered", 5, 35},
 	} {
 		items := CompletionItemsForURIAt("file:///grid_dot.ease", src1, LSPPosition{Line: tc.line, Character: tc.char})
 		if !hasLabel(items, "x") || !hasLabel(items, "y") || !hasLabel(items, "value") {
@@ -1263,15 +1308,15 @@ func TestGridLSPCompletions(t *testing.T) {
 	}
 
 	// 2. `it.value.` on a Record-Grid suggests Record fields
-	src2 := "def Tile\n    kind = \"\"\n    hp = 0\nend\nboard = grid width 2 height 2 of (Tile with kind = \"wall\")\nkinds = for each in board -> it.value.\n"
-	recItems := CompletionItemsForURIAt("file:///grid_rec.ease", src2, LSPPosition{Line: 5, Character: 38})
+	src2 := "def Tile\n    kind = \"\"\n    hp = 0\nend\nstep \"s\"\nboard = grid width 2 height 2 of (Tile with kind = \"wall\")\nkinds = for each in board -> it.value.\nend\n"
+	recItems := CompletionItemsForURIAt("file:///grid_rec.ease", src2, LSPPosition{Line: 6, Character: 38})
 	if !hasLabel(recItems, "kind") || !hasLabel(recItems, "hp") {
 		t.Fatalf("expected Tile fields 'kind' and 'hp' on it.value., got %+v", recItems)
 	}
 
 	// 3. Verb filtering: `count ` includes `board`; `first ` and `sort ` exclude `board`
-	src3 := "board = grid width 2 height 2 of 0\nnums = sequence 1, 2\nc = count \nf = first \ns = sort \n"
-	cntItems := CompletionItemsForURIAt("file:///grid_verbs.ease", src3, LSPPosition{Line: 2, Character: 10})
+	src3 := "step \"s\"\nboard = grid width 2 height 2 of 0\nnums = sequence 1, 2\nc = count \nf = first \ns = sort \nend\n"
+	cntItems := CompletionItemsForURIAt("file:///grid_verbs.ease", src3, LSPPosition{Line: 3, Character: 10})
 	if !hasLabel(cntItems, "board") {
 		t.Fatalf("count: expected 'board' grid completion, got %+v", cntItems)
 	}
@@ -1280,8 +1325,8 @@ func TestGridLSPCompletions(t *testing.T) {
 		line int
 		char int
 	}{
-		{"first", 3, 10},
-		{"sort", 4, 9},
+		{"first", 4, 10},
+		{"sort", 5, 9},
 	} {
 		items := CompletionItemsForURIAt("file:///grid_verbs.ease", src3, LSPPosition{Line: tc.line, Character: tc.char})
 		if hasLabel(items, "board") {

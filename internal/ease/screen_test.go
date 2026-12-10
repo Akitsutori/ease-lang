@@ -56,25 +56,27 @@ func TestScreenParseConfigFPSModes(t *testing.T) {
 func TestScreenSceneConversionAllShapesAndPainterOrder(t *testing.T) {
 	src := `import screen
 
-c = screen.circle with x = 10, y = 20, size = 15, color = "#ffaa00", style = "outline", stroke = 3
-b = screen.box with x = 5, y = 6, width = 80, height = 40, color = "slate", style = "outline", stroke = 4
-ln = screen.line with x1 = 1, y1 = 2, x2 = 30, y2 = 40, width = 5, color = "gold"
-tr = screen.triangle with x1 = 10, y1 = 10, x2 = 20, y2 = 30, x3 = 30, y3 = 10, color = "crimson", style = "solid"
-lb = screen.label with x = 12, y = 14, content = "Room 13", size = 18, color = "cream"
+step "scene"
+    c = screen.circle with x = 10, y = 20, size = 15, color = "#ffaa00", style = "outline", stroke = 3
+    b = screen.box with x = 5, y = 6, width = 80, height = 40, color = "slate", style = "outline", stroke = 4
+    ln = screen.line with x1 = 1, y1 = 2, x2 = 30, y2 = 40, width = 5, color = "gold"
+    tr = screen.triangle with x1 = 10, y1 = 10, x2 = 20, y2 = 30, x3 = 30, y3 = 10, color = "crimson", style = "solid"
+    lb = screen.label with x = 12, y = 14, content = "Room 13", size = 18, color = "cream"
 
-mixed = sequence of screen.shape
-mixed = append mixed c
-mixed = append mixed tr
-mixed = append mixed lb
+    mixed = sequence of screen.shape
+    mixed = append mixed c
+    mixed = append mixed tr
+    mixed = append mixed lb
 
-sc = screen.scene with
-    background = "#0f172a"
-    circles    = sequence c
-    boxes      = sequence b
-    lines      = sequence ln
-    triangles  = sequence tr
-    labels     = sequence lb
-    shapes     = mixed
+    sc = screen.scene with
+        background = "#0f172a"
+        circles    = sequence c
+        boxes      = sequence b
+        lines      = sequence ln
+        triangles  = sequence tr
+        labels     = sequence lb
+        shapes     = mixed
+    end
 end
 `
 	prog, err := ParseProgram(src)
@@ -117,10 +119,6 @@ end
 func TestScreenHeadlessEventsInboxAndEarlyClose(t *testing.T) {
 	src := `import screen
 
-win = screen.screen with width = 640, height = 480, title = "Event Test", fps = 60
-events = inbox of screen.event
-screen:open win events
-
 to render_loop win
     loop
         sc = screen.scene with background = "midnight"
@@ -131,15 +129,22 @@ to render_loop win
     end
 end
 
-spawn render_loop win
+to start
+    win = screen.screen with width = 640, height = 480, title = "Event Test", fps = 60
+    events = inbox of screen.event
+    screen:open win events
+    spawn render_loop win
 
-seen = sequence of text
-take events
-    seen = append seen "{it.kind}:{it.key}:{it.x}:{it.y}"
-    if it.kind is "close" -> stop
+    seen = sequence of text
+    take events
+        seen = append seen "{it.kind}:{it.key}:{it.x}:{it.y}"
+        if it.kind is "close" -> stop
+    end
+
+    say (seen as json)
 end
 
-say (seen as json)
+start
 `
 	var out bytes.Buffer
 	if _, err := EvalProgramHeadlessWithTrace(src, strings.NewReader(""), &out, nil); err != nil {
@@ -153,15 +158,19 @@ say (seen as json)
 	// Closing `events` from Ease stops screen:present immediately with status = "closed".
 	earlyCloseSrc := `import screen
 
-win = screen.screen with fps = "unlimited"
-events = inbox of screen.event
-screen:open win events
-close events
+to start
+    win = screen.screen with fps = "unlimited"
+    events = inbox of screen.event
+    screen:open win events
+    close events
 
-raw = screen:present win (screen.scene)
-decoded_st = raw as json
-st = decoded_st as screen.frame_state
-say st.status
+    raw = screen:present win (screen.scene)
+    decoded_st = raw as json
+    st = decoded_st as screen.frame_state
+    say st.status
+end
+
+start
 `
 	var out2 bytes.Buffer
 	if _, err := EvalProgramHeadlessWithTrace(earlyCloseSrc, strings.NewReader(""), &out2, nil); err != nil {
@@ -189,14 +198,18 @@ func TestScreenLegacyExample06HeadlessStillWorks(t *testing.T) {
 func TestScreenFrameStateKeysSerialization(t *testing.T) {
 	src := `import screen
 
-win = screen.screen with fps = "unlimited"
-events = inbox of screen.event
-screen:open win events
+to start
+    win = screen.screen with fps = "unlimited"
+    events = inbox of screen.event
+    screen:open win events
 
-raw = screen:present win (screen.scene)
-decoded = raw as json
-st = decoded as screen.frame_state
-say "{st.status}:{st.key}:{size st.keys}:{first st.keys}"
+    raw = screen:present win (screen.scene)
+    decoded = raw as json
+    st = decoded as screen.frame_state
+    say "{st.status}:{st.key}:{size st.keys}:{first st.keys}"
+end
+
+start
 `
 	var out bytes.Buffer
 	if _, err := EvalProgramHeadlessWithTrace(src, strings.NewReader(""), &out, nil); err != nil {
@@ -210,23 +223,27 @@ say "{st.status}:{st.key}:{size st.keys}:{first st.keys}"
 func TestScreenImmediateClearDrawShowHeadless(t *testing.T) {
 	src := `import screen
 
-win = screen.screen with width = 320, height = 240, fps = 60
-boxes = sequence of screen.box with
-    x = 10, y = 20, width = 30, height = 30, color = "#06b6d4"
+to start
+    win = screen.screen with width = 320, height = 240, fps = 60
+    boxes = sequence of screen.box with
+        x = 10, y = 20, width = 30, height = 30, color = "#06b6d4"
+    end
+
+    frames = 0
+    loop
+        screen:clear win "#0f172a"
+        screen:draw win (screen.line with x1 = 0, y1 = 0, x2 = 100, y2 = 100, color = "#1e293b")
+        screen:draw win boxes
+        screen:draw win (screen.label with x = 5, y = 5, content = "OK", size = 14)
+        st = screen:show win
+        frames = frames + 1
+        if st.status is "closed" -> stop
+        say "{frames}:{st.status}:{st.key}:{size st.keys}:{st.mouse_x}"
+    end
+    say "done:{frames}"
 end
 
-frames = 0
-loop
-    screen:clear win "#0f172a"
-    screen:draw win (screen.line with x1 = 0, y1 = 0, x2 = 100, y2 = 100, color = "#1e293b")
-    screen:draw win boxes
-    screen:draw win (screen.label with x = 5, y = 5, content = "OK", size = 14)
-    st = screen:show win
-    frames = frames + 1
-    if st.status is "closed" -> stop
-    say "{frames}:{st.status}:{st.key}:{size st.keys}:{st.mouse_x}"
-end
-say "done:{frames}"
+start
 `
 	var out bytes.Buffer
 	if _, err := EvalProgramHeadlessWithTrace(src, strings.NewReader(""), &out, nil); err != nil {

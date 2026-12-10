@@ -390,10 +390,6 @@ func collectLSPScope(prog *Program, cursorLine int) *lspScopeInfo {
 			break
 		}
 	}
-	if !inTestBlock {
-		collectVarsFromStmts(prog.Body, sc, cursorLine, false)
-	}
-
 	// Find enclosing function (highest fn.Line <= cursorLine whose body spans cursorLine).
 	var bestFn *FuncDecl
 	for _, fn := range prog.Functions {
@@ -402,6 +398,9 @@ func collectLSPScope(prog *Program, cursorLine int) *lspScopeInfo {
 				bestFn = fn
 			}
 		}
+	}
+	if !inTestBlock && bestFn == nil {
+		collectVarsFromStmts(prog.Body, sc, cursorLine, false)
 	}
 	if bestFn != nil {
 		sc.enclosingFn = bestFn

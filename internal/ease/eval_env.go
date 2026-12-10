@@ -236,20 +236,25 @@ func (e *Env) LookupChecked(name string) (Value, bool, bool) {
 }
 
 func (e *Env) lookupCheckedKind(name string) (Value, bool, int) {
+	crossedFuncRoot := false
 	for cur := e; cur != nil; cur = cur.parent {
 		cur.mu.RLock()
 		b, ok := cur.vars[name]
 		cur.mu.RUnlock()
 		if ok {
+			if crossedFuncRoot && b.mutable {
+				return nil, false, 0
+			}
 			return b.val, true, 0
 		}
-		if (cur.isFuncRoot || cur.isWorkerRoot) && cur.assignedLocals[name] {
+		if cur.isFuncRoot {
+			crossedFuncRoot = true
+			continue
+		}
+		if cur.isWorkerRoot && cur.assignedLocals[name] {
 			if cur.parent != nil {
 				if _, isOuter := cur.parent.Lookup(name); isOuter {
-					if cur.isWorkerRoot {
-						return nil, false, 2
-					}
-					return nil, false, 1
+					return nil, false, 2
 				}
 			}
 			return nil, false, 0

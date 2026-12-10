@@ -13,9 +13,12 @@ import (
 
 func TestExplicitAsCast(t *testing.T) {
 	src := `
-user_age = ask "Age?" as number
-say "next={user_age + 1}"
-say 42 as text + "!"
+to start
+    user_age = ask "Age?" as number
+    say "next={user_age + 1}"
+    say 42 as text + "!"
+end
+start
 `
 	var out1 bytes.Buffer
 	if _, err := EvalProgramWithInput(src, strings.NewReader("25\n"), &out1); err != nil {
@@ -195,15 +198,29 @@ to make_pair a b returns my_record
     -> raw_map as my_record
 end
 
-x = make_pair "a" "b" as my_record
+to start
+    x = make_pair "a" "b" as my_record
+    say x.first
+end
+start
 `
 	prog, err := ParseProgram(src)
 	if err != nil {
 		t.Fatalf("ParseProgram failed: %v", err)
 	}
-	assign, ok := prog.Body[0].(*AssignStmt)
+	var startFn *FuncDecl
+	for _, fn := range prog.Functions {
+		if fn.Name == "start" {
+			startFn = fn
+			break
+		}
+	}
+	if startFn == nil {
+		t.Fatalf("expected start function")
+	}
+	assign, ok := startFn.Body[0].(*AssignStmt)
 	if !ok {
-		t.Fatalf("expected AssignStmt, got %T", prog.Body[0])
+		t.Fatalf("expected AssignStmt, got %T", startFn.Body[0])
 	}
 	cast, ok := assign.Value.(*CastExpr)
 	if !ok {
@@ -250,43 +267,43 @@ func TestStrictAsRuntimeErrors(t *testing.T) {
 	}{
 		{
 			name:      "invalid number text",
-			src:       `x = "not-a-num" as number`,
+			src:       "to start\n    x = \"not-a-num\" as number\n    say x\nend\nstart\n",
 			wantStage: "RuntimeError",
 			wantSub:   `Cannot convert text "not-a-num" to number`,
 		},
 		{
 			name:      "disallowed union value",
-			src:       "def ticket = \"open\" | \"closed\"\nx = \"pending\" as ticket\n",
+			src:       "def ticket = \"open\" | \"closed\"\nto start\n    x = \"pending\" as ticket\n    say x\nend\nstart\n",
 			wantStage: "TypeError",
 			wantSub:   `Value pending is not valid for union "ticket"`,
 		},
 		{
 			name:      "raw text rejected for record def",
-			src:       "def user\n    id = 0\nend\nx = '{\"id\": 1}' as user\n",
+			src:       "def user\n    id = 0\nend\nto start\n    x = '{\"id\": 1}' as user\n    say x.id\nend\nstart\n",
 			wantStage: "TypeError",
 			wantSub:   `Cannot validate text as user: expected structured map or user record`,
 		},
 		{
 			name:      "json array rejected for record def",
-			src:       "def user\n    id = 0\nend\narr = '[1, 2]' as json\nx = arr as user\n",
+			src:       "def user\n    id = 0\nend\nto start\n    arr = '[1, 2]' as json\n    x = arr as user\n    say x.id\nend\nstart\n",
 			wantStage: "TypeError",
 			wantSub:   `Cannot validate sequence as user: expected structured map or user record`,
 		},
 		{
 			name:      "missing required field rejected for record def",
-			src:       "def user\n    id = 0\n    name = \"Gast\"\nend\nm = '{\"id\": 1}' as json\nx = m as user\n",
+			src:       "def user\n    id = 0\n    name = \"Gast\"\nend\nto start\n    m = '{\"id\": 1}' as json\n    x = m as user\n    say x.id\nend\nstart\n",
 			wantStage: "TypeError",
 			wantSub:   `Missing field 'user.name'`,
 		},
 		{
 			name:      "wrong nested field type",
-			src:       "def user\n    id = 0\nend\nm = '{\"id\": true}' as json\nx = m as user\n",
+			src:       "def user\n    id = 0\nend\nto start\n    m = '{\"id\": true}' as json\n    x = m as user\n    say x.id\nend\nstart\n",
 			wantStage: "TypeError",
 			wantSub:   `Field 'user.id' expected number, got text (true)`,
 		},
 		{
 			name:      "record as text rejected",
-			src:       "def hero\n    hp = 100\nend\nx = hero as text\n",
+			src:       "def hero\n    hp = 100\nend\nto start\n    x = hero as text\n    say x\nend\nstart\n",
 			wantStage: "TypeError",
 			wantSub:   `Cannot convert hero to text`,
 		},
@@ -316,8 +333,18 @@ func TestStrictAsRuntimeErrors(t *testing.T) {
 }
 
 func TestUnifiedHomogeneousListValueSemantics(t *testing.T) {
+	evalProbe := func(fnSrc string) (Value, error) {
+		prog, err := ParseProgram(fnSrc)
+		if err != nil {
+			return nil, err
+		}
+		ev := NewEvaluator(fnSrc, prog, &bytes.Buffer{})
+		defer ev.Close()
+		return ev.EvalExpr(&CallExpr{Callee: "probe"}, ev.global)
+	}
+
 	// Rule 1: Every runtime sequence is *SequenceValue with inferred or explicit ElemType.
-	val, err := EvalProgram("xs = range 1 3\n", &bytes.Buffer{})
+	val, err := evalProbe("to probe returns sequence of number\n    -> range 1 3\nend\n")
 	if err != nil {
 		t.Fatalf("range eval failed: %v", err)
 	}
@@ -326,7 +353,7 @@ func TestUnifiedHomogeneousListValueSemantics(t *testing.T) {
 		t.Fatalf("expected *SequenceValue{ElemType: number, len: 3}, got %T %+v", val, val)
 	}
 
-	val, err = EvalProgram("xs = sequence 10, 20\n", &bytes.Buffer{})
+	val, err = evalProbe("to probe returns sequence of number\n    -> sequence 10, 20\nend\n")
 	if err != nil {
 		t.Fatalf("sequence literal eval failed: %v", err)
 	}
@@ -335,7 +362,24 @@ func TestUnifiedHomogeneousListValueSemantics(t *testing.T) {
 		t.Fatalf("expected *SequenceValue{ElemType: number, len: 2}, got %T %+v", val, val)
 	}
 
-	val, err = EvalProgram("def p\n  x = 1\nend\ninst = p with x = 2\nfs = fields inst\n", &bytes.Buffer{})
+	evalStepVar := func(src, varName string) (Value, error) {
+		prog, parseErr := ParseProgram(src)
+		if parseErr != nil {
+			return nil, parseErr
+		}
+		ev := NewEvaluator(src, prog, &bytes.Buffer{})
+		defer ev.Close()
+		if _, execErr := ev.ExecTopLevel(prog.Body); execErr != nil {
+			return nil, execErr
+		}
+		v, found := ev.global.Lookup(varName)
+		if !found {
+			return nil, fmt.Errorf("missing %s", varName)
+		}
+		return v, nil
+	}
+
+	val, err = evalStepVar("def p\n  x = 1\nend\nstep \"fields\"\n    inst = p with x = 2\n    fs = fields inst\nend\n", "fs")
 	if err != nil {
 		t.Fatalf("fields eval failed: %v", err)
 	}
@@ -344,7 +388,7 @@ func TestUnifiedHomogeneousListValueSemantics(t *testing.T) {
 		t.Fatalf("expected *SequenceValue{ElemType: text, len: 1}, got %T %+v", val, val)
 	}
 
-	val, err = EvalProgram(`arr = '[1, 2]' as json`+"\n", &bytes.Buffer{})
+	val, err = evalStepVar("step \"json_arr\"\n    arr = '[1, 2]' as json\nend\n", "arr")
 	if err != nil {
 		t.Fatalf("as json array failed: %v", err)
 	}
@@ -353,7 +397,7 @@ func TestUnifiedHomogeneousListValueSemantics(t *testing.T) {
 		t.Fatalf("expected *SequenceValue{ElemType: number, len: 2} from as json, got %T %+v", val, val)
 	}
 
-	val, err = EvalProgram(`arr = '[]' as json`+"\n", &bytes.Buffer{})
+	val, err = evalStepVar("step \"empty_json\"\n    arr = '[]' as json\nend\n", "arr")
 	if err != nil {
 		t.Fatalf("as json empty array failed: %v", err)
 	}
@@ -481,11 +525,11 @@ end
 		src   string
 		stage string
 	}{
-		{"cast list mismatch", `x = (sequence "a", "b") as number`, "RuntimeError"},
-		{"cast mixed json array", "raw = '[1, \"bad\"]' as json\nx = raw as number\n", "RuntimeError"},
-		{"non-numeric list +", `x = (sequence 1, 2) + (sequence "a", "b")`, "TypeError"},
-		{"append list mismatch", `x = append (sequence 1, 2) (sequence "a", "b")`, "TypeError"},
-		{"append mismatch", "xs = sequence 1, 2\nys = append xs \"x\"", "TypeError"},
+		{"cast list mismatch", "to start\n    x = (sequence \"a\", \"b\") as number\n    say size x\nend\nstart", "RuntimeError"},
+		{"cast mixed json array", "to start\n    raw = '[1, \"bad\"]' as json\n    x = raw as number\n    say size x\nend\nstart", "RuntimeError"},
+		{"non-numeric list +", "to start\n    x = (sequence 1, 2) + (sequence \"a\", \"b\")\n    say size x\nend\nstart", "TypeError"},
+		{"append list mismatch", "to start\n    x = append (sequence 1, 2) (sequence \"a\", \"b\")\n    say size x\nend\nstart", "TypeError"},
+		{"append mismatch", "to start\n    xs = sequence 1, 2\n    ys = append xs \"x\"\n    say size ys\nend\nstart", "TypeError"},
 	}
 	for _, tc := range typeErrCases {
 		_, typeErr := EvalProgram(tc.src+"\n", &bytes.Buffer{})
@@ -501,10 +545,12 @@ def particle
     x = 0
     vx = 10
 end
-cloud = sequence of particle with
-    x = 1, vx = 2
+step "batch_with"
+    cloud = sequence of particle with
+        x = 1, vx = 2
+    end
+    moved = update cloud with x = it.x + it.vx
 end
-moved = update cloud with x = it.x + it.vx
 `)
 	if err != nil {
 		t.Fatalf("ParseProgram failed: %v", err)
@@ -655,12 +701,15 @@ to make_default tag returns number
   -> -1
 end
 
-a = "42" as number or make_default "scalar_ok"
-b = "bad" as number or make_default "scalar_bad"
-c = (sequence "1", "2", "3") as number or make_default "list_ok"
-d = (sequence "1", "x", "y", "z") as number or make_default "list_bad"
+to start
+    a = "42" as number or make_default "scalar_ok"
+    b = "bad" as number or make_default "scalar_bad"
+    c = (sequence "1", "2", "3") as number or make_default "list_ok"
+    d = (sequence "1", "x", "y", "z") as number or make_default "list_bad"
 
-say "{a}|{b}|{size c}|{first d},{get d 2},{get d 3},{get d 4}"
+    say "{a}|{b}|{size c}|{first d},{get d 2},{get d 3},{get d 4}"
+end
+start
 `
 		var out bytes.Buffer
 		if _, err := EvalProgram(src, &out); err != nil {
@@ -674,9 +723,12 @@ say "{a}|{b}|{size c}|{first d},{get d 2},{get d 3},{get d 4}"
 
 	t.Run("ask with as number or fallback reads stdin safely", func(t *testing.T) {
 		src := `
-p1 = ask "Port 1?" as number or 8080
-p2 = ask "Port 2?" as number or 8080
-say "{p1}|{p2}"
+to start
+    p1 = ask "Port 1?" as number or 8080
+    p2 = ask "Port 2?" as number or 8080
+    say "{p1}|{p2}"
+end
+start
 `
 		prog, err := ParseProgram(src)
 		if err != nil {
@@ -706,9 +758,12 @@ to dyn_lvl raw fb returns Level
     -> raw as Level or fb
 end
 
-good1 = dyn_num "nope" 99
-good2 = dyn_lvl "nope" "WARN"
-say "{good1}|{good2}"
+to start
+    good1 = dyn_num "nope" 99
+    good2 = dyn_lvl "nope" "WARN"
+    say "{good1}|{good2}"
+end
+start
 `
 		var out bytes.Buffer
 		if _, err := EvalProgram(src, &out); err != nil {
@@ -744,21 +799,24 @@ say dyn_lvl "nope" "TYPO"
 		src := `
 def LogLevel = "INFO" | "WARN" | "ERROR"
 
-m = map of text by text
-  "PORT" -> "9090"
-  "BAD" -> "bad"
-end
-empty_seq = sequence of text
-seq = sequence "WARN", "bad"
-grid_str = grid width 2 height 2 of "42"
+to start
+    m = map of text by text
+      "PORT" -> "9090"
+      "BAD" -> "bad"
+    end
+    empty_seq = sequence of text
+    seq = sequence "WARN", "bad"
+    grid_str = grid width 2 height 2 of "42"
 
-v1 = get m "MISSING" as number or 30
-v2 = get m "PORT" as number or 30
-v3 = get m "BAD" as number or 30
-v4 = first empty_seq as number or 99
-v5 = get seq 99 as LogLevel or "INFO"
-v6 = get grid_str 9 9 as number or -1
-say "{v1}|{v2}|{v3}|{v4}|{v5}|{v6}"
+    v1 = get m "MISSING" as number or 30
+    v2 = get m "PORT" as number or 30
+    v3 = get m "BAD" as number or 30
+    v4 = first empty_seq as number or 99
+    v5 = get seq 99 as LogLevel or "INFO"
+    v6 = get grid_str 9 9 as number or -1
+    say "{v1}|{v2}|{v3}|{v4}|{v5}|{v6}"
+end
+start
 `
 		var out bytes.Buffer
 		if _, err := EvalProgram(src, &out); err != nil {
@@ -775,15 +833,15 @@ say "{v1}|{v2}|{v3}|{v4}|{v5}|{v6}"
 		}{
 			{
 				name: "float_seq_index",
-				src:  "xs = sequence \"10\", \"20\"\nsay (get xs 1.5 as number or 0)\n",
+				src:  "to start\n    xs = sequence \"10\", \"20\"\n    say (get xs 1.5 as number or 0)\nend\nstart\n",
 			},
 			{
 				name: "float_grid_coord",
-				src:  "g = grid width 2 height 2 of \"10\"\nsay (get g 1.5 1 as number or 0)\n",
+				src:  "to start\n    g = grid width 2 height 2 of \"10\"\n    say (get g 1.5 1 as number or 0)\nend\nstart\n",
 			},
 			{
 				name: "div_zero_index",
-				src:  "xs = sequence \"10\"\nsay (get xs (1 / 0) as number or 0)\n",
+				src:  "to start\n    xs = sequence \"10\"\n    say (get xs (1 / 0) as number or 0)\nend\nstart\n",
 			},
 		}
 		for _, tc := range negCases {
@@ -795,7 +853,7 @@ say "{v1}|{v2}|{v3}|{v4}|{v5}|{v6}"
 		}
 
 		// Verify formatted missing string key in MapValue error
-		if _, err := EvalProgram("m = map of text by text\nsay (get m \"YTCLIP_INTERVAL\")\n", &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), `Map has no key "YTCLIP_INTERVAL"`) {
+		if _, err := EvalProgram("to start\n    m = map of text by text\n    say (get m \"YTCLIP_INTERVAL\")\nend\nstart\n", &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), `Map has no key "YTCLIP_INTERVAL"`) {
 			t.Fatalf("expected quoted missing key error, got: %v", err)
 		}
 	})

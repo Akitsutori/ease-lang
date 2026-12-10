@@ -102,6 +102,10 @@ test "haunted hotel animation and headless event stream behave deterministically
     expect events_seen as json is '["key","click","close"]'
 end
 
-log = run_haunted_hotel
-log_json = log as json
-say "Hotel closed after events: {log_json}"
+to start
+    log = run_haunted_hotel
+    log_json = log as json
+    say "Hotel closed after events: {log_json}"
+end
+
+start

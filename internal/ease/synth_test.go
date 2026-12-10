@@ -89,12 +89,14 @@ func TestParseNoteTokenValidAndInvalid(t *testing.T) {
 
 func TestParseMelodyRecordAndDurations(t *testing.T) {
 	src := `import synth
-mel = synth.melody with
-    notes = split "E4/8 G4/8 C5/4 REST/8 B4/8 C5/2" " "
-    bpm   = 160
-    wave  = "square"
+step "melody"
+    mel = synth.melody with
+        notes = split "E4/8 G4/8 C5/4 REST/8 B4/8 C5/2" " "
+        bpm   = 160
+        wave  = "square"
+    end
+    empty = synth.melody
 end
-empty = synth.melody
 `
 	prog, err := ParseProgram(src)
 	if err != nil {
@@ -213,8 +215,13 @@ func TestSynthHeadlessEvalChecksAndVoidRules(t *testing.T) {
 	src := `import synth
 
 def mel = synth.melody with notes = (split "E4/8 G4/8 C5/4 REST/8 B4/8 C5/2" " "), bpm = 160, wave = "square"
-synth:play mel
-spawn synth:play mel
+
+to start
+    synth:play mel
+    spawn synth:play mel
+end
+
+start
 say "done"
 
 test "headless synth checks"
@@ -236,7 +243,7 @@ end
 		t.Fatalf("expected output 'done\\n', got %q", out.String())
 	}
 
-	nilResSrc := "import synth\nmel = synth.melody with bpm = 160, notes = sequence \"E4/8\"\nsynth:play mel\n"
+	nilResSrc := "import synth\ndef mel = synth.melody with bpm = 160, notes = sequence \"E4/8\"\nsynth:play mel\n"
 	nilRes, err := EvalProgramHeadlessWithTrace(nilResSrc, strings.NewReader(""), &bytes.Buffer{}, nil)
 	if err != nil {
 		t.Fatalf("headless standalone synth:play failed: %v", err)
@@ -255,11 +262,11 @@ end
 
 	// Standalone call inside a helper returning nil, plus compile-time rejection of value usage.
 	voidCases := []string{
-		"import synth\nm = synth.melody with notes = sequence \"C4/4\"\nx = synth:play m\n",
-		"import synth\nm = synth.melody with notes = sequence \"C4/4\"\nsay synth:play m\n",
-		"import synth\nm = synth.melody with notes = sequence \"C4/4\"\nsay (synth:play m)\n",
-		"import synth\nm = synth.melody with notes = sequence \"C4/4\"\nxs = sequence (synth:play m)\n",
-		"import synth\nm = synth.melody with notes = sequence \"C4/4\"\ny = (synth:play m) + 1\n",
+		"import synth\nto start\n  m = synth.melody with notes = sequence \"C4/4\"\n  x = synth:play m\nend\n",
+		"import synth\nto start\n  m = synth.melody with notes = sequence \"C4/4\"\n  say synth:play m\nend\n",
+		"import synth\nto start\n  m = synth.melody with notes = sequence \"C4/4\"\n  say (synth:play m)\nend\n",
+		"import synth\nto start\n  m = synth.melody with notes = sequence \"C4/4\"\n  xs = sequence (synth:play m)\nend\n",
+		"import synth\nto start\n  m = synth.melody with notes = sequence \"C4/4\"\n  y = (synth:play m) + 1\nend\n",
 	}
 	for _, bad := range voidCases {
 		if _, err := ParseProgram(bad); err == nil || !strings.Contains(err.Error(), "does not return a value") {
@@ -330,7 +337,7 @@ func TestSynthSyncPlaybackAndAbortCancellation(t *testing.T) {
 	}()
 
 	src := `import synth
-m = synth.melody with bpm = 120, wave = "sine", notes = sequence "A4/8"
+def m = synth.melody with bpm = 120, wave = "sine", notes = sequence "A4/8"
 synth:play m
 `
 	prog, err := ParseProgram(src)
@@ -473,7 +480,7 @@ func TestSynthVolumeRepeatAndStop(t *testing.T) {
 	}
 
 	bgmSrc := `import synth
-bgm = synth.melody with
+def bgm = synth.melody with
     notes  = sequence "E4/8", "B3/8"
     bpm    = 140
     wave   = "square"

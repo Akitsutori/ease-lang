@@ -5,4 +5,6 @@ def Money
     cents = Cents
 end
 
-m = Money with cents = -5
+to run_case
+    m = Money with cents = -5
+end

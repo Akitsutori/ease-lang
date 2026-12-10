@@ -1,4 +1,6 @@
 # expect: TypeError:
-s = set 1, 2
-xs = s as sequence
-say size xs
+to run_case
+    s = set 1, 2
+    xs = s as sequence
+    say size xs
+end

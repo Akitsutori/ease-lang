@@ -13,9 +13,9 @@ func TestStaticInvariantsAcrossAllContexts(t *testing.T) {
 	}
 	contexts := []ctxCase{
 		{
-			name: "top_level",
+			name: "inside_step",
 			wrap: func(setup, stmt string) string {
-				return setup + "\n" + stmt + "\n"
+				return setup + "\nstep \"ctx\"\n" + indentBlock(stmt, "  ") + "\nend\n"
 			},
 		},
 		{
@@ -27,13 +27,13 @@ func TestStaticInvariantsAcrossAllContexts(t *testing.T) {
 		{
 			name: "inside_loop",
 			wrap: func(setup, stmt string) string {
-				return setup + "\nfor each in range 1 2\n" + indentBlock(stmt, "  ") + "\nend\n"
+				return setup + "\nto wrapper\n" + indentBlock("for each in range 1 2\n"+indentBlock(stmt, "  ")+"\nend", "  ") + "\nend\n"
 			},
 		},
 		{
 			name: "inside_swarm_loop",
 			wrap: func(setup, stmt string) string {
-				return setup + "\nto _swarm_ctx item\n" + indentBlock(stmt, "  ") + "\n  -> item\nend\nout = swarm for each in range 1 2 -> _swarm_ctx it\n"
+				return setup + "\nto _swarm_ctx item\n" + indentBlock(stmt, "  ") + "\n  -> item\nend\nto _run_swarm\n  out = swarm for each in range 1 2 -> _swarm_ctx it\n  say size out\nend\n"
 			},
 		},
 	}
@@ -76,8 +76,7 @@ func TestStaticInvariantsAcrossAllContexts(t *testing.T) {
 		},
 		{
 			name:    "void_close_as_value",
-			setup:   "ch = inbox of number",
-			stmt:    `x = close ch`,
+			stmt:    "ch = inbox of number\nx = close ch",
 			wantSub: "does not return a value",
 		},
 		{
@@ -92,14 +91,14 @@ func TestStaticInvariantsAcrossAllContexts(t *testing.T) {
 		},
 		{
 			name:    "call_site_param_mismatch",
-			setup:   "to sum_it xs returns number\n  -> sum xs\nend\nps = sequence \"a\", \"b\"",
-			stmt:    `res = sum_it ps`,
+			setup:   "to sum_it xs returns number\n  -> sum xs\nend\n",
+			stmt:    "ps = sequence \"a\", \"b\"\nres = sum_it ps",
 			wantSub: "In call to 'sum_it'",
 		},
 		{
 			name:    "record_field_typo",
-			setup:   "def Pt\n  x = 0\nend\np = Pt with x = 1",
-			stmt:    `say p.y`,
+			setup:   "def Pt\n  x = 0\nend\n",
+			stmt:    "p = Pt with x = 1\nsay p.y",
 			wantSub: `Pt has no field "y"`,
 		},
 	}

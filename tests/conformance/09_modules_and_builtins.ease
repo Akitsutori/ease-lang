@@ -2,18 +2,6 @@
 
 import "./modules/math_helper.ease" as mh
 
-p = mh.pair with left = 4, right = 6
-raw = "  alpha, beta, alpha  "
-trimmed = trim raw
-parts = split trimmed ", "
-joined = join parts "-"
-replaced = replace joined "ALPHA" "x"
-uppered = upper replaced
-lowered = lower uppered
-
-p_type = type p
-p_fields = fields p
-
 test "file imports and text/reflection builtins"
     p = mh.pair with left = 4, right = 6
     raw = "  alpha, beta, alpha  "
@@ -41,4 +29,17 @@ test "file imports and text/reflection builtins"
     expect (load "./nonexistent_conformance_5b.bin" as bytes or sequence 1, 2) is sequence 1, 2
 end
 
-say "{mh:scaled_sum p}|{lowered}|{p_type}"
+to start
+    p = mh.pair with left = 4, right = 6
+    raw = "  alpha, beta, alpha  "
+    trimmed = trim raw
+    parts = split trimmed ", "
+    joined = join parts "-"
+    replaced = replace joined "ALPHA" "x"
+    uppered = upper replaced
+    lowered = lower uppered
+    p_type = type p
+    say "{mh:scaled_sum p}|{lowered}|{p_type}"
+end
+
+start

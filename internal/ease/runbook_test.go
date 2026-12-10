@@ -252,7 +252,7 @@ func TestRunbookNegativeMatrix(t *testing.T) {
 		{
 			name: "test cannot access step variable",
 			src:  "step \"s1\"\n  x = 1\nend\ntest \"t\"\n  expect x is 1\nend\n",
-			want: "top-level script variable \"x\" inside a 'test' block",
+			want: "step variable \"x\" inside a 'test' block",
 		},
 		{
 			name: "expect nested in if inside step",

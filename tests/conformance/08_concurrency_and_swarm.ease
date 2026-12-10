@@ -21,24 +21,6 @@ to worker in_ch out_ch
     close out_ch
 end
 
-inline_swarm = swarm for each in range 1 4 -> it * 3
-
-block_swarm = swarm for each in range 1 4 -> map_swarm_item it
-
-jobs = inbox of work_item
-results = inbox of work_item
-spawn worker jobs results
-put jobs (work_item with val = 2)
-put jobs (work_item with val = 3)
-put jobs (work_item with val = 0)
-put jobs (work_item with val = 99)
-close jobs
-
-collected = sequence of work_item
-take results
-    collected = append collected it
-end
-
 test "swarm loop inline/block and inbox/spawn/take/stop"
     inline_swarm = swarm for each in range 1 4 -> it * 3
 
@@ -65,4 +47,24 @@ test "swarm loop inline/block and inbox/spawn/take/stop"
     expect (get collected 2).val is 30
 end
 
-say "{sum inline_swarm}|{sum block_swarm}|{(get collected 2).val}"
+to start
+    inline_swarm = swarm for each in range 1 4 -> it * 3
+    block_swarm = swarm for each in range 1 4 -> map_swarm_item it
+
+    jobs = inbox of work_item
+    results = inbox of work_item
+    spawn worker jobs results
+    put jobs (work_item with val = 2)
+    put jobs (work_item with val = 3)
+    put jobs (work_item with val = 0)
+    put jobs (work_item with val = 99)
+    close jobs
+
+    collected = sequence of work_item
+    take results
+        collected = append collected it
+    end
+    say "{sum inline_swarm}|{sum block_swarm}|{(get collected 2).val}"
+end
+
+start

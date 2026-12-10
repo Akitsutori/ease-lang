@@ -136,6 +136,9 @@ func (ev *Evaluator) execStmt(stmt Stmt, env *Env) (Value, *reportSignal, error)
 		if err := ev.checkNotConditionValue(val, s.Line, s.Col); err != nil {
 			return nil, nil, err
 		}
+		if ib, ok := val.(*InboxValue); ok && ib != nil {
+			ib.SetNameIfEmpty(s.Name)
+		}
 		if err := env.DefineOrAssign(s.Name, val, s.Line, s.Col, ev.source); err != nil {
 			return nil, nil, err
 		}

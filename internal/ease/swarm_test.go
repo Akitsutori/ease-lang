@@ -49,19 +49,20 @@ def ItemResp
   val = 0
 end
 
-client = network.network with url = %q, timeout = 5
-
-to fetch_item idx returns ItemResp
+to fetch_item idx client returns ItemResp
   say "say:{idx}"
   raw = network:fetch client "/item/{idx}"
   parsed = raw as json
   -> parsed as ItemResp
 end
 
-items = swarm for each in range 0 3 -> fetch_item it
-
-say "count={size items}"
-say "ids={(first items).id},{(get items 2).id},{(get items 3).id},{(get items 4).id}"
+to start
+    client = network.network with url = %q, timeout = 5
+    items = swarm for each in range 0 3 -> fetch_item it client
+    say "count={size items}"
+    say "ids={(first items).id},{(get items 2).id},{(get items 3).id},{(get items 4).id}"
+end
+start
 `, srv.URL)
 
 		var out bytes.Buffer
@@ -169,7 +170,6 @@ end
 
 		src := fmt.Sprintf(`
 import network
-client = network.network with url = %q, timeout = 5
 to fetch_and_check idx cl returns text
   txt = network:fetch cl "/{idx}"
   if txt is "4"
@@ -182,7 +182,12 @@ to fetch_and_check idx cl returns text
   end
   -> txt as text
 end
-res = swarm for each in range 0 5 -> fetch_and_check it client
+to start
+    client = network.network with url = %q, timeout = 5
+    res = swarm for each in range 0 5 -> fetch_and_check it client
+    say size res
+end
+start
 `, srv.URL)
 		_, err := EvalProgram(src, &bytes.Buffer{})
 		if err == nil || !strings.Contains(err.Error(), "err-at-2") {
@@ -196,8 +201,6 @@ def Point
   x = 0
   label = ""
 end
-
-shared = sequence 10, 20
 
 to transform n base_list returns Point
   xs = append base_list n
@@ -213,9 +216,13 @@ to step_point n base_list returns Point
   -> Point with x = n, label = "odd"
 end
 
-out = swarm for each in range 1 200 -> step_point it shared
+to start
+    shared = sequence 10, 20
+    out = swarm for each in range 1 200 -> step_point it shared
+    say "{size out}|{(first out).x}|{(get out 2).label}|{size shared}"
+end
 
-say "{size out}|{(first out).x}|{(get out 2).label}|{size shared}"
+start
 `
 		var out bytes.Buffer
 		if _, err := EvalProgram(src, &out); err != nil {
@@ -270,12 +277,12 @@ func TestSwarmLoopStaticAndRuntimeErrors(t *testing.T) {
 		},
 		{
 			name:    "transitive ask inside swarm helper rejected statically",
-			src:     "to ask_it x\n  -> ask \"name?\"\nend\nxs = swarm for each in range 1 3 -> ask_it it\n",
+			src:     "to ask_it x returns text\n  -> (ask \"name?\") as text\nend\nxs = swarm for each in range 1 3 -> ask_it it\n",
 			wantSub: "because it uses 'ask'",
 		},
 		{
 			name:    "transitive system:exit inside swarm helper rejected statically",
-			src:     "import system\nto exit_it x\n  system:exit 1\n  -> x\nend\nxs = swarm for each in range 1 3 -> exit_it it\n",
+			src:     "import system\nto exit_it x returns number\n  system:exit 1\n  -> x\nend\nxs = swarm for each in range 1 3 -> exit_it it\n",
 			wantSub: "because it uses 'system:exit'",
 		},
 		{
@@ -306,7 +313,19 @@ s = sum res
 
 	for _, tc := range errorCases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := ParseProgram(tc.src)
+			src := tc.src
+			if tc.name == "statement form swarm rejected" {
+				src = "to start\n    " + strings.TrimSpace(src) + "\nend\n"
+			} else if strings.Contains(src, "def Item") {
+				idx := strings.Index(src, "\nend\n")
+				src = src[:idx+5] + "to start\n    " + strings.ReplaceAll(strings.TrimSpace(src[idx+5:]), "\n", "\n    ") + "\nend\n"
+			} else if strings.Contains(src, "\nend\n") {
+				idx := strings.Index(src, "\nend\n")
+				src = src[:idx+5] + "to start\n    " + strings.ReplaceAll(strings.TrimSpace(src[idx+5:]), "\n", "\n    ") + "\nend\n"
+			} else {
+				src = "to start\n    " + strings.ReplaceAll(strings.TrimSpace(src), "\n", "\n    ") + "\nend\n"
+			}
+			_, err := ParseProgram(src)
 			if err == nil {
 				t.Fatalf("expected error containing %q, got nil", tc.wantSub)
 			}
@@ -323,7 +342,11 @@ to id_or_text x returns NumOrText
   if x is 1 -> 10
   -> "two"
 end
-res = swarm for each in range 1 2 -> id_or_text it
+to start
+    res = swarm for each in range 1 2 -> id_or_text it
+    say size res
+end
+start
 `
 	if _, err := EvalProgram(dynMixed, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "Mixed result types in 'swarm loop'") {
 		t.Fatalf("expected runtime mixed result type error, got: %v", err)

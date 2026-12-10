@@ -27,10 +27,13 @@ func TestCLISystemArgumentsAndExitCodes(t *testing.T) {
 
 	argsScript := filepath.Join(tmpDir, "args.ease")
 	argsSrc := `import system
-say size system.arguments
-for each in system.arguments
-    say "{it.index}:{it}"
+to start
+    say size system.arguments
+    for each in system.arguments
+        say "{it.index}:{it}"
+    end
 end
+start
 `
 	if err := os.WriteFile(argsScript, []byte(argsSrc), 0o644); err != nil {
 		t.Fatalf("write args.ease: %v", err)
@@ -123,9 +126,13 @@ test "dbl"
     expect dbl 4 is 8
 end
 
-say "before-ask"
-name = ask "Name?"
-say "hi:{name}"
+to start
+    say "before-ask"
+    name = ask "Name?"
+    say "hi:{name}"
+end
+
+start
 `
 	if err := os.WriteFile(ciScript, []byte(ciSrc), 0o644); err != nil {
 		t.Fatalf("write ci_demo.ease: %v", err)
@@ -151,7 +158,7 @@ say "hi:{name}"
 		t.Fatalf("write child_exit2.ease: %v", err)
 	}
 	parentScript := filepath.Join(tmpDir, "parent_run.ease")
-	parentSrc := "import system\ncmd = system.command with\n    program = '" + bin + "'\n    args    = sequence 'run', '" + childScript + "'\nend\nrep = system:run cmd\nsay \"code={rep.code}|out={trim rep.stdout}\"\n"
+	parentSrc := "import system\nto start\n    cmd = system.command with\n        program = '" + bin + "'\n        args    = sequence 'run', '" + childScript + "'\n    end\n    rep = system:run cmd\n    say \"code={rep.code}|out={trim rep.stdout}\"\nend\nstart\n"
 	if err := os.WriteFile(parentScript, []byte(parentSrc), 0o644); err != nil {
 		t.Fatalf("write parent_run.ease: %v", err)
 	}
@@ -284,7 +291,7 @@ func TestBuildRoutingOutputMessages(t *testing.T) {
 		t.Fatalf("write cli.ease: %v", err)
 	}
 	bagSrc := filepath.Join(tmpDir, "bag.ease")
-	if err := os.WriteFile(bagSrc, []byte("b = bag \"a\", \"a\"\nsay size b\n"), 0o644); err != nil {
+	if err := os.WriteFile(bagSrc, []byte("to start\n    b = bag \"a\", \"a\"\n    say size b\nend\nstart\n"), 0o644); err != nil {
 		t.Fatalf("write bag.ease: %v", err)
 	}
 

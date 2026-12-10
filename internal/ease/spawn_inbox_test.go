@@ -25,15 +25,19 @@ to produce chat
   close chat
 end
 
-chat = inbox of ClientEvent
-spawn produce chat
+to start
+    chat = inbox of ClientEvent
+    spawn produce chat
 
-seen = 0
-take chat
-  say "{it.index}:{it.kind}:{it.user}:{it.body}"
-  seen = seen + 1
+    seen = 0
+    take chat
+      say "{it.index}:{it.kind}:{it.user}:{it.body}"
+      seen = seen + 1
+    end
+    say "done:{seen}"
 end
-say "done:{seen}"
+
+start
 `
 		var out bytes.Buffer
 		if _, err := EvalProgram(src, &out); err != nil {
@@ -76,21 +80,25 @@ to coordinator ch done
   end
 end
 
-ch = inbox of number
-done = inbox of number
-spawn worker ch done 1 5
-spawn worker ch done 10 5
-spawn coordinator ch done
+to run_test
+    ch = inbox of number
+    done = inbox of number
+    spawn worker ch done 1 5
+    spawn worker ch done 10 5
+    spawn coordinator ch done
 
-total = 0
-count_seen = 0
-take ch
-  total = total + it
-  count_seen = count_seen + 1
-  if count_seen >= 10 -> stop
+    total = 0
+    count_seen = 0
+    take ch
+      total = total + it
+      count_seen = count_seen + 1
+      if count_seen >= 10 -> stop
+    end
+    close done
+    say "{count_seen}|{total}"
 end
-close done
-say "{count_seen}|{total}"
+
+run_test
 `
 		var out bytes.Buffer
 		if _, err := EvalProgram(src2, &out); err != nil {
@@ -130,28 +138,32 @@ to close_when_done done results n
   close results
 end
 
-jobs = inbox of Job
-results = inbox of Result
-done = inbox of number
+to start
+    jobs = inbox of Job
+    results = inbox of Result
+    done = inbox of number
 
-spawn worker_loop jobs results done
-spawn worker_loop jobs results done
-spawn close_when_done done results 2
+    spawn worker_loop jobs results done
+    spawn worker_loop jobs results done
+    spawn close_when_done done results 2
 
-base = sequence 1, 2
-put jobs (Job with id = 1, nums = append base 3)
-put jobs (Job with id = 2, nums = append base 10)
-# Mutating/appending base after put must not affect sent jobs
-base2 = append base 999
-close jobs
-close jobs
+    base = sequence 1, 2
+    put jobs (Job with id = 1, nums = append base 3)
+    put jobs (Job with id = 2, nums = append base 10)
+    # Mutating/appending base after put must not affect sent jobs
+    base2 = append base 999
+    close jobs
+    close jobs
 
-total_sum = 0
-take results
-  total_sum = total_sum + it.sum
+    total_sum = 0
+    take results
+      total_sum = total_sum + it.sum
+    end
+    close done
+    say "{total_sum}|{size base2}"
 end
-close done
-say "{total_sum}|{size base2}"
+
+start
 `
 		var out bytes.Buffer
 		if _, err := EvalProgram(src, &out); err != nil {
@@ -179,13 +191,17 @@ end
 		mainSrc := `
 import "./worker_mod.ease" as wm
 
-ch = inbox of number
-spawn wm:emit ch 100
-total = 0
-take ch
-  total = total + it
+to start
+    ch = inbox of number
+    spawn wm:emit ch 100
+    total = 0
+    take ch
+      total = total + it
+    end
+    say total
 end
-say total
+
+start
 `
 		if err := os.WriteFile(mainPath, []byte(mainSrc), 0o644); err != nil {
 			t.Fatal(err)
@@ -235,19 +251,23 @@ to close_after done ch total_workers
   close ch
 end
 
-ch = inbox of number
-done = inbox of number
-for each in range 1 16
-  spawn sender ch done 50
-end
-spawn close_after done ch 16
+to start
+    ch = inbox of number
+    done = inbox of number
+    for each in range 1 16
+      spawn sender ch done 50
+    end
+    spawn close_after done ch 16
 
-sum_all = 0
-take ch
-  sum_all = sum_all + it
+    sum_all = 0
+    take ch
+      sum_all = sum_all + it
+    end
+    close done
+    say sum_all
 end
-close done
-say sum_all
+
+start
 `
 		var stressOut bytes.Buffer
 		if _, stressErr := EvalProgram(stressSrc, &stressOut); stressErr != nil {
@@ -264,8 +284,11 @@ to blocked_take ch
     say it
   end
 end
-ch = inbox of number
-spawn blocked_take ch
+to start
+    ch = inbox of number
+    spawn blocked_take ch
+end
+start
 `
 		prog, err := ParseProgram(blockedSrc)
 		if err != nil {
@@ -359,7 +382,17 @@ end
 
 	for _, tc := range errorCases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := ParseProgram(tc.src)
+			src := tc.src
+			if strings.Contains(src, "def Msg") {
+				idx := strings.Index(src, "\nend\n")
+				src = src[:idx+5] + "to start\n    " + strings.ReplaceAll(strings.TrimSpace(src[idx+5:]), "\n", "\n    ") + "\nend\n"
+			} else if strings.Contains(src, "def ") {
+				idx := strings.Index(src, "\n")
+				src = src[:idx+1] + "to start\n    " + strings.ReplaceAll(strings.TrimSpace(src[idx+1:]), "\n", "\n    ") + "\nend\n"
+			} else {
+				src = "to start\n    " + strings.ReplaceAll(strings.TrimSpace(src), "\n", "\n    ") + "\nend\n"
+			}
+			_, err := ParseProgram(src)
 			if err == nil {
 				t.Fatalf("expected error containing %q, got nil", tc.wantSub)
 			}
@@ -371,9 +404,12 @@ end
 
 	// Put into closed inbox returns RuntimeError (never panics)
 	closedPutSrc := `
-ch = inbox of number
-close ch
-put ch 1
+to start
+    ch = inbox of number
+    close ch
+    put ch 1
+end
+start
 `
 	if _, err := EvalProgram(closedPutSrc, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "Cannot 'put' into a closed inbox") {
 		t.Fatalf("expected RuntimeError on put into closed inbox, got: %v", err)
@@ -384,8 +420,11 @@ put ch 1
 to send_any ch v
   put ch v
 end
-ch = inbox of number
-send_any ch "bad"
+to start
+    ch = inbox of number
+    send_any ch "bad"
+end
+start
 `
 	if _, err := EvalProgram(dynPutMismatch, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "Cannot 'put' text into inbox of number") {
 		t.Fatalf("expected TypeError on dynamic put mismatch, got: %v", err)

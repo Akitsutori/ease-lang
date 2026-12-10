@@ -1,3 +1,5 @@
 # expect: SyntaxError: Use 'inbox of <type>' instead of 'inbox as <type>'
-ch = inbox as number
-close ch
+to run_case
+    ch = inbox as number
+    close ch
+end

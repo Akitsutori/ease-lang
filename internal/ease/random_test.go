@@ -81,20 +81,24 @@ def card
     value = 0
 end
 
-deck = sequence of card with
-    suit = "hearts", value = 10
-    suit = "spades", value = 11
+to start
+    deck = sequence of card with
+        suit = "hearts", value = 10
+        suit = "spades", value = 11
+    end
+
+    chosen = r:pick deck
+    say chosen.suit
+
+    mixed = r:shuffle deck
+    say (first mixed).value
+
+    nums = r:shuffle (sequence 1, 2, 3)
+    rolled = r:roll 1 10
+    say "{sum nums}|{rolled + chosen.value}"
 end
 
-chosen = r:pick deck
-say chosen.suit
-
-mixed = r:shuffle deck
-say (first mixed).value
-
-nums = r:shuffle (sequence 1, 2, 3)
-rolled = r:roll 1 10
-say "{sum nums}|{rolled + chosen.value}"
+start
 `
 	var out bytes.Buffer
 	if _, err := EvalProgram(goodSrc, &out); err != nil {
@@ -112,9 +116,12 @@ say "{sum nums}|{rolled + chosen.value}"
 def card
     value = 0
 end
-deck = sequence (card with value = 1)
-c = random:pick deck
-say c.missing
+to start
+    deck = sequence (card with value = 1)
+    c = random:pick deck
+    say c.missing
+end
+start
 `,
 			wantSub: `card has no field "missing"`,
 		},
@@ -124,9 +131,12 @@ say c.missing
 def card
     value = 0
 end
-deck = sequence (card with value = 1)
-mixed = r:shuffle deck
-say (first mixed).missing
+to start
+    deck = sequence (card with value = 1)
+    mixed = r:shuffle deck
+    say (first mixed).missing
+end
+start
 `,
 			wantSub: `card has no field "missing"`,
 		},
@@ -136,9 +146,12 @@ say (first mixed).missing
 def card
     value = 0
 end
-deck = sequence (card with value = 1)
-mixed = random:shuffle deck
-say sum mixed
+to start
+    deck = sequence (card with value = 1)
+    mixed = random:shuffle deck
+    say sum mixed
+end
+start
 `,
 			wantSub: "sum requires a list of numbers",
 		},

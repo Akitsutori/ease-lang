@@ -15,12 +15,36 @@ const defaultInboxCapacity = 64
 
 // InboxValue is a typed, concurrent FIFO message channel created by `inbox as <type>`.
 type InboxValue struct {
+	Name     string
 	ElemType string
 	ch       chan Value
 	done     chan struct{}
 	mu       sync.Mutex
 	closed   bool
 	onClose  []func()
+}
+
+// SetNameIfEmpty records the first variable name this inbox is bound to.
+func (ib *InboxValue) SetNameIfEmpty(name string) {
+	if ib == nil || name == "" {
+		return
+	}
+	ib.mu.Lock()
+	if ib.Name == "" {
+		ib.Name = name
+	}
+	ib.mu.Unlock()
+}
+
+// GetName returns the recorded variable name for this inbox.
+func (ib *InboxValue) GetName() string {
+	if ib == nil {
+		return ""
+	}
+	ib.mu.Lock()
+	n := ib.Name
+	ib.mu.Unlock()
+	return n
 }
 
 func newInboxValue(elemType string) *InboxValue {
@@ -307,6 +331,38 @@ func (rt *runtimeLifecycle) registerInbox(ib *InboxValue) {
 	if closed {
 		ib.Close()
 	}
+}
+
+// SnapshotInboxes returns status snapshots for all registered named InboxValues in sorted name order.
+func (rt *runtimeLifecycle) SnapshotInboxes() []InboxStatus {
+	if rt == nil {
+		return nil
+	}
+	rt.mu.Lock()
+	inboxes := make([]*InboxValue, len(rt.inboxes))
+	copy(inboxes, rt.inboxes)
+	rt.mu.Unlock()
+
+	var out []InboxStatus
+	for _, ib := range inboxes {
+		if ib == nil {
+			continue
+		}
+		name := ib.GetName()
+		if name == "" {
+			continue
+		}
+		out = append(out, InboxStatus{
+			Name:     name,
+			ElemType: ib.ElemType,
+			Buffered: ib.Len(),
+			Closed:   ib.IsClosed(),
+		})
+	}
+	slices.SortFunc(out, func(a, b InboxStatus) int {
+		return strings.Compare(a.Name, b.Name)
+	})
+	return out
 }
 
 func (rt *runtimeLifecycle) getErr() error {

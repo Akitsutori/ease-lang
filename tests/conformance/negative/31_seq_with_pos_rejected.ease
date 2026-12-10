@@ -1,4 +1,6 @@
 # expect: SyntaxError: '<seq> with <pos> = <val>' was replaced by 'update <seq> <pos> <val>'
-xs = sequence 1, 2, 3
-ys = xs with 1 = 99
-say size ys
+to run_case
+    xs = sequence 1, 2, 3
+    ys = xs with 1 = 99
+    say size ys
+end

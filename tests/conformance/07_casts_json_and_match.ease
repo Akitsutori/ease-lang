@@ -32,16 +32,6 @@ to classify_code raw returns text
     -> kind
 end
 
-entries = match (sequence "INFO [200] up", "skip me", "WARN [503] slow")
-    "{lvl as log_level} [{code as number}] {msg}" -> log_entry with level = lvl, code = code, msg = msg
-    else -> log_entry with level = "ERROR", code = 0, msg = "skip"
-end
-
-port = "not_num" as number or 8080
-parsed_lvl = "BAD" as log_level or "WARN"
-json_map = '{"level": "INFO", "code": 201, "msg": "created"}' as json
-json_entry = json_map as log_entry
-
 test "casts, fallback or, json two-step, and match forms"
     entries = match (sequence "INFO [200] up", "skip me", "WARN [503] slow")
         "{lvl as log_level} [{code as number}] {msg}" -> log_entry with level = lvl, code = code, msg = msg
@@ -93,4 +83,16 @@ test "casts, fallback or, json two-step, and match forms"
     expect (get mix_res 3) is "free"
 end
 
-say "{port}|{parsed_lvl}|{size entries}|{json_entry.code}"
+to start
+    entries = match (sequence "INFO [200] up", "skip me", "WARN [503] slow")
+        "{lvl as log_level} [{code as number}] {msg}" -> log_entry with level = lvl, code = code, msg = msg
+        else -> log_entry with level = "ERROR", code = 0, msg = "skip"
+    end
+    port = "not_num" as number or 8080
+    parsed_lvl = "BAD" as log_level or "WARN"
+    json_map = '{"level": "INFO", "code": 201, "msg": "created"}' as json
+    json_entry = json_map as log_entry
+    say "{port}|{parsed_lvl}|{size entries}|{json_entry.code}"
+end
+
+start

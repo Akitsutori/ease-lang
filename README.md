@@ -107,11 +107,14 @@ to invoice_summary inv returns text
     -> "Invoice #{inv.id} ({inv.total.cents} {inv.total.currency}): {describe_status inv.status}"
 end
 
-unpaid_inv = Invoice with id = 1042, total = (Money with cents = 4900)
-paid_inv   = unpaid_inv with status = (Settled with method = (Card with last4 = "0042"))
+to start
+    unpaid_inv = Invoice with id = 1042, total = (Money with cents = 4900)
+    paid_inv   = unpaid_inv with status = (Settled with method = (Card with last4 = "0042"))
 
-say invoice_summary unpaid_inv
-say invoice_summary paid_inv
+    say invoice_summary unpaid_inv
+    say invoice_summary paid_inv
+end
+start
 ```
 - Accessing `s.method` outside `if s is Settled` is a compile-time `TypeError` — there is no `null` to forget.
 - Passing `"0O42"` (letter `O`) to `Card.last4` or `-50` to `Money.cents` is a compile-time `TypeError` (and a runtime error for dynamic inputs).
@@ -167,16 +170,19 @@ test "Entry rules and domain constraints"
 end
 
 # Interactive boundary: untrusted text narrowed into domain types (no magic -1!)
-user_name = ask "Name?"
-raw_age   = ask "Age?" as AgeInput or "invalid"
-user_pass = ask "Ticket (vip/standard/none)?" as Ticket or "none"
+to start
+    user_name = ask "Name?"
+    raw_age   = ask "Age?" as AgeInput or "invalid"
+    user_pass = ask "Ticket (vip/standard/none)?" as Ticket or "none"
 
-if raw_age is "invalid"
-    say "Denied: please enter a valid age (0-130)"
-else
-    person = Visitor with name = user_name, age = raw_age, pass = user_pass
-    say check_entry person
+    if raw_age is "invalid"
+        say "Denied: please enter a valid age (0-130)"
+    else
+        person = Visitor with name = user_name, age = raw_age, pass = user_pass
+        say check_entry person
+    end
 end
+start
 ```
 
 ## Designed for In-Context Learning (`llms.txt`)

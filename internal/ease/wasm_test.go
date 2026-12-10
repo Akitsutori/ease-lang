@@ -606,18 +606,21 @@ def particle
     state = "active" | "dead"
 end
 
-cloud = sequence of particle with
-    x = 10, vx = 5, state = "active"
-    x = 20, vx = 3, state = "dead"
-end
+to start
+    cloud = sequence of particle with
+        x = 10, vx = 5, state = "active"
+        x = 20, vx = 3, state = "dead"
+    end
 
-all_shifted = update cloud with x = it.x + it.index
-active_only = update cloud where it.state is "active" with
-    x = it.x + it.vx
-    state = "dead"
-end
+    all_shifted = update cloud with x = it.x + it.index
+    active_only = update cloud where it.state is "active" with
+        x = it.x + it.vx
+        state = "dead"
+    end
 
-say "{(first cloud).x}:{(first all_shifted).x}:{(get all_shifted 2).x}:{(first active_only).x}:{(first active_only).state}:{(get active_only 2).x}:{(get active_only 2).state}"
+    say "{(first cloud).x}:{(first all_shifted).x}:{(get all_shifted 2).x}:{(first active_only).x}:{(first active_only).state}:{(get active_only 2).x}:{(get active_only 2).state}"
+end
+start
 `
 	wasmBytes, err := CompileProgramToWasm(src, "")
 	if err != nil {
@@ -639,19 +642,22 @@ def task
     score    = 0
 end
 
-# 1. Lexicographical text sort (not length sort)
-words = sort (sequence "b", "aa", "a")
+to start
+    # 1. Lexicographical text sort (not length sort)
+    words = sort (sequence "b", "aa", "a")
 
-# 2. Multi-key sort with named union declaration order, negative numeric tie-breaker, and stability
-tasks = sequence of task with
-    name = "Zoe", priority = "low", score = 10
-    name = "Bob", priority = "urgent", score = 50
-    name = "Ada", priority = "urgent", score = 50
-    name = "Max", priority = "routine", score = 30
+    # 2. Multi-key sort with named union declaration order, negative numeric tie-breaker, and stability
+    tasks = sequence of task with
+        name = "Zoe", priority = "low", score = 10
+        name = "Bob", priority = "urgent", score = 50
+        name = "Ada", priority = "urgent", score = 50
+        name = "Max", priority = "routine", score = 30
+    end
+
+    ordered = sort tasks by it.priority, -it.score
+    say "{first words},{get words 2},{get words 3}|{(first ordered).name},{(get ordered 2).name},{(get ordered 3).name},{(get ordered 4).name}"
 end
-
-ordered = sort tasks by it.priority, -it.score
-say "{first words},{get words 2},{get words 3}|{(first ordered).name},{(get ordered 2).name},{(get ordered 3).name},{(get ordered 4).name}"
+start
 `
 	wasmBytes, err := CompileProgramToWasm(src, "")
 	if err != nil {
@@ -679,40 +685,43 @@ func TestWasmSynthPlayStopAndScreenFrameStateKeys(t *testing.T) {
 	src := `import screen
 import synth
 
-bgm = synth.melody with
-    notes  = sequence "E4/8", "B3/8"
-    bpm    = 140
-    wave   = "square"
-    volume = 20
-    repeat = "forever"
-end
-
-sfx = synth.melody with
-    notes  = sequence "C5/16"
-    bpm    = 180
-    wave   = "triangle"
-    volume = 75
-    repeat = "once"
-end
-
-win = screen.screen with width = 320, height = 240, title = "Tetris", fps = 60
-synth:play bgm
-
-loop
-    sc = screen.scene with background = "#0f172a"
-    raw = screen:present win sc
-    parsed = raw as json
-    st = parsed as screen.frame_state
-    if st.status is "closed" -> stop
-    spawn synth:play sfx
-    has_left = "no"
-    if contains st.keys "left"
-        has_left = "yes"
+to start
+    bgm = synth.melody with
+        notes  = sequence "E4/8", "B3/8"
+        bpm    = 140
+        wave   = "square"
+        volume = 20
+        repeat = "forever"
     end
-    say "{st.status}:{st.key}:{size st.keys}:{has_left}"
-    synth:stop
-    -> stop
+
+    sfx = synth.melody with
+        notes  = sequence "C5/16"
+        bpm    = 180
+        wave   = "triangle"
+        volume = 75
+        repeat = "once"
+    end
+
+    win = screen.screen with width = 320, height = 240, title = "Tetris", fps = 60
+    synth:play bgm
+
+    loop
+        sc = screen.scene with background = "#0f172a"
+        raw = screen:present win sc
+        parsed = raw as json
+        st = parsed as screen.frame_state
+        if st.status is "closed" -> stop
+        spawn synth:play sfx
+        has_left = "no"
+        if contains st.keys "left"
+            has_left = "yes"
+        end
+        say "{st.status}:{st.key}:{size st.keys}:{has_left}"
+        synth:stop
+        -> stop
+    end
 end
+start
 `
 	wasmBytes, err := CompileProgramToWasm(src, "")
 	if err != nil {
@@ -755,20 +764,23 @@ to draw_helper win items
     screen:draw win (screen.label with x = 10, y = 10, content = "HI", size = 14)
 end
 
-win = screen.screen with width = 320, height = 240, title = "Immediate", fps = 60
-boxes = sequence of screen.box with
-    x = 10, y = 10, width = 20, height = 20, color = "#06b6d4"
-    x = 40, y = 10, width = 20, height = 20, color = "#eab308"
-end
+to start
+    win = screen.screen with width = 320, height = 240, title = "Immediate", fps = 60
+    boxes = sequence of screen.box with
+        x = 10, y = 10, width = 20, height = 20, color = "#06b6d4"
+        x = 40, y = 10, width = 20, height = 20, color = "#eab308"
+    end
 
-loop
-    screen:clear win "#0f172a"
-    draw_helper win boxes
-    st = screen:show win
-    if st.status is "closed" -> stop
-    say "{st.status}:{st.key}"
-    -> stop
+    loop
+        screen:clear win "#0f172a"
+        draw_helper win boxes
+        st = screen:show win
+        if st.status is "closed" -> stop
+        say "{st.status}:{st.key}"
+        -> stop
+    end
 end
+start
 `
 	wasmBytes, err := CompileProgramToWasm(src, "")
 	if err != nil {
@@ -800,9 +812,12 @@ to make_items a b returns sequence of item
     end
 end
 
-one = make_item 7
-xs = make_items 10 20
-say one.val + (get xs 2).val
+to start
+    one = make_item 7
+    xs = make_items 10 20
+    say one.val + (get xs 2).val
+end
+start
 `
 	wasmBytes, err := CompileProgramToWasm(src, "")
 	if err != nil {
@@ -858,14 +873,17 @@ to find_first limit
     say 99
 end
 
-for each in range 1 4
-    if it is 2
-        print_nonzero 0
-    else
-        print_nonzero it
+to start
+    for each in range 1 4
+        if it is 2
+            print_nonzero 0
+        else
+            print_nonzero it
+        end
     end
+    find_first 2
 end
-find_first 2
+start
 `
 	wasmBytes, err := CompileProgramToWasm(src, "")
 	if err != nil {
@@ -888,15 +906,18 @@ to bump x returns item
     -> item with val = x.val + 10
 end
 
-xs = sequence of item with
-    val = 1
-    val = 5
-    val = 2
-end
+to start
+    xs = sequence of item with
+        val = 1
+        val = 5
+        val = 2
+    end
 
-doubled = for each in range 1 3 -> it * 2
-bumped = for each in (filter xs where it.val >= 2) -> bump it
-say (sum doubled) + (first bumped).val + (get bumped 2).val
+    doubled = for each in range 1 3 -> it * 2
+    bumped = for each in (filter xs where it.val >= 2) -> bump it
+    say (sum doubled) + (first bumped).val + (get bumped 2).val
+end
+start
 `
 	wasmBytes, err := CompileProgramToWasm(src, "")
 	if err != nil {
@@ -910,22 +931,25 @@ say (sum doubled) + (first bumped).val + (get bumped 2).val
 
 func TestWasmQuantifiersAnyAndNone(t *testing.T) {
 	src := `
-nums = sequence 3, 7, 11
-empty = sequence of number
-if any nums where it is 7
-    say "any_hit"
+to start
+    nums = sequence 3, 7, 11
+    empty = sequence of number
+    if any nums where it is 7
+        say "any_hit"
+    end
+    if none nums where it > 20
+        say "none_hit"
+    end
+    if any empty where it > 0
+        say "bad"
+    else
+        say "empty_any"
+    end
+    if none empty where it > 0
+        say "empty_none"
+    end
 end
-if none nums where it > 20
-    say "none_hit"
-end
-if any empty where it > 0
-    say "bad"
-else
-    say "empty_any"
-end
-if none empty where it > 0
-    say "empty_none"
-end
+start
 `
 	wasmBytes, err := CompileProgramToWasm(src, "")
 	if err != nil {
@@ -939,7 +963,7 @@ end
 }
 
 func TestWasmRejectsSetAndBagWithCompileError(t *testing.T) {
-	if _, err := CompileProgramToWasm("s = set 1, 2, 3\nsay size s\n", ""); err != nil {
+	if _, err := CompileProgramToWasm("to start\n    s = set 1, 2, 3\n    say size s\nend\nstart\n", ""); err != nil {
 		t.Fatalf("expected set to compile in WASM, got: %v", err)
 	}
 	cases := []struct {
@@ -948,7 +972,7 @@ func TestWasmRejectsSetAndBagWithCompileError(t *testing.T) {
 	}{
 		{
 			name: "bag",
-			src:  "b = bag \"a\", \"b\"\nsay size b\n",
+			src:  "to start\n    b = bag \"a\", \"b\"\n    say size b\nend\nstart\n",
 		},
 	}
 	for _, tc := range cases {
@@ -971,79 +995,82 @@ def BoardState
     score = 0
 end
 
-st = BoardState
-say st.board.width
-say st.board.height
-say size st.board
-say get st.board 2 2
+to start
+    st = BoardState
+    say st.board.width
+    say st.board.height
+    say size st.board
+    say get st.board 2 2
 
-g = grid of number
-    1, 2, 3
-    4, 5, 6
-end
-if g is grid
-    say "g_is_grid"
-end
-say g.width
-say g.height
-say size g
-say count g 5
-if contains g 4
-    say "contains_4"
-end
-if not (contains g 99)
-    say "not_contains_99"
-end
-say sum g
-say avg g
-say get g 3 2
-say get g 99 99 or -1
+    g = grid of number
+        1, 2, 3
+        4, 5, 6
+    end
+    if g is grid
+        say "g_is_grid"
+    end
+    say g.width
+    say g.height
+    say size g
+    say count g 5
+    if contains g 4
+        say "contains_4"
+    end
+    if not (contains g 99)
+        say "not_contains_99"
+    end
+    say sum g
+    say avg g
+    say get g 3 2
+    say get g 99 99 or -1
 
-g2 = update g 2 2 50
-say get g 2 2
-say get g2 2 2
+    g2 = update g 2 2 50
+    say get g 2 2
+    say get g2 2 2
 
-g_plus = g + 10
-g_sub = 255 - g
-g_add = g + g_plus
-say get g_plus 1 1
-say get g_sub 3 2
-say get g_add 2 2
+    g_plus = g + 10
+    g_sub = 255 - g
+    g_add = g + g_plus
+    say get g_plus 1 1
+    say get g_sub 3 2
+    say get g_add 2 2
 
-mapped = for each in g -> it.value * 2 + it.x
-if mapped is grid
-    say "mapped_is_grid"
-end
-say mapped.width
-say mapped.height
-say get mapped 3 2
+    mapped = for each in g -> it.value * 2 + it.x
+    if mapped is grid
+        say "mapped_is_grid"
+    end
+    say mapped.width
+    say mapped.height
+    say get mapped 3 2
 
-diag = filter g where it.x is it.y
-if diag is sequence
-    say "diag_is_sequence"
-end
-diag_vals = for each in diag -> it.value
-say size diag_vals
-say get diag_vals 1
-say get diag_vals 2
+    diag = filter g where it.x is it.y
+    if diag is sequence
+        say "diag_is_sequence"
+    end
+    diag_vals = for each in diag -> it.value
+    say size diag_vals
+    say get diag_vals 1
+    say get diag_vals 2
 
-if any g where it.value is 5
-    say "any_5"
-end
-if none g where it.value > 10
-    say "none_gt_10"
-end
+    if any g where it.value is 5
+        say "any_5"
+    end
+    if none g where it.value > 10
+        say "none_gt_10"
+    end
 
-g_same = grid of number
-    1, 2, 3
-    4, 5, 6
+    g_same = grid of number
+        1, 2, 3
+        4, 5, 6
+    end
+    if g is g_same
+        say "g_eq_g_same"
+    end
+    if not (g is g2)
+        say "g_neq_g2"
+    end
 end
-if g is g_same
-    say "g_eq_g_same"
-end
-if not (g is g2)
-    say "g_neq_g2"
-end
+start
 `
 
 	var goOut bytes.Buffer
@@ -1069,8 +1096,11 @@ end
 
 	t.Run("panic_on_float_coords_even_with_or", func(t *testing.T) {
 		panicSrc := `
-g = grid width 2 height 2 of 7
-say get g 1.5 1 or -1
+to start
+    g = grid width 2 height 2 of 7
+    say get g 1.5 1 or -1
+end
+start
 `
 		wb, err := CompileProgramToWasm(panicSrc, "")
 		if err != nil {
@@ -1084,10 +1114,13 @@ say get g 1.5 1 or -1
 
 	t.Run("panic_on_dimension_mismatch", func(t *testing.T) {
 		panicSrc := `
-a = grid width 2 height 2 of 1
-b = grid width 3 height 2 of 2
-c = a + b
-say size c
+to start
+    a = grid width 2 height 2 of 1
+    b = grid width 3 height 2 of 2
+    c = a + b
+    say size c
+end
+start
 `
 		wb, err := CompileProgramToWasm(panicSrc, "")
 		if err != nil {

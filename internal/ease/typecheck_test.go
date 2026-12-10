@@ -69,7 +69,7 @@ func TestStrictAsRejectsUnknownTypes(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := ParseProgram(tc.src)
+			_, err := ParseProgram(wrapDomainCase(tc.src))
 			if err == nil {
 				t.Fatalf("expected parse error for %s, got nil", tc.name)
 			}
@@ -77,8 +77,8 @@ func TestStrictAsRejectsUnknownTypes(t *testing.T) {
 			if !errors.As(err, &easeErr) {
 				t.Fatalf("expected *EaseError, got %T: %v", err, err)
 			}
-			if easeErr.Line != tc.wantLine {
-				t.Fatalf("expected line %d, got %d (%v)", tc.wantLine, easeErr.Line, err)
+			if easeErr.Line != tc.wantLine+1 {
+				t.Fatalf("expected line %d, got %d (%v)", tc.wantLine+1, easeErr.Line, err)
 			}
 			if !strings.Contains(err.Error(), tc.wantSub) {
 				t.Fatalf("expected %q in error:\n%v", tc.wantSub, err)
@@ -96,14 +96,16 @@ end
 
 def ticket = "open" | "closed"
 
-a = 42 as text
-b = "12" as number
-d = "open" as ticket
-m1 = '{"name": "Ada"}' as json
-e = m1 as custom_user
-m2 = '{"status": 200, "body": "ok", "error": ""}' as json
-f = m2 as network.http_response
-g = sequence of number
+step "valid"
+    a = 42 as text
+    b = "12" as number
+    d = "open" as ticket
+    m1 = '{"name": "Ada"}' as json
+    e = m1 as custom_user
+    m2 = '{"status": 200, "body": "ok", "error": ""}' as json
+    f = m2 as network.http_response
+    g = sequence of number
+end
 `
 	if _, err := ParseProgram(validSrc); err != nil {
 		t.Fatalf("expected valid strict 'as' usages to parse cleanly, got: %v", err)
@@ -167,13 +169,16 @@ to server_error_only res returns text
     -> "handled"
 end
 
-err_rec = ErrorMessage with code = 404, message = "Not Found"
-handle "OK"
-handle "FEHLER"
-handle err_rec
-log_only_success "OK"
-log_only_success "FEHLER"
-log_only_success err_rec
+to start
+    err_rec = ErrorMessage with code = 404, message = "Not Found"
+    handle "OK"
+    handle "FEHLER"
+    handle err_rec
+    log_only_success "OK"
+    log_only_success "FEHLER"
+    log_only_success err_rec
+end
+start
 
 test "orthogonal union building blocks, flattening, JSON as, narrowing, and else ->"
     err_rec = ErrorMessage with code = 404, message = "Not Found"
@@ -566,17 +571,17 @@ end
 	}{
 		{
 			name: "user is a",
-			src:  "def user\n    id = 0\nend\na = user with id = 1\nif user is a\n    say \"ok\"\nend\n",
+			src:  "def user\n    id = 0\nend\nto start\n    a = user with id = 1\n    if user is a\n        say \"ok\"\n    end\nend\nstart\n",
 			want: "cannot use record type 'user' as a value on the left side of 'is'",
 		},
 		{
 			name: "user is user",
-			src:  "def user\n    id = 0\nend\nif user is user\n    say \"ok\"\nend\n",
+			src:  "def user\n    id = 0\nend\nto start\n    if user is user\n        say \"ok\"\n    end\nend\nstart\n",
 			want: "cannot use record type 'user' as a value on the left side of 'is'",
 		},
 		{
 			name: "union on left of is",
-			src:  "def role = \"guest\" | \"admin\"\nif role is \"guest\"\n    say \"ok\"\nend\n",
+			src:  "def role = \"guest\" | \"admin\"\nto start\n    if role is \"guest\"\n        say \"ok\"\n    end\nend\nstart\n",
 			want: "cannot use union type 'role' as a value on the left side of 'is'",
 		},
 	}
@@ -602,7 +607,7 @@ end
 	}
 
 	// Verify nested record default on prototype `line` is already instantiated (IsPrototype == false).
-	prog, err := ParseProgram("def pt\n    x = 0\nend\ndef line\n    a = pt\n    b = 0\nend\nl1 = line with b = 1\nl2 = line with a = (pt with x = 9), b = 1\n")
+	prog, err := ParseProgram("def pt\n    x = 0\nend\ndef line\n    a = pt\n    b = 0\nend\nstep \"s\"\n    l1 = line with b = 1\n    l2 = line with a = (pt with x = 9), b = 1\nend\n")
 	if err != nil {
 		t.Fatalf("ParseProgram failed: %v", err)
 	}
@@ -635,7 +640,7 @@ func TestIssue7NoBoolConditionJsonBoolAndStrictUnionLiteral(t *testing.T) {
 		{"function return", "to f\n    -> 3 > 2\nend\n"},
 	}
 	for _, tc := range condCases {
-		_, err := EvalProgram(tc.src, &bytes.Buffer{})
+		_, err := EvalProgram(wrapDomainCase(tc.src), &bytes.Buffer{})
 		if err == nil {
 			t.Fatalf("%s: expected TypeError for condition value, got nil", tc.name)
 		}
@@ -698,13 +703,16 @@ def reply
     label = "true"
 end
 
-m = '{"ok": true, "label": "true"}' as json
-r = m as reply
-say r.ok
-say (r as json)
+to start
+    m = '{"ok": true, "label": "true"}' as json
+    r = m as reply
+    say r.ok
+    say (r as json)
 
-free = '{"ok": true}' as json
-say (free as json)
+    free = '{"ok": true}' as json
+    say (free as json)
+end
+start
 `
 	var jsonOut bytes.Buffer
 	if _, err := EvalProgram(jsonBoolSrc, &jsonOut); err != nil {
@@ -719,9 +727,11 @@ say (free as json)
 def gate
     access = "granted" | "denied"
 end
-g = gate with access = "granted"
-if g.access is "denid"
-    say "ok"
+to start
+    g = gate with access = "granted"
+    if g.access is "denid"
+        say "ok"
+    end
 end
 `
 	if _, err := EvalProgram(staticTypoSrc, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), `"denid" is not a value of gate.access ("granted" | "denied")`) {
@@ -732,12 +742,15 @@ end
 def gate
     access = "granted" | "denied"
 end
-to inspect_gate g
+to inspect_gate g returns text
     if g.access is "denid" -> "ok"
     -> "denied"
 end
-g = gate with access = "granted"
-say inspect_gate g
+to start
+    g = gate with access = "granted"
+    say inspect_gate g
+end
+start
 `
 	if _, err := EvalProgram(dynamicTypoSrc, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), `"denid" is not a value of gate.access ("granted" | "denied")`) {
 		t.Fatalf("expected runtime union literal typo error, got: %v", err)
@@ -766,7 +779,7 @@ say inspect_gate g
 		},
 	}
 	for _, tc := range condErrCases {
-		if _, err := ParseProgram(tc.src); err == nil || !strings.Contains(err.Error(), tc.want) {
+		if _, err := ParseProgram(wrapDomainCase(tc.src)); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Fatalf("%s: expected static TypeError containing %q, got: %v", tc.name, tc.want, err)
 		}
 	}
@@ -781,16 +794,19 @@ end
 
 def outcome = "OK" | ErrorMessage
 
-items = sequence of outcome
-items = append items "OK"
-items = append items ErrorMessage
+to start
+    items = sequence of outcome
+    items = append items "OK"
+    items = append items ErrorMessage
 
-errs = filter items where
-    it is ErrorMessage
-    it.code >= 500
-    it.index >= 1
+    errs = filter items where
+        it is ErrorMessage
+        it.code >= 500
+        it.index >= 1
+    end
+    say size errs
 end
-say size errs
+start
 `
 	if _, err := ParseProgram(valid); err != nil {
 		t.Fatalf("expected valid where union narrowing to typecheck cleanly, got: %v", err)
@@ -804,8 +820,11 @@ end
 
 def outcome = "OK" | ErrorMessage
 
-items = sequence of outcome
-bad = filter items where it.code >= 500
+to start
+    items = sequence of outcome
+    bad = filter items where it.code >= 500
+    say size bad
+end
 `
 	if _, err := ParseProgram(unnarrowed); err == nil || !strings.Contains(err.Error(), "Cannot read field '.code' on union variable \"it\"") {
 		t.Fatalf("expected union narrowing error in where, got: %v", err)
@@ -910,10 +929,12 @@ end
 		{
 			name: "top level match returning value rejected",
 			src: `
-s = "hello"
-match s
-  "hello" -> 42
-  else -> 0
+step "s"
+  s = "hello"
+  match s
+    "hello" -> 42
+    else -> 0
+  end
 end
 `,
 			wantSub: "Cannot use '-> <value>' at top level",
@@ -921,10 +942,12 @@ end
 		{
 			name: "top level list match statement without assignment rejected",
 			src: `
-xs = sequence "a", "b"
-match xs
-  "{v}" -> v
-  else -> ""
+to start
+  xs = sequence "a", "b"
+  match xs
+    "{v}" -> v
+    else -> ""
+  end
 end
 `,
 			wantSub: "List 'match' is a transformation expression and cannot be used as a standalone statement",
@@ -1347,7 +1370,7 @@ end
 
 	for _, tc := range errorCases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := ParseProgram(tc.src)
+			_, err := ParseProgram(wrapDomainCase(tc.src))
 			if err == nil {
 				t.Fatalf("expected error containing %q, got nil", tc.wantSub)
 			}
@@ -1377,31 +1400,34 @@ to loop_with_match_exit cmds returns number
   -> i - 1
 end
 
-lines = sequence "INFO: ok", "10"
-nums = match lines
-  "{n as number}" -> n
-  else -> 0
-end
-total = sum nums
+to start
+    lines = sequence "INFO: ok", "10"
+    nums = match lines
+      "{n as number}" -> n
+      else -> 0
+    end
+    total = sum nums
 
-entries = match lines
-  "{l as Level}: {m}" -> Entry with lvl = l, msg = m
-  else -> Entry with lvl = "WARN", msg = it
-end
-filtered = filter entries where it.lvl is "INFO"
+    entries = match lines
+      "{l as Level}: {m}" -> Entry with lvl = l, msg = m
+      else -> Entry with lvl = "WARN", msg = it
+    end
+    filtered = filter entries where it.lvl is "INFO"
 
-strict_entries = match (sequence "INFO: ok")
-  "{l as Level}: {m}" -> Entry with lvl = l, msg = m
-  else -> Entry with lvl = "WARN", msg = "fallback"
-end
+    strict_entries = match (sequence "INFO: ok")
+      "{l as Level}: {m}" -> Entry with lvl = l, msg = m
+      else -> Entry with lvl = "WARN", msg = "fallback"
+    end
 
-labels = match lines
-  "{l as Level}: {...}" -> l
-  else -> "UNKNOWN"
-end
+    labels = match lines
+      "{l as Level}: {...}" -> l
+      else -> "UNKNOWN"
+    end
 
-args_loop = loop_with_match_exit (sequence "go", "quit")
-say "{total}|{size filtered}|{size strict_entries}|{size labels}|{args_loop}"
+    args_loop = loop_with_match_exit (sequence "go", "quit")
+    say "{total}|{size filtered}|{size strict_entries}|{size labels}|{args_loop}"
+end
+start
 `
 	if _, err := ParseProgram(validSrc); err != nil {
 		t.Fatalf("expected valid typed match program to pass typecheck, got:\n%v", err)
@@ -1601,7 +1627,7 @@ bad = filter lvls where it is "TYPO"
 
 	for _, tc := range errorCases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := ParseProgram(tc.src)
+			_, err := ParseProgram(wrapDomainCase(tc.src))
 			if err == nil {
 				t.Fatalf("expected error containing %q, got nil", tc.wantSub)
 			}
@@ -1616,18 +1642,21 @@ def Level = "INFO" | "WARN" | "ERROR"
 def DefaultLevel = "INFO"
 def Flex = number | text
 
-lines = sequence "10", "bad", "20"
-nums = lines as number or 0
-total = sum nums
-filtered = filter (lines as number or 0) where it > 5
+to start
+    lines = sequence "10", "bad", "20"
+    nums = lines as number or 0
+    total = sum nums
+    filtered = filter (lines as number or 0) where it > 5
 
-raw = "BAD"
-fb_plain = "ok"
-l1 = raw as Level or DefaultLevel
-l2_raw = 'null' as json
-l2 = l2_raw as Flex or fb_plain
-l3 = lines as Level or "WARN"
-say "{total}|{size filtered}|{l1}|{l2}|{size l3}"
+    raw = "BAD"
+    fb_plain = "ok"
+    l1 = raw as Level or DefaultLevel
+    l2_raw = 'null' as json
+    l2 = l2_raw as Flex or fb_plain
+    l3 = lines as Level or "WARN"
+    say "{total}|{size filtered}|{l1}|{l2}|{size l3}"
+end
+start
 `
 	if _, err := ParseProgram(validSrc); err != nil {
 		t.Fatalf("expected valid cast fallback program to pass typecheck, got:\n%v", err)
@@ -1647,14 +1676,17 @@ func TestAuditConsistencyGuardrails(t *testing.T) {
 to leaf n
     say n
 end
-to step_b n
+to step_b n returns number
     spawn leaf n
     -> n
 end
-to step_a n
+to step_a n returns number
     -> step_b n
 end
-res = swarm for each in range 1 2 -> step_a it
+to start
+    res = swarm for each in range 1 2 -> step_a it
+    say size res
+end
 `
 	if _, err := ParseProgram(transitiveSpawnSwarm); err == nil || !strings.Contains(err.Error(), `Cannot call "step_a" inside 'swarm loop' because it uses 'spawn'`) {
 		t.Fatalf("expected TypeError for transitive spawn in swarm loop, got: %v", err)
@@ -1680,16 +1712,16 @@ res = swarm for each in range 1 2 -> step_a it
 	if crOut.String() != "a\rb\n" {
 		t.Fatalf("unexpected \\r output: %q", crOut.String())
 	}
-	if _, err := ParseProgram(`x = "bad\sescape"`); err == nil || !strings.Contains(err.Error(), `Unknown escape sequence '\s'`) {
+	if _, err := ParseProgram(`say "bad\sescape"`); err == nil || !strings.Contains(err.Error(), `Unknown escape sequence '\s'`) {
 		t.Fatalf("expected SyntaxError for unknown escape \\s, got: %v", err)
 	}
 
 	// 3. `put` and `close` are statically void (forbidden in value expressions).
 	for _, voidSrc := range []string{
-		"ch = inbox of number\nx = put ch 1\n",
-		"ch = inbox of number\nx = close ch\n",
-		"ch = inbox of number\nsay (put ch 1)\n",
-		"ch = inbox of number\nsay (close ch)\n",
+		"to start\n  ch = inbox of number\n  x = put ch 1\n  say x\nend\n",
+		"to start\n  ch = inbox of number\n  x = close ch\n  say x\nend\n",
+		"to start\n  ch = inbox of number\n  say (put ch 1)\nend\n",
+		"to start\n  ch = inbox of number\n  say (close ch)\nend\n",
 	} {
 		if _, err := ParseProgram(voidSrc); err == nil || !strings.Contains(err.Error(), "does not return a value") {
 			t.Fatalf("expected void TypeError for %q, got: %v", voidSrc, err)
@@ -1710,10 +1742,10 @@ res = swarm for each in range 1 2 -> step_a it
 
 	// 5. Internal stdlib primitives cannot be called directly from user code.
 	for _, privSrc := range []string{
-		"import network\nreq = network.http_request with url = \"http://127.0.0.1:1\"\nr = http_call req\n",
-		"x = rand_roll 1 6\n",
-		"import screen\nev = inbox of screen.event\nscreen_open screen.screen ev\n",
-		"import synth\nsynth_play synth.melody\n",
+		"import network\nto start\n  req = network.http_request with url = \"http://127.0.0.1:1\"\n  r = http_call req\n  say r\nend\n",
+		"to start\n  x = rand_roll 1 6\n  say x\nend\n",
+		"import screen\nto start\n  ev = inbox of screen.event\n  screen_open screen.screen ev\nend\n",
+		"import synth\nto start\n  synth_play synth.melody\nend\n",
 	} {
 		if _, err := ParseProgram(privSrc); err == nil || !strings.Contains(err.Error(), "cannot be called directly") {
 			t.Fatalf("expected internal built-in TypeError for %q, got: %v", privSrc, err)
@@ -1742,11 +1774,11 @@ func TestOneBasedIndexingAndListWithUpdates(t *testing.T) {
 		src     string
 		wantSub string
 	}{
-		{"x = 42\ny = update x 1 5\n", "'update <seq> <pos> <val>' requires a sequence"},
-		{"xs = sequence 10, 20\ny = xs with x = 5\n", "Cannot use 'with' on sequence"},
-		{"xs = sequence 10, 20\npos = \"1\"\ny = update xs pos 99\n", "Sequence position in 'update' must be a number"},
-		{"xs = sequence 10, 20\ny = update xs 1 \"bad\"\n", "Cannot assign text into sequence of number"},
-		{"def Seat = \"free\" | \"taken\"\nseats = sequence of Seat\ny = update seats 1 \"typo\"\n", "Value \"typo\" is not valid for sequence union \"Seat\""},
+		{"to start\n  x = 42\n  y = update x 1 5\n  say y\nend\n", "'update <seq> <pos> <val>' requires a sequence"},
+		{"to start\n  xs = sequence 10, 20\n  y = xs with x = 5\n  say y\nend\n", "Cannot use 'with' on sequence"},
+		{"to start\n  xs = sequence 10, 20\n  pos = \"1\"\n  y = update xs pos 99\n  say y\nend\n", "Sequence position in 'update' must be a number"},
+		{"to start\n  xs = sequence 10, 20\n  y = update xs 1 \"bad\"\n  say y\nend\n", "Cannot assign text into sequence of number"},
+		{"def Seat = \"free\" | \"taken\"\nto start\n  seats = sequence of Seat\n  y = update seats 1 \"typo\"\n  say y\nend\n", "Value \"typo\" is not valid for sequence union \"Seat\""},
 	}
 	for _, tc := range badTypes {
 		if _, err := ParseProgram(tc.src); err == nil || !strings.Contains(err.Error(), tc.wantSub) {
@@ -1936,7 +1968,7 @@ end
 
 	for _, tc := range negCases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := ParseProgram(tc.src)
+			_, err := ParseProgram(wrapDomainCase(tc.src))
 			if err == nil || !strings.Contains(err.Error(), tc.wantSub) {
 				t.Fatalf("expected error containing %q, got: %v", tc.wantSub, err)
 			}
@@ -2131,7 +2163,7 @@ x = rows as csv
 
 	for _, tc := range negCases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := ParseProgram(tc.src)
+			_, err := ParseProgram(wrapDomainCase(tc.src))
 			if err == nil || !strings.Contains(err.Error(), tc.wantSub) {
 				t.Fatalf("expected error containing %q, got: %v", tc.wantSub, err)
 			}
@@ -2181,10 +2213,13 @@ to describe_outcome out returns text
     if out is BookingRejected -> out.reason
 end
 
-p = Parent
-say p.child.label
-h = book_hall
-say describe_outcome h
+to start
+    p = Parent
+    say p.child.label
+    h = book_hall
+    say describe_outcome h
+end
+start
 
 test "top-down defs and unions work in any declaration order"
     p_t = Parent
@@ -2230,7 +2265,7 @@ end
 	}
 	for _, tc := range cycleCases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := ParseProgram(tc.src)
+			_, err := ParseProgram(wrapDomainCase(tc.src))
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("expected static TypeError containing %q, got: %v", tc.want, err)
 			}
@@ -2314,7 +2349,7 @@ end
 
 	for _, tc := range badCases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := ParseProgram(tc.src)
+			_, err := ParseProgram(wrapDomainCase(tc.src))
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("expected TypeError containing %q, got: %v", tc.want, err)
 			}
@@ -2325,11 +2360,14 @@ end
 func TestCallSiteParameterTypecheckAndReturnInference(t *testing.T) {
 	// 1. Wrong list element type passed to function using `sum`
 	badSumList := `
-to total prices
+to total prices returns number
   -> sum prices
 end
-bad = sequence "a", "b"
-say total bad
+to start
+  bad = sequence "a", "b"
+  say total bad
+end
+start
 `
 	if _, err := ParseProgram(badSumList); err == nil || !strings.Contains(err.Error(), "In call to 'total'") || !strings.Contains(err.Error(), "sum requires a list of numbers") {
 		t.Fatalf("expected call-site TypeError for total(list of text), got: %v", err)
@@ -2340,12 +2378,14 @@ say total bad
 def User
   name = ""
 end
-to sum_orders orders
+to sum_orders orders returns number
   matched = filter orders where it.amount > 0
   -> size matched
 end
-users = sequence of User
-say sum_orders users
+to start
+  users = sequence of User
+  say sum_orders users
+end
 `
 	if _, err := ParseProgram(badFieldInFn); err == nil || !strings.Contains(err.Error(), "In call to 'sum_orders'") || !strings.Contains(err.Error(), `has no field "amount"`) {
 		t.Fatalf("expected call-site TypeError for missing field 'amount', got: %v", err)
@@ -2353,7 +2393,7 @@ say sum_orders users
 
 	// 3. Wrong scalar type passed to arithmetic function
 	badScalar := `
-to add_ten x
+to add_ten x returns number
   -> x + 10
 end
 say add_ten "hello"
@@ -2367,13 +2407,15 @@ say add_ten "hello"
 def Order
   amount = 0
 end
-to make_orders n
+to make_orders n returns sequence of Order
   xs = sequence of Order
   xs = append xs (Order with amount = n)
   -> xs
 end
-orders = make_orders 42
-say (first orders).amnt
+to start
+  orders = make_orders 42
+  say (first orders).amnt
+end
 `
 	if _, err := ParseProgram(badReturnField); err == nil || !strings.Contains(err.Error(), `Order has no field "amnt"`) {
 		t.Fatalf("expected downstream field typo TypeError via return inference, got: %v", err)
@@ -2385,8 +2427,10 @@ to fib n returns number
   if n <= 1 -> n
   -> (fib (n - 1)) + (fib (n - 2))
 end
-res = fib 6
-say res + 1
+to start
+  res = fib 6
+  say res + 1
+end
 `
 	if _, err := ParseProgram(recSrc); err != nil {
 		t.Fatalf("expected recursive fib to typecheck cleanly, got: %v", err)
@@ -2513,7 +2557,7 @@ end
 		},
 		{
 			name:    "discarded return value of function call",
-			src:     "to add a b\n  -> a + b\nend\nadd 1 2\n",
+			src:     "to add a b returns number\n  -> a + b\nend\nadd 1 2\n",
 			wantSub: "Return value of 'add' is unused",
 		},
 		{
@@ -2555,7 +2599,7 @@ end
 
 	for _, tc := range negCases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := ParseProgram(tc.src)
+			_, err := ParseProgram(wrapDomainCase(tc.src))
 			if err == nil || !strings.Contains(err.Error(), tc.wantSub) {
 				t.Fatalf("expected error containing %q, got: %v", tc.wantSub, err)
 			}
@@ -2600,11 +2644,14 @@ end
 	mainSrc := `
 import "./mod.ease" as sol
 
-cfg = sol:load_cfg '{"port": 80}'
-r1  = sol:load_resp '{"port": 443}'
-r2  = sol:load_resp '{"msg": "offline"}'
+to start
+  cfg = sol:load_cfg '{"port": 80}'
+  r1  = sol:load_resp '{"port": 443}'
+  r2  = sol:load_resp '{"msg": "offline"}'
 
-say "{cfg.port}:{sol:unwrap_port r1}:{sol:unwrap_port r2}"
+  say "{cfg.port}:{sol:unwrap_port r1}:{sol:unwrap_port r2}"
+end
+start
 
 test "cross-module call-site as type and union"
     c = sol:load_cfg '{"port": 80}'
@@ -2638,8 +2685,10 @@ end
 	// Returned record type is mapped back to sol.Config so downstream field typos are caught statically.
 	badTypoSrc := `
 import "./mod.ease" as sol
-cfg = sol:load_cfg '{"port": 80}'
-say cfg.prot
+to start
+  cfg = sol:load_cfg '{"port": 80}'
+  say cfg.prot
+end
 `
 	if _, err := ParseProgramFromFile(badTypoSrc, mainPath); err == nil || !strings.Contains(err.Error(), `Config has no field "prot"`) {
 		t.Fatalf("expected static field typo error on returned sol.Config, got: %v", err)
@@ -2648,8 +2697,10 @@ say cfg.prot
 	// Returned union type is mapped back to sol.Resp so unnarrowed field access is caught statically.
 	badUnionFieldSrc := `
 import "./mod.ease" as sol
-r = sol:load_resp '{"port": 443}'
-say r.port
+to start
+  r = sol:load_resp '{"port": 443}'
+  say r.port
+end
 `
 	if _, err := ParseProgramFromFile(badUnionFieldSrc, mainPath); err == nil || !strings.Contains(err.Error(), "Cannot read field '.port'") {
 		t.Fatalf("expected static unnarrowed union field error on returned sol.Resp, got: %v", err)
@@ -2675,14 +2726,17 @@ end
 import screen
 import "./mod.ease" as sol
 
-lbl = screen.label with x = 10, y = 20, content = "SCORE", size = 18, color = "white"
-lbl2 = lbl with content = "SCORE: 10"
-labels = sequence of screen.label with
-    x = 0, y = 0, content = "HUD"
+to start
+  lbl = screen.label with x = 10, y = 20, content = "SCORE", size = 18, color = "white"
+  lbl2 = lbl with content = "SCORE: 10"
+  labels = sequence of screen.label with
+      x = 0, y = 0, content = "HUD"
+  end
+  labels2 = update labels with content = "HUD2"
+  cfg = sol.Config with port = 443, mode = "prod"
+  say "{lbl2.content}:{(first labels2).content}:{cfg.port}"
 end
-labels2 = update labels with content = "HUD2"
-cfg = sol.Config with port = 443, mode = "prod"
-say "{lbl2.content}:{(first labels2).content}:{cfg.port}"
+start
 `
 	if _, err := ParseProgramFromFile(happySrc, mainPath); err != nil {
 		t.Fatalf("expected valid qualified with/list-with to pass, got: %v", err)
@@ -2696,42 +2750,42 @@ say "{lbl2.content}:{(first labels2).content}:{cfg.port}"
 	}{
 		{
 			name:    "screen.label unknown field text",
-			src:     "import screen\nlbl = screen.label with text = \"SCORE\"\n",
+			src:     "import screen\nto start\n    lbl = screen.label with text = \"SCORE\"\n    say lbl.content\nend\n",
 			wantSub: `screen.label has no field "text"`,
 		},
 		{
 			name:    "variable of screen.label unknown field text",
-			src:     "import screen\nlbl = screen.label with content = \"A\"\nlbl2 = lbl with text = \"B\"\n",
+			src:     "import screen\nto start\n    lbl = screen.label with content = \"A\"\n    lbl2 = lbl with text = \"B\"\n    say lbl2.content\nend\n",
 			wantSub: `screen.label has no field "text"`,
 		},
 		{
 			name:    "list as screen.label with unknown field text",
-			src:     "import screen\nxs = sequence of screen.label with\n    text = \"SCORE\"\nend\n",
+			src:     "import screen\nto start\n    xs = sequence of screen.label with\n        text = \"SCORE\"\n    end\n    say size xs\nend\n",
 			wantSub: `screen.label has no field "text"`,
 		},
 		{
 			name:    "update on list of screen.label unknown field text",
-			src:     "import screen\nxs = sequence of screen.label\nys = update xs with text = \"SCORE\"\n",
+			src:     "import screen\nto start\n    xs = sequence of screen.label\n    ys = update xs with text = \"SCORE\"\n    say size ys\nend\n",
 			wantSub: `screen.label has no field "text"`,
 		},
 		{
 			name:    "bare with on list of screen.label rejected",
-			src:     "import screen\nxs = sequence of screen.label\nys = xs with content = \"SCORE\"\n",
+			src:     "import screen\nto start\n    xs = sequence of screen.label\n    ys = xs with content = \"SCORE\"\n    say size ys\nend\n",
 			wantSub: `Cannot use 'with' on sequence`,
 		},
 		{
 			name:    "screen.label wrong field value type",
-			src:     "import screen\nlbl = screen.label with size = \"big\"\n",
+			src:     "import screen\nto start\n    lbl = screen.label with size = \"big\"\n    say lbl.content\nend\n",
 			wantSub: `Field 'screen.label.size' expected number, got text`,
 		},
 		{
 			name:    "module sol.Config unknown field typo",
-			src:     "import \"./mod.ease\" as sol\ncfg = sol.Config with typo = 1\n",
+			src:     "import \"./mod.ease\" as sol\nto start\n    cfg = sol.Config with typo = 1\n    say cfg.port\nend\n",
 			wantSub: `sol.Config has no field "typo"`,
 		},
 		{
 			name:    "module sol.Config invalid inline union literal",
-			src:     "import \"./mod.ease\" as sol\ncfg = sol.Config with mode = \"staging\"\n",
+			src:     "import \"./mod.ease\" as sol\nto start\n    cfg = sol.Config with mode = \"staging\"\n    say cfg.port\nend\n",
 			wantSub: `Invalid value "staging" for sol.Config.mode`,
 		},
 	}
@@ -2793,7 +2847,7 @@ func TestUnclosedCheckInsideFunctionDiagnosticHint(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := ParseProgram(tc.src)
+			_, err := ParseProgram(wrapDomainCase(tc.src))
 			if err == nil {
 				t.Fatalf("expected SyntaxError, got nil")
 			}
@@ -2909,7 +2963,7 @@ end
 		},
 		{
 			name:     "item5 list field access with untyped function param",
-			src:      "to bump slots slot_idx\n  -> slots.slot_idx\nend\nxs = sequence 10, 20\nsay bump xs 1\n",
+			src:      "to bump slots slot_idx returns number\n  -> slots.slot_idx\nend\nto start\n  xs = sequence 10, 20\n  say bump xs 1\nend\n",
 			wantSubs: []string{"TypeError", "Cannot access field '.slot_idx' on a list"},
 		},
 		{
@@ -2951,7 +3005,7 @@ end
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := ParseProgram(tc.src)
+			_, err := ParseProgram(wrapDomainCase(tc.src))
 			if err == nil {
 				t.Fatalf("expected error, got nil")
 			}
@@ -3080,7 +3134,7 @@ end
 
 	for _, tc := range negCases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := ParseProgram(tc.src)
+			_, err := ParseProgram(wrapDomainCase(tc.src))
 			if err == nil {
 				t.Fatalf("expected error, got nil")
 			}
@@ -3230,7 +3284,7 @@ end
 
 	for _, tc := range negCases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := ParseProgram(tc.src)
+			_, err := ParseProgram(wrapDomainCase(tc.src))
 			if err == nil {
 				t.Fatalf("expected error, got nil")
 			}
@@ -3282,18 +3336,21 @@ to fact n returns number
     -> n * (fact (n - 1))
 end
 
-say add 2 3
-say greet "ada"
-b = make_block 1 2
-say b.x
-say inspect_move 1
-bs_in = sequence of block with
-    x = 1, y = 2
+to start
+    say add 2 3
+    say greet "ada"
+    b = make_block 1 2
+    say b.x
+    say inspect_move 1
+    bs_in = sequence of block with
+        x = 1, y = 2
+    end
+    moved = move_blocks bs_in 3
+    say (first moved).x
+    say size empty_blocks
+    say fact 4
 end
-moved = move_blocks bs_in 3
-say (first moved).x
-say size empty_blocks
-say fact 4
+start
 `,
 		},
 		{
@@ -3304,8 +3361,11 @@ import screen
 to make_box returns screen.box
     -> screen.box with x = 1, y = 2, width = 10, height = 10
 end
-bx = make_box
-say bx.width
+to start
+    bx = make_box
+    say bx.width
+end
+start
 `,
 		},
 	}
@@ -3335,8 +3395,11 @@ end
 		t.Fatalf("write module: %v", err)
 	}
 	mainSrc := `import "./items.ease" as items
-xs = items:get_items
-say (first xs).name
+to start
+    xs = items:get_items
+    say (first xs).name
+end
+start
 `
 	if _, err := ParseProgramFromFile(mainSrc, filepath.Join(tmpDir, "main.ease")); err != nil {
 		t.Fatalf("cross-module as list of Item failed: %v", err)
@@ -3396,7 +3459,7 @@ say (first xs).name
 
 	for _, tc := range negCases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := ParseProgram(tc.src)
+			_, err := ParseProgram(wrapDomainCase(tc.src))
 			if err == nil {
 				t.Fatalf("expected error, got nil")
 			}
@@ -3457,10 +3520,13 @@ to set_status w s returns job
     -> w with status = s, named = s
 end
 
-st = "closed" as status_kind
-j = set_status job st
-say read_a
-say j.status
+to start
+    st = "closed" as status_kind
+    j = set_status job st
+    say read_a
+    say j.status
+end
+start
 `
 	for _, tc := range posCases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -3537,12 +3603,12 @@ say j.status
 		},
 		{
 			name:     "arrow stop at top level rejected",
-			src:      "if 1 is 1 -> stop\n",
+			src:      "step \"s\"\n  if 1 is 1 -> stop\nend\n",
 			wantSubs: []string{"TypeError", "'-> stop' can only be used inside a 'loop', 'for each in', or 'take' block"},
 		},
 		{
 			name:     "arrow end at top level rejected",
-			src:      "if 1 is 1 -> end\n",
+			src:      "step \"s\"\n  if 1 is 1 -> end\nend\n",
 			wantSubs: []string{"TypeError", "'-> end' can only be used inside a void 'to' procedure"},
 		},
 		{
@@ -3594,7 +3660,7 @@ say j.status
 
 	for _, tc := range negCases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := ParseProgram(tc.src)
+			_, err := ParseProgram(wrapDomainCase(tc.src))
 			if err == nil {
 				t.Fatalf("expected error, got nil")
 			}
@@ -3625,24 +3691,27 @@ to first_x xs returns number
     -> 0
 end
 
-bs = sequence of block with
-    col = 2, row = 3
-end
-cols = for each in bs -> it.col
-doubled = for each in range 1 5 -> it * 2
-swarmed = swarm for each in range 1 4 -> it * 3
-filtered_boxes = for each in (filter bs where it.row >= 1) -> screen.box with
-    x = it.col
-    y = it.row
-    width = 10
-    height = 10
-end
-helper_boxes = for each in bs -> make_box it
-empty_boxes = for each in (sequence of block) -> make_box it
-cols_only = for each in bs -> it.col
-chained = for each in cols_only -> it + 1
+to start
+    bs = sequence of block with
+        col = 2, row = 3
+    end
+    cols = for each in bs -> it.col
+    doubled = for each in range 1 5 -> it * 2
+    swarmed = swarm for each in range 1 4 -> it * 3
+    filtered_boxes = for each in (filter bs where it.row >= 1) -> screen.box with
+        x = it.col
+        y = it.row
+        width = 10
+        height = 10
+    end
+    helper_boxes = for each in bs -> make_box it
+    empty_boxes = for each in (sequence of block) -> make_box it
+    cols_only = for each in bs -> it.col
+    chained = for each in cols_only -> it + 1
 
-say first cols + first doubled + first swarmed + (first filtered_boxes).x + (first helper_boxes).x + (size empty_boxes) + first chained + (first_x bs)
+    say first cols + first doubled + first swarmed + (first filtered_boxes).x + (first helper_boxes).x + (size empty_boxes) + first chained + (first_x bs)
+end
+start
 `
 	if _, err := ParseProgram(src); err != nil {
 		t.Fatalf("expected valid projection program, got error:\n%v", err)
@@ -3656,18 +3725,20 @@ def task
     status = "open" | "done"
 end
 
-tasks = sequence of task with
-    id = 1, status = "done"
-    id = 2, status = "open"
-end
-
 to check_done ts returns text
     if none ts where it.status is not "done" -> "all_done"
     if any ts where it.status is "open" and it.id is 2 -> "has_open_2"
     -> "other"
 end
 
-say check_done tasks
+to start
+    tasks = sequence of task with
+        id = 1, status = "done"
+        id = 2, status = "open"
+    end
+    say check_done tasks
+end
+start
 
 test "quantifier assertions"
     tasks = sequence of task with
@@ -3713,7 +3784,7 @@ end
 
 	for _, tc := range negCases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := ParseProgram(tc.src)
+			_, err := ParseProgram(wrapDomainCase(tc.src))
 			if err == nil {
 				t.Fatalf("expected error, got nil")
 			}
@@ -3821,7 +3892,7 @@ end
 
 	for _, tc := range negCases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := ParseProgram(tc.src)
+			_, err := ParseProgram(wrapDomainCase(tc.src))
 			if err == nil {
 				t.Fatalf("expected error, got nil")
 			}
@@ -4091,7 +4162,7 @@ end
 
 	for _, tc := range negCases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := ParseProgram(tc.src)
+			_, err := ParseProgram(wrapDomainCase(tc.src))
 			if err == nil {
 				t.Fatalf("expected error, got nil")
 			}
@@ -4137,7 +4208,7 @@ say out
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := ParseProgram(tc.src)
+			_, err := ParseProgram(wrapDomainCase(tc.src))
 			if err == nil {
 				t.Fatalf("expected TypeError for non-flat %s, got nil", tc.name)
 			}
@@ -4239,11 +4310,14 @@ to update_col g row_idx val returns grid of number
 	-> update g2 1 y (cur + 1)
 end
 
-g1 = build_custom_grid 1 1 3
-g2 = build_lit_grid 4
-m = build_custom_map 1 9
-g3 = update_col g1 1 10
-say "{get g1 2 2}|{get g2 1 1}|{get m "k_1"}|{get g3 1 2}"
+to start
+  g1 = build_custom_grid 1 1 3
+  g2 = build_lit_grid 4
+  m = build_custom_map 1 9
+  g3 = update_col g1 1 10
+  say "{get g1 2 2}|{get g2 1 1}|{get m "k_1"}|{get g3 1 2}"
+end
+start
 `
 	var unusedOut bytes.Buffer
 	if _, err := EvalProgram(unusedSrc, &unusedOut); err != nil {
@@ -4274,11 +4348,14 @@ to par_step_direct g returns grid of number
 	-> res
 end
 
-g0 = grid width 2 height 2 of 5
-g1 = par_step_inline g0
-g2 = par_step_block g0
-g3 = par_step_direct g0
-say "{get g1 2 2}|{get g2 2 2}|{get g3 2 2}"
+to start
+  g0 = grid width 2 height 2 of 5
+  g1 = par_step_inline g0
+  g2 = par_step_block g0
+  g3 = par_step_direct g0
+  say "{get g1 2 2}|{get g2 2 2}|{get g3 2 2}"
+end
+start
 `
 	var swarmOut bytes.Buffer
 	if _, err := EvalProgram(swarmPosSrc, &swarmOut); err != nil {
@@ -4298,8 +4375,11 @@ say "{get g1 2 2}|{get g2 2 2}|{get g3 2 2}"
 	res = swarm for each in g -> it.value + 1
 	-> res
 end
-g1 = par_step (sequence 1, 2, 3)
-say g1
+to start
+	g1 = par_step (sequence 1, 2, 3)
+	say g1
+end
+start
 `,
 		},
 		{
@@ -4308,8 +4388,11 @@ say g1
 	res = swarm for each in g -> it.value + 1
 	-> res
 end
-g1 = par_step (grid width 2 height 2 of "text")
-say g1
+to start
+	g1 = par_step (grid width 2 height 2 of "text")
+	say g1
+end
+start
 `,
 		},
 	}
@@ -4355,8 +4438,10 @@ to swarm_probe x returns number
 	%s
 end
 
-out = swarm for each in range 1 2 -> swarm_probe it
-say out
+to start
+	out = swarm for each in range 1 2 -> swarm_probe it
+	say out
+end
 `, strings.ReplaceAll(tc.body, "(spawn_helper it)", "(spawn_helper x)"))
 		if _, err := EvalProgram(src, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "TypeError") || !strings.Contains(err.Error(), "because it uses 'spawn'") {
 			t.Fatalf("exprContainsSpawn (%s): expected TypeError mentioning \"because it uses 'spawn'\", got: %v", tc.name, err)
@@ -4365,7 +4450,7 @@ say out
 }
 
 func TestHermeticTestBlocksAndImports(t *testing.T) {
-	// 1. Static TypeError negative cases: top-level script variable accessed inside `test`
+	// 1. Static TypeError negative cases: step variable accessed inside `test`
 	negCases := []struct {
 		name    string
 		src     string
@@ -4373,49 +4458,59 @@ func TestHermeticTestBlocksAndImports(t *testing.T) {
 	}{
 		{
 			name: "direct read in expect",
-			src: `x = 10
+			src: `step "setup"
+    x = 10
+end
 test "reads x"
     expect x is 10
 end
 `,
-			wantSub: `Cannot access top-level script variable "x" inside a 'test' block`,
+			wantSub: `Cannot access step variable "x" inside a 'test' block`,
 		},
 		{
 			name: "string interpolation in expect",
-			src: `name = "Ada"
+			src: `step "setup"
+    name = "Ada"
+end
 test "interpolates name"
     expect "{name}" is "Ada"
 end
 `,
-			wantSub: `Cannot access top-level script variable "name" inside a 'test' block`,
+			wantSub: `Cannot access step variable "name" inside a 'test' block`,
 		},
 		{
 			name: "container access in expect",
-			src: `xs = sequence 1, 2
+			src: `step "setup"
+    xs = sequence 1, 2
+end
 test "reads xs"
     expect first xs is 1
 end
 `,
-			wantSub: `Cannot access top-level script variable "xs" inside a 'test' block`,
+			wantSub: `Cannot access step variable "xs" inside a 'test' block`,
 		},
 		{
-			name: "reassignment reading uninitialized top-level var",
-			src: `x = 10
+			name: "reassignment reading uninitialized step var",
+			src: `step "setup"
+    x = 10
+end
 test "mutates x"
     x = x + 1
     expect x is 11
 end
 `,
-			wantSub: `Cannot access top-level script variable "x" inside a 'test' block`,
+			wantSub: `Cannot access step variable "x" inside a 'test' block`,
 		},
 		{
 			name: "access inside is error expression",
-			src: `x = 10
+			src: `step "setup"
+    x = 10
+end
 test "reads x in is error"
     expect x is error
 end
 `,
-			wantSub: `Cannot access top-level script variable "x" inside a 'test' block`,
+			wantSub: `Cannot access step variable "x" inside a 'test' block`,
 		},
 	}
 	for _, tc := range negCases {
@@ -4438,9 +4533,6 @@ to add_base n returns number
     -> n + base
 end
 
-x = 10
-say x
-
 test "hermetic test allows defs, functions, modules, and local shadowing"
     expect base is 10
     expect add_base 5 is 15
@@ -4462,8 +4554,13 @@ end
 	// 3a. Hermetic runtime in RunChecks: top-level side effects / system:exit / div-by-zero are NOT executed
 	hermeticRunSrc := `import system
 
+to crash
+    boom = 1 / 0
+    say boom
+end
+
 say "SIDE_EFFECT"
-boom = 1 / 0
+crash
 system:exit "CLI requires args"
 
 to double n returns number
@@ -4591,7 +4688,7 @@ end
 
 	for _, tc := range rejectCases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := ParseProgram(tc.src)
+			_, err := ParseProgram(wrapDomainCase(tc.src))
 			if err == nil {
 				t.Fatalf("expected TypeError, got nil")
 			}

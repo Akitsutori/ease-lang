@@ -2,5 +2,7 @@
 def Box
     ch = inbox of number
 end
-s = set (Box with ch = inbox of number)
-say size s
+to run_case
+    s = set (Box with ch = inbox of number)
+    say size s
+end

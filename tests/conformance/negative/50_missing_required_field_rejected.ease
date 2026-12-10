@@ -6,4 +6,6 @@ def Money
     currency = "EUR" | "USD"
 end
 
-m = Money with currency = "USD"
+to run_case
+    m = Money with currency = "USD"
+end

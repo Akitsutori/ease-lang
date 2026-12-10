@@ -380,6 +380,51 @@ func (p *Parser) parseProgram() (*Program, error) {
 				)
 			}
 		}
+	} else if !p.allowTopLevelStatements {
+		for _, st := range prog.Body {
+			switch s := st.(type) {
+			case *ConstDeclStmt, *SayStmt, *ExprStmt, *ReturnStmt, *LoopStopStmt, *VoidReturnStmt:
+				continue
+			case *AssignStmt:
+				return nil, newError(
+					"SyntaxError",
+					s.Line,
+					s.Col,
+					p.source,
+					fmt.Sprintf("Top-level variable assignment %q is not allowed", s.Name),
+					fmt.Sprintf("Use 'def %s = ...' for a pure constant, or move local variables inside a 'to ... end' procedure or 'step \"...\" ... end' runbook.", s.Name),
+				)
+			case *CheckGuardStmt, *LoopStmt, *MatchStmt, *TakeStmt:
+				line, col := st.Pos()
+				return nil, newError(
+					"SyntaxError",
+					line,
+					col,
+					p.source,
+					"Top-level control flow is not allowed",
+					"Move control flow inside a 'to ... end' procedure (and call it at top level) or a 'step \"...\" ... end' runbook.",
+				)
+			case *SpawnStmt:
+				return nil, newError(
+					"SyntaxError",
+					s.Line,
+					s.Col,
+					p.source,
+					"Top-level 'spawn' is not allowed",
+					"Move 'spawn' inside a 'to ... end' procedure or 'step \"...\" ... end' runbook.",
+				)
+			default:
+				line, col := st.Pos()
+				return nil, newError(
+					"SyntaxError",
+					line,
+					col,
+					p.source,
+					"Statement is not allowed at top level",
+					"Move statements inside a 'to ... end' procedure or 'step \"...\" ... end' runbook.",
+				)
+			}
+		}
 	}
 
 	p.resolveDefTextPatterns(prog)

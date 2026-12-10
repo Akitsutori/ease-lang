@@ -214,12 +214,16 @@ end
 # ==============================================================================
 # Runnable Entrypoint (`ease examples/showcase.ease`)
 # ==============================================================================
-ada = account with name = "Ada", role = "admin", points = 50
-announce "greet" (greet ada)
-announce "math" "sum_squares(1..5) = {sum_squares (range 1 5)}, with_tax(100) = {with_tax 100}"
+to start
+    ada = account with name = "Ada", role = "admin", points = 50
+    announce "greet" (greet ada)
+    announce "math" "sum_squares(1..5) = {sum_squares (range 1 5)}, with_tax(100) = {with_tax 100}"
 
-jobs = inbox of number
-spawn collect_jobs jobs
-put jobs 7
-put jobs 13
-close jobs
+    jobs = inbox of number
+    spawn collect_jobs jobs
+    put jobs 7
+    put jobs 13
+    close jobs
+end
+
+start

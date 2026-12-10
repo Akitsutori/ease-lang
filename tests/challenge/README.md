@@ -47,17 +47,18 @@ uv run --directory tests/challenge --offline python run_challenge.py `
   --tag iter1_llms_fix `
   --llama-bin <path-to-llama-server> `
   --hf-home <path-to-hf-cache> `
-  --models "unsloth/gemma-4-12b-it-GGUF:Q5_K_M,unsloth/gemma-4-E4B-it-GGUF:BF16,unsloth/gemma-4-26B-A4B-it-GGUF:UD-IQ4_XS,unsloth/Qwen3.8-27B-GGUF:UD-IQ4_XS" `
+  --models "unsloth/gemma-4-12b-it-GGUF:Q5_K_M,unsloth/gemma-4-E4B-it-GGUF:BF16,unsloth/gemma-4-26B-A4B-it-GGUF:UD-IQ4_XS,unsloth/Qwen3.8-27B-GGUF:UD-IQ4_XS,unsloth/Ministral-3-14B-Reasoning-2512-GGUF:Q5_K_M" `
   --budgets "256,512" `
   --trials 2 `
   --ctx-size 10240
 ```
 
-Verified model IDs for the 4-model suite (fits in 16 GB VRAM):
+Verified model IDs for the 5-model suite (fits in 16 GB VRAM):
 - `unsloth/gemma-4-12b-it-GGUF:Q5_K_M`
 - `unsloth/gemma-4-E4B-it-GGUF:BF16`
 - `unsloth/gemma-4-26B-A4B-it-GGUF:UD-IQ4_XS`
 - `unsloth/Qwen3.8-27B-GGUF:UD-IQ4_XS`
+- `unsloth/Ministral-3-14B-Reasoning-2512-GGUF:Q5_K_M`
 
 ### 3. Python Control Group (Ceiling Baseline without `llms.txt`)
 
@@ -67,7 +68,7 @@ uv run --directory tests/challenge --offline python run_challenge.py `
   --lang python `
   --llama-bin <path-to-llama-server> `
   --hf-home <path-to-hf-cache> `
-  --models "unsloth/gemma-4-12b-it-GGUF:Q5_K_M,unsloth/gemma-4-E4B-it-GGUF:BF16,unsloth/gemma-4-26B-A4B-it-GGUF:UD-IQ4_XS,unsloth/Qwen3.8-27B-GGUF:UD-IQ4_XS" `
+  --models "unsloth/gemma-4-12b-it-GGUF:Q5_K_M,unsloth/gemma-4-E4B-it-GGUF:BF16,unsloth/gemma-4-26B-A4B-it-GGUF:UD-IQ4_XS,unsloth/Qwen3.8-27B-GGUF:UD-IQ4_XS,unsloth/Ministral-3-14B-Reasoning-2512-GGUF:Q5_K_M" `
   --budgets "256,512" `
   --trials 2 `
   --ctx-size 10240

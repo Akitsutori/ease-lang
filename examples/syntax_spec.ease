@@ -7,9 +7,13 @@ import network
 
 # 1. Variablen, Konstanten & String-Interpolation
 def pi = 3.14
-counter = 10
-counter = counter + 5
-greeting = "Hallo \{Ease\}: {counter}"
+
+to start
+    counter = 10
+    counter = counter + 5
+    greeting = "Hallo \{Ease\}: {counter}"
+    say greeting
+end
 
 # 2. Funktionen (ohne Kommas!)
 to add a b returns number

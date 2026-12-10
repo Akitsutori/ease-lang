@@ -42,12 +42,12 @@ end
 		},
 		{
 			name:    "non-hashable map value cannot become a bag",
-			src:     "def Holder\n    box = inbox of number\nend\nm = map of Holder by text\nb = m as bag\n",
+			src:     "def Holder\n    box = inbox of number\nend\nto start\n    m = map of Holder by text\n    b = m as bag\n    say size b\nend\n",
 			wantSub: "non-hashable inbox field",
 		},
 		{
 			name:    "non-hashable map value cannot become a set",
-			src:     "def Holder\n    box = inbox of number\nend\nm = map of Holder by text\ns = m as set\n",
+			src:     "def Holder\n    box = inbox of number\nend\nto start\n    m = map of Holder by text\n    s = m as set\n    say size s\nend\n",
 			wantSub: "non-hashable inbox field",
 		},
 	}

@@ -1,4 +1,6 @@
 # expect: SyntaxError: Scalar 'sequence' cannot start on a new line
-xs = sequence
-    1, 2
+to run_case
+    xs = sequence
+        1, 2
+    end
 end

@@ -94,14 +94,18 @@ test "all clinic arrivals finish consultation with valid rooms and durations"
     expect avg durations >= 5
 end
 
-patients = sequence of patient with
-    id = 101, name = "Aria",  symptom = "routine"
-    id = 102, name = "Noah",  symptom = "urgent"
-    id = 103, name = "Elena", symptom = "routine"
-    id = 104, name = "Marco", symptom = "urgent"
+to start
+    patients = sequence of patient with
+        id = 101, name = "Aria",  symptom = "routine"
+        id = 102, name = "Noah",  symptom = "urgent"
+        id = 103, name = "Elena", symptom = "routine"
+        id = 104, name = "Marco", symptom = "urgent"
+    end
+
+    results = simulate_clinic patients
+    for each in results
+        say "[#{it.patient_id}] {it.doctor} treated patient in {it.room} ({it.minutes}m)"
+    end
 end
 
-results = simulate_clinic patients
-for each in results
-    say "[#{it.patient_id}] {it.doctor} treated patient in {it.room} ({it.minutes}m)"
-end
+start

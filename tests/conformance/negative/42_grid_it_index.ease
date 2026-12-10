@@ -1,3 +1,5 @@
 # expect: TypeError: 'it.index' is not available on grids
-g = grid width 2 height 2 of 0
-xs = for each in g -> it.index
+to run_case
+    g = grid width 2 height 2 of 0
+    xs = for each in g -> it.index
+end

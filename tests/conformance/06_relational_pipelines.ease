@@ -17,34 +17,6 @@ to make_badge t returns badge
     -> badge with label = "{t.id}:{t.prio}"
 end
 
-tasks = sequence of task with
-    id = 3, prio = "low", pts = 10
-    id = 1, prio = "urgent", pts = 30
-    id = 2, prio = "urgent", pts = 50
-    id = 4, prio = "normal", pts = 20
-end
-
-multi_filtered = filter tasks where
-    it.pts >= 20
-    it.prio is not "normal"
-end
-
-boosted = update tasks where it.prio is "low" with pts = it.pts + 15
-ordered = sort boosted by it.prio, -it.pts, it.id
-
-doubled = for each in range 1 3 -> it * 2
-badges = for each in ordered -> make_badge it
-boxes = for each in (filter ordered where it.pts >= 25) -> badge with
-    label = "#{it.index}:{it.id}"
-end
-empty_proj = for each in (sequence of task) -> it.id
-
-div_pair = sequence 2, 0
-short_circuit_ok = "no"
-if any div_pair where (10 / it) is 5 and none tasks where it.pts < 0
-    short_circuit_ok = "yes"
-end
-
 test "relational pipelines: where, update, sort by, loop ->, any/none"
     tasks = sequence of task with
         id = 3, prio = "low", pts = 10
@@ -90,4 +62,25 @@ test "relational pipelines: where, update, sort by, loop ->, any/none"
     expect none tasks where it.pts > 100
 end
 
-say "{(first ordered).id}|{(get ordered 4).pts}|{(first badges).label}|{(first boxes).label}|{short_circuit_ok}"
+to start
+    tasks = sequence of task with
+        id = 3, prio = "low", pts = 10
+        id = 1, prio = "urgent", pts = 30
+        id = 2, prio = "urgent", pts = 50
+        id = 4, prio = "normal", pts = 20
+    end
+    boosted = update tasks where it.prio is "low" with pts = it.pts + 15
+    ordered = sort boosted by it.prio, -it.pts, it.id
+    badges = for each in ordered -> make_badge it
+    boxes = for each in (filter ordered where it.pts >= 25) -> badge with
+        label = "#{it.index}:{it.id}"
+    end
+    div_pair = sequence 2, 0
+    short_circuit_ok = "no"
+    if any div_pair where (10 / it) is 5 and none tasks where it.pts < 0
+        short_circuit_ok = "yes"
+    end
+    say "{(first ordered).id}|{(get ordered 4).pts}|{(first badges).label}|{(first boxes).label}|{short_circuit_ok}"
+end
+
+start

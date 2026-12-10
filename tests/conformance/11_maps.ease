@@ -32,35 +32,6 @@ to route_map cmd returns map of number by text
     -> res
 end
 
-# Contextual `by` stays valid as variable name
-by = 10
-
-empty_m = map of number by text
-scores = map of number by text
-    "Ada" -> 10
-    "Bob" -> 25
-end
-
-s2 = insert scores "Cy" 30
-s3 = update s2 "Ada" 12
-s4 = exclude s3 "Bob"
-extra = map of number by text
-    "Dan" -> 40
-end
-merged = merge s4 extra
-
-# Order-independent equality
-rev = map of number by text
-    "Bob" -> 25
-    "Ada" -> 10
-end
-
-# JSON <-> map bridge + true/false union roundtrip
-raw_flags = '{"dark": true, "beta": false}'
-parsed_flags = raw_flags as json
-flags = parsed_flags as map of Flag by text
-flags_json = flags as json
-
 test "maps_core"
     by = 10
     empty_m = map of number by text

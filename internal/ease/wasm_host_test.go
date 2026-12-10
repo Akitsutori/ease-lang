@@ -130,23 +130,26 @@ func TestWasmExeCOWAndUTF8Parity(t *testing.T) {
 
 	t.Run("cow_aliasing_and_linear_scaling", func(t *testing.T) {
 		src := `
-base = sequence 10, 20
-b1 = append base 30
-b2 = append base 40
+to start
+    base = sequence 10, 20
+    b1 = append base 30
+    b2 = append base 40
 
-r = range 1 3
-r1 = append r 99
-s = slice r1 1 2
-s1 = append s 77
+    r = range 1 3
+    r1 = append r 99
+    s = slice r1 1 2
+    s1 = append s 77
 
-xs = sequence of number
-for each in (range 1 5000)
-  xs = append xs it
+    xs = sequence of number
+    for each in (range 1 5000)
+      xs = append xs it
+    end
+
+    say "{size base}|{last base}|{size b1}|{last b1}|{size b2}|{last b2}"
+    say "{size r}|{last r}|{size r1}|{last r1}|{size s}|{last s}|{size s1}|{last s1}"
+    say "{size xs}|{first xs}|{last xs}|{sum xs}"
 end
-
-say "{size base}|{last base}|{size b1}|{last b1}|{size b2}|{last b2}"
-say "{size r}|{last r}|{size r1}|{last r1}|{size s}|{last s}|{size s1}|{last s1}"
-say "{size xs}|{first xs}|{last xs}|{sum xs}"
+start
 `
 		var interpOut bytes.Buffer
 		if _, err := EvalProgram(src, &interpOut); err != nil {
@@ -178,13 +181,16 @@ say "{size xs}|{first xs}|{last xs}|{sum xs}"
 
 	t.Run("utf8_runes_parity", func(t *testing.T) {
 		src := `
-txt = "äöü€👍!"
-empty = ""
-fb1 = get txt 99 or "?"
-fb2 = first empty or "empty"
-say "{size txt}|{first txt}|{last txt}|{get txt 4}|{get txt 5}"
-say "{fb1}|{fb2}"
-say "{slice txt 2 5}|{slice txt -3 2}|{slice txt 5 99}|{slice txt 4 2}"
+to start
+    txt = "äöü€👍!"
+    empty = ""
+    fb1 = get txt 99 or "?"
+    fb2 = first empty or "empty"
+    say "{size txt}|{first txt}|{last txt}|{get txt 4}|{get txt 5}"
+    say "{fb1}|{fb2}"
+    say "{slice txt 2 5}|{slice txt -3 2}|{slice txt 5 99}|{slice txt 4 2}"
+end
+start
 `
 		var interpOut bytes.Buffer
 		if _, err := EvalProgram(src, &interpOut); err != nil {
@@ -221,11 +227,11 @@ say "{slice txt 2 5}|{slice txt -3 2}|{slice txt 5 99}|{slice txt 4 2}"
 		}{
 			{
 				name: "oob_without_or",
-				src:  "txt = \"äöü\"\nsay (get txt 0)\n",
+				src:  "to start\n  txt = \"äöü\"\n  say (get txt 0)\nend\nstart\n",
 			},
 			{
 				name: "non_integer_with_or",
-				src:  "txt = \"äöü\"\nsay (get txt 1.5 or \"?\")\n",
+				src:  "to start\n  txt = \"äöü\"\n  say (get txt 1.5 or \"?\")\nend\nstart\n",
 			},
 		}
 		for _, tc := range trapCases {
@@ -260,12 +266,15 @@ func TestWasmExeSystemFileIOAndMaps(t *testing.T) {
 		src := `
 import system
 
-raw_port = get system.environment "APP_PORT" or "8080"
-port = raw_port as number or 8080
-region = get system.environment "REGION" or "none"
-filtered = filter system.environment where it.key is "REGION"
-joined = join system.arguments ","
-say "{size system.arguments}|{joined}|{port}|{region}|{size filtered}"
+to start
+    raw_port = get system.environment "APP_PORT" or "8080"
+    port = raw_port as number or 8080
+    region = get system.environment "REGION" or "none"
+    filtered = filter system.environment where it.key is "REGION"
+    joined = join system.arguments ","
+    say "{size system.arguments}|{joined}|{port}|{region}|{size filtered}"
+end
+start
 `
 		outExe := filepath.Join(tmpDir, "sys_args_env"+ext)
 		if bErr := BuildWasmExeFromFile(src, "", outExe); bErr != nil {
@@ -348,9 +357,12 @@ say "{size system.arguments}|{joined}|{port}|{region}|{size filtered}"
 	t.Run("system_run_with_stdin_and_env", func(t *testing.T) {
 		childSrc := `
 import system
-line = ask ""
-val = get system.environment "CHILD_VAR" or "missing"
-say "{line}:{val}"
+to start
+    line = ask ""
+    val = get system.environment "CHILD_VAR" or "missing"
+    say "{line}:{val}"
+end
+start
 `
 		childExe := filepath.Join(tmpDir, "child_echo"+ext)
 		if err := BuildWasmExeFromFile(childSrc, "", childExe); err != nil {
@@ -360,13 +372,16 @@ say "{line}:{val}"
 		parentSrc := `
 import system
 
-prog = get system.arguments 1
-env_m = map of text by text
-  "CHILD_VAR" -> "from_parent"
+to start
+    prog = get system.arguments 1
+    env_m = map of text by text
+      "CHILD_VAR" -> "from_parent"
+    end
+    cmd = system.command with program = prog, stdin = "ping\n", env = env_m
+    rep = system:run cmd
+    say "{rep.code}|{trim rep.stdout}|{rep.stderr}"
 end
-cmd = system.command with program = prog, stdin = "ping\n", env = env_m
-rep = system:run cmd
-say "{rep.code}|{trim rep.stdout}|{rep.stderr}"
+start
 `
 		parentExe := filepath.Join(tmpDir, "parent_runner"+ext)
 		if err := BuildWasmExeFromFile(parentSrc, "", parentExe); err != nil {
@@ -393,22 +408,25 @@ say "{rep.code}|{trim rep.stdout}|{rep.stderr}"
 		src := `
 import system
 
-name = ask "Name?"
-save "` + txtPath + `" "hello {name}"
-loaded_txt = load "` + txtPath + `"
+to start
+    name = ask "Name?"
+    save "` + txtPath + `" "hello {name}"
+    loaded_txt = load "` + txtPath + `"
 
-raw_bytes = sequence 65, 66, 67
-save "` + binPath + `" raw_bytes as bytes
-loaded_bytes = load "` + binPath + `" as bytes
+    raw_bytes = sequence 65, 66, 67
+    save "` + binPath + `" raw_bytes as bytes
+    loaded_bytes = load "` + binPath + `" as bytes
 
-fb_missing = load "` + missingPath + `" or "fallback_missing"
-fb_dir = load "` + dirPath + `" or "fallback_dir"
+    fb_missing = load "` + missingPath + `" or "fallback_missing"
+    fb_dir = load "` + dirPath + `" or "fallback_dir"
 
-system:remove "` + txtPath + `"
-system:remove "` + txtPath + `"
-after_remove = load "` + txtPath + `" or "removed"
+    system:remove "` + txtPath + `"
+    system:remove "` + txtPath + `"
+    after_remove = load "` + txtPath + `" or "removed"
 
-say "{loaded_txt}|{size loaded_bytes}|{first loaded_bytes}|{last loaded_bytes}|{fb_missing}|{fb_dir}|{after_remove}"
+    say "{loaded_txt}|{size loaded_bytes}|{first loaded_bytes}|{last loaded_bytes}|{fb_missing}|{fb_dir}|{after_remove}"
+end
+start
 `
 		outExe := filepath.Join(tmpDir, "file_io_ask"+ext)
 		if bErr := BuildWasmExeFromFile(src, "", outExe); bErr != nil {
@@ -444,35 +462,38 @@ say "{loaded_txt}|{size loaded_bytes}|{first loaded_bytes}|{last loaded_bytes}|{
 
 	t.Run("map_operations_and_loops", func(t *testing.T) {
 		src := `
-m = map of number by text
-  "a" -> 1
-  "b" -> 2
-end
-m2 = insert m "c" 3
-m3 = update m2 "b" 20
-m4 = exclude m3 "a"
-extra = map of number by text
-  "d" -> 4
-end
-m5 = merge m4 extra
+to start
+    m = map of number by text
+      "a" -> 1
+      "b" -> 2
+    end
+    m2 = insert m "c" 3
+    m3 = update m2 "b" 20
+    m4 = exclude m3 "a"
+    extra = map of number by text
+      "d" -> 4
+    end
+    m5 = merge m4 extra
 
-total = 0
-for each in m5
-  total = total + it.value
-end
+    total = 0
+    for each in m5
+      total = total + it.value
+    end
 
-ks = keys m5
-has_c = 0
-if contains m5 "c"
-  has_c = 1
-end
-has_a = 0
-if contains m5 "a"
-  has_a = 1
-end
+    ks = keys m5
+    has_c = 0
+    if contains m5 "c"
+      has_c = 1
+    end
+    has_a = 0
+    if contains m5 "a"
+      has_a = 1
+    end
 
-vb = get m5 "b"
-say "{size m5}|{vb}|{total}|{size ks}|{has_c}|{has_a}"
+    vb = get m5 "b"
+    say "{size m5}|{vb}|{total}|{size ks}|{has_c}|{has_a}"
+end
+start
 `
 		outExe := filepath.Join(tmpDir, "map_ops"+ext)
 		if bErr := BuildWasmExeFromFile(src, "", outExe); bErr != nil {
@@ -528,34 +549,37 @@ def Holder
   seen = set of text
 end
 
-h1 = Holder
-h2 = Holder
-h1 = h1 with seen = include h1.seen "alpha"
-h1 = h1 with seen = include h1.seen "alpha"
-h2 = h2 with seen = include h2.seen "beta"
+to start
+    h1 = Holder
+    h2 = Holder
+    h1 = h1 with seen = include h1.seen "alpha"
+    h1 = h1 with seen = include h1.seen "alpha"
+    h2 = h2 with seen = include h2.seen "beta"
 
-s1 = set 3, 1, 2, 2
-s2 = set 2, 3, 1
-eq_order = "no"
-if s1 is s2
-  eq_order = "yes"
-end
-s3 = exclude s1 2
-s4 = merge s3 (set 9, 1)
-sorted_s4 = sort s4
+    s1 = set 3, 1, 2, 2
+    s2 = set 2, 3, 1
+    eq_order = "no"
+    if s1 is s2
+      eq_order = "yes"
+    end
+    s3 = exclude s1 2
+    s4 = merge s3 (set 9, 1)
+    sorted_s4 = sort s4
 
-has_2 = "no"
-if contains s1 2
-  has_2 = "yes"
-end
-is_s = "no"
-if s1 is set
-  is_s = "yes"
-end
+    has_2 = "no"
+    if contains s1 2
+      has_2 = "yes"
+    end
+    is_s = "no"
+    if s1 is set
+      is_s = "yes"
+    end
 
-joined_h1 = join (sort h1.seen) ","
-joined_h2 = join (sort h2.seen) ","
-say "{size h1.seen}:{joined_h1}|{size h2.seen}:{joined_h2}|{eq_order}|{size s3}|{sum s4}|{first sorted_s4}|{last sorted_s4}|{has_2}|{is_s}"
+    joined_h1 = join (sort h1.seen) ","
+    joined_h2 = join (sort h2.seen) ","
+    say "{size h1.seen}:{joined_h1}|{size h2.seen}:{joined_h2}|{eq_order}|{size s3}|{sum s4}|{first sorted_s4}|{last sorted_s4}|{has_2}|{is_s}"
+end
+start
 `
 		runParity(t, "set_ops", src)
 	})
@@ -577,12 +601,15 @@ to process_batch items returns text
   -> "{sum doubled}|{sum tagged}|{sum g2}"
 end
 
-res = process_batch (sequence 1, 2, 3)
-say res
+to start
+    res = process_batch (sequence 1, 2, 3)
+    say res
 
-for each in (sequence "sw1", "sw2")
-  say "{it.index}:{it}"
+    for each in (sequence "sw1", "sw2")
+      say "{it.index}:{it}"
+    end
 end
+start
 `
 		runParity(t, "swarm_forms", src)
 	})
@@ -617,34 +644,37 @@ to stmt_test line returns text
   -> out
 end
 
-p1 = parse_srt "00:00:04,480 --> 00:00:06,789"
-p2 = parse_srt "00:00:04,48 --> end"
-p3 = parse_srt "00:00:04,abc --> end"
-say "{p1}|{p2}|{p3}"
-c1 = check_num "N=42"
-c2 = check_num "N= 42"
-say "{c1}|{c2}"
-t1 = stmt_test "[prod] ok"
-t2 = stmt_test "<h1>Hi</h1>"
-t3 = stmt_test "<h1>Hi</h2>"
-say "{t1}|{t2}|{t3}"
+to start
+    p1 = parse_srt "00:00:04,480 --> 00:00:06,789"
+    p2 = parse_srt "00:00:04,48 --> end"
+    p3 = parse_srt "00:00:04,abc --> end"
+    say "{p1}|{p2}|{p3}"
+    c1 = check_num "N=42"
+    c2 = check_num "N= 42"
+    say "{c1}|{c2}"
+    t1 = stmt_test "[prod] ok"
+    t2 = stmt_test "<h1>Hi</h1>"
+    t3 = stmt_test "<h1>Hi</h2>"
+    say "{t1}|{t2}|{t3}"
 
-utf = match "äöü-123"
-  "{key:3 as text}-{...:3 as number}" -> key
-  else -> "no"
-end
-bref = match "07=7"
-  "{n as number}={n}" -> n + 10
-  else -> -1
-end
-say "{utf}|{bref}"
+    utf = match "äöü-123"
+      "{key:3 as text}-{...:3 as number}" -> key
+      else -> "no"
+    end
+    bref = match "07=7"
+      "{n as number}={n}" -> n + 10
+      else -> -1
+    end
+    say "{utf}|{bref}"
 
-lines = sequence "200:ok", "bad", "404:missing"
-sieved = match lines
-  "{... as number}:{lbl}" -> "{it.index}:{lbl}"
-  else -> "skip"
+    lines = sequence "200:ok", "bad", "404:missing"
+    sieved = match lines
+      "{... as number}:{lbl}" -> "{it.index}:{lbl}"
+      else -> "skip"
+    end
+    say (join sieved "|")
 end
-say (join sieved "|")
+start
 `
 		runParity(t, "match_5c", src)
 	})
@@ -683,8 +713,11 @@ to compact_srt raw returns text
   -> join st.out "\n"
 end
 
-sample = "1\n00:00:01,000 --> 00:00:02,000\nHello world\n\n2\n00:00:02,000 --> 00:00:03,000\nHello world\nSecond line\n"
-say (compact_srt sample)
+to start
+    sample = "1\n00:00:01,000 --> 00:00:02,000\nHello world\n\n2\n00:00:02,000 --> 00:00:03,000\nHello world\nSecond line\n"
+    say (compact_srt sample)
+end
+start
 `
 		runParity(t, "compact_srt", src)
 	})
@@ -746,70 +779,73 @@ to nested_swarm n returns sequence of number
 end
 
 # 1. Backreference backtracking torture: first candidate for {t} ("a><b>x</b></a") fails at "-END", must unbind {t}!
-bt1 = match "<a>x</a>-NO"
-    "<{t}>{body}</{t}>-YES" -> "{t}:{body}"
-    "<{t}>{body}</{t}>-NO"  -> "ok:{t}:{body}"
-    else -> "miss"
-end
+to start
+    bt1 = match "<a>x</a>-NO"
+        "<{t}>{body}</{t}>-YES" -> "{t}:{body}"
+        "<{t}>{body}</{t}>-NO"  -> "ok:{t}:{body}"
+        else -> "miss"
+    end
 
-# Ambiguous prefix where first {t} tries empty/short and must backtrack cleanly:
-bt2 = match "ab-cd-ab-OK"
-    "{t}-{...}-{t}-NO" -> "wrong"
-    "{t}-{mid}-{t}-OK" -> "{t}|{mid}"
-    else -> "miss"
-end
+    # Ambiguous prefix where first {t} tries empty/short and must backtrack cleanly:
+    bt2 = match "ab-cd-ab-OK"
+        "{t}-{...}-{t}-NO" -> "wrong"
+        "{t}-{mid}-{t}-OK" -> "{t}|{mid}"
+        else -> "miss"
+    end
 
-# Numeric backreference ("007" == "7") + negative float + strict whitespace rejection + multi-line else
-nb1 = match "007=-7.25:7"
-    "{a as number}={b as number}:{a}" -> "{a + b}"
-    else -> "bad:num"
-end
-nb2 = match " 42"
-    "{n as number}" -> "{n}"
-    else -> "rejected:space"
-end
+    # Numeric backreference ("007" == "7") + negative float + strict whitespace rejection + multi-line else
+    nb1 = match "007=-7.25:7"
+        "{a as number}={b as number}:{a}" -> "{a + b}"
+        else -> "bad:num"
+    end
+    nb2 = match " 42"
+        "{n as number}" -> "{n}"
+        else -> "rejected:space"
+    end
 
-# List-sieve match with 5C fixed/typed wildcards, union, UTF-8 runes, and single-line else
-raw_lines = sequence "[prod] 200 äöü-480 --> ignore", "[dev] 200 skip", "[stage] 404 🚀🎉👍-005 --> tail"
-sieved = match raw_lines
-    "[{... as Env}] {c as Code} {key:3 as text}-{...:3 as number} --> {...}" -> "#{it.index}:{c}:{key}"
-    else -> "skip"
-end
-with_else = match (sequence "OK:10", "BAD")
-    "OK:{n as number}" -> n * 2
-    else -> it.index * 100
-end
+    # List-sieve match with 5C fixed/typed wildcards, union, UTF-8 runes, and single-line else
+    raw_lines = sequence "[prod] 200 äöü-480 --> ignore", "[dev] 200 skip", "[stage] 404 🚀🎉👍-005 --> tail"
+    sieved = match raw_lines
+        "[{... as Env}] {c as Code} {key:3 as text}-{...:3 as number} --> {...}" -> "#{it.index}:{c}:{key}"
+        else -> "skip"
+    end
+    with_else = match (sequence "OK:10", "BAD")
+        "OK:{n as number}" -> n * 2
+        else -> it.index * 100
+    end
 
-# Set order independence, deterministic iteration, record set value-equality, and record field isolation
-s_unsorted = set "gamma", "alpha", "beta", "alpha"
-iter_log = ""
-for each in s_unsorted
-    iter_log = "{iter_log}{it};"
-end
-s_num_a = exclude (include (set 30, 10, 20) 40) 20
-s_num_b = set 40, 10, 30
-set_eq = "no"
-if s_num_a is s_num_b
-    set_eq = "yes"
-end
+    # Set order independence, deterministic iteration, record set value-equality, and record field isolation
+    s_unsorted = set "gamma", "alpha", "beta", "alpha"
+    iter_log = ""
+    for each in s_unsorted
+        iter_log = "{iter_log}{it};"
+    end
+    s_num_a = exclude (include (set 30, 10, 20) 40) 20
+    s_num_b = set 40, 10, 30
+    set_eq = "no"
+    if s_num_a is s_num_b
+        set_eq = "yes"
+    end
 
-pts = include (set (Pt with x = 1, tag = "k"), (Pt with x = 2, tag = "m")) (Pt with x = 1, tag = "k")
-has_pt = "no"
-if contains pts (Pt with x = 1, tag = "k") and not (contains pts (Pt with x = 9, tag = "k"))
-    has_pt = "yes"
+    pts = include (set (Pt with x = 1, tag = "k"), (Pt with x = 2, tag = "m")) (Pt with x = 1, tag = "k")
+    has_pt = "no"
+    if contains pts (Pt with x = 1, tag = "k") and not (contains pts (Pt with x = 9, tag = "k"))
+        has_pt = "yes"
+    end
+
+    h1 = BagHolder
+    h2 = h1 with seen = include h1.seen "first"
+    h3 = h1 with seen = include h1.seen "second"
+
+    say "{bt1}|{bt2}|{nb1}|{nb2}"
+    joined_sieved = join sieved ","
+    say "{joined_sieved}|{sum with_else}"
+    say "{iter_log}|{set_eq}|{size pts}:{has_pt}|{size h1.seen},{size h2.seen},{size h3.seen}"
+    cs = complex_swarm 5
+    ns = nested_swarm 2
+    say "{sum cs}:{first cs}:{last cs}|{sum ns}:{first ns}:{last ns}"
 end
-
-h1 = BagHolder
-h2 = h1 with seen = include h1.seen "first"
-h3 = h1 with seen = include h1.seen "second"
-
-say "{bt1}|{bt2}|{nb1}|{nb2}"
-joined_sieved = join sieved ","
-say "{joined_sieved}|{sum with_else}"
-say "{iter_log}|{set_eq}|{size pts}:{has_pt}|{size h1.seen},{size h2.seen},{size h3.seen}"
-cs = complex_swarm 5
-ns = nested_swarm 2
-say "{sum cs}:{first cs}:{last cs}|{sum ns}:{first ns}:{last ns}"
+start
 `
 
 	// 1. Go Interpreter
@@ -852,7 +888,7 @@ say "{sum cs}:{first cs}:{last cs}|{sum ns}:{first ns}:{last ns}"
 
 	// Negative Traps
 	t.Run("exclude_missing_traps", func(t *testing.T) {
-		trapSrc := "s = exclude (set 1, 2) 99\nsay size s\n"
+		trapSrc := "to start\n  s = exclude (set 1, 2) 99\n  say size s\nend\nstart\n"
 		trapExe := filepath.Join(tmpDir, "trap_exclude"+ext)
 		if err := BuildWasmExeFromFile(trapSrc, "", trapExe); err != nil {
 			t.Fatalf("BuildWasmExeFromFile failed: %v", err)
@@ -870,7 +906,7 @@ say "{sum cs}:{first cs}:{last cs}|{sum ns}:{first ns}:{last ns}"
 	})
 
 	t.Run("pathological_backtracking_step_limit_traps", func(t *testing.T) {
-		patho := fmt.Sprintf("s = %q\nres = match s\n  \"{a}:{b}:{c}:{d}:{e}:END\" -> \"{a}:{b}:{c}:{d}:{e}\"\n  else -> \"ok\"\nend\nsay res\n", strings.Repeat("x:", 60)+"NOPE")
+		patho := fmt.Sprintf("to start\n  s = %q\n  res = match s\n    \"{a}:{b}:{c}:{d}:{e}:END\" -> \"{a}:{b}:{c}:{d}:{e}\"\n    else -> \"ok\"\n  end\n  say res\nend\nstart\n", strings.Repeat("x:", 60)+"NOPE")
 		pathoExe := filepath.Join(tmpDir, "trap_step_limit"+ext)
 		if err := BuildWasmExeFromFile(patho, "", pathoExe); err != nil {
 			t.Fatalf("BuildWasmExeFromFile failed: %v", err)
@@ -935,14 +971,6 @@ to compact_srt raw returns text
   -> join st.out "\n"
 end
 
-mode = get system.arguments 1 or "main"
-if mode is "--echo"
-  line = ask ""
-  tag = get system.environment "NORTH_TAG" or "none"
-  say "echo:{tag}:{line}"
-  system:exit system.ok
-end
-
 to run_north_star_task task self_exe returns text
   if self_exe is not ""
     cmd = system.command with program = self_exe, args = (sequence "--echo"), stdin = "{task}\n"
@@ -952,18 +980,29 @@ to run_north_star_task task self_exe returns text
   -> "local:{task}"
 end
 
-self_exe = get system.arguments 2 or ""
-cfg = load "` + missingPath + `" or "default-cfg"
-raw_srt = load "` + inPath + `"
-compacted = compact_srt raw_srt
-save "` + outPath + `" compacted
-reloaded = load "` + outPath + `"
-system:remove "` + outPath + `"
+to start
+    mode = get system.arguments 1 or "main"
+    if mode is "--echo"
+      line = ask ""
+      tag = get system.environment "NORTH_TAG" or "none"
+      say "echo:{tag}:{line}"
+      system:exit system.ok
+    end
 
-tasks = split reloaded "\n"
-processed = swarm for each in tasks -> run_north_star_task it self_exe
+    self_exe = get system.arguments 2 or ""
+    cfg = load "` + missingPath + `" or "default-cfg"
+    raw_srt = load "` + inPath + `"
+    compacted = compact_srt raw_srt
+    save "` + outPath + `" compacted
+    reloaded = load "` + outPath + `"
+    system:remove "` + outPath + `"
 
-say "{cfg}|{join processed \"|\"}"
+    tasks = split reloaded "\n"
+    processed = swarm for each in tasks -> run_north_star_task it self_exe
+
+    say "{cfg}|{join processed \"|\"}"
+end
+start
 `
 		// Note: fix quotes inside interpolation by binding joined_proc first
 		northStarSrc = strings.ReplaceAll(northStarSrc, `say "{cfg}|{join processed \"|\"}"`, "joined_proc = join processed \"|\"\nsay \"{cfg}|{joined_proc}\"")
@@ -1064,10 +1103,13 @@ def DeployConfig
   host = ""
   port = 0
 end
-raw = '{"host":"localhost","port":8080}'
-parsed = raw as json
-cfg = parsed as DeployConfig
-say cfg.host
+to start
+    raw = '{"host":"localhost","port":8080}'
+    parsed = raw as json
+    cfg = parsed as DeployConfig
+    say cfg.host
+end
+start
 `
 		jsonProg, err := ParseProgram(jsonRecSrc)
 		if err != nil {
@@ -1129,21 +1171,24 @@ func TestWasmExeLookupCastFallbackAndYtclipV2Profile(t *testing.T) {
 		src := `
 def LogLevel = "INFO" | "WARN" | "ERROR"
 
-m = map of text by text
-  "PORT" -> "9090"
-  "BAD" -> "bad"
-end
-empty_seq = sequence of text
-seq = sequence "WARN", "bad"
-grid_str = grid width 2 height 2 of "42"
+to start
+    m = map of text by text
+      "PORT" -> "9090"
+      "BAD" -> "bad"
+    end
+    empty_seq = sequence of text
+    seq = sequence "WARN", "bad"
+    grid_str = grid width 2 height 2 of "42"
 
-v1 = get m "MISSING" as number or 30
-v2 = get m "PORT" as number or 30
-v3 = get m "BAD" as number or 30
-v4 = first empty_seq as number or 99
-v5 = get seq 99 as LogLevel or "INFO"
-v6 = get grid_str 9 9 as number or -1
-say "{v1}|{v2}|{v3}|{v4}|{v5}|{v6}"
+    v1 = get m "MISSING" as number or 30
+    v2 = get m "PORT" as number or 30
+    v3 = get m "BAD" as number or 30
+    v4 = first empty_seq as number or 99
+    v5 = get seq 99 as LogLevel or "INFO"
+    v6 = get grid_str 9 9 as number or -1
+    say "{v1}|{v2}|{v3}|{v4}|{v5}|{v6}"
+end
+start
 `
 		var interpOut bytes.Buffer
 		if _, err := EvalProgram(src, &interpOut); err != nil {
@@ -1169,8 +1214,8 @@ say "{v1}|{v2}|{v3}|{v4}|{v5}|{v6}"
 			name string
 			src  string
 		}{
-			{"float_seq", "xs = sequence \"10\"\nsay (get xs 1.5 as number or 0)\n"},
-			{"float_grid", "g = grid width 2 height 2 of \"10\"\nsay (get g 1.5 1 as number or 0)\n"},
+			{"float_seq", "to start\n  xs = sequence \"10\"\n  say (get xs 1.5 as number or 0)\nend\nstart\n"},
+			{"float_grid", "to start\n  g = grid width 2 height 2 of \"10\"\n  say (get g 1.5 1 as number or 0)\nend\nstart\n"},
 		} {
 			trapExe := filepath.Join(tmpDir, tc.name+ext)
 			if err := BuildWasmExeFromFile(tc.src, "", trapExe); err != nil {
@@ -1200,38 +1245,41 @@ def ParserState
   lines = sequence of text
 end
 
-interval = get system.environment "YTCLIP_INTERVAL" as number or 30
-prompt_ans = ask ""
-raw = load "` + inPath + `" or ""
-st = ParserState
-for each in (split raw "\n")
-  t = trim it
-  if t is not ""
-    match t
-      "{... as number}"
-        t = t
-      "{... as number}:{... as number}:{... as number},{...:3 as number} --> {...}"
-        t = t
-      else
-        if not (contains st.seen t)
-          st = st with seen = (include st.seen t), lines = (append st.lines t)
+to start
+    interval = get system.environment "YTCLIP_INTERVAL" as number or 30
+    prompt_ans = ask ""
+    raw = load "` + inPath + `" or ""
+    st = ParserState
+    for each in (split raw "\n")
+      t = trim it
+      if t is not ""
+        match t
+          "{... as number}"
+            t = t
+          "{... as number}:{... as number}:{... as number},{...:3 as number} --> {...}"
+            t = t
+          else
+            if not (contains st.seen t)
+              st = st with seen = (include st.seen t), lines = (append st.lines t)
+            end
         end
+      end
     end
-  end
-end
 
-out = swarm for each in st.lines -> "{interval}:{prompt_ans}:{it}"
-joined = join out "|"
-cmd = system.command with
-  program = "go"
-  args = sequence "version"
-  stdin = "ignored-stdin"
+    out = swarm for each in st.lines -> "{interval}:{prompt_ans}:{it}"
+    joined = join out "|"
+    cmd = system.command with
+      program = "go"
+      args = sequence "version"
+      stdin = "ignored-stdin"
+    end
+    if 1 is 0
+      rep = system:run cmd
+      say rep.stdout
+    end
+    say joined
 end
-if 1 is 0
-  rep = system:run cmd
-  say rep.stdout
-end
-say joined
+start
 `
 		prog, err := ParseProgram(src)
 		if err != nil {
@@ -1482,36 +1530,39 @@ to mid_label item returns text
   -> leaf_label item
 end
 
-xs = sequence "a", "bb", "ccc"
+to start
+    xs = sequence "a", "bb", "ccc"
 
-mapped = for each in xs -> make_item it
-acc1 = ""
-for each in mapped
-  acc1 = "{acc1}{mid_label it}|"
+    mapped = for each in xs -> make_item it
+    acc1 = ""
+    for each in mapped
+      acc1 = "{acc1}{mid_label it}|"
+    end
+
+    filtered = filter mapped where it.val >= 2
+    acc2 = ""
+    for each in filtered
+      acc2 = "{acc2}{mid_label it}|"
+    end
+
+    matched = match xs
+      "a" -> make_item "A"
+      "bb" -> make_item "BB"
+      else -> make_item "OTHER"
+    end
+    acc3 = ""
+    for each in matched
+      acc3 = "{acc3}{mid_label it}|"
+    end
+
+    swarmed = swarm for each in xs -> make_item it
+    f = mid_label (first swarmed)
+    l = mid_label (last swarmed)
+    g = mid_label (get swarmed 2)
+
+    say "{acc1}#{acc2}#{acc3}#{f},{l},{g}"
 end
-
-filtered = filter mapped where it.val >= 2
-acc2 = ""
-for each in filtered
-  acc2 = "{acc2}{mid_label it}|"
-end
-
-matched = match xs
-  "a" -> make_item "A"
-  "bb" -> make_item "BB"
-  else -> make_item "OTHER"
-end
-acc3 = ""
-for each in matched
-  acc3 = "{acc3}{mid_label it}|"
-end
-
-swarmed = swarm for each in xs -> make_item it
-f = mid_label (first swarmed)
-l = mid_label (last swarmed)
-g = mid_label (get swarmed 2)
-
-say "{acc1}#{acc2}#{acc3}#{f},{l},{g}"
+start
 `
 		var interpOut bytes.Buffer
 		if _, err := EvalProgram(src, &interpOut); err != nil {

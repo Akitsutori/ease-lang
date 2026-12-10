@@ -1,0 +1,4 @@
+# expect: SyntaxError: Top-level control flow is not allowed
+if 1 is 1
+    say "ok"
+end

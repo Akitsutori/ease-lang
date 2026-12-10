@@ -1,5 +1,7 @@
 # expect: TypeError: 'count' cannot be used on a map
-m = map of number by text
-    "a" -> 1
+to run_case
+    m = map of number by text
+        "a" -> 1
+    end
+    n = count m "a"
 end
-n = count m "a"

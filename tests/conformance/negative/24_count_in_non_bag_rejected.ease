@@ -1,4 +1,6 @@
 # expect: TypeError: 'count' cannot be used on a set
-s = set 1, 2
-n = count s 1
-say n
+to run_case
+    s = set 1, 2
+    n = count s 1
+    say n
+end

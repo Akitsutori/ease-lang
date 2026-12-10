@@ -16,13 +16,6 @@ to grade score vip returns text
     -> res
 end
 
-words = sequence "alpha", "beta", "gamma"
-phrase = "ease language rocks"
-has_beta = "no"
-if contains words "beta" and contains phrase "rocks"
-    has_beta = "yes"
-end
-
 test "check forms, and/or/not, contains, and scoping"
     words = sequence "alpha", "beta", "gamma"
     phrase = "ease language rocks"
@@ -41,6 +34,16 @@ test "check forms, and/or/not, contains, and scoping"
     expect not (contains words "delta")
 end
 
-g1 = grade 82 "std"
-g2 = grade 30 "std"
-say "{g1}|{g2}|{has_beta}"
+to start
+    words = sequence "alpha", "beta", "gamma"
+    phrase = "ease language rocks"
+    has_beta = "no"
+    if contains words "beta" and contains phrase "rocks"
+        has_beta = "yes"
+    end
+    g1 = grade 82 "std"
+    g2 = grade 30 "std"
+    say "{g1}|{g2}|{has_beta}"
+end
+
+start

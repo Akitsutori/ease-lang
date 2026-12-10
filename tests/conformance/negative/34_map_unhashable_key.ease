@@ -2,4 +2,6 @@
 def BadKey
     ch = inbox of number
 end
-m = map of number by BadKey
+to run_case
+    m = map of number by BadKey
+end

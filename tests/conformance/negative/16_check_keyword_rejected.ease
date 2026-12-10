@@ -1,2 +1,4 @@
 # expect: SyntaxError: 'check' was replaced
-check 1 is 1 -> 0
+to run_case
+    check 1 is 1 -> 0
+end

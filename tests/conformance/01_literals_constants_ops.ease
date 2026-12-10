@@ -8,20 +8,6 @@ to eval_constants offset returns number
     -> first_val + second_val + offset
 end
 
-neg_num = -7
-sub_res = 20 - 7
-mod_res = 17 % 5
-div_res = 9 / 2
-math_sum = (abs neg_num) + (floor 3.9) + (round 2.6) + (min 4 9) + (max 4 9)
-
-raw_txt = 'raw\n\{stay\}'
-esc_txt = "line1\t\"ok\"\\\{1\}"
-interp_txt = "v={first_val}:{mod_res}"
-f_sum = 3.14 + 1 + 1
-f_tenth = 0.1 + 0.2
-f_rt_txt = f_sum as text
-f_rt_num = f_rt_txt as number
-
 test "literals, constants, ops, and strings"
     neg_num = -7
     sub_res = 20 - 7
@@ -49,4 +35,16 @@ test "literals, constants, ops, and strings"
     expect "{f_sum}|{f_tenth}" is "{3.14 + 1 + 1}|{0.1 + 0.2}"
 end
 
-say "{eval_constants 3}|{math_sum}|{interp_txt}|{f_sum}|{f_tenth}|{f_rt_num}"
+to start
+    neg_num = -7
+    mod_res = 17 % 5
+    math_sum = (abs neg_num) + (floor 3.9) + (round 2.6) + (min 4 9) + (max 4 9)
+    interp_txt = "v={first_val}:{mod_res}"
+    f_sum = 3.14 + 1 + 1
+    f_tenth = 0.1 + 0.2
+    f_rt_txt = f_sum as text
+    f_rt_num = f_rt_txt as number
+    say "{eval_constants 3}|{math_sum}|{interp_txt}|{f_sum}|{f_tenth}|{f_rt_num}"
+end
+
+start

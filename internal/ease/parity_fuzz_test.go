@@ -323,6 +323,10 @@ func generateParityProgram(seed []byte) (src string, scenario int) {
 	b.WriteString("to dyn_seq x returns sequence of R1\n    xs = sequence (x - 2), (x + 1)\n    -> xs\nend\n")
 	fmt.Fprintf(&b, "to make_box_or_none s flag returns BoxOrNone\n    if flag is 1\n        -> Item with val = %s, code = s\n    end\n    -> \"none\"\nend\n\n", r1.validNum)
 
+	b.WriteString("to run_parity\n")
+	var sb strings.Builder
+	bPtr := &b
+	_ = bPtr
 	switch scenario {
 	case 0:
 		// 3-level nested pattern casts, backtracking, is / is not, and strict cast.
@@ -471,6 +475,8 @@ func generateParityProgram(seed []byte) (src string, scenario int) {
 		}
 	}
 
+	_ = sb
+	b.WriteString("end\nrun_parity\n")
 	return b.String(), scenario
 }
 
@@ -614,8 +620,21 @@ func TestMetamorphicLiteralIndirection(t *testing.T) {
 		if err != nil {
 			t.Fatalf("read %s: %v", nf, err)
 		}
-		if _, err := ParseProgram(string(raw)); err == nil {
+		src := string(raw)
+		firstLine, _, _ := strings.Cut(strings.ReplaceAll(src, "\r\n", "\n"), "\n")
+		spec := strings.TrimSpace(strings.TrimPrefix(firstLine, "# expect:"))
+		parts := strings.SplitN(spec, ":", 2)
+		if !strings.HasPrefix(firstLine, "# expect:") || len(parts) != 2 {
+			t.Fatalf("%s line 1 must be `# expect: <ErrorKind>: <substring>`, got %q", nf, firstLine)
+		}
+		wantKind := strings.TrimSpace(parts[0])
+		wantSub := strings.TrimSpace(parts[1])
+		_, err = ParseProgram(src)
+		if err == nil {
 			t.Fatalf("expected negative conformance test %s to fail statically, but it passed", nf)
+		}
+		if !strings.Contains(err.Error(), wantKind) || !strings.Contains(err.Error(), wantSub) {
+			t.Fatalf("%s: expected error containing %q and %q, got:\n%v", nf, wantKind, wantSub, err)
 		}
 	}
 
@@ -674,15 +693,15 @@ func TestMetamorphicLiteralIndirection(t *testing.T) {
 		},
 		{
 			name:     "invalid_map_key_domain_literal",
-			preamble: "def Digit = \"0\" | \"1\" | \"2\" | \"3\" | \"4\" | \"5\" | \"6\" | \"7\" | \"8\" | \"9\"\ndef BoxId = \"BX-{Digit: 4}\"\ndef Cents = number >= 0\nm = map of Cents by BoxId\n    \"BX-0001\" -> 10\nend\n",
+			preamble: "def Digit = \"0\" | \"1\" | \"2\" | \"3\" | \"4\" | \"5\" | \"6\" | \"7\" | \"8\" | \"9\"\ndef BoxId = \"BX-{Digit: 4}\"\ndef Cents = number >= 0\n",
 			lit:      `"BAD"`,
-			useExpr:  "v = get m {VAL} or 0\nsay v\n",
+			useExpr:  "m = map of Cents by BoxId\n    \"BX-0001\" -> 10\nend\nv = get m {VAL} or 0\nsay v\n",
 		},
 		{
 			name:     "invalid_set_domain_literal",
-			preamble: "def Digit = \"0\" | \"1\" | \"2\" | \"3\" | \"4\" | \"5\" | \"6\" | \"7\" | \"8\" | \"9\"\ndef BoxId = \"BX-{Digit: 4}\"\ns = set of BoxId\n",
+			preamble: "def Digit = \"0\" | \"1\" | \"2\" | \"3\" | \"4\" | \"5\" | \"6\" | \"7\" | \"8\" | \"9\"\ndef BoxId = \"BX-{Digit: 4}\"\n",
 			lit:      `"BAD"`,
-			useExpr:  "s2 = include s {VAL}\nsay size s2\n",
+			useExpr:  "s = set of BoxId\ns2 = include s {VAL}\nsay size s2\n",
 		},
 		{
 			name:     "invalid_return_cents_literal",
@@ -723,12 +742,29 @@ func TestMetamorphicLiteralIndirection(t *testing.T) {
 		}
 	}
 
+	wrapProbe := func(preamble, body string) string {
+		if fIdx := strings.Index(body, "to f "); fIdx >= 0 {
+			prefix := strings.TrimSpace(body[:fIdx])
+			afterF := body[fIdx:]
+			if endIdx := strings.Index(afterF, "\nend\n"); endIdx >= 0 {
+				fnPart := afterF[:endIdx+5]
+				rest := strings.TrimSpace(afterF[endIdx+5:])
+				inner := rest
+				if prefix != "" {
+					inner = prefix + "\n" + rest
+				}
+				return preamble + fnPart + "to run_probe\n    " + strings.ReplaceAll(inner, "\n", "\n    ") + "\nend\nrun_probe\n"
+			}
+		}
+		return preamble + "to run_probe\n    " + strings.ReplaceAll(strings.TrimSpace(body), "\n", "\n    ") + "\nend\nrun_probe\n"
+	}
+
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			direct := tc.preamble + strings.ReplaceAll(tc.useExpr, "{VAL}", tc.lit)
+			direct := wrapProbe(tc.preamble, strings.ReplaceAll(tc.useExpr, "{VAL}", tc.lit))
 			assertTypeError("direct", direct)
 
-			varIndir := tc.preamble + fmt.Sprintf("_lit = %s\n", tc.lit) + strings.ReplaceAll(tc.useExpr, "{VAL}", "_lit")
+			varIndir := wrapProbe(tc.preamble, fmt.Sprintf("_lit = %s\n", tc.lit)+strings.ReplaceAll(tc.useExpr, "{VAL}", "_lit"))
 			assertTypeError("var_indirection", varIndir)
 
 			if !strings.Contains(tc.useExpr, "to f ") {
@@ -738,7 +774,7 @@ func TestMetamorphicLiteralIndirection(t *testing.T) {
 			}
 
 			if tc.cloneUse != "" {
-				cloneVar := tc.preamble + fmt.Sprintf("_lit = %s\n", tc.lit) + strings.ReplaceAll(tc.cloneUse, "{VAL}", "_lit")
+				cloneVar := wrapProbe(tc.preamble, fmt.Sprintf("_lit = %s\n", tc.lit)+strings.ReplaceAll(tc.cloneUse, "{VAL}", "_lit"))
 				assertTypeError("clone_var_indirection", cloneVar)
 			}
 		})

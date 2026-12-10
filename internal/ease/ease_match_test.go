@@ -51,13 +51,16 @@ say route_cmd "NOOP"
 say route_with_else "Z"
 say run_side_effects (sequence "a", "add:4", "add:6", "quit", "add:99")
 
-line = "PING"
-match line
-  "PING"
-    say "top_ok"
-  else
-    say "top_other"
+to start
+    line = "PING"
+    match line
+      "PING"
+        say "top_ok"
+      else
+        say "top_other"
+    end
 end
+start
 `
 		var out bytes.Buffer
 		if _, err := EvalProgram(src, &out); err != nil {
@@ -317,7 +320,7 @@ end
 	})
 
 	t.Run("runtime step limit and dynamic runtime errors", func(t *testing.T) {
-		pathological := fmt.Sprintf("s = %q\nres = match s\n  \"{a}:{b}:{c}:{d}:{e}:END\" -> \"{a}:{b}:{c}:{d}:{e}\"\n  else -> \"ok\"\nend\n", strings.Repeat("x:", 60)+"NOPE")
+		pathological := fmt.Sprintf("to start\n    s = %q\n    res = match s\n      \"{a}:{b}:{c}:{d}:{e}:END\" -> \"{a}:{b}:{c}:{d}:{e}\"\n      else -> \"ok\"\n    end\n    say res\nend\nstart\n", strings.Repeat("x:", 60)+"NOPE")
 		if _, err := EvalProgram(pathological, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "exceeded step limit") {
 			t.Fatalf("expected step limit error on pathological backtracking, got: %v", err)
 		}
@@ -358,12 +361,16 @@ def NumOrText = number | text
 to id x returns NumOrText
   -> x
 end
-lines = sequence "N=1", "T=hi"
-res = match lines
-  "N={n as number}" -> id n
-  "T={t}" -> id t
-  else -> 0
+to start
+    lines = sequence "N=1", "T=hi"
+    res = match lines
+      "N={n as number}" -> id n
+      "T={t}" -> id t
+      else -> 0
+    end
+    say size res
 end
+start
 `
 		if _, err := EvalProgram(mixedOutDyn, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "Mixed result types in") {
 			t.Fatalf("expected runtime mixed result type error, got: %v", err)

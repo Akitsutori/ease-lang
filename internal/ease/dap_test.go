@@ -117,9 +117,12 @@ func TestDAPBreakpointContinueAndArgs(t *testing.T) {
 	dir := t.TempDir()
 	progPath := filepath.Join(dir, "app.ease")
 	src := `import system
-count_args = size system.arguments
-first_arg = first system.arguments
-say "args={count_args}:{first_arg}"
+to start
+    count_args = size system.arguments
+    first_arg = first system.arguments
+    say "args={count_args}:{first_arg}"
+end
+start
 `
 	if err := os.WriteFile(progPath, []byte(src), 0o644); err != nil {
 		t.Fatal(err)
@@ -138,10 +141,10 @@ say "args={count_args}:{first_arg}"
 	c.waitResponse("launch")
 	c.waitEvent("initialized")
 
-	// Breakpoint on line 4 (`say "args=..."`)
+	// Breakpoint on line 5 (`say "args=..."`)
 	c.sendReq("setBreakpoints", map[string]any{
 		"source":      map[string]any{"path": progPath},
-		"breakpoints": []map[string]any{{"line": 4}},
+		"breakpoints": []map[string]any{{"line": 5}},
 	})
 	c.waitResponse("setBreakpoints")
 
@@ -180,9 +183,13 @@ func TestDAPSteppingOverIntoAndOut(t *testing.T) {
     -> y * 2
 end
 
-a = 5
-b = helper a
-say b
+to start
+    a = 5
+    b = helper a
+    say b
+end
+
+start
 `
 	if err := os.WriteFile(progPath, []byte(src), 0o644); err != nil {
 		t.Fatal(err)
@@ -199,13 +206,18 @@ say b
 	c.sendReq("configurationDone", nil)
 	c.waitResponse("configurationDone")
 
-	// Stop on entry at line 6 (`a = 5`)
+	// Stop on entry at line 12 (`start`)
 	ev1, _ := c.waitEvent("stopped")
 	if ev1["body"].(map[string]any)["reason"] != "entry" {
 		t.Fatalf("expected entry stop, got %+v", ev1)
 	}
 
-	// Step Over to line 7 (`b = helper a`)
+	// Step Into `start` -> line 7 (`a = 5`)
+	c.sendReq("stepIn", map[string]any{"threadId": 1})
+	c.waitResponse("stepIn")
+	c.waitEvent("stopped")
+
+	// Step Over to line 8 (`b = helper a`)
 	c.sendReq("next", map[string]any{"threadId": 1})
 	c.waitResponse("next")
 	c.waitEvent("stopped")
@@ -218,8 +230,8 @@ say b
 	c.sendReq("stackTrace", map[string]any{"threadId": 1})
 	stResp, _ := c.waitResponse("stackTrace")
 	frames := stResp["body"].(map[string]any)["stackFrames"].([]any)
-	if len(frames) != 2 {
-		t.Fatalf("expected 2 stack frames inside helper, got %+v", frames)
+	if len(frames) != 3 {
+		t.Fatalf("expected 3 stack frames inside helper, got %+v", frames)
 	}
 	top := frames[0].(map[string]any)
 	if top["name"] != "helper" || int(top["line"].(float64)) != 2 {
@@ -234,8 +246,8 @@ say b
 	c.sendReq("stackTrace", map[string]any{"threadId": 1})
 	stResp2, _ := c.waitResponse("stackTrace")
 	frames2 := stResp2["body"].(map[string]any)["stackFrames"].([]any)
-	if len(frames2) != 1 || int(frames2[0].(map[string]any)["line"].(float64)) != 8 {
-		t.Fatalf("expected top frame <main>:8 after stepOut, got %+v", frames2)
+	if len(frames2) != 2 || int(frames2[0].(map[string]any)["line"].(float64)) != 9 {
+		t.Fatalf("expected top frame start:9 after stepOut, got %+v", frames2)
 	}
 
 	c.sendReq("continue", map[string]any{"threadId": 1})
@@ -255,9 +267,13 @@ to inspect u nums returns text
     -> "{u.name}:{total}"
 end
 
-u = User with name = "Grace"
-xs = sequence 10, 20
-say inspect u xs
+to start
+    u = User with name = "Grace"
+    xs = sequence 10, 20
+    say inspect u xs
+end
+
+start
 `
 	if err := os.WriteFile(progPath, []byte(src), 0o644); err != nil {
 		t.Fatal(err)
@@ -337,11 +353,14 @@ end
 	}
 	mainPath := filepath.Join(dir, "main.ease")
 	mainSrc := `import "./mod.ease" as m
-x = m:compute 4
-loop
-    if x > 1000000 -> stop
-    x = x + 1
+to start
+    x = m:compute 4
+    loop
+        if x > 1000000 -> stop
+        x = x + 1
+    end
 end
+start
 `
 	if err := os.WriteFile(mainPath, []byte(mainSrc), 0o644); err != nil {
 		t.Fatal(err)

@@ -18,7 +18,7 @@ import (
 func TestServeFailFastNoListenersOrWorkers(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "oneshot.ease")
-	if err := os.WriteFile(path, []byte("x = 2 + 3\nsay x\n"), 0o644); err != nil {
+	if err := os.WriteFile(path, []byte("to start\n    x = 2 + 3\n    say x\nend\nstart\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -63,10 +63,13 @@ to serve_loop requests
     end
 end
 
-requests = inbox of network.http_request
-port = network:serve_http 0 requests
-spawn serve_loop requests
-say "PORT={port}"
+to start_service
+    requests = inbox of network.http_request
+    port = network:serve_http 0 requests
+    spawn serve_loop requests
+    say "PORT={port}"
+end
+start_service
 `
 	if err := os.WriteFile(path, []byte(src), 0o644); err != nil {
 		t.Fatal(err)
@@ -157,11 +160,16 @@ to serve_loop requests world
     end
 end
 
-world = inbox of world_event
-requests = inbox of network.http_request
-port = network:serve_http 0 requests
-spawn run_world world
-spawn serve_loop requests world
+to start_service
+    world = inbox of world_event
+    requests = inbox of network.http_request
+    port = network:serve_http 0 requests
+    say "listening:{port}"
+    spawn run_world world
+    spawn serve_loop requests world
+end
+
+start_service
 `
 	if err := os.WriteFile(path, []byte(v1Src), 0o644); err != nil {
 		t.Fatal(err)
@@ -217,7 +225,7 @@ spawn serve_loop requests world
 	}
 
 	_, _ = fmt.Fprintln(conn, ":funcs")
-	funcsOut := readDebugUntilContains(t, reader, "to serve_loop requests world")
+	funcsOut := readDebugUntilContains(t, reader, "to start_service")
 	if !strings.Contains(funcsOut, "to calc_label count_val") || !strings.Contains(funcsOut, "to run_world world") {
 		t.Fatalf("expected functions list, got %q", funcsOut)
 	}
@@ -294,9 +302,13 @@ to serve_loop requests
     end
 end
 
-requests = inbox of network.http_request
-port = network:serve_http 18080 requests
-spawn serve_loop requests
+to start_service
+    requests = inbox of network.http_request
+    port = network:serve_http 18080 requests
+    say "PORT={port}"
+    spawn serve_loop requests
+end
+start_service
 `
 	if err := os.WriteFile(path, []byte(v1), 0o644); err != nil {
 		t.Fatal(err)

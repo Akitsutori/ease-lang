@@ -1,4 +1,6 @@
 # expect: TypeError:
-xs = sequence 1, 2
-ys = include xs 3
-say size ys
+to run_case
+    xs = sequence 1, 2
+    ys = include xs 3
+    say size ys
+end

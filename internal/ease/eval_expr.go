@@ -57,16 +57,6 @@ func (ev *Evaluator) EvalExpr(expr Expr, env *Env) (Value, error) {
 					fmt.Sprintf("Assign to a different local variable name instead of reusing outer %q.", e.Name),
 				)
 			}
-			if blockedKind == 1 {
-				return nil, newError(
-					"RuntimeError",
-					e.Line,
-					e.Col,
-					ev.source,
-					fmt.Sprintf("Cannot modify global '%s' inside a function; pass it in and return the new value instead.", e.Name),
-					fmt.Sprintf("If you intended a local variable, assign '%s = ...' before reading it.", e.Name),
-				)
-			}
 			if itVal, hasIt := env.Lookup("it"); hasIt {
 				if rec, isRec := itVal.(*RecordValue); isRec && rec != nil {
 					if _, hasField := rec.Fields[e.Name]; hasField {

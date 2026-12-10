@@ -115,6 +115,7 @@ type typeScope struct {
 	vars         map[string]varTypeState
 	isWorkerRoot bool
 	isTestRoot   bool
+	isFuncRoot   bool
 }
 
 func newTypeScope(parent *typeScope) *typeScope {
@@ -411,6 +412,7 @@ func validateProgramTypesWithOptions(prog *Program, source string, allowInternal
 			)
 		}
 		fnScope := v.pushScope()
+		fnScope.isFuncRoot = true
 		v.inferFuncUnionParams(fn, fnScope)
 		for _, p := range fn.Params {
 			st := fnScope.vars[p]
@@ -665,8 +667,9 @@ func (v *typeValidator) popScope() {
 
 func (v *typeValidator) lookupVar(name string) (varTypeState, bool) {
 	crossedTestRoot := false
+	crossedFuncRoot := false
 	for cur := v.scope; cur != nil; cur = cur.parent {
-		if cur == v.globalScope && crossedTestRoot && !v.allowTrailingValueExpr && v.consts[name] == 0 {
+		if cur == v.globalScope && (crossedFuncRoot || (crossedTestRoot && !v.allowTrailingValueExpr)) && v.consts[name] == 0 {
 			return varTypeState{}, false
 		}
 		if st, ok := cur.vars[name]; ok {
@@ -674,6 +677,9 @@ func (v *typeValidator) lookupVar(name string) (varTypeState, bool) {
 		}
 		if cur.isTestRoot {
 			crossedTestRoot = true
+		}
+		if cur.isFuncRoot {
+			crossedFuncRoot = true
 		}
 	}
 	return varTypeState{}, false
@@ -746,7 +752,7 @@ func (v *typeValidator) setVarInCurrentOrExisting(name string, st varTypeState) 
 			cur.vars[name] = st
 			return
 		}
-		if cur.isWorkerRoot || cur.isTestRoot {
+		if cur.isWorkerRoot || cur.isTestRoot || cur.isFuncRoot {
 			break
 		}
 	}

@@ -1,6 +1,8 @@
-# expect: TypeError: Cannot access top-level script variable "x" inside a 'test' block
-x = 42
+# expect: TypeError: Cannot access step variable "x" inside a 'test' block
+step "setup"
+    x = 42
+end
 
-test "cannot read top-level script variable"
+test "cannot read step variable"
     expect x is 42
 end

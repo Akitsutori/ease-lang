@@ -89,8 +89,9 @@ Shorthand: `ease <file.ease>` is equivalent to `ease run <file.ease>`.
    - Format parsing (`as json`, `as csv`) is strictly separated from `as <type>` shape validation (chained `as` is forbidden). `as <type>` enforces every declared `def` field without default-filling (`<def> with ...` handles defaults), and `{...}` / `as text` interpolation only accepts atomic (`text`, `number`) values.
    - `match` supports typed captures (`{name}`, `{name: N}`, `{name as number|Union}`) and anonymous wildcards (`{...}`, `{...: N}`, `{... as <type>}`); unused single `{name}` captures are statically rejected (use `{...}`).
 5. **No Legacy Syntax Regressions & Arrow Law**: Do not reintroduce `do`, `fail`, `decode_json`, `encode_json`, `push`, `raises`, `let`, `var`, `set x = ...` (assignment keyword; `set` is now exclusively the container type), `report`, `return`, `check`, `test:`, `check "..."`, `[a b]` parameter blocks, or `[]` list literals/indexing. Preserve the Arrow Law (`-> <value>`, `-> stop`, or `-> end` only — never statements after `->`).
-6. **Hermetic `test` Blocks & `llms.txt` Integrity Gate**:
-   - `test ... end` blocks run hermetically: top-level script statements do **not** execute during `ease test`, and screen/audio/net run in headless mode.
+6. **Declarative Top-Level, Scope Symmetry & `llms.txt` Integrity Gate**:
+   - Normal `.ease` files allow only declarative items (`import`, `def`, `to`, `test`) and explicit entrypoints (`say` or void `to` / module calls) at top level — never top-level variables or control flow. Both `to` procedures and `test` blocks are isolated from `step` / REPL mutable variables (sharing only `def` constants).
+   - `test ... end` blocks run hermetically: top-level entry calls do **not** execute during `ease test`, and screen/audio/net run in headless mode.
    - Any syntax, keyword, or built-in change must keep [`llms.txt`](llms.txt) in sync. CI enforces `< 16,000` chars, **100 % keyword/built-in coverage**, and a passing `VERIFIED EXAMPLE`.
 
 ---

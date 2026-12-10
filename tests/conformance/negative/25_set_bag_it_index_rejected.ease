@@ -1,4 +1,6 @@
 # expect: TypeError:
-s = set 1, 2
-b = for each in s -> it.index
-say size b
+to run_case
+    s = set 1, 2
+    b = for each in s -> it.index
+    say size b
+end

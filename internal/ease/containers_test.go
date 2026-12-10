@@ -499,7 +499,7 @@ func TestGridLexerAndParserDisambiguation(t *testing.T) {
 		if err != nil {
 			return nil, err
 		}
-		p := &Parser{tokens: toks, source: src}
+		p := &Parser{tokens: toks, source: src, allowTopLevelStatements: true}
 		return p.parseProgram()
 	}
 
@@ -595,6 +595,13 @@ ok = m is grid
 
 // TestGridM43 is the M4.3 end-to-end test for grid as a first-class container.
 func TestGridM43(t *testing.T) {
+	evalStart := func(body string, out *bytes.Buffer) (Value, error) {
+		if strings.Contains(body, "\nto ") || strings.HasPrefix(strings.TrimSpace(body), "to ") {
+			return EvalProgram(body, out)
+		}
+		wrapped := "to start\n    " + strings.ReplaceAll(strings.TrimSpace(body), "\n", "\n    ") + "\nend\nstart\n"
+		return EvalProgram(wrapped, out)
+	}
 	t.Run("form1 fill grid width height", func(t *testing.T) {
 		src := `
 g = grid width 3 height 2 of 0
@@ -604,7 +611,7 @@ say g.height
 say size g
 `
 		var out bytes.Buffer
-		if _, err := EvalProgram(src, &out); err != nil {
+		if _, err := evalStart(src, &out); err != nil {
 			t.Fatalf("EvalProgram failed: %v", err)
 		}
 		got := out.String()
@@ -633,7 +640,7 @@ say g.width
 say g.height
 `
 		var out bytes.Buffer
-		if _, err := EvalProgram(src, &out); err != nil {
+		if _, err := evalStart(src, &out); err != nil {
 			t.Fatalf("EvalProgram failed: %v", err)
 		}
 		got := out.String()
@@ -662,7 +669,7 @@ say get g2 1 2
 say get g 1 2
 `
 		var out bytes.Buffer
-		if _, err := EvalProgram(src, &out); err != nil {
+		if _, err := evalStart(src, &out); err != nil {
 			t.Fatalf("EvalProgram failed: %v", err)
 		}
 		got := out.String()
@@ -689,7 +696,7 @@ if not (contains g 99)
 end
 `
 		var out bytes.Buffer
-		if _, err := EvalProgram(src, &out); err != nil {
+		if _, err := evalStart(src, &out); err != nil {
 			t.Fatalf("EvalProgram failed: %v", err)
 		}
 		got := out.String()
@@ -714,7 +721,7 @@ end
 say g + g2
 `
 		var out bytes.Buffer
-		if _, err := EvalProgram(src, &out); err != nil {
+		if _, err := evalStart(src, &out); err != nil {
 			t.Fatalf("EvalProgram failed: %v", err)
 		}
 		got := out.String()
@@ -740,7 +747,7 @@ for each in g
 end
 `
 		var out bytes.Buffer
-		if _, err := EvalProgram(src, &out); err != nil {
+		if _, err := evalStart(src, &out); err != nil {
 			t.Fatalf("EvalProgram failed: %v", err)
 		}
 		got := out.String()
@@ -764,7 +771,7 @@ say doubled.width
 say doubled.height
 `
 		var out bytes.Buffer
-		if _, err := EvalProgram(src, &out); err != nil {
+		if _, err := evalStart(src, &out); err != nil {
 			t.Fatalf("EvalProgram failed: %v", err)
 		}
 		got := out.String()
@@ -789,7 +796,7 @@ for each in diag
 end
 `
 		var out bytes.Buffer
-		if _, err := EvalProgram(src, &out); err != nil {
+		if _, err := evalStart(src, &out); err != nil {
 			t.Fatalf("EvalProgram failed: %v", err)
 		}
 		want := "2\n1,1:1\n2,2:5\n"
@@ -812,7 +819,7 @@ if none g where it.value > 10
 end
 `
 		var out bytes.Buffer
-		if _, err := EvalProgram(src, &out); err != nil {
+		if _, err := evalStart(src, &out); err != nil {
 			t.Fatalf("EvalProgram failed: %v", err)
 		}
 		want := "any_gt_3\nnone_gt_10\n"
@@ -839,7 +846,7 @@ if contains s 2
 end
 `
 		var out bytes.Buffer
-		if _, err := EvalProgram(src, &out); err != nil {
+		if _, err := evalStart(src, &out); err != nil {
 			t.Fatalf("EvalProgram failed: %v", err)
 		}
 		want := "4\n3\nb_has_2\ns_has_2\n"
@@ -860,7 +867,7 @@ say result.width
 say result.height
 `
 		var out bytes.Buffer
-		if _, err := EvalProgram(src, &out); err != nil {
+		if _, err := evalStart(src, &out); err != nil {
 			t.Fatalf("EvalProgram failed: %v", err)
 		}
 		got := out.String()
@@ -889,17 +896,20 @@ to my_sum items returns number
   -> total
 end
 
-g = grid of number
-  1, 2
-  3, 4
-end
-say my_sum g
+to start
+    g = grid of number
+      1, 2
+      3, 4
+    end
+    say my_sum g
 
-xs = sequence 10, 20, 30
-say my_sum xs
+    xs = sequence 10, 20, 30
+    say my_sum xs
+end
+start
 `
 		var out bytes.Buffer
-		if _, err := EvalProgram(src, &out); err != nil {
+		if _, err := evalStart(src, &out); err != nil {
 			t.Fatalf("EvalProgram failed: %v", err)
 		}
 		want := "10\n60\n"
@@ -1030,7 +1040,16 @@ say my_sum (grid width 2 height 2 of "bad")
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := EvalProgram(tc.src, &bytes.Buffer{})
+			src := tc.src
+			if !strings.Contains(src, "to ") {
+				src = "to start\n    " + strings.ReplaceAll(strings.TrimSpace(src), "\n", "\n    ") + "\nend\nstart\n"
+			} else if idx := strings.LastIndex(src, "\nend\n"); idx >= 0 {
+				rest := strings.TrimSpace(src[idx+5:])
+				if rest != "" && !strings.HasPrefix(rest, "say ") {
+					src = src[:idx+5] + "to start\n    " + strings.ReplaceAll(rest, "\n", "\n    ") + "\nend\nstart\n"
+				}
+			}
+			_, err := EvalProgram(src, &bytes.Buffer{})
 			if err == nil {
 				t.Fatalf("expected error containing %q, got nil", tc.want)
 			}
@@ -1117,11 +1136,14 @@ say scale_grid 2 2 "bad" 3
 
 func TestTypedSetAndBagCasts(t *testing.T) {
 	okSrc := `
-xs = sequence 1, 2, 2
-s = xs as set of number
-b = xs as bag of number
-say size s
-say count b 2
+to start
+    xs = sequence 1, 2, 2
+    s = xs as set of number
+    b = xs as bag of number
+    say size s
+    say count b 2
+end
+start
 `
 	var buf bytes.Buffer
 	if _, err := EvalProgram(okSrc, &buf); err != nil {
@@ -1132,9 +1154,12 @@ say count b 2
 	}
 
 	badSrc := `
-xs = sequence "a", "b"
-s = xs as set of number
-say size s
+to start
+    xs = sequence "a", "b"
+    s = xs as set of number
+    say size s
+end
+start
 `
 	if _, err := EvalProgram(badSrc, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "TypeError") {
 		t.Fatalf("expected TypeError for mismatched 'as set of number', got %v", err)

@@ -16,7 +16,7 @@ Character rules:
 
 Top-Level Declarations
 
-Only `import`, `def`, `to`, `test`, `step`, and top-level calls appear at top level (never nested). `load`, `save`, `say` are built-in. Verb-first names for `to` (`summarize_ticket`). Define helper `def` records BEFORE `to`.
+Top level allows ONLY `import`, `def`, `to`, `test`, `step`, `say`, and void entry calls (no `x = ...`, `if`/`for`/`loop`/`match`/`take`/`spawn`/`save`/`put`/`close`). Verb-first `to` names; `def` before `to`.
 
 ```ease
 import <mod>
@@ -33,7 +33,7 @@ test "<name>" ... end
 step "<title>" ... end
 say <expr>
 ```
-Function declarations start with `to`; value functions MUST declare `returns <Type>` (omit only for void procedures; run scripts at top level, no `to main`).
+Function declarations start with `to`; value functions MUST declare `returns <Type>` (omit for void procedures; call `to start ... end` via `start`, never `to main`).
 `def` declares constants, records, constrained domains, and unions at top level. Use `number` and `text` directly (no bare type aliases).
 
 Runbooks (`step`): files with `step "<title>" ... end` allow only `import`/`def`/`to`/`test`/`step` at top level. `step` exports top-level bindings (SSA: later steps cannot reassign them), allows flat `expect` (no `is error`/nested `expect`), and fails fast (exit 1).
@@ -115,11 +115,11 @@ NO `map of V by K with ...`.
 
 Scoping
 
-Params and globals are read-only inside `to` (copy `cur = x` before reassigning). Block locals stay inside `if`/`for`/`loop`/`take`/`match`; init accumulators BEFORE the block. `ease test`/`import` skip top-level assignments; share via `def` or put fixtures inside `test`. Unused vars/imports or ignored returns fail TypeError.
+Params are read-only inside `to` (copy `cur = x` before reassigning). Block locals stay inside `if`/`for`/`loop`/`take`/`match`; init accumulators BEFORE the block. `to` & `test` are isolated (share via `def` only, never `step` vars). Unused vars/imports or ignored returns fail TypeError.
 ```ease
 import "./palette.ease" as palette
 
-# NO: x = 1 at top level is undefined inside test
+# NO: x = 1 at top level is SyntaxError
 def LIMIT = 10
 
 to sum_above nums returns number

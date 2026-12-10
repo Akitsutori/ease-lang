@@ -2237,7 +2237,7 @@ func (v *typeValidator) checkExpr(e Expr) error {
 		return v.validateTypeTarget(ex.ElemType, ex.TypeLine, ex.TypeCol, "inbox of", false)
 
 	case *IdentExpr:
-		if v.inTestBlock && !v.allowTrailingValueExpr && v.consts[ex.Name] == 0 {
+		if (v.currentReturnFunc != nil || (v.inTestBlock && !v.allowTrailingValueExpr)) && v.consts[ex.Name] == 0 {
 			if _, isType := v.known[ex.Name]; !isType {
 				if _, isMod := v.modules[ex.Name]; !isMod {
 					if _, isFn := v.funcDecls[ex.Name]; !isFn {
@@ -2250,6 +2250,36 @@ func (v *typeValidator) checkExpr(e Expr) error {
 						}
 						if !foundLocal {
 							if _, inGlobal := v.globalScope.vars[ex.Name]; inGlobal {
+								if v.currentReturnFunc != nil {
+									if v.stepBoundVars[ex.Name] != "" {
+										return newError(
+											"TypeError",
+											ex.Line,
+											ex.Col,
+											v.source,
+											fmt.Sprintf("Cannot access step variable %q inside 'to %s'", ex.Name, v.currentReturnFunc.Name),
+											fmt.Sprintf("Declare shared constants with 'def %s = ...' or pass %q as a parameter to 'to %s'.", ex.Name, ex.Name, v.currentReturnFunc.Name),
+										)
+									}
+									return newError(
+										"TypeError",
+										ex.Line,
+										ex.Col,
+										v.source,
+										fmt.Sprintf("Cannot access top-level variable %q inside 'to %s'", ex.Name, v.currentReturnFunc.Name),
+										fmt.Sprintf("Declare shared constants with 'def %s = ...' or pass %q as a parameter to 'to %s'.", ex.Name, ex.Name, v.currentReturnFunc.Name),
+									)
+								}
+								if v.stepBoundVars[ex.Name] != "" {
+									return newError(
+										"TypeError",
+										ex.Line,
+										ex.Col,
+										v.source,
+										fmt.Sprintf("Cannot access step variable %q inside a 'test' block", ex.Name),
+										fmt.Sprintf("Define test setup variables inside the 'test ... end' block, or declare shared immutable values with 'def %s = ...'.", ex.Name),
+									)
+								}
 								return newError(
 									"TypeError",
 									ex.Line,

@@ -1,2 +1,4 @@
 # expect: TypeError: Conditions cannot be
-has_hit = any (range 1 3) where it > 1
+to run_case
+    has_hit = any (range 1 3) where it > 1
+end

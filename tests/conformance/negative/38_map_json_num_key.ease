@@ -1,5 +1,7 @@
 # expect: TypeError: JSON map keys must be 'text'
-m = map of text by number
-    1 -> "a"
+to run_case
+    m = map of text by number
+        1 -> "a"
+    end
+    j = m as json
 end
-j = m as json

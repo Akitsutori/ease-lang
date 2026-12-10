@@ -222,6 +222,7 @@ type typeValidator struct {
 	allowInternalBuiltins  bool
 	allowTrailingValueExpr bool
 	isTopLevelBody         bool
+	inTopLevelStmt         bool
 	inTrailingReplExpr     bool
 	isFuncBodyTop          bool
 	inFinalFuncStmt        bool
@@ -253,8 +254,10 @@ func (v *typeValidator) checkStmts(stmts []Stmt, inFunction bool) error {
 	v.isTopLevelBody = false
 	v.isFuncBodyTop = false
 	for i, s := range stmts {
+		prevInTopStmt := v.inTopLevelStmt
 		prevTrailing := v.inTrailingReplExpr
 		prevFinalFunc := v.inFinalFuncStmt
+		v.inTopLevelStmt = wasTop && !inFunction && !v.inTestBlock && !v.inStepBlock
 		v.inTrailingReplExpr = wasTop && v.allowTrailingValueExpr && i == len(stmts)-1
 		v.inFinalFuncStmt = wasFuncTop && i == len(stmts)-1
 		var err error
@@ -262,6 +265,7 @@ func (v *typeValidator) checkStmts(stmts []Stmt, inFunction bool) error {
 		case *CheckGuardStmt:
 			err = v.checkCheckGuardStmt(st, inFunction)
 			if err == nil && v.callSpecDepth > 0 && v.checkGuardAlwaysExitsStatically(st, inFunction) {
+				v.inTopLevelStmt = prevInTopStmt
 				return nil
 			}
 		default:
@@ -269,6 +273,7 @@ func (v *typeValidator) checkStmts(stmts []Stmt, inFunction bool) error {
 		}
 		v.inTrailingReplExpr = prevTrailing
 		v.inFinalFuncStmt = prevFinalFunc
+		v.inTopLevelStmt = prevInTopStmt
 		if err != nil {
 			return err
 		}
@@ -455,6 +460,19 @@ func (v *typeValidator) checkStmt(s Stmt, inFunction bool) error {
 			return err
 		}
 		if v.isEffectfulExprStmt(st.Expression) {
+			if v.inTopLevelStmt && !v.allowTrailingValueExpr {
+				if name, isVoid := v.voidBuiltinCallName(st.Expression); isVoid && (name == "save" || name == "put" || name == "close") {
+					line, col := st.Pos()
+					return newError(
+						"TypeError",
+						line,
+						col,
+						v.source,
+						fmt.Sprintf("Top-level '%s' statement is not allowed", name),
+						fmt.Sprintf("Move '%s' inside a 'to ... end' procedure or 'step \"...\" ... end' runbook.", name),
+					)
+				}
+			}
 			return nil
 		}
 		if v.inTrailingReplExpr {

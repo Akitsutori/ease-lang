@@ -19,7 +19,7 @@ import (
 	"time"
 )
 
-const defaultModels = "unsloth/gemma-4-12b-it-GGUF:Q5_K_M,unsloth/gemma-4-E4B-it-GGUF:BF16,unsloth/gemma-4-26B-A4B-it-GGUF:UD-IQ4_XS,unsloth/Qwen3.8-27B-GGUF:UD-IQ4_XS"
+const defaultModels = "unsloth/gemma-4-12b-it-GGUF:Q5_K_M,unsloth/gemma-4-E4B-it-GGUF:BF16,unsloth/gemma-4-26B-A4B-it-GGUF:UD-IQ4_XS,unsloth/Qwen3.8-27B-GGUF:UD-IQ4_XS,unsloth/Ministral-3-14B-Reasoning-2512-GGUF:Q5_K_M"
 
 type chatMessage struct {
 	Role    string `json:"role"`
@@ -72,7 +72,8 @@ func main() {
 	offlineFlag := flag.Bool("offline", true, "pass --offline to llama-server")
 	noCacheFlag := flag.Bool("no-cache", false, "bypass on-disk response cache")
 	gradeFlag := flag.Bool("grade", true, "run grade.go after each model")
-	grammarFlag := flag.String("grammar", "", "optional path to GBNF grammar file for coding arenas (runs two-pass reasoning + GBNF)")
+	grammarFlag := flag.String("grammar", "", "optional path to GBNF grammar file for coding arenas (runs two-pass reasoning + GBNF unless -single-pass-gbnf is set)")
+	singlePassGBNFFlag := flag.Bool("single-pass-gbnf", false, "when -grammar is set, run single-pass GBNF directly without two-pass reasoning")
 	flag.Parse()
 
 	root, err := os.Getwd()
@@ -92,7 +93,11 @@ func main() {
 			os.Exit(1)
 		}
 		grammarText = string(gBytes)
-		grammarHash = sha256Hex(grammarText)
+		if *singlePassGBNFFlag {
+			grammarHash = sha256Hex("singlepass:" + grammarText)
+		} else {
+			grammarHash = sha256Hex(grammarText)
+		}
 	}
 
 	llmsBytes, err := os.ReadFile(filepath.Join(root, "llms.txt"))
@@ -216,7 +221,7 @@ func main() {
 			}
 		}
 
-		modelErr := runModelArenas(client, baseURL, model, llmsText, llmsHash, grammarText, grammarHash, promptsDir, subRoot, cacheDir, arenas, trials, *maxTokensFlag, *budgetFlag, temp, *noCacheFlag)
+		modelErr := runModelArenas(client, baseURL, model, llmsText, llmsHash, grammarText, grammarHash, promptsDir, subRoot, cacheDir, arenas, trials, *maxTokensFlag, *budgetFlag, temp, *noCacheFlag, *singlePassGBNFFlag)
 		if cmd != nil {
 			stopProcess(cmd)
 			_ = logFile.Close()
@@ -266,6 +271,7 @@ func runModelArenas(
 	trials, maxTokens, budget int,
 	temp float64,
 	noCache bool,
+	singlePassGBNF bool,
 ) error {
 	total := len(arenas) * trials
 	idx := 0
@@ -311,24 +317,29 @@ func runModelArenas(
 				var sysSupported bool
 				var callErr error
 				if arenaGrammarText != "" {
-					c1, r1, s1, e1 := callCompletion(client, baseURL, model, llmsText, promptText, "", nil, temp, budget+128, seed, useSystem)
-					if e1 != nil {
-						return fmt.Errorf("%s (pass1): %w", arena, e1)
+					if singlePassGBNF {
+						spPrompt := promptText + "\n\nOutput ONLY the final valid Ease program conforming to the grammar. Stop immediately after the final 'end'."
+						respText, _, sysSupported, callErr = callCompletion(client, baseURL, model, llmsText, spPrompt, arenaGrammarText, map[string]any{"enable_thinking": false}, temp, maxTokens, seed, useSystem)
+					} else {
+						c1, r1, s1, e1 := callCompletion(client, baseURL, model, llmsText, promptText, "", nil, temp, budget+128, seed, useSystem)
+						if e1 != nil {
+							return fmt.Errorf("%s (pass1): %w", arena, e1)
+						}
+						useSystem = s1
+						planNotes := strings.TrimSpace(r1)
+						if planNotes == "" {
+							planNotes = strings.TrimSpace(c1)
+						}
+						if len(planNotes) > 4000 {
+							planNotes = planNotes[:4000]
+						}
+						pass2Prompt := promptText
+						if planNotes != "" {
+							pass2Prompt += "\n\n## Planning Notes\n" + planNotes
+						}
+						pass2Prompt += "\n\nNow output ONLY the final valid Ease program conforming to the grammar. Stop immediately after the final 'end'."
+						respText, _, sysSupported, callErr = callCompletion(client, baseURL, model, llmsText, pass2Prompt, arenaGrammarText, map[string]any{"enable_thinking": false}, temp, maxTokens, seed, useSystem)
 					}
-					useSystem = s1
-					planNotes := strings.TrimSpace(r1)
-					if planNotes == "" {
-						planNotes = strings.TrimSpace(c1)
-					}
-					if len(planNotes) > 4000 {
-						planNotes = planNotes[:4000]
-					}
-					pass2Prompt := promptText
-					if planNotes != "" {
-						pass2Prompt += "\n\n## Planning Notes\n" + planNotes
-					}
-					pass2Prompt += "\n\nNow output ONLY the final valid Ease program conforming to the grammar. Stop immediately after the final 'end'."
-					respText, _, sysSupported, callErr = callCompletion(client, baseURL, model, llmsText, pass2Prompt, arenaGrammarText, map[string]any{"enable_thinking": false}, temp, maxTokens, seed, useSystem)
 				} else {
 					respText, _, sysSupported, callErr = callCompletion(client, baseURL, model, llmsText, promptText, "", nil, temp, maxTokens+budget, seed, useSystem)
 				}

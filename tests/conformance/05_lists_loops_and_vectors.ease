@@ -15,41 +15,6 @@ to count_to_four returns number
     -> c
 end
 
-nums = sequence 10, # comment after comma
-    20,
-    30
-s_wrap = set 1,
-    2, 1
-idx = 2
-bumped = update nums 1 99
-dyn_bumped = update bumped idx ((get bumped idx) + 5)
-zeros = (range 1 3) * 0
-vec = (range 1 3) + 10
-sliced = slice vec 2 3
-appended = append (sequence 1, 2) 3
-wrap_rec = (item with id = 10,
-    val = 20)
-
-items = sequence of item with
-    id = 1,
-        val = 5
-    id = 2, val = 8
-end
-sorted_items = sort items by it.val,
-    -it.id
-empty_items = sequence of item
-
-sum_idx = 0
-for each in items
-    sum_idx = sum_idx + it.index + it.val
-end
-
-counter = 0
-loop
-    counter = counter + 1
-    if counter is 4 -> stop
-end
-
 test "lists, 1-based indexing, vectors, and loops"
     nums = sequence 10, # comment after comma
         20,
@@ -99,4 +64,35 @@ test "lists, 1-based indexing, vectors, and loops"
     expect (first sorted_items).id is 1
 end
 
-say "{get dyn_bumped 2}|{sum vec}|{avg vec}|{sum_idx}|{counter}|{size s_wrap}|{wrap_rec.val}|{(first sorted_items).id}"
+to start
+    nums = sequence 10, # comment after comma
+        20,
+        30
+    s_wrap = set 1,
+        2, 1
+    idx = 2
+    bumped = update nums 1 99
+    dyn_bumped = update bumped idx ((get bumped idx) + 5)
+    vec = (range 1 3) + 10
+    wrap_rec = (item with id = 10,
+        val = 20)
+    items = sequence of item with
+        id = 1,
+            val = 5
+        id = 2, val = 8
+    end
+    sorted_items = sort items by it.val,
+        -it.id
+    sum_idx = 0
+    for each in items
+        sum_idx = sum_idx + it.index + it.val
+    end
+    counter = 0
+    loop
+        counter = counter + 1
+        if counter is 4 -> stop
+    end
+    say "{get dyn_bumped 2}|{sum vec}|{avg vec}|{sum_idx}|{counter}|{size s_wrap}|{wrap_rec.val}|{(first sorted_items).id}"
+end
+
+start

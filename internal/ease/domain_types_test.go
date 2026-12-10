@@ -6,6 +6,62 @@ import (
 	"testing"
 )
 
+func wrapDomainCase(src string) string {
+	lines := strings.Split(strings.ReplaceAll(src, "\r\n", "\n"), "\n")
+	var decls []string
+	var body []string
+	depth := 0
+	inBody := false
+	for _, l := range lines {
+		t := strings.TrimSpace(l)
+		if !inBody {
+			if t == "" || strings.HasPrefix(t, "#") {
+				decls = append(decls, l)
+				continue
+			}
+			if depth == 0 && (strings.HasPrefix(t, "import ") || (strings.HasPrefix(t, "def ") && strings.Contains(t, " = "))) {
+				decls = append(decls, l)
+				continue
+			}
+			if depth == 0 && (strings.HasPrefix(t, "def ") || strings.HasPrefix(t, "to ") || strings.HasPrefix(t, "step ") || strings.HasPrefix(t, "test ")) {
+				decls = append(decls, l)
+				depth++
+				continue
+			}
+			if depth > 0 {
+				decls = append(decls, l)
+				if strings.HasPrefix(t, "match ") || strings.HasPrefix(t, "loop") || strings.HasPrefix(t, "for ") || strings.HasPrefix(t, "take ") || (strings.HasPrefix(t, "if ") && !strings.Contains(t, "->")) || strings.HasSuffix(t, " with") {
+					depth++
+				} else if t == "end" {
+					depth--
+				}
+				continue
+			}
+			inBody = true
+		}
+		body = append(body, l)
+	}
+	if len(body) == 0 || strings.TrimSpace(strings.Join(body, "\n")) == "" {
+		return src
+	}
+	var out strings.Builder
+	out.WriteString(strings.Join(decls, "\n"))
+	if len(decls) > 0 {
+		out.WriteByte('\n')
+	}
+	out.WriteString("to start\n")
+	for _, bl := range body {
+		if strings.TrimSpace(bl) == "" {
+			continue
+		}
+		out.WriteString("    ")
+		out.WriteString(bl)
+		out.WriteByte('\n')
+	}
+	out.WriteString("end\nstart\n")
+	return out.String()
+}
+
 func runEaseTestSource(t *testing.T, src string) {
 	t.Helper()
 	rep, err := RunChecks(src)
@@ -111,7 +167,7 @@ func TestConstrainedNumberStaticErrors(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := EvalProgram(tc.src, io.Discard)
+			_, err := EvalProgram(wrapDomainCase(tc.src), io.Discard)
 			if err == nil {
 				t.Fatalf("expected error containing %q, got nil", tc.want)
 			}
@@ -211,7 +267,7 @@ func TestTextPatternStaticErrors(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := EvalProgram(tc.src, io.Discard)
+			_, err := EvalProgram(wrapDomainCase(tc.src), io.Discard)
 			if err == nil {
 				t.Fatalf("expected error containing %q, got nil", tc.want)
 			}
@@ -291,7 +347,7 @@ end
 	}
 	for _, tc := range errCases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := EvalProgram(tc.src, io.Discard)
+			_, err := EvalProgram(wrapDomainCase(tc.src), io.Discard)
 			if err == nil {
 				t.Fatalf("expected error containing %q, got nil", tc.want)
 			}
@@ -346,7 +402,7 @@ func TestWasmDomainTypeTraps(t *testing.T) {
 	}
 	for _, tc := range trapCases {
 		t.Run(tc.name, func(t *testing.T) {
-			wasmBytes, err := CompileProgramToWasm(tc.src, "")
+			wasmBytes, err := CompileProgramToWasm(wrapDomainCase(tc.src), "")
 			if err != nil {
 				t.Fatalf("CompileProgramToWasm failed: %v", err)
 			}
@@ -464,11 +520,14 @@ to lookup_fee fees box_id fallback_cents returns Cents
     -> get fees box_id or fallback_cents
 end
 
-fees = map of Cents by BoxId
-    "BX-0042" -> 500
+to start
+    fees = map of Cents by BoxId
+        "BX-0042" -> 500
+    end
+    say lookup_fee fees "BX-0042" 100
+    say lookup_fee fees "BAD" 100
 end
-say lookup_fee fees "BX-0042" 100
-say lookup_fee fees "BAD" 100
+start
 `
 	_, err := EvalProgram(negSrc, io.Discard)
 	if err == nil {
@@ -498,7 +557,7 @@ func TestStaticKnownVariantsAndReturnSeqErrors(t *testing.T) {
 	}
 	for _, tc := range staticErrCases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := EvalProgram(tc.src, io.Discard)
+			_, err := EvalProgram(wrapDomainCase(tc.src), io.Discard)
 			if err == nil {
 				t.Fatalf("expected static %s, got nil", tc.want)
 			}
@@ -539,49 +598,52 @@ to top_key m returns text
     -> (first ranked).key
 end
 
-freq = map of number by ItemId
-    "ID-02" -> 5
-    "ID-01" -> 5
-    "ID-03" -> 9
-end
+to start
+    freq = map of number by ItemId
+        "ID-02" -> 5
+        "ID-01" -> 5
+        "ID-03" -> 9
+    end
 
-ranked = sort freq by -it.value
-say "{(get ranked 1).key}:{(get ranked 1).value}"
-say "{(get ranked 2).key}:{(get ranked 3).key}"
-say top_key freq
-for each in (slice ranked 1 2)
-    say "{it.index}:{it.key}={it.value}"
-end
-ties = filter ranked where it.value is 5
-say size ties
+    ranked = sort freq by -it.value
+    say "{(get ranked 1).key}:{(get ranked 1).value}"
+    say "{(get ranked 2).key}:{(get ranked 3).key}"
+    say top_key freq
+    for each in (slice ranked 1 2)
+        say "{it.index}:{it.key}={it.value}"
+    end
+    ties = filter ranked where it.value is 5
+    say size ties
 
-cm = map of number by Coord
-    (Coord with x = 2, y = 1) -> 10
-    (Coord with x = 1, y = 5) -> 10
-end
-cm_ranked = sort cm by -it.value
-say (first cm_ranked).key.x
+    cm = map of number by Coord
+        (Coord with x = 2, y = 1) -> 10
+        (Coord with x = 1, y = 5) -> 10
+    end
+    cm_ranked = sort cm by -it.value
+    say (first cm_ranked).key.x
 
-pm = map of number by Prio
-    "low" -> 10
-    "urgent" -> 10
-    "routine" -> 10
-end
-pm_ranked = sort pm by -it.value
-say "{(first pm_ranked).key}:{(last pm_ranked).key}"
-pm_by_key = sort pm by it.key
-say (first pm_by_key).key
+    pm = map of number by Prio
+        "low" -> 10
+        "urgent" -> 10
+        "routine" -> 10
+    end
+    pm_ranked = sort pm by -it.value
+    say "{(first pm_ranked).key}:{(last pm_ranked).key}"
+    pm_by_key = sort pm by it.key
+    say (first pm_by_key).key
 
-mm = map of number by MixKey
-    "free" -> 10
-    5 -> 10
+    mm = map of number by MixKey
+        "free" -> 10
+        5 -> 10
+    end
+    mm_ranked = sort mm by -it.value
+    if (first mm_ranked).key is "free"
+        say "free"
+    else
+        say "num"
+    end
 end
-mm_ranked = sort mm by -it.value
-if (first mm_ranked).key is "free"
-    say "free"
-else
-    say "num"
-end
+start
 `
 	var goOut strings.Builder
 	if _, err := EvalProgram(src, &goOut); err != nil {
@@ -617,7 +679,7 @@ end
 	}
 	for _, tc := range errCases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := ParseProgram(tc.src)
+			_, err := ParseProgram(wrapDomainCase(tc.src))
 			if err == nil {
 				t.Fatalf("expected TypeError containing %q, got nil", tc.want)
 			}
@@ -636,41 +698,45 @@ to parse_nums xs returns sequence of number
     -> xs as number
 end
 
-a = (sequence "57", "43") as number
-b = (sequence "57", "bad") as number or 0
-c = (sequence "57", "-5") as Cents or 0
-d = (sequence 1, 2) as text
-m = (sequence "57", "free", "-5", "bad") as Mix or "free"
-m_strict_ws = (sequence "57", " 42 ", "+42", "free") as Mix or "free"
-m_strict = (sequence "57", "free") as Mix
-p1 = parse_nums (sequence "1", "2")
+to start
+    a = (sequence "57", "43") as number
+    b = (sequence "57", "bad") as number or 0
+    c = (sequence "57", "-5") as Cents or 0
+    d = (sequence 1, 2) as text
+    m = (sequence "57", "free", "-5", "bad") as Mix or "free"
+    m_strict_ws = (sequence "57", " 42 ", "+42", "free") as Mix or "free"
+    m_strict = (sequence "57", "free") as Mix
+    p1 = parse_nums (sequence "1", "2")
 
-say "{get a 1}|{get a 2}|{get b 2}|{get c 2}|{get d 1}|{get d 2}|{size m}|{size m_strict}|{sum p1}"
-if (get m 1) is Cents
-    say "cents"
-else
-    say "free"
+    say "{get a 1}|{get a 2}|{get b 2}|{get c 2}|{get d 1}|{get d 2}|{size m}|{size m_strict}|{sum p1}"
+    if (get m 1) is Cents
+        say "cents"
+    else
+        say "free"
+    end
+    if (get m 2) is "free"
+        say "free2"
+    else
+        say "num2"
+    end
+    if (get m 3) is "free"
+        say "free3"
+    else
+        say "num3"
+    end
+    if (get m_strict_ws 2) is "free"
+        say "ws_rejected"
+    else
+        say "ws_accepted"
+    end
+    if (get m_strict_ws 3) is "free"
+        say "plus_rejected"
+    else
+        say "plus_accepted"
+    end
 end
-if (get m 2) is "free"
-    say "free2"
-else
-    say "num2"
-end
-if (get m 3) is "free"
-    say "free3"
-else
-    say "num3"
-end
-if (get m_strict_ws 2) is "free"
-    say "ws_rejected"
-else
-    say "ws_accepted"
-end
-if (get m_strict_ws 3) is "free"
-    say "plus_rejected"
-else
-    say "plus_accepted"
-end
+
+start
 
 test "batch sequence cast parity"
     expect ((sequence "57", "43") as number) is sequence 57, 43
@@ -704,9 +770,12 @@ end
 	polySrc := `to parse_nums xs returns sequence of number
     -> xs as number
 end
-p1 = parse_nums (sequence "1", "2")
-p2 = parse_nums (sequence 1, 2)
-say "{sum p1}|{sum p2}"
+to start
+    p1 = parse_nums (sequence "1", "2")
+    p2 = parse_nums (sequence 1, 2)
+    say "{sum p1}|{sum p2}"
+end
+start
 `
 	var polyOut strings.Builder
 	if _, err := EvalProgram(polySrc, &polyOut); err != nil {
@@ -734,7 +803,7 @@ say "{sum p1}|{sum p2}"
 	}
 	for _, tc := range errCases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := ParseProgram(tc.src)
+			_, err := ParseProgram(wrapDomainCase(tc.src))
 			if err == nil {
 				t.Fatalf("expected error containing %q, got nil", tc.want)
 			}

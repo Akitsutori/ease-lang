@@ -1,4 +1,6 @@
 # expect: TypeError: Cannot index unordered set with 'first'
-s = set 1, 2
-x = first s
-say x
+to run_case
+    s = set 1, 2
+    x = first s
+    say x
+end

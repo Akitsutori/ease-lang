@@ -980,7 +980,7 @@ func runRepl(in io.Reader, out, errOut io.Writer) int {
 			preBodyLen := 0
 			preChecksLen := 0
 			if preamble != "" {
-				if preProg, preErr := ease.ParseProgram(preamble); preErr == nil {
+				if preProg, preErr := ease.ParseProgramForRepl(preamble); preErr == nil {
 					preBodyLen = len(preProg.Body)
 					preChecksLen = len(preProg.Checks)
 				}
@@ -994,7 +994,7 @@ func runRepl(in io.Reader, out, errOut io.Writer) int {
 			for _, fn := range parsed.Functions {
 				knownArities[fn.Name] = len(fn.Params)
 			}
-			chunkOnly, chunkErr := ease.ParseProgramWithArities(chunk, knownArities)
+			chunkOnly, chunkErr := ease.ParseProgramWithAritiesForRepl(chunk, knownArities)
 			if chunkErr == nil && len(chunkOnly.Body) == 0 && len(chunkOnly.Checks) == 0 &&
 				(len(chunkOnly.Defs) > 0 || len(chunkOnly.Unions) > 0 || len(chunkOnly.Functions) > 0 || len(chunkOnly.Imports) > 0) {
 				if declsSrc.Len() > 0 {
