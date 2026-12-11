@@ -809,6 +809,20 @@ x = c:
 	}
 }
 
+func TestLSPCompletionNetworkEncodingField(t *testing.T) {
+	dir := t.TempDir()
+	mainPath := filepath.Join(dir, "main.ease")
+	mainSrc := "import network\n\nto start\n  c = network.network with \nend\n"
+	mainURI := pathToFileURI(mainPath)
+	items := completionLabels(CompletionItemsForURIAt(mainURI, mainSrc, LSPPosition{Line: 3, Character: 27}))
+	if _, ok := items["encoding"]; !ok {
+		t.Fatalf("expected 'encoding' field completion on 'network.network with ', got: %+v", items)
+	}
+	if _, ok := items["url"]; !ok {
+		t.Fatalf("expected 'url' field completion on 'network.network with ', got: %+v", items)
+	}
+}
+
 func TestLSPCompletionVerbContainerFiltering(t *testing.T) {
 	src := `def Job
     id = 0

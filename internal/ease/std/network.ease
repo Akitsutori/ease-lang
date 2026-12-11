@@ -1,20 +1,22 @@
 # std/network.ease
 
 def network
-    url     = ""
-    timeout = 5
-    token   = ""
+    url      = ""
+    timeout  = 5
+    token    = ""
+    encoding = "utf-8"
 end
 
 def http_request
-    id      = ""
-    method  = "GET" | "POST" | "PUT" | "DELETE"
-    url     = ""
-    path    = ""
-    body    = ""
-    remote  = ""
-    token   = ""
-    timeout = 5
+    id       = ""
+    method   = "GET" | "POST" | "PUT" | "DELETE"
+    url      = ""
+    path     = ""
+    body     = ""
+    remote   = ""
+    token    = ""
+    timeout  = 5
+    encoding = "utf-8"
 end
 
 def http_response
@@ -31,10 +33,11 @@ end
 
 to fetch target path
     req = http_request with
-        method  = "GET"
-        url     = "{target.url}{path}"
-        token   = target.token
-        timeout = target.timeout
+        method   = "GET"
+        url      = "{target.url}{path}"
+        token    = target.token
+        timeout  = target.timeout
+        encoding = target.encoding
     end
 
     res = http_call req
@@ -51,11 +54,12 @@ end
 
 to send target path payload
     req = http_request with
-        method  = "POST"
-        url     = "{target.url}{path}"
-        body    = serialize_payload payload
-        token   = target.token
-        timeout = target.timeout
+        method   = "POST"
+        url      = "{target.url}{path}"
+        body     = serialize_payload payload
+        token    = target.token
+        timeout  = target.timeout
+        encoding = target.encoding
     end
 
     res = http_call req

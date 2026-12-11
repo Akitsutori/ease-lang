@@ -27,16 +27,17 @@ func newServerHTTPRequestRecord(id, method, urlStr, path, body, remote string) *
 	return &RecordValue{
 		TypeName: "http_request",
 		Fields: map[string]Value{
-			"id":      id,
-			"method":  method,
-			"url":     urlStr,
-			"path":    path,
-			"body":    body,
-			"remote":  remote,
-			"token":   "",
-			"timeout": float64(5),
+			"id":       id,
+			"method":   method,
+			"url":      urlStr,
+			"path":     path,
+			"body":     body,
+			"remote":   remote,
+			"token":    "",
+			"timeout":  float64(5),
+			"encoding": "utf-8",
 		},
-		Order: []string{"id", "method", "url", "path", "body", "remote", "token", "timeout"},
+		Order: []string{"id", "method", "url", "path", "body", "remote", "token", "timeout", "encoding"},
 	}
 }
 

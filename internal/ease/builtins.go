@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"mime"
 	"net/http"
 	"os"
 	"slices"
@@ -13,6 +14,10 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"golang.org/x/text/encoding"
+	"golang.org/x/text/encoding/htmlindex"
+	"golang.org/x/text/encoding/ianaindex"
+	"golang.org/x/text/encoding/unicode"
 	"golang.org/x/text/unicode/norm"
 )
 
@@ -1082,7 +1087,7 @@ func (ev *Evaluator) callBuiltin(name string, args []Value, line, col int) (Valu
 		if !ok {
 			return nil, true, newError("RuntimeError", line, col, ev.source, fmt.Sprintf("http_call requires an http_request record, got %s", TypeName(args[0])), "")
 		}
-		resRec, err := ev.execHTTPCall(reqRec)
+		resRec, err := ev.execHTTPCall(reqRec, line, col)
 		if err != nil {
 			return nil, true, err
 		}
@@ -1274,7 +1279,77 @@ func (ev *Evaluator) newHTTPResponseRecord(status float64, body, errMsg string) 
 	}
 }
 
-func (ev *Evaluator) execHTTPCall(reqRec *RecordValue) (*RecordValue, error) {
+func resolveTextEncoding(name string) (encoding.Encoding, bool, bool) {
+	normName := strings.ToLower(strings.TrimSpace(name))
+	switch normName {
+	case "", "utf-8", "utf8", "us-ascii", "ascii":
+		return nil, true, true
+	}
+	if enc, err := htmlindex.Get(normName); err == nil && enc != nil {
+		if enc == unicode.UTF8 {
+			return nil, true, true
+		}
+		return enc, false, true
+	}
+	if enc, err := ianaindex.IANA.Encoding(normName); err == nil && enc != nil {
+		if enc == unicode.UTF8 {
+			return nil, true, true
+		}
+		return enc, false, true
+	}
+	return nil, false, false
+}
+
+func charsetFromContentType(contentType string) string {
+	if strings.TrimSpace(contentType) == "" {
+		return ""
+	}
+	_, params, err := mime.ParseMediaType(contentType)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(params["charset"])
+}
+
+func decodeHTTPBody(rawBody []byte, mode string, explicitEnc encoding.Encoding, explicitStrictUTF8 bool, contentType string) (string, string) {
+	var enc encoding.Encoding
+	var strictUTF8 bool
+	label := mode
+
+	switch mode {
+	case "utf-8":
+		strictUTF8 = true
+	case "auto":
+		charset := charsetFromContentType(contentType)
+		if charset == "" {
+			strictUTF8 = true
+		} else {
+			var ok bool
+			enc, strictUTF8, ok = resolveTextEncoding(charset)
+			if !ok {
+				return "", fmt.Sprintf("HTTP response uses unsupported charset %q", charset)
+			}
+			label = charset
+		}
+	default:
+		enc = explicitEnc
+		strictUTF8 = explicitStrictUTF8
+	}
+
+	if strictUTF8 {
+		if !utf8.Valid(rawBody) {
+			return "", "HTTP response body contains invalid UTF-8 bytes"
+		}
+		return norm.NFC.String(string(rawBody)), ""
+	}
+	decoded, err := enc.NewDecoder().Bytes(rawBody)
+	if err != nil {
+		return "", fmt.Sprintf("HTTP response body could not be decoded as %s: %v", label, err)
+	}
+	return norm.NFC.String(string(decoded)), ""
+}
+
+func (ev *Evaluator) execHTTPCall(reqRec *RecordValue, line, col int) (*RecordValue, error) {
 	method := "GET"
 	if v, ok := reqRec.Fields["method"].(string); ok && v != "" {
 		method = strings.ToUpper(v)
@@ -1285,6 +1360,27 @@ func (ev *Evaluator) execHTTPCall(reqRec *RecordValue) (*RecordValue, error) {
 	timeoutSec := 5.0
 	if t, ok := reqRec.Fields["timeout"].(float64); ok && t > 0 {
 		timeoutSec = t
+	}
+	rawMode, _ := reqRec.Fields["encoding"].(string)
+	mode := strings.ToLower(strings.TrimSpace(rawMode))
+	if mode == "" {
+		mode = "utf-8"
+	}
+	var explicitEnc encoding.Encoding
+	var explicitStrictUTF8 bool
+	if mode != "utf-8" && mode != "auto" {
+		var ok bool
+		explicitEnc, explicitStrictUTF8, ok = resolveTextEncoding(mode)
+		if !ok {
+			return nil, newError(
+				"RuntimeError",
+				line,
+				col,
+				ev.source,
+				fmt.Sprintf("Unknown HTTP response encoding %q", rawMode),
+				`Use "utf-8", "auto", or a valid WHATWG/IANA encoding name (e.g. "iso-8859-1", "windows-1251", "shift_jis").`,
+			)
+		}
 	}
 
 	var bodyReader io.Reader
@@ -1331,14 +1427,11 @@ func (ev *Evaluator) execHTTPCall(reqRec *RecordValue) (*RecordValue, error) {
 			fmt.Sprintf("HTTP response body exceeds %d MB limit", maxHTTPBodyBytes/(1024*1024)),
 		), nil
 	}
-	if !utf8.Valid(rawBody) {
-		return ev.newHTTPResponseRecord(
-			float64(resp.StatusCode),
-			"",
-			"HTTP response body contains invalid UTF-8 bytes",
-		), nil
+	decodedBody, decodeErr := decodeHTTPBody(rawBody, mode, explicitEnc, explicitStrictUTF8, resp.Header.Get("Content-Type"))
+	if decodeErr != "" {
+		return ev.newHTTPResponseRecord(float64(resp.StatusCode), "", decodeErr), nil
 	}
-	return ev.newHTTPResponseRecord(float64(resp.StatusCode), norm.NFC.String(string(rawBody)), ""), nil
+	return ev.newHTTPResponseRecord(float64(resp.StatusCode), decodedBody, ""), nil
 }
 
 func jsonAnyToEase(v any) Value {

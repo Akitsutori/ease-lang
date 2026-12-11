@@ -235,9 +235,9 @@ Built-ins: `say`, `ask`, `type`, `fields`, `abs`, `floor`, `round`, `min`, `max`
 
 Modules (`<mod>:<fn>`, `<mod>.<Type>`; records use `with`):
 `random`: `roll low high`, `pick seq`, `shuffle seq`.
-`network`: `http_request` (`method`, `path`, `body`), `network` (`url`, `timeout`), `serve_http port inbox` -> port, `fetch client path`, `send client path body`, `reply_text req status body`, `reply_json req status bound_map`, `serve_tcp port inbox`, `tcp_send conn data`.
+`network`: `http_request` (`method`, `path`, `body`), `network` (`url`, `timeout`, `encoding`: `"utf-8"`, `"auto"`, or IANA name), `serve_http port inbox` -> port, `fetch client path`, `send client path body`, `reply_text req status body`, `reply_json req status bound_map`, `serve_tcp port inbox`, `tcp_send conn data`.
 `screen`: `screen.screen` (`width`, `height`, `title`, `fps`), `screen.box` (`x`, `y`, `width`, `height`, `color`), `screen.circle` (`x`, `y`, `size`, `color`), `screen.line` (`x1`, `y1`, `x2`, `y2`, `color`), `screen.triangle` (`x1`, `y1`, `x2`, `y2`, `x3`, `y3`, `color`), `screen.label` (`content`, `x`, `y`, `size`, `color`), `screen.shape`, `screen.scene` (`background`, `boxes`, `circles`, `lines`, `triangles`, `labels`, `shapes`), `screen.event`, `screen.frame_state` (`status`), `screen:draw win item_or_seq`, `screen:clear win color`, `screen:show win`.
-`screen:open` is a procedure (no return value); close via `close events` (no `screen:close`); check `st.status` (`"open"` or `"closed"`).
+`screen:open` is void; close via `close events` (no `screen:close`); `st.status` is `"open"` or `"closed"`.
 ```ease
 win = screen.screen with width = 320, height = 200, title = title_text, fps = 60
 events = inbox of screen.event

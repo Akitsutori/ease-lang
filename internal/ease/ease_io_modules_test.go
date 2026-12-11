@@ -162,7 +162,7 @@ func TestUTF8ValidationNFCAndTextBuiltins(t *testing.T) {
 	if !ok {
 		t.Fatalf("expected req in global scope")
 	}
-	respRec, callErr := badEv.execHTTPCall(reqBadVal.(*RecordValue))
+	respRec, callErr := badEv.execHTTPCall(reqBadVal.(*RecordValue), 1, 1)
 	if callErr != nil {
 		t.Fatalf("execHTTPCall(/bad) failed: %v", callErr)
 	}
@@ -223,6 +223,176 @@ end
 	}
 	if !strings.Contains(out.String(), "fallback: unreadable bytes") || !strings.Contains(out.String(), "fetch latin1 page ... ok") {
 		t.Fatalf("expected fallback output and ok step status, got %q", out.String())
+	}
+}
+
+func TestHTTPResponseEncoding(t *testing.T) {
+	// Pre-encode non-UTF-8 test payloads using x/text encoders so test data is exact.
+	latin1Bytes := []byte{0xA9, ' ', 0xE4, 0xF6, 0xFC, 0xDF}                        // "© äöüß" in ISO-8859-1
+	win1251Bytes := []byte{0xCF, 0xF0, 0xE8, 0xE2, 0xE5, 0xF2}                      // "Привет" in windows-1251
+	sjisBytes := []byte{0x82, 0xB1, 0x82, 0xF1, 0x82, 0xC9, 0x82, 0xBF, 0x82, 0xCD} // "こんにちは" in Shift_JIS
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/nfd":
+			w.Header().Set("Content-Type", "text/plain; charset=UTF-8")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte("a\u0308"))
+		case "/latin1-no-hdr":
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write(latin1Bytes)
+		case "/win1251-no-hdr":
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write(win1251Bytes)
+		case "/sjis-no-hdr":
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write(sjisBytes)
+		case "/auto-latin1":
+			w.Header().Set("Content-Type", "text/html; charset=ISO-8859-1")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write(latin1Bytes)
+		case "/auto-win1251":
+			w.Header().Set("Content-Type", "text/plain; charset=windows-1251")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write(win1251Bytes)
+		case "/auto-sjis":
+			w.Header().Set("Content-Type", "text/plain; charset=shift_jis")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write(sjisBytes)
+		case "/auto-utf8":
+			w.Header().Set("Content-Type", "text/plain; charset=UTF-8")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte("a\u0308"))
+		case "/auto-no-ct":
+			w.Header().Del("Content-Type")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte("plain-utf8"))
+		case "/auto-no-charset":
+			w.Header().Set("Content-Type", "text/html")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte("no-charset-utf8"))
+		case "/auto-bad-charset":
+			w.Header().Set("Content-Type", "text/plain; charset=bogus-charset-999")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte("hello"))
+		case "/auto-bad-utf8":
+			w.Header().Set("Content-Type", "text/html")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte{0xff, 0xfe})
+		}
+	}))
+	defer srv.Close()
+
+	// 1. Positive cases: default UTF-8/NFD, explicit iso-8859-1/windows-1251/shift_jis,
+	// auto detection across charsets and fallbacks, fetch + send, and serve_http req.encoding.
+	posSrc := fmt.Sprintf(`import network
+
+to handle_one req
+    if req.encoding is "utf-8"
+        network:reply_text req 200 "srv:{req.encoding}"
+    else
+        network:reply_text req 500 "bad-enc"
+    end
+end
+
+to serve_loop reqs
+    take reqs
+        spawn handle_one it
+    end
+end
+
+test "http response encoding positive cases"
+    c_def = network.network with url = %q
+    expect (network:fetch c_def "/nfd") is "ä"
+
+    c_l1 = network.network with url = %q, encoding = "iso-8859-1"
+    expect (network:fetch c_l1 "/latin1-no-hdr") is "© äöüß"
+    expect (network:send c_l1 "/latin1-no-hdr" "ping") is "© äöüß"
+
+    c_w1251 = network.network with url = %q, encoding = "windows-1251"
+    expect (network:fetch c_w1251 "/win1251-no-hdr") is "Привет"
+
+    c_sjis = network.network with url = %q, encoding = "shift_jis"
+    expect (network:fetch c_sjis "/sjis-no-hdr") is "こんにちは"
+
+    c_auto = network.network with url = %q, encoding = "auto"
+    expect (network:fetch c_auto "/auto-latin1") is "© äöüß"
+    expect (network:fetch c_auto "/auto-win1251") is "Привет"
+    expect (network:fetch c_auto "/auto-sjis") is "こんにちは"
+    expect (network:fetch c_auto "/auto-utf8") is "ä"
+    expect (network:fetch c_auto "/auto-no-ct") is "plain-utf8"
+    expect (network:fetch c_auto "/auto-no-charset") is "no-charset-utf8"
+    expect (network:send c_auto "/auto-latin1" "ping") is "© äöüß"
+
+    reqs = inbox of network.http_request
+    port = network:serve_http 0 reqs
+    spawn serve_loop reqs
+    c_srv = network.network with url = "http://127.0.0.1:{port}"
+    expect (network:fetch c_srv "/check") is "srv:utf-8"
+    close reqs
+end
+`, srv.URL, srv.URL, srv.URL, srv.URL, srv.URL)
+
+	rep, err := RunChecks(posSrc)
+	if err != nil {
+		t.Fatalf("RunChecks(posSrc) failed: %v", err)
+	}
+	if rep.Failed != 0 || rep.Passed != 13 {
+		t.Fatalf("expected 13 passed / 0 failed checks, got %d passed / %d failed:\n%+v", rep.Passed, rep.Failed, rep.Results)
+	}
+
+	// 2. Negative case: static TypeError on non-text encoding.
+	badTypeSrc := "import network\nto start\n  n = network.network with url = \"http://127.0.0.1:1\", encoding = 42\n  say n\nend\n"
+	if _, pErr := ParseProgram(badTypeSrc); pErr == nil || !strings.Contains(pErr.Error(), "encoding") {
+		t.Fatalf("expected static TypeError for encoding = 42, got: %v", pErr)
+	}
+
+	// 3. Negative case: RuntimeError on unknown explicit encoding.
+	badEncSrc := fmt.Sprintf("import network\nto start\n  n = network.network with url = %q, encoding = \"bogus-charset-999\"\n  say (network:fetch n \"/nfd\")\nend\nstart\n", srv.URL)
+	if _, rErr := EvalProgram(badEncSrc, &bytes.Buffer{}); rErr == nil || !strings.Contains(rErr.Error(), `Unknown HTTP response encoding "bogus-charset-999"`) {
+		t.Fatalf("expected RuntimeError for unknown explicit encoding, got: %v", rErr)
+	}
+
+	// 4. Negative cases: auto mode server errors -> http_response.error (fetch returns "").
+	autoErrSrc := fmt.Sprintf(`import network
+step "auto errors"
+    c_auto = network.network with url = %q, encoding = "auto"
+    r_bad_cs = network:fetch c_auto "/auto-bad-charset"
+    r_bad_u8 = network:fetch c_auto "/auto-bad-utf8"
+    req_bad_cs = network.http_request with method = "GET", url = "%s/auto-bad-charset", encoding = "auto"
+    req_bad_u8 = network.http_request with method = "GET", url = "%s/auto-bad-utf8", encoding = "auto"
+end
+`, srv.URL, srv.URL, srv.URL)
+	autoProg, pErr := ParseProgram(autoErrSrc)
+	if pErr != nil {
+		t.Fatalf("ParseProgram(autoErrSrc) failed: %v", pErr)
+	}
+	autoEv := NewEvaluator("", autoProg, &bytes.Buffer{})
+	defer autoEv.Close()
+	if _, execErr := autoEv.ExecStatements(autoProg.Body, autoEv.global); execErr != nil {
+		t.Fatalf("expected auto error cases to return empty string cleanly, got: %v", execErr)
+	}
+	if v, _ := autoEv.global.Lookup("r_bad_cs"); v != "" {
+		t.Fatalf("expected empty string for unsupported server charset, got %q", FormatValue(v))
+	}
+	if v, _ := autoEv.global.Lookup("r_bad_u8"); v != "" {
+		t.Fatalf("expected empty string for invalid UTF-8 in auto mode, got %q", FormatValue(v))
+	}
+	reqBadCS, _ := autoEv.global.Lookup("req_bad_cs")
+	respCS, csErr := autoEv.execHTTPCall(reqBadCS.(*RecordValue), 1, 1)
+	if csErr != nil {
+		t.Fatalf("execHTTPCall(/auto-bad-charset) failed: %v", csErr)
+	}
+	if respCS.Fields["body"] != "" || !strings.Contains(FormatValue(respCS.Fields["error"]), `unsupported charset "bogus-charset-999"`) {
+		t.Fatalf("expected unsupported charset error in http_response, got body=%q error=%q", respCS.Fields["body"], respCS.Fields["error"])
+	}
+	reqBadU8, _ := autoEv.global.Lookup("req_bad_u8")
+	respU8, u8Err := autoEv.execHTTPCall(reqBadU8.(*RecordValue), 1, 1)
+	if u8Err != nil {
+		t.Fatalf("execHTTPCall(/auto-bad-utf8) failed: %v", u8Err)
+	}
+	if respU8.Fields["body"] != "" || !strings.Contains(FormatValue(respU8.Fields["error"]), "invalid UTF-8 bytes") {
+		t.Fatalf("expected invalid UTF-8 error in http_response, got body=%q error=%q", respU8.Fields["body"], respU8.Fields["error"])
 	}
 }
 
