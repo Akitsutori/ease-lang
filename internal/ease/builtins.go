@@ -1082,7 +1082,7 @@ func (ev *Evaluator) callBuiltin(name string, args []Value, line, col int) (Valu
 		if !ok {
 			return nil, true, newError("RuntimeError", line, col, ev.source, fmt.Sprintf("http_call requires an http_request record, got %s", TypeName(args[0])), "")
 		}
-		resRec, err := ev.execHTTPCall(reqRec, line, col)
+		resRec, err := ev.execHTTPCall(reqRec)
 		if err != nil {
 			return nil, true, err
 		}
@@ -1274,7 +1274,7 @@ func (ev *Evaluator) newHTTPResponseRecord(status float64, body, errMsg string) 
 	}
 }
 
-func (ev *Evaluator) execHTTPCall(reqRec *RecordValue, line, col int) (*RecordValue, error) {
+func (ev *Evaluator) execHTTPCall(reqRec *RecordValue) (*RecordValue, error) {
 	method := "GET"
 	if v, ok := reqRec.Fields["method"].(string); ok && v != "" {
 		method = strings.ToUpper(v)
@@ -1332,14 +1332,11 @@ func (ev *Evaluator) execHTTPCall(reqRec *RecordValue, line, col int) (*RecordVa
 		), nil
 	}
 	if !utf8.Valid(rawBody) {
-		return nil, newError(
-			"RuntimeError",
-			line,
-			col,
-			ev.source,
+		return ev.newHTTPResponseRecord(
+			float64(resp.StatusCode),
+			"",
 			"HTTP response body contains invalid UTF-8 bytes",
-			"The remote endpoint returned non-UTF-8 binary or corrupted data.",
-		)
+		), nil
 	}
 	return ev.newHTTPResponseRecord(float64(resp.StatusCode), norm.NFC.String(string(rawBody)), ""), nil
 }

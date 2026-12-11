@@ -144,9 +144,36 @@ func TestUTF8ValidationNFCAndTextBuiltins(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	badHTTPSrc := fmt.Sprintf("import network\nto start\n    n = network.network with url = %q\n    res = network:fetch n \"/bad\"\n    say res\nend\nstart\n", srv.URL)
-	if _, err := EvalProgram(badHTTPSrc, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "HTTP response body contains invalid UTF-8 bytes") {
-		t.Fatalf("expected RuntimeError on invalid UTF-8 HTTP body, got: %v", err)
+	badHTTPSrc := fmt.Sprintf("import network\nstep \"s\"\n    n = network.network with url = %q\n    res = network:fetch n \"/bad\"\n    req = network.http_request with method = \"GET\", url = \"%s/bad\", timeout = 5\nend\n", srv.URL, srv.URL)
+	badProg, pErr := ParseProgram(badHTTPSrc)
+	if pErr != nil {
+		t.Fatalf("ParseProgram(badHTTPSrc) failed: %v", pErr)
+	}
+	badEv := NewEvaluator("", badProg, &bytes.Buffer{})
+	defer badEv.Close()
+	if _, execErr := badEv.ExecStatements(badProg.Body, badEv.global); execErr != nil {
+		t.Fatalf("expected invalid UTF-8 HTTP body in network:fetch to return empty string cleanly, got: %v", execErr)
+	}
+	resVal, _ := badEv.global.Lookup("res")
+	if resVal != "" {
+		t.Fatalf("expected empty string from network:fetch on /bad, got %q", FormatValue(resVal))
+	}
+	reqBadVal, ok := badEv.global.Lookup("req")
+	if !ok {
+		t.Fatalf("expected req in global scope")
+	}
+	respRec, callErr := badEv.execHTTPCall(reqBadVal.(*RecordValue))
+	if callErr != nil {
+		t.Fatalf("execHTTPCall(/bad) failed: %v", callErr)
+	}
+	if respRec.Fields["status"] != float64(200) {
+		t.Fatalf("expected status 200 on /bad, got %v", respRec.Fields["status"])
+	}
+	if respRec.Fields["body"] != "" {
+		t.Fatalf("expected empty body on /bad, got %q", FormatValue(respRec.Fields["body"]))
+	}
+	if !strings.Contains(FormatValue(respRec.Fields["error"]), "HTTP response body contains invalid UTF-8 bytes") {
+		t.Fatalf("expected invalid UTF-8 error in http_response.error, got %q", respRec.Fields["error"])
 	}
 
 	nfdHTTPSrc := fmt.Sprintf("import network\nto start\n    n = network.network with url = %q\n    say (network:fetch n \"/nfd\")\nend\nstart\n", srv.URL)
@@ -166,6 +193,36 @@ func TestUTF8ValidationNFCAndTextBuiltins(t *testing.T) {
 		if _, err := ParseProgram(badCondSrc); err == nil || !strings.Contains(err.Error(), "Conditions cannot be stored or printed") {
 			t.Fatalf("expected condition storage/print TypeError for %q, got: %v", badCondSrc, err)
 		}
+	}
+}
+
+func TestHTTPInvalidUTF8RunbookStepFallback(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=iso-8859-1")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("<html>Copyright \xa9 Example</html>"))
+	}))
+	defer srv.Close()
+
+	src := fmt.Sprintf(`import network
+
+step "fetch latin1 page"
+    n = network.network with url = %q, timeout = 5
+    html = network:fetch n "/"
+    if html is ""
+        say "fallback: unreadable bytes"
+    else
+        say html
+    end
+end
+`, srv.URL)
+
+	var out bytes.Buffer
+	if _, err := EvalProgram(src, &out); err != nil {
+		t.Fatalf("expected runbook step to handle invalid UTF-8 cleanly without RuntimeError, got: %v", err)
+	}
+	if !strings.Contains(out.String(), "fallback: unreadable bytes") || !strings.Contains(out.String(), "fetch latin1 page ... ok") {
+		t.Fatalf("expected fallback output and ok step status, got %q", out.String())
 	}
 }
 

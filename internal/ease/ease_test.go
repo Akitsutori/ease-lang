@@ -1066,7 +1066,7 @@ end
 		t.Fatalf("expected empty body for oversized response, got %d bytes", len(FormatValue(bodyVal)))
 	}
 	reqBigVal, _ := ev.global.Lookup("req")
-	respRec, err := ev.execHTTPCall(reqBigVal.(*RecordValue), 1, 1)
+	respRec, err := ev.execHTTPCall(reqBigVal.(*RecordValue))
 	if err != nil {
 		t.Fatalf("execHTTPCall(/big) failed: %v", err)
 	}
@@ -1371,7 +1371,7 @@ end
 		t.Fatalf("expected timeout network:fetch to return empty string cleanly, got: %v", execErr)
 	}
 	reqVal, _ := timeoutEv.global.Lookup("req")
-	rRec, err := timeoutEv.execHTTPCall(reqVal.(*RecordValue), 1, 1)
+	rRec, err := timeoutEv.execHTTPCall(reqVal.(*RecordValue))
 	if err != nil {
 		t.Fatalf("expected timeout execHTTPCall to return error record cleanly, got: %v", err)
 	}
