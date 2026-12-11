@@ -68,7 +68,7 @@ lhs-stmt ::= lhs-ident (" = " assign-rhs | ":" field-ident (" " arg)* "\n" | (" 
 assign-rhs ::= rhs-block | projection-expr | expr "\n"
 rhs-block  ::= map-block | grid-block | with-block | seq-rec-block | match-rhs-block
 
-map-block       ::= "map of " type-expr " by " key-type "\n" (indent expr " -> " expr "\n")+ indent "end\n"
+map-block       ::= "map of " type-expr " by " key-type " with\n" (indent expr " -> " expr "\n")+ indent "end\n"
 grid-block      ::= "grid of " elem-type "\n" (indent arg (" " arg)* "\n")+ indent "end\n"
 with-block      ::= (std-type | var-ref) " with\n" (indent field-ident " = " expr "\n")+ indent "end\n"
 seq-rec-block   ::= "sequence of " (std-type | var-ref) " with\n" (indent field-assign (", " field-assign)* "\n")+ indent "end\n"

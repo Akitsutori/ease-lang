@@ -1117,7 +1117,7 @@ test "system.command stdin and env"
     env_cmd = system.command with
         program = "go"
         args    = sequence "env", "GOPROXY"
-        env     = map of text by text
+        env     = map of text by text with
             "GOPROXY" -> "https://example.invalid"
         end
     end
@@ -1128,7 +1128,7 @@ test "system.command stdin and env"
     bad_env = system.command with
         program = "go"
         args    = sequence "version"
-        env     = map of text by text
+        env     = map of text by text with
             "BAD=KEY" -> "1"
         end
     end

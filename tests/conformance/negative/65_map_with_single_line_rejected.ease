@@ -1,0 +1,4 @@
+# expect: SyntaxError: single-line populated map literals are not allowed
+to run_case
+    m = map of number by text with "a" -> 1
+end

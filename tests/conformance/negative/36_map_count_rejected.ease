@@ -1,6 +1,6 @@
 # expect: TypeError: 'count' cannot be used on a map
 to run_case
-    m = map of number by text
+    m = map of number by text with
         "a" -> 1
     end
     n = count m "a"

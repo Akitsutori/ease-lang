@@ -695,7 +695,7 @@ func TestMetamorphicLiteralIndirection(t *testing.T) {
 			name:     "invalid_map_key_domain_literal",
 			preamble: "def Digit = \"0\" | \"1\" | \"2\" | \"3\" | \"4\" | \"5\" | \"6\" | \"7\" | \"8\" | \"9\"\ndef BoxId = \"BX-{Digit: 4}\"\ndef Cents = number >= 0\n",
 			lit:      `"BAD"`,
-			useExpr:  "m = map of Cents by BoxId\n    \"BX-0001\" -> 10\nend\nv = get m {VAL} or 0\nsay v\n",
+			useExpr:  "m = map of Cents by BoxId with\n    \"BX-0001\" -> 10\nend\nv = get m {VAL} or 0\nsay v\n",
 		},
 		{
 			name:     "invalid_set_domain_literal",

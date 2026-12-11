@@ -374,7 +374,7 @@ import system
 
 to start
     prog = get system.arguments 1
-    env_m = map of text by text
+    env_m = map of text by text with
       "CHILD_VAR" -> "from_parent"
     end
     cmd = system.command with program = prog, stdin = "ping\n", env = env_m
@@ -463,14 +463,14 @@ start
 	t.Run("map_operations_and_loops", func(t *testing.T) {
 		src := `
 to start
-    m = map of number by text
+    m = map of number by text with
       "a" -> 1
       "b" -> 2
     end
     m2 = insert m "c" 3
     m3 = update m2 "b" 20
     m4 = exclude m3 "a"
-    extra = map of number by text
+    extra = map of number by text with
       "d" -> 4
     end
     m5 = merge m4 extra
@@ -1172,7 +1172,7 @@ func TestWasmExeLookupCastFallbackAndYtclipV2Profile(t *testing.T) {
 def LogLevel = "INFO" | "WARN" | "ERROR"
 
 to start
-    m = map of text by text
+    m = map of text by text with
       "PORT" -> "9090"
       "BAD" -> "bad"
     end

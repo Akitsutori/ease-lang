@@ -87,11 +87,11 @@ valid = match lines
 end
 ```
 
-Empty vs multi-line blocks: empty `map of <V> by <K>` has NO `end`. Multi-line `map`, `grid`, `with`, `sequence of <Rec> with` end with `end` and bind `<var> = ...` (not inside `->` or `fn (...)`):
+Empty vs multi-line blocks: empty `map of <V> by <K>` has NO `end`. Multi-line `map of <V> by <K> with`, `grid`, `with`, `sequence of <Rec> with` end with `end` and bind `<var> = ...` (not inside `->` or `fn (...)`):
 ```ease
 empty_m = map of number by text
 
-scores = map of number by text
+scores = map of number by text with
   "Ada" -> 10
   "Bob" -> 25
 end
@@ -111,7 +111,6 @@ tickets = sequence of Ticket with
   id = 2, name = "Aria", prio = "urgent"
 end
 ```
-NO `map of V by K with ...`.
 
 Scoping
 
@@ -223,7 +222,7 @@ Containers (immutable writes: `<var> = <op> <x> ...`):
 `sequence`: `sequence a, b` or `sequence of <T>`. Read `first`/`last`, `get s i [or fb]`, `slice s a b`, `size`, `count s x`, `sum`, `avg`. Write `append`, `concat`, `update s i v`, `update recs [where c] with f = v`, `sort`. Loop `it`, `it.index`; SIMD `+ - * / %`.
 `set`: `set a, b`, `set of <T>`, `xs as set`. Read `size`, `contains`, `sort s` -> `sequence`. Write `include`, `exclude`, `merge`. Unordered (no `get`/`first`/`append`).
 `bag`: `bag a, b`, `bag of <T>`, `xs as bag`. Read `size`, `count b x`, `contains`, `sum`, `sort b` -> `sequence`. Write `include`, `exclude`, `merge`. Unordered (no `keys`/`join`/`-it.count`/`append`).
-`map`: `map of <V> by <K>` (empty) or multi-line `... end`. Read `get m k [or fb]`, `contains`, `size`, `keys m` -> `set`, `m as bag/set` (`sum (m as bag)`). Write `insert m k v` (new ONLY), `update m k v` (existing ONLY; guard `contains`), `exclude`, `merge`, `sort m by -it.value` -> `.key`/`.value`. Loop `it.key`, `it.value`: `for each in m -> ...` yields unordered `bag` (`sort` it before `join`; `keys` takes `map` only; no `it.index`, `first m`, `m as sequence`, bare `sort m`).
+`map`: `map of <V> by <K>` (empty) or `map of <V> by <K> with ... end`. Read `get m k [or fb]`, `contains`, `size`, `keys m` -> `set`, `m as bag/set` (`sum (m as bag)`). Write `insert m k v` (new ONLY), `update m k v` (existing ONLY; guard `contains`), `exclude`, `merge`, `sort m by -it.value` -> `.key`/`.value`. Loop `it.key`, `it.value`: `for each in m -> ...` yields unordered `bag` (`sort` it before `join`; `keys` takes `map` only; no `it.index`, `first m`, `m as sequence`, bare `sort m`).
 `grid`: `grid width w height h of 0` (dynamic) or `grid of <T> ... end` (static). Read `get g x y [or fb]`, `.width`, `.height`, `size`, `count`, `sum`, `avg`. Write `update g x y v`, `for each`/`swarm` -> `grid`, `filter` -> `sequence` of cells. Loop `it.x`, `it.y`, `it.value`; SIMD `+ - * / %`. No `json`/`csv`/`sort`/`with`.
 
 Reserved (FORBIDDEN as var/param/to): `fields, size, count, map, get, first, last, range, slice, sort, filter, sum, avg, type, min, max, abs, floor, round, ask, append, concat, include, exclude, merge, insert, update, keys, split, join, trim, upper, lower, replace, contains, load, save, put, close, of, returns, it, for, in, grid`.
@@ -363,7 +362,7 @@ test "reference"
 
   tags = include (set "b", "a", "a") "c"
   counts = merge (bag "a", "b") (bag "a")
-  scores = map of number by text
+  scores = map of number by text with
     "Ada" -> 10
     "Bob" -> 25
   end

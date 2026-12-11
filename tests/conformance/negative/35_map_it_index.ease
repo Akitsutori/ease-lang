@@ -1,6 +1,6 @@
 # expect: TypeError: 'it.index' is not available on unordered
 to run_case
-    m = map of number by text
+    m = map of number by text with
         "a" -> 1
     end
     xs = for each in m -> it.index

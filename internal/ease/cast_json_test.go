@@ -800,7 +800,7 @@ say dyn_lvl "nope" "TYPO"
 def LogLevel = "INFO" | "WARN" | "ERROR"
 
 to start
-    m = map of text by text
+    m = map of text by text with
       "PORT" -> "9090"
       "BAD" -> "bad"
     end

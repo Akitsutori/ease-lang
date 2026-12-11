@@ -502,7 +502,7 @@ to lookup_fee fees box_id fallback_cents returns Cents
 end
 
 test "call-site domain literal specialization"
-    fees = map of Cents by BoxId
+    fees = map of Cents by BoxId with
         "BX-0042" -> 500
     end
     expect lookup_fee fees "BX-0042" 100 is 500
@@ -521,7 +521,7 @@ to lookup_fee fees box_id fallback_cents returns Cents
 end
 
 to start
-    fees = map of Cents by BoxId
+    fees = map of Cents by BoxId with
         "BX-0042" -> 500
     end
     say lookup_fee fees "BX-0042" 100
@@ -599,7 +599,7 @@ to top_key m returns text
 end
 
 to start
-    freq = map of number by ItemId
+    freq = map of number by ItemId with
         "ID-02" -> 5
         "ID-01" -> 5
         "ID-03" -> 9
@@ -615,14 +615,14 @@ to start
     ties = filter ranked where it.value is 5
     say size ties
 
-    cm = map of number by Coord
+    cm = map of number by Coord with
         (Coord with x = 2, y = 1) -> 10
         (Coord with x = 1, y = 5) -> 10
     end
     cm_ranked = sort cm by -it.value
     say (first cm_ranked).key.x
 
-    pm = map of number by Prio
+    pm = map of number by Prio with
         "low" -> 10
         "urgent" -> 10
         "routine" -> 10
@@ -632,7 +632,7 @@ to start
     pm_by_key = sort pm by it.key
     say (first pm_by_key).key
 
-    mm = map of number by MixKey
+    mm = map of number by MixKey with
         "free" -> 10
         5 -> 10
     end
@@ -668,12 +668,12 @@ start
 	}{
 		{
 			name: "bare_sort_map_without_by",
-			src:  "m = map of number by text\n    \"a\" -> 1\nend\nxs = sort m\nsay size xs\n",
+			src:  "m = map of number by text with\n    \"a\" -> 1\nend\nxs = sort m\nsay size xs\n",
 			want: "Sorting a map requires a 'by' clause",
 		},
 		{
 			name: "map_as_sequence",
-			src:  "m = map of number by text\n    \"a\" -> 1\nend\nxs = m as sequence\nsay size xs\n",
+			src:  "m = map of number by text with\n    \"a\" -> 1\nend\nxs = m as sequence\nsay size xs\n",
 			want: "Maps are unordered and cannot be cast with 'as sequence'. Use 'sort <map> by it.value'",
 		},
 	}

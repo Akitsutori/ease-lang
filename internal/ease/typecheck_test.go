@@ -4297,7 +4297,7 @@ end
 to build_custom_map a b returns map of number by text
 	k = "k_{a}"
 	val = b + 1
-	m = map of number by text
+	m = map of number by text with
 		k -> val
 	end
 	-> m
@@ -4413,7 +4413,7 @@ start
 		},
 		{
 			name: "MapExpr",
-			body: "m = map of number by text\n\t\t\"a\" -> spawn_helper it\n\tend\n\t-> size m",
+			body: "m = map of number by text with\n\t\t\"a\" -> spawn_helper it\n\tend\n\t-> size m",
 		},
 		{
 			name: "LookupExpr.Index2",

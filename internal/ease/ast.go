@@ -386,7 +386,7 @@ func (s *TypedSequenceExpr) ContainerKind() string {
 
 func (*TypedSequenceExpr) exprNode() {}
 
-// MapEntryExpr represents a single `key -> val` entry inside a multi-line `map of <Val> by <Key> ... end` literal.
+// MapEntryExpr represents a single `key -> val` entry inside a multi-line `map of <Val> by <Key> with ... end` literal.
 type MapEntryExpr struct {
 	Line  int
 	Col   int
@@ -394,7 +394,7 @@ type MapEntryExpr struct {
 	Value Expr
 }
 
-// MapExpr represents `map of <Val> by <Key>` (empty) or a multi-line `map of <Val> by <Key>\n k -> v\nend` literal.
+// MapExpr represents `map of <Val> by <Key>` (empty) or a multi-line `map of <Val> by <Key> with\n k -> v\nend` literal.
 type MapExpr struct {
 	posInfo
 	ValType     string

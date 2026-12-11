@@ -1130,7 +1130,7 @@ func (v *typeValidator) checkExpr(e Expr) error {
 							ent.Col,
 							v.source,
 							fmt.Sprintf("Duplicate key in map literal (already defined at line %d)", prevLine),
-							"Each key in a 'map of ... by ... end' literal must be unique.",
+							"Each key in a 'map of ... by ... with ... end' literal must be unique.",
 						)
 					}
 					seenKeys[litSig] = ent.Line

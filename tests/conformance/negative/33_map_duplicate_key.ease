@@ -1,6 +1,6 @@
 # expect: TypeError: Duplicate key in map literal
 to run_case
-    m = map of number by text
+    m = map of number by text with
         "a" -> 1
         "a" -> 2
     end

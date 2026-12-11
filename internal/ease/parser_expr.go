@@ -1586,7 +1586,7 @@ func (p *Parser) parseMapTypeSpec(ctx string) (valType, keyType string, valLine,
 	if !p.match(TOK_OF) {
 		tok := p.current()
 		msg := fmt.Sprintf("Expected 'of <Val> by <Key>' after 'map', got %q", tok.Lexeme)
-		hint := "Empty map: map of number by text\nPopulated map:\n  map of number by text\n      \"Ada\" -> 10\n  end"
+		hint := "Empty map: map of number by text\nPopulated map:\n  map of number by text with\n      \"Ada\" -> 10\n  end"
 		if ctx == "as map" {
 			hint = "Write: <expr> as map of <Val> by text (e.g. data as map of number by text)"
 		}
@@ -1683,21 +1683,6 @@ func (p *Parser) parseMapExpr() (Expr, error) {
 		return nil, err
 	}
 
-	// Single-line populated map literals are strictly forbidden.
-	if !p.check(TOK_NEWLINE) && !p.check(TOK_EOF) && !p.check(TOK_END) && !p.check(TOK_ELSE) && !p.check(TOK_RPAREN) &&
-		!p.check(TOK_PIPE) && !p.check(TOK_COMMA) && !p.check(TOK_IS) && !p.check(TOK_AND) && !p.check(TOK_OR) &&
-		!p.check(TOK_AS) && !p.check(TOK_WHERE) && !p.check(TOK_WITH) {
-		tok := p.current()
-		return nil, newError(
-			"SyntaxError",
-			tok.Line,
-			tok.Col,
-			p.source,
-			fmt.Sprintf("Unexpected %q after 'map of %s by %s'; single-line populated map literals are not allowed", tok.Lexeme, valType, keyType),
-			fmt.Sprintf("Use the multi-line block form:\n  map of %s by %s\n      key -> value\n  end", valType, keyType),
-		)
-	}
-
 	out := &MapExpr{
 		Line: mapTok.Line, Col: mapTok.Col,
 		ValType:     valType,
@@ -1708,15 +1693,61 @@ func (p *Parser) parseMapExpr() (Expr, error) {
 		KeyTypeCol:  keyCol,
 	}
 
-	// Disambiguate: never open a multi-line map block after `->` on the same line (e.g. match arms)
-	// or inside call arguments / single-line `with`.
-	if p.hasArrowBeforeOnLine(mapTok) || p.inCallArg || p.inSingleLineWith {
-		return out, nil
-	}
-	if !p.check(TOK_NEWLINE) || !isMapBlockEntryStart(p.tokens, p.pos) {
+	if p.match(TOK_WITH) {
+		if !p.match(TOK_NEWLINE) {
+			tok := p.current()
+			return nil, newError(
+				"SyntaxError",
+				tok.Line,
+				tok.Col,
+				p.source,
+				fmt.Sprintf("Unexpected %q after 'map of %s by %s with'; single-line populated map literals are not allowed", tok.Lexeme, valType, keyType),
+				fmt.Sprintf("Use the multi-line block form:\n  map of %s by %s with\n      key -> value\n  end", valType, keyType),
+			)
+		}
+		if err := p.parseMapEntries(out, mapTok, valType, keyType); err != nil {
+			return nil, err
+		}
 		return out, nil
 	}
 
+	// Single-line populated map literals are strictly forbidden.
+	if !p.check(TOK_NEWLINE) && !p.check(TOK_EOF) && !p.check(TOK_END) && !p.check(TOK_ELSE) && !p.check(TOK_RPAREN) &&
+		!p.check(TOK_PIPE) && !p.check(TOK_COMMA) && !p.check(TOK_IS) && !p.check(TOK_AND) && !p.check(TOK_OR) &&
+		!p.check(TOK_AS) && !p.check(TOK_WHERE) {
+		tok := p.current()
+		return nil, newError(
+			"SyntaxError",
+			tok.Line,
+			tok.Col,
+			p.source,
+			fmt.Sprintf("Unexpected %q after 'map of %s by %s'; single-line populated map literals are not allowed", tok.Lexeme, valType, keyType),
+			fmt.Sprintf("Use the multi-line block form:\n  map of %s by %s with\n      key -> value\n  end", valType, keyType),
+		)
+	}
+
+	// Reject deprecated populated map literal without `with` (while keeping empty maps in match arms, def fields, call args, and single-line `with`).
+	if !p.hasArrowBeforeOnLine(mapTok) && !p.inCallArg && !p.inSingleLineWith &&
+		p.check(TOK_NEWLINE) && isMapBlockEntryStart(p.tokens, p.pos) {
+		tok := p.tokens[p.pos]
+		for idx := p.pos; idx < len(p.tokens) && p.tokens[idx].Type == TOK_NEWLINE; idx++ {
+			if idx+1 < len(p.tokens) {
+				tok = p.tokens[idx+1]
+			}
+		}
+		return nil, newError(
+			"SyntaxError",
+			tok.Line,
+			tok.Col,
+			p.source,
+			fmt.Sprintf("Populated map literal 'map of %s by %s' requires 'with' before entries", valType, keyType),
+			fmt.Sprintf("Write:\n  map of %s by %s with\n      key -> value\n  end", valType, keyType),
+		)
+	}
+	return out, nil
+}
+
+func (p *Parser) parseMapEntries(out *MapExpr, mapTok Token, valType, keyType string) error {
 	p.skipNewlines()
 	p.pushBlock("map", "", mapTok.Line)
 	defer p.popBlock()
@@ -1729,12 +1760,12 @@ func (p *Parser) parseMapExpr() (Expr, error) {
 
 	for !p.check(TOK_END) {
 		if p.check(TOK_EOF) {
-			return nil, newError(
+			return newError(
 				"SyntaxError",
 				mapTok.Line,
 				mapTok.Col,
 				p.source,
-				fmt.Sprintf("Map literal 'map of %s by %s' is missing 'end'", valType, keyType),
+				fmt.Sprintf("Map literal 'map of %s by %s with' is missing 'end'", valType, keyType),
 				p.eofBlockHint("Close every multi-line map literal with 'end'."),
 			)
 		}
@@ -1750,28 +1781,28 @@ func (p *Parser) parseMapExpr() (Expr, error) {
 		p.inCallArg = prevInCallArg
 		p.inSingleLineWith = prevInSingleLineWith
 		if err != nil {
-			return nil, err
+			return err
 		}
 		if !p.check(TOK_ARROW) {
 			tok := p.current()
-			return nil, newError(
+			return newError(
 				"SyntaxError",
 				tok.Line,
 				tok.Col,
 				p.source,
 				fmt.Sprintf("Expected '->' after map key, got %q", tok.Lexeme),
-				"Write one 'key -> value' entry per line inside 'map of ... by ... end'.",
+				"Write one 'key -> value' entry per line inside 'map of ... by ... with ... end'.",
 			)
 		}
 		arrowTok := p.advance() // consume `->`
 		prevArrowLine, err := p.enterArrowLine(arrowTok)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		if p.check(TOK_NEWLINE) || p.check(TOK_EOF) || p.check(TOK_END) {
 			p.arrowLine = prevArrowLine
 			tok := p.current()
-			return nil, newError(
+			return newError(
 				"SyntaxError",
 				tok.Line,
 				tok.Col,
@@ -1793,10 +1824,10 @@ func (p *Parser) parseMapExpr() (Expr, error) {
 		p.inSingleLineWith = prevInSingleLineWith
 		p.arrowLine = prevArrowLine
 		if err != nil {
-			return nil, err
+			return err
 		}
 		if err := p.expectStmtEnd("map entry"); err != nil {
-			return nil, err
+			return err
 		}
 		kLine, kCol := keyExpr.Pos()
 		out.Entries = append(out.Entries, MapEntryExpr{
@@ -1808,7 +1839,7 @@ func (p *Parser) parseMapExpr() (Expr, error) {
 		p.skipNewlines()
 	}
 	p.advance() // consume `end`
-	return out, nil
+	return nil
 }
 
 func (p *Parser) parseCallArgs(callee string, arity int) ([]Expr, error) {

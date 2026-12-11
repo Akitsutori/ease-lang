@@ -1224,7 +1224,7 @@ func TestMapLSPCompletions(t *testing.T) {
 	}
 
 	// 1. `it.` inside `for each in m -> "{it.}"` (string interpolation), `filter m where it.`, `any m where it.`, `swarm for each in m`
-	src1 := "def User\n    name = \"\"\nend\nstep \"s\"\nusers = map of User by text\n    \"u1\" -> User with name = \"Ada\"\nend\nlabels = for each in users -> \"{it.}\"\nkept = filter users where it.\nhas_ada = any users where it.\nres = swarm for each in users -> it.\nend\n"
+	src1 := "def User\n    name = \"\"\nend\nstep \"s\"\nusers = map of User by text with\n    \"u1\" -> User with name = \"Ada\"\nend\nlabels = for each in users -> \"{it.}\"\nkept = filter users where it.\nhas_ada = any users where it.\nres = swarm for each in users -> it.\nend\n"
 
 	for _, tc := range []struct {
 		name string
@@ -1246,7 +1246,7 @@ func TestMapLSPCompletions(t *testing.T) {
 	}
 
 	// 2. `it.value.` and `(get users "u1").` suggest Record fields (`name`)
-	src2 := "def User\n    name = \"\"\nend\nstep \"s\"\nusers = map of User by text\n    \"u1\" -> User with name = \"Ada\"\nend\nnames = for each in users -> it.value.\nfirst_name = (get users \"u1\").\nend\n"
+	src2 := "def User\n    name = \"\"\nend\nstep \"s\"\nusers = map of User by text with\n    \"u1\" -> User with name = \"Ada\"\nend\nnames = for each in users -> it.value.\nfirst_name = (get users \"u1\").\nend\n"
 	itValItems := CompletionItemsForURIAt("file:///map_rec.ease", src2, LSPPosition{Line: 7, Character: 38})
 	if !hasLabel(itValItems, "name") {
 		t.Fatalf("expected User.name on it.value., got %+v", itValItems)

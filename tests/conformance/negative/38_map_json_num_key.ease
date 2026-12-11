@@ -1,6 +1,6 @@
 # expect: TypeError: JSON map keys must be 'text'
 to run_case
-    m = map of text by number
+    m = map of text by number with
         1 -> "a"
     end
     j = m as json

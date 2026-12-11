@@ -197,7 +197,7 @@ test "Sets, Bags, Maps & JSON Map Bridge"
     expect count votes "ada" is 2
     expect size votes is 3
 
-    scores = map of number by text
+    scores = map of number by text with
         "Ada" -> 10
         "Bob" -> 25
     end

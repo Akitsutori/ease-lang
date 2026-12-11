@@ -18,7 +18,7 @@ test "empty and multiline map literals with typed ops"
   expect empty_scores is map
   expect size empty_scores is 0
 
-  scores = map of number by text
+  scores = map of number by text with
     "Ada" -> 10
     "Bob" -> 25
   end
@@ -32,7 +32,7 @@ test "empty and multiline map literals with typed ops"
 end
 
 test "immutable insert, update, remove, keys, and as bag"
-  base = map of number by text
+  base = map of number by text with
     "Ada" -> 10
     "Bob" -> 25
   end
@@ -61,7 +61,7 @@ test "immutable insert, update, remove, keys, and as bag"
 end
 
 test "map error conditions and pipelines"
-  m = map of number by text
+  m = map of number by text with
     "Ada" -> 10
     "Bob" -> 25
   end
@@ -85,7 +85,7 @@ test "map error conditions and pipelines"
 end
 
 test "nested maps and JSON map bridge"
-  roster = map of player_stats by text
+  roster = map of player_stats by text with
     "ada" -> player_stats with hp = 120, level = 3
   end
   expect (get roster "ada").hp is 120

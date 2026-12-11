@@ -17,7 +17,7 @@ def Player
 end
 
 to make_scores name returns map of number by text
-    m = map of number by text
+    m = map of number by text with
         name -> 100
     end
     -> m
@@ -35,18 +35,20 @@ end
 test "maps_core"
     by = 10
     empty_m = map of number by text
-    scores = map of number by text
+    empty_with = map of number by text with
+    end
+    scores = map of number by text with
         "Ada" -> 10
         "Bob" -> 25
     end
     s2 = insert scores "Cy" 30
     s3 = update s2 "Ada" 12
     s4 = exclude s3 "Bob"
-    extra = map of number by text
+    extra = map of number by text with
         "Dan" -> 40
     end
     merged = merge s4 extra
-    rev = map of number by text
+    rev = map of number by text with
         "Bob" -> 25
         "Ada" -> 10
     end
@@ -55,6 +57,7 @@ test "maps_core"
     expect empty_m is map
     expect scores is map
     expect size empty_m is 0
+    expect size empty_with is 0
     expect size scores is 2
     expect contains scores "Ada"
     expect not contains scores "Zed"
@@ -86,7 +89,7 @@ test "maps_core"
 end
 
 test "maps_iteration_and_filter"
-    scores = map of number by text
+    scores = map of number by text with
         "Ada" -> 10
         "Bob" -> 25
     end
@@ -126,7 +129,7 @@ test "maps_json_bridge"
 end
 
 test "maps_sort_by"
-    freq = map of number by ItemId
+    freq = map of number by ItemId with
         "ID-02" -> 5
         "ID-01" -> 5
         "ID-03" -> 9
@@ -152,14 +155,14 @@ test "maps_sort_by"
     by_key = sort ranked by it.key
     expect (first by_key).key is "ID-01"
 
-    cm = map of number by Coord
+    cm = map of number by Coord with
         (Coord with x = 2, y = 1) -> 10
         (Coord with x = 1, y = 5) -> 10
     end
     cm_ranked = sort cm by -it.value
     expect (first cm_ranked).key.x is 1
 
-    pm = map of number by Prio
+    pm = map of number by Prio with
         "low" -> 10
         "urgent" -> 10
         "routine" -> 10
@@ -168,7 +171,7 @@ test "maps_sort_by"
     expect (first pm_ranked).key is "urgent"
     expect (last pm_ranked).key is "low"
 
-    mm = map of number by MixKey
+    mm = map of number by MixKey with
         "free" -> 10
         5 -> 10
     end

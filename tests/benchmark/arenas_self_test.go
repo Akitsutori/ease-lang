@@ -51,7 +51,7 @@ to parse_columns raw_text returns map of sequence of number by text
             right = append right b
         end
     end
-    res = map of sequence of number by text
+    res = map of sequence of number by text with
         "left" -> left
         "right" -> right
     end

@@ -191,29 +191,6 @@ func (p *Parser) collectSignatures(seen map[string]bool, activeStack []string, e
 			if i+1 < len(p.tokens) && p.tokens[i+1].Type == TOK_NEWLINE {
 				blockDepth++
 			}
-		case TOK_MAP_KW:
-			sameLinePrefix := false
-			for k := i - 1; k >= 0; k-- {
-				if p.tokens[k].Type == TOK_NEWLINE {
-					break
-				}
-				switch p.tokens[k].Type {
-				case TOK_ARROW, TOK_RETURNS, TOK_AS, TOK_DOT:
-					sameLinePrefix = true
-				}
-				if sameLinePrefix {
-					break
-				}
-			}
-			if !sameLinePrefix {
-				nlIdx := i + 1
-				for nlIdx < len(p.tokens) && p.tokens[nlIdx].Type != TOK_NEWLINE && p.tokens[nlIdx].Type != TOK_EOF {
-					nlIdx++
-				}
-				if nlIdx < len(p.tokens) && p.tokens[nlIdx].Type == TOK_NEWLINE && isMapBlockEntryStart(p.tokens, nlIdx+1) {
-					blockDepth++
-				}
-			}
 		case TOK_GRID_KW:
 			if i+1 < len(p.tokens) && p.tokens[i+1].Type == TOK_OF {
 				sameLinePrefix := false

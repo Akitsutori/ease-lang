@@ -1,0 +1,6 @@
+# expect: SyntaxError: Populated map literal 'map of number by text' requires 'with' before entries
+to run_case
+    m = map of number by text
+        "a" -> 1
+    end
+end
