@@ -421,3 +421,126 @@ func mustParseLSP(t *testing.T, src string) *Program {
 	}
 	return p
 }
+
+func TestCrossModuleErrorAttribution(t *testing.T) {
+	t.Run("stdlib module in step", func(t *testing.T) {
+		tmp := t.TempDir()
+		src := `import network
+
+step "bad enc"
+    n = network.network with url = "http://127.0.0.1:1", encoding = "bogus"
+    res = network:fetch n "/"
+    say res
+end
+`
+		var out bytes.Buffer
+		tty := false
+		_, err := EvalProgramWithOptions(src, filepath.Join(tmp, "main.ease"), EvalOptions{
+			In:      strings.NewReader(""),
+			Out:     &out,
+			StepTTY: &tty,
+		})
+		exitErr, ok := errors.AsType[*ExitError](err)
+		if !ok || exitErr.Code != 1 {
+			t.Fatalf("expected *ExitError{Code: 1}, got %T: %v", err, err)
+		}
+		if !strings.Contains(exitErr.Message, `FAIL  step "bad enc" (main.ease:5)`) {
+			t.Fatalf("expected main.ease call-site header, got:\n%s", exitErr.Message)
+		}
+		if !strings.Contains(exitErr.Message, `res = network:fetch n "/"`) {
+			t.Fatalf("expected call-site line in main.ease, got:\n%s", exitErr.Message)
+		}
+		if !strings.Contains(exitErr.Message, "at std/network.ease:") || !strings.Contains(exitErr.Message, "http_call req") {
+			t.Fatalf("expected std/network.ease cause + source line, got:\n%s", exitErr.Message)
+		}
+	})
+
+	t.Run("local file import in step and test", func(t *testing.T) {
+		tmp := t.TempDir()
+		helperSrc := "to bad_div a b returns number\n    x = a + 1\n    -> x / b\nend\n"
+		if err := os.WriteFile(filepath.Join(tmp, "helper.ease"), []byte(helperSrc), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		mainPath := filepath.Join(tmp, "main.ease")
+		mainSrc := `import "./helper.ease" as h
+
+step "call helper"
+    v = h:bad_div 10 0
+    say v
+end
+
+test "helper failure"
+    expect h:bad_div 10 0 is 11
+end
+`
+		if err := os.WriteFile(mainPath, []byte(mainSrc), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		var out bytes.Buffer
+		tty := false
+		_, err := EvalProgramWithOptions(mainSrc, mainPath, EvalOptions{
+			In:      strings.NewReader(""),
+			Out:     &out,
+			StepTTY: &tty,
+		})
+		exitErr, ok := errors.AsType[*ExitError](err)
+		if !ok || exitErr.Code != 1 {
+			t.Fatalf("expected *ExitError{Code: 1}, got %T: %v", err, err)
+		}
+		if !strings.Contains(exitErr.Message, `FAIL  step "call helper" (main.ease:4)`) ||
+			!strings.Contains(exitErr.Message, "v = h:bad_div 10 0") ||
+			!strings.Contains(exitErr.Message, "at helper.ease:3") ||
+			!strings.Contains(exitErr.Message, "-> x / b") {
+			t.Fatalf("unexpected step cross-module failure:\n%s", exitErr.Message)
+		}
+
+		rep, checkErr := RunChecksFromFile(mainSrc, mainPath)
+		if checkErr != nil {
+			t.Fatalf("RunChecksFromFile failed: %v", checkErr)
+		}
+		if rep.Failed != 1 {
+			t.Fatalf("expected 1 failed check, got %d", rep.Failed)
+		}
+		formatted := FormatFailure(rep.Results[0], "main.ease", mainSrc)
+		if !strings.Contains(formatted, `FAIL  test "helper failure" (main.ease:9)`) ||
+			!strings.Contains(formatted, "at helper.ease:3") ||
+			!strings.Contains(formatted, "-> x / b") {
+			t.Fatalf("unexpected test cross-module failure:\n%s", formatted)
+		}
+	})
+
+	t.Run("nested import preserves innermost module", func(t *testing.T) {
+		tmp := t.TempDir()
+		modBSrc := "to inner_fail x returns number\n    y = x + 1\n    -> y / 0\nend\n"
+		modASrc := "import \"./mod_b.ease\" as b\nto outer_call x returns number\n    -> b:inner_fail x\nend\n"
+		mainSrc := "import \"./mod_a.ease\" as a\nstep \"nested\"\n    z = a:outer_call 5\n    say z\nend\n"
+		if err := os.WriteFile(filepath.Join(tmp, "mod_b.ease"), []byte(modBSrc), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(tmp, "mod_a.ease"), []byte(modASrc), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		mainPath := filepath.Join(tmp, "main.ease")
+		if err := os.WriteFile(mainPath, []byte(mainSrc), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		var out bytes.Buffer
+		tty := false
+		_, err := EvalProgramWithOptions(mainSrc, mainPath, EvalOptions{
+			In:      strings.NewReader(""),
+			Out:     &out,
+			StepTTY: &tty,
+		})
+		exitErr, ok := errors.AsType[*ExitError](err)
+		if !ok || exitErr.Code != 1 {
+			t.Fatalf("expected *ExitError{Code: 1}, got %T: %v", err, err)
+		}
+		if !strings.Contains(exitErr.Message, `FAIL  step "nested" (main.ease:3)`) ||
+			!strings.Contains(exitErr.Message, "at mod_b.ease:3") ||
+			!strings.Contains(exitErr.Message, "-> y / 0") {
+			t.Fatalf("expected innermost mod_b.ease:3 attribution, got:\n%s", exitErr.Message)
+		}
+	})
+}

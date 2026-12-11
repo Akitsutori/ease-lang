@@ -16,6 +16,9 @@ type CheckOutcome struct {
 	Line         int
 	ContextLines []int
 	VarsDetail   string
+	CauseFile    string
+	CauseLine    int
+	CauseSource  string
 	Passed       bool
 	Message      string
 }
@@ -63,7 +66,7 @@ func runChecksWithOptions(source string, filePath string, trace io.Writer) (*Che
 
 	// Hermetic test execution: RegisterDeclarations already evaluated `def` constants;
 	// top-level script statements (`prog.Body` non-const statements) are not executed.
-	ev := NewEvaluatorWithInput(source, prog, strings.NewReader(""), io.Discard)
+	ev := newEvaluatorWithOptions(source, prog, strings.NewReader(""), io.Discard, nil, nil, filePath, nil)
 	defer ev.Close()
 	if ev.initErr != nil {
 		return nil, ev.initErr
@@ -159,7 +162,18 @@ func (r *testRunner) recordPass(line int, msg string) {
 	})
 }
 
+func causeFromError(err error) (string, int, string) {
+	if ee, ok := errors.AsType[*EaseError](err); ok && ee.File != "" && ee.Line > 0 {
+		return ee.File, ee.Line, ee.Source
+	}
+	return "", 0, ""
+}
+
 func (r *testRunner) recordFail(line int, varsDetail, msg string) {
+	r.recordFailWithCause(line, varsDetail, msg, "", 0, "")
+}
+
+func (r *testRunner) recordFailWithCause(line int, varsDetail, msg, causeFile string, causeLine int, causeSource string) {
 	r.report.Total++
 	r.report.Failed++
 	ctx := make([]int, len(r.contextLines)+1)
@@ -171,6 +185,9 @@ func (r *testRunner) recordFail(line int, varsDetail, msg string) {
 		Line:         line,
 		ContextLines: ctx,
 		VarsDetail:   varsDetail,
+		CauseFile:    causeFile,
+		CauseLine:    causeLine,
+		CauseSource:  causeSource,
 		Passed:       false,
 		Message:      msg,
 	})
@@ -182,7 +199,8 @@ func (r *testRunner) runStmts(items []Stmt, env *Env) {
 		case *ConstDeclStmt, *AssignStmt, *SayStmt, *ExprStmt, *SpawnStmt, *TakeStmt:
 			if _, _, err := r.ev.execStmt(c, env); err != nil {
 				line, _ := c.Pos()
-				r.recordFail(line, errMessage(err), fmt.Sprintf("Setup error: %v", err))
+				cf, cl, cs := causeFromError(err)
+				r.recordFailWithCause(line, errMessage(err), fmt.Sprintf("Setup error: %v", err), cf, cl, cs)
 				return
 			}
 
@@ -193,7 +211,8 @@ func (r *testRunner) runStmts(items []Stmt, env *Env) {
 			}
 			iterVal, err := r.ev.EvalExpr(c.Iterable, env)
 			if err != nil {
-				r.recordFail(c.Line, errMessage(err), fmt.Sprintf("Loop iterable error: %v", err))
+				cf, cl, cs := causeFromError(err)
+				r.recordFailWithCause(c.Line, errMessage(err), fmt.Sprintf("Loop iterable error: %v", err), cf, cl, cs)
 				return
 			}
 			var iterItems []Value
@@ -263,19 +282,35 @@ func (r *testRunner) runStmts(items []Stmt, env *Env) {
 			if res.passed {
 				r.recordPass(res.line, res.passMsg)
 			} else {
-				r.recordFail(res.line, res.varsDetail, res.failMsg)
+				r.recordFailWithCause(res.line, res.varsDetail, res.failMsg, res.causeFile, res.causeLine, res.causeSource)
 			}
 		}
 	}
 }
 
 type expectEvalResult struct {
-	handled    bool
-	passed     bool
-	line       int
-	varsDetail string
-	passMsg    string
-	failMsg    string
+	handled     bool
+	passed      bool
+	line        int
+	varsDetail  string
+	passMsg     string
+	failMsg     string
+	causeFile   string
+	causeLine   int
+	causeSource string
+}
+
+func expectErrResult(line int, varsDetail, failMsg string, err error) expectEvalResult {
+	cf, cl, cs := causeFromError(err)
+	return expectEvalResult{
+		handled:     true,
+		line:        line,
+		varsDetail:  varsDetail,
+		failMsg:     failMsg,
+		causeFile:   cf,
+		causeLine:   cl,
+		causeSource: cs,
+	}
 }
 
 func evalExpectStmt(ev *Evaluator, item Stmt, env *Env) expectEvalResult {
@@ -283,15 +318,15 @@ func evalExpectStmt(ev *Evaluator, item Stmt, env *Env) expectEvalResult {
 	case *CheckIsStmt:
 		actual, errA := ev.EvalExpr(c.Actual, env)
 		if errA != nil {
-			return expectEvalResult{handled: true, line: c.Line, varsDetail: buildVarsDetail(ev, []Expr{c.Actual, c.Expected}, errMessage(errA), env), failMsg: fmt.Sprintf("Line %d ('is'): %v", c.Line, errA)}
+			return expectErrResult(c.Line, buildVarsDetail(ev, []Expr{c.Actual, c.Expected}, errMessage(errA), env), fmt.Sprintf("Line %d ('is'): %v", c.Line, errA), errA)
 		}
 		expected, errE := ev.EvalExpr(c.Expected, env)
 		if errE != nil {
-			return expectEvalResult{handled: true, line: c.Line, varsDetail: buildVarsDetail(ev, []Expr{c.Actual, c.Expected}, errMessage(errE), env), failMsg: fmt.Sprintf("Line %d ('is'): %v", c.Line, errE)}
+			return expectErrResult(c.Line, buildVarsDetail(ev, []Expr{c.Actual, c.Expected}, errMessage(errE), env), fmt.Sprintf("Line %d ('is'): %v", c.Line, errE), errE)
 		}
 		matched, errM := ev.evalIs(actual, expected, c.Line, c.Col)
 		if errM != nil {
-			return expectEvalResult{handled: true, line: c.Line, varsDetail: buildVarsDetail(ev, []Expr{c.Actual, c.Expected}, errMessage(errM), env), failMsg: fmt.Sprintf("Line %d ('is'): %v", c.Line, errM)}
+			return expectErrResult(c.Line, buildVarsDetail(ev, []Expr{c.Actual, c.Expected}, errMessage(errM), env), fmt.Sprintf("Line %d ('is'): %v", c.Line, errM), errM)
 		}
 		if matched {
 			return expectEvalResult{handled: true, passed: true, line: c.Line, passMsg: fmt.Sprintf("Line %d: %s (ok)", c.Line, FormatValue(actual))}
@@ -305,15 +340,15 @@ func evalExpectStmt(ev *Evaluator, item Stmt, env *Env) expectEvalResult {
 	case *CheckIsNotStmt:
 		actual, errA := ev.EvalExpr(c.Actual, env)
 		if errA != nil {
-			return expectEvalResult{handled: true, line: c.Line, varsDetail: buildVarsDetail(ev, []Expr{c.Actual, c.Unexpected}, errMessage(errA), env), failMsg: fmt.Sprintf("Line %d ('is not'): %v", c.Line, errA)}
+			return expectErrResult(c.Line, buildVarsDetail(ev, []Expr{c.Actual, c.Unexpected}, errMessage(errA), env), fmt.Sprintf("Line %d ('is not'): %v", c.Line, errA), errA)
 		}
 		unexpected, errU := ev.EvalExpr(c.Unexpected, env)
 		if errU != nil {
-			return expectEvalResult{handled: true, line: c.Line, varsDetail: buildVarsDetail(ev, []Expr{c.Actual, c.Unexpected}, errMessage(errU), env), failMsg: fmt.Sprintf("Line %d ('is not'): %v", c.Line, errU)}
+			return expectErrResult(c.Line, buildVarsDetail(ev, []Expr{c.Actual, c.Unexpected}, errMessage(errU), env), fmt.Sprintf("Line %d ('is not'): %v", c.Line, errU), errU)
 		}
 		matched, errM := ev.evalIs(actual, unexpected, c.Line, c.Col)
 		if errM != nil {
-			return expectEvalResult{handled: true, line: c.Line, varsDetail: buildVarsDetail(ev, []Expr{c.Actual, c.Unexpected}, errMessage(errM), env), failMsg: fmt.Sprintf("Line %d ('is not'): %v", c.Line, errM)}
+			return expectErrResult(c.Line, buildVarsDetail(ev, []Expr{c.Actual, c.Unexpected}, errMessage(errM), env), fmt.Sprintf("Line %d ('is not'): %v", c.Line, errM), errM)
 		}
 		if !matched {
 			return expectEvalResult{handled: true, passed: true, line: c.Line, passMsg: fmt.Sprintf("Line %d: %s != %s (ok)", c.Line, FormatValue(actual), FormatValue(unexpected))}
@@ -327,7 +362,7 @@ func evalExpectStmt(ev *Evaluator, item Stmt, env *Env) expectEvalResult {
 	case *CheckCondStmt:
 		val, err := ev.EvalExpr(c.Condition, env)
 		if err != nil {
-			return expectEvalResult{handled: true, line: c.Line, varsDetail: buildVarsDetail(ev, []Expr{c.Condition}, errMessage(err), env), failMsg: fmt.Sprintf("Line %d: %v", c.Line, err)}
+			return expectErrResult(c.Line, buildVarsDetail(ev, []Expr{c.Condition}, errMessage(err), env), fmt.Sprintf("Line %d: %v", c.Line, err), err)
 		}
 		b, ok := val.(bool)
 		if !ok {
@@ -595,6 +630,16 @@ func FormatFailure(r CheckOutcome, fileLabel, source string) string {
 
 	if r.VarsDetail != "" {
 		fmt.Fprintf(&b, "  %*s | %s-> %s\n", width, "", lastIndent, r.VarsDetail)
+	}
+	if r.CauseFile != "" && r.CauseLine > 0 {
+		fmt.Fprintf(&b, "  at %s:%d\n", r.CauseFile, r.CauseLine)
+		if r.CauseSource != "" {
+			causeLines := strings.Split(strings.ReplaceAll(r.CauseSource, "\r\n", "\n"), "\n")
+			if r.CauseLine <= len(causeLines) {
+				causeWidth := max(2, len(strconv.Itoa(r.CauseLine)))
+				fmt.Fprintf(&b, "  %*d | %s\n", causeWidth, r.CauseLine, causeLines[r.CauseLine-1])
+			}
+		}
 	}
 	return b.String()
 }

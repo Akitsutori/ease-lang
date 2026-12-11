@@ -207,8 +207,14 @@ func (ev *Evaluator) RegisterDeclarations(prog *Program) error {
 			continue
 		}
 		modPath := ""
-		if imp.IsFileImport && ev.filePath != "" && imp.Path != "" {
-			modPath = filepath.Join(filepath.Dir(ev.filePath), filepath.FromSlash(imp.Path))
+		if !imp.IsFileImport && imp.Name != "" {
+			modPath = "std/" + imp.Name + ".ease"
+		} else if imp.IsFileImport && imp.Path != "" {
+			if ev.filePath != "" {
+				modPath = filepath.Join(filepath.Dir(ev.filePath), filepath.FromSlash(imp.Path))
+			} else {
+				modPath = filepath.Clean(imp.Path)
+			}
 		}
 		modEv := newEvaluatorWithOptions(imp.ModuleSource, imp.ModuleProg, ev.inReader, ev.out, ev.programArgs, ev.programEnv, modPath, ev.debug)
 		modEv.ioMu = ev.ioMu

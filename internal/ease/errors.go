@@ -22,6 +22,7 @@ func (e *ExitError) Error() string {
 // EaseError provides human-friendly diagnostics with source context and an actionable hint.
 type EaseError struct {
 	Stage    string // e.g. "SyntaxError", "RuntimeError", "TestError"
+	File     string
 	Message  string
 	Hint     string
 	Line     int
@@ -42,7 +43,11 @@ func (e *EaseError) Error() string {
 		stage = "EaseError"
 	}
 	if e.Line > 0 {
-		fmt.Fprintf(&b, "%s at line %d, col %d: %s", stage, e.Line, e.Col, e.Message)
+		if e.File != "" {
+			fmt.Fprintf(&b, "%s at %s:%d, col %d: %s", stage, e.File, e.Line, e.Col, e.Message)
+		} else {
+			fmt.Fprintf(&b, "%s at line %d, col %d: %s", stage, e.Line, e.Col, e.Message)
+		}
 	} else {
 		fmt.Fprintf(&b, "%s: %s", stage, e.Message)
 	}

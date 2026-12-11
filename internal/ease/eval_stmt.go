@@ -400,7 +400,14 @@ func (ev *Evaluator) callModuleFunction(name string, args []Value, line, col int
 			fmt.Sprintf("Define it with 'to %s [...] ... end' in the module.", name),
 		)
 	}
-	return ev.callUserFunction(fn, args, line, col)
+	val, err := ev.callUserFunction(fn, args, line, col)
+	if err != nil {
+		if ee, isEase := errors.AsType[*EaseError](err); isEase && ee.File == "" {
+			ee.File = ev.errorFileLabel()
+		}
+		return nil, err
+	}
+	return val, nil
 }
 
 func (ev *Evaluator) callFunction(name string, args []Value, line, col int) (Value, error) {
@@ -423,7 +430,14 @@ func (ev *Evaluator) callFunction(name string, args []Value, line, col int) (Val
 			fnHint,
 		)
 	}
-	return ev.callUserFunction(fn, args, line, col)
+	val, err := ev.callUserFunction(fn, args, line, col)
+	if err != nil {
+		if ee, isEase := errors.AsType[*EaseError](err); isEase && ee.File == "" {
+			ee.File = ev.errorFileLabel()
+		}
+		return nil, err
+	}
+	return val, nil
 }
 
 func (ev *Evaluator) callUserFunction(fn *FuncDecl, args []Value, line, col int) (Value, error) {
@@ -660,6 +674,17 @@ func (ev *Evaluator) stepFileLabel() string {
 	return filepath.Base(ev.filePath)
 }
 
+func (ev *Evaluator) errorFileLabel() string {
+	if ev.filePath == "" {
+		return ""
+	}
+	slash := filepath.ToSlash(ev.filePath)
+	if strings.HasPrefix(slash, "std/") {
+		return slash
+	}
+	return filepath.Base(ev.filePath)
+}
+
 func (ev *Evaluator) execStepBlock(s *StepBlock, env *Env) error {
 	ev.stepIndex++
 	idx := ev.stepIndex
@@ -726,6 +751,9 @@ func (ev *Evaluator) execStepBlock(s *StepBlock, env *Env) error {
 	var failErr error
 	var failLine int
 	var failDetail string
+	var causeFile string
+	var causeLine int
+	var causeSource string
 
 	for _, st := range s.Body {
 		switch st.(type) {
@@ -743,7 +771,13 @@ func (ev *Evaluator) execStepBlock(s *StepBlock, env *Env) error {
 				failErr = err
 				failLine, _ = st.Pos()
 				if ee, ok := errors.AsType[*EaseError](err); ok && ee.Line > 0 {
-					failLine = ee.Line
+					if ee.File != "" || (ee.Source != "" && ee.Source != ev.source) {
+						causeFile = ee.File
+						causeLine = ee.Line
+						causeSource = ee.Source
+					} else {
+						failLine = ee.Line
+					}
 				}
 				failDetail = errMessage(err)
 			}
@@ -815,6 +849,9 @@ func (ev *Evaluator) execStepBlock(s *StepBlock, env *Env) error {
 			Line:         failLine,
 			ContextLines: ctxLines,
 			VarsDetail:   failDetail,
+			CauseFile:    causeFile,
+			CauseLine:    causeLine,
+			CauseSource:  causeSource,
 			Passed:       false,
 		}
 		formatted := strings.TrimRight(FormatFailure(outcome, ev.stepFileLabel(), ev.source), "\n")

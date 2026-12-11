@@ -377,3 +377,40 @@ end
 		t.Fatalf("unexpected jsonErrorResponse: %+v", errRes)
 	}
 }
+
+func TestCLIRunCrossModuleErrorTextAndJSON(t *testing.T) {
+	tmp := t.TempDir()
+	helperSrc := "to bad_div a b returns number\n    x = a + 1\n    -> x / b\nend\n"
+	if err := os.WriteFile(filepath.Join(tmp, "helper.ease"), []byte(helperSrc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mainPath := filepath.Join(tmp, "main.ease")
+	mainSrc := "import \"./helper.ease\" as h\nto start\n    say (h:bad_div 10 0)\nend\nstart\n"
+	if err := os.WriteFile(mainPath, []byte(mainSrc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	var out, errOut bytes.Buffer
+	code := cmdRunWithWriters([]string{mainPath}, &out, &errOut)
+	if code != 1 {
+		t.Fatalf("expected exit 1, got %d", code)
+	}
+	if !strings.Contains(errOut.String(), "RuntimeError at helper.ease:3, col ") ||
+		!strings.Contains(errOut.String(), "-> x / b") {
+		t.Fatalf("expected helper.ease:3 and source line in stderr, got:\n%s", errOut.String())
+	}
+
+	out.Reset()
+	errOut.Reset()
+	code = cmdRunWithWriters([]string{"--json", mainPath}, &out, &errOut)
+	if code != 1 {
+		t.Fatalf("expected exit 1 in --json mode, got %d", code)
+	}
+	var res jsonErrorResponse
+	if err := json.Unmarshal(out.Bytes(), &res); err != nil {
+		t.Fatalf("invalid JSON output: %v\nraw:\n%s", err, out.String())
+	}
+	if res.OK || res.Error == nil || res.Error.File != "helper.ease" || res.Error.Line != 3 {
+		t.Fatalf("expected error.file=helper.ease and error.line=3, got: %+v", res.Error)
+	}
+}

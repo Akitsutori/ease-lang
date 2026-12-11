@@ -166,6 +166,7 @@ func runEmbeddedBundle(bundle *ease.EmbeddedBundle, args []string) int {
 
 type jsonErrorInfo struct {
 	Stage   string `json:"stage"`
+	File    string `json:"file,omitempty"`
 	Line    int    `json:"line"`
 	Col     int    `json:"col"`
 	Message string `json:"message"`
@@ -193,6 +194,8 @@ type jsonTestFailure struct {
 	ContextLines []int  `json:"context_lines,omitempty"`
 	Vars         string `json:"vars,omitempty"`
 	Message      string `json:"message"`
+	CauseFile    string `json:"cause_file,omitempty"`
+	CauseLine    int    `json:"cause_line,omitempty"`
 }
 
 type jsonTestResult struct {
@@ -249,6 +252,7 @@ func toJSONError(err error) *jsonErrorInfo {
 		}
 		return &jsonErrorInfo{
 			Stage:   stage,
+			File:    ee.File,
 			Line:    ee.Line,
 			Col:     ee.Col,
 			Message: ee.Message,
@@ -681,6 +685,8 @@ func executeChecksWithWriters(source, label string, traceMode, verbose, jsonMode
 					ContextLines: r.ContextLines,
 					Vars:         r.VarsDetail,
 					Message:      r.Message,
+					CauseFile:    r.CauseFile,
+					CauseLine:    r.CauseLine,
 				})
 			}
 		}
