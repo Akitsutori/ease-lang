@@ -459,7 +459,7 @@ func validateProgramTypesWithOptions(prog *Program, source string, allowInternal
 }
 
 var internalStdlibBuiltins = map[string]string{
-	"http_call":      "network:fetch / network:send",
+	"http_call":      "network:fetch / network:send / network:request",
 	"net_serve_http": "network:serve_http",
 	"net_reply_text": "network:reply_text",
 	"net_reply_json": "network:reply_json",

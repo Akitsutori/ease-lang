@@ -36,7 +36,7 @@ say <expr>
 `to` declares functions; value functions MUST declare `returns <Type>` (omit for void; call `to start ... end` via `start`, never `to main`).
 `def` declares top-level constants, records, constrained domains, and unions. Use `number`/`text` directly (no bare type aliases).
 
-Runbooks (`step`): files with `step "<title>" ... end` allow only `import`/`def`/`to`/`test`/`step` at top level. `step` exports top-level bindings (SSA: later steps cannot reassign them), allows flat `expect` (no `is error`/nested `expect`), and fails fast (exit 1).
+Runbooks (`step`): files with `step "<title>" ... end` allow only `import`/`def`/`to`/`test`/`step` at top level; `step` exports SSA bindings, allows flat `expect` (no `is error`/nested), and fails fast (exit 1).
 
 Blocks
 
@@ -234,7 +234,7 @@ Built-ins: `say`, `ask`, `type`, `fields`, `abs`, `floor`, `round`, `min`, `max`
 
 Modules (`<mod>:<fn>`, `<mod>.<Type>`; records use `with`):
 `random`: `roll low high`, `pick seq`, `shuffle seq`.
-`network`: `http_request` (`method`, `path`, `body`, `headers`), `http_response` (`status`, `headers`, `body`, `error`), `network` (`url`, `timeout`, `encoding`: `"utf-8"`/`"auto"`/IANA, `headers`; read header keys lowercase), `serve_http port inbox` -> port, `fetch client path`, `send client path body`, `reply_text req status body`, `reply_json req status bound_map`, `serve_tcp port inbox`, `tcp_send conn data`.
+`network`: `http_request` (`method`, `path`, `body`, `headers`), `http_response` (`status`, `headers`, `body`, `error`), `network` (`url`, `timeout`, `encoding`: `"utf-8"`/`"auto"`/IANA, `headers`; lowercase keys), `request client req` -> `http_response`, `serve_http port inbox` -> port, `fetch client path`, `send client path body`, `reply_text req status body`, `reply_json req status bound_map`, `serve_tcp port inbox`, `tcp_send conn data`.
 `screen`: `screen.screen` (`width`, `height`, `title`, `fps`), `screen.box` (`x`, `y`, `width`, `height`, `color`), `screen.circle` (`x`, `y`, `size`, `color`), `screen.line` (`x1`, `y1`, `x2`, `y2`, `color`), `screen.triangle` (`x1`, `y1`, `x2`, `y2`, `x3`, `y3`, `color`), `screen.label` (`content`, `x`, `y`, `size`, `color`), `screen.shape`, `screen.scene` (`background`, `boxes`, `circles`, `lines`, `triangles`, `labels`, `shapes`), `screen.event`, `screen.frame_state` (`status`), `screen:draw win item_or_seq`, `screen:clear win color`, `screen:show win`.
 `screen:open` is void; close via `close events` (no `screen:close`); `st.status` is `"open"` or `"closed"`.
 ```ease

@@ -1472,7 +1472,7 @@ func (ev *Evaluator) execHTTPCall(reqRec *RecordValue, line, col int) (*RecordVa
 	if token != "" {
 		httpReq.Header.Set("Authorization", "Bearer "+token)
 	}
-	if bodyText != "" && (method == "POST" || method == "PUT") {
+	if bodyText != "" && (method == "POST" || method == "PUT" || method == "PATCH") {
 		trimmed := strings.TrimSpace(bodyText)
 		if strings.HasPrefix(trimmed, "{") || strings.HasPrefix(trimmed, "[") {
 			httpReq.Header.Set("Content-Type", "application/json")

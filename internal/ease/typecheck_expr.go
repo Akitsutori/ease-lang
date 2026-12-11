@@ -372,6 +372,9 @@ func (v *typeValidator) inferExprTypeState(e Expr) varTypeState {
 			if mod, ok := v.modules[ex.Module]; ok && mod.origName == "screen" && ex.Callee == "show" {
 				return varTypeState{exactRecord: ex.Module + ".frame_state"}
 			}
+			if mod, ok := v.modules[ex.Module]; ok && mod.origName == "network" && ex.Callee == "request" {
+				return varTypeState{exactRecord: ex.Module + ".http_response"}
+			}
 			if mod, ok := v.modules[ex.Module]; ok && mod.origName == "random" {
 				switch ex.Callee {
 				case "sys_args":
@@ -412,6 +415,8 @@ func (v *typeValidator) inferExprTypeState(e Expr) varTypeState {
 			return varTypeState{exactNonRecord: true, exactBaseType: "number"}
 		case "screen_show":
 			return varTypeState{exactRecord: "frame_state"}
+		case "http_call":
+			return varTypeState{exactRecord: "http_response"}
 		case "append":
 			if len(ex.Args) >= 1 {
 				argSt := v.inferExprTypeState(ex.Args[0])

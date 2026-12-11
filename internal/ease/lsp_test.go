@@ -836,6 +836,20 @@ func TestLSPCompletionNetworkEncodingField(t *testing.T) {
 	if _, ok := respItems["headers"]; !ok {
 		t.Fatalf("expected 'headers' field completion on 'network.http_response with ', got: %+v", respItems)
 	}
+
+	netCallSrc := "import network\n\nto start\n  c = network.network with url = \"http://127.0.0.1:1\"\n  req = network.http_request with method = \"GET\", path = \"/\"\n  res = network:\nend\n"
+	netCallItems := completionLabels(CompletionItemsForURIAt(mainURI, netCallSrc, LSPPosition{Line: 5, Character: 16}))
+	if _, ok := netCallItems["request"]; !ok {
+		t.Fatalf("expected 'request' completion on 'network:', got: %+v", netCallItems)
+	}
+
+	resDotSrc := "import network\n\nstep \"s\"\n  c = network.network with url = \"http://127.0.0.1:1\"\n  req = network.http_request with method = \"GET\", path = \"/\"\n  res = network:request c req\n  say res.\nend\n"
+	resDotItems := completionLabels(CompletionItemsForURIAt(mainURI, resDotSrc, LSPPosition{Line: 6, Character: 10}))
+	for _, want := range []string{"status", "headers", "body", "error"} {
+		if _, ok := resDotItems[want]; !ok {
+			t.Fatalf("expected %q dot completion on network:request result, got: %+v", want, resDotItems)
+		}
+	}
 }
 
 func TestLSPCompletionVerbContainerFiltering(t *testing.T) {

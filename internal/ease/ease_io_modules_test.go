@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -596,6 +597,159 @@ end
 		if _, err := EvalProgram(tc.src, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Fatalf("%s: expected RuntimeError containing %q, got: %v", tc.name, tc.want, err)
 		}
+	}
+}
+
+func TestNetworkRequestAndURLNormalization(t *testing.T) {
+	latin1Bytes := []byte{0xA9, ' ', 0xE4, 0xF6, 0xFC, 0xDF} // "© äöüß" in ISO-8859-1
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/v1/ok":
+			w.Header().Set("X-Trace", "ok-1")
+			w.WriteHeader(http.StatusOK)
+			_, _ = fmt.Fprintf(w, "method=%s|auth=%s|shared=%s",
+				r.Method, r.Header.Get("Authorization"), r.Header.Get("X-Shared"))
+		case r.URL.Path == "/v1/403":
+			w.Header().Set("Cf-Mitigated", "challenge")
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte("denied"))
+		case r.URL.Path == "/v1/429":
+			w.Header().Set("Retry-After", "5")
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = w.Write([]byte("slow down"))
+		case r.URL.Path == "/v1/patch" && r.Method == "PATCH":
+			b, _ := io.ReadAll(r.Body)
+			w.WriteHeader(http.StatusOK)
+			_, _ = fmt.Fprintf(w, "ct=%s|body=%s", r.Header.Get("Content-Type"), string(b))
+		case r.URL.Path == "/v1/head" && r.Method == "HEAD":
+			w.Header().Set("ETag", `"head-v1"`)
+			w.WriteHeader(http.StatusNoContent)
+		case r.URL.Path == "/v1/latin1":
+			w.Header().Set("Content-Type", "text/plain; charset=ISO-8859-1")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write(latin1Bytes)
+		case r.URL.Path == "/v1/override":
+			w.WriteHeader(http.StatusOK)
+			_, _ = fmt.Fprintf(w, "override-auth=%s", r.Header.Get("Authorization"))
+		case r.URL.Path == "/api":
+			w.WriteHeader(http.StatusOK)
+			_, _ = fmt.Fprintf(w, "uri=%s", r.RequestURI)
+		case r.URL.Path == "/":
+			w.WriteHeader(http.StatusOK)
+			_, _ = fmt.Fprintf(w, "root=%s", r.RequestURI)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = fmt.Fprintf(w, "not-found=%s", r.RequestURI)
+		}
+	}))
+	defer srv.Close()
+
+	src := fmt.Sprintf(`import network
+
+test "network:request full http_response, merge, PATCH/HEAD, and URL normalization"
+    c = network.network with
+        url      = "%s/"
+        timeout  = 10
+        encoding = "auto"
+        token    = "client-tok"
+        headers  = map of text by text with
+            "authorization" -> "Bearer old"
+            "X-Shared"      -> "base"
+        end
+    end
+
+    # 1. 200 OK + case-insensitive header override without mutating client
+    req_ok = network.http_request with
+        method  = "GET"
+        path    = "/v1/ok"
+        headers = map of text by text with
+            "Authorization" -> "Bearer new"
+        end
+    end
+    res_ok = network:request c req_ok
+    expect res_ok.status is 200
+    expect res_ok.error is ""
+    expect res_ok.body is "method=GET|auth=Bearer new|shared=base"
+    expect (get res_ok.headers "x-trace" or "") is "ok-1"
+    expect (get c.headers "authorization" or "") is "Bearer old"
+
+    # 2. 403 & 429 preserve status, body, and lowercase response headers
+    res_403 = network:request c (network.http_request with method = "GET", path = "v1/403")
+    expect res_403.status is 403
+    expect res_403.body is "denied"
+    expect res_403.error is ""
+    expect (get res_403.headers "cf-mitigated" or "") is "challenge"
+
+    res_429 = network:request c (network.http_request with method = "GET", path = "/v1/429")
+    expect res_429.status is 429
+    expect (get res_429.headers "retry-after" or "") is "5"
+
+    # 3. Transport error returns status 0, non-empty error, empty headers
+    res_err = network:request c (network.http_request with method = "GET", url = "http://127.0.0.1:1/unreachable", timeout = 0.2)
+    expect res_err.status is 0
+    expect res_err.error is not ""
+    expect size res_err.headers is 0
+
+    # 4. PATCH auto Content-Type and HEAD empty body + headers
+    res_patch = network:request c (network.http_request with method = "PATCH", path = "/v1/patch", body = '{"k":1}')
+    expect res_patch.status is 200
+    expect res_patch.body is 'ct=application/json|body={"k":1}'
+
+    res_head = network:request c (network.http_request with method = "HEAD", path = "/v1/head")
+    expect res_head.status is 204
+    expect res_head.body is ""
+    expect (get res_head.headers "etag" or "") is '"head-v1"'
+
+    # 5. Client encoding/token/timeout inheritance vs explicit req overrides
+    res_latin1 = network:request c (network.http_request with method = "GET", path = "/v1/latin1")
+    expect res_latin1.body is "© äöüß"
+
+    c_tok = network.network with url = "%s", token = "client-tok"
+    req_ovr = network.http_request with
+        method   = "GET"
+        url      = "%s/v1/override"
+        token    = "req-tok"
+        timeout  = 2
+        encoding = "utf-8"
+    end
+    res_ovr = network:request c_tok req_ovr
+    expect res_ovr.body is "override-auth=Bearer req-tok"
+
+    # 6. URL slash normalization across fetch, send, and request
+    c_slash = network.network with url = "%s/"
+    c_plain = network.network with url = "%s"
+
+    expect (network:fetch c_slash "/api") is "uri=/api"
+    expect (network:fetch c_slash "/") is "root=/"
+    expect (network:fetch c_plain "api") is "uri=/api"
+    expect (network:fetch c_plain "") is "root=/"
+    expect (network:fetch c_slash "") is "root=/"
+    expect (network:fetch c_plain "?a=1") is "root=/?a=1"
+    expect (network:fetch c_slash "?a=1") is "root=/?a=1"
+    expect (network:send c_slash "/api" "x") is "uri=/api"
+    expect (network:request c_plain (network.http_request with method = "GET", path = "api")).body is "uri=/api"
+end
+`, srv.URL, srv.URL, srv.URL, srv.URL, srv.URL)
+
+	rep, err := RunChecks(src)
+	if err != nil {
+		t.Fatalf("RunChecks failed: %v", err)
+	}
+	if rep.Failed != 0 || rep.Passed != 30 {
+		t.Fatalf("expected 30 passed / 0 failed checks, got %d passed / %d failed:\n%+v", rep.Passed, rep.Failed, rep.Results)
+	}
+
+	// 7. Static TypeError when accessing nonexistent field on network:request result.
+	badFieldSrc := `import network
+to start
+    c = network.network with url = "http://127.0.0.1:1"
+    res = network:request c (network.http_request with method = "GET", path = "/")
+    say res.nonexistent
+end
+`
+	if _, pErr := ParseProgram(badFieldSrc); pErr == nil || !strings.Contains(pErr.Error(), "nonexistent") {
+		t.Fatalf("expected static TypeError for res.nonexistent on network:request result, got: %v", pErr)
 	}
 }
 

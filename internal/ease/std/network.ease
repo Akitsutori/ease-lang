@@ -10,14 +10,14 @@ end
 
 def http_request
     id       = ""
-    method   = "GET" | "POST" | "PUT" | "DELETE"
+    method   = "GET" | "POST" | "PUT" | "DELETE" | "PATCH" | "HEAD"
     url      = ""
     path     = ""
     body     = ""
     remote   = ""
     token    = ""
-    timeout  = 5
-    encoding = "utf-8"
+    timeout  = 0
+    encoding = ""
     headers  = map of text by text
 end
 
@@ -34,10 +34,78 @@ def tcp_client
     lines  = inbox of text
 end
 
+to join_url base path
+    if path is "" -> base
+    if base is "" -> path
+    first_char = slice path 1 1
+    if first_char is "?" -> "{base}{path}"
+    b_len = size base
+    last_char = slice base b_len b_len
+    if last_char is "/" and first_char is "/"
+        if size path is 1 -> base
+        rest = slice path 2 (size path)
+        -> "{base}{rest}"
+    end
+    if last_char is "/" or first_char is "/" -> "{base}{path}"
+    -> "{base}/{path}"
+end
+
+to merge_headers base_headers override_headers
+    overridden = set of text
+    for each in override_headers
+        overridden = include overridden (lower it.key)
+    end
+    out = map of text by text
+    for each in base_headers
+        lk = lower it.key
+        if not (contains overridden lk)
+            out = insert out it.key it.value
+        end
+    end
+    for each in override_headers
+        if contains out it.key
+            out = update out it.key it.value
+        else
+            out = insert out it.key it.value
+        end
+    end
+    -> out
+end
+
+to request target req returns http_response
+    effective_url = req.url
+    if effective_url is ""
+        effective_url = join_url target.url req.path
+    end
+    effective_token = req.token
+    if effective_token is ""
+        effective_token = target.token
+    end
+    effective_timeout = req.timeout
+    if effective_timeout <= 0
+        effective_timeout = target.timeout
+    end
+    effective_encoding = req.encoding
+    if effective_encoding is ""
+        effective_encoding = target.encoding
+    end
+    effective_headers = merge_headers target.headers req.headers
+    merged = http_request with
+        method   = req.method
+        url      = effective_url
+        body     = req.body
+        token    = effective_token
+        timeout  = effective_timeout
+        encoding = effective_encoding
+        headers  = effective_headers
+    end
+    -> http_call merged
+end
+
 to fetch target path
     req = http_request with
         method   = "GET"
-        url      = "{target.url}{path}"
+        url      = join_url target.url path
         token    = target.token
         timeout  = target.timeout
         encoding = target.encoding
@@ -59,7 +127,7 @@ end
 to send target path payload
     req = http_request with
         method   = "POST"
-        url      = "{target.url}{path}"
+        url      = join_url target.url path
         body     = serialize_payload payload
         token    = target.token
         timeout  = target.timeout
