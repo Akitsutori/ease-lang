@@ -1267,16 +1267,91 @@ func (ev *Evaluator) callBuiltin(name string, args []Value, line, col int) (Valu
 	return nil, false, nil
 }
 
-func (ev *Evaluator) newHTTPResponseRecord(status float64, body, errMsg string) *RecordValue {
+func (ev *Evaluator) newHTTPResponseRecord(status float64, headers *MapValue, body, errMsg string) *RecordValue {
+	if headers == nil {
+		headers = NewMap("text", "text")
+	}
 	return &RecordValue{
 		TypeName: "http_response",
 		Fields: map[string]Value{
-			"status": status,
-			"body":   body,
-			"error":  errMsg,
+			"status":  status,
+			"headers": headers,
+			"body":    body,
+			"error":   errMsg,
 		},
-		Order: []string{"status", "body", "error"},
+		Order: []string{"status", "headers", "body", "error"},
 	}
+}
+
+func validateHTTPHeader(name, value string) error {
+	if name == "" {
+		return fmt.Errorf("HTTP header name cannot be empty")
+	}
+	if !utf8.ValidString(name) {
+		return fmt.Errorf("HTTP header name %q is not valid UTF-8", name)
+	}
+	for _, r := range name {
+		if r <= 0x20 || r >= 0x7f || r == ':' {
+			return fmt.Errorf("invalid HTTP header name %q", name)
+		}
+	}
+	if !utf8.ValidString(value) {
+		return fmt.Errorf("HTTP header %q value is not valid UTF-8", name)
+	}
+	if strings.ContainsAny(value, "\r\n\x00") {
+		return fmt.Errorf("HTTP header %q value contains forbidden control characters", name)
+	}
+	return nil
+}
+
+func applyRequestHeaders(httpReq *http.Request, headersVal Value, line, col int, src string) error {
+	headersMap, ok := headersVal.(*MapValue)
+	if !ok || headersMap == nil {
+		return newError(
+			"RuntimeError",
+			line,
+			col,
+			src,
+			"http_call requires http_request.headers to be a map of text by text",
+			"Set 'headers = map of text by text' or populate key -> value entries.",
+		)
+	}
+	if headersMap.Len() == 0 {
+		return nil
+	}
+	var headerErr error
+	headersMap.ForEachSorted(func(kVal, vVal Value) bool {
+		kStr, kOk := kVal.(string)
+		vStr, vOk := vVal.(string)
+		if !kOk || !vOk {
+			headerErr = newError(
+				"RuntimeError",
+				line,
+				col,
+				src,
+				"http_call requires http_request.headers to be a map of text by text",
+				"Use text keys and text values in http_request.headers.",
+			)
+			return false
+		}
+		if err := validateHTTPHeader(kStr, vStr); err != nil {
+			headerErr = newError(
+				"RuntimeError",
+				line,
+				col,
+				src,
+				err.Error(),
+				"Use valid HTTP header names (ASCII token without ':' or whitespace) and values without CR, LF, or NUL.",
+			)
+			return false
+		}
+		httpReq.Header.Set(kStr, vStr)
+		if strings.EqualFold(kStr, "Host") {
+			httpReq.Host = vStr
+		}
+		return true
+	})
+	return headerErr
 }
 
 func resolveTextEncoding(name string) (encoding.Encoding, bool, bool) {
@@ -1392,7 +1467,7 @@ func (ev *Evaluator) execHTTPCall(reqRec *RecordValue, line, col int) (*RecordVa
 
 	httpReq, err := http.NewRequestWithContext(ctx, method, targetURL, bodyReader)
 	if err != nil {
-		return ev.newHTTPResponseRecord(0, "", err.Error()), nil
+		return ev.newHTTPResponseRecord(0, nil, "", err.Error()), nil
 	}
 	if token != "" {
 		httpReq.Header.Set("Authorization", "Bearer "+token)
@@ -1405,6 +1480,9 @@ func (ev *Evaluator) execHTTPCall(reqRec *RecordValue, line, col int) (*RecordVa
 			httpReq.Header.Set("Content-Type", "text/plain; charset=utf-8")
 		}
 	}
+	if hdrErr := applyRequestHeaders(httpReq, reqRec.Fields["headers"], line, col, ev.source); hdrErr != nil {
+		return nil, hdrErr
+	}
 
 	client := ev.httpClient
 	if client == nil {
@@ -1412,26 +1490,28 @@ func (ev *Evaluator) execHTTPCall(reqRec *RecordValue, line, col int) (*RecordVa
 	}
 	resp, err := client.Do(httpReq)
 	if err != nil {
-		return ev.newHTTPResponseRecord(0, "", err.Error()), nil
+		return ev.newHTTPResponseRecord(0, nil, "", err.Error()), nil
 	}
 	defer func() { _ = resp.Body.Close() }()
+	respHeaders := httpHeadersToEaseMap(resp.Header)
 
 	rawBody, err := io.ReadAll(io.LimitReader(resp.Body, maxHTTPBodyBytes+1))
 	if err != nil {
-		return ev.newHTTPResponseRecord(float64(resp.StatusCode), "", err.Error()), nil
+		return ev.newHTTPResponseRecord(float64(resp.StatusCode), respHeaders, "", err.Error()), nil
 	}
 	if len(rawBody) > maxHTTPBodyBytes {
 		return ev.newHTTPResponseRecord(
 			float64(resp.StatusCode),
+			respHeaders,
 			"",
 			fmt.Sprintf("HTTP response body exceeds %d MB limit", maxHTTPBodyBytes/(1024*1024)),
 		), nil
 	}
 	decodedBody, decodeErr := decodeHTTPBody(rawBody, mode, explicitEnc, explicitStrictUTF8, resp.Header.Get("Content-Type"))
 	if decodeErr != "" {
-		return ev.newHTTPResponseRecord(float64(resp.StatusCode), "", decodeErr), nil
+		return ev.newHTTPResponseRecord(float64(resp.StatusCode), respHeaders, "", decodeErr), nil
 	}
-	return ev.newHTTPResponseRecord(float64(resp.StatusCode), decodedBody, ""), nil
+	return ev.newHTTPResponseRecord(float64(resp.StatusCode), respHeaders, decodedBody, ""), nil
 }
 
 func jsonAnyToEase(v any) Value {

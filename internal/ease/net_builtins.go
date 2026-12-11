@@ -9,6 +9,7 @@ import (
 	"math"
 	"net"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -23,7 +24,39 @@ const (
 	netReadTimeout  = 10 * time.Second
 )
 
-func newServerHTTPRequestRecord(id, method, urlStr, path, body, remote string) *RecordValue {
+func httpHeadersToEaseMap(h http.Header) *MapValue {
+	m := NewMap("text", "text")
+	if len(h) == 0 {
+		return m
+	}
+	keys := make([]string, 0, len(h))
+	for k := range h {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	for _, k := range keys {
+		if !utf8.ValidString(k) {
+			continue
+		}
+		joined := strings.Join(h[k], ", ")
+		if !utf8.ValidString(joined) {
+			continue
+		}
+		lk := norm.NFC.String(strings.ToLower(k))
+		nv := norm.NFC.String(joined)
+		if m.Contains(lk) {
+			m, _ = m.Update(lk, nv)
+			continue
+		}
+		m, _ = m.Insert(lk, nv)
+	}
+	return m
+}
+
+func newServerHTTPRequestRecord(id, method, urlStr, path, body, remote string, headers *MapValue) *RecordValue {
+	if headers == nil {
+		headers = NewMap("text", "text")
+	}
 	return &RecordValue{
 		TypeName: "http_request",
 		Fields: map[string]Value{
@@ -36,8 +69,9 @@ func newServerHTTPRequestRecord(id, method, urlStr, path, body, remote string) *
 			"token":    "",
 			"timeout":  float64(5),
 			"encoding": "utf-8",
+			"headers":  headers,
 		},
-		Order: []string{"id", "method", "url", "path", "body", "remote", "token", "timeout", "encoding"},
+		Order: []string{"id", "method", "url", "path", "body", "remote", "token", "timeout", "encoding", "headers"},
 	}
 }
 
@@ -143,6 +177,10 @@ func (ev *Evaluator) execNetServeHTTP(args []Value, line, col int) (Value, error
 				if c.RemoteAddr() != nil {
 					remote = c.RemoteAddr().String()
 				}
+				hdrMap := httpHeadersToEaseMap(httpReq.Header)
+				if httpReq.Host != "" && !hdrMap.Contains("host") && utf8.ValidString(httpReq.Host) {
+					hdrMap, _ = hdrMap.Insert("host", norm.NFC.String(httpReq.Host))
+				}
 				rec := newServerHTTPRequestRecord(
 					ch.id,
 					strings.ToUpper(httpReq.Method),
@@ -150,6 +188,7 @@ func (ev *Evaluator) execNetServeHTTP(args []Value, line, col int) (Value, error
 					httpReq.URL.Path,
 					norm.NFC.String(string(rawBody)),
 					remote,
+					hdrMap,
 				)
 				if err := requests.Put(ev.rt.ctx, rec, line, col, ev.source); err != nil {
 					ev.rt.closeConn(ch.id)

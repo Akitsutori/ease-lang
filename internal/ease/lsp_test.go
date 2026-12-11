@@ -821,6 +821,21 @@ func TestLSPCompletionNetworkEncodingField(t *testing.T) {
 	if _, ok := items["url"]; !ok {
 		t.Fatalf("expected 'url' field completion on 'network.network with ', got: %+v", items)
 	}
+	if _, ok := items["headers"]; !ok {
+		t.Fatalf("expected 'headers' field completion on 'network.network with ', got: %+v", items)
+	}
+
+	reqSrc := "import network\n\nto start\n  r = network.http_request with \nend\n"
+	reqItems := completionLabels(CompletionItemsForURIAt(mainURI, reqSrc, LSPPosition{Line: 3, Character: 32}))
+	if _, ok := reqItems["headers"]; !ok {
+		t.Fatalf("expected 'headers' field completion on 'network.http_request with ', got: %+v", reqItems)
+	}
+
+	respSrc := "import network\n\nto start\n  r = network.http_response with \nend\n"
+	respItems := completionLabels(CompletionItemsForURIAt(mainURI, respSrc, LSPPosition{Line: 3, Character: 33}))
+	if _, ok := respItems["headers"]; !ok {
+		t.Fatalf("expected 'headers' field completion on 'network.http_response with ', got: %+v", respItems)
+	}
 }
 
 func TestLSPCompletionVerbContainerFiltering(t *testing.T) {

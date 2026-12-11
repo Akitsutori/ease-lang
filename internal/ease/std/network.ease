@@ -5,6 +5,7 @@ def network
     timeout  = 5
     token    = ""
     encoding = "utf-8"
+    headers  = map of text by text
 end
 
 def http_request
@@ -17,12 +18,14 @@ def http_request
     token    = ""
     timeout  = 5
     encoding = "utf-8"
+    headers  = map of text by text
 end
 
 def http_response
-    status = 0
-    body   = ""
-    error  = ""
+    status  = 0
+    headers = map of text by text
+    body    = ""
+    error   = ""
 end
 
 def tcp_client
@@ -38,6 +41,7 @@ to fetch target path
         token    = target.token
         timeout  = target.timeout
         encoding = target.encoding
+        headers  = target.headers
     end
 
     res = http_call req
@@ -60,6 +64,7 @@ to send target path payload
         token    = target.token
         timeout  = target.timeout
         encoding = target.encoding
+        headers  = target.headers
     end
 
     res = http_call req

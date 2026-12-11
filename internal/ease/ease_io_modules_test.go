@@ -396,6 +396,209 @@ end
 	}
 }
 
+func TestHTTPHeadersClientServerAndValidation(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/echo":
+			w.Header().Set("ETag", `"v1-abc"`)
+			w.Header().Add("X-Custom-Id", "one")
+			w.Header().Add("X-Custom-Id", "two")
+			w.WriteHeader(http.StatusOK)
+			_, _ = fmt.Fprintf(w, "ua=%s|key=%s|accept=%s|auth=%s|ct=%s|host=%s",
+				r.Header.Get("User-Agent"),
+				r.Header.Get("X-API-Key"),
+				r.Header.Get("Accept"),
+				r.Header.Get("Authorization"),
+				r.Header.Get("Content-Type"),
+				r.Host,
+			)
+		case "/no-ua":
+			_, hasUA := r.Header["User-Agent"]
+			w.WriteHeader(http.StatusOK)
+			_, _ = fmt.Fprintf(w, "has_ua=%v", hasUA)
+		case "/blocked":
+			w.Header().Set("Cf-Mitigated", "challenge")
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte("blocked"))
+		}
+	}))
+	defer srv.Close()
+
+	// 1. Positive client fetch/send, overrides (User-Agent="", Content-Type, Authorization, Host),
+	//    default empty headers, and serve_http req.headers symmetry.
+	posSrc := fmt.Sprintf(`import network
+
+to handle_req req
+    cid = get req.headers "x-client-id" or ""
+    h = get req.headers "host" or ""
+    if cid is "" or h is ""
+        network:reply_text req 400 "missing"
+    else
+        network:reply_text req 200 "{cid}|{h}"
+    end
+end
+
+to serve_loop reqs
+    take reqs
+        spawn handle_req it
+    end
+end
+
+test "http headers client and server symmetry"
+    c_def = network.network with url = %q
+    expect size c_def.headers is 0
+    expect (network:fetch c_def "/no-ua") is "has_ua=true"
+
+    c_custom = network.network with
+        url     = %q
+        token   = "base-token"
+        headers = map of text by text with
+            "User-Agent"    -> "ease-tool/1.0"
+            "X-API-Key"     -> "secret-99"
+            "Accept"        -> "application/json"
+            "authorization" -> "Bearer override-token"
+            "Content-Type"  -> "application/x-www-form-urlencoded"
+            "Host"          -> "override.example.test"
+        end
+    end
+    expect (network:fetch c_custom "/echo") is "ua=ease-tool/1.0|key=secret-99|accept=application/json|auth=Bearer override-token|ct=application/x-www-form-urlencoded|host=override.example.test"
+    expect (network:send c_custom "/echo" '{"a":1}') is "ua=ease-tool/1.0|key=secret-99|accept=application/json|auth=Bearer override-token|ct=application/x-www-form-urlencoded|host=override.example.test"
+
+    c_noua = network.network with
+        url     = %q
+        headers = map of text by text with
+            "User-Agent" -> ""
+        end
+    end
+    expect (network:fetch c_noua "/no-ua") is "has_ua=false"
+
+    reqs = inbox of network.http_request
+    port = network:serve_http 0 reqs
+    spawn serve_loop reqs
+    c_srv = network.network with
+        url     = "http://127.0.0.1:{port}"
+        headers = map of text by text with
+            "X-Client-Id" -> "cli-42"
+        end
+    end
+    expect (network:fetch c_srv "/ping") is "cli-42|127.0.0.1:{port}"
+    close reqs
+end
+`, srv.URL, srv.URL, srv.URL)
+
+	rep, err := RunChecks(posSrc)
+	if err != nil {
+		t.Fatalf("RunChecks(posSrc) failed: %v", err)
+	}
+	if rep.Failed != 0 || rep.Passed != 6 {
+		t.Fatalf("expected 6 passed / 0 failed checks, got %d passed / %d failed:\n%+v", rep.Passed, rep.Failed, rep.Results)
+	}
+
+	// 2. Response headers (lowercase keys, multi-value join, >=400 status, transport error empty map).
+	respSrc := fmt.Sprintf(`import network
+step "resp"
+    req_ok = network.http_request with method = "GET", url = "%s/echo"
+    req_403 = network.http_request with method = "GET", url = "%s/blocked"
+    req_err = network.http_request with method = "GET", url = "http://127.0.0.1:1/unreachable", timeout = 0.2
+end
+`, srv.URL, srv.URL)
+	respProg, pErr := ParseProgram(respSrc)
+	if pErr != nil {
+		t.Fatalf("ParseProgram(respSrc) failed: %v", pErr)
+	}
+	respEv := NewEvaluator("", respProg, &bytes.Buffer{})
+	defer respEv.Close()
+	if _, execErr := respEv.ExecStatements(respProg.Body, respEv.global); execErr != nil {
+		t.Fatalf("ExecStatements(respSrc) failed: %v", execErr)
+	}
+
+	rOKVal, _ := respEv.global.Lookup("req_ok")
+	respOK, err := respEv.execHTTPCall(rOKVal.(*RecordValue), 1, 1)
+	if err != nil {
+		t.Fatalf("execHTTPCall(/echo) failed: %v", err)
+	}
+	okHdrs, ok := respOK.Fields["headers"].(*MapValue)
+	if !ok {
+		t.Fatalf("expected *MapValue in http_response.headers, got %T", respOK.Fields["headers"])
+	}
+	if v, found := okHdrs.Get("etag"); !found || v != `"v1-abc"` {
+		t.Fatalf("expected lowercase etag header '\"v1-abc\"', got %v (found=%v)", v, found)
+	}
+	if v, found := okHdrs.Get("x-custom-id"); !found || v != "one, two" {
+		t.Fatalf("expected multi-value x-custom-id 'one, two', got %v (found=%v)", v, found)
+	}
+
+	r403Val, _ := respEv.global.Lookup("req_403")
+	resp403, err := respEv.execHTTPCall(r403Val.(*RecordValue), 1, 1)
+	if err != nil {
+		t.Fatalf("execHTTPCall(/blocked) failed: %v", err)
+	}
+	if resp403.Fields["status"] != float64(403) {
+		t.Fatalf("expected status 403, got %v", resp403.Fields["status"])
+	}
+	hdrs403 := resp403.Fields["headers"].(*MapValue)
+	if v, found := hdrs403.Get("cf-mitigated"); !found || v != "challenge" {
+		t.Fatalf("expected cf-mitigated='challenge' on 403 response, got %v (found=%v)", v, found)
+	}
+
+	rErrVal, _ := respEv.global.Lookup("req_err")
+	respTransportErr, err := respEv.execHTTPCall(rErrVal.(*RecordValue), 1, 1)
+	if err != nil {
+		t.Fatalf("execHTTPCall(unreachable) failed: %v", err)
+	}
+	if respTransportErr.Fields["error"] == "" {
+		t.Fatalf("expected non-empty error on unreachable host")
+	}
+	errHdrs, ok := respTransportErr.Fields["headers"].(*MapValue)
+	if !ok || errHdrs.Len() != 0 {
+		t.Fatalf("expected empty headers map on transport error, got %v", respTransportErr.Fields["headers"])
+	}
+
+	// 3. Negative cases: static TypeError for invalid headers field type.
+	badTypeCases := []string{
+		"import network\nto start\n  n = network.network with url = \"http://127.0.0.1:1\", headers = 42\n  say n\nend\n",
+		"import network\nto start\n  m = map of number by text\n  n = network.network with url = \"http://127.0.0.1:1\", headers = m\n  say n\nend\n",
+	}
+	for _, src := range badTypeCases {
+		if _, err := ParseProgram(src); err == nil || !strings.Contains(err.Error(), "headers") {
+			t.Fatalf("expected static TypeError mentioning 'headers' for %q, got: %v", src, err)
+		}
+	}
+
+	// 4. Negative cases: RuntimeError on invalid header names or CRLF/NUL values.
+	badHeaderCases := []struct {
+		name string
+		src  string
+		want string
+	}{
+		{
+			name: "empty header name",
+			src:  fmt.Sprintf("import network\nto start\n  n = network.network with\n    url = %q\n    headers = map of text by text with\n      \"\" -> \"v\"\n    end\n  end\n  say (network:fetch n \"/echo\")\nend\nstart\n", srv.URL),
+			want: "HTTP header name cannot be empty",
+		},
+		{
+			name: "colon in header name",
+			src:  fmt.Sprintf("import network\nto start\n  n = network.network with\n    url = %q\n    headers = map of text by text with\n      \"Bad:Name\" -> \"v\"\n    end\n  end\n  say (network:fetch n \"/echo\")\nend\nstart\n", srv.URL),
+			want: "invalid HTTP header name",
+		},
+		{
+			name: "crlf in header name",
+			src:  fmt.Sprintf("import network\nto start\n  n = network.network with\n    url = %q\n    headers = map of text by text with\n      \"Bad\\r\\nName\" -> \"v\"\n    end\n  end\n  say (network:fetch n \"/echo\")\nend\nstart\n", srv.URL),
+			want: "invalid HTTP header name",
+		},
+		{
+			name: "crlf in header value",
+			src:  fmt.Sprintf("import network\nto start\n  n = network.network with\n    url = %q\n    headers = map of text by text with\n      \"X-Test\" -> \"val\\r\\ninjected\"\n    end\n  end\n  say (network:fetch n \"/echo\")\nend\nstart\n", srv.URL),
+			want: "forbidden control characters",
+		},
+	}
+	for _, tc := range badHeaderCases {
+		if _, err := EvalProgram(tc.src, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Fatalf("%s: expected RuntimeError containing %q, got: %v", tc.name, tc.want, err)
+		}
+	}
+}
+
 func TestLoadSaveAndCSVMapping(t *testing.T) {
 	tmpDir := t.TempDir()
 	txtPath := filepath.Join(tmpDir, "notes.txt")
