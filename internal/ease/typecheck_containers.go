@@ -863,3 +863,82 @@ func (v *typeValidator) checkQuantifierExpr(ex *QuantifierExpr) error {
 	v.popScope()
 	return condErr
 }
+
+func (v *typeValidator) inferContainerElemType(st varTypeState, baseFirst bool) string {
+	if baseFirst && st.exactBaseType != "" {
+		return st.exactBaseType
+	}
+	if st.exactRecord != "" {
+		return st.exactRecord
+	}
+	if st.unionName != "" {
+		return st.unionName
+	}
+	if !baseFirst && st.exactBaseType != "" {
+		return st.exactBaseType
+	}
+	if st.isMap() {
+		return "map<" + st.mapKeyType + "," + st.listElemType + ">"
+	}
+	if st.listElemType != "" {
+		return st.effectiveContainerKind() + "<" + st.listElemType + ">"
+	}
+	return v.staticTypeKind(st, false)
+}
+
+func (v *typeValidator) inferGridExprTypeState(ex *GridExpr) varTypeState {
+	elemType := ex.ElemType
+	if elemType == "" && ex.FillExpr != nil {
+		elemType = v.inferContainerElemType(v.inferExprTypeState(ex.FillExpr), true)
+	}
+	fromParam := false
+	if elemType == "" {
+		elemType = "any"
+		if ex.FillExpr != nil && v.exprDependsOnUnspecializedParam(ex.FillExpr) {
+			fromParam = true
+		}
+	}
+	return varTypeState{containerKind: "grid", listElemType: elemType, fromParam: fromParam}
+}
+
+func (v *typeValidator) inferSequenceExprTypeState(ex *SequenceExpr) varTypeState {
+	cKind := ex.ContainerKind()
+	if len(ex.Elements) == 0 {
+		return varTypeState{containerKind: cKind, listElemType: "any"}
+	}
+	firstSt := v.inferExprTypeState(ex.Elements[0])
+	if firstSt.exactBaseType != "" {
+		return varTypeState{containerKind: cKind, listElemType: firstSt.exactBaseType}
+	}
+	if firstSt.exactRecord != "" {
+		return varTypeState{containerKind: cKind, listElemType: firstSt.exactRecord}
+	}
+	if firstSt.listElemType != "" {
+		return varTypeState{containerKind: cKind, listElemType: firstSt.effectiveContainerKind() + "<" + firstSt.listElemType + ">"}
+	}
+	fromParam := len(ex.Elements) > 0 && v.exprDependsOnUnspecializedParam(ex.Elements[0])
+	return varTypeState{containerKind: cKind, listElemType: "any", fromParam: fromParam}
+}
+
+func (v *typeValidator) inferProjectExprTypeState(ex *ProjectExpr) varTypeState {
+	srcSt := v.inferExprTypeState(ex.Source)
+	if !hasConcreteTypeInfo(srcSt) && v.exprDependsOnUnspecializedParam(ex.Source) {
+		return varTypeState{fromParam: true}
+	}
+	outKind := "sequence"
+	if srcSt.isGrid() {
+		outKind = "grid"
+	} else if srcSt.isUnorderedContainer() {
+		outKind = "bag"
+	}
+	projScope := v.pushScope()
+	projScope.vars["it"] = v.inferIterableElemState(ex.Source)
+	v.loopDepth++
+	bodySt := v.inferExprTypeState(ex.Body)
+	v.loopDepth--
+	v.popScope()
+	if elemType := v.inferContainerElemType(bodySt, false); elemType != "" {
+		return varTypeState{containerKind: outKind, listElemType: elemType}
+	}
+	return varTypeState{containerKind: outKind, listElemType: "any", fromParam: v.exprDependsOnUnspecializedParam(ex.Source)}
+}

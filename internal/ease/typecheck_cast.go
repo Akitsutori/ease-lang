@@ -1021,3 +1021,74 @@ func (v *typeValidator) checkCastScalarOrUnionTarget(ex *CastExpr) error {
 		fmt.Sprintf("Sequence element type %q does not match any variant of %s.", targetSt.listElemType, ex.TypeName),
 	)
 }
+
+func (v *typeValidator) inferCastExprTypeState(ex *CastExpr) varTypeState {
+	if ex.MapKeyType != "" && ex.MapValType != "" {
+		return varTypeState{containerKind: "map", mapKeyType: ex.MapKeyType, listElemType: ex.MapValType}
+	}
+	switch ex.TypeName {
+	case "bytes":
+		return varTypeState{listElemType: "number"}
+	case "csv":
+		if call, isCall := ex.Target.(*CallExpr); isCall && call.Module == "" && call.Callee == "load" {
+			return varTypeState{listElemType: "map"}
+		}
+		targetSt := v.inferExprTypeState(ex.Target)
+		if targetSt.exactBaseType == "text" {
+			return varTypeState{listElemType: "map"}
+		}
+		if targetSt.listElemType != "" {
+			return varTypeState{exactNonRecord: true, exactBaseType: "text"}
+		}
+		return varTypeState{}
+	case "json":
+		if call, isCall := ex.Target.(*CallExpr); isCall && call.Module == "" && call.Callee == "load" {
+			return varTypeState{}
+		}
+		targetSt := v.inferExprTypeState(ex.Target)
+		if targetSt.exactRecord != "" || targetSt.listElemType != "" {
+			return varTypeState{exactNonRecord: true, exactBaseType: "text"}
+		}
+		return varTypeState{}
+	case "set", "bag":
+		targetSt := v.inferExprTypeState(ex.Target)
+		if targetSt.listElemType != "" {
+			return varTypeState{
+				containerKind:    ex.TypeName,
+				listElemType:     targetSt.listElemType,
+				listElemVariants: targetSt.listElemVariants,
+				fromParam:        targetSt.fromParam,
+			}
+		}
+		return varTypeState{
+			containerKind: ex.TypeName,
+			listElemType:  "any",
+			fromParam:     !hasConcreteTypeInfo(targetSt) && v.exprDependsOnUnspecializedParam(ex.Target),
+		}
+	case "sequence":
+		targetSt := v.inferExprTypeState(ex.Target)
+		if targetSt.listElemType != "" {
+			return varTypeState{
+				containerKind:    "sequence",
+				listElemType:     targetSt.listElemType,
+				listElemVariants: targetSt.listElemVariants,
+			}
+		}
+		return varTypeState{containerKind: "sequence", listElemType: "any"}
+	default:
+		if strings.HasPrefix(ex.TypeName, "set<") && strings.HasSuffix(ex.TypeName, ">") {
+			return varTypeState{containerKind: "set", listElemType: ex.TypeName[4 : len(ex.TypeName)-1]}
+		}
+		if strings.HasPrefix(ex.TypeName, "bag<") && strings.HasSuffix(ex.TypeName, ">") {
+			return varTypeState{containerKind: "bag", listElemType: ex.TypeName[4 : len(ex.TypeName)-1]}
+		}
+		targetSt := v.inferExprTypeState(ex.Target)
+		if targetSt.listElemType != "" && !targetSt.isMap() {
+			return varTypeState{containerKind: targetSt.effectiveContainerKind(), listElemType: ex.TypeName}
+		}
+		if !hasConcreteTypeInfo(targetSt) && v.exprDependsOnUnspecializedParam(ex.Target) {
+			return varTypeState{fromParam: true}
+		}
+		return v.typeStateFromName(ex.TypeName)
+	}
+}

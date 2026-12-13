@@ -742,3 +742,210 @@ func (v *typeValidator) checkCloseBuiltinCall(ex *CallExpr) error {
 	}
 	return nil
 }
+
+func (v *typeValidator) inferCallExprTypeState(ex *CallExpr) varTypeState {
+	if ex.Module != "" {
+		return v.inferModuleCallTypeState(ex)
+	}
+	return v.inferBuiltinCallTypeState(ex)
+}
+
+func (v *typeValidator) inferModuleCallTypeState(ex *CallExpr) varTypeState {
+	mod, ok := v.modules[ex.Module]
+	if !ok {
+		return varTypeState{}
+	}
+	switch mod.origName {
+	case "system":
+		if ex.Callee == "run" {
+			return varTypeState{exactRecord: ex.Module + ".process_report"}
+		}
+	case "screen":
+		if ex.Callee == "show" {
+			return varTypeState{exactRecord: ex.Module + ".frame_state"}
+		}
+	case "network":
+		if ex.Callee == "request" {
+			return varTypeState{exactRecord: ex.Module + ".http_response"}
+		}
+	case "random":
+		switch ex.Callee {
+		case "roll":
+			return varTypeState{exactNonRecord: true, exactBaseType: "number"}
+		case "pick":
+			if len(ex.Args) >= 1 {
+				return v.inferIterableElemState(ex.Args[0])
+			}
+		case "shuffle":
+			if len(ex.Args) >= 1 {
+				return v.inferExprTypeState(ex.Args[0])
+			}
+		}
+	case "":
+		return v.inferUserFuncCallState(ex.Module, mod.funcs[ex.Callee], ex.Args)
+	}
+	return varTypeState{}
+}
+
+func (v *typeValidator) inferUserFuncCallState(modName string, fn *FuncDecl, args []Expr) varTypeState {
+	if fn == nil || len(args) != len(fn.Params) {
+		return varTypeState{}
+	}
+	argStates := make([]varTypeState, len(args))
+	for i, arg := range args {
+		argStates[i] = v.inferExprTypeState(arg)
+	}
+	return v.inferFuncReturnState(modName, fn, argStates)
+}
+
+func (v *typeValidator) inferBuiltinCallTypeState(ex *CallExpr) varTypeState {
+	switch ex.Callee {
+	case "sys_args", "split":
+		return varTypeState{listElemType: "text"}
+	case "sys_env":
+		return varTypeState{containerKind: "map", mapKeyType: "text", listElemType: "text"}
+	case "sys_run":
+		return varTypeState{exactRecord: "process_report"}
+	case "sys_now", "upper", "lower", "join", "trim", "replace", "load":
+		return varTypeState{exactNonRecord: true, exactBaseType: "text"}
+	case "sys_clock", "size", "count", "floor", "round", "abs", "min", "max", "sum", "avg", "rand_roll":
+		return varTypeState{exactNonRecord: true, exactBaseType: "number"}
+	case "screen_show":
+		return varTypeState{exactRecord: "frame_state"}
+	case "http_call":
+		return varTypeState{exactRecord: "http_response"}
+	case "range":
+		return varTypeState{listElemType: "number"}
+	case "save":
+		return varTypeState{}
+	case "append":
+		return v.inferAppendCallTypeState(ex)
+	case "concat":
+		if len(ex.Args) >= 1 {
+			argSt := v.inferExprTypeState(ex.Args[0])
+			if argSt.listElemType != "" && argSt.listElemType != "any" {
+				return varTypeState{listElemType: argSt.listElemType}
+			}
+			if len(ex.Args) >= 2 {
+				arg2St := v.inferExprTypeState(ex.Args[1])
+				if arg2St.listElemType != "" {
+					return varTypeState{listElemType: arg2St.listElemType}
+				}
+			}
+			return argSt
+		}
+	case "include", "exclude":
+		return v.inferIncludeExcludeCallTypeState(ex)
+	case "insert", "slice", "rand_shuffle":
+		if len(ex.Args) >= 1 {
+			return v.inferExprTypeState(ex.Args[0])
+		}
+	case "keys":
+		if len(ex.Args) >= 1 {
+			argSt := v.inferExprTypeState(ex.Args[0])
+			if argSt.isMap() {
+				return varTypeState{containerKind: "set", listElemType: argSt.mapKeyType}
+			}
+		}
+	case "merge":
+		return v.inferMergeCallTypeState(ex)
+	case "sort":
+		if len(ex.Args) >= 1 {
+			argSt := v.inferExprTypeState(ex.Args[0])
+			if argSt.listElemType != "" {
+				return varTypeState{containerKind: "sequence", listElemType: argSt.listElemType, listElemVariants: argSt.listElemVariants}
+			}
+			return argSt
+		}
+	case "rand_pick":
+		if len(ex.Args) >= 1 {
+			return v.inferIterableElemState(ex.Args[0])
+		}
+	default:
+		return v.inferUserFuncCallState("", v.funcDecls[ex.Callee], ex.Args)
+	}
+	return varTypeState{}
+}
+
+func (v *typeValidator) inferAppendCallTypeState(ex *CallExpr) varTypeState {
+	if len(ex.Args) < 1 {
+		return varTypeState{}
+	}
+	argSt := v.inferExprTypeState(ex.Args[0])
+	if argSt.listElemType != "" {
+		return varTypeState{listElemType: argSt.listElemType}
+	}
+	if len(ex.Args) < 2 {
+		return varTypeState{}
+	}
+	arg2St := v.inferExprTypeState(ex.Args[1])
+	if arg2St.listElemType != "" {
+		return varTypeState{listElemType: "sequence<" + arg2St.listElemType + ">"}
+	}
+	if arg2St.unionName != "" {
+		return varTypeState{listElemType: arg2St.unionName}
+	}
+	if arg2St.exactRecord != "" {
+		return varTypeState{listElemType: arg2St.exactRecord}
+	}
+	switch ex.Args[1].(type) {
+	case *NumberExpr:
+		return varTypeState{listElemType: "number"}
+	case *StringExpr, *InterpStringExpr:
+		return varTypeState{listElemType: "text"}
+	}
+	return varTypeState{}
+}
+
+func (v *typeValidator) inferIncludeExcludeCallTypeState(ex *CallExpr) varTypeState {
+	if len(ex.Args) < 1 {
+		return varTypeState{}
+	}
+	argSt := v.inferExprTypeState(ex.Args[0])
+	if argSt.isMap() {
+		return argSt
+	}
+	if argSt.listElemType != "" && argSt.listElemType != "any" {
+		return varTypeState{containerKind: argSt.effectiveContainerKind(), listElemType: argSt.listElemType, listElemVariants: argSt.listElemVariants}
+	}
+	if len(ex.Args) >= 2 && argSt.isSetOrBag() {
+		arg2St := v.inferExprTypeState(ex.Args[1])
+		k := argSt.effectiveContainerKind()
+		if arg2St.isMap() {
+			return varTypeState{containerKind: k, listElemType: "map<" + arg2St.mapKeyType + "," + arg2St.listElemType + ">"}
+		}
+		if arg2St.listElemType != "" {
+			return varTypeState{containerKind: k, listElemType: arg2St.effectiveContainerKind() + "<" + arg2St.listElemType + ">"}
+		}
+		if arg2St.unionName != "" {
+			return varTypeState{containerKind: k, listElemType: arg2St.unionName}
+		}
+		if arg2St.exactRecord != "" {
+			return varTypeState{containerKind: k, listElemType: arg2St.exactRecord}
+		}
+		if arg2St.exactBaseType != "" {
+			return varTypeState{containerKind: k, listElemType: arg2St.exactBaseType}
+		}
+	}
+	return argSt
+}
+
+func (v *typeValidator) inferMergeCallTypeState(ex *CallExpr) varTypeState {
+	if len(ex.Args) < 1 {
+		return varTypeState{}
+	}
+	argSt := v.inferExprTypeState(ex.Args[0])
+	if argSt.isMap() {
+		return argSt
+	}
+	if argSt.listElemType != "" && argSt.listElemType != "any" {
+		return varTypeState{containerKind: argSt.effectiveContainerKind(), listElemType: argSt.listElemType, listElemVariants: argSt.listElemVariants}
+	}
+	if len(ex.Args) >= 2 {
+		arg2St := v.inferExprTypeState(ex.Args[1])
+		if arg2St.listElemType != "" {
+			return varTypeState{containerKind: arg2St.effectiveContainerKind(), listElemType: arg2St.listElemType, listElemVariants: arg2St.listElemVariants}
+		}
+	}
+	return argSt
+}

@@ -739,3 +739,81 @@ func (v *typeValidator) staticMapKeySig(e Expr) (string, bool) {
 	}
 	return "", false
 }
+
+func (v *typeValidator) inferFieldExprTypeState(ex *FieldExpr) varTypeState {
+	if id, ok := ex.Target.(*IdentExpr); ok {
+		if id.Name == "it" && ex.Field == "index" && v.loopDepth > 0 {
+			return varTypeState{exactNonRecord: true}
+		}
+		if id.Name == "error" && (ex.Field == "type" || ex.Field == "message") && v.inErrorBlock {
+			return varTypeState{exactNonRecord: true}
+		}
+		if mod, isMod := v.modules[id.Name]; isMod {
+			if mod.defs[ex.Field] != nil {
+				return varTypeState{exactRecord: id.Name + "." + ex.Field}
+			}
+			if mod.unions[ex.Field] != nil {
+				return varTypeState{unionName: id.Name + "." + ex.Field}
+			}
+			if cExpr, isConst := mod.consts[ex.Field]; isConst {
+				return v.inferExprTypeState(cExpr)
+			}
+		}
+	}
+	targetSt := v.inferExprTypeState(ex.Target)
+	if targetSt.isGrid() {
+		if ex.Field == "width" || ex.Field == "height" {
+			return varTypeState{exactNonRecord: true, exactBaseType: "number"}
+		}
+		return varTypeState{}
+	}
+	if targetSt.isGridCell {
+		if ex.Field == "x" || ex.Field == "y" {
+			return varTypeState{exactNonRecord: true, exactBaseType: "number"}
+		}
+		if ex.Field == "value" {
+			return v.typeStateFromName(targetSt.gridCellElemType)
+		}
+		return varTypeState{}
+	}
+	if targetSt.isMapEntry {
+		if ex.Field == "key" {
+			return v.typeStateFromName(targetSt.mapEntryKeyType)
+		}
+		if ex.Field == "value" {
+			return v.typeStateFromName(targetSt.mapEntryValType)
+		}
+		return varTypeState{}
+	}
+	if targetSt.exactRecord != "" {
+		return v.inferRecordFieldTypeState(targetSt.exactRecord, ex.Field)
+	}
+	return varTypeState{}
+}
+
+func (v *typeValidator) inferRecordFieldTypeState(recordName, fieldName string) varTypeState {
+	if variants, label, ok := v.fieldUnionVariants(recordName, fieldName); ok {
+		return varTypeState{
+			unionName:           v.fieldNamedUnion(recordName, fieldName),
+			inlineUnionLabel:    label,
+			inlineUnionVariants: variants,
+		}
+	}
+	d := v.defs[recordName]
+	if d == nil {
+		return varTypeState{}
+	}
+	for _, f := range d.Fields {
+		if f.Name != fieldName || len(f.Allowed) != 0 || f.Default == nil {
+			continue
+		}
+		st := v.inferExprTypeState(f.Default)
+		if alias, _, ok := strings.Cut(recordName, "."); ok {
+			if mod, ok := v.modules[alias]; ok {
+				st = prefixVarTypeState(st, alias, mod.defs, mod.unions)
+			}
+		}
+		return st
+	}
+	return varTypeState{}
+}

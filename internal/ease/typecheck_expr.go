@@ -9,121 +9,15 @@ import (
 func (v *typeValidator) inferExprTypeState(e Expr) varTypeState {
 	switch ex := e.(type) {
 	case *CastExpr:
-		if ex.MapKeyType != "" && ex.MapValType != "" {
-			return varTypeState{containerKind: "map", mapKeyType: ex.MapKeyType, listElemType: ex.MapValType}
-		}
-		switch ex.TypeName {
-		case "bytes":
-			return varTypeState{listElemType: "number"}
-		case "csv":
-			if call, isCall := ex.Target.(*CallExpr); isCall && call.Module == "" && call.Callee == "load" {
-				return varTypeState{listElemType: "map"}
-			}
-			targetSt := v.inferExprTypeState(ex.Target)
-			if targetSt.exactBaseType == "text" {
-				return varTypeState{listElemType: "map"}
-			}
-			if targetSt.listElemType != "" {
-				return varTypeState{exactNonRecord: true, exactBaseType: "text"}
-			}
-			return varTypeState{}
-		case "json":
-			if call, isCall := ex.Target.(*CallExpr); isCall && call.Module == "" && call.Callee == "load" {
-				return varTypeState{}
-			}
-			targetSt := v.inferExprTypeState(ex.Target)
-			if targetSt.exactRecord != "" || targetSt.listElemType != "" {
-				return varTypeState{exactNonRecord: true, exactBaseType: "text"}
-			}
-			return varTypeState{}
-		case "set", "bag":
-			targetSt := v.inferExprTypeState(ex.Target)
-			if targetSt.listElemType != "" {
-				return varTypeState{
-					containerKind:    ex.TypeName,
-					listElemType:     targetSt.listElemType,
-					listElemVariants: targetSt.listElemVariants,
-					fromParam:        targetSt.fromParam,
-				}
-			}
-			return varTypeState{
-				containerKind: ex.TypeName,
-				listElemType:  "any",
-				fromParam:     !hasConcreteTypeInfo(targetSt) && v.exprDependsOnUnspecializedParam(ex.Target),
-			}
-		case "sequence":
-			targetSt := v.inferExprTypeState(ex.Target)
-			if targetSt.listElemType != "" {
-				return varTypeState{
-					containerKind:    "sequence",
-					listElemType:     targetSt.listElemType,
-					listElemVariants: targetSt.listElemVariants,
-				}
-			}
-			return varTypeState{containerKind: "sequence", listElemType: "any"}
-		default:
-			if strings.HasPrefix(ex.TypeName, "set<") && strings.HasSuffix(ex.TypeName, ">") {
-				return varTypeState{containerKind: "set", listElemType: ex.TypeName[4 : len(ex.TypeName)-1]}
-			}
-			if strings.HasPrefix(ex.TypeName, "bag<") && strings.HasSuffix(ex.TypeName, ">") {
-				return varTypeState{containerKind: "bag", listElemType: ex.TypeName[4 : len(ex.TypeName)-1]}
-			}
-			targetSt := v.inferExprTypeState(ex.Target)
-			if targetSt.listElemType != "" && !targetSt.isMap() {
-				return varTypeState{containerKind: targetSt.effectiveContainerKind(), listElemType: ex.TypeName}
-			}
-			if !hasConcreteTypeInfo(targetSt) && v.exprDependsOnUnspecializedParam(ex.Target) {
-				return varTypeState{fromParam: true}
-			}
-			return v.typeStateFromName(ex.TypeName)
-		}
+		return v.inferCastExprTypeState(ex)
 	case *MapExpr:
 		return varTypeState{containerKind: "map", mapKeyType: ex.KeyType, listElemType: ex.ValType}
 	case *GridExpr:
-		elemType := ex.ElemType
-		if elemType == "" && ex.FillExpr != nil {
-			fillSt := v.inferExprTypeState(ex.FillExpr)
-			if fillSt.exactBaseType != "" {
-				elemType = fillSt.exactBaseType
-			} else if fillSt.exactRecord != "" {
-				elemType = fillSt.exactRecord
-			} else if fillSt.unionName != "" {
-				elemType = fillSt.unionName
-			} else if fillSt.isMap() {
-				elemType = "map<" + fillSt.mapKeyType + "," + fillSt.listElemType + ">"
-			} else if fillSt.listElemType != "" {
-				elemType = fillSt.effectiveContainerKind() + "<" + fillSt.listElemType + ">"
-			} else if kind := v.staticTypeKind(fillSt, false); kind != "" {
-				elemType = kind
-			}
-		}
-		fromParam := false
-		if elemType == "" {
-			elemType = "any"
-			if ex.FillExpr != nil && v.exprDependsOnUnspecializedParam(ex.FillExpr) {
-				fromParam = true
-			}
-		}
-		return varTypeState{containerKind: "grid", listElemType: elemType, fromParam: fromParam}
+		return v.inferGridExprTypeState(ex)
 	case *TypedSequenceExpr:
 		return varTypeState{containerKind: ex.ContainerKind(), listElemType: ex.ElemType}
 	case *SequenceExpr:
-		cKind := ex.ContainerKind()
-		if len(ex.Elements) == 0 {
-			return varTypeState{containerKind: cKind, listElemType: "any"}
-		}
-		firstSt := v.inferExprTypeState(ex.Elements[0])
-		if firstSt.exactBaseType != "" {
-			return varTypeState{containerKind: cKind, listElemType: firstSt.exactBaseType}
-		}
-		if firstSt.exactRecord != "" {
-			return varTypeState{containerKind: cKind, listElemType: firstSt.exactRecord}
-		}
-		if firstSt.listElemType != "" {
-			return varTypeState{containerKind: cKind, listElemType: firstSt.effectiveContainerKind() + "<" + firstSt.listElemType + ">"}
-		}
-		fromParam := len(ex.Elements) > 0 && v.exprDependsOnUnspecializedParam(ex.Elements[0])
-		return varTypeState{containerKind: cKind, listElemType: "any", fromParam: fromParam}
+		return v.inferSequenceExprTypeState(ex)
 	case *IdentExpr:
 		if ex.Name == "number" || ex.Name == "text" {
 			return varTypeState{exactNonRecord: true, exactBaseType: ex.Name}
@@ -153,41 +47,7 @@ func (v *typeValidator) inferExprTypeState(e Expr) varTypeState {
 		}
 		return tSt
 	case *ProjectExpr:
-		srcSt := v.inferExprTypeState(ex.Source)
-		if !hasConcreteTypeInfo(srcSt) && v.exprDependsOnUnspecializedParam(ex.Source) {
-			return varTypeState{fromParam: true}
-		}
-		outKind := "sequence"
-		if srcSt.isGrid() {
-			outKind = "grid"
-		} else if srcSt.isUnorderedContainer() {
-			outKind = "bag"
-		}
-		projScope := v.pushScope()
-		projScope.vars["it"] = v.inferIterableElemState(ex.Source)
-		v.loopDepth++
-		bodySt := v.inferExprTypeState(ex.Body)
-		v.loopDepth--
-		v.popScope()
-		if bodySt.exactRecord != "" {
-			return varTypeState{containerKind: outKind, listElemType: bodySt.exactRecord}
-		}
-		if bodySt.unionName != "" {
-			return varTypeState{containerKind: outKind, listElemType: bodySt.unionName}
-		}
-		if bodySt.exactBaseType != "" {
-			return varTypeState{containerKind: outKind, listElemType: bodySt.exactBaseType}
-		}
-		if bodySt.isMap() {
-			return varTypeState{containerKind: outKind, listElemType: "map<" + bodySt.mapKeyType + "," + bodySt.listElemType + ">"}
-		}
-		if bodySt.listElemType != "" {
-			return varTypeState{containerKind: outKind, listElemType: bodySt.effectiveContainerKind() + "<" + bodySt.listElemType + ">"}
-		}
-		if kind := v.staticTypeKind(bodySt, false); kind != "" {
-			return varTypeState{containerKind: outKind, listElemType: kind}
-		}
-		return varTypeState{containerKind: outKind, listElemType: "any", fromParam: v.exprDependsOnUnspecializedParam(ex.Source)}
+		return v.inferProjectExprTypeState(ex)
 	case *UpdateExpr:
 		return v.inferExprTypeState(ex.Target)
 	case *SortByExpr:
@@ -210,73 +70,7 @@ func (v *typeValidator) inferExprTypeState(e Expr) varTypeState {
 	case *InboxExpr:
 		return varTypeState{inboxElemType: ex.ElemType}
 	case *FieldExpr:
-		if id, ok := ex.Target.(*IdentExpr); ok && id.Name == "it" && ex.Field == "index" && v.loopDepth > 0 {
-			return varTypeState{exactNonRecord: true}
-		}
-		if id, ok := ex.Target.(*IdentExpr); ok && id.Name == "error" && (ex.Field == "type" || ex.Field == "message") && v.inErrorBlock {
-			return varTypeState{exactNonRecord: true}
-		}
-		if id, ok := ex.Target.(*IdentExpr); ok {
-			if mod, isMod := v.modules[id.Name]; isMod {
-				if mod.defs[ex.Field] != nil {
-					return varTypeState{exactRecord: id.Name + "." + ex.Field}
-				}
-				if mod.unions[ex.Field] != nil {
-					return varTypeState{unionName: id.Name + "." + ex.Field}
-				}
-				if cExpr, isConst := mod.consts[ex.Field]; isConst {
-					return v.inferExprTypeState(cExpr)
-				}
-			}
-		}
-		targetSt := v.inferExprTypeState(ex.Target)
-		if targetSt.isGrid() {
-			if ex.Field == "width" || ex.Field == "height" {
-				return varTypeState{exactNonRecord: true, exactBaseType: "number"}
-			}
-			return varTypeState{}
-		}
-		if targetSt.isGridCell {
-			if ex.Field == "x" || ex.Field == "y" {
-				return varTypeState{exactNonRecord: true, exactBaseType: "number"}
-			}
-			if ex.Field == "value" {
-				return v.typeStateFromName(targetSt.gridCellElemType)
-			}
-			return varTypeState{}
-		}
-		if targetSt.isMapEntry {
-			if ex.Field == "key" {
-				return v.typeStateFromName(targetSt.mapEntryKeyType)
-			}
-			if ex.Field == "value" {
-				return v.typeStateFromName(targetSt.mapEntryValType)
-			}
-			return varTypeState{}
-		}
-		if targetSt.exactRecord != "" {
-			if variants, label, ok := v.fieldUnionVariants(targetSt.exactRecord, ex.Field); ok {
-				return varTypeState{
-					unionName:           v.fieldNamedUnion(targetSt.exactRecord, ex.Field),
-					inlineUnionLabel:    label,
-					inlineUnionVariants: variants,
-				}
-			}
-			if d := v.defs[targetSt.exactRecord]; d != nil {
-				for _, f := range d.Fields {
-					if f.Name == ex.Field && len(f.Allowed) == 0 && f.Default != nil {
-						st := v.inferExprTypeState(f.Default)
-						if dot := strings.IndexByte(targetSt.exactRecord, '.'); dot >= 0 {
-							alias := targetSt.exactRecord[:dot]
-							if mod, ok := v.modules[alias]; ok {
-								st = prefixVarTypeState(st, alias, mod.defs, mod.unions)
-							}
-						}
-						return st
-					}
-				}
-			}
-		}
+		return v.inferFieldExprTypeState(ex)
 	case *LookupExpr:
 		targetSt := v.inferExprTypeState(ex.Target)
 		if targetSt.listElemType != "" {
@@ -314,249 +108,64 @@ func (v *typeValidator) inferExprTypeState(e Expr) varTypeState {
 		}
 		return varTypeState{exactNonRecord: true, exactBaseType: "number"}
 	case *BinaryExpr:
-		switch ex.Op {
-		case "+", "-", "*", "/", "%":
-			leftSt := v.inferExprTypeState(ex.Left)
-			rightSt := v.inferExprTypeState(ex.Right)
-			if (leftSt.isGrid() && (v.isNumericElemType(leftSt.listElemType) || (leftSt.listElemType == "any" && leftSt.fromParam))) ||
-				(rightSt.isGrid() && (v.isNumericElemType(rightSt.listElemType) || (rightSt.listElemType == "any" && rightSt.fromParam))) {
-				return varTypeState{containerKind: "grid", listElemType: "number"}
-			}
-			if !leftSt.isSetOrBag() && !rightSt.isSetOrBag() &&
-				(v.isNumericElemType(leftSt.listElemType) || (leftSt.listElemType == "any" && leftSt.fromParam) ||
-					v.isNumericElemType(rightSt.listElemType) || (rightSt.listElemType == "any" && rightSt.fromParam)) {
-				return varTypeState{listElemType: "number"}
-			}
-			var isDirectParamArith func(Expr) bool
-			isDirectParamArith = func(node Expr) bool {
-				switch nx := node.(type) {
-				case *IdentExpr:
-					if nx.Name == "it" {
-						return false
-					}
-					st, ok := v.lookupVar(nx.Name)
-					return ok && st.isParam && !hasConcreteTypeInfo(st)
-				case *BinaryExpr:
-					return isDirectParamArith(nx.Left) || isDirectParamArith(nx.Right)
-				}
-				return false
-			}
-			if leftSt.isNumericOrVector || rightSt.isNumericOrVector || isDirectParamArith(ex.Left) || isDirectParamArith(ex.Right) {
-				if ex.Op == "+" {
-					if leftSt.exactBaseType == "text" || rightSt.exactBaseType == "text" {
-						return varTypeState{exactNonRecord: true, exactBaseType: "text", fromParam: true}
-					}
-					if leftSt.exactBaseType == "number" || rightSt.exactBaseType == "number" || leftSt.isNumericOrVector || rightSt.isNumericOrVector {
-						return varTypeState{exactNonRecord: true, isNumericOrVector: true, fromParam: true}
-					}
-					return varTypeState{fromParam: true}
-				}
-				return varTypeState{exactNonRecord: true, isNumericOrVector: true, fromParam: true}
-			}
-			if ex.Op == "+" {
-				if leftSt.exactBaseType == "text" && rightSt.exactBaseType == "text" {
-					return varTypeState{exactNonRecord: true, exactBaseType: "text"}
-				}
-				if leftSt.exactBaseType == "number" && rightSt.exactBaseType == "number" {
-					return varTypeState{exactNonRecord: true, exactBaseType: "number"}
-				}
-				return varTypeState{exactNonRecord: true}
-			}
-			return varTypeState{exactNonRecord: true, exactBaseType: "number"}
-		}
+		return v.inferBinaryExprTypeState(ex)
 	case *CallExpr:
-		if ex.Module != "" {
-			if mod, ok := v.modules[ex.Module]; ok && mod.origName == "system" && ex.Callee == "run" {
-				return varTypeState{exactRecord: ex.Module + ".process_report"}
-			}
-			if mod, ok := v.modules[ex.Module]; ok && mod.origName == "screen" && ex.Callee == "show" {
-				return varTypeState{exactRecord: ex.Module + ".frame_state"}
-			}
-			if mod, ok := v.modules[ex.Module]; ok && mod.origName == "network" && ex.Callee == "request" {
-				return varTypeState{exactRecord: ex.Module + ".http_response"}
-			}
-			if mod, ok := v.modules[ex.Module]; ok && mod.origName == "random" {
-				switch ex.Callee {
-				case "sys_args":
-					return varTypeState{listElemType: "text"}
-				case "roll":
-					return varTypeState{exactNonRecord: true, exactBaseType: "number"}
-				case "pick":
-					if len(ex.Args) >= 1 {
-						return v.inferIterableElemState(ex.Args[0])
-					}
-				case "shuffle":
-					if len(ex.Args) >= 1 {
-						return v.inferExprTypeState(ex.Args[0])
-					}
-				}
-			}
-			if mod, ok := v.modules[ex.Module]; ok && mod.origName == "" {
-				if fn := mod.funcs[ex.Callee]; fn != nil && len(ex.Args) == len(fn.Params) {
-					argStates := make([]varTypeState, len(ex.Args))
-					for i, arg := range ex.Args {
-						argStates[i] = v.inferExprTypeState(arg)
-					}
-					return v.inferFuncReturnState(ex.Module, fn, argStates)
-				}
-			}
-			return varTypeState{}
+		return v.inferCallExprTypeState(ex)
+	}
+	return varTypeState{}
+}
+
+func (v *typeValidator) isNumericOrParamElem(st varTypeState) bool {
+	return v.isNumericElemType(st.listElemType) || (st.listElemType == "any" && st.fromParam)
+}
+
+func (v *typeValidator) isDirectParamArith(node Expr) bool {
+	switch nx := node.(type) {
+	case *IdentExpr:
+		if nx.Name == "it" {
+			return false
 		}
-		switch ex.Callee {
-		case "sys_args":
-			return varTypeState{listElemType: "text"}
-		case "sys_env":
-			return varTypeState{containerKind: "map", mapKeyType: "text", listElemType: "text"}
-		case "sys_run":
-			return varTypeState{exactRecord: "process_report"}
-		case "sys_now":
-			return varTypeState{exactNonRecord: true, exactBaseType: "text"}
-		case "sys_clock":
-			return varTypeState{exactNonRecord: true, exactBaseType: "number"}
-		case "screen_show":
-			return varTypeState{exactRecord: "frame_state"}
-		case "http_call":
-			return varTypeState{exactRecord: "http_response"}
-		case "append":
-			if len(ex.Args) >= 1 {
-				argSt := v.inferExprTypeState(ex.Args[0])
-				if argSt.listElemType != "" {
-					return varTypeState{listElemType: argSt.listElemType}
-				}
-				if len(ex.Args) >= 2 {
-					arg2St := v.inferExprTypeState(ex.Args[1])
-					if arg2St.listElemType != "" {
-						return varTypeState{listElemType: "sequence<" + arg2St.listElemType + ">"}
-					}
-					if arg2St.unionName != "" {
-						return varTypeState{listElemType: arg2St.unionName}
-					}
-					if arg2St.exactRecord != "" {
-						return varTypeState{listElemType: arg2St.exactRecord}
-					}
-					switch ex.Args[1].(type) {
-					case *NumberExpr:
-						return varTypeState{listElemType: "number"}
-					case *StringExpr, *InterpStringExpr:
-						return varTypeState{listElemType: "text"}
-					}
-				}
-			}
-		case "concat":
-			if len(ex.Args) >= 1 {
-				argSt := v.inferExprTypeState(ex.Args[0])
-				if argSt.listElemType != "" && argSt.listElemType != "any" {
-					return varTypeState{listElemType: argSt.listElemType}
-				}
-				if len(ex.Args) >= 2 {
-					arg2St := v.inferExprTypeState(ex.Args[1])
-					if arg2St.listElemType != "" {
-						return varTypeState{listElemType: arg2St.listElemType}
-					}
-				}
-				return argSt
-			}
-		case "include", "exclude":
-			if len(ex.Args) >= 1 {
-				argSt := v.inferExprTypeState(ex.Args[0])
-				if argSt.isMap() {
-					return argSt
-				}
-				if argSt.listElemType != "" && argSt.listElemType != "any" {
-					return varTypeState{containerKind: argSt.effectiveContainerKind(), listElemType: argSt.listElemType, listElemVariants: argSt.listElemVariants}
-				}
-				if len(ex.Args) >= 2 && argSt.isSetOrBag() {
-					arg2St := v.inferExprTypeState(ex.Args[1])
-					k := argSt.effectiveContainerKind()
-					if arg2St.isMap() {
-						return varTypeState{containerKind: k, listElemType: "map<" + arg2St.mapKeyType + "," + arg2St.listElemType + ">"}
-					}
-					if arg2St.listElemType != "" {
-						return varTypeState{containerKind: k, listElemType: arg2St.effectiveContainerKind() + "<" + arg2St.listElemType + ">"}
-					}
-					if arg2St.unionName != "" {
-						return varTypeState{containerKind: k, listElemType: arg2St.unionName}
-					}
-					if arg2St.exactRecord != "" {
-						return varTypeState{containerKind: k, listElemType: arg2St.exactRecord}
-					}
-					if arg2St.exactBaseType != "" {
-						return varTypeState{containerKind: k, listElemType: arg2St.exactBaseType}
-					}
-				}
-				return argSt
-			}
-		case "insert":
-			if len(ex.Args) >= 1 {
-				return v.inferExprTypeState(ex.Args[0])
-			}
-		case "keys":
-			if len(ex.Args) >= 1 {
-				argSt := v.inferExprTypeState(ex.Args[0])
-				if argSt.isMap() {
-					return varTypeState{containerKind: "set", listElemType: argSt.mapKeyType}
-				}
-			}
-		case "merge":
-			if len(ex.Args) >= 1 {
-				argSt := v.inferExprTypeState(ex.Args[0])
-				if argSt.isMap() {
-					return argSt
-				}
-				if argSt.listElemType != "" && argSt.listElemType != "any" {
-					return varTypeState{containerKind: argSt.effectiveContainerKind(), listElemType: argSt.listElemType, listElemVariants: argSt.listElemVariants}
-				}
-				if len(ex.Args) >= 2 {
-					arg2St := v.inferExprTypeState(ex.Args[1])
-					if arg2St.listElemType != "" {
-						return varTypeState{containerKind: arg2St.effectiveContainerKind(), listElemType: arg2St.listElemType, listElemVariants: arg2St.listElemVariants}
-					}
-				}
-				return argSt
-			}
-		case "size", "count", "floor", "round", "abs", "min", "max", "sum", "avg":
-			return varTypeState{exactNonRecord: true, exactBaseType: "number"}
-		case "sort":
-			if len(ex.Args) >= 1 {
-				argSt := v.inferExprTypeState(ex.Args[0])
-				if argSt.listElemType != "" {
-					return varTypeState{containerKind: "sequence", listElemType: argSt.listElemType, listElemVariants: argSt.listElemVariants}
-				}
-				return argSt
-			}
-		case "slice":
-			if len(ex.Args) >= 1 {
-				return v.inferExprTypeState(ex.Args[0])
-			}
-		case "split":
-			return varTypeState{listElemType: "text"}
-		case "upper", "lower", "join", "trim", "replace":
-			return varTypeState{exactNonRecord: true, exactBaseType: "text"}
-		case "load":
-			return varTypeState{exactNonRecord: true, exactBaseType: "text"}
-		case "save":
-			return varTypeState{}
-		case "range":
+		st, ok := v.lookupVar(nx.Name)
+		return ok && st.isParam && !hasConcreteTypeInfo(st)
+	case *BinaryExpr:
+		return v.isDirectParamArith(nx.Left) || v.isDirectParamArith(nx.Right)
+	}
+	return false
+}
+
+func (v *typeValidator) inferBinaryExprTypeState(ex *BinaryExpr) varTypeState {
+	switch ex.Op {
+	case "+", "-", "*", "/", "%":
+		leftSt := v.inferExprTypeState(ex.Left)
+		rightSt := v.inferExprTypeState(ex.Right)
+		if (leftSt.isGrid() && v.isNumericOrParamElem(leftSt)) || (rightSt.isGrid() && v.isNumericOrParamElem(rightSt)) {
+			return varTypeState{containerKind: "grid", listElemType: "number"}
+		}
+		if !leftSt.isSetOrBag() && !rightSt.isSetOrBag() && (v.isNumericOrParamElem(leftSt) || v.isNumericOrParamElem(rightSt)) {
 			return varTypeState{listElemType: "number"}
-		case "rand_roll":
-			return varTypeState{exactNonRecord: true, exactBaseType: "number"}
-		case "rand_pick":
-			if len(ex.Args) >= 1 {
-				return v.inferIterableElemState(ex.Args[0])
-			}
-		case "rand_shuffle":
-			if len(ex.Args) >= 1 {
-				return v.inferExprTypeState(ex.Args[0])
-			}
-		default:
-			if fn := v.funcDecls[ex.Callee]; fn != nil && len(ex.Args) == len(fn.Params) {
-				argStates := make([]varTypeState, len(ex.Args))
-				for i, arg := range ex.Args {
-					argStates[i] = v.inferExprTypeState(arg)
-				}
-				return v.inferFuncReturnState("", fn, argStates)
-			}
 		}
+		if leftSt.isNumericOrVector || rightSt.isNumericOrVector || v.isDirectParamArith(ex.Left) || v.isDirectParamArith(ex.Right) {
+			if ex.Op == "+" {
+				if leftSt.exactBaseType == "text" || rightSt.exactBaseType == "text" {
+					return varTypeState{exactNonRecord: true, exactBaseType: "text", fromParam: true}
+				}
+				if leftSt.exactBaseType == "number" || rightSt.exactBaseType == "number" || leftSt.isNumericOrVector || rightSt.isNumericOrVector {
+					return varTypeState{exactNonRecord: true, isNumericOrVector: true, fromParam: true}
+				}
+				return varTypeState{fromParam: true}
+			}
+			return varTypeState{exactNonRecord: true, isNumericOrVector: true, fromParam: true}
+		}
+		if ex.Op == "+" {
+			if leftSt.exactBaseType == "text" && rightSt.exactBaseType == "text" {
+				return varTypeState{exactNonRecord: true, exactBaseType: "text"}
+			}
+			if leftSt.exactBaseType == "number" && rightSt.exactBaseType == "number" {
+				return varTypeState{exactNonRecord: true, exactBaseType: "number"}
+			}
+			return varTypeState{exactNonRecord: true}
+		}
+		return varTypeState{exactNonRecord: true, exactBaseType: "number"}
 	}
 	return varTypeState{}
 }
