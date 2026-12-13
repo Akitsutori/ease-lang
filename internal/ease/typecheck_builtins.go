@@ -1,0 +1,744 @@
+package ease
+
+import (
+	"fmt"
+	"strings"
+)
+
+func (v *typeValidator) checkCallExpr(ex *CallExpr) error {
+	if err := v.checkCallPermissions(ex); err != nil {
+		return err
+	}
+	if err := v.checkModuleCall(ex); err != nil {
+		return err
+	}
+	if !v.inErrorTestExpr {
+		if err := v.checkSystemCall(ex); err != nil {
+			return err
+		}
+		if ex.Module == "" {
+			if err := v.checkBuiltinCall(ex); err != nil {
+				return err
+			}
+		} else if mod, isMod := v.modules[ex.Module]; isMod && mod.origName == "random" && ex.Callee == "shuffle" && len(ex.Args) >= 1 {
+			if err := v.checkRandomShuffleCall(ex); err != nil {
+				return err
+			}
+		}
+	}
+	for _, arg := range ex.Args {
+		if err := v.checkValueExpr(arg); err != nil {
+			return err
+		}
+		if err := v.checkNotBareMapEntry(arg); err != nil {
+			return err
+		}
+	}
+	if !v.inErrorTestExpr {
+		return v.checkCallSiteSpecialization(ex)
+	}
+	return nil
+}
+
+func (v *typeValidator) checkCallPermissions(ex *CallExpr) error {
+	if ex.Module != "" || v.inErrorTestExpr {
+		return nil
+	}
+	if !v.allowInternalBuiltins {
+		if publicAlt, isInternal := internalBuiltinHint(ex.Callee); isInternal {
+			return newError(
+				"TypeError",
+				ex.Line,
+				ex.Col,
+				v.source,
+				fmt.Sprintf("Internal built-in %q cannot be called directly; use %s instead", ex.Callee, publicAlt),
+				fmt.Sprintf("Import the standard module and call %s.", publicAlt),
+			)
+		}
+	}
+	if v.swarmDepth <= 0 {
+		return nil
+	}
+	if ex.Callee == "ask" {
+		return newError(
+			"TypeError",
+			ex.Line,
+			ex.Col,
+			v.source,
+			"'ask' cannot be used inside 'swarm loop'",
+			"Read interactive input before 'swarm loop', not inside parallel workers.",
+		)
+	}
+	if v.funcUsesSpawn(ex.Callee) {
+		return newError(
+			"TypeError",
+			ex.Line,
+			ex.Col,
+			v.source,
+			fmt.Sprintf("Cannot call %q inside 'swarm loop' because it uses 'spawn'; 'swarm loop' already runs iterations in parallel", ex.Callee),
+			"Move 'spawn' outside 'swarm loop' or use top-level inbox pipelines.",
+		)
+	}
+	if forbidden := v.funcUsesSwarmForbidden(ex.Callee); forbidden != "" {
+		if forbidden == "ask" {
+			return newError(
+				"TypeError",
+				ex.Line,
+				ex.Col,
+				v.source,
+				fmt.Sprintf("Cannot call %q inside 'swarm for each in' because it uses 'ask'", ex.Callee),
+				"Read interactive input before 'swarm for each in', not inside parallel workers.",
+			)
+		}
+		return newError(
+			"TypeError",
+			ex.Line,
+			ex.Col,
+			v.source,
+			fmt.Sprintf("Cannot call %q inside 'swarm for each in' because it uses 'system:exit'", ex.Callee),
+			"Return an outcome union/record from 'swarm for each in' and call 'system:exit' at the top level.",
+		)
+	}
+	return nil
+}
+
+func (v *typeValidator) checkModuleCall(ex *CallExpr) error {
+	if ex.Module == "" {
+		return nil
+	}
+	mod, isMod := v.modules[ex.Module]
+	if !isMod {
+		return newError(
+			"TypeError",
+			ex.Line,
+			ex.Col,
+			v.source,
+			fmt.Sprintf("Unknown module %q", ex.Module),
+			"Import the file module with 'import \"./file.ease\" as <alias>' first.",
+		)
+	}
+	if mod.funcs[ex.Callee] == nil {
+		return newError(
+			"TypeError",
+			ex.Line,
+			ex.Col,
+			v.source,
+			fmt.Sprintf("Module %q has no function %q", ex.Module, ex.Callee),
+			fmt.Sprintf("Define 'to %s ...' in module %q.", ex.Callee, ex.Module),
+		)
+	}
+	if !v.inErrorTestExpr && mod.origName == "screen" {
+		return v.checkScreenModuleCall(ex)
+	}
+	return nil
+}
+
+func (v *typeValidator) checkScreenModuleCall(ex *CallExpr) error {
+	if ex.Callee == "clear" && len(ex.Args) >= 2 {
+		bgSt := v.inferExprTypeState(ex.Args[1])
+		if bgSt.exactBaseType != "" && bgSt.exactBaseType != "text" {
+			return newError(
+				"TypeError",
+				ex.Line,
+				ex.Col,
+				v.source,
+				fmt.Sprintf("screen:clear requires a text color, got %s", bgSt.exactBaseType),
+				"Pass a color name or hex string, e.g. 'screen:clear win \"#0f172a\"'.",
+			)
+		}
+	}
+	if ex.Callee == "draw" && len(ex.Args) >= 2 {
+		return v.checkScreenDrawCall(ex)
+	}
+	return nil
+}
+
+func (v *typeValidator) checkScreenDrawCall(ex *CallExpr) error {
+	isDrawableName := func(n string) bool {
+		base := n
+		if dot := strings.LastIndexByte(base, '.'); dot >= 0 {
+			base = base[dot+1:]
+		}
+		switch base {
+		case "box", "circle", "line", "triangle", "label", "shape", "drawable":
+			return true
+		}
+		return false
+	}
+	dSt := v.inferExprTypeState(ex.Args[1])
+	if dSt.exactBaseType != "" {
+		return newError(
+			"TypeError",
+			ex.Line,
+			ex.Col,
+			v.source,
+			fmt.Sprintf("screen:draw requires a screen drawable or list of drawables, got %s", dSt.exactBaseType),
+			"Draw a screen.box, circle, line, triangle, label, or a list of them.",
+		)
+	}
+	if dSt.exactRecord != "" && !isDrawableName(dSt.exactRecord) {
+		return newError(
+			"TypeError",
+			ex.Line,
+			ex.Col,
+			v.source,
+			fmt.Sprintf("screen:draw cannot draw record %q", dSt.exactRecord),
+			"Draw a screen.box, circle, line, triangle, or label.",
+		)
+	}
+	if dSt.listElemType != "" && !isDrawableName(dSt.listElemType) {
+		return newError(
+			"TypeError",
+			ex.Line,
+			ex.Col,
+			v.source,
+			fmt.Sprintf("screen:draw requires a list of drawables, got list of %s", dSt.listElemType),
+			"Pass a list of screen.box, circle, line, triangle, label, or screen.drawable.",
+		)
+	}
+	return nil
+}
+
+func (v *typeValidator) checkSystemCall(ex *CallExpr) error {
+	isSystemExitCall := ex.Module == "" && ex.Callee == "sys_exit"
+	if !isSystemExitCall && ex.Module != "" {
+		if mod, isMod := v.modules[ex.Module]; isMod && mod.origName == "system" && ex.Callee == "exit" {
+			isSystemExitCall = true
+		}
+	}
+	if v.swarmDepth > 0 && isSystemExitCall {
+		return newError(
+			"TypeError",
+			ex.Line,
+			ex.Col,
+			v.source,
+			"'system:exit' cannot be used inside 'swarm loop'",
+			"Return an outcome union/record from 'swarm loop' and call 'system:exit' at the top level.",
+		)
+	}
+	if len(ex.Args) == 1 && isSystemExitCall {
+		argSt := v.inferExprTypeState(ex.Args[0])
+		if argSt.exactRecord != "" || argSt.listElemType != "" || argSt.inboxElemType != "" || (argSt.exactBaseType != "" && argSt.exactBaseType != "number" && argSt.exactBaseType != "text") {
+			gotType := v.staticConcreteType(argSt)
+			if gotType == "" {
+				gotType = "value"
+			}
+			return newError(
+				"TypeError",
+				ex.Line,
+				ex.Col,
+				v.source,
+				fmt.Sprintf("'system:exit' expects a number (0..255, e.g. 'system.ok') or a non-empty text message, got %s", gotType),
+				"Example: system:exit system.ok or system:exit \"Missing config\"",
+			)
+		}
+	}
+	if len(ex.Args) == 1 && ex.Module != "" {
+		if mod, isMod := v.modules[ex.Module]; isMod && mod.origName == "system" && ex.Callee == "run" {
+			argSt := v.inferExprTypeState(ex.Args[0])
+			wantRec := ex.Module + ".command"
+			if argSt.exactNonRecord || argSt.exactBaseType != "" || argSt.listElemType != "" || argSt.inboxElemType != "" || (argSt.exactRecord != "" && argSt.exactRecord != wantRec) {
+				gotType := v.staticConcreteType(argSt)
+				if gotType == "" {
+					gotType = "value"
+				}
+				return newError(
+					"TypeError",
+					ex.Line,
+					ex.Col,
+					v.source,
+					fmt.Sprintf("'system:run' expects a '%s' record, got %s", wantRec, gotType),
+					fmt.Sprintf("Pass '%s with program = \"...\"' to 'system:run'.", wantRec),
+				)
+			}
+		}
+	}
+	return nil
+}
+
+func (v *typeValidator) checkBuiltinCall(ex *CallExpr) error {
+	switch ex.Callee {
+	case "save":
+		if len(ex.Args) == 2 {
+			return v.checkSaveBuiltinCall(ex)
+		}
+	case "sum", "avg":
+		if len(ex.Args) >= 1 {
+			return v.checkSumAvgBuiltinCall(ex)
+		}
+	case "contains":
+		if len(ex.Args) == 2 {
+			return v.checkContainsCall(ex)
+		}
+	case "count":
+		if len(ex.Args) == 2 {
+			return v.checkCountBuiltinCall(ex)
+		}
+	case "include", "exclude":
+		if len(ex.Args) == 2 {
+			return v.checkIncludeExcludeBuiltinCall(ex)
+		}
+	case "insert":
+		if len(ex.Args) == 3 {
+			return v.checkInsertBuiltinCall(ex)
+		}
+	case "keys":
+		if len(ex.Args) == 1 {
+			return v.checkKeysBuiltinCall(ex)
+		}
+	case "fields":
+		if len(ex.Args) == 1 {
+			return v.checkFieldsBuiltinCall(ex)
+		}
+	case "sort":
+		if len(ex.Args) == 1 {
+			return v.checkSortBuiltinCall(ex)
+		}
+	case "merge":
+		if len(ex.Args) == 2 {
+			return v.checkMergeBuiltinCall(ex)
+		}
+	case "append":
+		if len(ex.Args) >= 1 {
+			return v.checkAppendBuiltinCall(ex)
+		}
+	case "concat":
+		if len(ex.Args) == 2 {
+			return v.checkConcatBuiltinCall(ex)
+		}
+	case "slice", "join":
+		if len(ex.Args) >= 1 {
+			return v.checkSliceJoinBuiltinCall(ex)
+		}
+	case "rand_shuffle":
+		if len(ex.Args) >= 1 {
+			return v.checkRandomShuffleCall(ex)
+		}
+	case "put":
+		if len(ex.Args) == 2 {
+			return v.checkPutBuiltinCall(ex)
+		}
+	case "close":
+		if len(ex.Args) == 1 {
+			return v.checkCloseBuiltinCall(ex)
+		}
+	}
+	return nil
+}
+
+func (v *typeValidator) checkSaveBuiltinCall(ex *CallExpr) error {
+	dataSt := v.inferExprTypeState(ex.Args[1])
+	if dataSt.exactRecord == "" && dataSt.listElemType == "" && dataSt.unionName == "" && dataSt.inboxElemType == "" && (dataSt.exactBaseType == "" || dataSt.exactBaseType == "text") {
+		return nil
+	}
+	gotType := "value"
+	switch {
+	case dataSt.exactRecord != "":
+		gotType = dataSt.exactRecord
+	case dataSt.listElemType != "":
+		gotType = "list of " + dataSt.listElemType
+	case dataSt.unionName != "":
+		gotType = dataSt.unionName
+	case dataSt.inboxElemType != "":
+		gotType = "inbox"
+	case dataSt.exactBaseType != "":
+		gotType = dataSt.exactBaseType
+	}
+	return newError(
+		"TypeError",
+		ex.Line,
+		ex.Col,
+		v.source,
+		fmt.Sprintf("Cannot save %s without an explicit format; write 'save <path> <data> as json|csv|bytes'", gotType),
+		"Add 'as json', 'as csv', or 'as bytes' after the data argument.",
+	)
+}
+
+func (v *typeValidator) checkSumAvgBuiltinCall(ex *CallExpr) error {
+	argSt := v.inferExprTypeState(ex.Args[0])
+	isParamAny := argSt.listElemType == "any" && v.exprDependsOnUnspecializedParam(ex.Args[0])
+	isNumericElem := v.isNumericElemType(argSt.listElemType)
+	if (!isParamAny && argSt.listElemType != "" && !isNumericElem) || argSt.exactRecord != "" {
+		return newError(
+			"TypeError",
+			ex.Line,
+			ex.Col,
+			v.source,
+			fmt.Sprintf("%s requires a list of numbers", ex.Callee),
+			fmt.Sprintf("Pass a numeric list to '%s'.", ex.Callee),
+		)
+	}
+	return nil
+}
+
+func (v *typeValidator) checkCountBuiltinCall(ex *CallExpr) error {
+	cSt := v.inferExprTypeState(ex.Args[0])
+	cKind := cSt.effectiveContainerKind()
+	if cKind == "set" {
+		return newError(
+			"TypeError",
+			ex.Line,
+			ex.Col,
+			v.source,
+			"'count' cannot be used on a set",
+			"Use 'contains <set> <item>' to check membership in a set.",
+		)
+	}
+	if cKind == "map" {
+		return newError(
+			"TypeError",
+			ex.Line,
+			ex.Col,
+			v.source,
+			"'count' cannot be used on a map",
+			"Use 'size <map>' for entry count or 'contains <map> <key>' to check key membership.",
+		)
+	}
+	if cKind == "" && (cSt.exactRecord != "" || cSt.exactNonRecord || cSt.unionName != "" || cSt.inboxElemType != "") {
+		got := v.staticConcreteType(cSt)
+		if got == "" {
+			got = "value"
+		}
+		return newError(
+			"TypeError",
+			ex.Line,
+			ex.Col,
+			v.source,
+			fmt.Sprintf("'count <container> <item>' requires a bag or sequence, got %s", got),
+			"Use 'size <value>' for total length, or pass a bag or sequence to 'count <c> <item>'.",
+		)
+	}
+	if cSt.listElemType != "" && cSt.listElemType != "any" {
+		wantKind := cKind
+		if wantKind == "" {
+			wantKind = "sequence"
+		}
+		return v.checkTypedElementValue(cSt.listElemType, ex.Args[1], "count", wantKind)
+	}
+	return nil
+}
+
+func (v *typeValidator) checkIncludeExcludeBuiltinCall(ex *CallExpr) error {
+	cSt := v.inferExprTypeState(ex.Args[0])
+	if cSt.effectiveContainerKind() == "sequence" {
+		return newError(
+			"TypeError",
+			ex.Line,
+			ex.Col,
+			v.source,
+			fmt.Sprintf("Cannot use '%s' on a sequence", ex.Callee),
+			"Use 'append <seq> <item>' for sequences; 'include'/'exclude' are for sets and bags.",
+		)
+	}
+	if cSt.isGrid() {
+		return newError(
+			"TypeError",
+			ex.Line,
+			ex.Col,
+			v.source,
+			fmt.Sprintf("Cannot use '%s' on a grid", ex.Callee),
+			"Grids have fixed dimensions; use 'update <grid> <x> <y> <val>' to replace a cell.",
+		)
+	}
+	if cSt.isMap() {
+		if ex.Callee == "include" {
+			return newError(
+				"TypeError",
+				ex.Line,
+				ex.Col,
+				v.source,
+				"Cannot use 'include' on a map",
+				"Use 'insert <map> <key> <val>' to add a new key-value pair.",
+			)
+		}
+		return v.checkTypedElementValue(cSt.mapKeyType, ex.Args[1], "exclude", "map")
+	}
+	if !cSt.isSetOrBag() && (cSt.exactRecord != "" || cSt.exactNonRecord || cSt.unionName != "" || cSt.inboxElemType != "") {
+		return newError(
+			"TypeError",
+			ex.Line,
+			ex.Col,
+			v.source,
+			fmt.Sprintf("'%s' requires a set or bag as first argument", ex.Callee),
+			fmt.Sprintf("Example: %s (set 1, 2) 3", ex.Callee),
+		)
+	}
+	if cSt.listElemType != "" && cSt.listElemType != "any" {
+		if err := v.checkTypedElementValue(cSt.listElemType, ex.Args[1], ex.Callee, cSt.effectiveContainerKind()); err != nil {
+			return err
+		}
+	}
+	return v.checkHashableTypeState(v.inferExprTypeState(ex.Args[1]), ex.Args[1], cSt.effectiveContainerKind())
+}
+
+func (v *typeValidator) checkInsertBuiltinCall(ex *CallExpr) error {
+	cSt := v.inferExprTypeState(ex.Args[0])
+	if !cSt.isMap() {
+		if hasConcreteTypeInfo(cSt) {
+			return newError(
+				"TypeError",
+				ex.Line,
+				ex.Col,
+				v.source,
+				fmt.Sprintf("'insert' requires a map as first argument, got %s", v.staticConcreteType(cSt)),
+				"Use 'insert <map> <key> <val>' for maps, 'append' for sequences, or 'include' for sets/bags.",
+			)
+		}
+		return nil
+	}
+	if err := v.checkTypedElementValue(cSt.mapKeyType, ex.Args[1], "insert key into", "map"); err != nil {
+		return err
+	}
+	return v.checkTypedElementValue(cSt.listElemType, ex.Args[2], "insert value into", "map")
+}
+
+func (v *typeValidator) checkKeysBuiltinCall(ex *CallExpr) error {
+	cSt := v.inferExprTypeState(ex.Args[0])
+	if !cSt.isMap() && hasConcreteTypeInfo(cSt) {
+		return newError(
+			"TypeError",
+			ex.Line,
+			ex.Col,
+			v.source,
+			fmt.Sprintf("'%s' requires a map, got %s", ex.Callee, v.staticConcreteType(cSt)),
+			fmt.Sprintf("Pass a typed map to '%s <map>'.", ex.Callee),
+		)
+	}
+	return nil
+}
+
+func (v *typeValidator) checkFieldsBuiltinCall(ex *CallExpr) error {
+	cSt := v.inferExprTypeState(ex.Args[0])
+	if cSt.isMap() {
+		return newError(
+			"TypeError",
+			ex.Line,
+			ex.Col,
+			v.source,
+			"'fields' cannot be used on a typed map",
+			"Use 'keys <map>' to get the set of keys of a map.",
+		)
+	}
+	if cSt.isGrid() {
+		return newError(
+			"TypeError",
+			ex.Line,
+			ex.Col,
+			v.source,
+			"'fields' cannot be used on a grid",
+			"Grids have '.width' and '.height' properties; use 'get <grid> <x> <y>' to access cells.",
+		)
+	}
+	return nil
+}
+
+func (v *typeValidator) checkSortBuiltinCall(ex *CallExpr) error {
+	cSt := v.inferExprTypeState(ex.Args[0])
+	if cSt.isMap() {
+		return newError(
+			"TypeError",
+			ex.Line,
+			ex.Col,
+			v.source,
+			"Cannot sort an unordered map without a 'by' clause",
+			"Sorting a map requires a 'by' clause (e.g. 'sort m by it.value' or 'sort m by -it.value, it.key').",
+		)
+	}
+	if cSt.isGrid() {
+		return newError(
+			"TypeError",
+			ex.Line,
+			ex.Col,
+			v.source,
+			"Cannot sort a grid directly",
+			"Use 'filter <grid> where ...' or '<grid> as bag' first.",
+		)
+	}
+	return nil
+}
+
+func (v *typeValidator) checkMergeBuiltinCall(ex *CallExpr) error {
+	s0 := v.inferExprTypeState(ex.Args[0])
+	s1 := v.inferExprTypeState(ex.Args[1])
+	k0 := s0.effectiveContainerKind()
+	k1 := s1.effectiveContainerKind()
+	if k0 == "grid" || k1 == "grid" {
+		return newError(
+			"TypeError",
+			ex.Line,
+			ex.Col,
+			v.source,
+			"Cannot use 'merge' on a grid",
+			"Grids have fixed dimensions; use 'for each in <grid> -> ...' or arithmetic operators to combine grids.",
+		)
+	}
+	if k0 == "sequence" || k1 == "sequence" {
+		return newError(
+			"TypeError",
+			ex.Line,
+			ex.Col,
+			v.source,
+			"Cannot use 'merge' on a sequence",
+			"Use 'concat <seq1> <seq2>' to combine two sequences; 'merge' is for sets, bags, and maps.",
+		)
+	}
+	if (!s0.isSetOrBag() && !s0.isMap() && (s0.exactRecord != "" || s0.exactNonRecord || s0.unionName != "" || s0.inboxElemType != "")) ||
+		(!s1.isSetOrBag() && !s1.isMap() && (s1.exactRecord != "" || s1.exactNonRecord || s1.unionName != "" || s1.inboxElemType != "")) {
+		return newError(
+			"TypeError",
+			ex.Line,
+			ex.Col,
+			v.source,
+			"'merge' requires two sets, two bags, or two maps",
+			"Example: merge (set 1, 2) (set 2, 3) or merge map1 map2",
+		)
+	}
+	if k0 != "" && k1 != "" && k0 != k1 {
+		return newError(
+			"TypeError",
+			ex.Line,
+			ex.Col,
+			v.source,
+			fmt.Sprintf("Cannot merge %s with %s", k0, k1),
+			"Both arguments to 'merge' must have the same container kind (both set, both bag, or both map).",
+		)
+	}
+	if s0.isMap() && s1.isMap() {
+		if s0.mapKeyType != s1.mapKeyType || s0.listElemType != s1.listElemType {
+			return newError(
+				"TypeError",
+				ex.Line,
+				ex.Col,
+				v.source,
+				fmt.Sprintf("Cannot merge map of %s by %s with map of %s by %s", s0.listElemType, s0.mapKeyType, s1.listElemType, s1.mapKeyType),
+				"Both maps in 'merge' must have identical value and key types.",
+			)
+		}
+		return nil
+	}
+	if s0.listElemType != "" && s0.listElemType != "any" && s1.listElemType != "" && s1.listElemType != "any" && s0.listElemType != s1.listElemType {
+		return newError(
+			"TypeError",
+			ex.Line,
+			ex.Col,
+			v.source,
+			fmt.Sprintf("Cannot merge %s of %s with %s of %s", k0, s0.listElemType, k1, s1.listElemType),
+			"Both containers in 'merge' must have compatible element types.",
+		)
+	}
+	return nil
+}
+
+func (v *typeValidator) checkAppendBuiltinCall(ex *CallExpr) error {
+	cSt := v.inferExprTypeState(ex.Args[0])
+	if !cSt.isSetOrBag() && !cSt.isMap() && !cSt.isGrid() {
+		return nil
+	}
+	hint := "Use 'include <c> <item>' to add an element to a set or bag."
+	if cSt.isMap() {
+		hint = "Use 'insert <map> <key> <val>' to add a new key-value pair to a map."
+	} else if cSt.isGrid() {
+		hint = "Grids have fixed dimensions; use 'update <grid> <x> <y> <val>' to replace a cell."
+	}
+	return newError(
+		"TypeError",
+		ex.Line,
+		ex.Col,
+		v.source,
+		fmt.Sprintf("Cannot use 'append' on %s", cSt.effectiveContainerKind()),
+		hint,
+	)
+}
+
+func (v *typeValidator) checkConcatBuiltinCall(ex *CallExpr) error {
+	for _, arg := range ex.Args {
+		s := v.inferExprTypeState(arg)
+		if !s.isSetOrBag() && !s.isMap() && !s.isGrid() {
+			continue
+		}
+		hint := "Use 'merge <c1> <c2>' to combine two sets, bags, or maps."
+		if s.isGrid() {
+			hint = "Grids have fixed dimensions and cannot be concatenated."
+		}
+		return newError(
+			"TypeError",
+			ex.Line,
+			ex.Col,
+			v.source,
+			fmt.Sprintf("Cannot use 'concat' on %s", s.effectiveContainerKind()),
+			hint,
+		)
+	}
+	return nil
+}
+
+func (v *typeValidator) checkSliceJoinBuiltinCall(ex *CallExpr) error {
+	cSt := v.inferExprTypeState(ex.Args[0])
+	if !cSt.isUnorderedContainer() && !cSt.isGrid() {
+		return nil
+	}
+	hint := fmt.Sprintf("Convert to an ordered sequence with 'sort <c>' before calling '%s'.", ex.Callee)
+	if cSt.isMap() {
+		hint = fmt.Sprintf("Maps are unordered; '%s' is only supported on sequences (or text for 'slice').", ex.Callee)
+	} else if cSt.isGrid() {
+		hint = fmt.Sprintf("Cannot use '%s' on a grid; use 'get <grid> <x> <y>' or 'filter <grid> where ...' instead.", ex.Callee)
+	}
+	return newError(
+		"TypeError",
+		ex.Line,
+		ex.Col,
+		v.source,
+		fmt.Sprintf("Cannot use '%s' on %s", ex.Callee, cSt.effectiveContainerKind()),
+		hint,
+	)
+}
+
+func (v *typeValidator) checkRandomShuffleCall(ex *CallExpr) error {
+	cSt := v.inferExprTypeState(ex.Args[0])
+	if !cSt.isUnorderedContainer() {
+		return nil
+	}
+	return newError(
+		"TypeError",
+		ex.Line,
+		ex.Col,
+		v.source,
+		fmt.Sprintf("Cannot use 'random:shuffle' on unordered %s", cSt.effectiveContainerKind()),
+		"Unordered containers cannot be shuffled directly; use 'sort <c>' on a set/bag first.",
+	)
+}
+
+func (v *typeValidator) checkPutBuiltinCall(ex *CallExpr) error {
+	inSt := v.inferExprTypeState(ex.Args[0])
+	if inSt.inboxElemType == "" {
+		if inSt.exactRecord != "" || inSt.exactNonRecord || inSt.unionName != "" || inSt.listElemType != "" || inSt.exactBaseType != "" {
+			return newError(
+				"TypeError",
+				ex.Line,
+				ex.Col,
+				v.source,
+				"'put' requires an inbox as first argument",
+				"Create an inbox with 'ch = inbox of <type>' and write 'put ch val'.",
+			)
+		}
+		return nil
+	}
+	return v.checkInboxElementType(inSt.inboxElemType, ex.Args[1])
+}
+
+func (v *typeValidator) checkCloseBuiltinCall(ex *CallExpr) error {
+	inSt := v.inferExprTypeState(ex.Args[0])
+	if inSt.inboxElemType == "" {
+		if inSt.exactRecord != "" || inSt.exactNonRecord || inSt.unionName != "" || inSt.listElemType != "" || inSt.exactBaseType != "" {
+			return newError(
+				"TypeError",
+				ex.Line,
+				ex.Col,
+				v.source,
+				"'close' requires an inbox",
+				"Pass an inbox created with 'inbox of <type>' to 'close'.",
+			)
+		}
+	}
+	return nil
+}

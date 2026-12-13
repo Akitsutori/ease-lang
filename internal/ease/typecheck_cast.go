@@ -656,3 +656,368 @@ func (v *typeValidator) nonFlatCSVFieldType(f DefField) (string, bool) {
 	}
 	return "", false
 }
+
+func (v *typeValidator) checkCastExpr(ex *CastExpr) error {
+	if err := v.checkNotRequiredRecordPrototype(ex.Target); err != nil {
+		return err
+	}
+	if _, isTargetCast := ex.Target.(*CastExpr); isTargetCast {
+		return newError(
+			"TypeError",
+			ex.TypeLine,
+			ex.TypeCol,
+			v.source,
+			"Cannot chain multiple 'as' conversions in one expression",
+			"Assign the intermediate value to a named variable first (e.g. 'json_data = raw as json', then 'user = json_data as api_user').",
+		)
+	}
+	if _, isFallbackCast := ex.Fallback.(*CastExpr); isFallbackCast {
+		return newError(
+			"TypeError",
+			ex.OrLine,
+			ex.OrCol,
+			v.source,
+			"Cannot chain multiple 'as' conversions in one expression",
+			"Assign the intermediate value to a named variable first (e.g. 'json_data = raw as json', then 'user = json_data as api_user').",
+		)
+	}
+	if call, isCall := ex.Target.(*CallExpr); isCall && call.Module == "" && call.Callee == "save" {
+		return v.checkSaveCastExpr(ex, call)
+	}
+	if err := v.checkExpr(ex.Target); err != nil {
+		return err
+	}
+	if err := v.checkNotCondition(ex.Target); err != nil {
+		return err
+	}
+	if err := v.checkNotVoidValue(ex.Target); err != nil {
+		return err
+	}
+	if !v.inErrorTestExpr && ex.MapKeyType != "" && ex.MapValType != "" {
+		return v.checkCastMapTarget(ex)
+	}
+	if handled, err := v.checkCastContainerTarget(ex); handled || err != nil {
+		return err
+	}
+	isLoadCall := false
+	if call, isCall := ex.Target.(*CallExpr); isCall && call.Module == "" && call.Callee == "load" {
+		isLoadCall = true
+	}
+	if ex.Fallback != nil && isLoadCall && (ex.TypeName == "text" || ex.TypeName == "bytes") {
+		return v.checkCastLoadFallback(ex)
+	}
+	if ex.Fallback != nil && (ex.TypeName == "json" || ex.TypeName == "csv" || ex.TypeName == "bytes" || isLoadCall) {
+		return v.checkCastDisallowedFallback(ex, isLoadCall)
+	}
+	if handled, err := v.checkCastFormatTarget(ex, isLoadCall); handled || err != nil {
+		return err
+	}
+	if isLoadCall && ex.TypeName == "text" {
+		return nil
+	}
+	if err := v.validateTypeTarget(ex.TypeName, ex.TypeLine, ex.TypeCol, "as", false); err != nil {
+		return err
+	}
+	if ex.Fallback != nil {
+		return v.checkCastFallback(ex)
+	}
+	if !v.inErrorTestExpr {
+		return v.checkCastScalarOrUnionTarget(ex)
+	}
+	return nil
+}
+
+func (v *typeValidator) checkCastMapTarget(ex *CastExpr) error {
+	if ex.Fallback != nil {
+		return newError(
+			"TypeError",
+			ex.OrLine,
+			ex.OrCol,
+			v.source,
+			"'or' fallback cannot be used with 'as map of ...'",
+			"Convert directly with '<expr> as map of <Val> by text'.",
+		)
+	}
+	if err := v.validateTypeTarget(ex.MapValType, ex.TypeLine, ex.TypeCol, "as map of", false); err != nil {
+		return err
+	}
+	if err := v.validateTypeTarget(ex.MapKeyType, ex.TypeLine, ex.TypeCol, "as map ... by", false); err != nil {
+		return err
+	}
+	return v.checkJSONMapKeyType(ex.MapKeyType, ex.TypeLine, ex.TypeCol, "as map of ... by")
+}
+
+func (v *typeValidator) checkCastContainerTarget(ex *CastExpr) (bool, error) {
+	typedSetBagKind, typedSetBagElem, isTypedSetBag := "", "", false
+	if strings.HasPrefix(ex.TypeName, "set<") && strings.HasSuffix(ex.TypeName, ">") {
+		typedSetBagKind, typedSetBagElem, isTypedSetBag = "set", ex.TypeName[4:len(ex.TypeName)-1], true
+	} else if strings.HasPrefix(ex.TypeName, "bag<") && strings.HasSuffix(ex.TypeName, ">") {
+		typedSetBagKind, typedSetBagElem, isTypedSetBag = "bag", ex.TypeName[4:len(ex.TypeName)-1], true
+	}
+	if v.inErrorTestExpr || (ex.TypeName != "set" && ex.TypeName != "bag" && ex.TypeName != "sequence" && !isTypedSetBag) {
+		return false, nil
+	}
+	displayTarget := ex.TypeName
+	kindName := ex.TypeName
+	if isTypedSetBag {
+		kindName = typedSetBagKind
+		displayTarget = typedSetBagKind + " of " + typedSetBagElem
+	}
+	if ex.Fallback != nil {
+		return true, newError(
+			"TypeError",
+			ex.OrLine,
+			ex.OrCol,
+			v.source,
+			fmt.Sprintf("'or' fallback cannot be used with 'as %s'", displayTarget),
+			fmt.Sprintf("Convert directly with '<expr> as %s'.", displayTarget),
+		)
+	}
+	if isTypedSetBag {
+		if err := v.validateTypeTarget(typedSetBagElem, ex.TypeLine, ex.TypeCol, "as "+kindName+" of", false); err != nil {
+			return true, err
+		}
+		if err := v.checkHashableElemType(typedSetBagElem, ex.TypeLine, ex.TypeCol, "as "+kindName+" of", make(map[string]bool)); err != nil {
+			return true, err
+		}
+	}
+	targetSt := v.inferExprTypeState(ex.Target)
+	if ex.TypeName == "sequence" {
+		if targetSt.isMap() {
+			return true, newError(
+				"TypeError",
+				ex.TypeLine,
+				ex.TypeCol,
+				v.source,
+				"Cannot convert unordered map to 'sequence' with 'as sequence'",
+				"Maps are unordered and cannot be cast with 'as sequence'. Use 'sort <map> by it.value' (or 'by it.key') directly to get an ordered sequence of .key/.value entries.",
+			)
+		}
+		return true, newError(
+			"TypeError",
+			ex.TypeLine,
+			ex.TypeCol,
+			v.source,
+			"Cannot convert container to 'sequence' with 'as sequence'",
+			"Use 'sort <c>' to convert a set or bag into an ordered sequence.",
+		)
+	}
+	return true, v.checkCastSetBagTargetState(ex, targetSt, displayTarget, typedSetBagElem, isTypedSetBag)
+}
+
+func (v *typeValidator) checkCastSetBagTargetState(ex *CastExpr, targetSt varTypeState, displayTarget, typedSetBagElem string, isTypedSetBag bool) error {
+	if targetSt.listElemType == "" {
+		if !hasConcreteTypeInfo(targetSt) && v.exprDependsOnUnspecializedParam(ex.Target) {
+			return nil
+		}
+		got := v.staticConcreteType(targetSt)
+		if got == "" {
+			got = "non-container"
+		}
+		return newError(
+			"TypeError",
+			ex.TypeLine,
+			ex.TypeCol,
+			v.source,
+			fmt.Sprintf("Cannot convert %s with 'as %s'", got, displayTarget),
+			fmt.Sprintf("'as %s' requires a sequence, set, bag, or map (map values).", displayTarget),
+		)
+	}
+	if isTypedSetBag && targetSt.listElemType != "any" && targetSt.listElemType != typedSetBagElem {
+		return newError(
+			"TypeError",
+			ex.TypeLine,
+			ex.TypeCol,
+			v.source,
+			fmt.Sprintf("Cannot convert %s of %s with 'as %s'", targetSt.effectiveContainerKind(), targetSt.listElemType, displayTarget),
+			fmt.Sprintf("Element type mismatch: expected %s, got %s.", typedSetBagElem, targetSt.listElemType),
+		)
+	}
+	if targetSt.listElemType != "any" {
+		return v.checkHashableElemType(targetSt.listElemType, ex.TypeLine, ex.TypeCol, "as "+displayTarget, make(map[string]bool))
+	}
+	return nil
+}
+
+func (v *typeValidator) checkCastLoadFallback(ex *CastExpr) error {
+	if err := v.checkExpr(ex.Fallback); err != nil {
+		return err
+	}
+	if err := v.checkNotCondition(ex.Fallback); err != nil {
+		return err
+	}
+	if err := v.checkNotVoidValue(ex.Fallback); err != nil {
+		return err
+	}
+	if v.inErrorTestExpr {
+		return nil
+	}
+	if ex.TypeName == "text" {
+		return v.checkTypedElementValue("text", ex.Fallback, "use as fallback in", "load")
+	}
+	fbSt := v.inferExprTypeState(ex.Fallback)
+	if fbSt.effectiveContainerKind() != "sequence" || fbSt.listElemType != "number" {
+		return newError(
+			"TypeError",
+			ex.OrLine,
+			ex.OrCol,
+			v.source,
+			"'load ... as bytes or' fallback must be a sequence of numbers",
+			"Example: load \"./blob.bin\" as bytes or sequence of number",
+		)
+	}
+	return nil
+}
+
+func (v *typeValidator) checkCastDisallowedFallback(ex *CastExpr, isLoadCall bool) error {
+	if err := v.checkExpr(ex.Fallback); err != nil {
+		return err
+	}
+	if err := v.checkNotCondition(ex.Fallback); err != nil {
+		return err
+	}
+	if v.inErrorTestExpr {
+		return nil
+	}
+	if isLoadCall {
+		return newError(
+			"TypeError",
+			ex.OrLine,
+			ex.OrCol,
+			v.source,
+			fmt.Sprintf("'or' fallback cannot be used with 'load ... as %s'", ex.TypeName),
+			"Handle file loading errors separately; 'or' fallbacks are for value conversions.",
+		)
+	}
+	return newError(
+		"TypeError",
+		ex.OrLine,
+		ex.OrCol,
+		v.source,
+		fmt.Sprintf("'or' fallback cannot be used with 'as %s'", ex.TypeName),
+		fmt.Sprintf("'as %s' does not support 'or' fallbacks.", ex.TypeName),
+	)
+}
+
+func (v *typeValidator) checkCastFormatTarget(ex *CastExpr, isLoadCall bool) (bool, error) {
+	switch ex.TypeName {
+	case "bytes":
+		if !isLoadCall && !v.inErrorTestExpr {
+			return true, newError(
+				"TypeError",
+				ex.TypeLine,
+				ex.TypeCol,
+				v.source,
+				"Target type \"bytes\" can only be used with 'load <path> as bytes' or 'save <path> <data> as bytes'",
+				"Write: load \"./path\" as bytes",
+			)
+		}
+		return true, nil
+	case "json":
+		if isLoadCall || v.inErrorTestExpr {
+			return true, nil
+		}
+		return true, v.checkCastJSONTarget(ex)
+	case "csv":
+		if isLoadCall || v.inErrorTestExpr {
+			return true, nil
+		}
+		return true, v.checkCSVFormatArg(ex.Target, ex.TypeLine, ex.TypeCol)
+	}
+	return false, nil
+}
+
+func (v *typeValidator) checkCastJSONTarget(ex *CastExpr) error {
+	if isConditionExpr(ex.Target) {
+		return newError("TypeError", ex.TypeLine, ex.TypeCol, v.source, "Conditions cannot be formatted with 'as json'", "Model states with explicit union types or records.")
+	}
+	targetSt := v.inferExprTypeState(ex.Target)
+	if targetSt.exactBaseType == "number" {
+		return newError(
+			"TypeError",
+			ex.TypeLine,
+			ex.TypeCol,
+			v.source,
+			"Cannot format number with 'as json'",
+			"Use '<num> as text' for numbers, or pass a record, list, map, or JSON text to 'as json'.",
+		)
+	}
+	if targetSt.inboxElemType != "" {
+		return newError(
+			"TypeError",
+			ex.TypeLine,
+			ex.TypeCol,
+			v.source,
+			"Cannot format inbox with 'as json'",
+			"Pass JSON text to parse, or a record, list, or map to serialize with 'as json'.",
+		)
+	}
+	if targetSt.isGrid() {
+		return newError(
+			"TypeError",
+			ex.TypeLine,
+			ex.TypeCol,
+			v.source,
+			"Cannot format grid with 'as json'",
+			"Convert cells with 'filter <grid> where ...' or 'for each in <grid>' if you need JSON output.",
+		)
+	}
+	if targetSt.isMap() {
+		return v.checkJSONMapKeyType(targetSt.mapKeyType, ex.TypeLine, ex.TypeCol, "as json")
+	}
+	return nil
+}
+
+func (v *typeValidator) checkCastScalarOrUnionTarget(ex *CastExpr) error {
+	targetSt := v.inferExprTypeState(ex.Target)
+	if ex.TypeName == "number" || ex.TypeName == "text" {
+		if targetSt.exactRecord != "" {
+			return newError(
+				"TypeError",
+				ex.TypeLine,
+				ex.TypeCol,
+				v.source,
+				fmt.Sprintf("Cannot convert %s to %s", targetSt.exactRecord, ex.TypeName),
+				fmt.Sprintf("Only atomic values (text, number) or scalar sequences can be cast with 'as %s'.", ex.TypeName),
+			)
+		}
+		if targetSt.isMap() || targetSt.isGrid() || targetSt.containerKind == "set" || targetSt.containerKind == "bag" {
+			return newError(
+				"TypeError",
+				ex.TypeLine,
+				ex.TypeCol,
+				v.source,
+				fmt.Sprintf("Cannot convert %s to %s", targetSt.effectiveContainerKind(), ex.TypeName),
+				fmt.Sprintf("Only atomic values (text, number) or scalar sequences can be cast with 'as %s'.", ex.TypeName),
+			)
+		}
+		if targetSt.listElemType != "" && targetSt.listElemType != "any" && v.known[targetSt.listElemType].isRecord {
+			return newError(
+				"TypeError",
+				ex.TypeLine,
+				ex.TypeCol,
+				v.source,
+				fmt.Sprintf("Cannot convert sequence of %s to %s", targetSt.listElemType, ex.TypeName),
+				"Sequences of records cannot be cast to scalar types.",
+			)
+		}
+		return nil
+	}
+	uVariants, isUnion := v.resolvedUnions[ex.TypeName]
+	if !isUnion || targetSt.listElemType == "" || targetSt.listElemType == "any" || !v.known[targetSt.listElemType].isRecord {
+		return nil
+	}
+	for _, uv := range uVariants {
+		if uv.kind == variantRecord && uv.recordName == targetSt.listElemType {
+			return nil
+		}
+	}
+	return newError(
+		"TypeError",
+		ex.TypeLine,
+		ex.TypeCol,
+		v.source,
+		fmt.Sprintf("Cannot validate sequence of %s as union %q", targetSt.listElemType, ex.TypeName),
+		fmt.Sprintf("Sequence element type %q does not match any variant of %s.", targetSt.listElemType, ex.TypeName),
+	)
+}
