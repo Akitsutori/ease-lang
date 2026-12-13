@@ -38,7 +38,6 @@ var cogBaselines = map[string]cogBaseline{
 	"internal/ease/lsp_nav.go:(*LSPServer).findFieldLocation":                        {cog: 39, nest: 7},
 	"internal/ease/lsp_nav.go:collectLSPScope":                                       {cog: 64, nest: 3},
 	"internal/ease/lsp_nav.go:collectLocalSymbolRefs":                                {cog: 83, nest: 4},
-	"internal/ease/lsp_nav.go:lspInferExprType":                                      {cog: 503, nest: 8},
 	"internal/ease/lsp_nav.go:lspTokenAt":                                            {cog: 52, nest: 4},
 	"internal/ease/match.go:matchPatternRunes":                                       {cog: 118, nest: 6},
 	"internal/ease/parser_decl.go:(*Parser).collectSignatures":                       {cog: 199, nest: 5},
