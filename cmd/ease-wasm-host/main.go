@@ -4,25 +4,16 @@ import (
 	"bufio"
 	"context"
 	"encoding/binary"
-	"errors"
 	"fmt"
-	"io"
-	"math"
-	"math/rand/v2"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"runtime"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
-	"unicode/utf8"
 
 	"github.com/tetratelabs/wazero"
 	"github.com/tetratelabs/wazero/api"
-	"golang.org/x/text/unicode/norm"
 )
 
 const (
@@ -359,126 +350,94 @@ func readWasmList(mod api.Module, listPtr uint32) []uint64 {
 	return out
 }
 
+type hostState struct {
+	ctx            context.Context
+	activeMod      api.Module
+	hostExited     bool
+	hostExitCode   int
+	lastErrMsg     string
+	canvas         *Canvas
+	mixer          *Mixer
+	host           platformHost
+	headlessFrames int
+	stdinReader    *bufio.Reader
+	startMono      time.Time
+	ioMu           sync.Mutex
+	isStdoutTTY    bool
+	progLabel      string
+
+	stepOpen        bool
+	stepInterrupted bool
+	stepIdx         uint32
+	stepTotal       uint32
+	stepTitle       string
+	stepStartLine   uint32
+	stepStartTime   time.Time
+	stepLastLen     int
+	stepPrefix      string
+	stepStopCh      chan struct{}
+	stepTickWg      sync.WaitGroup
+}
+
+func newHostState(ctx context.Context, canvas *Canvas, mixer *Mixer, host platformHost, headlessFrames int) *hostState {
+	isTTY := false
+	if fi, err := os.Stdout.Stat(); err == nil {
+		isTTY = fi.Mode()&os.ModeCharDevice != 0
+	}
+	progLabel := "runbook"
+	if exePath, err := os.Executable(); err == nil {
+		progLabel = filepath.Base(exePath)
+	}
+	return &hostState{
+		ctx:            ctx,
+		canvas:         canvas,
+		mixer:          mixer,
+		host:           host,
+		headlessFrames: headlessFrames,
+		stdinReader:    bufio.NewReader(os.Stdin),
+		startMono:      time.Now(),
+		isStdoutTTY:    isTTY,
+		progLabel:      progLabel,
+	}
+}
+
+func (s *hostState) registerEnvModule(rt wazero.Runtime) error {
+	_, err := rt.NewHostModuleBuilder("env").
+		NewFunctionBuilder().WithFunc(s.hostLog).Export("log").
+		NewFunctionBuilder().WithFunc(s.hostF64ToText).Export("f64_to_text").
+		NewFunctionBuilder().WithFunc(s.hostPanic).Export("panic").
+		NewFunctionBuilder().WithFunc(s.hostOpenScreen).Export("open_screen").
+		NewFunctionBuilder().WithFunc(s.hostPresentScene).Export("present_scene").
+		NewFunctionBuilder().WithFunc(s.hostClearScreen).Export("clear_screen").
+		NewFunctionBuilder().WithFunc(s.hostDrawShape).Export("draw_shape").
+		NewFunctionBuilder().WithFunc(s.hostPollEvent).Export("poll_event").
+		NewFunctionBuilder().WithFunc(s.hostPollKeys).Export("poll_keys").
+		NewFunctionBuilder().WithFunc(s.hostRandomInt).Export("random_int").
+		NewFunctionBuilder().WithFunc(s.hostPlayMelody).Export("play_melody").
+		NewFunctionBuilder().WithFunc(s.hostStopMelody).Export("stop_melody").
+		NewFunctionBuilder().WithFunc(s.hostAsk).Export("ask").
+		NewFunctionBuilder().WithFunc(s.hostLoadFile).Export("load_file").
+		NewFunctionBuilder().WithFunc(s.hostSaveFile).Export("save_file").
+		NewFunctionBuilder().WithFunc(s.hostSysArgs).Export("sys_args").
+		NewFunctionBuilder().WithFunc(s.hostSysEnv).Export("sys_env").
+		NewFunctionBuilder().WithFunc(s.hostSysRun).Export("sys_run").
+		NewFunctionBuilder().WithFunc(s.hostSysRemove).Export("sys_remove").
+		NewFunctionBuilder().WithFunc(s.hostSysExitCode).Export("sys_exit_code").
+		NewFunctionBuilder().WithFunc(s.hostSysExitMsg).Export("sys_exit_msg").
+		NewFunctionBuilder().WithFunc(s.hostSysNow).Export("sys_now").
+		NewFunctionBuilder().WithFunc(s.hostSysClock).Export("sys_clock").
+		NewFunctionBuilder().WithFunc(s.hostStepBegin).Export("step_begin").
+		NewFunctionBuilder().WithFunc(s.hostStepEnd).Export("step_end").
+		NewFunctionBuilder().WithFunc(s.hostStepFail).Export("step_fail").
+		Instantiate(s.ctx)
+	return err
+}
+
 func run(wasmBytes []byte) (exitCode int, lastErrMsg string) {
 	ctx := context.Background()
 	rt := wazero.NewRuntimeWithConfig(ctx, wazero.NewRuntimeConfigCompiler())
 	defer func() { _ = rt.Close(ctx) }()
 
-	var (
-		hostExited   bool
-		hostExitCode int
-		activeMod    api.Module
-		ioMu         sync.Mutex
-		startMono    = time.Now()
-	)
-	isStdoutTTY := func() bool {
-		fi, err := os.Stdout.Stat()
-		if err != nil {
-			return false
-		}
-		return fi.Mode()&os.ModeCharDevice != 0
-	}()
-	progLabel := "runbook"
-	if exePath, exeErr := os.Executable(); exeErr == nil {
-		progLabel = filepath.Base(exePath)
-	}
-	var (
-		stepOpen        bool
-		stepInterrupted bool
-		stepIdx         uint32
-		stepTotal       uint32
-		stepTitle       string
-		stepStartLine   uint32
-		stepStartTime   time.Time
-		stepLastLen     int
-		stepPrefix      string
-		stepStopCh      chan struct{}
-		stepTickWg      sync.WaitGroup
-	)
-	stopStepTicker := func() {
-		if stepStopCh != nil {
-			close(stepStopCh)
-			stepTickWg.Wait()
-			stepStopCh = nil
-		}
-	}
-	finishStepLine := func(status string) {
-		stopStepTicker()
-		elapsedMs := max(int64(math.Round(float64(time.Since(stepStartTime).Microseconds())/1000.0)), 0)
-		ioMu.Lock()
-		if stepOpen {
-			stepOpen = false
-			finalLine := fmt.Sprintf("%s%s (%dms)", stepPrefix, status, elapsedMs)
-			if isStdoutTTY {
-				if stepInterrupted {
-					fmt.Fprintf(os.Stdout, "%s\n", finalLine)
-				} else {
-					pad := ""
-					if len(finalLine) < stepLastLen {
-						pad = strings.Repeat(" ", stepLastLen-len(finalLine))
-					}
-					fmt.Fprintf(os.Stdout, "\r%s%s\n", finalLine, pad)
-				}
-			} else {
-				fmt.Fprintf(os.Stdout, "%s\n", finalLine)
-			}
-			stepLastLen = 0
-			stepInterrupted = false
-		}
-		ioMu.Unlock()
-	}
-	formatStepFailure := func(title string, startLine, failLine uint32, stepLineText, failLineText, detail string) string {
-		var b strings.Builder
-		locLine := failLine
-		if locLine == 0 {
-			locLine = startLine
-		}
-		fmt.Fprintf(&b, "FAIL  step %q (%s:%d)\n", title, progLabel, locLine)
-		if stepLineText != "" {
-			maxLine := max(startLine, locLine)
-			width := max(2, len(strconv.Itoa(int(maxLine))))
-			fmt.Fprintf(&b, "  %*d | %s\n", width, startLine, stepLineText)
-			indent := "    "
-			if locLine != startLine && failLineText != "" {
-				if locLine-startLine > 1 {
-					fmt.Fprintf(&b, "  %*s | %s...\n", width, ".", indent)
-				}
-				fmt.Fprintf(&b, "  %*d | %s\n", width, locLine, failLineText)
-			}
-			if detail != "" {
-				fmt.Fprintf(&b, "  %*s | %s-> %s\n", width, "", indent, detail)
-			}
-		} else if detail != "" {
-			fmt.Fprintf(&b, "      -> %s\n", detail)
-		}
-		return strings.TrimRight(b.String(), "\n")
-	}
-
-	exitHost := func(code int) {
-		hostExited = true
-		hostExitCode = code
-		if activeMod != nil {
-			_ = activeMod.CloseWithExitCode(ctx, uint32(code))
-		}
-	}
-	panicHost := func(msg string) {
-		if stepOpen {
-			title := stepTitle
-			sLine := stepStartLine
-			finishStepLine("FAILED")
-			full := formatStepFailure(title, sLine, sLine, "", "", msg)
-			lastErrMsg = full
-			fmt.Fprintln(os.Stderr, full)
-			exitHost(1)
-			return
-		}
-		full := "RuntimeError: " + msg
-		lastErrMsg = full
-		fmt.Fprintln(os.Stderr, full)
-		exitHost(1)
-	}
-
-	stdinReader := bufio.NewReader(os.Stdin)
 	canvas := NewCanvas(800, 600)
 	mixer := NewMixer()
 	defer mixer.StopAll()
@@ -497,651 +456,50 @@ func run(wasmBytes []byte) (exitCode int, lastErrMsg string) {
 	}
 	defer host.Close()
 
-	_, err := rt.NewHostModuleBuilder("env").
-		NewFunctionBuilder().
-		WithFunc(func(_ context.Context, mod api.Module, ptr, length uint32) {
-			s := readWasmString(mod, ptr, length)
-			ioMu.Lock()
-			if stepOpen {
-				fmt.Fprint(os.Stdout, "\n")
-				stepInterrupted = true
-				stepLastLen = 0
-			}
-			fmt.Fprintln(os.Stdout, s)
-			ioMu.Unlock()
-		}).
-		Export("log").
-		NewFunctionBuilder().
-		WithFunc(func(_ context.Context, mod api.Module, val float64, bufPtr, bufCap uint32) uint32 {
-			var s string
-			if math.IsNaN(val) || math.IsInf(val, 0) {
-				s = fmt.Sprintf("%v", val)
-			} else if val == 0 {
-				s = "0"
-			} else if val == math.Trunc(val) {
-				s = strconv.FormatFloat(val, 'f', 0, 64)
-			} else {
-				s = strconv.FormatFloat(val, 'f', -1, 64)
-			}
-			b := []byte(s)
-			if uint32(len(b)) > bufCap {
-				b = b[:bufCap]
-			}
-			if mem := mod.Memory(); mem != nil {
-				_ = mem.Write(bufPtr, b)
-			}
-			return uint32(len(b))
-		}).
-		Export("f64_to_text").
-		NewFunctionBuilder().
-		WithFunc(func(_ context.Context, mod api.Module, ptr, length uint32) {
-			panicHost(readWasmString(mod, ptr, length))
-		}).
-		Export("panic").
-		NewFunctionBuilder().
-		WithFunc(func(_ context.Context, mod api.Module, w, h float64, titlePtr, titleLen uint32, fps float64) {
-			host.OpenScreen(int(math.Round(w)), int(math.Round(h)), readWasmString(mod, titlePtr, titleLen), fps, canvas)
-		}).
-		Export("open_screen").
-		NewFunctionBuilder().
-		WithFunc(func(_ context.Context, mod api.Module, ptr, length uint32) {
-			mem := mod.Memory()
-			if mem == nil {
-				return
-			}
-			buf, ok := mem.Read(ptr, length)
-			if !ok {
-				return
-			}
-			_ = canvas.PresentScene(buf, func(p, l uint32) string {
-				return readWasmString(mod, p, l)
-			})
-			host.PresentIfDirty(canvas)
-		}).
-		Export("present_scene").
-		NewFunctionBuilder().
-		WithFunc(func(_ context.Context, mod api.Module, bgPtr, bgLen uint32) {
-			canvas.Clear(resolveColor(readWasmString(mod, bgPtr, bgLen)))
-		}).
-		Export("clear_screen").
-		NewFunctionBuilder().
-		WithFunc(func(_ context.Context, mod api.Module, ptr, length uint32) {
-			mem := mod.Memory()
-			if mem == nil {
-				return
-			}
-			buf, ok := mem.Read(ptr, length)
-			if !ok {
-				return
-			}
-			_ = canvas.DrawShape(buf, func(p, l uint32) string {
-				return readWasmString(mod, p, l)
-			})
-		}).
-		Export("draw_shape").
-		NewFunctionBuilder().
-		WithFunc(func(ctx context.Context, mod api.Module, outPtr uint32) uint32 {
-			host.PresentIfDirty(canvas)
-			host.PumpEvents()
-			mem := mod.Memory()
-			if mem == nil {
-				return 0
-			}
-			ev, ok := host.PollEvent()
-			if !ok {
-				_ = mem.WriteByte(outPtr, 0)
-				return 0
-			}
-			_ = mem.WriteByte(outPtr, ev.kind)
-			mem.WriteUint64Le(outPtr+8, math.Float64bits(ev.x))
-			mem.WriteUint64Le(outPtr+16, math.Float64bits(ev.y))
-			if ev.key != "" {
-				kPtr, kLen := allocBytes(ctx, mod, []byte(ev.key))
-				mem.WriteUint32Le(outPtr+24, kPtr)
-				mem.WriteUint32Le(outPtr+28, kLen)
-			} else {
-				mem.WriteUint32Le(outPtr+24, 0)
-				mem.WriteUint32Le(outPtr+28, 0)
-			}
-			return 1
-		}).
-		Export("poll_event").
-		NewFunctionBuilder().
-		WithFunc(func(ctx context.Context, mod api.Module, outPtr, maxKeys uint32) uint32 {
-			mem := mod.Memory()
-			if mem == nil {
-				return 0
-			}
-			keys := host.PollKeys(int(maxKeys))
-			for i, k := range keys {
-				kPtr, kLen := allocBytes(ctx, mod, []byte(k))
-				base := outPtr + uint32(i)*8
-				mem.WriteUint32Le(base, kPtr)
-				mem.WriteUint32Le(base+4, kLen)
-			}
-			return uint32(len(keys))
-		}).
-		Export("poll_keys").
-		NewFunctionBuilder().
-		WithFunc(func(low, high int64) int64 {
-			if high < low {
-				low, high = high, low
-			}
-			if low == high {
-				return low
-			}
-			span := uint64(high-low) + 1
-			if span == 0 {
-				return int64(rand.Uint64())
-			}
-			return low + int64(rand.Uint64N(span))
-		}).
-		Export("random_int").
-		NewFunctionBuilder().
-		WithFunc(func(_ context.Context, mod api.Module, notesListPtr uint32, bpm float64, wavePtr, waveLen uint32, volume float64, isForever uint32) {
-			if notesListPtr == 0 {
-				return
-			}
-			elems := readWasmList(mod, notesListPtr)
-			notes := make([]string, len(elems))
-			for i, el := range elems {
-				notes[i] = readWasmPackedText(mod, el)
-			}
-			wave := readWasmString(mod, wavePtr, waveLen)
-			mixer.PlayMelody(notes, bpm, wave, volume, isForever != 0)
-			host.PlayAudio(mixer)
-		}).
-		Export("play_melody").
-		NewFunctionBuilder().
-		WithFunc(func() {
-			mixer.StopMelody()
-		}).
-		Export("stop_melody").
-		NewFunctionBuilder().
-		WithFunc(func(ctx context.Context, mod api.Module, promptPtr, promptLen uint32) uint64 {
-			promptText := readWasmString(mod, promptPtr, promptLen)
-			if promptText != "" {
-				if !strings.HasSuffix(promptText, " ") {
-					promptText += " "
-				}
-				_, _ = os.Stdout.WriteString(promptText)
-			}
-			inputLine, err := stdinReader.ReadString('\n')
-			if err != nil && err != io.EOF {
-				panicHost("Failed to read input: " + err.Error())
-				return 0
-			}
-			if err == io.EOF && inputLine == "" {
-				panicHost("Unexpected end of input (EOF) in 'ask'")
-				return 0
-			}
-			if !utf8.ValidString(inputLine) {
-				panicHost("Input from stdin contains invalid UTF-8 bytes")
-				return 0
-			}
-			res := norm.NFC.String(strings.TrimRight(inputLine, "\r\n"))
-			return allocPackedText(ctx, mod, res)
-		}).
-		Export("ask").
-		NewFunctionBuilder().
-		WithFunc(func(ctx context.Context, mod api.Module, pathPtr, pathLen, mode, outStatusPtr uint32) uint64 {
-			mem := mod.Memory()
-			setErr := func(status uint32, msg string) uint64 {
-				mem.WriteUint32Le(outStatusPtr, status)
-				mem.WriteUint64Le(outStatusPtr+8, allocPackedText(ctx, mod, msg))
-				return 0
-			}
-			pathStr := readWasmString(mod, pathPtr, pathLen)
-			if strings.TrimSpace(pathStr) == "" {
-				return setErr(2, "load requires a non-empty file path")
-			}
-			f, err := os.Open(pathStr)
-			if err != nil {
-				return setErr(1, fmt.Sprintf("Failed to read file %q: %v", pathStr, err))
-			}
-			defer func() { _ = f.Close() }()
-			if info, sErr := f.Stat(); sErr == nil {
-				if info.IsDir() {
-					return setErr(1, fmt.Sprintf("Cannot load %q: path is a directory", pathStr))
-				}
-				if info.Size() > maxFileSize {
-					return setErr(2, fmt.Sprintf("File %q exceeds %d MB limit", pathStr, maxFileSize/(1024*1024)))
-				}
-			}
-			raw, err := io.ReadAll(io.LimitReader(f, maxFileSize+1))
-			if err != nil {
-				return setErr(1, fmt.Sprintf("Failed to read file %q: %v", pathStr, err))
-			}
-			if len(raw) > maxFileSize {
-				return setErr(2, fmt.Sprintf("File %q exceeds %d MB limit", pathStr, maxFileSize/(1024*1024)))
-			}
-			if mode == 1 {
-				elems := make([]uint64, len(raw))
-				for i, b := range raw {
-					elems[i] = math.Float64bits(float64(b))
-				}
-				listPtr := buildWasmList(ctx, mod, elems)
-				mem.WriteUint32Le(outStatusPtr, 0)
-				return uint64(listPtr)
-			}
-			if !utf8.Valid(raw) {
-				return setErr(2, fmt.Sprintf("File %q contains invalid UTF-8 bytes", pathStr))
-			}
-			text := norm.NFC.String(strings.TrimPrefix(string(raw), "\uFEFF"))
-			mem.WriteUint32Le(outStatusPtr, 0)
-			return allocPackedText(ctx, mod, text)
-		}).
-		Export("load_file").
-		NewFunctionBuilder().
-		WithFunc(func(_ context.Context, mod api.Module, pathPtr, pathLen uint32, payload uint64, mode uint32) {
-			pathStr := readWasmString(mod, pathPtr, pathLen)
-			if strings.TrimSpace(pathStr) == "" {
-				panicRuntimeError("save requires a non-empty text file path as first argument")
-			}
-			if mode == 1 {
-				elems := readWasmList(mod, uint32(payload))
-				buf := make([]byte, len(elems))
-				for i, el := range elems {
-					n := math.Float64frombits(el)
-					if math.IsNaN(n) || math.IsInf(n, 0) || math.Trunc(n) != n || n < 0 || n > 255 {
-						panicRuntimeError(fmt.Sprintf("save ... as bytes element %d must be an integer byte in 0..255", i+1))
-					}
-					buf[i] = byte(n)
-				}
-				if err := os.WriteFile(pathStr, buf, 0o644); err != nil {
-					panicRuntimeError(fmt.Sprintf("Failed to save file %q: %v", pathStr, err))
-				}
-				return
-			}
-			str := readWasmPackedText(mod, payload)
-			if !utf8.ValidString(str) {
-				panicRuntimeError("Text passed to save contains invalid UTF-8 bytes")
-			}
-			if err := os.WriteFile(pathStr, []byte(str), 0o644); err != nil {
-				panicRuntimeError(fmt.Sprintf("Failed to save file %q: %v", pathStr, err))
-			}
-		}).
-		Export("save_file").
-		NewFunctionBuilder().
-		WithFunc(func(ctx context.Context, mod api.Module) uint32 {
-			rawArgs := os.Args[1:]
-			elems := make([]uint64, len(rawArgs))
-			for i, a := range rawArgs {
-				if !utf8.ValidString(a) {
-					panicRuntimeError("Command-line argument is not valid UTF-8")
-				}
-				elems[i] = allocPackedText(ctx, mod, norm.NFC.String(a))
-			}
-			return buildWasmList(ctx, mod, elems)
-		}).
-		Export("sys_args").
-		NewFunctionBuilder().
-		WithFunc(func(ctx context.Context, mod api.Module) uint32 {
-			envMap := make(map[string]string)
-			for _, entry := range os.Environ() {
-				k, val, ok := strings.Cut(entry, "=")
-				if !ok || k == "" || !utf8.ValidString(k) || !utf8.ValidString(val) {
-					continue
-				}
-				envMap[norm.NFC.String(k)] = norm.NFC.String(val)
-			}
-			sortedKeys := make([]string, 0, len(envMap))
-			for k := range envMap {
-				sortedKeys = append(sortedKeys, k)
-			}
-			sort.Strings(sortedKeys)
-			keys := make([]uint64, len(sortedKeys))
-			vals := make([]uint64, len(sortedKeys))
-			for i, k := range sortedKeys {
-				keys[i] = allocPackedText(ctx, mod, k)
-				vals[i] = allocPackedText(ctx, mod, envMap[k])
-			}
-			return buildWasmMap(ctx, mod, keys, vals)
-		}).
-		Export("sys_env").
-		NewFunctionBuilder().
-		WithFunc(func(ctx context.Context, mod api.Module, cmdRecPtr, outRepPtr uint32) {
-			mem := mod.Memory()
-			readU64 := func(off uint32) uint64 {
-				v, ok := mem.ReadUint64Le(cmdRecPtr + off)
-				if !ok {
-					panicRuntimeError("system:run command read failed")
-				}
-				return v
-			}
-			readU32 := func(off uint32) uint32 {
-				v, ok := mem.ReadUint32Le(cmdRecPtr + off)
-				if !ok {
-					panicRuntimeError("system:run command read failed")
-				}
-				return v
-			}
-			program := readWasmPackedText(mod, readU64(0))
-			if strings.TrimSpace(program) == "" {
-				panicRuntimeError("system:run requires a non-empty command.program")
-			}
-			argPtrs := readWasmList(mod, readU32(8))
-			cmdArgs := make([]string, len(argPtrs))
-			for i, ap := range argPtrs {
-				cmdArgs[i] = readWasmPackedText(mod, ap)
-			}
-			dir := readWasmPackedText(mod, readU64(16))
-			stdinText := readWasmPackedText(mod, readU64(24))
-			if !utf8.ValidString(stdinText) {
-				panicRuntimeError("system:run command.stdin is not valid UTF-8")
-			}
-			envMapPtr := readU32(32)
-			var mergedEnv []string
-			if envMapPtr != 0 {
-				kListPtr, ok1 := mem.ReadUint32Le(envMapPtr)
-				vListPtr, ok2 := mem.ReadUint32Le(envMapPtr + 4)
-				if !ok1 || !ok2 {
-					panicRuntimeError("system:run command.env read failed")
-				}
-				kElems := readWasmList(mod, kListPtr)
-				vElems := readWasmList(mod, vListPtr)
-				if len(kElems) > 0 {
-					baseEnv := os.Environ()
-					mergedEnv = make([]string, len(baseEnv))
-					copy(mergedEnv, baseEnv)
-					for i := range kElems {
-						kStr := readWasmPackedText(mod, kElems[i])
-						vStr := readWasmPackedText(mod, vElems[i])
-						if kStr == "" || strings.ContainsRune(kStr, '=') || strings.ContainsRune(kStr, 0) {
-							panicRuntimeError(fmt.Sprintf("Invalid environment variable name %q in command.env", kStr))
-						}
-						if strings.ContainsRune(vStr, 0) {
-							panicRuntimeError(fmt.Sprintf("Environment variable %q value contains NUL byte", kStr))
-						}
-						entry := kStr + "=" + vStr
-						replaced := false
-						for j, existing := range mergedEnv {
-							exKey, _, hasEq := strings.Cut(existing, "=")
-							if !hasEq {
-								continue
-							}
-							match := exKey == kStr
-							if runtime.GOOS == "windows" {
-								match = strings.EqualFold(exKey, kStr)
-							}
-							if match {
-								mergedEnv[j] = entry
-								replaced = true
-								break
-							}
-						}
-						if !replaced {
-							mergedEnv = append(mergedEnv, entry)
-						}
-					}
-				}
-			}
-			timeoutSec := math.Float64frombits(readU64(40))
-			if math.IsNaN(timeoutSec) || math.IsInf(timeoutSec, 0) || timeoutSec <= 0 {
-				panicRuntimeError("system:run requires command.timeout > 0")
-			}
-			maxMB := math.Float64frombits(readU64(48))
-			if math.IsNaN(maxMB) || math.IsInf(maxMB, 0) || maxMB <= 0 || maxMB > 512 {
-				panicRuntimeError("system:run requires command.max_mb in (0..512]")
-			}
-			maxBytes := max(int(math.Round(maxMB*1024*1024)), 64)
-			stdoutBuf := newRollingBuffer(maxBytes)
-			stderrBuf := newRollingBuffer(maxBytes)
+	s := newHostState(ctx, canvas, mixer, host, headlessFrames)
+	defer s.stopStepTicker()
 
-			timeoutDur := time.Duration(timeoutSec * float64(time.Second))
-			if timeoutDur <= 0 {
-				timeoutDur = time.Millisecond
-			}
-			runCtx, cancel := context.WithTimeout(ctx, timeoutDur)
-			defer cancel()
-
-			execCmd := exec.CommandContext(runCtx, program, cmdArgs...)
-			if dir != "" {
-				execCmd.Dir = dir
-			}
-			if len(mergedEnv) > 0 {
-				execCmd.Env = mergedEnv
-			}
-			execCmd.Stdin = strings.NewReader(stdinText)
-			execCmd.Stdout = stdoutBuf
-			execCmd.Stderr = stderrBuf
-
-			err := execCmd.Run()
-			code := 0
-			if err != nil {
-				if runCtx.Err() == context.DeadlineExceeded {
-					panicRuntimeError(fmt.Sprintf("system:run timed out after %gs running %q", timeoutSec, program))
-				}
-				var exitErr *exec.ExitError
-				if errors.As(err, &exitErr) && exitErr.ExitCode() >= 0 {
-					code = exitErr.ExitCode()
-				} else {
-					panicRuntimeError(fmt.Sprintf("system:run failed to execute %q: %v", program, err))
-				}
-			}
-			outBytes := stdoutBuf.Bytes()
-			if !utf8.Valid(outBytes) {
-				panicRuntimeError(fmt.Sprintf("system:run stdout from %q is not valid UTF-8", program))
-			}
-			errBytes := stderrBuf.Bytes()
-			if !utf8.Valid(errBytes) {
-				panicRuntimeError(fmt.Sprintf("system:run stderr from %q is not valid UTF-8", program))
-			}
-			mem.WriteUint64Le(outRepPtr, math.Float64bits(float64(code)))
-			mem.WriteUint64Le(outRepPtr+8, allocPackedText(ctx, mod, norm.NFC.String(string(outBytes))))
-			mem.WriteUint64Le(outRepPtr+16, allocPackedText(ctx, mod, norm.NFC.String(string(errBytes))))
-		}).
-		Export("sys_run").
-		NewFunctionBuilder().
-		WithFunc(func(_ context.Context, mod api.Module, pathPtr, pathLen uint32) {
-			pathStr := readWasmString(mod, pathPtr, pathLen)
-			trimmed := strings.TrimSpace(pathStr)
-			if trimmed == "" {
-				panicRuntimeError("system:remove requires a non-empty path")
-			}
-			cleaned := filepath.Clean(pathStr)
-			if pathStr == "." || pathStr == ".." || cleaned == "." || cleaned == ".." {
-				panicRuntimeError(fmt.Sprintf("system:remove refuses unsafe relative path %q", pathStr))
-			}
-			if pathStr == "/" || pathStr == "\\" || (len(trimmed) == 2 && trimmed[1] == ':') {
-				panicRuntimeError(fmt.Sprintf("system:remove refuses root path %q", pathStr))
-			}
-			abs, err := filepath.Abs(pathStr)
-			if err == nil {
-				if filepath.Dir(abs) == abs {
-					panicRuntimeError(fmt.Sprintf("system:remove refuses root path %q", pathStr))
-				}
-				if wd, wdErr := os.Getwd(); wdErr == nil && strings.EqualFold(abs, filepath.Clean(wd)) {
-					panicRuntimeError(fmt.Sprintf("system:remove refuses current working directory %q", pathStr))
-				}
-			}
-			if err := os.RemoveAll(pathStr); err != nil {
-				panicRuntimeError(fmt.Sprintf("system:remove failed for %q: %v", pathStr, err))
-			}
-		}).
-		Export("sys_remove").
-		NewFunctionBuilder().
-		WithFunc(func(code float64) {
-			if math.IsNaN(code) || math.IsInf(code, 0) || math.Trunc(code) != code || code < 0 || code > 255 {
-				panicHost("'system:exit' code must be an integer in 0..255")
-				return
-			}
-			exitHost(int(code))
-		}).
-		Export("sys_exit_code").
-		NewFunctionBuilder().
-		WithFunc(func(_ context.Context, mod api.Module, ptr, length uint32) {
-			msg := readWasmString(mod, ptr, length)
-			if strings.TrimSpace(msg) == "" {
-				panicHost("Exit message cannot be empty; pass a message or 'system:exit system.ok'")
-				return
-			}
-			lastErrMsg = msg
-			fmt.Fprintln(os.Stderr, msg)
-			exitHost(1)
-		}).
-		Export("sys_exit_msg").
-		NewFunctionBuilder().
-		WithFunc(func(ctx context.Context, mod api.Module) uint64 {
-			return allocPackedText(ctx, mod, time.Now().UTC().Format(time.RFC3339))
-		}).
-		Export("sys_now").
-		NewFunctionBuilder().
-		WithFunc(func() float64 {
-			return float64(time.Since(startMono).Microseconds()) / 1000.0
-		}).
-		Export("sys_clock").
-		NewFunctionBuilder().
-		WithFunc(func(_ context.Context, mod api.Module, idx, total, titlePtr, titleLen, startLine uint32) {
-			title := readWasmString(mod, titlePtr, titleLen)
-			stepIdx = idx
-			stepTotal = total
-			stepTitle = title
-			stepStartLine = startLine
-			stepStartTime = time.Now()
-			stepPrefix = fmt.Sprintf("==> [%d/%d] %s ... ", stepIdx, stepTotal, stepTitle)
-			ioMu.Lock()
-			stepOpen = true
-			stepInterrupted = false
-			stepLastLen = 0
-			if isStdoutTTY {
-				fmt.Fprint(os.Stdout, stepPrefix)
-				stepLastLen = len(stepPrefix)
-			}
-			ioMu.Unlock()
-			if isStdoutTTY {
-				stepStopCh = make(chan struct{})
-				stopCh := stepStopCh
-				stepTickWg.Go(func() {
-					ticker := time.NewTicker(100 * time.Millisecond)
-					defer ticker.Stop()
-					for {
-						select {
-						case <-stopCh:
-							return
-						case <-ticker.C:
-							ioMu.Lock()
-							if stepOpen {
-								ms := max(int64(math.Round(float64(time.Since(stepStartTime).Microseconds())/1000.0)), 0)
-								line := fmt.Sprintf("%s(%dms)", stepPrefix, ms)
-								if stepInterrupted {
-									fmt.Fprint(os.Stdout, line)
-									stepInterrupted = false
-									stepLastLen = len(line)
-								} else {
-									pad := ""
-									if len(line) < stepLastLen {
-										pad = strings.Repeat(" ", stepLastLen-len(line))
-									}
-									fmt.Fprintf(os.Stdout, "\r%s%s", line, pad)
-									stepLastLen = len(line)
-								}
-							}
-							ioMu.Unlock()
-						}
-					}
-				})
-			}
-		}).
-		Export("step_begin").
-		NewFunctionBuilder().
-		WithFunc(func() {
-			finishStepLine("ok")
-		}).
-		Export("step_end").
-		NewFunctionBuilder().
-		WithFunc(func(_ context.Context, mod api.Module, failLine, detailPtr, detailLen, stepLinePtr, stepLineLen, failLinePtr, failLineLen uint32) {
-			detail := readWasmString(mod, detailPtr, detailLen)
-			stepLineText := readWasmString(mod, stepLinePtr, stepLineLen)
-			failLineText := readWasmString(mod, failLinePtr, failLineLen)
-			title := stepTitle
-			sLine := stepStartLine
-			finishStepLine("FAILED")
-			full := formatStepFailure(title, sLine, failLine, stepLineText, failLineText, detail)
-			lastErrMsg = full
-			fmt.Fprintln(os.Stderr, full)
-			exitHost(1)
-		}).
-		Export("step_fail").
-		Instantiate(ctx)
-	if err != nil {
-		lastErrMsg = fmt.Sprintf("Failed to instantiate env host module: %v", err)
-		fmt.Fprintln(os.Stderr, lastErrMsg)
-		return 1, lastErrMsg
+	if err := s.registerEnvModule(rt); err != nil {
+		msg := fmt.Sprintf("Failed to instantiate env host module: %v", err)
+		fmt.Fprintln(os.Stderr, msg)
+		return 1, msg
 	}
 
 	mod, err := rt.Instantiate(ctx, wasmBytes)
 	if err != nil {
-		if hostExited {
-			return hostExitCode, lastErrMsg
+		if s.hostExited {
+			return s.hostExitCode, s.lastErrMsg
 		}
-		lastErrMsg = fmt.Sprintf("Failed to instantiate embedded wasm module: %v", err)
-		fmt.Fprintln(os.Stderr, lastErrMsg)
-		return 1, lastErrMsg
+		msg := fmt.Sprintf("Failed to instantiate embedded wasm module: %v", err)
+		fmt.Fprintln(os.Stderr, msg)
+		return 1, msg
 	}
-	activeMod = mod
+	s.activeMod = mod
 
 	initFn := mod.ExportedFunction("ease_init")
 	if initFn == nil {
-		lastErrMsg = "Embedded wasm module missing 'ease_init' export"
-		fmt.Fprintln(os.Stderr, lastErrMsg)
-		return 1, lastErrMsg
+		msg := "Embedded wasm module missing 'ease_init' export"
+		fmt.Fprintln(os.Stderr, msg)
+		return 1, msg
 	}
 	res, err := initFn.Call(ctx)
 	if err != nil {
-		if hostExited {
-			return hostExitCode, lastErrMsg
+		if s.hostExited {
+			return s.hostExitCode, s.lastErrMsg
 		}
-		lastErrMsg = fmt.Sprintf("Execution failed: %v", err)
-		fmt.Fprintln(os.Stderr, lastErrMsg)
-		return 1, lastErrMsg
+		msg := fmt.Sprintf("Execution failed: %v", err)
+		fmt.Fprintln(os.Stderr, msg)
+		return 1, msg
 	}
-	if hostExited {
-		return hostExitCode, lastErrMsg
+	if s.hostExited {
+		return s.hostExitCode, s.lastErrMsg
 	}
 	if len(res) > 0 && res[0] != 0 {
-		stepFn := mod.ExportedFunction("ease_step")
-		for stepFn != nil {
-			frameStart := time.Now()
-			host.PumpEvents()
-			sRes, sErr := stepFn.Call(ctx)
-			if sErr != nil {
-				if hostExited {
-					return hostExitCode, lastErrMsg
-				}
-				lastErrMsg = fmt.Sprintf("Execution failed: %v", sErr)
-				fmt.Fprintln(os.Stderr, lastErrMsg)
-				return 1, lastErrMsg
-			}
-			if hostExited {
-				return hostExitCode, lastErrMsg
-			}
-			host.PresentIfDirty(canvas)
-			if len(sRes) == 0 || sRes[0] == 0 {
-				break
-			}
-			if headlessFrames == 0 {
-				if fps := host.TargetFps(); fps > 0 {
-					frameDur := time.Duration(float64(time.Second) / fps)
-					if elapsed := time.Since(frameStart); elapsed < frameDur {
-						time.Sleep(frameDur - elapsed)
-					}
-				}
-			}
+		if code, msg, done := s.runStepLoop(mod); done {
+			return code, msg
 		}
-	} else if !hostExited && !host.IsOpen() && mixer.HasOnceVoices() {
-		if hh, ok := host.(*headlessPlatformHost); ok {
-			for mixer.HasOnceVoices() {
-				hh.drainAudioBlock()
-			}
-		} else if headlessFrames > 0 {
-			var drainBuf [4096]int16
-			for mixer.HasOnceVoices() {
-				mixer.RenderBlock(drainBuf[:])
-			}
-		} else {
-			mixer.WaitOnceVoices(30 * time.Second)
-		}
+	} else {
+		s.drainAudio()
 	}
 	if hh, ok := host.(*headlessPlatformHost); ok && os.Getenv("EASE_WASM_AUDIO_PEAK") == "1" {
 		hh.drainAudioBlock()

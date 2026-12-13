@@ -8,7 +8,6 @@ type cogBaseline struct {
 // cogBaselines pins legacy functions that currently exceed defaultMaxCog (50) or defaultMaxNest (5).
 // Refactoring a pinned function requires updating or removing its entry here.
 var cogBaselines = map[string]cogBaseline{
-	"cmd/ease-wasm-host/main.go:run":                                                 {cog: 377, nest: 8},
 	"cmd/ease/main.go:cmdServeWithContext":                                           {cog: 55, nest: 4},
 	"cmd/ease/main.go:main":                                                          {cog: 12, nest: 6},
 	"cmd/ease/main.go:runRepl":                                                       {cog: 97, nest: 6},
