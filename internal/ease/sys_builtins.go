@@ -487,3 +487,87 @@ func (ev *Evaluator) execSysRemove(args []Value, line, col int) error {
 	}
 	return nil
 }
+
+func (ev *Evaluator) builtinSysEnv() Value {
+	m := NewMap("text", "text")
+	for _, entry := range ev.programEnv {
+		k, val, ok := strings.Cut(entry, "=")
+		if !ok || k == "" || !utf8.ValidString(k) || !utf8.ValidString(val) {
+			continue
+		}
+		nk := norm.NFC.String(k)
+		nv := norm.NFC.String(val)
+		if m.Contains(nk) {
+			m, _ = m.Update(nk, nv)
+		} else {
+			m, _ = m.Insert(nk, nv)
+		}
+	}
+	return m
+}
+
+func (ev *Evaluator) builtinSysArgs(line, col int) (Value, error) {
+	elems := make([]Value, len(ev.programArgs))
+	for i, a := range ev.programArgs {
+		if !utf8.ValidString(a) {
+			return nil, newError(
+				"RuntimeError",
+				line,
+				col,
+				ev.source,
+				"Command-line argument is not valid UTF-8",
+				"Pass valid UTF-8 command-line arguments.",
+			)
+		}
+		elems[i] = norm.NFC.String(a)
+	}
+	return NewSequence("text", elems...), nil
+}
+
+func (ev *Evaluator) builtinSysExit(args []Value, line, col int) error {
+	if ev.inSwarmWorker {
+		return newError(
+			"RuntimeError",
+			line,
+			col,
+			ev.source,
+			"'system:exit' cannot be used inside 'swarm loop'",
+			"Return an outcome union/record from 'swarm loop' and call 'system:exit' at the top level.",
+		)
+	}
+	switch val := args[0].(type) {
+	case float64:
+		if math.IsNaN(val) || math.IsInf(val, 0) || math.Trunc(val) != val || val < 0 || val > 255 {
+			return newError(
+				"RuntimeError",
+				line,
+				col,
+				ev.source,
+				fmt.Sprintf("Exit code must be an integer in 0..255, got %s", FormatValue(val)),
+				"Pass an integer between 0 and 255 (e.g. 'system:exit system.ok' or 'system:exit 2').",
+			)
+		}
+		return &ExitError{Code: int(val)}
+	case string:
+		if strings.TrimSpace(val) == "" {
+			return newError(
+				"RuntimeError",
+				line,
+				col,
+				ev.source,
+				"Exit message cannot be empty; pass a message or 'system:exit system.ok'",
+				"Provide a descriptive error message or call 'system:exit system.ok'.",
+			)
+		}
+		return &ExitError{Code: 1, Message: val}
+	default:
+		return newError(
+			"TypeError",
+			line,
+			col,
+			ev.source,
+			fmt.Sprintf("'system:exit' expects a number (0..255, e.g. 'system.ok') or a non-empty text message, got %s", TypeName(args[0])),
+			"Example: system:exit system.ok or system:exit \"Missing config\"",
+		)
+	}
+}

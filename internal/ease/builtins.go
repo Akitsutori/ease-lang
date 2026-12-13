@@ -27,1187 +27,407 @@ const maxFileSize = 50 * 1024 * 1024
 var builtinArities = buildBuiltinArities()
 
 func (ev *Evaluator) callBuiltin(name string, args []Value, line, col int) (Value, bool, error) {
+	var v Value
+	var err error
 	switch name {
 	case "ask":
-		if ev.inSwarmWorker {
-			return nil, true, newError(
-				"RuntimeError",
-				line,
-				col,
-				ev.source,
-				"'ask' cannot be used inside 'swarm loop'",
-				"Read interactive input before 'swarm loop', not inside parallel workers.",
-			)
-		}
-		if len(args) != 1 {
-			return nil, true, newError("RuntimeError", line, col, ev.source, "ask requires 1 argument (prompt)", "Example: ask \"Name?\" or ask \"\"")
-		}
-		promptText := FormatValue(args[0])
-		if promptText != "" {
-			if !strings.HasSuffix(promptText, " ") {
-				promptText += " "
-			}
-			fmt.Fprint(ev.out, promptText)
-		}
-		ev.logTrace("line %d: ask (waiting for stdin...)", line)
-		inputLine, err := ev.inReader.ReadString('\n')
-		if err != nil && err != io.EOF {
-			return nil, true, newError("RuntimeError", line, col, ev.source, "Failed to read input: "+err.Error(), "")
-		}
-		if err == io.EOF && inputLine == "" {
-			eofErr := newError(
-				"RuntimeError",
-				line,
-				col,
-				ev.source,
-				"Unexpected end of input (EOF) in 'ask'",
-				"Provide interactive stdin input or handle end-of-input before calling 'ask'.",
-			)
-			eofErr.isAskEOF = true
-			return nil, true, eofErr
-		}
-		if !utf8.ValidString(inputLine) {
-			return nil, true, newError(
-				"RuntimeError",
-				line,
-				col,
-				ev.source,
-				"Input from stdin contains invalid UTF-8 bytes",
-				"Ensure standard input provides valid UTF-8 text.",
-			)
-		}
-		res := norm.NFC.String(strings.TrimRight(inputLine, "\r\n"))
-		ev.logTrace("line %d: ask received %q", line, res)
-		return res, true, nil
-
+		v, err = ev.builtinAsk(args, line, col)
 	case "size":
-		if len(args) != 1 {
-			return nil, true, newError("RuntimeError", line, col, ev.source, "size takes 1 argument", "")
-		}
-		switch v := args[0].(type) {
-		case *SequenceValue:
-			return float64(v.Len()), true, nil
-		case *SetValue:
-			return float64(v.Len()), true, nil
-		case *BagValue:
-			return float64(v.Len()), true, nil
-		case *MapValue:
-			return float64(v.Len()), true, nil
-		case *RawMapValue:
-			return float64(len(v.Order)), true, nil
-		case *GridValue:
-			return float64(v.Len()), true, nil
-		case string:
-			return float64(len([]rune(v))), true, nil
-		default:
-			return nil, true, newError("RuntimeError", line, col, ev.source, fmt.Sprintf("size requires a sequence, set, bag, map, or text, got %s", TypeName(args[0])), "")
-		}
-
+		v, err = ev.builtinSize(args, line, col)
 	case "count":
-		if len(args) != 2 {
-			return nil, true, newError("RuntimeError", line, col, ev.source, "count takes 2 arguments (<bag_or_sequence> <item>)", "Example: count loot \"coin\" or size loot")
-		}
-		switch v := args[0].(type) {
-		case *BagValue:
-			return float64(v.CountOf(args[1])), true, nil
-		case *GridValue:
-			return float64(v.CountOf(args[1])), true, nil
-		case *SequenceValue:
-			n := 0
-			v.ForEach(func(_ int, el Value) bool {
-				if ValuesEqual(el, args[1]) {
-					n++
-				}
-				return true
-			})
-			return float64(n), true, nil
-		case *SetValue:
-			return nil, true, newError("TypeError", line, col, ev.source, "'count' cannot be used on a set", "Use 'contains <set> <item>' to check membership in a set.")
-		default:
-			return nil, true, newError("TypeError", line, col, ev.source, fmt.Sprintf("'count <container> <item>' requires a bag or sequence, got %s", TypeName(args[0])), "Use 'size <value>' for total length, or pass a bag or sequence to 'count <c> <item>'.")
-		}
-
+		v, err = ev.builtinCount(args, line, col)
 	case "type":
 		if len(args) != 1 {
 			return nil, true, newError("RuntimeError", line, col, ev.source, "type() takes 1 argument", "")
 		}
 		return TypeName(args[0]), true, nil
-
 	case "range":
-		if len(args) != 2 {
-			return nil, true, newError("RuntimeError", line, col, ev.source, "range(start, end) takes 2 arguments", "")
-		}
-		s, ok1 := args[0].(float64)
-		e, ok2 := args[1].(float64)
-		if !ok1 || !ok2 {
-			return nil, true, newError("RuntimeError", line, col, ev.source, "range() requires two numbers", "")
-		}
-		startF, endF := math.Trunc(s), math.Trunc(e)
-		if math.Abs(startF) > float64(math.MaxInt64/2) || math.Abs(endF) > float64(math.MaxInt64/2) {
-			return nil, true, newError(
-				"RuntimeError",
-				line,
-				col,
-				ev.source,
-				fmt.Sprintf("range too large (limit %d elements)", maxListSize),
-				fmt.Sprintf("Keep 'range start end' within %d elements.", maxListSize),
-			)
-		}
-		if endF >= startF && (endF-startF+1) > float64(maxListSize) {
-			return nil, true, newError(
-				"RuntimeError",
-				line,
-				col,
-				ev.source,
-				fmt.Sprintf("range too large (limit %d elements)", maxListSize),
-				fmt.Sprintf("Keep 'range start end' within %d elements.", maxListSize),
-			)
-		}
-		start, end := int(startF), int(endF)
-		out := make([]Value, 0, max(0, end-start+1))
-		for i := start; i <= end; i++ {
-			out = append(out, float64(i))
-		}
-		return NewSequence("number", out...), true, nil
-
+		v, err = ev.builtinRange(args, line, col)
 	case "append":
-		if len(args) != 2 {
-			return nil, true, newError("RuntimeError", line, col, ev.source, "append takes 2 arguments", "")
-		}
-		seqVal, ok := args[0].(*SequenceValue)
-		if !ok {
-			return nil, true, newError("TypeError", line, col, ev.source, fmt.Sprintf("append expects a sequence as first argument, got %s", TypeName(args[0])), "")
-		}
-		if seqVal.Len() >= maxListSize {
-			return nil, true, newError(
-				"RuntimeError",
-				line,
-				col,
-				ev.source,
-				fmt.Sprintf("sequence size exceeds limit (%d elements)", maxListSize),
-				fmt.Sprintf("Keep sequences within %d elements.", maxListSize),
-			)
-		}
-		gotType := structuredTypeName(args[1])
-		elemType := seqVal.ElemType
-		if elemType != "" {
-			if !matchesListElemType(args[1], elemType, ev.global) {
-				hint := fmt.Sprintf("This sequence only accepts elements of type %q.", elemType)
-				if _, isSeq := args[1].(*SequenceValue); isSeq && elemType != "sequence" {
-					hint = "Use 'concat seq1 seq2' to combine two sequences; 'append' adds a single item."
-				}
-				return nil, true, newError(
-					"TypeError",
-					line,
-					col,
-					ev.source,
-					fmt.Sprintf("Cannot append %s into sequence of %s", gotType, elemType),
-					hint,
-				)
-			}
-		} else {
-			elemType = gotType
-		}
-		return seqVal.AppendWithType(args[1], elemType), true, nil
-
+		v, err = ev.builtinAppend(args, line, col)
 	case "include":
-		if len(args) != 2 {
-			return nil, true, newError("RuntimeError", line, col, ev.source, "include takes 2 arguments", "")
-		}
-		switch c := args[0].(type) {
-		case *SetValue:
-			elemType := c.ElemType
-			if elemType != "" {
-				if !matchesListElemType(args[1], elemType, ev.global) {
-					return nil, true, newError(
-						"TypeError",
-						line,
-						col,
-						ev.source,
-						fmt.Sprintf("Cannot include %s into set of %s", structuredTypeName(args[1]), elemType),
-						fmt.Sprintf("This set only accepts elements of type %q.", elemType),
-					)
-				}
-			} else {
-				elemType = structuredTypeName(args[1])
-			}
-			res := c.Include(args[1])
-			if res.ElemType == "" && elemType != "" {
-				res = &SetValue{ElemType: elemType, count: res.count, hashSum: res.hashSum, root: res.root}
-			}
-			return res, true, nil
-		case *BagValue:
-			elemType := c.ElemType
-			if elemType != "" {
-				if !matchesListElemType(args[1], elemType, ev.global) {
-					return nil, true, newError(
-						"TypeError",
-						line,
-						col,
-						ev.source,
-						fmt.Sprintf("Cannot include %s into bag of %s", structuredTypeName(args[1]), elemType),
-						fmt.Sprintf("This bag only accepts elements of type %q.", elemType),
-					)
-				}
-			} else {
-				elemType = structuredTypeName(args[1])
-			}
-			res := c.Include(args[1])
-			if res.ElemType == "" && elemType != "" {
-				res = &BagValue{ElemType: elemType, count: res.count, hashSum: res.hashSum, root: res.root}
-			}
-			return res, true, nil
-		default:
-			return nil, true, newError(
-				"TypeError",
-				line,
-				col,
-				ev.source,
-				fmt.Sprintf("include requires a set or bag as first argument, got %s", TypeName(args[0])),
-				"Use 'append <seq> <item>' for sequences.",
-			)
-		}
-
+		v, err = ev.builtinInclude(args, line, col)
 	case "exclude":
-		if len(args) != 2 {
-			return nil, true, newError("RuntimeError", line, col, ev.source, "exclude takes 2 arguments", "")
-		}
-		switch c := args[0].(type) {
-		case *SetValue:
-			res, removed := c.Exclude(args[1])
-			if !removed {
-				return nil, true, newError(
-					"RuntimeError",
-					line,
-					col,
-					ev.source,
-					fmt.Sprintf("Cannot 'exclude' %s from set: element is not present", FormatValue(args[1])),
-					"Check 'if contains <c> <val>' first, or use '<c> where it is not <val>' to filter safely.",
-				)
-			}
-			return res, true, nil
-		case *BagValue:
-			res, removed := c.Exclude(args[1])
-			if !removed {
-				return nil, true, newError(
-					"RuntimeError",
-					line,
-					col,
-					ev.source,
-					fmt.Sprintf("Cannot 'exclude' %s from bag: element is not present", FormatValue(args[1])),
-					"Check 'if contains <c> <val>' first, or use '<c> where it is not <val>' to filter safely.",
-				)
-			}
-			return res, true, nil
-		case *MapValue:
-			if !matchesListElemType(args[1], c.KeyType, ev.global) {
-				return nil, true, newError("TypeError", line, col, ev.source, fmt.Sprintf("Map key expected %s, got %s", c.KeyType, TypeName(args[1])), fmt.Sprintf("Use a key of type %s.", c.KeyType))
-			}
-			res, removed := c.Exclude(args[1])
-			if !removed {
-				return nil, true, newError(
-					"RuntimeError",
-					line,
-					col,
-					ev.source,
-					fmt.Sprintf("Cannot 'exclude' key %s from map: key is not present", FormatValue(args[1])),
-					"Check 'if contains <map> <key>' first.",
-				)
-			}
-			return res, true, nil
-		default:
-			return nil, true, newError(
-				"TypeError",
-				line,
-				col,
-				ev.source,
-				fmt.Sprintf("exclude requires a set, bag, or map as first argument, got %s", TypeName(args[0])),
-				"Pass a set, bag, or map to 'exclude'.",
-			)
-		}
-
+		v, err = ev.builtinExclude(args, line, col)
 	case "insert":
-		if len(args) != 3 {
-			return nil, true, newError("RuntimeError", line, col, ev.source, "insert takes 3 arguments (<map> <key> <val>)", "Example: insert scores \"Ada\" 10")
-		}
-		mv, ok := args[0].(*MapValue)
-		if !ok {
-			return nil, true, newError("TypeError", line, col, ev.source, fmt.Sprintf("'insert' requires a map as first argument, got %s", TypeName(args[0])), "Example: insert scores \"Ada\" 10")
-		}
-		if err := ev.checkNotConditionValue(args[1], line, col); err != nil {
-			return nil, true, err
-		}
-		if err := ev.checkNotConditionValue(args[2], line, col); err != nil {
-			return nil, true, err
-		}
-		if !isHashableRuntimeValue(args[1]) {
-			return nil, true, newError("TypeError", line, col, ev.source, fmt.Sprintf("Map key must be hashable, got %s", TypeName(args[1])), "Use text, number, or hashable records/unions as map keys.")
-		}
-		if !matchesListElemType(args[1], mv.KeyType, ev.global) {
-			return nil, true, newError("TypeError", line, col, ev.source, fmt.Sprintf("Map key expected %s, got %s", mv.KeyType, TypeName(args[1])), fmt.Sprintf("Use a key of type %s.", mv.KeyType))
-		}
-		if !matchesListElemType(args[2], mv.ValType, ev.global) {
-			return nil, true, newError("TypeError", line, col, ev.source, fmt.Sprintf("Map value expected %s, got %s", mv.ValType, TypeName(args[2])), fmt.Sprintf("Use a value of type %s.", mv.ValType))
-		}
-		res, inserted := mv.Insert(args[1], args[2])
-		if !inserted {
-			return nil, true, newError(
-				"RuntimeError",
-				line,
-				col,
-				ev.source,
-				fmt.Sprintf("Key %s already exists in map", FormatValue(args[1])),
-				"Use 'update <map> <key> <val>' to overwrite an existing key.",
-			)
-		}
-		return res, true, nil
-
+		v, err = ev.builtinInsert(args, line, col)
 	case "keys":
-		if len(args) != 1 {
-			return nil, true, newError("RuntimeError", line, col, ev.source, "keys takes 1 argument (<map>)", "Example: keys scores")
-		}
-		mv, ok := args[0].(*MapValue)
-		if !ok {
-			return nil, true, newError("TypeError", line, col, ev.source, fmt.Sprintf("'keys' requires a map, got %s", TypeName(args[0])), "Pass a typed map to 'keys <map>'.")
-		}
-		return mv.Keys(), true, nil
-
+		v, err = ev.builtinKeys(args, line, col)
 	case "merge":
-		if len(args) != 2 {
-			return nil, true, newError("RuntimeError", line, col, ev.source, "merge takes 2 arguments", "")
-		}
-		switch c0 := args[0].(type) {
-		case *SetValue:
-			c1, ok := args[1].(*SetValue)
-			if !ok {
-				return nil, true, newError("TypeError", line, col, ev.source, fmt.Sprintf("Cannot merge set with %s", TypeName(args[1])), "Both arguments to 'merge' must be sets.")
-			}
-			if c0.ElemType != "" && c1.ElemType != "" && c0.ElemType != c1.ElemType {
-				return nil, true, newError("TypeError", line, col, ev.source, fmt.Sprintf("Cannot merge set of %s with set of %s", c0.ElemType, c1.ElemType), "Both sets in 'merge' must have compatible element types.")
-			}
-			elemType := c0.ElemType
-			if elemType == "" {
-				elemType = c1.ElemType
-			}
-			return c0.Merge(c1, elemType), true, nil
-		case *BagValue:
-			c1, ok := args[1].(*BagValue)
-			if !ok {
-				return nil, true, newError("TypeError", line, col, ev.source, fmt.Sprintf("Cannot merge bag with %s", TypeName(args[1])), "Both arguments to 'merge' must be bags.")
-			}
-			if c0.ElemType != "" && c1.ElemType != "" && c0.ElemType != c1.ElemType {
-				return nil, true, newError("TypeError", line, col, ev.source, fmt.Sprintf("Cannot merge bag of %s with bag of %s", c0.ElemType, c1.ElemType), "Both bags in 'merge' must have compatible element types.")
-			}
-			elemType := c0.ElemType
-			if elemType == "" {
-				elemType = c1.ElemType
-			}
-			return c0.Merge(c1, elemType), true, nil
-		case *MapValue:
-			c1, ok := args[1].(*MapValue)
-			if !ok {
-				return nil, true, newError("TypeError", line, col, ev.source, fmt.Sprintf("Cannot merge map with %s", TypeName(args[1])), "Both arguments to 'merge' must be maps.")
-			}
-			if c0.KeyType != c1.KeyType || c0.ValType != c1.ValType {
-				return nil, true, newError("TypeError", line, col, ev.source, fmt.Sprintf("Cannot merge map of %s by %s with map of %s by %s", c0.ValType, c0.KeyType, c1.ValType, c1.KeyType), "Both maps in 'merge' must have identical value and key types.")
-			}
-			res, collidingKey, merged := c0.Merge(c1)
-			if !merged {
-				return nil, true, newError(
-					"RuntimeError",
-					line,
-					col,
-					ev.source,
-					fmt.Sprintf("Cannot merge maps: duplicate key %s", FormatValue(collidingKey)),
-					"Ensure both maps have disjoint keys before calling 'merge'.",
-				)
-			}
-			return res, true, nil
-		default:
-			return nil, true, newError(
-				"TypeError",
-				line,
-				col,
-				ev.source,
-				fmt.Sprintf("merge requires two sets, two bags, or two maps, got %s and %s", TypeName(args[0]), TypeName(args[1])),
-				"Use 'concat <seq1> <seq2>' for sequences.",
-			)
-		}
-
+		v, err = ev.builtinMerge(args, line, col)
 	case "concat":
-		if len(args) != 2 {
-			return nil, true, newError("RuntimeError", line, col, ev.source, "concat takes 2 arguments", "")
-		}
-		leftSeq, ok1 := args[0].(*SequenceValue)
-		rightSeq, ok2 := args[1].(*SequenceValue)
-		if !ok1 || !ok2 {
-			return nil, true, newError(
-				"TypeError",
-				line,
-				col,
-				ev.source,
-				fmt.Sprintf("concat requires two sequences, got %s and %s", TypeName(args[0]), TypeName(args[1])),
-				"Example: concat (sequence 1, 2) (sequence 3, 4)",
-			)
-		}
-		if leftSeq.ElemType != "" && rightSeq.ElemType != "" && leftSeq.ElemType != rightSeq.ElemType {
-			return nil, true, newError(
-				"TypeError",
-				line,
-				col,
-				ev.source,
-				fmt.Sprintf("Cannot concat sequence of %s with sequence of %s", leftSeq.ElemType, rightSeq.ElemType),
-				"Both sequences in 'concat' must have compatible element types.",
-			)
-		}
-		elemType := leftSeq.ElemType
-		if elemType == "" {
-			elemType = rightSeq.ElemType
-		}
-		if elemType != "" && rightSeq.ElemType == "" {
-			var typeErr error
-			rightSeq.ForEach(func(_ int, el Value) bool {
-				if !matchesListElemType(el, elemType, ev.global) {
-					typeErr = newError(
-						"TypeError",
-						line,
-						col,
-						ev.source,
-						fmt.Sprintf("Cannot concat %s into sequence of %s", structuredTypeName(el), elemType),
-						fmt.Sprintf("This sequence only accepts elements of type %q.", elemType),
-					)
-					return false
-				}
-				return true
-			})
-			if typeErr != nil {
-				return nil, true, typeErr
-			}
-		}
-		if leftSeq.Len()+rightSeq.Len() > maxListSize {
-			return nil, true, newError(
-				"RuntimeError",
-				line,
-				col,
-				ev.source,
-				fmt.Sprintf("sequence size exceeds limit (%d elements)", maxListSize),
-				fmt.Sprintf("Keep sequences within %d elements.", maxListSize),
-			)
-		}
-		return leftSeq.Concat(rightSeq, elemType), true, nil
-
+		v, err = ev.builtinConcat(args, line, col)
 	case "put":
-		if len(args) != 2 {
-			return nil, true, newError("RuntimeError", line, col, ev.source, "put takes 2 arguments", "Write: put <inbox> <value>")
-		}
-		ib, ok := args[0].(*InboxValue)
-		if !ok {
-			return nil, true, newError("TypeError", line, col, ev.source, fmt.Sprintf("'put' requires an inbox as first argument, got %s", TypeName(args[0])), "Create an inbox with 'ch = inbox of <type>' first.")
-		}
-		if !matchesListElemType(args[1], ib.ElemType, ev.global) {
-			return nil, true, newError(
-				"TypeError",
-				line,
-				col,
-				ev.source,
-				fmt.Sprintf("Cannot 'put' %s into inbox of %s", structuredTypeName(args[1]), ib.ElemType),
-				fmt.Sprintf("This inbox only accepts values of type %q.", ib.ElemType),
-			)
-		}
-		freezeValueForParallel(args[1], make(map[any]bool))
-		if err := ib.Put(ev.ctx(), args[1], line, col, ev.source); err != nil {
-			return nil, true, err
-		}
-		return nil, true, nil
-
+		err = ev.builtinPut(args, line, col)
 	case "close":
-		if len(args) != 1 {
-			return nil, true, newError("RuntimeError", line, col, ev.source, "close takes 1 argument", "Write: close <inbox>")
-		}
-		ib, ok := args[0].(*InboxValue)
-		if !ok {
-			return nil, true, newError("TypeError", line, col, ev.source, fmt.Sprintf("'close' requires an inbox, got %s", TypeName(args[0])), "Pass an inbox created with 'inbox of <type>'.")
-		}
-		ib.Close()
-		return nil, true, nil
-
+		err = ev.builtinClose(args, line, col)
 	case "sum":
-		if len(args) != 1 {
-			return nil, true, newError("RuntimeError", line, col, ev.source, "sum takes 1 argument", "")
-		}
-		switch c := args[0].(type) {
-		case *SequenceValue:
-			if !isNumericListForEnv(c, ev.global) {
-				return nil, true, newError("TypeError", line, col, ev.source, fmt.Sprintf("sum requires a numeric container, got %s", describeListOrType(args[0])), "Pass a numeric sequence, set, or bag to 'sum'.")
-			}
-			total := 0.0
-			c.ForEach(func(_ int, el Value) bool {
-				total += el.(float64)
-				return true
-			})
-			return total, true, nil
-		case *SetValue:
-			if c.ElemType != "" && !isNumericElemType(c.ElemType, ev.global) {
-				return nil, true, newError("TypeError", line, col, ev.source, fmt.Sprintf("sum requires a set of numbers, got set of %s", c.ElemType), "Pass a numeric set to 'sum'.")
-			}
-			total := 0.0
-			for _, el := range c.ToSortedSlice() {
-				n, ok := el.(float64)
-				if !ok {
-					return nil, true, newError("TypeError", line, col, ev.source, fmt.Sprintf("sum requires a set of numbers, got %s", TypeName(el)), "Pass a numeric set to 'sum'.")
-				}
-				total += n
-			}
-			return total, true, nil
-		case *BagValue:
-			if c.ElemType != "" && !isNumericElemType(c.ElemType, ev.global) {
-				return nil, true, newError("TypeError", line, col, ev.source, fmt.Sprintf("sum requires a bag of numbers, got bag of %s", c.ElemType), "Pass a numeric bag to 'sum'.")
-			}
-			total := 0.0
-			for _, ent := range c.ToSortedEntries() {
-				n, ok := ent.Value.(float64)
-				if !ok {
-					return nil, true, newError("TypeError", line, col, ev.source, fmt.Sprintf("sum requires a bag of numbers, got %s", TypeName(ent.Value)), "Pass a numeric bag to 'sum'.")
-				}
-				total += n * float64(ent.Count)
-			}
-			return total, true, nil
-		case *GridValue:
-			if c.ElemType != "" && !isNumericElemType(c.ElemType, ev.global) {
-				return nil, true, newError("TypeError", line, col, ev.source, fmt.Sprintf("sum requires a grid of numbers, got grid of %s", c.ElemType), "Pass a numeric grid to 'sum'.")
-			}
-			if !isNumericListForEnv(c.Cells, ev.global) {
-				return nil, true, newError("TypeError", line, col, ev.source, "sum requires a grid of numbers", "Pass a numeric grid to 'sum'.")
-			}
-			total := 0.0
-			c.Cells.ForEach(func(_ int, el Value) bool {
-				total += el.(float64)
-				return true
-			})
-			return total, true, nil
-		default:
-			return nil, true, newError(
-				"TypeError",
-				line,
-				col,
-				ev.source,
-				fmt.Sprintf("sum requires a sequence, set, or bag of numbers, got %s", TypeName(args[0])),
-				"Pass a numeric sequence, set, or bag, e.g. sum (sequence 1, 2, 3).",
-			)
-		}
-
+		v, err = ev.builtinSum(args, line, col)
 	case "avg":
-		if len(args) != 1 {
-			return nil, true, newError("RuntimeError", line, col, ev.source, "avg takes 1 argument", "")
-		}
-		switch c := args[0].(type) {
-		case *SequenceValue:
-			if !isNumericListForEnv(c, ev.global) {
-				return nil, true, newError("TypeError", line, col, ev.source, fmt.Sprintf("avg requires a sequence of numbers, got %s", describeListOrType(args[0])), "Pass a non-empty numeric sequence, e.g. avg (sequence 10, 20).")
-			}
-			if c.Len() == 0 {
-				return nil, true, newError("RuntimeError", line, col, ev.source, "Cannot compute average of an empty sequence", "Check 'count xs > 0' before calling 'avg'.")
-			}
-			total := 0.0
-			c.ForEach(func(_ int, el Value) bool {
-				total += el.(float64)
-				return true
-			})
-			return total / float64(c.Len()), true, nil
-		case *SetValue:
-			if c.ElemType != "" && !isNumericElemType(c.ElemType, ev.global) {
-				return nil, true, newError("TypeError", line, col, ev.source, fmt.Sprintf("avg requires a set of numbers, got set of %s", c.ElemType), "Pass a non-empty numeric set to 'avg'.")
-			}
-			if c.Len() == 0 {
-				return nil, true, newError("RuntimeError", line, col, ev.source, "Cannot compute average of an empty set", "Check 'count xs > 0' before calling 'avg'.")
-			}
-			total := 0.0
-			for _, el := range c.ToSortedSlice() {
-				n, ok := el.(float64)
-				if !ok {
-					return nil, true, newError("TypeError", line, col, ev.source, fmt.Sprintf("avg requires a set of numbers, got %s", TypeName(el)), "")
-				}
-				total += n
-			}
-			return total / float64(c.Len()), true, nil
-		case *BagValue:
-			if c.ElemType != "" && !isNumericElemType(c.ElemType, ev.global) {
-				return nil, true, newError("TypeError", line, col, ev.source, fmt.Sprintf("avg requires a bag of numbers, got bag of %s", c.ElemType), "Pass a non-empty numeric bag to 'avg'.")
-			}
-			if c.Len() == 0 {
-				return nil, true, newError("RuntimeError", line, col, ev.source, "Cannot compute average of an empty bag", "Check 'count xs > 0' before calling 'avg'.")
-			}
-			total := 0.0
-			for _, ent := range c.ToSortedEntries() {
-				n, ok := ent.Value.(float64)
-				if !ok {
-					return nil, true, newError("TypeError", line, col, ev.source, fmt.Sprintf("avg requires a bag of numbers, got %s", TypeName(ent.Value)), "")
-				}
-				total += n * float64(ent.Count)
-			}
-			return total / float64(c.Len()), true, nil
-		case *GridValue:
-			if c.ElemType != "" && !isNumericElemType(c.ElemType, ev.global) {
-				return nil, true, newError("TypeError", line, col, ev.source, fmt.Sprintf("avg requires a grid of numbers, got grid of %s", c.ElemType), "Pass a numeric grid to 'avg'.")
-			}
-			if !isNumericListForEnv(c.Cells, ev.global) {
-				return nil, true, newError("TypeError", line, col, ev.source, "avg requires a grid of numbers", "Pass a numeric grid to 'avg'.")
-			}
-			total := 0.0
-			c.Cells.ForEach(func(_ int, el Value) bool {
-				total += el.(float64)
-				return true
-			})
-			return total / float64(c.Len()), true, nil
-		default:
-			return nil, true, newError(
-				"TypeError",
-				line,
-				col,
-				ev.source,
-				fmt.Sprintf("avg requires a sequence, set, or bag of numbers, got %s", TypeName(args[0])),
-				"Pass a non-empty numeric sequence, set, or bag, e.g. avg (sequence 10, 20).",
-			)
-		}
-
+		v, err = ev.builtinAvg(args, line, col)
 	case "sort":
-		if len(args) != 1 {
-			return nil, true, newError("RuntimeError", line, col, ev.source, "sort takes 1 argument", "")
-		}
-		if sv, ok := args[0].(*SetValue); ok {
-			return NewSequence(sv.ElemType, sv.ToSortedSlice()...), true, nil
-		}
-		if bv, ok := args[0].(*BagValue); ok {
-			return NewSequence(bv.ElemType, bv.ToSortedSlice()...), true, nil
-		}
-		if _, isMap := args[0].(*MapValue); isMap {
-			return nil, true, newError(
-				"TypeError",
-				line,
-				col,
-				ev.source,
-				"Cannot sort an unordered map without a 'by' clause",
-				"Sorting a map requires a 'by' clause (e.g. 'sort m by it.value' or 'sort m by -it.value, it.key').",
-			)
-		}
-		lv, ok := args[0].(*SequenceValue)
-		if !ok {
-			return nil, true, newError(
-				"TypeError",
-				line,
-				col,
-				ev.source,
-				fmt.Sprintf("sort requires a sequence, set, or bag, got %s", TypeName(args[0])),
-				"Pass a sequence, set, or bag, e.g. sort (sequence 3, 1, 2).",
-			)
-		}
-		if lv.Len() == 0 {
-			return NewSequence(lv.ElemType), true, nil
-		}
-		if isNumericListForEnv(lv, ev.global) {
-			nums := make([]float64, lv.Len())
-			lv.ForEach(func(i int, el Value) bool {
-				nums[i] = el.(float64)
-				return true
-			})
-			slices.Sort(nums)
-			out := make([]Value, len(nums))
-			for i, n := range nums {
-				out[i] = n
-			}
-			return NewSequence("number", out...), true, nil
-		}
-		if isTextListForEnv(lv, ev.global) {
-			strs := make([]string, lv.Len())
-			lv.ForEach(func(i int, el Value) bool {
-				strs[i] = el.(string)
-				return true
-			})
-			slices.Sort(strs)
-			out := make([]Value, len(strs))
-			for i, s := range strs {
-				out[i] = s
-			}
-			return NewSequence("text", out...), true, nil
-		}
-		return nil, true, newError(
-			"TypeError",
-			line,
-			col,
-			ev.source,
-			fmt.Sprintf("sort requires a homogeneous sequence of numbers or text, got %s", describeListOrType(args[0])),
-			"Only number and text sequences can be sorted directly.",
-		)
-
-	case "abs":
-		if len(args) != 1 {
-			return nil, true, newError("RuntimeError", line, col, ev.source, "abs() takes 1 argument", "")
-		}
-		n, ok := args[0].(float64)
-		if !ok {
-			return nil, true, newError("RuntimeError", line, col, ev.source, "abs() requires a number", "")
-		}
-		return math.Abs(n), true, nil
-
-	case "floor":
-		if len(args) != 1 {
-			return nil, true, newError("RuntimeError", line, col, ev.source, "floor takes 1 argument", "")
-		}
-		n, ok := args[0].(float64)
-		if !ok {
-			return nil, true, newError("TypeError", line, col, ev.source, fmt.Sprintf("floor requires a number, got %s", TypeName(args[0])), "Example: floor 3.7")
-		}
-		return math.Floor(n), true, nil
-
-	case "round":
-		if len(args) != 1 {
-			return nil, true, newError("RuntimeError", line, col, ev.source, "round takes 1 argument", "")
-		}
-		n, ok := args[0].(float64)
-		if !ok {
-			return nil, true, newError("TypeError", line, col, ev.source, fmt.Sprintf("round requires a number, got %s", TypeName(args[0])), "Example: round 3.5")
-		}
-		return math.Round(n), true, nil
-
+		v, err = ev.builtinSort(args, line, col)
+	case "abs", "floor", "round":
+		v, err = ev.builtinMath1(name, args, line, col)
 	case "min", "max":
-		if len(args) != 2 {
-			return nil, true, newError("RuntimeError", line, col, ev.source, fmt.Sprintf("%s() takes 2 arguments", name), "")
-		}
-		a, ok1 := args[0].(float64)
-		b, ok2 := args[1].(float64)
-		if !ok1 || !ok2 {
-			return nil, true, newError("RuntimeError", line, col, ev.source, fmt.Sprintf("%s() requires numbers", name), "")
-		}
-		if name == "min" {
-			return math.Min(a, b), true, nil
-		}
-		return math.Max(a, b), true, nil
-
+		v, err = ev.builtinMinMax(name, args, line, col)
 	case "fields":
-		if len(args) != 1 {
-			return nil, true, newError("RuntimeError", line, col, ev.source, "fields takes 1 argument", "Example: fields player")
-		}
-		if _, ok := args[0].(*MapValue); ok {
-			return nil, true, newError("TypeError", line, col, ev.source, "'fields' cannot be used on a typed map", "Use 'keys <map>' to get the set of keys of a map.")
-		}
-		if mv, ok := args[0].(*RawMapValue); ok {
-			out := make([]Value, len(mv.Order))
-			for i, k := range mv.Order {
-				out[i] = k
-			}
-			return NewSequence("text", out...), true, nil
-		}
-		rec, ok := args[0].(*RecordValue)
-		if !ok {
-			return nil, true, newError("RuntimeError", line, col, ev.source, fmt.Sprintf("fields() requires a 'def' record or map, got %s", TypeName(args[0])), "Define a record with 'def ... end'.")
-		}
-		out := make([]Value, len(rec.Order))
-		for i, k := range rec.Order {
-			out[i] = k
-		}
-		return NewSequence("text", out...), true, nil
-
+		v, err = ev.builtinFields(args, line, col)
 	case "split":
-		if len(args) != 2 {
-			return nil, true, newError("RuntimeError", line, col, ev.source, "split takes 2 arguments", "")
-		}
-		s, ok1 := args[0].(string)
-		sep, ok2 := args[1].(string)
-		if !ok1 || !ok2 {
-			return nil, true, newError("TypeError", line, col, ev.source, fmt.Sprintf("split requires two text arguments, got %s and %s", TypeName(args[0]), TypeName(args[1])), "Example: split \"a,b,c\" \",\"")
-		}
-		parts := strings.Split(s, sep)
-		if len(parts) > maxListSize {
-			return nil, true, newError(
-				"RuntimeError",
-				line,
-				col,
-				ev.source,
-				fmt.Sprintf("split result exceeds sequence limit (%d elements)", maxListSize),
-				fmt.Sprintf("Keep split results within %d elements.", maxListSize),
-			)
-		}
-		out := make([]Value, len(parts))
-		for i, p := range parts {
-			out[i] = p
-		}
-		return NewSequence("text", out...), true, nil
-
+		v, err = ev.builtinSplit(args, line, col)
 	case "join":
-		if len(args) != 2 {
-			return nil, true, newError("RuntimeError", line, col, ev.source, "join takes 2 arguments", "")
-		}
-		lv, ok1 := args[0].(*SequenceValue)
-		sep, ok2 := args[1].(string)
-		if !ok1 || !isTextListForEnv(lv, ev.global) || !ok2 {
-			return nil, true, newError("TypeError", line, col, ev.source, fmt.Sprintf("join requires a sequence of text and a text separator, got %s and %s", describeListOrType(args[0]), TypeName(args[1])), "Example: join (sequence \"a\", \"b\") \"-\"")
-		}
-		strs := make([]string, lv.Len())
-		lv.ForEach(func(i int, el Value) bool {
-			strs[i] = el.(string)
-			return true
-		})
-		return strings.Join(strs, sep), true, nil
-
-	case "trim":
-		if len(args) != 1 {
-			return nil, true, newError("RuntimeError", line, col, ev.source, "trim takes 1 argument", "")
-		}
-		s, ok := args[0].(string)
-		if !ok {
-			return nil, true, newError("TypeError", line, col, ev.source, fmt.Sprintf("trim requires text, got %s", TypeName(args[0])), "Example: trim \"  hello  \"")
-		}
-		return strings.TrimSpace(s), true, nil
-
-	case "upper":
-		if len(args) != 1 {
-			return nil, true, newError("RuntimeError", line, col, ev.source, "upper takes 1 argument", "")
-		}
-		s, ok := args[0].(string)
-		if !ok {
-			return nil, true, newError("TypeError", line, col, ev.source, fmt.Sprintf("upper requires text, got %s", TypeName(args[0])), "Example: upper \"hello\"")
-		}
-		return strings.ToUpper(s), true, nil
-
-	case "lower":
-		if len(args) != 1 {
-			return nil, true, newError("RuntimeError", line, col, ev.source, "lower takes 1 argument", "")
-		}
-		s, ok := args[0].(string)
-		if !ok {
-			return nil, true, newError("TypeError", line, col, ev.source, fmt.Sprintf("lower requires text, got %s", TypeName(args[0])), "Example: lower \"HELLO\"")
-		}
-		return strings.ToLower(s), true, nil
-
+		v, err = ev.builtinJoin(args, line, col)
+	case "trim", "upper", "lower":
+		v, err = ev.builtinText1(name, args, line, col)
 	case "slice":
-		if len(args) != 3 {
-			return nil, true, newError("RuntimeError", line, col, ev.source, "slice takes 3 arguments", "Example: slice items 1 3")
-		}
-		startNum, ok1 := args[1].(float64)
-		endNum, ok2 := args[2].(float64)
-		if !ok1 || !ok2 {
-			return nil, true, newError("TypeError", line, col, ev.source, "slice start and end must be numbers", "Example: slice items 1 3")
-		}
-		if math.IsNaN(startNum) || math.IsInf(startNum, 0) || math.Trunc(startNum) != startNum ||
-			math.IsNaN(endNum) || math.IsInf(endNum, 0) || math.Trunc(endNum) != endNum {
-			return nil, true, newError("RuntimeError", line, col, ev.source, "slice start and end must be whole numbers", "Use 1-based integer indices such as 1, 2, 3.")
-		}
-		clampInclusiveBounds := func(length int) (int, int) {
-			if length == 0 || endNum < 1 || startNum > float64(length) || startNum > endNum {
-				return 0, 0
-			}
-			s := int(startNum)
-			e := int(endNum)
-			if s < 1 {
-				s = 1
-			}
-			if e > length {
-				e = length
-			}
-			if s > e {
-				return 0, 0
-			}
-			return s - 1, e
-		}
-		switch target := args[0].(type) {
-		case *SequenceValue:
-			s, e := clampInclusiveBounds(target.Len())
-			return target.Slice(s, e), true, nil
-		case string:
-			runes := []rune(target)
-			s, e := clampInclusiveBounds(len(runes))
-			return string(runes[s:e]), true, nil
-		default:
-			return nil, true, newError("TypeError", line, col, ev.source, fmt.Sprintf("slice requires a sequence or text, got %s", TypeName(args[0])), "Example: slice \"hello\" 1 4")
-		}
-
+		v, err = ev.builtinSlice(args, line, col)
 	case "replace":
-		if len(args) != 3 {
-			return nil, true, newError("RuntimeError", line, col, ev.source, "replace takes 3 arguments", "")
-		}
-		s, ok1 := args[0].(string)
-		oldStr, ok2 := args[1].(string)
-		newStr, ok3 := args[2].(string)
-		if !ok1 || !ok2 || !ok3 {
-			return nil, true, newError("TypeError", line, col, ev.source, fmt.Sprintf("replace requires three text arguments, got %s, %s, and %s", TypeName(args[0]), TypeName(args[1]), TypeName(args[2])), "Example: replace \"foo bar\" \"foo\" \"baz\"")
-		}
-		if oldStr == "" {
-			return nil, true, newError("RuntimeError", line, col, ev.source, "replace requires a non-empty search text", "Pass a non-empty substring as the second argument to 'replace'.")
-		}
-		return strings.ReplaceAll(s, oldStr, newStr), true, nil
-
+		v, err = ev.builtinReplace(args, line, col)
 	case "contains":
-		if len(args) != 2 {
-			return nil, true, newError("RuntimeError", line, col, ev.source, "contains takes 2 arguments", "")
-		}
-		switch container := args[0].(type) {
-		case string:
-			sub, ok2 := args[1].(string)
-			if !ok2 {
-				return nil, true, newError("TypeError", line, col, ev.source, fmt.Sprintf("contains on text requires a text argument, got %s", TypeName(args[1])), "Example: check contains email \"@example.com\" -> ...")
-			}
-			return strings.Contains(container, sub), true, nil
-		case *SequenceValue:
-			if container.ElemType != "" && !isAtomicListElemType(container.ElemType, ev.global) {
-				return nil, true, newError("TypeError", line, col, ev.source, fmt.Sprintf("Cannot use 'contains' on sequence of %s; 'contains' only supports text or sequences of atomic values", container.ElemType), "Use 'count (xs where it is ...) > 0' to query record sequences.")
-			}
-			if !isAtomicValue(args[1]) {
-				return nil, true, newError("TypeError", line, col, ev.source, fmt.Sprintf("Cannot use 'contains' with non-atomic %s", structuredTypeName(args[1])), "Use 'count (xs where it is ...) > 0' to query record sequences.")
-			}
-			if container.ElemType != "" {
-				if !matchesListElemType(args[1], container.ElemType, ev.global) {
-					if _, isUnion := lookupUnion(ev.global, container.ElemType); isUnion {
-						return nil, true, newError("TypeError", line, col, ev.source, fmt.Sprintf("Value %s is not valid for sequence union %q", formatScalarErrVal(args[1]), container.ElemType), fmt.Sprintf("Provide a valid member of union %s.", container.ElemType))
-					}
-					return nil, true, newError("TypeError", line, col, ev.source, fmt.Sprintf("Cannot check 'contains' for %s in sequence of %s", structuredTypeName(args[1]), container.ElemType), fmt.Sprintf("Provide a value of type %q.", container.ElemType))
-				}
-			} else {
-				var nonAtomicErr error
-				container.ForEach(func(_ int, el Value) bool {
-					if !isAtomicValue(el) {
-						nonAtomicErr = newError("TypeError", line, col, ev.source, "Cannot use 'contains' on sequence containing non-atomic values", "Use 'count (xs where it is ...) > 0' to query record sequences.")
-						return false
-					}
-					return true
-				})
-				if nonAtomicErr != nil {
-					return nil, true, nonAtomicErr
-				}
-			}
-			found := false
-			container.ForEach(func(_ int, el Value) bool {
-				if ValuesEqual(el, args[1]) {
-					found = true
-					return false
-				}
-				return true
-			})
-			return found, true, nil
-		case *SetValue:
-			return container.Contains(args[1]), true, nil
-		case *BagValue:
-			return container.Contains(args[1]), true, nil
-		case *MapValue:
-			return container.Contains(args[1]), true, nil
-		case *GridValue:
-			return container.Contains(args[1]), true, nil
-		default:
-			return nil, true, newError("TypeError", line, col, ev.source, fmt.Sprintf("contains requires text or a list of atomic values, got %s", TypeName(args[0])), "Example: check contains roles \"admin\" -> ...")
-		}
-
+		v, err = ev.builtinContains(args, line, col)
 	case "load":
-		if len(args) != 1 {
-			return nil, true, newError("RuntimeError", line, col, ev.source, "load takes 1 argument (file path)", "")
-		}
-		pathStr, ok := args[0].(string)
-		if !ok {
-			return nil, true, newError("TypeError", line, col, ev.source, fmt.Sprintf("load requires a text file path, got %s", TypeName(args[0])), "Example: load \"./notes.txt\"")
-		}
-		val, err := ev.evalLoad(pathStr, "text", line, col)
-		if err != nil {
-			return nil, true, err
-		}
-		return val, true, nil
-
+		v, err = ev.builtinLoad(args, line, col)
 	case "save":
-		if len(args) != 2 {
-			return nil, true, newError("RuntimeError", line, col, ev.source, "save takes 2 arguments (path, data)", "")
-		}
-		pathStr, ok := args[0].(string)
-		if !ok || strings.TrimSpace(pathStr) == "" {
-			return nil, true, newError("TypeError", line, col, ev.source, "save requires a non-empty text file path as first argument", "Example: save \"./out.txt\" content")
-		}
-		if err := ev.evalSave(pathStr, args[1], "", ev.global, line, col); err != nil {
-			return nil, true, err
-		}
-		return nil, true, nil
-
+		err = ev.builtinSave(args, line, col)
 	case "http_call":
-		if len(args) != 1 {
-			return nil, true, newError("RuntimeError", line, col, ev.source, "http_call takes 1 argument (http_request)", "")
-		}
-		reqRec, ok := args[0].(*RecordValue)
-		if !ok {
-			return nil, true, newError("RuntimeError", line, col, ev.source, fmt.Sprintf("http_call requires an http_request record, got %s", TypeName(args[0])), "")
-		}
-		resRec, err := ev.execHTTPCall(reqRec, line, col)
-		if err != nil {
-			return nil, true, err
-		}
-		return resRec, true, nil
-
+		v, err = ev.builtinHTTPCall(args, line, col)
 	case "screen_open":
 		if len(args) != 2 {
 			return nil, true, newError("RuntimeError", line, col, ev.source, "screen_open takes 2 arguments (screen, events)", "")
 		}
-		err := ev.execScreenOpen(args, line, col)
-		return nil, true, err
-
+		err = ev.execScreenOpen(args, line, col)
 	case "screen_present":
 		if len(args) != 2 {
 			return nil, true, newError("RuntimeError", line, col, ev.source, "screen_present takes 2 arguments (screen, scene)", "")
 		}
-		v, err := ev.execScreenPresent(args, line, col)
-		return v, true, err
-
+		v, err = ev.execScreenPresent(args, line, col)
 	case "screen_clear":
 		if len(args) != 2 {
 			return nil, true, newError("RuntimeError", line, col, ev.source, "screen_clear takes 2 arguments (screen, color)", "")
 		}
-		err := ev.execScreenClear(args, line, col)
-		return nil, true, err
-
+		err = ev.execScreenClear(args, line, col)
 	case "screen_draw":
 		if len(args) != 2 {
 			return nil, true, newError("RuntimeError", line, col, ev.source, "screen_draw takes 2 arguments (screen, drawable_or_list)", "")
 		}
-		err := ev.execScreenDraw(args, line, col)
-		return nil, true, err
-
+		err = ev.execScreenDraw(args, line, col)
 	case "screen_show":
 		if len(args) != 1 {
 			return nil, true, newError("RuntimeError", line, col, ev.source, "screen_show takes 1 argument (screen)", "")
 		}
-		v, err := ev.execScreenShow(args, line, col)
-		return v, true, err
-
+		v, err = ev.execScreenShow(args, line, col)
 	case "net_serve_http":
-		v, err := ev.execNetServeHTTP(args, line, col)
-		return v, true, err
-
+		v, err = ev.execNetServeHTTP(args, line, col)
 	case "net_reply_text":
-		v, err := ev.execNetReplyText(args, line, col)
-		return v, true, err
-
+		v, err = ev.execNetReplyText(args, line, col)
 	case "net_reply_json":
-		v, err := ev.execNetReplyJSON(args, line, col)
-		return v, true, err
-
+		v, err = ev.execNetReplyJSON(args, line, col)
 	case "net_serve_tcp":
-		v, err := ev.execNetServeTCP(args, line, col)
-		return v, true, err
-
+		v, err = ev.execNetServeTCP(args, line, col)
 	case "net_send":
-		err := ev.execNetSend(args, line, col)
-		return nil, true, err
-
+		err = ev.execNetSend(args, line, col)
 	case "rand_roll":
-		v, err := ev.execRandRoll(args, line, col)
-		return v, true, err
-
+		v, err = ev.execRandRoll(args, line, col)
 	case "rand_pick":
-		v, err := ev.execRandPick(args, line, col)
-		return v, true, err
-
+		v, err = ev.execRandPick(args, line, col)
 	case "rand_shuffle":
-		v, err := ev.execRandShuffle(args, line, col)
-		return v, true, err
-
+		v, err = ev.execRandShuffle(args, line, col)
 	case "synth_play":
-		v, err := ev.execSynthPlay(args, line, col)
-		return v, true, err
-
+		v, err = ev.execSynthPlay(args, line, col)
 	case "synth_stop":
 		ev.execSynthStop()
-		return nil, true, nil
-
 	case "sys_run":
-		v, err := ev.execSysRun(args, line, col)
-		return v, true, err
-
+		v, err = ev.execSysRun(args, line, col)
 	case "sys_remove":
-		err := ev.execSysRemove(args, line, col)
-		return nil, true, err
-
+		err = ev.execSysRemove(args, line, col)
 	case "sys_now":
-		return ev.execSysNow(), true, nil
-
+		v = ev.execSysNow()
 	case "sys_clock":
-		return ev.execSysClock(), true, nil
-
+		v = ev.execSysClock()
 	case "sys_env":
-		m := NewMap("text", "text")
-		for _, entry := range ev.programEnv {
-			k, val, ok := strings.Cut(entry, "=")
-			if !ok || k == "" || !utf8.ValidString(k) || !utf8.ValidString(val) {
-				continue
-			}
-			nk := norm.NFC.String(k)
-			nv := norm.NFC.String(val)
-			if m.Contains(nk) {
-				m, _ = m.Update(nk, nv)
-			} else {
-				m, _ = m.Insert(nk, nv)
-			}
-		}
-		return m, true, nil
-
+		v = ev.builtinSysEnv()
 	case "sys_args":
-		elems := make([]Value, len(ev.programArgs))
-		for i, a := range ev.programArgs {
-			if !utf8.ValidString(a) {
-				return nil, true, newError(
-					"RuntimeError",
-					line,
-					col,
-					ev.source,
-					"Command-line argument is not valid UTF-8",
-					"Pass valid UTF-8 command-line arguments.",
-				)
-			}
-			elems[i] = norm.NFC.String(a)
-		}
-		return NewSequence("text", elems...), true, nil
-
+		v, err = ev.builtinSysArgs(line, col)
 	case "sys_exit":
-		if ev.inSwarmWorker {
-			return nil, true, newError(
-				"RuntimeError",
-				line,
-				col,
-				ev.source,
-				"'system:exit' cannot be used inside 'swarm loop'",
-				"Return an outcome union/record from 'swarm loop' and call 'system:exit' at the top level.",
-			)
+		err = ev.builtinSysExit(args, line, col)
+	default:
+		return nil, false, nil
+	}
+	return v, true, err
+}
+
+func (ev *Evaluator) builtinAsk(args []Value, line, col int) (Value, error) {
+	if ev.inSwarmWorker {
+		return nil, newError(
+			"RuntimeError",
+			line,
+			col,
+			ev.source,
+			"'ask' cannot be used inside 'swarm loop'",
+			"Read interactive input before 'swarm loop', not inside parallel workers.",
+		)
+	}
+	if len(args) != 1 {
+		return nil, newError("RuntimeError", line, col, ev.source, "ask requires 1 argument (prompt)", "Example: ask \"Name?\" or ask \"\"")
+	}
+	promptText := FormatValue(args[0])
+	if promptText != "" {
+		if !strings.HasSuffix(promptText, " ") {
+			promptText += " "
 		}
-		switch val := args[0].(type) {
-		case float64:
-			if math.IsNaN(val) || math.IsInf(val, 0) || math.Trunc(val) != val || val < 0 || val > 255 {
-				return nil, true, newError(
-					"RuntimeError",
-					line,
-					col,
-					ev.source,
-					fmt.Sprintf("Exit code must be an integer in 0..255, got %s", FormatValue(val)),
-					"Pass an integer between 0 and 255 (e.g. 'system:exit system.ok' or 'system:exit 2').",
-				)
-			}
-			return nil, true, &ExitError{Code: int(val)}
-		case string:
-			if strings.TrimSpace(val) == "" {
-				return nil, true, newError(
-					"RuntimeError",
-					line,
-					col,
-					ev.source,
-					"Exit message cannot be empty; pass a message or 'system:exit system.ok'",
-					"Provide a descriptive error message or call 'system:exit system.ok'.",
-				)
-			}
-			return nil, true, &ExitError{Code: 1, Message: val}
+		fmt.Fprint(ev.out, promptText)
+	}
+	ev.logTrace("line %d: ask (waiting for stdin...)", line)
+	inputLine, err := ev.inReader.ReadString('\n')
+	if err != nil && err != io.EOF {
+		return nil, newError("RuntimeError", line, col, ev.source, "Failed to read input: "+err.Error(), "")
+	}
+	if err == io.EOF && inputLine == "" {
+		eofErr := newError(
+			"RuntimeError",
+			line,
+			col,
+			ev.source,
+			"Unexpected end of input (EOF) in 'ask'",
+			"Provide interactive stdin input or handle end-of-input before calling 'ask'.",
+		)
+		eofErr.isAskEOF = true
+		return nil, eofErr
+	}
+	if !utf8.ValidString(inputLine) {
+		return nil, newError(
+			"RuntimeError",
+			line,
+			col,
+			ev.source,
+			"Input from stdin contains invalid UTF-8 bytes",
+			"Ensure standard input provides valid UTF-8 text.",
+		)
+	}
+	res := norm.NFC.String(strings.TrimRight(inputLine, "\r\n"))
+	ev.logTrace("line %d: ask received %q", line, res)
+	return res, nil
+}
+
+func (ev *Evaluator) builtinMath1(name string, args []Value, line, col int) (Value, error) {
+	if len(args) != 1 {
+		if name == "abs" {
+			return nil, newError("RuntimeError", line, col, ev.source, "abs() takes 1 argument", "")
+		}
+		return nil, newError("RuntimeError", line, col, ev.source, name+" takes 1 argument", "")
+	}
+	n, ok := args[0].(float64)
+	if !ok {
+		switch name {
+		case "abs":
+			return nil, newError("RuntimeError", line, col, ev.source, "abs() requires a number", "")
+		case "floor":
+			return nil, newError("TypeError", line, col, ev.source, fmt.Sprintf("floor requires a number, got %s", TypeName(args[0])), "Example: floor 3.7")
 		default:
-			return nil, true, newError(
-				"TypeError",
-				line,
-				col,
-				ev.source,
-				fmt.Sprintf("'system:exit' expects a number (0..255, e.g. 'system.ok') or a non-empty text message, got %s", TypeName(args[0])),
-				"Example: system:exit system.ok or system:exit \"Missing config\"",
-			)
+			return nil, newError("TypeError", line, col, ev.source, fmt.Sprintf("round requires a number, got %s", TypeName(args[0])), "Example: round 3.5")
 		}
 	}
+	switch name {
+	case "abs":
+		return math.Abs(n), nil
+	case "floor":
+		return math.Floor(n), nil
+	default:
+		return math.Round(n), nil
+	}
+}
 
-	return nil, false, nil
+func (ev *Evaluator) builtinMinMax(name string, args []Value, line, col int) (Value, error) {
+	if len(args) != 2 {
+		return nil, newError("RuntimeError", line, col, ev.source, fmt.Sprintf("%s() takes 2 arguments", name), "")
+	}
+	a, ok1 := args[0].(float64)
+	b, ok2 := args[1].(float64)
+	if !ok1 || !ok2 {
+		return nil, newError("RuntimeError", line, col, ev.source, fmt.Sprintf("%s() requires numbers", name), "")
+	}
+	if name == "min" {
+		return math.Min(a, b), nil
+	}
+	return math.Max(a, b), nil
+}
+
+func (ev *Evaluator) builtinFields(args []Value, line, col int) (Value, error) {
+	if len(args) != 1 {
+		return nil, newError("RuntimeError", line, col, ev.source, "fields takes 1 argument", "Example: fields player")
+	}
+	if _, ok := args[0].(*MapValue); ok {
+		return nil, newError("TypeError", line, col, ev.source, "'fields' cannot be used on a typed map", "Use 'keys <map>' to get the set of keys of a map.")
+	}
+	if mv, ok := args[0].(*RawMapValue); ok {
+		out := make([]Value, len(mv.Order))
+		for i, k := range mv.Order {
+			out[i] = k
+		}
+		return NewSequence("text", out...), nil
+	}
+	rec, ok := args[0].(*RecordValue)
+	if !ok {
+		return nil, newError("RuntimeError", line, col, ev.source, fmt.Sprintf("fields() requires a 'def' record or map, got %s", TypeName(args[0])), "Define a record with 'def ... end'.")
+	}
+	out := make([]Value, len(rec.Order))
+	for i, k := range rec.Order {
+		out[i] = k
+	}
+	return NewSequence("text", out...), nil
+}
+
+func (ev *Evaluator) builtinSplit(args []Value, line, col int) (Value, error) {
+	if len(args) != 2 {
+		return nil, newError("RuntimeError", line, col, ev.source, "split takes 2 arguments", "")
+	}
+	s, ok1 := args[0].(string)
+	sep, ok2 := args[1].(string)
+	if !ok1 || !ok2 {
+		return nil, newError("TypeError", line, col, ev.source, fmt.Sprintf("split requires two text arguments, got %s and %s", TypeName(args[0]), TypeName(args[1])), "Example: split \"a,b,c\" \",\"")
+	}
+	parts := strings.Split(s, sep)
+	if len(parts) > maxListSize {
+		return nil, newError(
+			"RuntimeError",
+			line,
+			col,
+			ev.source,
+			fmt.Sprintf("split result exceeds sequence limit (%d elements)", maxListSize),
+			fmt.Sprintf("Keep split results within %d elements.", maxListSize),
+		)
+	}
+	out := make([]Value, len(parts))
+	for i, p := range parts {
+		out[i] = p
+	}
+	return NewSequence("text", out...), nil
+}
+
+func (ev *Evaluator) builtinJoin(args []Value, line, col int) (Value, error) {
+	if len(args) != 2 {
+		return nil, newError("RuntimeError", line, col, ev.source, "join takes 2 arguments", "")
+	}
+	lv, ok1 := args[0].(*SequenceValue)
+	sep, ok2 := args[1].(string)
+	if !ok1 || !isTextListForEnv(lv, ev.global) || !ok2 {
+		return nil, newError("TypeError", line, col, ev.source, fmt.Sprintf("join requires a sequence of text and a text separator, got %s and %s", describeListOrType(args[0]), TypeName(args[1])), "Example: join (sequence \"a\", \"b\") \"-\"")
+	}
+	strs := make([]string, lv.Len())
+	lv.ForEach(func(i int, el Value) bool {
+		strs[i] = el.(string)
+		return true
+	})
+	return strings.Join(strs, sep), nil
+}
+
+func (ev *Evaluator) builtinText1(name string, args []Value, line, col int) (Value, error) {
+	if len(args) != 1 {
+		return nil, newError("RuntimeError", line, col, ev.source, name+" takes 1 argument", "")
+	}
+	s, ok := args[0].(string)
+	if !ok {
+		hints := map[string]string{
+			"trim":  "Example: trim \"  hello  \"",
+			"upper": "Example: upper \"hello\"",
+			"lower": "Example: lower \"HELLO\"",
+		}
+		return nil, newError("TypeError", line, col, ev.source, fmt.Sprintf("%s requires text, got %s", name, TypeName(args[0])), hints[name])
+	}
+	switch name {
+	case "trim":
+		return strings.TrimSpace(s), nil
+	case "upper":
+		return strings.ToUpper(s), nil
+	default:
+		return strings.ToLower(s), nil
+	}
+}
+
+func (ev *Evaluator) builtinSlice(args []Value, line, col int) (Value, error) {
+	if len(args) != 3 {
+		return nil, newError("RuntimeError", line, col, ev.source, "slice takes 3 arguments", "Example: slice items 1 3")
+	}
+	startNum, ok1 := args[1].(float64)
+	endNum, ok2 := args[2].(float64)
+	if !ok1 || !ok2 {
+		return nil, newError("TypeError", line, col, ev.source, "slice start and end must be numbers", "Example: slice items 1 3")
+	}
+	if math.IsNaN(startNum) || math.IsInf(startNum, 0) || math.Trunc(startNum) != startNum ||
+		math.IsNaN(endNum) || math.IsInf(endNum, 0) || math.Trunc(endNum) != endNum {
+		return nil, newError("RuntimeError", line, col, ev.source, "slice start and end must be whole numbers", "Use 1-based integer indices such as 1, 2, 3.")
+	}
+	clampInclusiveBounds := func(length int) (int, int) {
+		if length == 0 || endNum < 1 || startNum > float64(length) || startNum > endNum {
+			return 0, 0
+		}
+		s := max(1, int(startNum))
+		e := min(length, int(endNum))
+		if s > e {
+			return 0, 0
+		}
+		return s - 1, e
+	}
+	switch target := args[0].(type) {
+	case *SequenceValue:
+		s, e := clampInclusiveBounds(target.Len())
+		return target.Slice(s, e), nil
+	case string:
+		runes := []rune(target)
+		s, e := clampInclusiveBounds(len(runes))
+		return string(runes[s:e]), nil
+	default:
+		return nil, newError("TypeError", line, col, ev.source, fmt.Sprintf("slice requires a sequence or text, got %s", TypeName(args[0])), "Example: slice \"hello\" 1 4")
+	}
+}
+
+func (ev *Evaluator) builtinReplace(args []Value, line, col int) (Value, error) {
+	if len(args) != 3 {
+		return nil, newError("RuntimeError", line, col, ev.source, "replace takes 3 arguments", "")
+	}
+	s, ok1 := args[0].(string)
+	oldStr, ok2 := args[1].(string)
+	newStr, ok3 := args[2].(string)
+	if !ok1 || !ok2 || !ok3 {
+		return nil, newError("TypeError", line, col, ev.source, fmt.Sprintf("replace requires three text arguments, got %s, %s, and %s", TypeName(args[0]), TypeName(args[1]), TypeName(args[2])), "Example: replace \"foo bar\" \"foo\" \"baz\"")
+	}
+	if oldStr == "" {
+		return nil, newError("RuntimeError", line, col, ev.source, "replace requires a non-empty search text", "Pass a non-empty substring as the second argument to 'replace'.")
+	}
+	return strings.ReplaceAll(s, oldStr, newStr), nil
+}
+
+func (ev *Evaluator) builtinLoad(args []Value, line, col int) (Value, error) {
+	if len(args) != 1 {
+		return nil, newError("RuntimeError", line, col, ev.source, "load takes 1 argument (file path)", "")
+	}
+	pathStr, ok := args[0].(string)
+	if !ok {
+		return nil, newError("TypeError", line, col, ev.source, fmt.Sprintf("load requires a text file path, got %s", TypeName(args[0])), "Example: load \"./notes.txt\"")
+	}
+	return ev.evalLoad(pathStr, "text", line, col)
+}
+
+func (ev *Evaluator) builtinSave(args []Value, line, col int) error {
+	if len(args) != 2 {
+		return newError("RuntimeError", line, col, ev.source, "save takes 2 arguments (path, data)", "")
+	}
+	pathStr, ok := args[0].(string)
+	if !ok || strings.TrimSpace(pathStr) == "" {
+		return newError("TypeError", line, col, ev.source, "save requires a non-empty text file path as first argument", "Example: save \"./out.txt\" content")
+	}
+	return ev.evalSave(pathStr, args[1], "", ev.global, line, col)
+}
+
+func (ev *Evaluator) builtinHTTPCall(args []Value, line, col int) (Value, error) {
+	if len(args) != 1 {
+		return nil, newError("RuntimeError", line, col, ev.source, "http_call takes 1 argument (http_request)", "")
+	}
+	reqRec, ok := args[0].(*RecordValue)
+	if !ok {
+		return nil, newError("RuntimeError", line, col, ev.source, fmt.Sprintf("http_call requires an http_request record, got %s", TypeName(args[0])), "")
+	}
+	return ev.execHTTPCall(reqRec, line, col)
 }
 
 func (ev *Evaluator) newHTTPResponseRecord(status float64, headers *MapValue, body, errMsg string) *RecordValue {

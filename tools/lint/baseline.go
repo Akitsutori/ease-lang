@@ -12,7 +12,6 @@ var cogBaselines = map[string]cogBaseline{
 	"cmd/ease/main.go:cmdServeWithContext":                                           {cog: 55, nest: 4},
 	"cmd/ease/main.go:main":                                                          {cog: 12, nest: 6},
 	"cmd/ease/main.go:runRepl":                                                       {cog: 97, nest: 6},
-	"internal/ease/builtins.go:(*Evaluator).callBuiltin":                             {cog: 496, nest: 5},
 	"internal/ease/cast.go:(*Evaluator).castListValue":                               {cog: 74, nest: 6},
 	"internal/ease/cast.go:(*Evaluator).castValue":                                   {cog: 53, nest: 3},
 	"internal/ease/cast.go:(*Evaluator).formatCSVValue":                              {cog: 108, nest: 5},
