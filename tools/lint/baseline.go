@@ -71,7 +71,6 @@ var cogBaselines = map[string]cogBaseline{
 	"internal/ease/values.go:FormatValue":                                            {cog: 79, nest: 4},
 	"internal/ease/wasm_bundle.go:CanCompileToWasmExe":                               {cog: 133, nest: 5},
 	"internal/ease/wasm_codegen.go:(*wasmCompiler).emitStmt":                         {cog: 93, nest: 5},
-	"internal/ease/wasm_codegen_domains.go:(*wasmCompiler).emitCastExpr":             {cog: 246, nest: 7},
 	"internal/ease/wasm_codegen_match.go:(*wasmCompiler).encodeMatchPattern":         {cog: 63, nest: 6},
 	"internal/ease/wasm_codegen_ops.go:(*wasmCompiler).emitBinaryExpr":               {cog: 187, nest: 7},
 	"internal/ease/wasm_codegen_ops.go:(*wasmCompiler).emitLookupExpr":               {cog: 66, nest: 3},
