@@ -1718,156 +1718,29 @@ func walkAllExprs(prog *Program, fn func(Expr)) {
 }
 
 func walkStmtsAndExprs(stmts []Stmt, onStmt func(Stmt), onExpr func(Expr)) {
-	for _, st := range stmts {
-		if onStmt != nil {
+	var stmtCB func(Stmt) bool
+	if onStmt != nil {
+		stmtCB = func(st Stmt) bool {
 			onStmt(st)
-		}
-		switch s := st.(type) {
-		case *ConstDeclStmt:
-			walkExprTree(s.Value, onExpr)
-		case *AssignStmt:
-			walkExprTree(s.Value, onExpr)
-		case *SayStmt:
-			walkExprTree(s.Value, onExpr)
-		case *ExprStmt:
-			walkExprTree(s.Expression, onExpr)
-		case *ReturnStmt:
-			walkExprTree(s.Value, onExpr)
-		case *SpawnStmt:
-			if s.Call != nil {
-				walkExprTree(s.Call, onExpr)
-			}
-		case *LoopStmt:
-			walkExprTree(s.Iterable, onExpr)
-			walkStmtsAndExprs(s.Body, onStmt, onExpr)
-		case *TakeStmt:
-			walkExprTree(s.Inbox, onExpr)
-			walkStmtsAndExprs(s.Body, onStmt, onExpr)
-		case *CheckGuardStmt:
-			walkExprTree(s.Cond, onExpr)
-			for _, r := range s.Rules {
-				walkExprTree(r.Cond, onExpr)
-				if r.Action != nil {
-					walkStmtsAndExprs([]Stmt{r.Action}, onStmt, onExpr)
-				}
-			}
-			walkStmtsAndExprs(s.Body, onStmt, onExpr)
-			walkStmtsAndExprs(s.ElseBody, onStmt, onExpr)
-		case *MatchStmt:
-			walkExprTree(s.Target, onExpr)
-			for _, arm := range s.Arms {
-				if arm.Action != nil {
-					walkStmtsAndExprs([]Stmt{arm.Action}, onStmt, onExpr)
-				}
-				walkStmtsAndExprs(arm.Body, onStmt, onExpr)
-			}
-			walkStmtsAndExprs(s.ElseBody, onStmt, onExpr)
-		case *CheckIsStmt:
-			walkExprTree(s.Actual, onExpr)
-			walkExprTree(s.Expected, onExpr)
-		case *CheckIsNotStmt:
-			walkExprTree(s.Actual, onExpr)
-			walkExprTree(s.Unexpected, onExpr)
-		case *CheckCondStmt:
-			walkExprTree(s.Condition, onExpr)
-		case *CheckIsErrorStmt:
-			walkExprTree(s.Expression, onExpr)
-		case *StepBlock:
-			walkStmtsAndExprs(s.Body, onStmt, onExpr)
+			return true
 		}
 	}
+	var exprCB func(Expr) bool
+	if onExpr != nil {
+		exprCB = func(e Expr) bool {
+			onExpr(e)
+			return true
+		}
+	}
+	walkStmts(stmts, stmtCB, exprCB)
 }
 
 func walkExprTree(e Expr, onExpr func(Expr)) {
 	if e == nil || onExpr == nil {
 		return
 	}
-	onExpr(e)
-	switch ex := e.(type) {
-	case *UnaryExpr:
-		walkExprTree(ex.Right, onExpr)
-	case *BinaryExpr:
-		walkExprTree(ex.Left, onExpr)
-		walkExprTree(ex.Right, onExpr)
-	case *CallExpr:
-		for _, a := range ex.Args {
-			walkExprTree(a, onExpr)
-		}
-	case *FieldExpr:
-		walkExprTree(ex.Target, onExpr)
-	case *LookupExpr:
-		walkExprTree(ex.Target, onExpr)
-		walkExprTree(ex.Index, onExpr)
-		walkExprTree(ex.Index2, onExpr)
-		walkExprTree(ex.Fallback, onExpr)
-	case *GridExpr:
-		walkExprTree(ex.WidthExpr, onExpr)
-		walkExprTree(ex.HeightExpr, onExpr)
-		walkExprTree(ex.FillExpr, onExpr)
-		for _, row := range ex.Rows {
-			for _, cell := range row {
-				walkExprTree(cell, onExpr)
-			}
-		}
-	case *SequenceExpr:
-		for _, el := range ex.Elements {
-			walkExprTree(el, onExpr)
-		}
-	case *TypedSequenceExpr:
-		for _, row := range ex.Rows {
-			for _, u := range row {
-				walkExprTree(u.Value, onExpr)
-			}
-		}
-	case *WithExpr:
-		walkExprTree(ex.Base, onExpr)
-		for _, u := range ex.Updates {
-			walkExprTree(u.Value, onExpr)
-		}
-	case *WhereExpr:
-		walkExprTree(ex.Target, onExpr)
-		for _, c := range ex.Conditions {
-			walkExprTree(c, onExpr)
-		}
-	case *ProjectExpr:
-		walkExprTree(ex.Source, onExpr)
-		walkExprTree(ex.Body, onExpr)
-	case *QuantifierExpr:
-		walkExprTree(ex.Source, onExpr)
-		walkExprTree(ex.Cond, onExpr)
-	case *UpdateExpr:
-		walkExprTree(ex.Target, onExpr)
-		walkExprTree(ex.Where, onExpr)
-		walkExprTree(ex.Index, onExpr)
-		walkExprTree(ex.Index2, onExpr)
-		walkExprTree(ex.Val, onExpr)
-		for _, u := range ex.Updates {
-			walkExprTree(u.Value, onExpr)
-		}
-	case *SortByExpr:
-		walkExprTree(ex.Target, onExpr)
-		for _, k := range ex.Keys {
-			walkExprTree(k, onExpr)
-		}
-	case *CastExpr:
-		walkExprTree(ex.Target, onExpr)
-		walkExprTree(ex.Fallback, onExpr)
-	case *TypeCheckExpr:
-		walkExprTree(ex.Target, onExpr)
-	case *InterpStringExpr:
-		for _, p := range ex.Parts {
-			if p.IsExpr {
-				walkExprTree(p.Expr, onExpr)
-			}
-		}
-	case *MatchExpr:
-		walkExprTree(ex.Target, onExpr)
-		for _, arm := range ex.Arms {
-			walkExprTree(arm.Value, onExpr)
-		}
-		walkStmtsAndExprs(ex.ElseBody, nil, onExpr)
-	case *SwarmLoopExpr:
-		walkExprTree(ex.Iterable, onExpr)
-		walkExprTree(ex.Body, onExpr)
-	}
+	walkExpr(e, nil, func(ex Expr) bool {
+		onExpr(ex)
+		return true
+	})
 }

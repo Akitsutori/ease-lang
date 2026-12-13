@@ -1296,150 +1296,21 @@ func (v *typeValidator) unusedExprStmtError(e Expr) error {
 }
 
 func collectExprReads(e Expr, reads map[string]bool) {
-	if e == nil {
-		return
-	}
-	switch ex := e.(type) {
-	case *IdentExpr:
-		reads[ex.Name] = true
-	case *InterpStringExpr:
-		for _, part := range ex.Parts {
-			if part.IsExpr {
-				collectExprReads(part.Expr, reads)
-			}
+	walkExpr(e, nil, func(ex Expr) bool {
+		if id, ok := ex.(*IdentExpr); ok {
+			reads[id.Name] = true
 		}
-	case *FieldExpr:
-		collectExprReads(ex.Target, reads)
-	case *LookupExpr:
-		collectExprReads(ex.Target, reads)
-		collectExprReads(ex.Index, reads)
-		collectExprReads(ex.Index2, reads)
-		collectExprReads(ex.Fallback, reads)
-	case *UnaryExpr:
-		collectExprReads(ex.Right, reads)
-	case *BinaryExpr:
-		collectExprReads(ex.Left, reads)
-		collectExprReads(ex.Right, reads)
-	case *TypeCheckExpr:
-		collectExprReads(ex.Target, reads)
-	case *CastExpr:
-		collectExprReads(ex.Target, reads)
-		collectExprReads(ex.Fallback, reads)
-	case *CallExpr:
-		for _, arg := range ex.Args {
-			collectExprReads(arg, reads)
-		}
-	case *SequenceExpr:
-		for _, el := range ex.Elements {
-			collectExprReads(el, reads)
-		}
-	case *GridExpr:
-		collectExprReads(ex.WidthExpr, reads)
-		collectExprReads(ex.HeightExpr, reads)
-		collectExprReads(ex.FillExpr, reads)
-		for _, row := range ex.Rows {
-			for _, cell := range row {
-				collectExprReads(cell, reads)
-			}
-		}
-	case *MapExpr:
-		for _, ent := range ex.Entries {
-			collectExprReads(ent.Key, reads)
-			collectExprReads(ent.Value, reads)
-		}
-	case *TypedSequenceExpr:
-		for _, row := range ex.Rows {
-			for _, u := range row {
-				collectExprReads(u.Value, reads)
-			}
-		}
-	case *WithExpr:
-		collectExprReads(ex.Base, reads)
-		for _, u := range ex.Updates {
-			collectExprReads(u.Value, reads)
-		}
-	case *WhereExpr:
-		collectExprReads(ex.Target, reads)
-		for _, c := range ex.Conditions {
-			collectExprReads(c, reads)
-		}
-	case *ProjectExpr:
-		collectExprReads(ex.Source, reads)
-		collectExprReads(ex.Body, reads)
-	case *QuantifierExpr:
-		collectExprReads(ex.Source, reads)
-		collectExprReads(ex.Cond, reads)
-	case *UpdateExpr:
-		collectExprReads(ex.Target, reads)
-		collectExprReads(ex.Where, reads)
-		collectExprReads(ex.Index, reads)
-		collectExprReads(ex.Index2, reads)
-		collectExprReads(ex.Val, reads)
-		for _, u := range ex.Updates {
-			collectExprReads(u.Value, reads)
-		}
-	case *SortByExpr:
-		collectExprReads(ex.Target, reads)
-		for _, k := range ex.Keys {
-			collectExprReads(k, reads)
-		}
-	case *MatchExpr:
-		collectExprReads(ex.Target, reads)
-		for _, arm := range ex.Arms {
-			collectExprReads(arm.Value, reads)
-		}
-		collectStmtReads(ex.ElseBody, reads)
-		collectExprReads(ex.ElseValue, reads)
-	case *SwarmLoopExpr:
-		collectExprReads(ex.Iterable, reads)
-		collectExprReads(ex.Body, reads)
-	}
+		return true
+	})
 }
 
 func collectStmtReads(list []Stmt, reads map[string]bool) {
-	for _, s := range list {
-		switch st := s.(type) {
-		case *AssignStmt:
-			collectExprReads(st.Value, reads)
-		case *ConstDeclStmt:
-			collectExprReads(st.Value, reads)
-		case *SayStmt:
-			collectExprReads(st.Value, reads)
-		case *ExprStmt:
-			collectExprReads(st.Expression, reads)
-		case *ReturnStmt:
-			collectExprReads(st.Value, reads)
-		case *SpawnStmt:
-			if st.Call != nil {
-				collectExprReads(st.Call, reads)
-			}
-		case *LoopStmt:
-			collectExprReads(st.Iterable, reads)
-			collectStmtReads(st.Body, reads)
-		case *TakeStmt:
-			collectExprReads(st.Inbox, reads)
-			collectStmtReads(st.Body, reads)
-		case *CheckGuardStmt:
-			collectExprReads(st.Cond, reads)
-			collectStmtReads(st.Body, reads)
-			for _, r := range st.Rules {
-				collectExprReads(r.Cond, reads)
-				if r.Action != nil {
-					collectStmtReads([]Stmt{r.Action}, reads)
-				}
-			}
-			collectStmtReads(st.ElseBody, reads)
-		case *MatchStmt:
-			collectExprReads(st.Target, reads)
-			for _, arm := range st.Arms {
-				if arm.Action != nil {
-					collectStmtReads([]Stmt{arm.Action}, reads)
-				}
-				collectStmtReads(arm.Body, reads)
-			}
-			collectStmtReads(st.ElseBody, reads)
+	walkStmts(list, nil, func(ex Expr) bool {
+		if id, ok := ex.(*IdentExpr); ok {
+			reads[id.Name] = true
 		}
-	}
+		return true
+	})
 }
 
 func (v *typeValidator) checkUnusedLocals(stmts []Stmt, params []string) error {
