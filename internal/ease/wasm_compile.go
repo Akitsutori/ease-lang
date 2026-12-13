@@ -1384,98 +1384,16 @@ func (wc *wasmCompiler) inferExprTypeWithEnv(e Expr, env map[string]wasmTypeInfo
 	case *StringExpr, *InterpStringExpr, *TextPatternExpr:
 		return wasmTypeInfo{kind: wkText}
 	case *IdentExpr:
-		if ex.Name == "number" {
-			return wasmTypeInfo{kind: wkNum}
-		}
-		if ex.Name == "text" {
-			return wasmTypeInfo{kind: wkText}
-		}
-		if env != nil {
-			if t, ok := env[ex.Name]; ok {
-				return t
-			}
-		}
-		if g, ok := wc.globals[ex.Name]; ok {
-			return g.typ
-		}
-		if modPrefix != "" && wc.records[modPrefix+"."+ex.Name] != nil {
-			return wasmTypeInfo{kind: wkRec, name: modPrefix + "." + ex.Name}
-		}
-		if wc.records[ex.Name] != nil {
-			return wasmTypeInfo{kind: wkRec, name: ex.Name}
-		}
-		if modPrefix != "" && wc.unions[modPrefix+"."+ex.Name] != nil {
-			return wasmTypeInfo{kind: wkUnion, name: modPrefix + "." + ex.Name}
-		}
-		if wc.unions[ex.Name] != nil {
-			return wasmTypeInfo{kind: wkUnion, name: ex.Name}
-		}
-		if fi := wc.funcs[ex.Name]; fi != nil && len(fi.decl.Params) == 0 {
-			return fi.retType
-		}
+		return wc.inferIdentTypeWithEnv(ex, env, modPrefix)
 	case *FieldExpr:
-		if id, ok := ex.Target.(*IdentExpr); ok && id.Name == "it" && ex.Field == "index" {
-			return wasmTypeInfo{kind: wkNum}
+		return wc.inferFieldTypeWithEnv(ex, env, modPrefix)
+	case *WithExpr, *UpdateExpr:
+		switch x := ex.(type) {
+		case *WithExpr:
+			return wc.inferExprTypeWithEnv(x.Base, env, modPrefix)
+		case *UpdateExpr:
+			return wc.inferExprTypeWithEnv(x.Target, env, modPrefix)
 		}
-		if id, ok := ex.Target.(*IdentExpr); ok && id.Name == "it" {
-			if ft, has := env["it."+ex.Field]; has {
-				return ft
-			}
-		}
-		if id, ok := ex.Target.(*IdentExpr); ok {
-			if wc.modules[id.Name] != nil {
-				if id.Name == "system" {
-					switch ex.Field {
-					case "ok":
-						return wasmTypeInfo{kind: wkNum}
-					case "arguments":
-						return wasmTypeInfo{kind: wkList, name: "text", elemKind: wkText}
-					case "environment":
-						return wasmTypeInfo{kind: wkMap, name: "text", elemKind: wkText, keyKind: wkText, keyName: "text"}
-					}
-				}
-				qual := id.Name + "." + ex.Field
-				if wc.records[qual] != nil {
-					return wasmTypeInfo{kind: wkRec, name: qual}
-				}
-				if wc.unions[qual] != nil {
-					return wasmTypeInfo{kind: wkUnion, name: qual}
-				}
-			}
-		}
-		t := wc.inferExprTypeWithEnv(ex.Target, env, modPrefix)
-		if t.kind == wkRec {
-			if lay := wc.records[t.name]; lay != nil {
-				if rf, ok := lay.byName[ex.Field]; ok {
-					return rf.typ
-				}
-			}
-		}
-		if t.kind == wkGrid && (ex.Field == "width" || ex.Field == "height") {
-			return wasmTypeInfo{kind: wkNum}
-		}
-		if t.kind == wkGridCell {
-			switch ex.Field {
-			case "x", "y":
-				return wasmTypeInfo{kind: wkNum}
-			case "value":
-				innerName := t.name
-				if strings.HasPrefix(innerName, "grid_cell<") && strings.HasSuffix(innerName, ">") {
-					innerName = innerName[10 : len(innerName)-1]
-				}
-				return wasmTypeInfo{kind: wc.typeKindForName(innerName), name: innerName}
-			}
-		}
-		if t.kind == wkMapEntry {
-			switch ex.Field {
-			case "key":
-				return wasmTypeInfo{kind: t.keyKind, name: t.keyName}
-			case "value":
-				return wasmTypeInfo{kind: t.elemKind, name: t.name}
-			}
-		}
-	case *WithExpr:
-		return wc.inferExprTypeWithEnv(ex.Base, env, modPrefix)
 	case *TypedSequenceExpr:
 		k := wkList
 		if ex.ContainerKind() == "set" {
@@ -1509,117 +1427,22 @@ func (wc *wasmCompiler) inferExprTypeWithEnv(e Expr, env map[string]wasmTypeInfo
 			keyName:  keyName,
 		}
 	case *GridExpr:
-		elemName := ex.ElemType
-		if elemName == "" && ex.FillExpr != nil {
-			ft := wc.inferExprTypeWithEnv(ex.FillExpr, env, modPrefix)
-			elemName = ft.name
-			switch ft.kind {
-			case wkNum:
-				elemName = "number"
-			case wkText:
-				elemName = "text"
-			}
-		}
-		if elemName == "" && len(ex.Rows) > 0 && len(ex.Rows[0]) > 0 {
-			ft := wc.inferExprTypeWithEnv(ex.Rows[0][0], env, modPrefix)
-			elemName = ft.name
-			switch ft.kind {
-			case wkNum:
-				elemName = "number"
-			case wkText:
-				elemName = "text"
-			}
-		}
-		return wasmTypeInfo{kind: wkGrid, name: elemName, elemKind: wc.typeKindForName(elemName)}
+		return wc.inferGridTypeWithEnv(ex, env, modPrefix)
 	case *LookupExpr:
-		lt := wc.inferExprTypeWithEnv(ex.Target, env, modPrefix)
-		if lt.kind == wkList || lt.kind == wkGrid || lt.kind == wkMap {
-			if lt.kind == wkList && lt.elemKind == wkMapEntry {
-				return wc.listElemWasmType(lt)
-			}
-			return wasmTypeInfo{kind: lt.elemKind, name: lt.name}
-		}
-		if lt.kind == wkText {
-			return wasmTypeInfo{kind: wkText}
-		}
-		if ex.Fallback != nil {
-			return wc.inferExprTypeWithEnv(ex.Fallback, env, modPrefix)
-		}
+		return wc.inferLookupTypeWithEnv(ex, env, modPrefix)
 	case *CastExpr:
-		if call, isCall := ex.Target.(*CallExpr); isCall && call.Module == "" && call.Callee == "save" {
-			return wasmTypeInfo{kind: wkVoid}
-		}
-		if ex.TypeName == "number" {
-			vt := wc.inferExprTypeWithEnv(ex.Target, env, modPrefix)
-			if vt.kind == wkList {
-				return wasmTypeInfo{kind: wkList, name: "number", elemKind: wkNum}
-			}
-			return wasmTypeInfo{kind: wkNum}
-		}
-		if ex.TypeName == "bytes" {
-			return wasmTypeInfo{kind: wkList, name: "number", elemKind: wkNum}
-		}
-		if ex.TypeName == "text" {
-			vt := wc.inferExprTypeWithEnv(ex.Target, env, modPrefix)
-			if vt.kind == wkList {
-				return wasmTypeInfo{kind: wkList, name: "text", elemKind: wkText}
-			}
-			return wasmTypeInfo{kind: wkText}
-		}
-		if ex.TypeName == "json" {
-			return wasmTypeInfo{kind: wkText}
-		}
-		if ex.TypeName == "set" {
-			vt := wc.inferExprTypeWithEnv(ex.Target, env, modPrefix)
-			return wasmTypeInfo{kind: wkSet, name: vt.name, elemKind: vt.elemKind}
-		}
-		if wc.records[ex.TypeName] != nil {
-			return wasmTypeInfo{kind: wkRec, name: ex.TypeName}
-		}
-		if wc.unions[ex.TypeName] != nil {
-			vt := wc.inferExprTypeWithEnv(ex.Target, env, modPrefix)
-			ut := wc.unionWasmType(ex.TypeName)
-			if vt.kind == wkList {
-				return wasmTypeInfo{kind: wkList, name: ex.TypeName, elemKind: ut.kind}
-			}
-			return ut
-		}
+		return wc.inferCastTypeWithEnv(ex, env, modPrefix)
 	case *BinaryExpr:
-		switch ex.Op {
-		case ">", "<", ">=", "<=", "is", "is not", "is-not", "and", "or":
-			return wasmTypeInfo{kind: wkCond}
-		case "+", "-", "*", "/", "%":
-			lt := wc.inferExprTypeWithEnv(ex.Left, env, modPrefix)
-			rt := wc.inferExprTypeWithEnv(ex.Right, env, modPrefix)
-			if lt.kind == wkGrid || rt.kind == wkGrid {
-				if lt.kind == wkGrid {
-					return lt
-				}
-				return rt
-			}
-			if lt.kind == wkList || rt.kind == wkList {
-				return wasmTypeInfo{kind: wkList, name: "number", elemKind: wkNum}
-			}
-			if ex.Op == "+" && lt.kind == wkText {
-				return wasmTypeInfo{kind: wkText}
-			}
-			return wasmTypeInfo{kind: wkNum}
-		default:
-			return wasmTypeInfo{kind: wkNum}
-		}
+		return wc.inferBinaryTypeWithEnv(ex, env, modPrefix)
 	case *UnaryExpr:
 		if ex.Op == "not" {
 			return wasmTypeInfo{kind: wkCond}
 		}
 		return wasmTypeInfo{kind: wkNum}
-	case *TypeCheckExpr:
+	case *TypeCheckExpr, *BoolExpr, *QuantifierExpr:
 		return wasmTypeInfo{kind: wkCond}
 	case *InboxExpr:
 		return wasmTypeInfo{kind: wkList, name: ex.ElemType}
-	case *BoolExpr:
-		return wasmTypeInfo{kind: wkCond}
-	case *QuantifierExpr:
-		return wasmTypeInfo{kind: wkCond}
 	case *WhereExpr:
 		wt := wc.inferExprTypeWithEnv(ex.Target, env, modPrefix)
 		if wt.kind == wkGrid {
@@ -1630,115 +1453,11 @@ func (wc *wasmCompiler) inferExprTypeWithEnv(e Expr, env map[string]wasmTypeInfo
 		}
 		return wt
 	case *ProjectExpr:
-		lt := wc.inferExprTypeWithEnv(ex.Source, env, modPrefix)
-		if lt.kind == wkMap {
-			projEnv := make(map[string]wasmTypeInfo, len(env)+2)
-			maps.Copy(projEnv, env)
-			projEnv["it"] = wasmTypeInfo{kind: wkMapEntry, name: lt.name, elemKind: lt.elemKind, keyKind: lt.keyKind, keyName: lt.keyName}
-			projEnv["it.index"] = wasmTypeInfo{kind: wkNum}
-			bt := wc.inferExprTypeWithEnv(ex.Body, projEnv, modPrefix)
-			if bt.kind == wkVoid {
-				bt.kind = wkNum
-			}
-			return wasmTypeInfo{kind: wkList, name: bt.name, elemKind: bt.kind}
-		}
-		if lt.kind == wkGrid {
-			projEnv := make(map[string]wasmTypeInfo, len(env)+2)
-			maps.Copy(projEnv, env)
-			projEnv["it"] = wasmTypeInfo{kind: wkGridCell, name: "grid_cell<" + lt.name + ">"}
-			projEnv["it.index"] = wasmTypeInfo{kind: wkNum}
-			bt := wc.inferExprTypeWithEnv(ex.Body, projEnv, modPrefix)
-			if bt.kind == wkVoid {
-				bt.kind = wkNum
-			}
-			ek := bt.kind
-			ename := bt.name
-			switch ek {
-			case wkNum:
-				ename = "number"
-			case wkText:
-				ename = "text"
-			}
-			return wasmTypeInfo{kind: wkGrid, name: ename, elemKind: ek}
-		}
-		srcElem := wc.listElemWasmType(lt)
-		if lt.elemKind == wkList && strings.HasPrefix(lt.name, "list<") && strings.HasSuffix(lt.name, ">") {
-			inner := lt.name[5 : len(lt.name)-1]
-			srcElem = wasmTypeInfo{kind: wkList, name: inner, elemKind: wc.typeKindForName(inner)}
-		}
-		projEnv := make(map[string]wasmTypeInfo, len(env)+2)
-		maps.Copy(projEnv, env)
-		projEnv["it"] = srcElem
-		projEnv["it.index"] = wasmTypeInfo{kind: wkNum}
-		bt := wc.inferExprTypeWithEnv(ex.Body, projEnv, modPrefix)
-		if bt.kind == wkVoid {
-			bt.kind = wkNum
-		}
-		outName := bt.name
-		if bt.kind == wkList {
-			outName = "list<" + bt.name + ">"
-		}
-		return wasmTypeInfo{kind: wkList, name: outName, elemKind: bt.kind}
+		return wc.inferProjectTypeWithEnv(ex, env, modPrefix)
 	case *SwarmLoopExpr:
-		lt := wc.inferExprTypeWithEnv(ex.Iterable, env, modPrefix)
-		swarmEnv := make(map[string]wasmTypeInfo, len(env)+4)
-		maps.Copy(swarmEnv, env)
-		if lt.kind == wkGrid {
-			swarmEnv["it.x"] = wasmTypeInfo{kind: wkNum}
-			swarmEnv["it.y"] = wasmTypeInfo{kind: wkNum}
-			swarmEnv["it.value"] = wasmTypeInfo{kind: lt.elemKind, name: lt.name}
-			swarmEnv["it.index"] = wasmTypeInfo{kind: wkNum}
-		} else {
-			elemT := wc.listElemWasmType(lt)
-			swarmEnv["it"] = elemT
-			swarmEnv["it.index"] = wasmTypeInfo{kind: wkNum}
-		}
-		retT := wc.inferExprTypeWithEnv(ex.Body, swarmEnv, modPrefix)
-		if retT.kind == wkVoid {
-			retT.kind = wkNum
-		}
-		if lt.kind == wkGrid {
-			ename := retT.name
-			switch retT.kind {
-			case wkNum:
-				ename = "number"
-			case wkText:
-				ename = "text"
-			}
-			return wasmTypeInfo{kind: wkGrid, name: ename, elemKind: retT.kind}
-		}
-		return wasmTypeInfo{kind: wkList, name: retT.name, elemKind: retT.kind}
+		return wc.inferSwarmLoopTypeWithEnv(ex, env, modPrefix)
 	case *MatchExpr:
-		lt := wc.inferExprTypeWithEnv(ex.Target, env, modPrefix)
-		isList := lt.kind == wkList || lt.kind == wkSet
-		var elemRet wasmTypeInfo
-		if len(ex.Arms) > 0 {
-			arm := ex.Arms[0]
-			armEnv := make(map[string]wasmTypeInfo, len(env)+len(arm.Pattern.Segments)+2)
-			maps.Copy(armEnv, env)
-			if isList {
-				armEnv["it"] = wasmTypeInfo{kind: wkText}
-				armEnv["it.index"] = wasmTypeInfo{kind: wkNum}
-			}
-			for _, seg := range arm.Pattern.Segments {
-				if seg.Kind == MatchSegCapture {
-					ct := wasmTypeInfo{kind: wkText}
-					if seg.CastType != "" {
-						ct = wasmTypeInfo{kind: wc.typeKindForName(seg.CastType), name: seg.CastType}
-					}
-					armEnv[seg.VarName] = ct
-				}
-			}
-			elemRet = wc.inferExprTypeWithEnv(arm.Value, armEnv, modPrefix)
-		} else if ex.HasElse && ex.ElseValue != nil {
-			elemRet = wc.inferExprTypeWithEnv(ex.ElseValue, env, modPrefix)
-		}
-		if isList {
-			return wasmTypeInfo{kind: wkList, name: elemRet.name, elemKind: elemRet.kind}
-		}
-		return elemRet
-	case *UpdateExpr:
-		return wc.inferExprTypeWithEnv(ex.Target, env, modPrefix)
+		return wc.inferMatchTypeWithEnv(ex, env, modPrefix)
 	case *SortByExpr:
 		st := wc.inferExprTypeWithEnv(ex.Target, env, modPrefix)
 		if st.kind == wkMap {
@@ -1749,110 +1468,7 @@ func (wc *wasmCompiler) inferExprTypeWithEnv(e Expr, env map[string]wasmTypeInfo
 		}
 		return st
 	case *CallExpr:
-		if ex.Module != "" {
-			if fi := wc.funcs[ex.Module+":"+ex.Callee]; fi != nil {
-				return fi.retType
-			}
-			if ex.Module == "screen" && (ex.Callee == "open" || ex.Callee == "clear" || ex.Callee == "draw") {
-				return wasmTypeInfo{kind: wkVoid}
-			}
-			if ex.Module == "screen" && ex.Callee == "present" {
-				return wasmTypeInfo{kind: wkText}
-			}
-			if ex.Module == "screen" && ex.Callee == "show" {
-				return wasmTypeInfo{kind: wkRec, name: "screen.frame_state"}
-			}
-			if ex.Module == "synth" && (ex.Callee == "play" || ex.Callee == "stop") {
-				return wasmTypeInfo{kind: wkVoid}
-			}
-			if ex.Module == "system" {
-				switch ex.Callee {
-				case "run":
-					return wasmTypeInfo{kind: wkRec, name: "system.process_report"}
-				case "now":
-					return wasmTypeInfo{kind: wkText}
-				case "clock":
-					return wasmTypeInfo{kind: wkNum}
-				case "remove", "exit":
-					return wasmTypeInfo{kind: wkVoid}
-				}
-			}
-			if ex.Module == "random" {
-				if ex.Callee == "roll" {
-					return wasmTypeInfo{kind: wkNum}
-				}
-				if ex.Callee == "pick" && len(ex.Args) >= 1 {
-					lt := wc.inferExprTypeWithEnv(ex.Args[0], env, modPrefix)
-					return wasmTypeInfo{kind: lt.elemKind, name: lt.name}
-				}
-				if ex.Callee == "shuffle" && len(ex.Args) >= 1 {
-					return wc.inferExprTypeWithEnv(ex.Args[0], env, modPrefix)
-				}
-			}
-			return wasmTypeInfo{kind: wkNum}
-		}
-		switch ex.Callee {
-		case "ask":
-			return wasmTypeInfo{kind: wkText}
-		case "load":
-			if len(ex.Args) >= 2 {
-				if fmtStr, ok := ex.Args[1].(*StringExpr); ok && fmtStr.Value == "bytes" {
-					return wasmTypeInfo{kind: wkList, name: "number", elemKind: wkNum}
-				}
-			}
-			return wasmTypeInfo{kind: wkText}
-		case "save":
-			return wasmTypeInfo{kind: wkVoid}
-		case "insert", "update", "exclude", "merge":
-			if len(ex.Args) >= 1 {
-				if t := wc.inferExprTypeWithEnv(ex.Args[0], env, modPrefix); t.kind != wkVoid {
-					return t
-				}
-			}
-			return wasmTypeInfo{kind: wkMap, name: "text", elemKind: wkText, keyKind: wkText, keyName: "text"}
-		case "keys":
-			if len(ex.Args) >= 1 {
-				mt := wc.inferExprTypeWithEnv(ex.Args[0], env, modPrefix)
-				return wasmTypeInfo{kind: wkSet, name: mt.keyName, elemKind: mt.keyKind}
-			}
-			return wasmTypeInfo{kind: wkSet, name: "text", elemKind: wkText}
-		case "include":
-			if len(ex.Args) >= 1 {
-				if t := wc.inferExprTypeWithEnv(ex.Args[0], env, modPrefix); t.kind != wkVoid {
-					return t
-				}
-			}
-			return wasmTypeInfo{kind: wkSet, name: "text", elemKind: wkText}
-		case "trim", "upper", "lower", "replace", "join", "slice":
-			if ex.Callee == "slice" && len(ex.Args) >= 1 {
-				return wc.inferExprTypeWithEnv(ex.Args[0], env, modPrefix)
-			}
-			return wasmTypeInfo{kind: wkText}
-		case "split":
-			return wasmTypeInfo{kind: wkList, name: "text", elemKind: wkText}
-		case "range":
-			return wasmTypeInfo{kind: wkList, name: "number", elemKind: wkNum}
-		case "append", "concat", "sort":
-			if len(ex.Args) >= 1 {
-				if t := wc.inferExprTypeWithEnv(ex.Args[0], env, modPrefix); t.kind != wkVoid {
-					if ex.Callee == "sort" && t.kind == wkSet {
-						return wasmTypeInfo{kind: wkList, name: t.name, elemKind: t.elemKind}
-					}
-					return t
-				}
-				return wasmTypeInfo{kind: wkList, elemKind: wkText}
-			}
-		case "size", "count", "sum", "avg", "abs", "floor", "round", "min", "max":
-			return wasmTypeInfo{kind: wkNum}
-		case "contains":
-			return wasmTypeInfo{kind: wkCond}
-		case "close":
-			return wasmTypeInfo{kind: wkVoid}
-		default:
-			if fi := wc.funcs[ex.Callee]; fi != nil {
-				return fi.retType
-			}
-		}
+		return wc.inferCallTypeWithEnv(ex, env, modPrefix)
 	}
 	return wasmTypeInfo{kind: wkVoid}
 }

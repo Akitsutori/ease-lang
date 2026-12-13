@@ -78,7 +78,6 @@ var cogBaselines = map[string]cogBaseline{
 	"internal/ease/wasm_codegen_screen.go:(*wasmCompiler).tryCompileScreenApp":       {cog: 143, nest: 7},
 	"internal/ease/wasm_compile.go:(*wasmCompiler).collectDecls":                     {cog: 78, nest: 5},
 	"internal/ease/wasm_compile.go:(*wasmCompiler).guessParamType":                   {cog: 65, nest: 6},
-	"internal/ease/wasm_compile.go:(*wasmCompiler).inferExprTypeWithEnv":             {cog: 323, nest: 5},
 	"internal/ease/wasm_compile.go:(*wasmCompiler).inferFuncSig":                     {cog: 59, nest: 4},
 	"internal/ease/wasm_compile.go:(*wasmCompiler).registerUnion":                    {cog: 71, nest: 6},
 	"internal/ease/wasm_compile.go:(*wasmCompiler).walkScopedExpr":                   {cog: 87, nest: 4},
