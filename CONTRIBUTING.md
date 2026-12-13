@@ -122,6 +122,11 @@ Ease explicitly welcomes both human engineers and coding AIs — under strict, v
 - [ ] Syntax, keyword, or built-in changes are reflected in [`llms.txt`](llms.txt) (and pass the `llms.txt` gate).
 - [ ] Cross-platform cleanliness verified (`filepath`, `.exe` suffix only when `runtime.GOOS == "windows"`).
 
+### Go Code Quality Gates (`tools/lint`)
+- **Early Returns (`easeifelse`)**: Avoid `else { ... }` blocks immediately after an `if` branch ending in `return`, `continue`, `break`, or `goto` (unless `else` uses a variable declared in the `if` init).
+- **Complexity & Nesting (`easecog`)**: New Go functions must stay within `cognitive_complexity <= 50` and `max_nesting <= 5`. Prefer shallow early returns and cohesive helpers; flat `switch` cases are not penalized for nesting.
+- **Shrinking Baseline**: Legacy functions exceeding these thresholds are pinned in `tools/lint/baseline.go`. Refactoring a pinned function below its baseline requires updating or removing its baseline entry (`tools/lint` enforces this automatically).
+
 ---
 
 ## 6. VS Code Extension

@@ -44,8 +44,13 @@ func (c *ciContext) stepGoTests() error {
 	if c.cfg.race {
 		testArgs = append(testArgs, "-race")
 	}
-	testArgs = append(testArgs, "./...")
-	return runStream("go", testArgs...)
+	rootArgs := append(append([]string(nil), testArgs...), "./...")
+	if err := runStream("go", rootArgs...); err != nil {
+		return err
+	}
+	lintTestArgs := append([]string{"test", "-C", filepath.Join("tools", "lint")}, testArgs[1:]...)
+	lintTestArgs = append(lintTestArgs, "./...")
+	return runStream("go", lintTestArgs...)
 }
 
 func (c *ciContext) stepBuildCLI() error {
@@ -259,7 +264,7 @@ func runEaseLint() error {
 	if lErr := lintCmd.Run(); lErr != nil || strings.TrimSpace(stdout.String()) != "" {
 		return fmt.Errorf("tools/lint failed (%w):\n%s\n%s", lErr, strings.TrimSpace(stdout.String()), strings.TrimSpace(stderr.String()))
 	}
-	fmt.Println("  tools/lint passed (SA*/S*/QF*/modernize/unparam/errcheck/nilness/shadow/scannererr/copylock/lostcancel/unusedresult)")
+	fmt.Println("  tools/lint passed (SA*/S*/QF*/modernize/unparam/errcheck/nilness/shadow/scannererr/copylock/lostcancel/unusedresult/easecog/easeifelse)")
 	return nil
 }
 

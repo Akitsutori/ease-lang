@@ -74,6 +74,8 @@ func main() {
 		copylock.Analyzer,
 		lostcancel.Analyzer,
 		unusedresult.Analyzer,
+		cogAnalyzer,
+		ifelseAnalyzer,
 	)
 
 	multichecker.Main(analyzers...)
