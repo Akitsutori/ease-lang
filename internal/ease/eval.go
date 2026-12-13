@@ -191,11 +191,38 @@ func newEvaluatorWithOptions(source string, prog *Program, in io.Reader, out io.
 
 // RegisterDeclarations registers functions, record blueprints, and union types from `prog`
 // into the evaluator's existing global scope without resetting existing bindings.
+type declItem struct {
+	name  string
+	def   *DefDecl
+	union *UnionDecl
+}
+
 func (ev *Evaluator) RegisterDeclarations(prog *Program) error {
 	if prog == nil {
 		return nil
 	}
-	for _, imp := range prog.Imports {
+	if err := ev.registerImports(prog.Imports); err != nil {
+		return err
+	}
+	for _, fn := range prog.Functions {
+		ev.global.SetFunc(fn.Name, fn)
+	}
+	for _, item := range ev.prepareOrderedDecls(prog) {
+		if item.def != nil {
+			if err := ev.registerDefDecl(item.def); err != nil {
+				return err
+			}
+		} else if item.union != nil {
+			if err := ev.registerUnionDecl(item.union); err != nil {
+				return err
+			}
+		}
+	}
+	return ev.registerConsts(prog.Body)
+}
+
+func (ev *Evaluator) registerImports(imports []*ImportDecl) error {
+	for _, imp := range imports {
 		if imp.ModuleProg == nil {
 			continue
 		}
@@ -239,37 +266,54 @@ func (ev *Evaluator) RegisterDeclarations(prog *Program) error {
 		ev.modules[alias] = modEv
 		ev.global.Define(alias, modVal, false)
 	}
-	for _, fn := range prog.Functions {
-		ev.global.SetFunc(fn.Name, fn)
-	}
-	type declItem struct {
-		imported bool
-		name     string
-		line     int
-		seq      int
-		def      *DefDecl
-		union    *UnionDecl
-	}
+	return nil
+}
+
+func addDeclExprDeps(expr Expr, ownerIdx int, localByName map[string]int, addEdge func(int, int)) {
+	walkExpr(expr, nil, func(e Expr) bool {
+		switch ex := e.(type) {
+		case *IdentExpr:
+			if depIdx, ok := localByName[ex.Name]; ok {
+				addEdge(ownerIdx, depIdx)
+			}
+		case *TypedSequenceExpr:
+			if depIdx, ok := localByName[ex.ElemType]; ok {
+				addEdge(ownerIdx, depIdx)
+			}
+		case *MapExpr:
+			if depIdx, ok := localByName[ex.ValType]; ok {
+				addEdge(ownerIdx, depIdx)
+			}
+			if depIdx, ok := localByName[ex.KeyType]; ok {
+				addEdge(ownerIdx, depIdx)
+			}
+		case *GridExpr:
+			if depIdx, ok := localByName[ex.ElemType]; ok {
+				addEdge(ownerIdx, depIdx)
+			}
+		}
+		return true
+	})
+}
+
+func (ev *Evaluator) prepareOrderedDecls(prog *Program) []declItem {
 	var importedItems []declItem
 	var localItems []declItem
-	seq := 0
 	for _, d := range prog.Defs {
-		it := declItem{imported: d.Imported, name: d.Name, line: d.Line, seq: seq, def: d}
+		it := declItem{name: d.Name, def: d}
 		if d.Imported {
 			importedItems = append(importedItems, it)
 		} else {
 			localItems = append(localItems, it)
 		}
-		seq++
 	}
 	for _, u := range prog.Unions {
-		it := declItem{imported: u.Imported, name: u.Name, line: u.Line, seq: seq, union: u}
+		it := declItem{name: u.Name, union: u}
 		if u.Imported {
 			importedItems = append(importedItems, it)
 		} else {
 			localItems = append(localItems, it)
 		}
-		seq++
 	}
 
 	// Topologically order local defs/unions so top-down declarations work in any order.
@@ -280,117 +324,23 @@ func (ev *Evaluator) RegisterDeclarations(prog *Program) error {
 	inDegree := make([]int, len(localItems))
 	dependents := make([][]int, len(localItems))
 	addEdge := func(fromIdx, depIdx int) {
-		if fromIdx == depIdx {
-			return
-		}
-		if slices.Contains(dependents[depIdx], fromIdx) {
+		if fromIdx == depIdx || slices.Contains(dependents[depIdx], fromIdx) {
 			return
 		}
 		dependents[depIdx] = append(dependents[depIdx], fromIdx)
 		inDegree[fromIdx]++
 	}
-	var collectDeps func(expr Expr, ownerIdx int)
-	collectDeps = func(expr Expr, ownerIdx int) {
-		if expr == nil {
-			return
-		}
-		switch ex := expr.(type) {
-		case *IdentExpr:
-			if depIdx, ok := localByName[ex.Name]; ok {
-				addEdge(ownerIdx, depIdx)
-			}
-		case *TypedSequenceExpr:
-			if depIdx, ok := localByName[ex.ElemType]; ok {
-				addEdge(ownerIdx, depIdx)
-			}
-			for _, row := range ex.Rows {
-				for _, u := range row {
-					collectDeps(u.Value, ownerIdx)
-				}
-			}
-		case *MapExpr:
-			if depIdx, ok := localByName[ex.ValType]; ok {
-				addEdge(ownerIdx, depIdx)
-			}
-			if depIdx, ok := localByName[ex.KeyType]; ok {
-				addEdge(ownerIdx, depIdx)
-			}
-			for _, ent := range ex.Entries {
-				collectDeps(ent.Key, ownerIdx)
-				collectDeps(ent.Value, ownerIdx)
-			}
-		case *GridExpr:
-			if depIdx, ok := localByName[ex.ElemType]; ok {
-				addEdge(ownerIdx, depIdx)
-			}
-			collectDeps(ex.WidthExpr, ownerIdx)
-			collectDeps(ex.HeightExpr, ownerIdx)
-			collectDeps(ex.FillExpr, ownerIdx)
-			for _, row := range ex.Rows {
-				for _, cell := range row {
-					collectDeps(cell, ownerIdx)
-				}
-			}
-		case *WithExpr:
-			collectDeps(ex.Base, ownerIdx)
-			for _, u := range ex.Updates {
-				collectDeps(u.Value, ownerIdx)
-			}
-		case *LookupExpr:
-			collectDeps(ex.Index, ownerIdx)
-			collectDeps(ex.Index2, ownerIdx)
-			collectDeps(ex.Target, ownerIdx)
-			collectDeps(ex.Fallback, ownerIdx)
-		case *UpdateExpr:
-			collectDeps(ex.Target, ownerIdx)
-			collectDeps(ex.Index2, ownerIdx)
-			collectDeps(ex.Where, ownerIdx)
-			collectDeps(ex.Index, ownerIdx)
-			collectDeps(ex.Val, ownerIdx)
-			for _, u := range ex.Updates {
-				collectDeps(u.Value, ownerIdx)
-			}
-		case *SortByExpr:
-			collectDeps(ex.Target, ownerIdx)
-			for _, k := range ex.Keys {
-				collectDeps(k, ownerIdx)
-			}
-		case *SequenceExpr:
-			for _, el := range ex.Elements {
-				collectDeps(el, ownerIdx)
-			}
-		case *UnaryExpr:
-			collectDeps(ex.Right, ownerIdx)
-		case *BinaryExpr:
-			collectDeps(ex.Left, ownerIdx)
-			collectDeps(ex.Right, ownerIdx)
-		case *CallExpr:
-			for _, a := range ex.Args {
-				collectDeps(a, ownerIdx)
-			}
-		case *TextPatternExpr:
-			for _, seg := range ex.Segments {
-				if seg.IsExpr {
-					collectDeps(seg.TypeRef, ownerIdx)
-				}
-			}
-		case *NumberConstraintExpr:
-			for _, b := range ex.Bounds {
-				collectDeps(b.Value, ownerIdx)
-			}
-		}
-	}
 	for i, it := range localItems {
 		if it.def != nil {
 			for _, f := range it.def.Fields {
 				for _, opt := range f.Allowed {
-					collectDeps(opt, i)
+					addDeclExprDeps(opt, i, localByName, addEdge)
 				}
-				collectDeps(f.Default, i)
+				addDeclExprDeps(f.Default, i, localByName, addEdge)
 			}
 		} else if it.union != nil {
 			for _, ve := range it.union.Variants {
-				collectDeps(ve, i)
+				addDeclExprDeps(ve, i, localByName, addEdge)
 			}
 		}
 	}
@@ -436,103 +386,107 @@ func (ev *Evaluator) RegisterDeclarations(prog *Program) error {
 	items := make([]declItem, 0, len(importedItems)+len(orderedLocal))
 	items = append(items, importedItems...)
 	items = append(items, orderedLocal...)
+	return items
+}
 
-	for _, item := range items {
-		if item.def != nil {
-			def := item.def
-			fields := make(map[string]Value, len(def.Fields))
-			allowed := make(map[string][]Value)
-			required := make(map[string]bool)
-			order := make([]string, 0, len(def.Fields))
-			for _, f := range def.Fields {
-				order = append(order, f.Name)
-				if f.Required {
-					required[f.Name] = true
-				}
-				if len(f.Allowed) > 0 {
-					var opts []Value
-					for _, optExpr := range f.Allowed {
-						optVals, err := ev.evalUnionVariantExpr(optExpr, ev.global)
-						if err != nil {
-							return err
-						}
-						opts = append(opts, optVals...)
-					}
-					allowed[f.Name] = opts
-					fields[f.Name] = defaultValueForUnionOption(opts[0])
-					continue
-				}
-				if id, isId := f.Default.(*IdentExpr); isId && (id.Name == "number" || id.Name == "text") {
-					bt := BaseTypeValue(id.Name)
-					allowed[f.Name] = []Value{bt}
-					fields[f.Name] = defaultValueForUnionOption(bt)
-					required[f.Name] = true
-					continue
-				}
-				val, err := ev.EvalExpr(f.Default, ev.global)
+func (ev *Evaluator) registerDefDecl(def *DefDecl) error {
+	fields := make(map[string]Value, len(def.Fields))
+	allowed := make(map[string][]Value)
+	required := make(map[string]bool)
+	order := make([]string, 0, len(def.Fields))
+	for _, f := range def.Fields {
+		order = append(order, f.Name)
+		if f.Required {
+			required[f.Name] = true
+		}
+		if len(f.Allowed) > 0 {
+			var opts []Value
+			for _, optExpr := range f.Allowed {
+				optVals, err := ev.evalUnionVariantExpr(optExpr, ev.global)
 				if err != nil {
 					return err
 				}
-				if uVal, isUnion := val.(*UnionValue); isUnion {
-					opts := make([]Value, len(uVal.Values))
-					copy(opts, uVal.Values)
-					allowed[f.Name] = opts
-					if len(opts) > 0 {
-						fields[f.Name] = defaultValueForUnionOption(opts[0])
-					} else {
-						fields[f.Name] = nil
-					}
-					continue
-				}
-				if _, isNR := val.(*NumberRangeValue); isNR {
-					allowed[f.Name] = []Value{val}
-					fields[f.Name] = nil
-					required[f.Name] = true
-					continue
-				}
-				if _, isTP := val.(*TextPatternValue); isTP {
-					allowed[f.Name] = []Value{val}
-					fields[f.Name] = nil
-					required[f.Name] = true
-					continue
-				}
-				fields[f.Name] = instantiateRecordValue(val)
+				opts = append(opts, optVals...)
 			}
-			ev.global.Define(def.Name, &RecordValue{
-				TypeName:    def.Name,
-				Fields:      fields,
-				Allowed:     allowed,
-				Required:    required,
-				Order:       order,
-				IsPrototype: true,
-			}, false)
-		} else if item.union != nil {
-			u := item.union
-			vals := make([]Value, 0, len(u.Variants))
-			for _, ve := range u.Variants {
-				vItems, err := ev.evalUnionVariantExpr(ve, ev.global)
-				if err != nil {
-					return err
-				}
-				vals = append(vals, vItems...)
+			allowed[f.Name] = opts
+			fields[f.Name] = defaultValueForUnionOption(opts[0])
+			continue
+		}
+		if id, isId := f.Default.(*IdentExpr); isId && (id.Name == "number" || id.Name == "text") {
+			bt := BaseTypeValue(id.Name)
+			allowed[f.Name] = []Value{bt}
+			fields[f.Name] = defaultValueForUnionOption(bt)
+			required[f.Name] = true
+			continue
+		}
+		val, err := ev.EvalExpr(f.Default, ev.global)
+		if err != nil {
+			return err
+		}
+		if uVal, isUnion := val.(*UnionValue); isUnion {
+			opts := make([]Value, len(uVal.Values))
+			copy(opts, uVal.Values)
+			allowed[f.Name] = opts
+			if len(opts) > 0 {
+				fields[f.Name] = defaultValueForUnionOption(opts[0])
+			} else {
+				fields[f.Name] = nil
 			}
-			if len(vals) == 1 {
-				if tp, ok := vals[0].(*TextPatternValue); ok && tp != nil {
-					tp.TypeName = u.Name
-					if tp.Pattern != nil {
-						tp.Pattern.name = u.Name
-					}
-				} else if nr, ok := vals[0].(*NumberRangeValue); ok && nr != nil {
-					nr.TypeName = u.Name
-				}
+			continue
+		}
+		if _, isNR := val.(*NumberRangeValue); isNR {
+			allowed[f.Name] = []Value{val}
+			fields[f.Name] = nil
+			required[f.Name] = true
+			continue
+		}
+		if _, isTP := val.(*TextPatternValue); isTP {
+			allowed[f.Name] = []Value{val}
+			fields[f.Name] = nil
+			required[f.Name] = true
+			continue
+		}
+		fields[f.Name] = instantiateRecordValue(val)
+	}
+	ev.global.Define(def.Name, &RecordValue{
+		TypeName:    def.Name,
+		Fields:      fields,
+		Allowed:     allowed,
+		Required:    required,
+		Order:       order,
+		IsPrototype: true,
+	}, false)
+	return nil
+}
+
+func (ev *Evaluator) registerUnionDecl(u *UnionDecl) error {
+	vals := make([]Value, 0, len(u.Variants))
+	for _, ve := range u.Variants {
+		vItems, err := ev.evalUnionVariantExpr(ve, ev.global)
+		if err != nil {
+			return err
+		}
+		vals = append(vals, vItems...)
+	}
+	if len(vals) == 1 {
+		if tp, ok := vals[0].(*TextPatternValue); ok && tp != nil {
+			tp.TypeName = u.Name
+			if tp.Pattern != nil {
+				tp.Pattern.name = u.Name
 			}
-			ev.global.Define(u.Name, &UnionValue{
-				TypeName: u.Name,
-				Values:   vals,
-			}, false)
+		} else if nr, ok := vals[0].(*NumberRangeValue); ok && nr != nil {
+			nr.TypeName = u.Name
 		}
 	}
-	orderedConsts, err := toposortConsts(prog.Body, ev.source)
+	ev.global.Define(u.Name, &UnionValue{
+		TypeName: u.Name,
+		Values:   vals,
+	}, false)
+	return nil
+}
+
+func (ev *Evaluator) registerConsts(body []Stmt) error {
+	orderedConsts, err := toposortConsts(body, ev.source)
 	if err != nil {
 		return err
 	}

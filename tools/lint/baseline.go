@@ -20,7 +20,6 @@ var cogBaselines = map[string]cogBaseline{
 	"internal/ease/container_hamt.go:hamtPick":                                       {cog: 31, nest: 6},
 	"internal/ease/container_hash.go:CompareValues":                                  {cog: 86, nest: 3},
 	"internal/ease/dap.go:(*DAPServer).handleMessage":                                {cog: 55, nest: 4},
-	"internal/ease/eval.go:(*Evaluator).RegisterDeclarations":                        {cog: 206, nest: 6},
 	"internal/ease/eval_ops.go:(*Evaluator).evalMatchList":                           {cog: 55, nest: 4},
 	"internal/ease/eval_ops.go:(*Evaluator).evalSortByList":                          {cog: 100, nest: 9},
 	"internal/ease/eval_stmt.go:(*Evaluator).execStepBlock":                          {cog: 102, nest: 7},
