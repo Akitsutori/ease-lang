@@ -99,10 +99,8 @@ var cogBaselines = map[string]cogBaseline{
 	"internal/ease/wasm_compile.go:(*wasmCompiler).walkScopedStmts":                      {cog: 111, nest: 5},
 	"internal/ease/wasm_compile.go:validateWasmTargetSupported":                          {cog: 53, nest: 4},
 	"tests/benchmark/gemini/run_gemini.go:main":                                          {cog: 66, nest: 5},
-	"tests/benchmark/grade.go:extractMapStringKeys":                                      {cog: 42, nest: 6},
 	"tests/benchmark/grade.go:main":                                                      {cog: 121, nest: 5},
 	"tests/benchmark/grade.go:scoreProgramAST":                                           {cog: 153, nest: 5},
 	"tests/benchmark/local/run_local.go:main":                                            {cog: 73, nest: 5},
 	"tests/benchmark/local/run_local.go:runModelArenas":                                  {cog: 69, nest: 6},
-	"tools/ci/llms_gate.go:extractMapStringKeys":                                         {cog: 42, nest: 6},
 }

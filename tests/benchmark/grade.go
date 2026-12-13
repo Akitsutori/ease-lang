@@ -2,27 +2,19 @@ package main
 
 import (
 	"bytes"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"flag"
 	"fmt"
-	goast "go/ast"
-	goparser "go/parser"
-	"go/token"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
 	"ease-lang/internal/ease"
 )
-
-const maxLlmsChars = 16000
 
 type rubric struct {
 	Name                   string   `json:"name"`
@@ -66,11 +58,11 @@ func main() {
 	covReport, missingWords, snippetErr, llmsSHA, llmsLines, llmsChars := auditLlmsTxt(root)
 	if *auditOnlyFlag {
 		budgetStatus := "PASS"
-		if llmsChars >= maxLlmsChars {
+		if llmsChars >= ease.MaxLlmsChars {
 			budgetStatus = "FAIL"
 		}
 		fmt.Printf("# Ease `llms.txt` Audit (`llms_sha=%s` | `lines=%d` | `chars=%d`)\n\n", llmsSHA, llmsLines, llmsChars)
-		fmt.Printf("- Character budget (< %d): **%s** (%d / %d chars)\n", maxLlmsChars, budgetStatus, llmsChars, maxLlmsChars)
+		fmt.Printf("- Character budget (< %d): **%s** (%d / %d chars)\n", ease.MaxLlmsChars, budgetStatus, llmsChars, ease.MaxLlmsChars)
 		fmt.Println(covReport)
 		if len(missingWords) > 0 {
 			fmt.Printf("- Missing keywords/builtins: `%s`\n", strings.Join(missingWords, "`, `"))
@@ -82,7 +74,7 @@ func main() {
 		} else {
 			fmt.Println("- Embedded `VERIFIED EXAMPLE` check: **PASS**")
 		}
-		if llmsChars >= maxLlmsChars || len(missingWords) > 0 || snippetErr != nil {
+		if llmsChars >= ease.MaxLlmsChars || len(missingWords) > 0 || snippetErr != nil {
 			os.Exit(1)
 		}
 		return
@@ -260,10 +252,10 @@ func main() {
 	fmt.Fprintf(&md, "- Run metadata: `llms_sha=%s` | `label=%s` | `lines=%d` | `chars=%d` | `trials=%d`\n\n", llmsSHA, labelVal, llmsLines, llmsChars, trials)
 	md.WriteString("## 1. `llms.txt` Specification Audit\n\n")
 	budgetStatus := "PASS"
-	if llmsChars >= maxLlmsChars {
+	if llmsChars >= ease.MaxLlmsChars {
 		budgetStatus = "FAIL"
 	}
-	fmt.Fprintf(&md, "- Character budget (< %d): **%s** (%d / %d chars)\n", maxLlmsChars, budgetStatus, llmsChars, maxLlmsChars)
+	fmt.Fprintf(&md, "- Character budget (< %d): **%s** (%d / %d chars)\n", ease.MaxLlmsChars, budgetStatus, llmsChars, ease.MaxLlmsChars)
 	md.WriteString(covReport)
 	md.WriteByte('\n')
 	if len(missingWords) > 0 {
@@ -361,8 +353,8 @@ func main() {
 		checksPassed, totalArenaRuns, testsPassed, totalArenaRuns, passAllK, len(arenaSummaries), flakyCount, len(arenaSummaries), avgIdiom, traceScore, traceTotal)
 	_ = os.WriteFile(histPath, []byte(hb.String()), 0644)
 
-	if llmsChars >= maxLlmsChars {
-		fmt.Fprintf(os.Stderr, "benchmark error: llms.txt exceeds character budget: %d chars (must be < %d)\n", llmsChars, maxLlmsChars)
+	if llmsChars >= ease.MaxLlmsChars {
+		fmt.Fprintf(os.Stderr, "benchmark error: llms.txt exceeds character budget: %d chars (must be < %d)\n", llmsChars, ease.MaxLlmsChars)
 		os.Exit(1)
 	}
 }
@@ -372,150 +364,10 @@ func auditLlmsTxt(root string) (string, []string, error, string, int, int) {
 	if err != nil {
 		return fmt.Sprintf("- Read error: %v", err), nil, err, "error", 0, 0
 	}
-	sum := sha256.Sum256(llmsBytes)
-	shaShort := hex.EncodeToString(sum[:])[:8]
-	llmsText := string(llmsBytes)
-	words := make(map[string]bool)
-	reWord := regexp.MustCompile(`[A-Za-z_][A-Za-z0-9_]*`)
-	for _, w := range reWord.FindAllString(llmsText, -1) {
-		words[w] = true
-	}
-
-	kwKeys := extractMapStringKeys(filepath.Join(root, "internal", "ease", "token.go"), "keywords")
-	biKeys := extractMapStringKeys(filepath.Join(root, "internal", "ease", "builtins.go"), "builtinArities")
-
-	internalBuiltins := map[string]bool{
-		"http_call": true, "net_serve_http": true, "net_reply_text": true, "net_reply_json": true,
-		"net_serve_tcp": true, "net_send": true, "screen_open": true, "screen_present": true,
-		"screen_clear": true, "screen_draw": true, "screen_show": true, "rand_roll": true,
-		"rand_pick": true, "rand_shuffle": true, "synth_play": true, "synth_stop": true,
-		"sys_args": true, "sys_env": true, "sys_exit": true, "sys_remove": true, "sys_run": true,
-		"sys_now": true, "sys_clock": true,
-	}
-
-	var required []string
-	required = append(required, kwKeys...)
-	for _, b := range biKeys {
-		if !internalBuiltins[b] {
-			required = append(required, b)
-		}
-	}
-	sort.Strings(required)
-
-	var missing []string
-	for _, r := range required {
-		if !words[r] {
-			missing = append(missing, r)
-		}
-	}
-	covered := len(required) - len(missing)
-	linesCount := strings.Count(llmsText, "\n") + 1
-	summary := fmt.Sprintf("- Size: %d lines, ~%d chars | Keyword & builtin coverage: **%d/%d**", linesCount, len(llmsText), covered, len(required))
-
-	// Run embedded VERIFIED EXAMPLE block.
-	exampleSrc, snippetErr := extractVerifiedExample(llmsText)
-	if snippetErr == nil {
-		rep, rErr := ease.RunChecks(exampleSrc)
-		if rErr != nil {
-			snippetErr = rErr
-		} else if rep.Failed > 0 {
-			snippetErr = fmt.Errorf("%d failed checks in VERIFIED EXAMPLE", rep.Failed)
-		}
-	}
-	return summary, missing, snippetErr, shaShort, linesCount, len(llmsText)
-}
-
-func extractVerifiedExample(llmsText string) (string, error) {
-	lines := strings.Split(strings.ReplaceAll(llmsText, "\r\n", "\n"), "\n")
-	reSectionHdr := regexp.MustCompile(`^(#{1,4}\s|[0-9]+\.\s+[A-Z]|\[[A-Z][A-Z0-9 _&/-]+\]|===\s)`)
-	startIdx := -1
-	for i, line := range lines {
-		trimmed := strings.TrimSpace(line)
-		if strings.Contains(strings.ToUpper(trimmed), "VERIFIED EXAMPLE") &&
-			(strings.EqualFold(trimmed, "VERIFIED EXAMPLE") || reSectionHdr.MatchString(trimmed)) {
-			startIdx = i + 1
-			break
-		}
-	}
-	if startIdx < 0 {
-		return "", fmt.Errorf("missing VERIFIED EXAMPLE section")
-	}
-	for startIdx < len(lines) && strings.TrimSpace(lines[startIdx]) == "" {
-		startIdx++
-	}
-	if startIdx >= len(lines) {
-		return "", fmt.Errorf("empty VERIFIED EXAMPLE section")
-	}
-	var collected []string
-	if strings.HasPrefix(strings.TrimSpace(lines[startIdx]), "```") {
-		closed := false
-		for i := startIdx + 1; i < len(lines); i++ {
-			if strings.HasPrefix(strings.TrimSpace(lines[i]), "```") {
-				closed = true
-				break
-			}
-			collected = append(collected, lines[i])
-		}
-		if !closed {
-			return "", fmt.Errorf("unclosed code fence in VERIFIED EXAMPLE section")
-		}
-	} else {
-		for i := startIdx; i < len(lines); i++ {
-			trimmed := strings.TrimSpace(lines[i])
-			if reSectionHdr.MatchString(trimmed) {
-				break
-			}
-			collected = append(collected, lines[i])
-		}
-	}
-	src := strings.TrimSpace(strings.Join(collected, "\n"))
-	if src == "" {
-		return "", fmt.Errorf("empty VERIFIED EXAMPLE section")
-	}
-	return src, nil
-}
-
-func extractMapStringKeys(goFile, varName string) []string {
-	fset := token.NewFileSet()
-	f, err := goparser.ParseFile(fset, goFile, nil, 0)
-	if err != nil {
-		return nil
-	}
-	var keys []string
-	for _, decl := range f.Decls {
-		gd, ok := decl.(*goast.GenDecl)
-		if !ok {
-			continue
-		}
-		for _, sp := range gd.Specs {
-			vs, ok := sp.(*goast.ValueSpec)
-			if !ok {
-				continue
-			}
-			for i, name := range vs.Names {
-				if name.Name != varName || i >= len(vs.Values) {
-					continue
-				}
-				cl, ok := vs.Values[i].(*goast.CompositeLit)
-				if !ok {
-					continue
-				}
-				for _, elt := range cl.Elts {
-					kv, ok := elt.(*goast.KeyValueExpr)
-					if !ok {
-						continue
-					}
-					bl, ok := kv.Key.(*goast.BasicLit)
-					if ok && bl.Kind == token.STRING {
-						if unq, err := strconv.Unquote(bl.Value); err == nil {
-							keys = append(keys, unq)
-						}
-					}
-				}
-			}
-		}
-	}
-	return keys
+	res := ease.AuditLlmsTxt(string(llmsBytes))
+	summary := fmt.Sprintf("- Size: %d lines, ~%d chars | Keyword & builtin coverage: **%d/%d**",
+		res.Lines, res.Chars, res.CoveredCount, res.RequiredCount)
+	return summary, res.MissingSymbols, res.ExampleErr, res.SHA256Short, res.Lines, res.Chars
 }
 
 func gradeCodingArena(easeExe, hiddenDir, subPath, name string) arenaReport {
