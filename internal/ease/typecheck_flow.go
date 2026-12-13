@@ -1104,151 +1104,153 @@ func (v *typeValidator) applyCondNarrowing(scope *typeScope, cond Expr, truthy b
 				v.applyCondNarrowing(scope, c.Right, false)
 			}
 		case "is", "is not", "is-not":
-			effective := truthy
-			if c.Op == "is not" || c.Op == "is-not" {
-				effective = !truthy
-			}
-			id, ok := c.Left.(*IdentExpr)
-			if !ok {
-				return
-			}
-			cur, _ := v.lookupVar(id.Name)
-			next := cur.clone()
-			updated := false
-
-			switch rhs := c.Right.(type) {
-			case *IdentExpr:
-				if v.defs[rhs.Name] != nil {
-					if effective {
-						next.exactRecord = rhs.Name
-						next.exactNonRecord = false
-					} else {
-						if next.exactRecord == rhs.Name {
-							next.exactRecord = ""
-						}
-						if next.excludedRecords == nil {
-							next.excludedRecords = make(map[string]bool)
-						}
-						next.excludedRecords[rhs.Name] = true
-					}
-					updated = true
-				} else if uVars, isU := v.resolvedUnions[rhs.Name]; isU {
-					if effective {
-						next.unionName = rhs.Name
-						hasRec := false
-						for _, uv := range uVars {
-							if uv.kind == variantRecord {
-								hasRec = true
-								break
-							}
-						}
-						if !hasRec {
-							next.exactRecord = ""
-							next.exactNonRecord = true
-						}
-						updated = true
-					}
-				}
-			case *FieldExpr:
-				if modId, ok := rhs.Target.(*IdentExpr); ok {
-					if _, isMod := v.modules[modId.Name]; isMod {
-						qual := modId.Name + "." + rhs.Field
-						if v.defs[qual] != nil {
-							if effective {
-								next.exactRecord = qual
-								next.exactNonRecord = false
-							} else {
-								if next.exactRecord == qual {
-									next.exactRecord = ""
-								}
-								if next.excludedRecords == nil {
-									next.excludedRecords = make(map[string]bool)
-								}
-								next.excludedRecords[qual] = true
-							}
-							updated = true
-						} else if uVars, isU := v.resolvedUnions[qual]; isU {
-							if effective {
-								next.unionName = qual
-								hasRec := false
-								for _, uv := range uVars {
-									if uv.kind == variantRecord {
-										hasRec = true
-										break
-									}
-								}
-								if !hasRec {
-									next.exactRecord = ""
-									next.exactNonRecord = true
-								}
-								updated = true
-							}
-						}
-					}
-				}
-			case *StringExpr, *NumberExpr, *UnaryExpr:
-				if effective {
-					if matched, ok := v.exprToPatternVariants(c.Right); ok && len(matched) > 0 {
-						next.exactRecord = ""
-						next.exactNonRecord = true
-						next.knownVariants = matched
-						switch matched[0].kind {
-						case variantStringLit:
-							next.exactBaseType = "text"
-						case variantNumberLit:
-							next.exactBaseType = "number"
-						}
-						updated = true
-					}
-				}
-			}
-
-			if !effective {
-				if removed, ok := v.exprToPatternVariants(c.Right); ok {
-					if v.subtractRemainingVariants(&next, removed) {
-						updated = true
-					}
-				}
-			}
-			if updated {
-				scope.vars[id.Name] = next
-			}
+			v.applyIsCondNarrowing(scope, c, truthy)
 		}
 	case *TypeCheckExpr:
-		effective := truthy
-		if c.Negated {
-			effective = !truthy
-		}
-		if id, ok := c.Target.(*IdentExpr); ok {
-			cur, _ := v.lookupVar(id.Name)
-			next := cur.clone()
-			if effective && (c.TypeName == "text" || c.TypeName == "number" || c.TypeName == "list" || c.TypeName == "grid" || c.TypeName == "sequence" || c.TypeName == "set" || c.TypeName == "bag" || c.TypeName == "map") {
-				next.exactRecord = ""
-				next.exactNonRecord = true
-				next.unionName = ""
-				if c.TypeName == "text" || c.TypeName == "number" {
-					next.exactBaseType = c.TypeName
-					next.listElemType = ""
-					next.containerKind = ""
-				} else {
-					next.exactBaseType = ""
-					if c.TypeName != "list" {
-						next.containerKind = c.TypeName
-						if next.listElemType == "" {
-							next.listElemType = "any"
-						}
-						if c.TypeName == "map" && next.mapKeyType == "" {
-							next.mapKeyType = "any"
-						}
-					}
-				}
-				scope.vars[id.Name] = next
-			} else if !effective && (c.TypeName == "text" || c.TypeName == "number") {
-				if v.subtractRemainingVariants(&next, []resolvedUnionVariant{{kind: variantBaseType, baseType: c.TypeName}}) {
-					scope.vars[id.Name] = next
-				}
+		v.applyTypeCheckNarrowing(scope, c, truthy)
+	}
+}
+
+func (v *typeValidator) resolveNamedTypeTarget(rhs Expr) (string, bool) {
+	switch rx := rhs.(type) {
+	case *IdentExpr:
+		return rx.Name, true
+	case *FieldExpr:
+		if modId, ok := rx.Target.(*IdentExpr); ok {
+			if _, isMod := v.modules[modId.Name]; isMod {
+				return modId.Name + "." + rx.Field, true
 			}
 		}
+	}
+	return "", false
+}
+
+func (v *typeValidator) narrowNamedTypeState(next *varTypeState, name string, effective bool) bool {
+	if v.defs[name] != nil {
+		if effective {
+			next.exactRecord = name
+			next.exactNonRecord = false
+			return true
+		}
+		if next.exactRecord == name {
+			next.exactRecord = ""
+		}
+		if next.excludedRecords == nil {
+			next.excludedRecords = make(map[string]bool)
+		}
+		next.excludedRecords[name] = true
+		return true
+	}
+	uVars, isU := v.resolvedUnions[name]
+	if !isU || !effective {
+		return false
+	}
+	next.unionName = name
+	hasRec := false
+	for _, uv := range uVars {
+		if uv.kind == variantRecord {
+			hasRec = true
+			break
+		}
+	}
+	if !hasRec {
+		next.exactRecord = ""
+		next.exactNonRecord = true
+	}
+	return true
+}
+
+func (v *typeValidator) applyIsCondNarrowing(scope *typeScope, c *BinaryExpr, truthy bool) {
+	id, ok := c.Left.(*IdentExpr)
+	if !ok {
+		return
+	}
+	effective := truthy
+	if c.Op == "is not" || c.Op == "is-not" {
+		effective = !truthy
+	}
+	cur, _ := v.lookupVar(id.Name)
+	next := cur.clone()
+	updated := false
+
+	if name, ok := v.resolveNamedTypeTarget(c.Right); ok {
+		updated = v.narrowNamedTypeState(&next, name, effective)
+	} else if effective {
+		switch c.Right.(type) {
+		case *StringExpr, *NumberExpr, *UnaryExpr:
+			if matched, ok := v.exprToPatternVariants(c.Right); ok && len(matched) > 0 {
+				next.exactRecord = ""
+				next.exactNonRecord = true
+				next.knownVariants = matched
+				switch matched[0].kind {
+				case variantStringLit:
+					next.exactBaseType = "text"
+				case variantNumberLit:
+					next.exactBaseType = "number"
+				}
+				updated = true
+			}
+		}
+	}
+
+	if !effective {
+		if removed, ok := v.exprToPatternVariants(c.Right); ok {
+			if v.subtractRemainingVariants(&next, removed) {
+				updated = true
+			}
+		}
+	}
+	if updated {
+		scope.vars[id.Name] = next
+	}
+}
+
+func (v *typeValidator) applyTypeCheckNarrowing(scope *typeScope, c *TypeCheckExpr, truthy bool) {
+	id, ok := c.Target.(*IdentExpr)
+	if !ok {
+		return
+	}
+	effective := truthy
+	if c.Negated {
+		effective = !truthy
+	}
+	cur, _ := v.lookupVar(id.Name)
+	next := cur.clone()
+	if !effective {
+		if (c.TypeName == "text" || c.TypeName == "number") &&
+			v.subtractRemainingVariants(&next, []resolvedUnionVariant{{kind: variantBaseType, baseType: c.TypeName}}) {
+			scope.vars[id.Name] = next
+		}
+		return
+	}
+	switch c.TypeName {
+	case "text", "number":
+		next.exactRecord = ""
+		next.exactNonRecord = true
+		next.unionName = ""
+		next.exactBaseType = c.TypeName
+		next.listElemType = ""
+		next.containerKind = ""
+		scope.vars[id.Name] = next
+	case "list":
+		next.exactRecord = ""
+		next.exactNonRecord = true
+		next.unionName = ""
+		next.exactBaseType = ""
+		scope.vars[id.Name] = next
+	case "grid", "sequence", "set", "bag", "map":
+		next.exactRecord = ""
+		next.exactNonRecord = true
+		next.unionName = ""
+		next.exactBaseType = ""
+		next.containerKind = c.TypeName
+		if next.listElemType == "" {
+			next.listElemType = "any"
+		}
+		if c.TypeName == "map" && next.mapKeyType == "" {
+			next.mapKeyType = "any"
+		}
+		scope.vars[id.Name] = next
 	}
 }
 

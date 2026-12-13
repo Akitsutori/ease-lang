@@ -56,7 +56,6 @@ var cogBaselines = map[string]cogBaseline{
 	"internal/ease/typecheck_calls.go:(*typeValidator).inferFuncReturnState":         {cog: 123, nest: 6},
 	"internal/ease/typecheck_cast.go:(*typeValidator).checkCastFallback":             {cog: 91, nest: 5},
 	"internal/ease/typecheck_concurrency.go:(*typeValidator).checkTypedElementValue": {cog: 63, nest: 4},
-	"internal/ease/typecheck_flow.go:(*typeValidator).applyCondNarrowing":            {cog: 218, nest: 9},
 	"internal/ease/typecheck_flow.go:(*typeValidator).checkCheckGuardStmt":           {cog: 62, nest: 4},
 	"internal/ease/typecheck_flow.go:(*typeValidator).checkStmt":                     {cog: 187, nest: 4},
 	"internal/ease/typecheck_flow.go:(*typeValidator).checkUnusedLocals":             {cog: 73, nest: 6},
