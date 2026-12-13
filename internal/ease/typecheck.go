@@ -458,32 +458,6 @@ func validateProgramTypesWithOptions(prog *Program, source string, allowInternal
 	return nil
 }
 
-var internalStdlibBuiltins = map[string]string{
-	"http_call":      "network:fetch / network:send / network:request",
-	"net_serve_http": "network:serve_http",
-	"net_reply_text": "network:reply_text",
-	"net_reply_json": "network:reply_json",
-	"net_serve_tcp":  "network:serve_tcp",
-	"net_send":       "network:tcp_send",
-	"screen_open":    "screen:open",
-	"screen_present": "screen:present",
-	"screen_clear":   "screen:clear",
-	"screen_draw":    "screen:draw",
-	"screen_show":    "screen:show",
-	"rand_roll":      "random:roll",
-	"rand_pick":      "random:pick",
-	"rand_shuffle":   "random:shuffle",
-	"synth_play":     "synth:play",
-	"synth_stop":     "synth:stop",
-	"sys_args":       "system.arguments",
-	"sys_env":        "system.environment",
-	"sys_exit":       "system:exit",
-	"sys_remove":     "system:remove",
-	"sys_run":        "system:run",
-	"sys_now":        "system:now",
-	"sys_clock":      "system:clock",
-}
-
 func (v *typeValidator) voidBuiltinCallName(e Expr) (string, bool) {
 	if cast, ok := e.(*CastExpr); ok {
 		if ce, isCall := cast.Target.(*CallExpr); isCall && ce.Module == "" && ce.Callee == "save" {
@@ -496,35 +470,16 @@ func (v *typeValidator) voidBuiltinCallName(e Expr) (string, bool) {
 		return "", false
 	}
 	if ce.Module == "" {
-		switch ce.Callee {
-		case "close", "put", "save":
-			return ce.Callee, true
-		case "synth_play":
-			return "synth:play", true
-		case "synth_stop":
-			return "synth:stop", true
-		case "screen_open":
-			return "screen:open", true
-		case "screen_clear":
-			return "screen:clear", true
-		case "screen_draw":
-			return "screen:draw", true
-		case "net_reply_text":
-			return "network:reply_text", true
-		case "net_reply_json":
-			return "network:reply_json", true
-		case "net_send":
-			return "network:tcp_send", true
-		case "sys_exit":
-			return "system:exit", true
-		case "sys_remove":
-			return "system:remove", true
-		default:
-			if fn, ok := v.funcDecls[ce.Callee]; ok && !stmtsHaveReturn(fn.Body) {
-				return ce.Callee, true
+		if spec, isBuiltin := builtinRegistry[ce.Callee]; isBuiltin && spec.IsVoid {
+			if spec.VoidLabel != "" {
+				return spec.VoidLabel, true
 			}
-			return "", false
+			return ce.Callee, true
 		}
+		if fn, isFn := v.funcDecls[ce.Callee]; isFn && !stmtsHaveReturn(fn.Body) {
+			return ce.Callee, true
+		}
+		return "", false
 	}
 	if mod, ok := v.modules[ce.Module]; ok {
 		switch mod.origName {

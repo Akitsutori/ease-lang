@@ -13,40 +13,7 @@ type lspBuiltinDoc struct {
 	desc string
 }
 
-var builtinDocs = map[string]lspBuiltinDoc{
-	"say":      {sig: "say <value>", desc: "Print a value followed by a newline (`void` statement)."},
-	"ask":      {sig: "ask <prompt>", desc: "Read a UTF-8/NFC line from stdin and return it as `text`."},
-	"size":     {sig: "size <container_or_text>", desc: "Return the element count of a container (`sequence`, `set`, `bag`) or rune length of `text`."},
-	"count":    {sig: "count <bag_or_seq> <item>", desc: "Count occurrences of `<item>` in a `bag` or `sequence`."},
-	"range":    {sig: "range <start> <end>", desc: "Build an inclusive integer `sequence<number>` from `start` to `end`."},
-	"append":   {sig: "append <seq> <item>", desc: "Return a new `sequence` with an item appended."},
-	"concat":   {sig: "concat <seq_a> <seq_b>", desc: "Return a new `sequence` containing all elements of `<seq_a>` followed by `<seq_b>`."},
-	"include":  {sig: "include <set_or_bag> <item>", desc: "Return a new `set` or `bag` with `<item>` added."},
-	"exclude":  {sig: "exclude <set_or_bag> <item>", desc: "Return a new `set` or `bag` with `<item>` removed (all copies in `set`, one copy in `bag`)."},
-	"merge":    {sig: "merge <set_or_bag_a> <set_or_bag_b>", desc: "Return the union of two sets or the multiset sum of two bags."},
-	"slice":    {sig: "slice <list_or_text> <start> <end>", desc: "Return a 1-based inclusive sub-slice (clamped to `1..len`)."},
-	"split":    {sig: "split <text> <sep>", desc: "Split `text` by separator `sep` into a `list<text>`."},
-	"join":     {sig: "join <text_list> <sep>", desc: "Join a `list<text>` with separator `sep` into `text`."},
-	"trim":     {sig: "trim <text>", desc: "Strip leading and trailing whitespace from `text`."},
-	"upper":    {sig: "upper <text>", desc: "Convert `text` to uppercase."},
-	"lower":    {sig: "lower <text>", desc: "Convert `text` to lowercase."},
-	"replace":  {sig: "replace <text> <old> <new>", desc: "Replace all non-empty occurrences of `old` with `new`."},
-	"contains": {sig: "contains <text_or_atomic_list> <item>", desc: "Condition checking whether `text` contains substring `item` or an atomic list (`number`, `text`, or scalar union) contains `item`."},
-	"sum":      {sig: "sum <num_list>", desc: "Sum all numbers in a `list<number>`."},
-	"avg":      {sig: "avg <num_list>", desc: "Compute the arithmetic mean of a non-empty `list<number>`."},
-	"sort":     {sig: "sort <list> [by <key1> [, <key2> ...]]", desc: "Return a stably sorted copy of a list (optionally projected by one or more keys, with closed literal unions sorted in declaration order)."},
-	"abs":      {sig: "abs <number>", desc: "Return the absolute value of a `number`."},
-	"floor":    {sig: "floor <number>", desc: "Round a `number` down to the nearest integer."},
-	"round":    {sig: "round <number>", desc: "Round a `number` to the nearest integer."},
-	"min":      {sig: "min <a> <b>", desc: "Return the smaller of two numbers."},
-	"max":      {sig: "max <a> <b>", desc: "Return the larger of two numbers."},
-	"type":     {sig: "type <value>", desc: "Return the runtime type name of `<value>` as `text`."},
-	"fields":   {sig: "fields <record_or_map>", desc: "Return the field/key names of a record or map as `list<text>`."},
-	"load":     {sig: "load <path> [as text|json|csv|bytes]", desc: "Load a file (max 50 MB) in the specified format."},
-	"save":     {sig: "save <path> <data> [as text|json|csv|bytes]", desc: "Write data to a file (`void` statement; `as <format>` required for structured/byte data)."},
-	"put":      {sig: "put <inbox> <value>", desc: "Send a value into a typed `inbox` (`void` statement)."},
-	"close":    {sig: "close <inbox>", desc: "Close an `inbox` idempotently (`void` statement)."},
-}
+var builtinDocs = buildBuiltinDocs()
 
 var stdModuleDocs = map[string]string{
 	"network": "Standard `network` module: HTTP client (`network:request`, `network:fetch`, `network:send`) and `inbox`-driven HTTP/TCP servers (`network:serve_http`, `network:reply_text`, `network:reply_json`, `network:serve_tcp`, `network:tcp_send`).",

@@ -63,13 +63,13 @@ func AuditLlmsTxt(llmsText string) LlmsAuditResult {
 }
 
 func requiredLlmsSymbols() []string {
-	required := make([]string, 0, len(keywords)+len(builtinArities))
+	required := make([]string, 0, len(keywords)+len(builtinRegistry))
 	for kw := range keywords {
 		required = append(required, kw)
 	}
-	for bi := range builtinArities {
-		if _, isInternal := internalStdlibBuiltins[bi]; !isInternal {
-			required = append(required, bi)
+	for name, spec := range builtinRegistry {
+		if spec.InternalHint == "" {
+			required = append(required, name)
 		}
 	}
 	sort.Strings(required)

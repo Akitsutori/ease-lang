@@ -2360,7 +2360,7 @@ func (v *typeValidator) checkExpr(e Expr) error {
 
 	case *CallExpr:
 		if !v.allowInternalBuiltins && !v.inErrorTestExpr && ex.Module == "" {
-			if publicAlt, isInternal := internalStdlibBuiltins[ex.Callee]; isInternal {
+			if publicAlt, isInternal := internalBuiltinHint(ex.Callee); isInternal {
 				return newError(
 					"TypeError",
 					ex.Line,
