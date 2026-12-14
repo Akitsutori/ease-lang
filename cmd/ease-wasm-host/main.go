@@ -17,8 +17,9 @@ import (
 )
 
 const (
-	wasmExeMagic = "EASE_WASM_V1"
-	maxFileSize  = 50 * 1024 * 1024
+	wasmExeMagic       = "EASE_WASM_V1"
+	maxFileSize        = 50 * 1024 * 1024
+	maxWasmMemoryPages = 4096 // 256 MiB linear memory limit
 )
 
 type screenEvent struct {
@@ -435,7 +436,8 @@ func (s *hostState) registerEnvModule(rt wazero.Runtime) error {
 
 func run(wasmBytes []byte) (exitCode int, lastErrMsg string) {
 	ctx := context.Background()
-	rt := wazero.NewRuntimeWithConfig(ctx, wazero.NewRuntimeConfigCompiler())
+	rtCfg := wazero.NewRuntimeConfigCompiler().WithMemoryLimitPages(maxWasmMemoryPages)
+	rt := wazero.NewRuntimeWithConfig(ctx, rtCfg)
 	defer func() { _ = rt.Close(ctx) }()
 
 	canvas := NewCanvas(800, 600)

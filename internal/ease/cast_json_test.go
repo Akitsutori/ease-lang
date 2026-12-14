@@ -909,3 +909,68 @@ end
 		t.Fatalf("unexpected report: passed=%d failed=%d\n%+v", report.Passed, report.Failed, report.Results)
 	}
 }
+
+func TestJSONNestingStringGrowthAndAskLineLimits(t *testing.T) {
+	// 1. Deeply nested JSON (200 levels) rejected cleanly.
+	deepJSON := strings.Repeat("[", 200) + "1" + strings.Repeat("]", 200)
+	srcDeep := fmt.Sprintf("to start\n    x = %q as json\n    say type x\nend\nstart\n", deepJSON)
+	if _, err := EvalProgram(srcDeep, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "JSON nesting exceeds 128 levels") {
+		t.Fatalf("expected JSON nesting limit error, got: %v", err)
+	}
+
+	// 2. String doubling via '+' hits maxStringBytes cleanly.
+	srcPlus := `
+to start
+    s = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    for each in range 1 25
+        s = s + s
+    end
+    say size s
+end
+start
+`
+	if _, err := EvalProgram(srcPlus, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "Text length exceeds 50 MB limit") {
+		t.Fatalf("expected string '+' limit error, got: %v", err)
+	}
+
+	// 3. String doubling via interpolation hits maxStringBytes cleanly.
+	srcInterp := `
+to start
+    s = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    for each in range 1 25
+        s = "{s}{s}"
+    end
+    say size s
+end
+start
+`
+	if _, err := EvalProgram(srcInterp, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "Text length exceeds 50 MB limit") {
+		t.Fatalf("expected string interpolation limit error, got: %v", err)
+	}
+
+	// 4. join & replace limits.
+	ev := NewEvaluator("", nil, &bytes.Buffer{})
+	bigChunk := strings.Repeat("a", 26*1024*1024)
+	if _, err := ev.builtinJoin([]Value{NewSequence("text", bigChunk, bigChunk), ""}, 1, 1); err == nil || !strings.Contains(err.Error(), "Text length exceeds 50 MB limit") {
+		t.Fatalf("expected join limit error, got: %v", err)
+	}
+	if _, err := ev.builtinReplace([]Value{strings.Repeat("x", 1024*1024), "x", strings.Repeat("y", 60)}, 1, 1); err == nil || !strings.Contains(err.Error(), "Text length exceeds 50 MB limit") {
+		t.Fatalf("expected replace limit error, got: %v", err)
+	}
+
+	// 5. ask line > 8 KiB (< 1 MB) succeeds; > 1 MB fails.
+	srcAsk := "to start\n    v = ask \"\"\n    say size v\nend\nstart\n"
+	mediumLine := strings.Repeat("a", 9*1024) + "\n"
+	var outMed bytes.Buffer
+	if _, err := EvalProgramWithInput(srcAsk, strings.NewReader(mediumLine), &outMed); err != nil {
+		t.Fatalf("expected 9 KiB ask line to succeed, got: %v", err)
+	}
+	if strings.TrimSpace(outMed.String()) != "9216" {
+		t.Fatalf("expected 9216, got %q", outMed.String())
+	}
+
+	tooLongLine := strings.Repeat("a", maxAskLineBytes+64) + "\n"
+	if _, err := EvalProgramWithInput(srcAsk, strings.NewReader(tooLongLine), &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "exceeds 1 MB limit") {
+		t.Fatalf("expected >1 MB ask line error, got: %v", err)
+	}
+}

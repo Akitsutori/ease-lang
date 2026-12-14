@@ -1,8 +1,10 @@
 package ease
 
 import (
+	"bufio"
 	"context"
 	"encoding/csv"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -24,8 +26,34 @@ import (
 
 const (
 	maxFileSize       = 50 * 1024 * 1024
+	maxStringBytes    = maxFileSize
+	maxJSONDepth      = 128
+	maxAskLineBytes   = 1024 * 1024
 	maxHTTPTimeoutSec = 300.0
 )
+
+var errAskLineTooLong = errors.New("input line exceeds 1 MB limit")
+
+func readLimitedLine(r *bufio.Reader, maxBytes int) (string, error) {
+	var lineBuf []byte
+	for {
+		frag, err := r.ReadSlice('\n')
+		if len(lineBuf)+len(frag) > maxBytes {
+			return "", errAskLineTooLong
+		}
+		lineBuf = append(lineBuf, frag...)
+		if err == nil {
+			return string(lineBuf), nil
+		}
+		if errors.Is(err, bufio.ErrBufferFull) {
+			continue
+		}
+		if errors.Is(err, io.EOF) {
+			return string(lineBuf), io.EOF
+		}
+		return "", err
+	}
+}
 
 // builtinArities defines the fixed parameter count for every built-in function.
 var builtinArities = buildBuiltinArities()
@@ -182,8 +210,13 @@ func (ev *Evaluator) builtinAsk(args []Value, line, col int) (Value, error) {
 		fmt.Fprint(ev.out, promptText)
 	}
 	ev.logTrace("line %d: ask (waiting for stdin...)", line)
-	inputLine, err := ev.inReader.ReadString('\n')
-	if err != nil && err != io.EOF {
+	inputLine, err := readLimitedLine(ev.inReader, maxAskLineBytes)
+	if err != nil && !errors.Is(err, io.EOF) {
+		if errors.Is(err, errAskLineTooLong) {
+			return nil, newError("RuntimeError", line, col, ev.source,
+				"Input line in 'ask' exceeds 1 MB limit",
+				"Keep interactive stdin lines within 1 MB.")
+		}
 		return nil, newError("RuntimeError", line, col, ev.source, "Failed to read input: "+err.Error(), "")
 	}
 	if err == io.EOF && inputLine == "" {
@@ -318,10 +351,22 @@ func (ev *Evaluator) builtinJoin(args []Value, line, col int) (Value, error) {
 		return nil, newError("TypeError", line, col, ev.source, fmt.Sprintf("join requires a sequence of text and a text separator, got %s and %s", describeListOrType(args[0]), TypeName(args[1])), "Example: join (sequence \"a\", \"b\") \"-\"")
 	}
 	strs := make([]string, lv.Len())
+	var totalBytes int64
+	sepLen := int64(len(sep))
 	lv.ForEach(func(i int, el Value) bool {
-		strs[i] = el.(string)
+		s := el.(string)
+		totalBytes += int64(len(s))
+		if i > 0 {
+			totalBytes += sepLen
+		}
+		strs[i] = s
 		return true
 	})
+	if totalBytes > maxStringBytes {
+		return nil, newError("RuntimeError", line, col, ev.source,
+			fmt.Sprintf("Text length exceeds %d MB limit", maxStringBytes/(1024*1024)),
+			"Keep combined text values within the 50 MB limit.")
+	}
 	return strings.Join(strs, sep), nil
 }
 
@@ -397,6 +442,15 @@ func (ev *Evaluator) builtinReplace(args []Value, line, col int) (Value, error) 
 	}
 	if oldStr == "" {
 		return nil, newError("RuntimeError", line, col, ev.source, "replace requires a non-empty search text", "Pass a non-empty substring as the second argument to 'replace'.")
+	}
+	if len(newStr) > len(oldStr) {
+		count := int64(strings.Count(s, oldStr))
+		delta := int64(len(newStr) - len(oldStr))
+		if int64(len(s))+count*delta > maxStringBytes {
+			return nil, newError("RuntimeError", line, col, ev.source,
+				fmt.Sprintf("Text length exceeds %d MB limit", maxStringBytes/(1024*1024)),
+				"Keep combined text values within the 50 MB limit.")
+		}
 	}
 	return strings.ReplaceAll(s, oldStr, newStr), nil
 }
@@ -696,7 +750,10 @@ func (ev *Evaluator) execHTTPCall(reqRec *RecordValue, line, col int) (*RecordVa
 	return ev.newHTTPResponseRecord(float64(resp.StatusCode), respHeaders, decodedBody, ""), nil
 }
 
-func jsonAnyToEase(v any) Value {
+func jsonAnyToEaseWithDepth(v any, depth int) (Value, error) {
+	if depth > maxJSONDepth {
+		return nil, fmt.Errorf("JSON nesting exceeds %d levels", maxJSONDepth)
+	}
 	switch x := v.(type) {
 	case map[string]any:
 		fields := make(map[string]Value, len(x))
@@ -706,14 +763,21 @@ func jsonAnyToEase(v any) Value {
 		}
 		slices.Sort(order)
 		for _, k := range order {
-			fields[k] = jsonAnyToEase(x[k])
+			conv, err := jsonAnyToEaseWithDepth(x[k], depth+1)
+			if err != nil {
+				return nil, err
+			}
+			fields[k] = conv
 		}
-		return &RawMapValue{Fields: fields, Order: order}
+		return &RawMapValue{Fields: fields, Order: order}, nil
 	case []any:
 		out := make([]Value, len(x))
 		elemType := ""
 		for i, el := range x {
-			conv := jsonAnyToEase(el)
+			conv, err := jsonAnyToEaseWithDepth(el, depth+1)
+			if err != nil {
+				return nil, err
+			}
 			out[i] = conv
 			et := structuredTypeName(conv)
 			if i == 0 {
@@ -722,16 +786,16 @@ func jsonAnyToEase(v any) Value {
 				elemType = ""
 			}
 		}
-		return NewSequence(elemType, out...)
+		return NewSequence(elemType, out...), nil
 	case bool:
 		if x {
-			return "true"
+			return "true", nil
 		}
-		return "false"
+		return "false", nil
 	case string:
-		return norm.NFC.String(x)
+		return norm.NFC.String(x), nil
 	default:
-		return x
+		return x, nil
 	}
 }
 
@@ -1085,18 +1149,23 @@ func (ev *Evaluator) evalLoad(pathStr, mode string, line, col int) (Value, error
 }
 
 func (ev *Evaluator) parseCSVText(text, sourceLabel string, line, col int) (*SequenceValue, error) {
+	if len(text) > maxFileSize {
+		return nil, newError("RuntimeError", line, col, ev.source,
+			fmt.Sprintf("%s exceeds %d MB limit", sourceLabel, maxFileSize/(1024*1024)),
+			"Keep CSV inputs within the 50 MB size limit.")
+	}
 	reader := csv.NewReader(strings.NewReader(text))
-	records, err := reader.ReadAll()
+	headerRow, err := reader.Read()
+	if errors.Is(err, io.EOF) || len(headerRow) == 0 {
+		return nil, newError("RuntimeError", line, col, ev.source, fmt.Sprintf("%s is empty", sourceLabel), "Provide at least a header row in the CSV.")
+	}
 	if err != nil {
 		return nil, newError("RuntimeError", line, col, ev.source, fmt.Sprintf("Invalid CSV in %s: %v", sourceLabel, err), "Check CSV quoting and ensure every row has the same number of columns.")
 	}
-	if len(records) == 0 || len(records[0]) == 0 {
-		return nil, newError("RuntimeError", line, col, ev.source, fmt.Sprintf("%s is empty", sourceLabel), "Provide at least a header row in the CSV.")
-	}
 
-	headers := make([]string, len(records[0]))
-	seenHeaders := make(map[string]bool, len(records[0]))
-	for i, h := range records[0] {
+	headers := make([]string, len(headerRow))
+	seenHeaders := make(map[string]bool, len(headerRow))
+	for i, h := range headerRow {
 		nh := norm.NFC.String(h)
 		if seenHeaders[nh] {
 			return nil, newError("RuntimeError", line, col, ev.source, fmt.Sprintf("Duplicate CSV header %q in %s", nh, sourceLabel), "Ensure every CSV column header has a unique name.")
@@ -1105,8 +1174,20 @@ func (ev *Evaluator) parseCSVText(text, sourceLabel string, line, col int) (*Seq
 		headers[i] = nh
 	}
 
-	rows := make([]Value, 0, len(records)-1)
-	for _, row := range records[1:] {
+	var rows []Value
+	for {
+		row, rErr := reader.Read()
+		if errors.Is(rErr, io.EOF) {
+			break
+		}
+		if rErr != nil {
+			return nil, newError("RuntimeError", line, col, ev.source, fmt.Sprintf("Invalid CSV in %s: %v", sourceLabel, rErr), "Check CSV quoting and ensure every row has the same number of columns.")
+		}
+		if len(rows) >= maxListSize {
+			return nil, newError("RuntimeError", line, col, ev.source,
+				fmt.Sprintf("%s exceeds maximum of %d rows", sourceLabel, maxListSize),
+				fmt.Sprintf("Keep CSV inputs within %d rows.", maxListSize))
+		}
 		fields := make(map[string]Value, len(headers))
 		order := make([]string, len(headers))
 		copy(order, headers)

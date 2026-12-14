@@ -329,12 +329,17 @@ func (h *windowsPlatformHost) clearHeldKeys() {
 	h.evMu.Unlock()
 }
 
-func winWndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
+func winWndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) (ret uintptr) {
+	defer func() {
+		if recover() != nil {
+			ret = 0
+		}
+	}()
 	activeWinHostMu.Lock()
 	h := activeWinHost
 	activeWinHostMu.Unlock()
 	if h == nil || (h.hwnd != 0 && h.hwnd != hwnd) {
-		ret, _, _ := procDefWindowProcW.Call(hwnd, uintptr(msg), wParam, lParam)
+		ret, _, _ = procDefWindowProcW.Call(hwnd, uintptr(msg), wParam, lParam)
 		return ret
 	}
 
@@ -391,7 +396,7 @@ func winWndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 		return 0
 	}
 
-	ret, _, _ := procDefWindowProcW.Call(hwnd, uintptr(msg), wParam, lParam)
+	ret, _, _ = procDefWindowProcW.Call(hwnd, uintptr(msg), wParam, lParam)
 	return ret
 }
 
@@ -619,7 +624,20 @@ func (h *windowsPlatformHost) streamAudioLoop(hwo uintptr, mixer *Mixer, stopCh 
 			lpData:         uintptr(unsafe.Pointer(&pcmBufs[i][0])),
 			dwBufferLength: byteLen,
 		}
-		_, _, _ = procWaveOutPrepareHeader.Call(hwo, uintptr(unsafe.Pointer(&hdrs[i])), unsafe.Sizeof(hdrs[i]))
+		rPrep, _, _ := procWaveOutPrepareHeader.Call(hwo, uintptr(unsafe.Pointer(&hdrs[i])), unsafe.Sizeof(hdrs[i]))
+		if rPrep != 0 {
+			if i > 0 {
+				_, _, _ = procWaveOutReset.Call(hwo)
+				for j := range i {
+					_, _, _ = procWaveOutUnprepareHeader.Call(hwo, uintptr(unsafe.Pointer(&hdrs[j])), unsafe.Sizeof(hdrs[j]))
+				}
+			}
+			_, _, _ = procWaveOutClose.Call(hwo)
+			h.audioMu.Lock()
+			h.audioFailed = true
+			h.audioMu.Unlock()
+			return
+		}
 		mixer.RenderBlock(pcmBufs[i])
 		if r, _, _ := procWaveOutWrite.Call(hwo, uintptr(unsafe.Pointer(&hdrs[i])), unsafe.Sizeof(hdrs[i])); r == 0 {
 			h.audioMu.Lock()

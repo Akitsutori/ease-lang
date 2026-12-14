@@ -1139,6 +1139,16 @@ func (ev *Evaluator) parseJSONValue(rawStr string, line, col int) (Value, error)
 			"Provide non-empty JSON text before 'as json'.",
 		)
 	}
+	if len(rawStr) > maxFileSize {
+		return nil, newError(
+			"RuntimeError",
+			line,
+			col,
+			ev.source,
+			fmt.Sprintf("JSON input exceeds %d MB limit", maxFileSize/(1024*1024)),
+			"Keep JSON inputs within the 50 MB size limit.",
+		)
+	}
 	var parsed any
 	if err := json.Unmarshal([]byte(rawStr), &parsed); err != nil {
 		return nil, newError(
@@ -1150,7 +1160,18 @@ func (ev *Evaluator) parseJSONValue(rawStr string, line, col int) (Value, error)
 			"Provide valid JSON text.",
 		)
 	}
-	return jsonAnyToEase(parsed), nil
+	val, depthErr := jsonAnyToEaseWithDepth(parsed, 0)
+	if depthErr != nil {
+		return nil, newError(
+			"RuntimeError",
+			line,
+			col,
+			ev.source,
+			depthErr.Error(),
+			fmt.Sprintf("Keep JSON nesting within %d levels.", maxJSONDepth),
+		)
+	}
+	return val, nil
 }
 
 func (ev *Evaluator) formatJSONValue(val Value, line, col int) (string, error) {

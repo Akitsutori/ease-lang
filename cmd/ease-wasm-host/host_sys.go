@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
@@ -19,6 +20,31 @@ import (
 	"golang.org/x/text/unicode/norm"
 )
 
+const maxAskLineBytes = 1024 * 1024
+
+var errAskLineTooLong = errors.New("input line exceeds 1 MB limit")
+
+func readHostLimitedLine(r *bufio.Reader, maxBytes int) (string, error) {
+	var lineBuf []byte
+	for {
+		frag, err := r.ReadSlice('\n')
+		if len(lineBuf)+len(frag) > maxBytes {
+			return "", errAskLineTooLong
+		}
+		lineBuf = append(lineBuf, frag...)
+		if err == nil {
+			return string(lineBuf), nil
+		}
+		if errors.Is(err, bufio.ErrBufferFull) {
+			continue
+		}
+		if errors.Is(err, io.EOF) {
+			return string(lineBuf), io.EOF
+		}
+		return "", err
+	}
+}
+
 func (s *hostState) hostAsk(ctx context.Context, mod api.Module, promptPtr, promptLen uint32) uint64 {
 	promptText := readWasmString(mod, promptPtr, promptLen)
 	if promptText != "" {
@@ -27,8 +53,12 @@ func (s *hostState) hostAsk(ctx context.Context, mod api.Module, promptPtr, prom
 		}
 		_, _ = os.Stdout.WriteString(promptText)
 	}
-	inputLine, err := s.stdinReader.ReadString('\n')
-	if err != nil && err != io.EOF {
+	inputLine, err := readHostLimitedLine(s.stdinReader, maxAskLineBytes)
+	if err != nil && !errors.Is(err, io.EOF) {
+		if errors.Is(err, errAskLineTooLong) {
+			s.panicHost("Input line in 'ask' exceeds 1 MB limit")
+			return 0
+		}
 		s.panicHost("Failed to read input: " + err.Error())
 		return 0
 	}

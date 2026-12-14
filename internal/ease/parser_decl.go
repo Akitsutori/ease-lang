@@ -2,6 +2,7 @@ package ease
 
 import (
 	"fmt"
+	"io"
 	"maps"
 	"os"
 	"path/filepath"
@@ -113,6 +114,25 @@ func (p *Parser) collectStdImport(i int, tok Token, activeStack []string) error 
 	return nil
 }
 
+func readLimitedEaseFile(path string) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	if info, statErr := f.Stat(); statErr == nil && info.Size() > maxFileSize {
+		return nil, fmt.Errorf("file exceeds %d MB limit", maxFileSize/(1024*1024))
+	}
+	raw, err := io.ReadAll(io.LimitReader(f, maxFileSize+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(raw) > maxFileSize {
+		return nil, fmt.Errorf("file exceeds %d MB limit", maxFileSize/(1024*1024))
+	}
+	return raw, nil
+}
+
 func (p *Parser) collectFileImport(i int, tok Token, activeStack []string) error {
 	pathStr := p.tokens[i+1].Lexeme
 	alias := p.tokens[i+3].Lexeme
@@ -135,7 +155,7 @@ func (p *Parser) collectFileImport(i int, tok Token, activeStack []string) error
 			"Remove the circular import between these module files.",
 		)
 	}
-	rawBytes, readErr := os.ReadFile(absPath)
+	rawBytes, readErr := readLimitedEaseFile(absPath)
 	if readErr != nil {
 		return newError(
 			"ImportError",

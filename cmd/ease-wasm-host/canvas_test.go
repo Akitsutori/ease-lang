@@ -1,8 +1,11 @@
 package main
 
 import (
+	"bufio"
 	"encoding/binary"
+	"errors"
 	"math"
+	"strings"
 	"testing"
 )
 
@@ -241,5 +244,31 @@ func TestFontHUDWidthAndUmlautGlyphs(t *testing.T) {
 		if _, ok := fontGlyphs[r]; !ok {
 			t.Errorf("missing glyph for rune %q", r)
 		}
+	}
+}
+
+func TestCanvasResizeClampsAndHostAskLimits(t *testing.T) {
+	c := NewCanvas(10, 10)
+	c.Resize(100000, 100000)
+	if c.Width < 1 || c.Width > maxScreenDim || c.Height < 1 || c.Height > maxScreenDim {
+		t.Fatalf("expected clamped canvas dims in 1..%d, got %dx%d", maxScreenDim, c.Width, c.Height)
+	}
+	if c.Width*c.Height > maxCanvasPixels {
+		t.Fatalf("expected canvas pixels <= %d, got %d", maxCanvasPixels, c.Width*c.Height)
+	}
+
+	if maxWasmMemoryPages != 4096 {
+		t.Fatalf("expected maxWasmMemoryPages=4096, got %d", maxWasmMemoryPages)
+	}
+
+	med := strings.Repeat("b", 9*1024) + "\n"
+	got, err := readHostLimitedLine(bufio.NewReader(strings.NewReader(med)), maxAskLineBytes)
+	if err != nil || len(got) != len(med) {
+		t.Fatalf("expected 9 KiB host ask line to succeed, got len=%d err=%v", len(got), err)
+	}
+
+	huge := strings.Repeat("b", maxAskLineBytes+64) + "\n"
+	if _, err := readHostLimitedLine(bufio.NewReader(strings.NewReader(huge)), maxAskLineBytes); !errors.Is(err, errAskLineTooLong) {
+		t.Fatalf("expected errAskLineTooLong, got %v", err)
 	}
 }

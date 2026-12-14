@@ -147,6 +147,28 @@ func newScreenEventRecord(kind, key string, x, y int) *RecordValue {
 	}
 }
 
+const (
+	maxScreenDim    = 8192
+	maxCanvasPixels = 16_777_216
+)
+
+func clampScreenDims(w, h int) (int, int) {
+	if w < 1 {
+		w = 1
+	} else if w > maxScreenDim {
+		w = maxScreenDim
+	}
+	if h < 1 {
+		h = 1
+	} else if h > maxScreenDim {
+		h = maxScreenDim
+	}
+	if w > maxCanvasPixels/h {
+		h = max(1, maxCanvasPixels/w)
+	}
+	return w, h
+}
+
 func parseScreenConfig(winRec *RecordValue) screenConfig {
 	cfg := screenConfig{
 		width:  800,
@@ -158,11 +180,12 @@ func parseScreenConfig(winRec *RecordValue) screenConfig {
 		return cfg
 	}
 	if v, ok := winRec.Fields["width"].(float64); ok && v > 0 {
-		cfg.width = int(v)
+		cfg.width = int(min(v, float64(maxScreenDim)))
 	}
 	if v, ok := winRec.Fields["height"].(float64); ok && v > 0 {
-		cfg.height = int(v)
+		cfg.height = int(min(v, float64(maxScreenDim)))
 	}
+	cfg.width, cfg.height = clampScreenDims(cfg.width, cfg.height)
 	if v, ok := winRec.Fields["title"].(string); ok && v != "" {
 		cfg.title = v
 	}

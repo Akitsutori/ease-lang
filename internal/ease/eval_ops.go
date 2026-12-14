@@ -656,6 +656,16 @@ func (ev *Evaluator) evalBinaryOp(op string, left, right Value, line, col int) (
 		}
 		if ls, lok := left.(string); lok {
 			if rs, rok := right.(string); rok {
+				if int64(len(ls))+int64(len(rs)) > maxStringBytes {
+					return nil, newError(
+						"RuntimeError",
+						line,
+						col,
+						ev.source,
+						fmt.Sprintf("Text length exceeds %d MB limit", maxStringBytes/(1024*1024)),
+						"Keep combined text values within the 50 MB limit.",
+					)
+				}
 				return norm.NFC.String(ls + rs), nil
 			}
 			return nil, newError(

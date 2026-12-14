@@ -119,13 +119,30 @@ func NewCanvas(width, height int) *Canvas {
 	}
 }
 
-func (c *Canvas) Resize(width, height int) {
+const (
+	maxScreenDim    = 8192
+	maxCanvasPixels = 16_777_216
+)
+
+func clampCanvasDims(width, height int) (int, int) {
 	if width < 1 {
 		width = 1
+	} else if width > maxScreenDim {
+		width = maxScreenDim
 	}
 	if height < 1 {
 		height = 1
+	} else if height > maxScreenDim {
+		height = maxScreenDim
 	}
+	if width > maxCanvasPixels/height {
+		height = max(1, maxCanvasPixels/width)
+	}
+	return width, height
+}
+
+func (c *Canvas) Resize(width, height int) {
+	width, height = clampCanvasDims(width, height)
 	if c.Width == width && c.Height == height && len(c.Pixels) == width*height*4 {
 		return
 	}

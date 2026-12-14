@@ -254,3 +254,20 @@ start
 		t.Fatalf("expected %q, got %q", want, strings.TrimSpace(out.String()))
 	}
 }
+
+func TestParseScreenConfigClampsOversizedDimensions(t *testing.T) {
+	rec := &RecordValue{
+		TypeName: "window",
+		Fields: map[string]Value{
+			"width":  float64(100000),
+			"height": float64(100000),
+		},
+	}
+	cfg := parseScreenConfig(rec)
+	if cfg.width < 1 || cfg.width > maxScreenDim || cfg.height < 1 || cfg.height > maxScreenDim {
+		t.Fatalf("expected clamped dimensions in 1..%d, got %dx%d", maxScreenDim, cfg.width, cfg.height)
+	}
+	if cfg.width*cfg.height > maxCanvasPixels {
+		t.Fatalf("expected pixel count <= %d, got %d", maxCanvasPixels, cfg.width*cfg.height)
+	}
+}

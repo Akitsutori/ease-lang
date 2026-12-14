@@ -74,6 +74,11 @@ func (ev *Evaluator) evalInterpStringExpr(e *InterpStringExpr, env *Env) (Value,
 	var b strings.Builder
 	for _, part := range e.Parts {
 		if !part.IsExpr {
+			if int64(b.Len())+int64(len(part.Text)) > maxStringBytes {
+				return nil, newError("RuntimeError", e.Line, e.Col, ev.source,
+					fmt.Sprintf("Text length exceeds %d MB limit", maxStringBytes/(1024*1024)),
+					"Keep combined text values within the 50 MB limit.")
+			}
 			b.WriteString(part.Text)
 			continue
 		}
@@ -95,7 +100,13 @@ func (ev *Evaluator) evalInterpStringExpr(e *InterpStringExpr, env *Env) (Value,
 				"String interpolation '{...}' only allows atomic values (text, number). Interpolate a field like '{hero.hp}' or use '<value> as json'.",
 			)
 		}
-		b.WriteString(FormatValue(val))
+		formatted := FormatValue(val)
+		if int64(b.Len())+int64(len(formatted)) > maxStringBytes {
+			return nil, newError("RuntimeError", e.Line, e.Col, ev.source,
+				fmt.Sprintf("Text length exceeds %d MB limit", maxStringBytes/(1024*1024)),
+				"Keep combined text values within the 50 MB limit.")
+		}
+		b.WriteString(formatted)
 	}
 	return b.String(), nil
 }
