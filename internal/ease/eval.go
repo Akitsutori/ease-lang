@@ -176,7 +176,7 @@ func newEvaluatorWithOptions(source string, prog *Program, in io.Reader, out io.
 		inReader:    bufio.NewReader(in),
 		modules:     make(map[string]*Evaluator),
 		global:      NewEnv(nil),
-		httpClient:  &http.Client{},
+		httpClient:  newHardenedHTTPClient(),
 		programArgs: slices.Clone(args),
 		programEnv:  slices.Clone(env),
 		filePath:    filePath,

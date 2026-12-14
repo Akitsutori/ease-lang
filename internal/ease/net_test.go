@@ -4,7 +4,12 @@ import (
 	"bufio"
 	"bytes"
 	"fmt"
+	"io"
+	"math"
 	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"runtime"
 	"strings"
 	"sync/atomic"
@@ -225,5 +230,319 @@ start
 	after := runtime.NumGoroutine()
 	if after > before+2 {
 		t.Fatalf("goroutine leak suspected: before=%d, after=%d", before, after)
+	}
+}
+
+func TestHTTPCallRejectsHTTPSDowngrade(t *testing.T) {
+	httpTarget := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, "downgraded")
+	}))
+	defer httpTarget.Close()
+
+	tlsSrc := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, httpTarget.URL+"/secret", http.StatusFound)
+	}))
+	defer tlsSrc.Close()
+
+	ev := NewEvaluator("", nil, io.Discard)
+	defer ev.Close()
+	// Use TLS server's trusted transport while preserving hardened CheckRedirect.
+	ev.httpClient = &http.Client{
+		Transport:     tlsSrc.Client().Transport,
+		CheckRedirect: checkHTTPRedirect,
+	}
+
+	reqRec := &RecordValue{
+		TypeName: "http_request",
+		Fields: map[string]Value{
+			"method":  "GET",
+			"url":     tlsSrc.URL,
+			"token":   "super-secret",
+			"timeout": float64(5),
+			"headers": NewMap("text", "text"),
+		},
+	}
+	resp, err := ev.execHTTPCall(reqRec, 1, 1)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	errMsg, _ := resp.Fields["error"].(string)
+	if !strings.Contains(errMsg, "downgrade") {
+		t.Fatalf("expected HTTPS->HTTP downgrade error, got status=%v error=%q body=%q",
+			resp.Fields["status"], errMsg, resp.Fields["body"])
+	}
+}
+
+func TestHTTPCallStripsHeadersOnCrossOriginRedirect(t *testing.T) {
+	var gotAuth, gotAPIKey string
+	srvB := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotAuth = r.Header.Get("Authorization")
+		gotAPIKey = r.Header.Get("X-API-Key")
+		_, _ = io.WriteString(w, "ok-b")
+	}))
+	defer srvB.Close()
+
+	var srvAURL string
+	srvA := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/hop1" {
+			http.Redirect(w, r, srvAURL+"/hop2", http.StatusFound)
+			return
+		}
+		http.Redirect(w, r, srvB.URL+"/final", http.StatusFound)
+	}))
+	defer srvA.Close()
+	srvAURL = srvA.URL
+
+	ev := NewEvaluator("", nil, io.Discard)
+	defer ev.Close()
+
+	hdrs := NewMap("text", "text")
+	hdrs, _ = hdrs.Insert("X-API-Key", "custom-secret")
+	reqRec := &RecordValue{
+		TypeName: "http_request",
+		Fields: map[string]Value{
+			"method":  "GET",
+			"url":     srvA.URL + "/hop1",
+			"token":   "bearer-secret",
+			"timeout": float64(5),
+			"headers": hdrs,
+		},
+	}
+	resp, err := ev.execHTTPCall(reqRec, 1, 1)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if resp.Fields["body"] != "ok-b" {
+		t.Fatalf("expected ok-b, got status=%v error=%q body=%q",
+			resp.Fields["status"], resp.Fields["error"], resp.Fields["body"])
+	}
+	if gotAuth != "" || gotAPIKey != "" {
+		t.Fatalf("expected Authorization and X-API-Key stripped on cross-origin redirect, got auth=%q apiKey=%q",
+			gotAuth, gotAPIKey)
+	}
+}
+
+func TestHTTPCallValidatesSchemeTimeoutAndCancel(t *testing.T) {
+	ev := NewEvaluator("", nil, io.Discard)
+
+	fileReq := &RecordValue{
+		TypeName: "http_request",
+		Fields: map[string]Value{
+			"method":  "GET",
+			"url":     "file:///etc/passwd",
+			"headers": NewMap("text", "text"),
+		},
+	}
+	fileResp, err := ev.execHTTPCall(fileReq, 1, 1)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if errStr, _ := fileResp.Fields["error"].(string); !strings.Contains(errStr, "http:// or https://") {
+		t.Fatalf("expected scheme rejection error, got %q", errStr)
+	}
+
+	nanReq := &RecordValue{
+		TypeName: "http_request",
+		Fields: map[string]Value{
+			"method":  "GET",
+			"url":     "http://127.0.0.1:1/",
+			"timeout": math.NaN(),
+			"headers": NewMap("text", "text"),
+		},
+	}
+	nanResp, err := ev.execHTTPCall(nanReq, 1, 1)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if errStr, _ := nanResp.Fields["error"].(string); !strings.Contains(errStr, "finite") {
+		t.Fatalf("expected finite timeout error, got %q", errStr)
+	}
+
+	release := make(chan struct{})
+	defer close(release)
+	slowSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		}
+	}))
+	defer slowSrv.Close()
+
+	go func() {
+		time.Sleep(60 * time.Millisecond)
+		ev.Close()
+	}()
+
+	start := time.Now()
+	hangReq := &RecordValue{
+		TypeName: "http_request",
+		Fields: map[string]Value{
+			"method":  "GET",
+			"url":     slowSrv.URL,
+			"timeout": float64(99999),
+			"headers": NewMap("text", "text"),
+		},
+	}
+	hangResp, err := ev.execHTTPCall(hangReq, 1, 1)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if time.Since(start) > 2*time.Second {
+		t.Fatalf("expected ev.Close() to cancel hanging HTTP request promptly")
+	}
+	if errStr, _ := hangResp.Fields["error"].(string); errStr == "" {
+		t.Fatalf("expected cancellation error on aborted HTTP request")
+	}
+}
+
+func TestHTTPRedirectSSRFPolicy(t *testing.T) {
+	pubReq, _ := http.NewRequest("GET", "https://example.com/start", nil)
+	blockedTargets := []string{
+		"https://127.0.0.1/admin",
+		"https://169.254.169.254/latest/meta-data/",
+		"https://10.0.0.1/internal",
+		"https://[::ffff:127.0.0.1]/admin",
+		"https://localhost/admin",
+	}
+	for _, target := range blockedTargets {
+		u, _ := url.Parse(target)
+		nextReq := &http.Request{URL: u, Header: make(http.Header)}
+		if err := checkHTTPRedirect(nextReq, []*http.Request{pubReq}); err == nil {
+			t.Fatalf("expected redirect from public host to %s to be blocked", target)
+		}
+	}
+
+	localOrigin, _ := http.NewRequest("GET", "http://127.0.0.1:8080/a", nil)
+	localTarget, _ := url.Parse("http://127.0.0.1:8081/b")
+	if err := checkHTTPRedirect(&http.Request{URL: localTarget, Header: make(http.Header)}, []*http.Request{localOrigin}); err != nil {
+		t.Fatalf("expected local->local redirect to remain allowed, got %v", err)
+	}
+}
+
+func TestNetServeTCPUnregistersInboxesOnDisconnect(t *testing.T) {
+	src := `import network
+
+to handle_client c
+    take c.lines
+        network:tcp_send c "ok\n"
+    end
+end
+
+to accept_clients clients
+    take clients
+        spawn handle_client it
+    end
+end
+
+to start
+    clients = inbox of network.tcp_client
+    port = network:serve_tcp 0 clients
+    spawn accept_clients clients
+    say "PORT={port}"
+end
+start
+`
+	prog, err := ParseProgram(src)
+	if err != nil {
+		t.Fatalf("ParseProgram failed: %v", err)
+	}
+	var out bytes.Buffer
+	ev := NewEvaluatorWithInput(src, prog, strings.NewReader(""), &out)
+	defer ev.Close()
+	if _, err := ev.ExecStatements(prog.Body, ev.global); err != nil {
+		t.Fatalf("ExecStatements failed: %v", err)
+	}
+	var port int
+	if _, err := fmt.Sscanf(strings.TrimSpace(out.String()), "PORT=%d", &port); err != nil || port <= 0 {
+		t.Fatalf("expected valid port, got %q", out.String())
+	}
+
+	ev.rt.mu.Lock()
+	baseInboxes := len(ev.rt.inboxes)
+	ev.rt.mu.Unlock()
+
+	for range 5 {
+		c, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", port), 2*time.Second)
+		if err != nil {
+			t.Fatalf("dial failed: %v", err)
+		}
+		_, _ = fmt.Fprint(c, "hi\n")
+		_, _ = bufio.NewReader(c).ReadString('\n')
+		_ = c.Close()
+	}
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		ev.rt.mu.Lock()
+		cur := len(ev.rt.inboxes)
+		ev.rt.mu.Unlock()
+		if cur <= baseInboxes {
+			return
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	ev.rt.mu.Lock()
+	final := len(ev.rt.inboxes)
+	ev.rt.mu.Unlock()
+	t.Fatalf("expected rt.inboxes to return to %d after disconnects, got %d", baseInboxes, final)
+}
+
+func TestNetServeHTTPConnectionLimit(t *testing.T) {
+	src := `import network
+
+to serve_loop requests
+    take requests
+        network:reply_text it 200 "ok"
+    end
+end
+
+to start
+    requests = inbox of network.http_request
+    port = network:serve_http 0 requests
+    spawn serve_loop requests
+    say "PORT={port}"
+end
+start
+`
+	prog, err := ParseProgram(src)
+	if err != nil {
+		t.Fatalf("ParseProgram failed: %v", err)
+	}
+	var out bytes.Buffer
+	ev := NewEvaluatorWithInput(src, prog, strings.NewReader(""), &out)
+	defer ev.Close()
+	if _, err := ev.ExecStatements(prog.Body, ev.global); err != nil {
+		t.Fatalf("ExecStatements failed: %v", err)
+	}
+	var port int
+	if _, err := fmt.Sscanf(strings.TrimSpace(out.String()), "PORT=%d", &port); err != nil || port <= 0 {
+		t.Fatalf("expected valid port, got %q", out.String())
+	}
+	addr := fmt.Sprintf("127.0.0.1:%d", port)
+
+	conns := make([]net.Conn, 0, maxNetConns)
+	for i := range maxNetConns {
+		c, dialErr := net.DialTimeout("tcp", addr, 2*time.Second)
+		if dialErr != nil {
+			t.Fatalf("dial %d failed: %v", i, dialErr)
+		}
+		conns = append(conns, c)
+	}
+	defer func() {
+		for _, c := range conns {
+			_ = c.Close()
+		}
+	}()
+
+	extra, dialErr := net.DialTimeout("tcp", addr, 2*time.Second)
+	if dialErr != nil {
+		t.Fatalf("dial extra failed: %v", dialErr)
+	}
+	defer func() { _ = extra.Close() }()
+	_ = extra.SetReadDeadline(time.Now().Add(2 * time.Second))
+	_, _ = io.WriteString(extra, "GET / HTTP/1.1\r\nHost: localhost\r\n\r\n")
+	buf, _ := io.ReadAll(extra)
+	if len(buf) != 0 {
+		t.Fatalf("expected excess connection to be closed immediately, got %q", string(buf))
 	}
 }

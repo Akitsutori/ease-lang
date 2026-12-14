@@ -9,6 +9,8 @@ import (
 	"math"
 	"net"
 	"net/http"
+	"net/netip"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -19,10 +21,117 @@ import (
 )
 
 const (
-	maxNetReadBytes = maxHTTPBodyBytes
-	maxNetLineBytes = 1024 * 1024
-	netReadTimeout  = 10 * time.Second
+	maxNetReadBytes   = maxHTTPBodyBytes
+	maxNetLineBytes   = 1024 * 1024
+	maxNetConns       = 128
+	netReadTimeout    = 10 * time.Second
+	netWriteTimeout   = 10 * time.Second
+	netTCPIdleTimeout = 5 * time.Minute
 )
+
+type httpCustomHeadersCtxKey struct{}
+
+func newHardenedHTTPClient() *http.Client {
+	var tr *http.Transport
+	if base, ok := http.DefaultTransport.(*http.Transport); ok {
+		tr = base.Clone()
+	} else {
+		tr = &http.Transport{}
+	}
+	tr.ResponseHeaderTimeout = 30 * time.Second
+	tr.IdleConnTimeout = 90 * time.Second
+	return &http.Client{
+		Transport:     tr,
+		CheckRedirect: checkHTTPRedirect,
+	}
+}
+
+func isAllowedHTTPScheme(scheme string) bool {
+	return strings.EqualFold(scheme, "http") || strings.EqualFold(scheme, "https")
+}
+
+func effectiveHTTPPort(u *url.URL) string {
+	if p := u.Port(); p != "" {
+		return p
+	}
+	if strings.EqualFold(u.Scheme, "https") {
+		return "443"
+	}
+	return "80"
+}
+
+func sameHTTPOrigin(a, b *url.URL) bool {
+	if a == nil || b == nil {
+		return false
+	}
+	return strings.EqualFold(a.Scheme, b.Scheme) &&
+		strings.EqualFold(a.Hostname(), b.Hostname()) &&
+		effectiveHTTPPort(a) == effectiveHTTPPort(b)
+}
+
+func isNonPublicAddr(addr netip.Addr) bool {
+	addr = addr.Unmap()
+	return !addr.IsValid() ||
+		addr.IsLoopback() ||
+		addr.IsPrivate() ||
+		addr.IsLinkLocalUnicast() ||
+		addr.IsLinkLocalMulticast() ||
+		addr.IsMulticast() ||
+		addr.IsUnspecified()
+}
+
+func isNonPublicHost(host string, failClosed bool) bool {
+	h := strings.TrimSpace(strings.ToLower(host))
+	if h == "" || h == "localhost" || strings.HasSuffix(h, ".localhost") {
+		return true
+	}
+	if addr, err := netip.ParseAddr(h); err == nil {
+		return isNonPublicAddr(addr)
+	}
+	ips, err := net.LookupIP(h)
+	if err != nil {
+		return failClosed
+	}
+	for _, ip := range ips {
+		if addr, ok := netip.AddrFromSlice(ip); ok && isNonPublicAddr(addr) {
+			return true
+		}
+	}
+	return false
+}
+
+func checkHTTPRedirect(req *http.Request, via []*http.Request) error {
+	if len(via) >= 10 {
+		return errors.New("stopped after 10 redirects")
+	}
+	if len(via) == 0 {
+		return nil
+	}
+	prev := via[len(via)-1]
+	origin := via[0]
+
+	if !isAllowedHTTPScheme(req.URL.Scheme) {
+		return fmt.Errorf("refusing redirect to unsupported scheme %q", req.URL.Scheme)
+	}
+	if (strings.EqualFold(prev.URL.Scheme, "https") || strings.EqualFold(origin.URL.Scheme, "https")) &&
+		strings.EqualFold(req.URL.Scheme, "http") {
+		return errors.New("refusing HTTPS to HTTP redirect downgrade")
+	}
+	if !isNonPublicHost(origin.URL.Hostname(), false) && isNonPublicHost(req.URL.Hostname(), true) {
+		return fmt.Errorf("refusing redirect from public host to non-public target %q", req.URL.Hostname())
+	}
+	if !sameHTTPOrigin(origin.URL, req.URL) {
+		for _, hdr := range []string{"Authorization", "Proxy-Authorization", "Cookie", "Cookie2"} {
+			req.Header.Del(hdr)
+		}
+		if customHeaders, ok := req.Context().Value(httpCustomHeadersCtxKey{}).([]string); ok {
+			for _, hdr := range customHeaders {
+				req.Header.Del(hdr)
+			}
+		}
+	}
+	return nil
+}
 
 func httpHeadersToEaseMap(h http.Header) *MapValue {
 	m := NewMap("text", "text")
@@ -140,6 +249,7 @@ func (ev *Evaluator) execNetServeHTTP(args []Value, line, col int) (Value, error
 		ev.rt.closeListener(lh.id)
 	})
 
+	sem := make(chan struct{}, maxNetConns)
 	ev.rt.wg.Go(func() {
 		for {
 			conn, err := ln.Accept()
@@ -150,29 +260,39 @@ func (ev *Evaluator) execNetServeHTTP(args []Value, line, col int) (Value, error
 				_ = conn.Close()
 				return
 			}
+			select {
+			case sem <- struct{}{}:
+			default:
+				_ = conn.Close()
+				continue
+			}
 			ev.rt.wg.Add(1)
 			go func(c net.Conn) {
 				defer ev.rt.wg.Done()
-				_ = c.SetReadDeadline(time.Now().Add(netReadTimeout))
-				br := bufio.NewReader(io.LimitReader(c, maxNetReadBytes))
-				httpReq, err := http.ReadRequest(br)
-				if err != nil {
-					_ = c.Close()
-					return
-				}
-				rawBody, err := io.ReadAll(io.LimitReader(httpReq.Body, maxNetReadBytes+1))
-				_ = httpReq.Body.Close()
-				if err != nil || len(rawBody) > maxNetReadBytes || !utf8.Valid(rawBody) {
-					_, _ = io.WriteString(c, "HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
-					_ = c.Close()
-					return
-				}
-				_ = c.SetReadDeadline(time.Time{})
+				defer func() { <-sem }()
 
 				ch := ev.rt.registerConn(c)
 				if ch == nil {
 					return
 				}
+				_ = c.SetReadDeadline(time.Now().Add(netReadTimeout))
+				br := bufio.NewReader(io.LimitReader(c, maxNetReadBytes))
+				httpReq, err := http.ReadRequest(br)
+				if err != nil {
+					ev.rt.closeConn(ch.id)
+					return
+				}
+				rawBody, err := io.ReadAll(io.LimitReader(httpReq.Body, maxNetReadBytes+1))
+				_ = httpReq.Body.Close()
+				if err != nil || len(rawBody) > maxNetReadBytes || !utf8.Valid(rawBody) {
+					_ = c.SetWriteDeadline(time.Now().Add(netWriteTimeout))
+					_, _ = io.WriteString(c, "HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+					_ = c.SetWriteDeadline(time.Time{})
+					ev.rt.closeConn(ch.id)
+					return
+				}
+				_ = c.SetReadDeadline(time.Time{})
+
 				remote := ""
 				if c.RemoteAddr() != nil {
 					remote = c.RemoteAddr().String()
@@ -304,6 +424,7 @@ func (ev *Evaluator) execNetServeTCP(args []Value, line, col int) (Value, error)
 		ev.rt.closeListener(lh.id)
 	})
 
+	sem := make(chan struct{}, maxNetConns)
 	ev.rt.wg.Go(func() {
 		for {
 			conn, err := ln.Accept()
@@ -314,14 +435,22 @@ func (ev *Evaluator) execNetServeTCP(args []Value, line, col int) (Value, error)
 				_ = conn.Close()
 				return
 			}
+			select {
+			case sem <- struct{}{}:
+			default:
+				_ = conn.Close()
+				continue
+			}
 			ch := ev.rt.registerConn(conn)
 			if ch == nil {
+				<-sem
 				continue
 			}
 			lines := newInboxValue("text")
 			ev.rt.registerInbox(lines)
 			lines.AddOnClose(func() {
 				ev.rt.closeConn(ch.id)
+				ev.rt.unregisterInbox(lines)
 			})
 			remote := ""
 			if conn.RemoteAddr() != nil {
@@ -330,12 +459,14 @@ func (ev *Evaluator) execNetServeTCP(args []Value, line, col int) (Value, error)
 			clientRec := newTCPClientRecord(ch.id, remote, lines)
 			if err := clients.Put(ev.rt.ctx, clientRec, line, col, ev.source); err != nil {
 				lines.Close()
+				<-sem
 				continue
 			}
 
 			ev.rt.wg.Add(1)
 			go func(cHandle *netConnHandle, lineInbox *InboxValue) {
 				defer ev.rt.wg.Done()
+				defer func() { <-sem }()
 				defer lineInbox.Close()
 				for {
 					textLine, ok := readNetLineFromConn(cHandle, ev.rt)
@@ -357,6 +488,7 @@ func readNetLineFromConn(ch *netConnHandle, rt *runtimeLifecycle) (string, bool)
 	ch.readMu.Lock()
 	defer ch.readMu.Unlock()
 
+	_ = ch.conn.SetReadDeadline(time.Now().Add(netTCPIdleTimeout))
 	var lineBuf []byte
 	for {
 		frag, err := ch.reader.ReadSlice('\n')
@@ -424,6 +556,8 @@ func (ev *Evaluator) execNetSend(args []Value, line, col int) error {
 }
 
 func writeAllBytes(conn net.Conn, payload []byte) error {
+	_ = conn.SetWriteDeadline(time.Now().Add(netWriteTimeout))
+	defer func() { _ = conn.SetWriteDeadline(time.Time{}) }()
 	written := 0
 	for written < len(payload) {
 		n, err := conn.Write(payload[written:])

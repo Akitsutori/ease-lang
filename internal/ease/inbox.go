@@ -333,6 +333,20 @@ func (rt *runtimeLifecycle) registerInbox(ib *InboxValue) {
 	}
 }
 
+func (rt *runtimeLifecycle) unregisterInbox(ib *InboxValue) {
+	if rt == nil || ib == nil {
+		return
+	}
+	rt.mu.Lock()
+	for i, cur := range rt.inboxes {
+		if cur == ib {
+			rt.inboxes = append(rt.inboxes[:i], rt.inboxes[i+1:]...)
+			break
+		}
+	}
+	rt.mu.Unlock()
+}
+
 // SnapshotInboxes returns status snapshots for all registered named InboxValues in sorted name order.
 func (rt *runtimeLifecycle) SnapshotInboxes() []InboxStatus {
 	if rt == nil {

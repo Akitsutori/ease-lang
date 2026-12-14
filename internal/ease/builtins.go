@@ -8,6 +8,7 @@ import (
 	"math"
 	"mime"
 	"net/http"
+	"net/url"
 	"os"
 	"slices"
 	"strings"
@@ -21,7 +22,10 @@ import (
 	"golang.org/x/text/unicode/norm"
 )
 
-const maxFileSize = 50 * 1024 * 1024
+const (
+	maxFileSize       = 50 * 1024 * 1024
+	maxHTTPTimeoutSec = 300.0
+)
 
 // builtinArities defines the fixed parameter count for every built-in function.
 var builtinArities = buildBuiltinArities()
@@ -467,10 +471,10 @@ func validateHTTPHeader(name, value string) error {
 	return nil
 }
 
-func applyRequestHeaders(httpReq *http.Request, headersVal Value, line, col int, src string) error {
+func applyRequestHeaders(httpReq *http.Request, headersVal Value, line, col int, src string) ([]string, error) {
 	headersMap, ok := headersVal.(*MapValue)
 	if !ok || headersMap == nil {
-		return newError(
+		return nil, newError(
 			"RuntimeError",
 			line,
 			col,
@@ -480,8 +484,9 @@ func applyRequestHeaders(httpReq *http.Request, headersVal Value, line, col int,
 		)
 	}
 	if headersMap.Len() == 0 {
-		return nil
+		return nil, nil
 	}
+	customNames := make([]string, 0, headersMap.Len())
 	var headerErr error
 	headersMap.ForEachSorted(func(kVal, vVal Value) bool {
 		kStr, kOk := kVal.(string)
@@ -509,12 +514,13 @@ func applyRequestHeaders(httpReq *http.Request, headersVal Value, line, col int,
 			return false
 		}
 		httpReq.Header.Set(kStr, vStr)
+		customNames = append(customNames, kStr)
 		if strings.EqualFold(kStr, "Host") {
 			httpReq.Host = vStr
 		}
 		return true
 	})
-	return headerErr
+	return customNames, headerErr
 }
 
 func resolveTextEncoding(name string) (encoding.Encoding, bool, bool) {
@@ -593,11 +599,20 @@ func (ev *Evaluator) execHTTPCall(reqRec *RecordValue, line, col int) (*RecordVa
 		method = strings.ToUpper(v)
 	}
 	targetURL, _ := reqRec.Fields["url"].(string)
+	parsedURL, parseErr := url.Parse(strings.TrimSpace(targetURL))
+	if parseErr != nil || !isAllowedHTTPScheme(parsedURL.Scheme) || parsedURL.Host == "" {
+		return ev.newHTTPResponseRecord(0, nil, "", "HTTP request URL must use http:// or https:// with a valid host"), nil
+	}
 	bodyText, _ := reqRec.Fields["body"].(string)
 	token, _ := reqRec.Fields["token"].(string)
 	timeoutSec := 5.0
-	if t, ok := reqRec.Fields["timeout"].(float64); ok && t > 0 {
-		timeoutSec = t
+	if t, ok := reqRec.Fields["timeout"].(float64); ok {
+		if math.IsNaN(t) || math.IsInf(t, 0) {
+			return ev.newHTTPResponseRecord(0, nil, "", "HTTP request timeout must be a finite number"), nil
+		}
+		if t > 0 {
+			timeoutSec = min(t, maxHTTPTimeoutSec)
+		}
 	}
 	rawMode, _ := reqRec.Fields["encoding"].(string)
 	mode := strings.ToLower(strings.TrimSpace(rawMode))
@@ -625,7 +640,7 @@ func (ev *Evaluator) execHTTPCall(reqRec *RecordValue, line, col int) (*RecordVa
 	if bodyText != "" {
 		bodyReader = strings.NewReader(bodyText)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(timeoutSec*float64(time.Second)))
+	ctx, cancel := context.WithTimeout(ev.ctx(), time.Duration(timeoutSec*float64(time.Second)))
 	defer cancel()
 
 	httpReq, err := http.NewRequestWithContext(ctx, method, targetURL, bodyReader)
@@ -643,8 +658,12 @@ func (ev *Evaluator) execHTTPCall(reqRec *RecordValue, line, col int) (*RecordVa
 			httpReq.Header.Set("Content-Type", "text/plain; charset=utf-8")
 		}
 	}
-	if hdrErr := applyRequestHeaders(httpReq, reqRec.Fields["headers"], line, col, ev.source); hdrErr != nil {
+	customHeaders, hdrErr := applyRequestHeaders(httpReq, reqRec.Fields["headers"], line, col, ev.source)
+	if hdrErr != nil {
 		return nil, hdrErr
+	}
+	if len(customHeaders) > 0 {
+		httpReq = httpReq.WithContext(context.WithValue(httpReq.Context(), httpCustomHeadersCtxKey{}, customHeaders))
 	}
 
 	client := ev.httpClient
