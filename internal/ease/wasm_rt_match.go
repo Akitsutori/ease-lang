@@ -790,8 +790,15 @@ func (rt *wasmRuntime) emitMatchOps() {
 		c.memOp(opI32Load, 2, 0)
 		c.i32Const(1)
 		c.op(opI32Add)
+		c.localTee(11)
 		c.memOp(opI32Store, 2, 0)
-		c.br(1)
+		c.localGet(11)
+		c.i32Const(100000)
+		c.op(opI32GtS)
+		c.ifOp(wasmBlockVoid)
+		rt.emitPanicConst(&c, "Pattern match exceeded step limit")
+		c.op(opEnd)
+		c.br(2)
 		c.op(opEnd)
 		// memcmp nextLit
 		c.i32Const(0)
@@ -819,8 +826,15 @@ func (rt *wasmRuntime) emitMatchOps() {
 		c.memOp(opI32Load, 2, 0)
 		c.i32Const(1)
 		c.op(opI32Add)
+		c.localTee(11)
 		c.memOp(opI32Store, 2, 0)
-		c.br(3)
+		c.localGet(11)
+		c.i32Const(100000)
+		c.op(opI32GtS)
+		c.ifOp(wasmBlockVoid)
+		rt.emitPanicConst(&c, "Pattern match exceeded step limit")
+		c.op(opEnd)
+		c.br(4)
 		c.op(opEnd)
 		c.localGet(11)
 		c.i32Const(1)
@@ -990,7 +1004,7 @@ func (rt *wasmRuntime) emitMatchOps() {
 	}
 
 	// 5. fnMatchPattern(inputText: i64, descPtr: i32, outValsPtr: i32) -> i32
-	// locals: 3=ptr, 4=byteLen, 5=totalRunes, 6=boundMaskPtr, 7=stepsPtr, 8=i
+	// locals: 3=ptr, 4=byteLen, 5=totalRunes, 6=boundMaskPtr, 7=stepsPtr, 8=i, 9=maskSize
 	{
 		var c wasmCodeBuf
 		c.localGet(0)
@@ -1003,7 +1017,18 @@ func (rt *wasmRuntime) emitMatchOps() {
 		c.call(rt.fnUtf8RuneLen)
 		c.localSet(5)
 
+		// maskSize = max(64, numSegs) so patterns with >64 capture slots never OOB boundMaskPtr.
+		c.localGet(1)
+		c.memOp(opI32Load, 2, 0)
+		c.localTee(9)
 		c.i32Const(64)
+		c.op(opI32LtS)
+		c.ifOp(wasmBlockVoid)
+		c.i32Const(64)
+		c.localSet(9)
+		c.op(opEnd)
+
+		c.localGet(9)
 		c.call(rt.fnAlloc)
 		c.localSet(6)
 		c.i32Const(0)
@@ -1011,7 +1036,7 @@ func (rt *wasmRuntime) emitMatchOps() {
 		c.block()
 		c.loop()
 		c.localGet(8)
-		c.i32Const(64)
+		c.localGet(9)
 		c.op(opI32GeS)
 		c.brIf()
 		c.localGet(6)
@@ -1044,7 +1069,7 @@ func (rt *wasmRuntime) emitMatchOps() {
 		c.localGet(6)
 		c.localGet(7)
 		c.call(rt.fnMatchFrom)
-		rt.mod.setFuncBody(rt.fnMatchPattern, []byte{wasmI32, wasmI32, wasmI32, wasmI32, wasmI32, wasmI32}, c.b)
+		rt.mod.setFuncBody(rt.fnMatchPattern, []byte{wasmI32, wasmI32, wasmI32, wasmI32, wasmI32, wasmI32, wasmI32}, c.b)
 	}
 
 	// 6. fnCheckNumBounds(val: f64, boundsPtr: i32) -> i32

@@ -132,7 +132,15 @@ func writeGzipStub(gzStubPath string, rawStubBytes []byte) error {
 }
 
 func (c *ciContext) stepDiffFuzz() error {
-	return runStream("go", "test", "./internal/ease", "-run=^$", "-fuzz=FuzzWasmInterpreterParity", "-fuzztime=5s")
+	if err := runStream("go", "test", "./internal/ease", "-run=^$", "-fuzz=FuzzWasmInterpreterParity", "-fuzztime=5s"); err != nil {
+		return err
+	}
+	for _, target := range []string{"FuzzLexerAndParser", "FuzzMatchRuntimeAndWasmParity", "FuzzJSONAndCSVBoundaries"} {
+		if err := runStream("go", "test", "./internal/ease", "-run=^$", "-fuzz=^"+target+"$", "-fuzztime=1s"); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func runModTidyDiff(dir string) error {
