@@ -140,6 +140,9 @@ func (s *hostState) hostStepBegin(_ context.Context, mod api.Module, idx, total,
 	s.stepStopCh = make(chan struct{})
 	stopCh := s.stepStopCh
 	s.stepTickWg.Go(func() {
+		defer func() {
+			_ = recover()
+		}()
 		ticker := time.NewTicker(100 * time.Millisecond)
 		defer ticker.Stop()
 		for {

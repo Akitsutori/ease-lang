@@ -419,38 +419,7 @@ func (ev *Evaluator) execSynthPlay(args []Value, line, col int) (Value, error) {
 		bgmCtx, bgmCancel := context.WithCancel(ev.ctx())
 		ev.rt.setBGMCancel(bgmCancel)
 		ev.rt.wg.Add(1)
-		go func(first synthPlayer) {
-			defer ev.rt.wg.Done()
-			p := first
-			for {
-				p.Play()
-				ticker := time.NewTicker(10 * time.Millisecond)
-				stopped := false
-				for p.IsPlaying() {
-
-					select {
-					case <-bgmCtx.Done():
-						p.Pause()
-						stopped = true
-					case <-ticker.C:
-					}
-					if stopped {
-						break
-					}
-				}
-				ticker.Stop()
-				_ = p.Close()
-				runtime.KeepAlive(p)
-				if stopped || bgmCtx.Err() != nil {
-					return
-				}
-				nextP, nErr := newSynthPlayerFn(pcm)
-				if nErr != nil {
-					return
-				}
-				p = nextP
-			}
-		}(player)
+		go ev.runSynthBGMLoop(bgmCtx, player, pcm)
 		return nil, nil
 	}
 
@@ -492,5 +461,47 @@ func (ev *Evaluator) execSynthPlay(args []Value, line, col int) (Value, error) {
 func (ev *Evaluator) execSynthStop() {
 	if ev.rt != nil {
 		ev.rt.stopBGM()
+	}
+}
+
+func (ev *Evaluator) runSynthBGMLoop(bgmCtx context.Context, first synthPlayer, pcm []byte) {
+	defer ev.rt.wg.Done()
+	p := first
+	defer func() {
+		if r := recover(); r != nil {
+			if p != nil {
+				_ = p.Close()
+			}
+			if ev.rt != nil {
+				ev.rt.recordError(fmt.Errorf("synth playback panic: %v", r))
+			}
+		}
+	}()
+	for {
+		p.Play()
+		ticker := time.NewTicker(10 * time.Millisecond)
+		stopped := false
+		for p.IsPlaying() {
+			select {
+			case <-bgmCtx.Done():
+				p.Pause()
+				stopped = true
+			case <-ticker.C:
+			}
+			if stopped {
+				break
+			}
+		}
+		ticker.Stop()
+		_ = p.Close()
+		runtime.KeepAlive(p)
+		if stopped || bgmCtx.Err() != nil {
+			return
+		}
+		nextP, nErr := newSynthPlayerFn(pcm)
+		if nErr != nil {
+			return
+		}
+		p = nextP
 	}
 }

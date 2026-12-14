@@ -499,6 +499,9 @@ func startScreenSession(cfg screenConfig, events *InboxValue) *screenSession {
 
 	run := func() {
 		defer close(sess.exited)
+		defer func() {
+			_ = recover()
+		}()
 		ebiten.SetWindowSize(cfg.width, cfg.height)
 		ebiten.SetWindowTitle(cfg.title)
 		if icons, err := loadWindowIcons(); err == nil {

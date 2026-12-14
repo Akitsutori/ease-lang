@@ -196,6 +196,12 @@ func collectWatchedStamps(entryPath string, prog *Program) map[string]fileStatSt
 
 func (s *Service) watchLoop() {
 	defer s.watchWg.Done()
+	defer func() {
+		if r := recover(); r != nil && s != nil {
+			s.logEvent("watch_panic", map[string]any{"panic": fmt.Sprintf("%v", r)},
+				fmt.Sprintf("[serve] watch loop panic: %v", r), true)
+		}
+	}()
 	ticker := time.NewTicker(s.opts.WatchInterval)
 	defer ticker.Stop()
 

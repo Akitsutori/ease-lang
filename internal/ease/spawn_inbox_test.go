@@ -430,3 +430,126 @@ start
 		t.Fatalf("expected TypeError on dynamic put mismatch, got: %v", err)
 	}
 }
+
+func TestSpawnWorkerPanicRecoveryOutsideServiceMode(t *testing.T) {
+	src := `import system
+
+to panicking_worker
+    t = system:now
+    say t
+end
+
+to start
+    spawn panicking_worker
+end
+start
+`
+	prog, err := ParseProgram(src)
+	if err != nil {
+		t.Fatalf("ParseProgram failed: %v", err)
+	}
+	ev := NewEvaluator(src, prog, &bytes.Buffer{})
+	defer ev.Close()
+	ev.nowFunc = func() time.Time { panic("boom-spawn") }
+	if modSys, ok := ev.modules["system"]; ok {
+		modSys.nowFunc = ev.nowFunc
+	}
+
+	if _, execErr := ev.ExecTopLevel(prog.Body); execErr != nil {
+		t.Fatalf("ExecTopLevel failed: %v", execErr)
+	}
+	waitErr := ev.WaitWorkers()
+	if waitErr == nil || !strings.Contains(waitErr.Error(), "worker panic: boom-spawn") {
+		t.Fatalf("expected worker panic error from WaitWorkers, got: %v", waitErr)
+	}
+}
+
+func TestSwarmWorkerPanicRecovery(t *testing.T) {
+	src := `import system
+
+to start
+    xs = sequence 1, 2, 3, 4
+    res = swarm for each in xs -> system:now
+    say size res
+end
+start
+`
+	prog, err := ParseProgram(src)
+	if err != nil {
+		t.Fatalf("ParseProgram failed: %v", err)
+	}
+	ev := NewEvaluator(src, prog, &bytes.Buffer{})
+	defer ev.Close()
+	ev.nowFunc = func() time.Time { panic("boom-swarm") }
+	if modSys, ok := ev.modules["system"]; ok {
+		modSys.nowFunc = ev.nowFunc
+	}
+
+	_, execErr := ev.ExecTopLevel(prog.Body)
+	if execErr == nil || !strings.Contains(execErr.Error(), "swarm worker panic: boom-swarm") {
+		t.Fatalf("expected swarm worker panic error, got: %v", execErr)
+	}
+}
+
+func TestSpawnMaxActiveWorkersLimit(t *testing.T) {
+	src := `
+to wait_on ch
+    take ch
+        say it
+    end
+end
+
+to start
+    ch = inbox of number
+    for each in range 1 256
+        spawn wait_on ch
+    end
+end
+start
+`
+	prog, err := ParseProgram(src)
+	if err != nil {
+		t.Fatalf("ParseProgram failed: %v", err)
+	}
+	ev := NewEvaluator(src, prog, &bytes.Buffer{})
+	defer ev.Close()
+	if _, execErr := ev.ExecTopLevel(prog.Body); execErr != nil {
+		t.Fatalf("ExecTopLevel failed: %v", execErr)
+	}
+	if got := ev.rt.ActiveWorkerCount(); got != maxActiveSpawnWorkers {
+		t.Fatalf("expected %d active workers, got %d", maxActiveSpawnWorkers, got)
+	}
+
+	// 257th concurrent spawn must fail cleanly with RuntimeError.
+	overflowProg, err := ParseProgram("to extra_w c\n  take c\n    say it\n  end\nend\nto overflow_start\n  ch = inbox of number\n  spawn extra_w ch\nend\noverflow_start\n")
+	if err != nil {
+		t.Fatalf("ParseProgram overflow failed: %v", err)
+	}
+	if rErr := ev.RegisterDeclarations(overflowProg); rErr != nil {
+		t.Fatalf("RegisterDeclarations overflow failed: %v", rErr)
+	}
+	if _, ovErr := ev.ExecTopLevel(overflowProg.Body); ovErr == nil || !strings.Contains(ovErr.Error(), "Too many concurrent 'spawn' workers") {
+		t.Fatalf("expected spawn limit error on 257th worker, got: %v", ovErr)
+	}
+
+	// Abort/close all workers cleanly and verify a new spawn succeeds afterwards.
+	ev.rt.abort()
+	_ = ev.WaitWorkers()
+	if got := ev.rt.ActiveWorkerCount(); got != 0 {
+		t.Fatalf("expected 0 active workers after abort+wait, got %d", got)
+	}
+
+	oneSrc := "to one_w c\n  take c\n    say it\n  end\nend\nto one_start\n  ch2 = inbox of number\n  spawn one_w ch2\n  close ch2\nend\none_start\n"
+	oneProg, err := ParseProgram(oneSrc)
+	if err != nil {
+		t.Fatalf("ParseProgram one failed: %v", err)
+	}
+	ev2 := NewEvaluator(oneSrc, oneProg, &bytes.Buffer{})
+	defer ev2.Close()
+	if _, oneErr := ev2.ExecTopLevel(oneProg.Body); oneErr != nil {
+		t.Fatalf("expected spawn to succeed after cleanup, got: %v", oneErr)
+	}
+	if waitErr := ev2.WaitWorkers(); waitErr != nil {
+		t.Fatalf("WaitWorkers failed: %v", waitErr)
+	}
+}

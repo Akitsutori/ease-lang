@@ -251,6 +251,11 @@ func (ev *Evaluator) execNetServeHTTP(args []Value, line, col int) (Value, error
 
 	sem := make(chan struct{}, maxNetConns)
 	ev.rt.wg.Go(func() {
+		defer func() {
+			if r := recover(); r != nil {
+				ev.rt.recordError(fmt.Errorf("network http accept panic: %v", r))
+			}
+		}()
 		for {
 			conn, err := ln.Accept()
 			if err != nil {
@@ -267,57 +272,65 @@ func (ev *Evaluator) execNetServeHTTP(args []Value, line, col int) (Value, error
 				continue
 			}
 			ev.rt.wg.Add(1)
-			go func(c net.Conn) {
-				defer ev.rt.wg.Done()
-				defer func() { <-sem }()
-
-				ch := ev.rt.registerConn(c)
-				if ch == nil {
-					return
-				}
-				_ = c.SetReadDeadline(time.Now().Add(netReadTimeout))
-				br := bufio.NewReader(io.LimitReader(c, maxNetReadBytes))
-				httpReq, err := http.ReadRequest(br)
-				if err != nil {
-					ev.rt.closeConn(ch.id)
-					return
-				}
-				rawBody, err := io.ReadAll(io.LimitReader(httpReq.Body, maxNetReadBytes+1))
-				_ = httpReq.Body.Close()
-				if err != nil || len(rawBody) > maxNetReadBytes || !utf8.Valid(rawBody) {
-					_ = c.SetWriteDeadline(time.Now().Add(netWriteTimeout))
-					_, _ = io.WriteString(c, "HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
-					_ = c.SetWriteDeadline(time.Time{})
-					ev.rt.closeConn(ch.id)
-					return
-				}
-				_ = c.SetReadDeadline(time.Time{})
-
-				remote := ""
-				if c.RemoteAddr() != nil {
-					remote = c.RemoteAddr().String()
-				}
-				hdrMap := httpHeadersToEaseMap(httpReq.Header)
-				if httpReq.Host != "" && !hdrMap.Contains("host") && utf8.ValidString(httpReq.Host) {
-					hdrMap, _ = hdrMap.Insert("host", norm.NFC.String(httpReq.Host))
-				}
-				rec := newServerHTTPRequestRecord(
-					ch.id,
-					strings.ToUpper(httpReq.Method),
-					httpReq.RequestURI,
-					httpReq.URL.Path,
-					norm.NFC.String(string(rawBody)),
-					remote,
-					hdrMap,
-				)
-				if err := requests.Put(ev.rt.ctx, rec, line, col, ev.source); err != nil {
-					ev.rt.closeConn(ch.id)
-				}
-			}(conn)
+			go ev.serveHTTPConn(conn, sem, requests, line, col)
 		}
 	})
 
 	return float64(actualPort), nil
+}
+
+func (ev *Evaluator) serveHTTPConn(c net.Conn, sem chan struct{}, requests *InboxValue, line, col int) {
+	defer ev.rt.wg.Done()
+	defer func() { <-sem }()
+
+	ch := ev.rt.registerConn(c)
+	if ch == nil {
+		return
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			ev.rt.closeConn(ch.id)
+			ev.rt.recordError(fmt.Errorf("network http handler panic: %v", r))
+		}
+	}()
+	_ = c.SetReadDeadline(time.Now().Add(netReadTimeout))
+	br := bufio.NewReader(io.LimitReader(c, maxNetReadBytes))
+	httpReq, err := http.ReadRequest(br)
+	if err != nil {
+		ev.rt.closeConn(ch.id)
+		return
+	}
+	rawBody, err := io.ReadAll(io.LimitReader(httpReq.Body, maxNetReadBytes+1))
+	_ = httpReq.Body.Close()
+	if err != nil || len(rawBody) > maxNetReadBytes || !utf8.Valid(rawBody) {
+		_ = c.SetWriteDeadline(time.Now().Add(netWriteTimeout))
+		_, _ = io.WriteString(c, "HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+		_ = c.SetWriteDeadline(time.Time{})
+		ev.rt.closeConn(ch.id)
+		return
+	}
+	_ = c.SetReadDeadline(time.Time{})
+
+	remote := ""
+	if c.RemoteAddr() != nil {
+		remote = c.RemoteAddr().String()
+	}
+	hdrMap := httpHeadersToEaseMap(httpReq.Header)
+	if httpReq.Host != "" && !hdrMap.Contains("host") && utf8.ValidString(httpReq.Host) {
+		hdrMap, _ = hdrMap.Insert("host", norm.NFC.String(httpReq.Host))
+	}
+	rec := newServerHTTPRequestRecord(
+		ch.id,
+		strings.ToUpper(httpReq.Method),
+		httpReq.RequestURI,
+		httpReq.URL.Path,
+		norm.NFC.String(string(rawBody)),
+		remote,
+		hdrMap,
+	)
+	if err := requests.Put(ev.rt.ctx, rec, line, col, ev.source); err != nil {
+		ev.rt.closeConn(ch.id)
+	}
 }
 
 func (ev *Evaluator) execNetReplyCommon(reqVal, statusVal Value, contentType, body string, line, col int) (Value, error) {
@@ -426,6 +439,11 @@ func (ev *Evaluator) execNetServeTCP(args []Value, line, col int) (Value, error)
 
 	sem := make(chan struct{}, maxNetConns)
 	ev.rt.wg.Go(func() {
+		defer func() {
+			if r := recover(); r != nil {
+				ev.rt.recordError(fmt.Errorf("network tcp accept panic: %v", r))
+			}
+		}()
 		for {
 			conn, err := ln.Accept()
 			if err != nil {
@@ -464,24 +482,31 @@ func (ev *Evaluator) execNetServeTCP(args []Value, line, col int) (Value, error)
 			}
 
 			ev.rt.wg.Add(1)
-			go func(cHandle *netConnHandle, lineInbox *InboxValue) {
-				defer ev.rt.wg.Done()
-				defer func() { <-sem }()
-				defer lineInbox.Close()
-				for {
-					textLine, ok := readNetLineFromConn(cHandle, ev.rt)
-					if !ok {
-						return
-					}
-					if err := lineInbox.Put(ev.rt.ctx, textLine, line, col, ev.source); err != nil {
-						return
-					}
-				}
-			}(ch, lines)
+			go ev.serveTCPConn(ch, lines, sem, line, col)
 		}
 	})
 
 	return float64(actualPort), nil
+}
+
+func (ev *Evaluator) serveTCPConn(cHandle *netConnHandle, lineInbox *InboxValue, sem chan struct{}, line, col int) {
+	defer ev.rt.wg.Done()
+	defer func() { <-sem }()
+	defer lineInbox.Close()
+	defer func() {
+		if r := recover(); r != nil {
+			ev.rt.recordError(fmt.Errorf("network tcp handler panic: %v", r))
+		}
+	}()
+	for {
+		textLine, ok := readNetLineFromConn(cHandle, ev.rt)
+		if !ok {
+			return
+		}
+		if err := lineInbox.Put(ev.rt.ctx, textLine, line, col, ev.source); err != nil {
+			return
+		}
+	}
 }
 
 func readNetLineFromConn(ch *netConnHandle, rt *runtimeLifecycle) (string, bool) {

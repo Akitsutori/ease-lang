@@ -11,7 +11,10 @@ import (
 	"sync/atomic"
 )
 
-const defaultInboxCapacity = 64
+const (
+	defaultInboxCapacity  = 64
+	maxActiveSpawnWorkers = 256
+)
 
 // InboxValue is a typed, concurrent FIFO message channel created by `inbox as <type>`.
 type InboxValue struct {
@@ -729,19 +732,32 @@ func (ev *Evaluator) execSpawnStmt(s *SpawnStmt, env *Env) (Value, *reportSignal
 	if ev.rt == nil {
 		ev.rt = newRuntimeLifecycle()
 	}
+	for {
+		cur := ev.rt.activeWorkers.Load()
+		if cur >= maxActiveSpawnWorkers {
+			return nil, nil, newError(
+				"RuntimeError",
+				s.Line,
+				s.Col,
+				ev.source,
+				fmt.Sprintf("Too many concurrent 'spawn' workers (limit %d)", maxActiveSpawnWorkers),
+				"Use a bounded worker pool reading from a shared inbox instead of spawning unbounded workers.",
+			)
+		}
+		if ev.rt.activeWorkers.CompareAndSwap(cur, cur+1) {
+			break
+		}
+	}
 	ev.rt.wg.Add(1)
-	ev.rt.activeWorkers.Add(1)
 	isModCall := s.Call.Module != ""
 	go func() {
-		defer ev.rt.activeWorkers.Add(-1)
 		defer ev.rt.wg.Done()
-		if ev.rt.serviceMode {
-			defer func() {
-				if r := recover(); r != nil {
-					ev.rt.recordError(fmt.Errorf("worker panic: %v", r))
-				}
-			}()
-		}
+		defer ev.rt.activeWorkers.Add(-1)
+		defer func() {
+			if r := recover(); r != nil {
+				ev.rt.recordError(fmt.Errorf("worker panic: %v", r))
+			}
+		}()
 		var err error
 		if isModCall {
 			_, err = target.callModuleFunction(s.Call.Callee, args, s.Line, s.Col)

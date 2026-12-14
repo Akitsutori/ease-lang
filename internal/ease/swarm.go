@@ -105,6 +105,9 @@ func (ev *Evaluator) forkWorker(outBuf io.Writer) *Evaluator {
 		httpClient:     ev.httpClient,
 		programArgs:    ev.programArgs,
 		programEnv:     ev.programEnv,
+		startMono:      ev.startMono,
+		nowFunc:        ev.nowFunc,
+		clockFunc:      ev.clockFunc,
 	}
 	for alias, modEv := range ev.modules {
 		w.modules[alias] = modEv.forkWorker(outBuf)
@@ -177,7 +180,19 @@ func (ev *Evaluator) evalSwarmLoop(e *SwarmLoopExpr, env *Env) (Value, error) {
 	results := make([]Value, n)
 	outs := make([]bytes.Buffer, n)
 
-	runItem := func(idx int) error {
+	runItem := func(idx int) (err error) {
+		defer func() {
+			if r := recover(); r != nil {
+				err = newError(
+					"RuntimeError",
+					e.Line,
+					e.Col,
+					ev.source,
+					fmt.Sprintf("swarm worker panic: %v", r),
+					"",
+				)
+			}
+		}()
 		worker := ev.forkWorker(&outs[idx])
 		workerEnv := NewWorkerEnv(env, nil)
 		workerEnv.Define("it", iterItems[idx], false)
@@ -200,49 +215,8 @@ func (ev *Evaluator) evalSwarmLoop(e *SwarmLoopExpr, env *Env) (Value, error) {
 		if err := runItem(0); err != nil {
 			return nil, err
 		}
-	} else {
-		errs := make([]error, n)
-		workers := min(n, maxSwarmWorkers())
-		var nextIdx atomic.Int64
-		var firstErrIdx atomic.Int64
-		firstErrIdx.Store(-1)
-
-		var wg sync.WaitGroup
-		wg.Add(workers)
-		for range workers {
-			go func() {
-				defer wg.Done()
-				for {
-					idx := int(nextIdx.Add(1) - 1)
-					if idx >= n {
-						return
-					}
-					if errIdx := firstErrIdx.Load(); errIdx >= 0 && int64(idx) > errIdx {
-						return
-					}
-					if runErr := runItem(idx); runErr != nil {
-						errs[idx] = runErr
-						for {
-							cur := firstErrIdx.Load()
-							if cur >= 0 && cur <= int64(idx) {
-								break
-							}
-							if firstErrIdx.CompareAndSwap(cur, int64(idx)) {
-								break
-							}
-						}
-						return
-					}
-				}
-			}()
-		}
-		wg.Wait()
-
-		for i := range n {
-			if errs[i] != nil {
-				return nil, errs[i]
-			}
-		}
+	} else if err := ev.runSwarmWorkerPool(n, e.Line, e.Col, runItem); err != nil {
+		return nil, err
 	}
 
 	for i := range n {
@@ -276,4 +250,63 @@ func (ev *Evaluator) evalSwarmLoop(e *SwarmLoopExpr, env *Env) (Value, error) {
 		return NewBag(elemType, results...), nil
 	}
 	return NewSequence(elemType, results...), nil
+}
+
+func recordSwarmItemError(firstErrIdx *atomic.Int64, idx int) {
+	for {
+		cur := firstErrIdx.Load()
+		if cur >= 0 && cur <= int64(idx) {
+			return
+		}
+		if firstErrIdx.CompareAndSwap(cur, int64(idx)) {
+			return
+		}
+	}
+}
+
+func (ev *Evaluator) runSwarmWorkerPool(n, line, col int, runItem func(int) error) error {
+	errs := make([]error, n)
+	workers := min(n, maxSwarmWorkers())
+	var nextIdx atomic.Int64
+	var firstErrIdx atomic.Int64
+	firstErrIdx.Store(-1)
+
+	var wg sync.WaitGroup
+	wg.Add(workers)
+	for range workers {
+		go func() {
+			defer wg.Done()
+			var activeIdx int64 = -1
+			defer func() {
+				if r := recover(); r != nil && activeIdx >= 0 && int(activeIdx) < n {
+					errs[activeIdx] = newError("RuntimeError", line, col, ev.source, fmt.Sprintf("swarm worker panic: %v", r), "")
+					recordSwarmItemError(&firstErrIdx, int(activeIdx))
+				}
+			}()
+			for {
+				idx := int(nextIdx.Add(1) - 1)
+				if idx >= n {
+					return
+				}
+				if errIdx := firstErrIdx.Load(); errIdx >= 0 && int64(idx) > errIdx {
+					return
+				}
+				activeIdx = int64(idx)
+				if runErr := runItem(idx); runErr != nil {
+					errs[idx] = runErr
+					recordSwarmItemError(&firstErrIdx, idx)
+					return
+				}
+				activeIdx = -1
+			}
+		}()
+	}
+	wg.Wait()
+
+	for i := range n {
+		if errs[i] != nil {
+			return errs[i]
+		}
+	}
+	return nil
 }

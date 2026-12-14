@@ -41,7 +41,6 @@ var cogBaselines = map[string]cogBaseline{
 	"internal/ease/parser_expr.go:(*Parser).parseUpdateExpr":                         {cog: 62, nest: 3},
 	"internal/ease/parser_match.go:(*Parser).parseMatchPattern":                      {cog: 81, nest: 4},
 	"internal/ease/service.go:(*Service).buildDebugPreamble":                         {cog: 69, nest: 5},
-	"internal/ease/swarm.go:(*Evaluator).evalSwarmLoop":                              {cog: 75, nest: 7},
 	"internal/ease/sys_builtins.go:(*Evaluator).execSysRun":                          {cog: 73, nest: 4},
 	"internal/ease/typecheck.go:(*typeValidator).checkPureConstExpr":                 {cog: 117, nest: 5},
 	"internal/ease/typecheck.go:(*typeValidator).inferFuncUnionParams":               {cog: 73, nest: 5},
