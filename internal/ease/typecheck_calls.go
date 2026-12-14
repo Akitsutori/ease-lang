@@ -609,294 +609,313 @@ func (v *typeValidator) resolveUnionVariantsByName(name string) ([]resolvedUnion
 	return nil, false
 }
 
+func (v *typeValidator) returnMismatchLabel(valSt varTypeState, numericAsNumber bool) string {
+	gotLabel := v.staticConcreteType(valSt)
+	if gotLabel == "" && numericAsNumber && valSt.isNumericOrVector {
+		return "number"
+	}
+	if gotLabel == "" {
+		return "incompatible value"
+	}
+	return gotLabel
+}
+
 func (v *typeValidator) checkReturnValueConforms(fn *FuncDecl, valExpr Expr, line, col int) error {
 	valSt := v.inferExprTypeState(valExpr)
 	retDisplay := formatReturnTypeDisplay(fn.ReturnType, fn.ReturnElemType, fn.ReturnKeyType)
 
 	if fn.ReturnKeyType != "" && fn.ReturnElemType != "" {
-		if !valSt.isMap() {
-			if !hasConcreteTypeInfo(valSt) && !valSt.isNumericOrVector && v.exprDependsOnUnspecializedParam(valExpr) {
-				return nil
-			}
-			gotLabel := v.staticConcreteType(valSt)
-			if gotLabel == "" && valSt.isNumericOrVector {
-				gotLabel = "number"
-			}
-			if gotLabel == "" {
-				gotLabel = "incompatible value"
-			}
-			return newError(
-				"TypeError",
-				line,
-				col,
-				v.source,
-				fmt.Sprintf("Function '%s' declares return type '%s', got %s", fn.Name, retDisplay, gotLabel),
-				fmt.Sprintf("Return a value of type '%s'.", retDisplay),
-			)
-		}
-		if valSt.mapKeyType != fn.ReturnKeyType || valSt.listElemType != fn.ReturnElemType {
-			return newError(
-				"TypeError",
-				line,
-				col,
-				v.source,
-				fmt.Sprintf("Function '%s' declares return type '%s', got 'map of %s by %s'", fn.Name, retDisplay, valSt.listElemType, valSt.mapKeyType),
-				fmt.Sprintf("Return a '%s'.", retDisplay),
-			)
-		}
-		return nil
+		return v.checkReturnMapConforms(fn, valExpr, valSt, retDisplay, line, col)
 	}
-
 	if fn.ReturnElemType != "" {
-		wantKind := "sequence"
-		for _, k := range []string{"set", "bag", "sequence", "grid"} {
-			if strings.HasPrefix(fn.ReturnType, k+"<") {
-				wantKind = k
-				break
-			}
-		}
-		if le, isList := valExpr.(*SequenceExpr); isList && len(le.Elements) == 0 || valSt.listElemType == "any" {
-			if (!isList || len(le.Elements) != 0) && v.exprDependsOnUnspecializedParam(valExpr) {
-				return nil
-			}
-			return newError(
-				"TypeError",
-				line,
-				col,
-				v.source,
-				fmt.Sprintf("Function '%s' declares return type '%s', but returned an untyped empty %s", fn.Name, retDisplay, wantKind),
-				fmt.Sprintf("Write '%s as %s' for an empty typed %s.", wantKind, fn.ReturnElemType, wantKind),
-			)
-		}
-		if valSt.listElemType != "" && valSt.listElemType != "any" {
-			if valSt.containerKind != "" || !valSt.fromParam || !v.exprDependsOnUnspecializedParam(valExpr) {
-				gotKind := valSt.effectiveContainerKind()
-				if gotKind != wantKind {
-					return newError(
-						"TypeError",
-						line,
-						col,
-						v.source,
-						fmt.Sprintf("Function '%s' declares return type '%s', got '%s of %s'", fn.Name, retDisplay, gotKind, valSt.listElemType),
-						fmt.Sprintf("Return a %s.", retDisplay),
-					)
-				}
-			}
-			if valSt.listElemType == fn.ReturnElemType {
-				return nil
-			}
-			if variants, isUnion := v.resolveUnionVariantsByName(fn.ReturnElemType); isUnion {
-				if le, isList := valExpr.(*SequenceExpr); isList {
-					for _, el := range le.Elements {
-						elSt := v.inferExprTypeState(el)
-						if err := v.checkValueAgainstUnionVariants(el, elSt, variants, fn.ReturnElemType, line, col); err != nil {
-							return err
-						}
-						if err := v.checkNonLiteralMatchesUnion(el, elSt, variants, fn.ReturnElemType, line, col); err != nil {
-							return err
-						}
-					}
-					return nil
-				}
-				if v.isKnownRecordName(valSt.listElemType) {
-					for _, vr := range variants {
-						if vr.kind == variantRecord && vr.recordName == valSt.listElemType {
-							return nil
-						}
-					}
-				}
-				if len(valSt.listElemVariants) > 0 && unionVariantsSubset(valSt.listElemVariants, variants) {
-					return nil
-				}
-				if valSt.listElemType == "number" || valSt.listElemType == "text" {
-					for _, vr := range variants {
-						if (vr.kind == variantNumberRange && valSt.listElemType == "number") ||
-							(vr.kind == variantTextPattern && valSt.listElemType == "text") {
-							return nil
-						}
-					}
-				}
-			}
-			return newError(
-				"TypeError",
-				line,
-				col,
-				v.source,
-				fmt.Sprintf("Function '%s' declares return type '%s', got 'list of %s'", fn.Name, retDisplay, valSt.listElemType),
-				fmt.Sprintf("Return a list of %s.", fn.ReturnElemType),
-			)
-		}
-		if !hasConcreteTypeInfo(valSt) {
-			if valSt.isNumericOrVector {
-				if (wantKind == "sequence" || wantKind == "grid") && fn.ReturnElemType == "number" {
-					return nil
-				}
-				return newError(
-					"TypeError",
-					line,
-					col,
-					v.source,
-					fmt.Sprintf("Function '%s' declares return type '%s', got number", fn.Name, retDisplay),
-					fmt.Sprintf("Return a value of type '%s'.", retDisplay),
-				)
-			}
-			if v.exprDependsOnUnspecializedParam(valExpr) {
-				return nil
-			}
-			return newError(
-				"TypeError",
-				line,
-				col,
-				v.source,
-				fmt.Sprintf("Cannot verify return value matches declared type '%s' in function '%s'", retDisplay, fn.Name),
-				fmt.Sprintf("Return a typed 'list as %s' or pass typed arguments.", fn.ReturnElemType),
-			)
-		}
-		gotLabel := v.staticConcreteType(valSt)
-		if gotLabel == "" {
-			gotLabel = "incompatible value"
+		return v.checkReturnContainerConforms(fn, valExpr, valSt, retDisplay, line, col)
+	}
+	if fn.ReturnType == "number" || fn.ReturnType == "text" {
+		return v.checkReturnScalarConforms(fn, valExpr, valSt, line, col)
+	}
+	if v.isKnownRecordName(fn.ReturnType) {
+		return v.checkReturnRecordConforms(fn, valExpr, valSt, line, col)
+	}
+	if variants, isUnion := v.resolveUnionVariantsByName(fn.ReturnType); isUnion {
+		return v.checkReturnUnionConforms(fn, valExpr, valSt, variants, line, col)
+	}
+	return nil
+}
+
+func (v *typeValidator) checkReturnMapConforms(fn *FuncDecl, valExpr Expr, valSt varTypeState, retDisplay string, line, col int) error {
+	if !valSt.isMap() {
+		if !hasConcreteTypeInfo(valSt) && !valSt.isNumericOrVector && v.exprDependsOnUnspecializedParam(valExpr) {
+			return nil
 		}
 		return newError(
 			"TypeError",
 			line,
 			col,
 			v.source,
-			fmt.Sprintf("Function '%s' declares return type '%s', got %s", fn.Name, retDisplay, gotLabel),
+			fmt.Sprintf("Function '%s' declares return type '%s', got %s", fn.Name, retDisplay, v.returnMismatchLabel(valSt, true)),
 			fmt.Sprintf("Return a value of type '%s'.", retDisplay),
 		)
 	}
-
-	if fn.ReturnType == "number" || fn.ReturnType == "text" {
-		if !hasConcreteTypeInfo(valSt) {
-			if valSt.isNumericOrVector {
-				if fn.ReturnType == "number" {
-					return nil
-				}
-				return newError(
-					"TypeError",
-					line,
-					col,
-					v.source,
-					fmt.Sprintf("Function '%s' declares return type '%s', got number", fn.Name, fn.ReturnType),
-					fmt.Sprintf("Return a %s value from '%s'.", fn.ReturnType, fn.Name),
-				)
-			}
-			if v.exprDependsOnUnspecializedParam(valExpr) {
-				return nil
-			}
-			return newError(
-				"TypeError",
-				line,
-				col,
-				v.source,
-				fmt.Sprintf("Cannot verify return value matches declared type '%s' in function '%s'", fn.ReturnType, fn.Name),
-				fmt.Sprintf("Add an explicit 'as %s' cast or return a statically typed %s.", fn.ReturnType, fn.ReturnType),
-			)
-		}
-		gotKind := v.staticTypeKind(valSt, false)
-		if gotKind == fn.ReturnType {
-			return nil
-		}
-		if gotKind == "" {
-			gotKind = v.staticConcreteType(valSt)
-		}
-		if gotKind == "" {
-			gotKind = "incompatible value"
-		}
+	if valSt.mapKeyType != fn.ReturnKeyType || valSt.listElemType != fn.ReturnElemType {
 		return newError(
 			"TypeError",
 			line,
 			col,
 			v.source,
-			fmt.Sprintf("Function '%s' declares return type '%s', got %s", fn.Name, fn.ReturnType, gotKind),
-			fmt.Sprintf("Return a %s value from '%s'.", fn.ReturnType, fn.Name),
+			fmt.Sprintf("Function '%s' declares return type '%s', got 'map of %s by %s'", fn.Name, retDisplay, valSt.listElemType, valSt.mapKeyType),
+			fmt.Sprintf("Return a '%s'.", retDisplay),
 		)
 	}
-
-	if v.isKnownRecordName(fn.ReturnType) {
-		if !hasConcreteTypeInfo(valSt) {
-			if valSt.isNumericOrVector {
-				return newError(
-					"TypeError",
-					line,
-					col,
-					v.source,
-					fmt.Sprintf("Function '%s' declares return type '%s', got number", fn.Name, fn.ReturnType),
-					fmt.Sprintf("Return a '%s' record from '%s'.", fn.ReturnType, fn.Name),
-				)
-			}
-			if v.exprDependsOnUnspecializedParam(valExpr) {
-				return nil
-			}
-			return newError(
-				"TypeError",
-				line,
-				col,
-				v.source,
-				fmt.Sprintf("Cannot verify return value matches declared record type '%s' in function '%s'", fn.ReturnType, fn.Name),
-				fmt.Sprintf("Add an explicit 'as %s' cast or return a '%s' record.", fn.ReturnType, fn.ReturnType),
-			)
-		}
-		if valSt.exactRecord == fn.ReturnType {
-			return nil
-		}
-		gotLabel := v.staticConcreteType(valSt)
-		if gotLabel == "" {
-			gotLabel = "incompatible value"
-		}
-		return newError(
-			"TypeError",
-			line,
-			col,
-			v.source,
-			fmt.Sprintf("Function '%s' declares return type '%s', got %s", fn.Name, fn.ReturnType, gotLabel),
-			fmt.Sprintf("Return a '%s' record from '%s'.", fn.ReturnType, fn.Name),
-		)
-	}
-
-	if variants, isUnion := v.resolveUnionVariantsByName(fn.ReturnType); isUnion {
-		if valSt.unionName == fn.ReturnType {
-			return nil
-		}
-		if !hasConcreteTypeInfo(valSt) {
-			if valSt.isNumericOrVector {
-				hasNum := false
-				for _, vr := range variants {
-					if vr.kind == variantNumberLit || vr.kind == variantNumberRange || (vr.kind == variantBaseType && vr.baseType == "number") {
-						hasNum = true
-						break
-					}
-				}
-				if !hasNum {
-					return newError(
-						"TypeError",
-						line,
-						col,
-						v.source,
-						fmt.Sprintf("Function '%s' declares return type '%s', got number", fn.Name, fn.ReturnType),
-						fmt.Sprintf("Return a valid '%s' variant.", fn.ReturnType),
-					)
-				}
-			}
-			if v.exprDependsOnUnspecializedParam(valExpr) {
-				return nil
-			}
-			return newError(
-				"TypeError",
-				line,
-				col,
-				v.source,
-				fmt.Sprintf("Cannot verify return value matches declared union '%s' in function '%s'", fn.ReturnType, fn.Name),
-				fmt.Sprintf("Add an explicit 'as %s' cast or return a valid '%s' variant.", fn.ReturnType, fn.ReturnType),
-			)
-		}
-		if err := v.checkValueAgainstUnionVariants(valExpr, valSt, variants, fn.ReturnType, line, col); err != nil {
-			return err
-		}
-		return v.checkNonLiteralMatchesUnion(valExpr, valSt, variants, fn.ReturnType, line, col)
-	}
-
 	return nil
+}
+
+func (v *typeValidator) checkReturnContainerConforms(fn *FuncDecl, valExpr Expr, valSt varTypeState, retDisplay string, line, col int) error {
+	wantKind := "sequence"
+	for _, k := range []string{"set", "bag", "sequence", "grid"} {
+		if strings.HasPrefix(fn.ReturnType, k+"<") {
+			wantKind = k
+			break
+		}
+	}
+	if le, isList := valExpr.(*SequenceExpr); isList && len(le.Elements) == 0 || valSt.listElemType == "any" {
+		if (!isList || len(le.Elements) != 0) && v.exprDependsOnUnspecializedParam(valExpr) {
+			return nil
+		}
+		return newError(
+			"TypeError",
+			line,
+			col,
+			v.source,
+			fmt.Sprintf("Function '%s' declares return type '%s', but returned an untyped empty %s", fn.Name, retDisplay, wantKind),
+			fmt.Sprintf("Write '%s as %s' for an empty typed %s.", wantKind, fn.ReturnElemType, wantKind),
+		)
+	}
+	if valSt.listElemType != "" && valSt.listElemType != "any" {
+		if valSt.containerKind != "" || !valSt.fromParam || !v.exprDependsOnUnspecializedParam(valExpr) {
+			gotKind := valSt.effectiveContainerKind()
+			if gotKind != wantKind {
+				return newError(
+					"TypeError",
+					line,
+					col,
+					v.source,
+					fmt.Sprintf("Function '%s' declares return type '%s', got '%s of %s'", fn.Name, retDisplay, gotKind, valSt.listElemType),
+					fmt.Sprintf("Return a %s.", retDisplay),
+				)
+			}
+		}
+		if valSt.listElemType == fn.ReturnElemType {
+			return nil
+		}
+		if matched, err := v.checkReturnContainerUnionElem(fn, valExpr, valSt, line, col); err != nil {
+			return err
+		} else if matched {
+			return nil
+		}
+		return newError(
+			"TypeError",
+			line,
+			col,
+			v.source,
+			fmt.Sprintf("Function '%s' declares return type '%s', got 'list of %s'", fn.Name, retDisplay, valSt.listElemType),
+			fmt.Sprintf("Return a list of %s.", fn.ReturnElemType),
+		)
+	}
+	if !hasConcreteTypeInfo(valSt) {
+		if valSt.isNumericOrVector {
+			if (wantKind == "sequence" || wantKind == "grid") && fn.ReturnElemType == "number" {
+				return nil
+			}
+			return newError(
+				"TypeError",
+				line,
+				col,
+				v.source,
+				fmt.Sprintf("Function '%s' declares return type '%s', got number", fn.Name, retDisplay),
+				fmt.Sprintf("Return a value of type '%s'.", retDisplay),
+			)
+		}
+		if v.exprDependsOnUnspecializedParam(valExpr) {
+			return nil
+		}
+		return newError(
+			"TypeError",
+			line,
+			col,
+			v.source,
+			fmt.Sprintf("Cannot verify return value matches declared type '%s' in function '%s'", retDisplay, fn.Name),
+			fmt.Sprintf("Return a typed 'list as %s' or pass typed arguments.", fn.ReturnElemType),
+		)
+	}
+	return newError(
+		"TypeError",
+		line,
+		col,
+		v.source,
+		fmt.Sprintf("Function '%s' declares return type '%s', got %s", fn.Name, retDisplay, v.returnMismatchLabel(valSt, false)),
+		fmt.Sprintf("Return a value of type '%s'.", retDisplay),
+	)
+}
+
+func (v *typeValidator) checkReturnContainerUnionElem(fn *FuncDecl, valExpr Expr, valSt varTypeState, line, col int) (bool, error) {
+	variants, isUnion := v.resolveUnionVariantsByName(fn.ReturnElemType)
+	if !isUnion {
+		return false, nil
+	}
+	if le, isList := valExpr.(*SequenceExpr); isList {
+		for _, el := range le.Elements {
+			elSt := v.inferExprTypeState(el)
+			if err := v.checkValueAgainstUnionVariants(el, elSt, variants, fn.ReturnElemType, line, col); err != nil {
+				return false, err
+			}
+			if err := v.checkNonLiteralMatchesUnion(el, elSt, variants, fn.ReturnElemType, line, col); err != nil {
+				return false, err
+			}
+		}
+		return true, nil
+	}
+	if v.isKnownRecordName(valSt.listElemType) {
+		for _, vr := range variants {
+			if vr.kind == variantRecord && vr.recordName == valSt.listElemType {
+				return true, nil
+			}
+		}
+	}
+	if len(valSt.listElemVariants) > 0 && unionVariantsSubset(valSt.listElemVariants, variants) {
+		return true, nil
+	}
+	if valSt.listElemType == "number" || valSt.listElemType == "text" {
+		for _, vr := range variants {
+			if (vr.kind == variantNumberRange && valSt.listElemType == "number") ||
+				(vr.kind == variantTextPattern && valSt.listElemType == "text") {
+				return true, nil
+			}
+		}
+	}
+	return false, nil
+}
+
+func (v *typeValidator) checkReturnScalarConforms(fn *FuncDecl, valExpr Expr, valSt varTypeState, line, col int) error {
+	if !hasConcreteTypeInfo(valSt) {
+		if valSt.isNumericOrVector {
+			if fn.ReturnType == "number" {
+				return nil
+			}
+			return newError(
+				"TypeError",
+				line,
+				col,
+				v.source,
+				fmt.Sprintf("Function '%s' declares return type '%s', got number", fn.Name, fn.ReturnType),
+				fmt.Sprintf("Return a %s value from '%s'.", fn.ReturnType, fn.Name),
+			)
+		}
+		if v.exprDependsOnUnspecializedParam(valExpr) {
+			return nil
+		}
+		return newError(
+			"TypeError",
+			line,
+			col,
+			v.source,
+			fmt.Sprintf("Cannot verify return value matches declared type '%s' in function '%s'", fn.ReturnType, fn.Name),
+			fmt.Sprintf("Add an explicit 'as %s' cast or return a statically typed %s.", fn.ReturnType, fn.ReturnType),
+		)
+	}
+	gotKind := v.staticTypeKind(valSt, false)
+	if gotKind == fn.ReturnType {
+		return nil
+	}
+	if gotKind == "" {
+		gotKind = v.returnMismatchLabel(valSt, false)
+	}
+	return newError(
+		"TypeError",
+		line,
+		col,
+		v.source,
+		fmt.Sprintf("Function '%s' declares return type '%s', got %s", fn.Name, fn.ReturnType, gotKind),
+		fmt.Sprintf("Return a %s value from '%s'.", fn.ReturnType, fn.Name),
+	)
+}
+
+func (v *typeValidator) checkReturnRecordConforms(fn *FuncDecl, valExpr Expr, valSt varTypeState, line, col int) error {
+	if !hasConcreteTypeInfo(valSt) {
+		if valSt.isNumericOrVector {
+			return newError(
+				"TypeError",
+				line,
+				col,
+				v.source,
+				fmt.Sprintf("Function '%s' declares return type '%s', got number", fn.Name, fn.ReturnType),
+				fmt.Sprintf("Return a '%s' record from '%s'.", fn.ReturnType, fn.Name),
+			)
+		}
+		if v.exprDependsOnUnspecializedParam(valExpr) {
+			return nil
+		}
+		return newError(
+			"TypeError",
+			line,
+			col,
+			v.source,
+			fmt.Sprintf("Cannot verify return value matches declared record type '%s' in function '%s'", fn.ReturnType, fn.Name),
+			fmt.Sprintf("Add an explicit 'as %s' cast or return a '%s' record.", fn.ReturnType, fn.ReturnType),
+		)
+	}
+	if valSt.exactRecord == fn.ReturnType {
+		return nil
+	}
+	return newError(
+		"TypeError",
+		line,
+		col,
+		v.source,
+		fmt.Sprintf("Function '%s' declares return type '%s', got %s", fn.Name, fn.ReturnType, v.returnMismatchLabel(valSt, false)),
+		fmt.Sprintf("Return a '%s' record from '%s'.", fn.ReturnType, fn.Name),
+	)
+}
+
+func (v *typeValidator) checkReturnUnionConforms(fn *FuncDecl, valExpr Expr, valSt varTypeState, variants []resolvedUnionVariant, line, col int) error {
+	if valSt.unionName == fn.ReturnType {
+		return nil
+	}
+	if !hasConcreteTypeInfo(valSt) {
+		if valSt.isNumericOrVector {
+			hasNum := false
+			for _, vr := range variants {
+				if vr.kind == variantNumberLit || vr.kind == variantNumberRange || (vr.kind == variantBaseType && vr.baseType == "number") {
+					hasNum = true
+					break
+				}
+			}
+			if !hasNum {
+				return newError(
+					"TypeError",
+					line,
+					col,
+					v.source,
+					fmt.Sprintf("Function '%s' declares return type '%s', got number", fn.Name, fn.ReturnType),
+					fmt.Sprintf("Return a valid '%s' variant.", fn.ReturnType),
+				)
+			}
+		}
+		if v.exprDependsOnUnspecializedParam(valExpr) {
+			return nil
+		}
+		return newError(
+			"TypeError",
+			line,
+			col,
+			v.source,
+			fmt.Sprintf("Cannot verify return value matches declared union '%s' in function '%s'", fn.ReturnType, fn.Name),
+			fmt.Sprintf("Add an explicit 'as %s' cast or return a valid '%s' variant.", fn.ReturnType, fn.ReturnType),
+		)
+	}
+	if err := v.checkValueAgainstUnionVariants(valExpr, valSt, variants, fn.ReturnType, line, col); err != nil {
+		return err
+	}
+	return v.checkNonLiteralMatchesUnion(valExpr, valSt, variants, fn.ReturnType, line, col)
 }
 
 func stripNestedTypePrefix(name, prefix string) string {

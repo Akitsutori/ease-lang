@@ -22,170 +22,19 @@ func (wc *wasmCompiler) exprAsTypeName(e Expr) (string, bool) {
 
 func (wc *wasmCompiler) emitBinaryExpr(c *wasmCodeBuf, ex *BinaryExpr) error {
 	switch ex.Op {
-	case "and":
-		if err := wc.emitExpr(c, ex.Left, wasmTypeInfo{kind: wkCond}); err != nil {
-			return err
-		}
-		c.ifOp(wasmI32)
-		if err := wc.emitExpr(c, ex.Right, wasmTypeInfo{kind: wkCond}); err != nil {
-			return err
-		}
-		c.op(opElse)
-		c.i32Const(0)
-		c.op(opEnd)
-		return nil
-	case "or":
-		if err := wc.emitExpr(c, ex.Left, wasmTypeInfo{kind: wkCond}); err != nil {
-			return err
-		}
-		c.ifOp(wasmI32)
-		c.i32Const(1)
-		c.op(opElse)
-		if err := wc.emitExpr(c, ex.Right, wasmTypeInfo{kind: wkCond}); err != nil {
-			return err
-		}
-		c.op(opEnd)
-		return nil
+	case "and", "or":
+		return wc.emitLogicalBinaryExpr(c, ex)
 	case "is", "is not", "is-not", "==", "!=":
-		// In Ease, `x is MyRecord` / `x is not screen.frame_state` is parsed as BinaryExpr
-		// where Right is a record/union type name rather than a runtime value.
-		if typeName, isType := wc.exprAsTypeName(ex.Right); isType && (ex.Op == "is" || ex.Op == "is not" || ex.Op == "is-not") {
-			lt := wc.inferExprTypeWithEnv(ex.Left, wc.curEnvTypes(), "")
-			if err := wc.emitExpr(c, ex.Left, lt); err != nil {
-				return err
-			}
-			if ul := wc.unions[typeName]; ul != nil && (lt.kind == wkNum || lt.kind == wkText) {
-				valL := wc.allocLocal(lt.wasmStorageType())
-				c.localSet(valL)
-				wc.emitCheckUnionValue(c, valL, lt, typeName)
-				if ex.Op != "is" {
-					c.op(opI32Eqz)
-				}
-				return nil
-			}
-			if lt.kind == wkUnion && typeName != lt.name {
-				if wc.emitUnionSubTypeCheck(c, lt.name, typeName, ex.Op != "is") {
-					return nil
-				}
-			}
-			match := lt.name == typeName
-			if lt.wasmStorageType() == wasmI32 && match {
-				c.i32Const(0)
-				c.op(opI32Ne)
-			} else {
-				c.op(opDrop)
-				if match {
-					c.i32Const(1)
-				} else {
-					c.i32Const(0)
-				}
-			}
-			if ex.Op != "is" {
-				c.op(opI32Eqz)
-			}
-			return nil
-		}
-		lt := wc.inferExprTypeWithEnv(ex.Left, wc.curEnvTypes(), "")
-		if lt.kind == wkUnion {
-			if strR, isStr := ex.Right.(*StringExpr); isStr {
-				if ul := wc.unions[lt.name]; ul != nil {
-					for _, vr := range ul.variants {
-						if vr.kind == wkText && !vr.isBase && !vr.isPattern && vr.lit == strR.Value {
-							if err := wc.emitExpr(c, ex.Left, lt); err != nil {
-								return err
-							}
-							c.memOp(opI32Load, 2, 0)
-							c.i32Const(vr.tag)
-							c.op(opI32Eq)
-							if ex.Op != "is" && ex.Op != "==" {
-								c.op(opI32Eqz)
-							}
-							return nil
-						}
-					}
-				}
-			}
-			if numR, isNum := ex.Right.(*NumberExpr); isNum {
-				if ul := wc.unions[lt.name]; ul != nil {
-					for _, vr := range ul.variants {
-						if vr.kind == wkNum && !vr.isBase && !vr.isRange && vr.num == numR.Value {
-							if err := wc.emitExpr(c, ex.Left, lt); err != nil {
-								return err
-							}
-							c.memOp(opI32Load, 2, 0)
-							c.i32Const(vr.tag)
-							c.op(opI32Eq)
-							if ex.Op != "is" && ex.Op != "==" {
-								c.op(opI32Eqz)
-							}
-							return nil
-						}
-					}
-				}
-			}
-		}
-		if lt.kind == wkGrid {
-			if err := wc.emitExpr(c, ex.Left, lt); err != nil {
-				return err
-			}
-			if err := wc.emitExpr(c, ex.Right, lt); err != nil {
-				return err
-			}
-			switch lt.elemKind {
-			case wkText:
-				c.call(wc.rt.fnGridEqText)
-			case wkNum:
-				c.call(wc.rt.fnGridEqNum)
-			default:
-				c.call(wc.rt.fnGridEqRec)
-			}
-		} else if lt.kind == wkSet {
-			if err := wc.emitExpr(c, ex.Left, lt); err != nil {
-				return err
-			}
-			if err := wc.emitExpr(c, ex.Right, lt); err != nil {
-				return err
-			}
-			c.i32Const(setElemMode(lt.elemKind))
-			c.i32Const(wc.encodeRecordEqDesc(wasmTypeInfo{kind: lt.elemKind, name: lt.name}))
-			c.call(wc.rt.fnSetEq)
-		} else if lt.kind == wkText || lt.wasmStorageType() == wasmI64 {
-			if err := wc.emitExpr(c, ex.Left, wasmTypeInfo{kind: wkText}); err != nil {
-				return err
-			}
-			if err := wc.emitExpr(c, ex.Right, wasmTypeInfo{kind: wkText}); err != nil {
-				return err
-			}
-			c.call(wc.rt.fnStrEq)
-		} else if lt.wasmStorageType() == wasmI32 {
-			if err := wc.emitExpr(c, ex.Left, lt); err != nil {
-				return err
-			}
-			if err := wc.emitExpr(c, ex.Right, lt); err != nil {
-				return err
-			}
-			c.op(opI32Eq)
-		} else {
-			if err := wc.emitExpr(c, ex.Left, wasmTypeInfo{kind: wkNum}); err != nil {
-				return err
-			}
-			if err := wc.emitExpr(c, ex.Right, wasmTypeInfo{kind: wkNum}); err != nil {
-				return err
-			}
-			c.op(opF64Eq)
-		}
-		if ex.Op != "is" && ex.Op != "==" {
-			c.op(opI32Eqz)
-		}
-		return nil
+		return wc.emitEqualityBinaryExpr(c, ex)
 	}
 
 	lt := wc.inferExprTypeWithEnv(ex.Left, wc.curEnvTypes(), "")
 	rt := wc.inferExprTypeWithEnv(ex.Right, wc.curEnvTypes(), "")
-	if (ex.Op == "+" || ex.Op == "-" || ex.Op == "*" || ex.Op == "/" || ex.Op == "%") && (lt.kind == wkGrid || rt.kind == wkGrid) {
+	isArithOp := ex.Op == "+" || ex.Op == "-" || ex.Op == "*" || ex.Op == "/" || ex.Op == "%"
+	if isArithOp && (lt.kind == wkGrid || rt.kind == wkGrid) {
 		return wc.emitGridBinaryExpr(c, ex, lt, rt)
 	}
-	if (ex.Op == "+" || ex.Op == "-" || ex.Op == "*" || ex.Op == "/" || ex.Op == "%") && (lt.kind == wkList || rt.kind == wkList) {
+	if isArithOp && (lt.kind == wkList || rt.kind == wkList) {
 		return wc.emitVectorBinaryExpr(c, ex, lt, rt)
 	}
 	if ex.Op == "+" && lt.kind == wkText {
@@ -198,7 +47,173 @@ func (wc *wasmCompiler) emitBinaryExpr(c *wasmCodeBuf, ex *BinaryExpr) error {
 		c.call(wc.rt.fnStrConcat)
 		return nil
 	}
+	return wc.emitScalarBinaryOp(c, ex)
+}
 
+func (wc *wasmCompiler) emitLogicalBinaryExpr(c *wasmCodeBuf, ex *BinaryExpr) error {
+	if err := wc.emitExpr(c, ex.Left, wasmTypeInfo{kind: wkCond}); err != nil {
+		return err
+	}
+	c.ifOp(wasmI32)
+	if ex.Op == "and" {
+		if err := wc.emitExpr(c, ex.Right, wasmTypeInfo{kind: wkCond}); err != nil {
+			return err
+		}
+		c.op(opElse)
+		c.i32Const(0)
+		c.op(opEnd)
+		return nil
+	}
+	c.i32Const(1)
+	c.op(opElse)
+	if err := wc.emitExpr(c, ex.Right, wasmTypeInfo{kind: wkCond}); err != nil {
+		return err
+	}
+	c.op(opEnd)
+	return nil
+}
+
+func (wc *wasmCompiler) emitEqualityBinaryExpr(c *wasmCodeBuf, ex *BinaryExpr) error {
+	if ex.Op == "is" || ex.Op == "is not" || ex.Op == "is-not" {
+		if handled, err := wc.emitTypeEqualityCheck(c, ex); err != nil || handled {
+			return err
+		}
+	}
+	lt := wc.inferExprTypeWithEnv(ex.Left, wc.curEnvTypes(), "")
+	if lt.kind == wkUnion {
+		if handled, err := wc.emitUnionLiteralEqCheck(c, ex, lt); err != nil || handled {
+			return err
+		}
+	}
+	return wc.emitValueEqualityOp(c, ex, lt)
+}
+
+func (wc *wasmCompiler) emitTypeEqualityCheck(c *wasmCodeBuf, ex *BinaryExpr) (bool, error) {
+	// In Ease, `x is MyRecord` / `x is not screen.frame_state` is parsed as BinaryExpr
+	// where Right is a record/union type name rather than a runtime value.
+	typeName, isType := wc.exprAsTypeName(ex.Right)
+	if !isType {
+		return false, nil
+	}
+	lt := wc.inferExprTypeWithEnv(ex.Left, wc.curEnvTypes(), "")
+	if err := wc.emitExpr(c, ex.Left, lt); err != nil {
+		return false, err
+	}
+	if ul := wc.unions[typeName]; ul != nil && (lt.kind == wkNum || lt.kind == wkText) {
+		valL := wc.allocLocal(lt.wasmStorageType())
+		c.localSet(valL)
+		wc.emitCheckUnionValue(c, valL, lt, typeName)
+		if ex.Op != "is" {
+			c.op(opI32Eqz)
+		}
+		return true, nil
+	}
+	if lt.kind == wkUnion && typeName != lt.name {
+		if wc.emitUnionSubTypeCheck(c, lt.name, typeName, ex.Op != "is") {
+			return true, nil
+		}
+	}
+	match := lt.name == typeName
+	if lt.wasmStorageType() == wasmI32 && match {
+		c.i32Const(0)
+		c.op(opI32Ne)
+	} else {
+		c.op(opDrop)
+		if match {
+			c.i32Const(1)
+		} else {
+			c.i32Const(0)
+		}
+	}
+	if ex.Op != "is" {
+		c.op(opI32Eqz)
+	}
+	return true, nil
+}
+
+func (wc *wasmCompiler) emitUnionLiteralEqCheck(c *wasmCodeBuf, ex *BinaryExpr, lt wasmTypeInfo) (bool, error) {
+	ul := wc.unions[lt.name]
+	if ul == nil {
+		return false, nil
+	}
+	var matchedTag int32
+	var found bool
+	switch r := ex.Right.(type) {
+	case *StringExpr:
+		for _, vr := range ul.variants {
+			if vr.kind == wkText && !vr.isBase && !vr.isPattern && vr.lit == r.Value {
+				matchedTag = vr.tag
+				found = true
+				break
+			}
+		}
+	case *NumberExpr:
+		for _, vr := range ul.variants {
+			if vr.kind == wkNum && !vr.isBase && !vr.isRange && vr.num == r.Value {
+				matchedTag = vr.tag
+				found = true
+				break
+			}
+		}
+	}
+	if !found {
+		return false, nil
+	}
+	if err := wc.emitExpr(c, ex.Left, lt); err != nil {
+		return false, err
+	}
+	c.memOp(opI32Load, 2, 0)
+	c.i32Const(matchedTag)
+	c.op(opI32Eq)
+	if ex.Op != "is" && ex.Op != "==" {
+		c.op(opI32Eqz)
+	}
+	return true, nil
+}
+
+func (wc *wasmCompiler) emitValueEqualityOp(c *wasmCodeBuf, ex *BinaryExpr, lt wasmTypeInfo) error {
+	leftType, rightType := lt, lt
+	if lt.kind != wkGrid && lt.kind != wkSet {
+		if lt.kind == wkText || lt.wasmStorageType() == wasmI64 {
+			leftType, rightType = wasmTypeInfo{kind: wkText}, wasmTypeInfo{kind: wkText}
+		} else if lt.wasmStorageType() != wasmI32 {
+			leftType, rightType = wasmTypeInfo{kind: wkNum}, wasmTypeInfo{kind: wkNum}
+		}
+	}
+	if err := wc.emitExpr(c, ex.Left, leftType); err != nil {
+		return err
+	}
+	if err := wc.emitExpr(c, ex.Right, rightType); err != nil {
+		return err
+	}
+	switch {
+	case lt.kind == wkGrid:
+		switch lt.elemKind {
+		case wkText:
+			c.call(wc.rt.fnGridEqText)
+		case wkNum:
+			c.call(wc.rt.fnGridEqNum)
+		default:
+			c.call(wc.rt.fnGridEqRec)
+		}
+	case lt.kind == wkSet:
+		c.i32Const(setElemMode(lt.elemKind))
+		c.i32Const(wc.encodeRecordEqDesc(wasmTypeInfo{kind: lt.elemKind, name: lt.name}))
+		c.call(wc.rt.fnSetEq)
+	case lt.kind == wkText || lt.wasmStorageType() == wasmI64:
+		c.call(wc.rt.fnStrEq)
+	case lt.wasmStorageType() == wasmI32:
+		c.op(opI32Eq)
+	default:
+		c.op(opF64Eq)
+	}
+	if ex.Op != "is" && ex.Op != "==" {
+		c.op(opI32Eqz)
+	}
+	return nil
+}
+
+func (wc *wasmCompiler) emitScalarBinaryOp(c *wasmCodeBuf, ex *BinaryExpr) error {
 	if err := wc.emitExpr(c, ex.Left, wasmTypeInfo{kind: wkNum}); err != nil {
 		return err
 	}

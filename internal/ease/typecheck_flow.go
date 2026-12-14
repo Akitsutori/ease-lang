@@ -345,6 +345,34 @@ func hasLoopExit(stmts []Stmt, inFunction, directLoop bool) bool {
 	return false
 }
 
+func (v *typeValidator) checkValueExprWithVoidHint(val Expr) error {
+	if err := v.checkExpr(val); err != nil {
+		return err
+	}
+	if err := v.checkNotCondition(val); err != nil {
+		return err
+	}
+	if err := v.checkNotBareMapEntry(val); err != nil {
+		return err
+	}
+	if err := v.checkNotVoidValue(val); err != nil {
+		if ee, ok := err.(*EaseError); ok && !strings.Contains(ee.Hint, "multi-line") {
+			ee.Hint += " Use a multi-line 'if <cond> ... end' block without '->' for void side effects."
+		}
+		return err
+	}
+	return nil
+}
+
+func (v *typeValidator) bindAssignedVarState(name string, val Expr) {
+	valSt := v.inferExprTypeState(val)
+	valSt.isParam = false
+	if !hasConcreteTypeInfo(valSt) && v.exprDependsOnUnspecializedParam(val) {
+		valSt.fromParam = true
+	}
+	v.setVarInCurrentOrExisting(name, valSt)
+}
+
 func (v *typeValidator) checkStmt(s Stmt, inFunction bool) error {
 	switch st := s.(type) {
 	case *ConstDeclStmt:
@@ -354,131 +382,20 @@ func (v *typeValidator) checkStmt(s Stmt, inFunction bool) error {
 		if err := v.checkNameNotCallable(st.Name, st.Line, st.Col, "constant"); err != nil {
 			return err
 		}
-		if err := v.checkExpr(st.Value); err != nil {
+		if err := v.checkValueExprWithVoidHint(st.Value); err != nil {
 			return err
 		}
-		if err := v.checkNotCondition(st.Value); err != nil {
-			return err
-		}
-		if err := v.checkNotBareMapEntry(st.Value); err != nil {
-			return err
-		}
-		if err := v.checkNotVoidValue(st.Value); err != nil {
-			if ee, ok := err.(*EaseError); ok && !strings.Contains(ee.Hint, "multi-line") {
-				ee.Hint += " Use a multi-line 'if <cond> ... end' block without '->' for void side effects."
-			}
-			return err
-		}
-		valSt := v.inferExprTypeState(st.Value)
-		valSt.isParam = false
-		if !hasConcreteTypeInfo(valSt) && v.exprDependsOnUnspecializedParam(st.Value) {
-			valSt.fromParam = true
-		}
-		v.setVarInCurrentOrExisting(st.Name, valSt)
+		v.bindAssignedVarState(st.Name, st.Value)
 		return nil
 
 	case *AssignStmt:
-		if v.inStepBlock {
-			if prevStep, boundEarlier := v.stepBoundVars[st.Name]; boundEarlier {
-				return newError(
-					"TypeError",
-					st.Line,
-					st.Col,
-					v.source,
-					fmt.Sprintf("Cannot reassign variable %q bound in earlier step %q", st.Name, prevStep),
-					"Each step must bind unique names so steps stay self-contained and safe to reorder (e.g. 'go_rep', 'git_rep').",
-				)
-			}
-			if v.scope == v.globalScope && v.stepCurrentVars != nil {
-				v.stepCurrentVars[st.Name] = true
-			}
-		}
-		if err := v.checkNameNotCallable(st.Name, st.Line, st.Col, "variable"); err != nil {
-			return err
-		}
-		if !v.inErrorTestExpr {
-			if cur, ok := v.lookupVar(st.Name); ok && cur.isParam {
-				return newError(
-					"TypeError",
-					st.Line,
-					st.Col,
-					v.source,
-					fmt.Sprintf("Cannot reassign function parameter %q", st.Name),
-					fmt.Sprintf("Parameters are read-only inputs; bind a new local variable name (e.g. 'next_%s = ...') instead.", st.Name),
-				)
-			}
-		}
-		if err := v.checkExpr(st.Value); err != nil {
-			return err
-		}
-		if err := v.checkNotCondition(st.Value); err != nil {
-			return err
-		}
-		if err := v.checkNotBareMapEntry(st.Value); err != nil {
-			return err
-		}
-		if err := v.checkNotVoidValue(st.Value); err != nil {
-			if ee, ok := err.(*EaseError); ok && !strings.Contains(ee.Hint, "multi-line") {
-				ee.Hint += " Use a multi-line 'if <cond> ... end' block without '->' for void side effects."
-			}
-			return err
-		}
-		valSt := v.inferExprTypeState(st.Value)
-		valSt.isParam = false
-		if !hasConcreteTypeInfo(valSt) && v.exprDependsOnUnspecializedParam(st.Value) {
-			valSt.fromParam = true
-		}
-		v.setVarInCurrentOrExisting(st.Name, valSt)
-		return nil
+		return v.checkAssignStmt(st)
 
 	case *SayStmt:
-		if err := v.checkExpr(st.Value); err != nil {
-			return err
-		}
-		if err := v.checkNotCondition(st.Value); err != nil {
-			return err
-		}
-		if err := v.checkNotBareMapEntry(st.Value); err != nil {
-			return err
-		}
-		if err := v.checkNotVoidValue(st.Value); err != nil {
-			if ee, ok := err.(*EaseError); ok && !strings.Contains(ee.Hint, "multi-line") {
-				ee.Hint += " Use a multi-line 'if <cond> ... end' block without '->' for void side effects."
-			}
-			return err
-		}
-		return nil
+		return v.checkValueExprWithVoidHint(st.Value)
 
 	case *ExprStmt:
-		if err := v.checkExpr(st.Expression); err != nil {
-			return err
-		}
-		if v.inErrorTestExpr {
-			return nil
-		}
-		if err := v.checkNotStandaloneCondition(st.Expression); err != nil {
-			return err
-		}
-		if v.isEffectfulExprStmt(st.Expression) {
-			if v.inTopLevelStmt && !v.allowTrailingValueExpr {
-				if name, isVoid := v.voidBuiltinCallName(st.Expression); isVoid && (name == "save" || name == "put" || name == "close") {
-					line, col := st.Pos()
-					return newError(
-						"TypeError",
-						line,
-						col,
-						v.source,
-						fmt.Sprintf("Top-level '%s' statement is not allowed", name),
-						fmt.Sprintf("Move '%s' inside a 'to ... end' procedure or 'step \"...\" ... end' runbook.", name),
-					)
-				}
-			}
-			return nil
-		}
-		if v.inTrailingReplExpr {
-			return nil
-		}
-		return v.unusedExprStmtError(st.Expression)
+		return v.checkExprStmt(st)
 
 	case *LoopStopStmt:
 		if v.directInSwarm {
@@ -504,136 +421,13 @@ func (v *typeValidator) checkStmt(s Stmt, inFunction bool) error {
 		return nil
 
 	case *VoidReturnStmt:
-		if v.swarmDepth > 0 {
-			return newError(
-				"TypeError",
-				st.Line,
-				st.Col,
-				v.source,
-				"'-> end' cannot be used inside 'swarm for each in'",
-				"Use 'if <cond> -> <value>' to return early from a 'swarm for each in' iteration.",
-			)
-		}
-		if !inFunction {
-			return newError(
-				"TypeError",
-				st.Line,
-				st.Col,
-				v.source,
-				"'-> end' can only be used inside a void 'to' procedure",
-				"Use 'if <cond> -> end' inside a void 'to' procedure, or '-> stop' inside a loop.",
-			)
-		}
-		if v.currentReturnFunc != nil && (v.currentReturnFunc.ReturnType != "" || stmtsHaveReturn(v.currentReturnFunc.Body)) {
-			return newError(
-				"TypeError",
-				st.Line,
-				st.Col,
-				v.source,
-				fmt.Sprintf("Cannot use '-> end' inside value-returning function '%s'", v.currentReturnFunc.Name),
-				"Value-returning functions must exit with '-> <expr>' on all paths.",
-			)
-		}
-		return nil
+		return v.checkVoidReturnStmt(st, inFunction)
 
 	case *ReturnStmt:
-		if !inFunction && !v.inErrorTestExpr {
-			hint := "Return values with '-> <value>' only inside 'to' functions or 'swarm loop'."
-			if v.inStepBlock {
-				hint = "'step' blocks export top-level assignments directly without '->'."
-			}
-			return newError(
-				"TypeError",
-				st.Line,
-				st.Col,
-				v.source,
-				"Cannot use '-> <value>' at top level",
-				hint,
-			)
-		}
-		if err := v.checkExpr(st.Value); err != nil {
-			return err
-		}
-		if err := v.checkNotCondition(st.Value); err != nil {
-			return err
-		}
-		if err := v.checkNotBareMapEntry(st.Value); err != nil {
-			return err
-		}
-		if err := v.checkNotVoidValue(st.Value); err != nil {
-			if ee, ok := err.(*EaseError); ok && !strings.Contains(ee.Hint, "multi-line") {
-				ee.Hint += " Use a multi-line 'if <cond> ... end' block without '->' for void side effects."
-			}
-			return err
-		}
-		if v.currentReturnFunc != nil && v.currentReturnFunc.ReturnType != "" && !v.inErrorTestExpr {
-			return v.checkReturnValueConforms(v.currentReturnFunc, st.Value, st.Line, st.Col)
-		}
-		return nil
+		return v.checkReturnStmt(st, inFunction)
 
 	case *LoopStmt:
-		if st.Iterable != nil {
-			if err := v.checkExpr(st.Iterable); err != nil {
-				return err
-			}
-			if err := v.checkNotCondition(st.Iterable); err != nil {
-				return err
-			}
-			if !v.inErrorTestExpr {
-				switch lit := st.Iterable.(type) {
-				case *NumberExpr:
-					return newError(
-						"TypeError",
-						lit.Line,
-						lit.Col,
-						v.source,
-						fmt.Sprintf("'loop' requires a list or range, got number. Use 'loop range 1 %s' instead.", FormatValue(lit.Value)),
-						fmt.Sprintf("Write: loop range 1 %s ... end", FormatValue(lit.Value)),
-					)
-				case *StringExpr, *InterpStringExpr:
-					line, col := st.Iterable.Pos()
-					return newError(
-						"TypeError",
-						line,
-						col,
-						v.source,
-						"'loop' requires a list or range, got text",
-						"Iterate over a list like 'loop xs ... end' or a range like 'loop range 1 5 ... end'.",
-					)
-				}
-			}
-		} else if !v.inErrorTestExpr && !hasLoopExit(st.Body, inFunction, true) {
-			return newError(
-				"TypeError",
-				st.Line,
-				st.Col,
-				v.source,
-				"Infinite 'loop' has no exit condition",
-				"Add an 'if <condition> -> stop' guard inside the loop to exit cleanly.",
-			)
-		}
-		loopScope := v.pushScope()
-		prevUnordered := v.unorderedIterDepth
-		if st.Iterable != nil {
-			iterSt := v.inferExprTypeState(st.Iterable)
-			loopScope.vars["it"] = v.inferIterableElemState(st.Iterable)
-			if iterSt.isUnorderedContainer() {
-				v.unorderedIterDepth++
-			} else {
-				v.unorderedIterDepth = 0
-			}
-		} else {
-			v.unorderedIterDepth = 0
-		}
-		prevDirectInSwarm := v.directInSwarm
-		v.directInSwarm = false
-		v.loopDepth++
-		err := v.checkStmts(st.Body, inFunction)
-		v.loopDepth--
-		v.unorderedIterDepth = prevUnordered
-		v.directInSwarm = prevDirectInSwarm
-		v.popScope()
-		return err
+		return v.checkLoopStmt(st, inFunction)
 
 	case *CheckGuardStmt:
 		return v.checkCheckGuardStmt(st, inFunction)
@@ -655,37 +449,7 @@ func (v *typeValidator) checkStmt(s Stmt, inFunction bool) error {
 		return v.checkExpr(st.Call)
 
 	case *TakeStmt:
-		if err := v.checkExpr(st.Inbox); err != nil {
-			return err
-		}
-		if err := v.checkNotCondition(st.Inbox); err != nil {
-			return err
-		}
-		inSt := v.inferExprTypeState(st.Inbox)
-		if !v.inErrorTestExpr && inSt.inboxElemType == "" {
-			if inSt.exactRecord != "" || inSt.exactNonRecord || inSt.unionName != "" || inSt.listElemType != "" || inSt.exactBaseType != "" {
-				return newError(
-					"TypeError",
-					st.Line,
-					st.Col,
-					v.source,
-					"'take' requires an inbox",
-					"Create an inbox with 'ch = inbox of <type>' and pass it to 'take ch ... end'.",
-				)
-			}
-		}
-		takeScope := v.pushScope()
-		if inSt.inboxElemType != "" {
-			takeScope.vars["it"] = v.typeStateFromName(inSt.inboxElemType)
-		}
-		prevDirectInSwarm := v.directInSwarm
-		v.directInSwarm = false
-		v.loopDepth++
-		err := v.checkStmts(st.Body, inFunction)
-		v.loopDepth--
-		v.directInSwarm = prevDirectInSwarm
-		v.popScope()
-		return err
+		return v.checkTakeStmt(st, inFunction)
 
 	case *CheckIsStmt:
 		if err := v.checkExpr(st.Actual); err != nil {
@@ -732,47 +496,278 @@ func (v *typeValidator) checkStmt(s Stmt, inFunction bool) error {
 		return err
 
 	case *StepBlock:
-		if inFunction || v.inTestBlock || v.inStepBlock {
-			return newError(
-				"TypeError",
-				st.Line,
-				st.Col,
-				v.source,
-				"Nested 'step' blocks are not allowed inside functions or other blocks",
-				"Place 'step ... end' blocks only at the top level of the script.",
-			)
-		}
-		if len(st.Body) == 0 {
-			return newError(
-				"TypeError",
-				st.Line,
-				st.Col,
-				v.source,
-				fmt.Sprintf("Step %q has an empty body", st.Title),
-				"Add statements or 'expect' checks inside the 'step' block.",
-			)
-		}
-		if v.stepBoundVars == nil {
-			v.stepBoundVars = make(map[string]string)
-		}
-		prevInStep := v.inStepBlock
-		prevTitle := v.currentStepTitle
-		prevCurVars := v.stepCurrentVars
-		v.inStepBlock = true
-		v.currentStepTitle = st.Title
-		v.stepCurrentVars = make(map[string]bool)
-		err := v.checkStmts(st.Body, false)
-		if err == nil {
-			for name := range v.stepCurrentVars {
-				v.stepBoundVars[name] = st.Title
-			}
-		}
-		v.inStepBlock = prevInStep
-		v.currentStepTitle = prevTitle
-		v.stepCurrentVars = prevCurVars
-		return err
+		return v.checkStepBlock(st, inFunction)
 	}
 	return nil
+}
+
+func (v *typeValidator) checkAssignStmt(st *AssignStmt) error {
+	if v.inStepBlock {
+		if prevStep, boundEarlier := v.stepBoundVars[st.Name]; boundEarlier {
+			return newError(
+				"TypeError",
+				st.Line,
+				st.Col,
+				v.source,
+				fmt.Sprintf("Cannot reassign variable %q bound in earlier step %q", st.Name, prevStep),
+				"Each step must bind unique names so steps stay self-contained and safe to reorder (e.g. 'go_rep', 'git_rep').",
+			)
+		}
+		if v.scope == v.globalScope && v.stepCurrentVars != nil {
+			v.stepCurrentVars[st.Name] = true
+		}
+	}
+	if err := v.checkNameNotCallable(st.Name, st.Line, st.Col, "variable"); err != nil {
+		return err
+	}
+	if !v.inErrorTestExpr {
+		if cur, ok := v.lookupVar(st.Name); ok && cur.isParam {
+			return newError(
+				"TypeError",
+				st.Line,
+				st.Col,
+				v.source,
+				fmt.Sprintf("Cannot reassign function parameter %q", st.Name),
+				fmt.Sprintf("Parameters are read-only inputs; bind a new local variable name (e.g. 'next_%s = ...') instead.", st.Name),
+			)
+		}
+	}
+	if err := v.checkValueExprWithVoidHint(st.Value); err != nil {
+		return err
+	}
+	v.bindAssignedVarState(st.Name, st.Value)
+	return nil
+}
+
+func (v *typeValidator) checkExprStmt(st *ExprStmt) error {
+	if err := v.checkExpr(st.Expression); err != nil {
+		return err
+	}
+	if v.inErrorTestExpr {
+		return nil
+	}
+	if err := v.checkNotStandaloneCondition(st.Expression); err != nil {
+		return err
+	}
+	if v.isEffectfulExprStmt(st.Expression) {
+		if v.inTopLevelStmt && !v.allowTrailingValueExpr {
+			if name, isVoid := v.voidBuiltinCallName(st.Expression); isVoid && (name == "save" || name == "put" || name == "close") {
+				line, col := st.Pos()
+				return newError(
+					"TypeError",
+					line,
+					col,
+					v.source,
+					fmt.Sprintf("Top-level '%s' statement is not allowed", name),
+					fmt.Sprintf("Move '%s' inside a 'to ... end' procedure or 'step \"...\" ... end' runbook.", name),
+				)
+			}
+		}
+		return nil
+	}
+	if v.inTrailingReplExpr {
+		return nil
+	}
+	return v.unusedExprStmtError(st.Expression)
+}
+
+func (v *typeValidator) checkVoidReturnStmt(st *VoidReturnStmt, inFunction bool) error {
+	if v.swarmDepth > 0 {
+		return newError(
+			"TypeError",
+			st.Line,
+			st.Col,
+			v.source,
+			"'-> end' cannot be used inside 'swarm for each in'",
+			"Use 'if <cond> -> <value>' to return early from a 'swarm for each in' iteration.",
+		)
+	}
+	if !inFunction {
+		return newError(
+			"TypeError",
+			st.Line,
+			st.Col,
+			v.source,
+			"'-> end' can only be used inside a void 'to' procedure",
+			"Use 'if <cond> -> end' inside a void 'to' procedure, or '-> stop' inside a loop.",
+		)
+	}
+	if v.currentReturnFunc != nil && (v.currentReturnFunc.ReturnType != "" || stmtsHaveReturn(v.currentReturnFunc.Body)) {
+		return newError(
+			"TypeError",
+			st.Line,
+			st.Col,
+			v.source,
+			fmt.Sprintf("Cannot use '-> end' inside value-returning function '%s'", v.currentReturnFunc.Name),
+			"Value-returning functions must exit with '-> <expr>' on all paths.",
+		)
+	}
+	return nil
+}
+
+func (v *typeValidator) checkReturnStmt(st *ReturnStmt, inFunction bool) error {
+	if !inFunction && !v.inErrorTestExpr {
+		hint := "Return values with '-> <value>' only inside 'to' functions or 'swarm loop'."
+		if v.inStepBlock {
+			hint = "'step' blocks export top-level assignments directly without '->'."
+		}
+		return newError(
+			"TypeError",
+			st.Line,
+			st.Col,
+			v.source,
+			"Cannot use '-> <value>' at top level",
+			hint,
+		)
+	}
+	if err := v.checkValueExprWithVoidHint(st.Value); err != nil {
+		return err
+	}
+	if v.currentReturnFunc != nil && v.currentReturnFunc.ReturnType != "" && !v.inErrorTestExpr {
+		return v.checkReturnValueConforms(v.currentReturnFunc, st.Value, st.Line, st.Col)
+	}
+	return nil
+}
+
+func (v *typeValidator) checkLoopStmt(st *LoopStmt, inFunction bool) error {
+	if st.Iterable != nil {
+		if err := v.checkExpr(st.Iterable); err != nil {
+			return err
+		}
+		if err := v.checkNotCondition(st.Iterable); err != nil {
+			return err
+		}
+		if !v.inErrorTestExpr {
+			switch lit := st.Iterable.(type) {
+			case *NumberExpr:
+				return newError(
+					"TypeError",
+					lit.Line,
+					lit.Col,
+					v.source,
+					fmt.Sprintf("'loop' requires a list or range, got number. Use 'loop range 1 %s' instead.", FormatValue(lit.Value)),
+					fmt.Sprintf("Write: loop range 1 %s ... end", FormatValue(lit.Value)),
+				)
+			case *StringExpr, *InterpStringExpr:
+				line, col := st.Iterable.Pos()
+				return newError(
+					"TypeError",
+					line,
+					col,
+					v.source,
+					"'loop' requires a list or range, got text",
+					"Iterate over a list like 'loop xs ... end' or a range like 'loop range 1 5 ... end'.",
+				)
+			}
+		}
+	} else if !v.inErrorTestExpr && !hasLoopExit(st.Body, inFunction, true) {
+		return newError(
+			"TypeError",
+			st.Line,
+			st.Col,
+			v.source,
+			"Infinite 'loop' has no exit condition",
+			"Add an 'if <condition> -> stop' guard inside the loop to exit cleanly.",
+		)
+	}
+	loopScope := v.pushScope()
+	prevUnordered := v.unorderedIterDepth
+	if st.Iterable != nil {
+		iterSt := v.inferExprTypeState(st.Iterable)
+		loopScope.vars["it"] = v.inferIterableElemState(st.Iterable)
+		if iterSt.isUnorderedContainer() {
+			v.unorderedIterDepth++
+		} else {
+			v.unorderedIterDepth = 0
+		}
+	} else {
+		v.unorderedIterDepth = 0
+	}
+	prevDirectInSwarm := v.directInSwarm
+	v.directInSwarm = false
+	v.loopDepth++
+	err := v.checkStmts(st.Body, inFunction)
+	v.loopDepth--
+	v.unorderedIterDepth = prevUnordered
+	v.directInSwarm = prevDirectInSwarm
+	v.popScope()
+	return err
+}
+
+func (v *typeValidator) checkTakeStmt(st *TakeStmt, inFunction bool) error {
+	if err := v.checkExpr(st.Inbox); err != nil {
+		return err
+	}
+	if err := v.checkNotCondition(st.Inbox); err != nil {
+		return err
+	}
+	inSt := v.inferExprTypeState(st.Inbox)
+	if !v.inErrorTestExpr && inSt.inboxElemType == "" {
+		if inSt.exactRecord != "" || inSt.exactNonRecord || inSt.unionName != "" || inSt.listElemType != "" || inSt.exactBaseType != "" {
+			return newError(
+				"TypeError",
+				st.Line,
+				st.Col,
+				v.source,
+				"'take' requires an inbox",
+				"Create an inbox with 'ch = inbox of <type>' and pass it to 'take ch ... end'.",
+			)
+		}
+	}
+	takeScope := v.pushScope()
+	if inSt.inboxElemType != "" {
+		takeScope.vars["it"] = v.typeStateFromName(inSt.inboxElemType)
+	}
+	prevDirectInSwarm := v.directInSwarm
+	v.directInSwarm = false
+	v.loopDepth++
+	err := v.checkStmts(st.Body, inFunction)
+	v.loopDepth--
+	v.directInSwarm = prevDirectInSwarm
+	v.popScope()
+	return err
+}
+
+func (v *typeValidator) checkStepBlock(st *StepBlock, inFunction bool) error {
+	if inFunction || v.inTestBlock || v.inStepBlock {
+		return newError(
+			"TypeError",
+			st.Line,
+			st.Col,
+			v.source,
+			"Nested 'step' blocks are not allowed inside functions or other blocks",
+			"Place 'step ... end' blocks only at the top level of the script.",
+		)
+	}
+	if len(st.Body) == 0 {
+		return newError(
+			"TypeError",
+			st.Line,
+			st.Col,
+			v.source,
+			fmt.Sprintf("Step %q has an empty body", st.Title),
+			"Add statements or 'expect' checks inside the 'step' block.",
+		)
+	}
+	if v.stepBoundVars == nil {
+		v.stepBoundVars = make(map[string]string)
+	}
+	prevInStep := v.inStepBlock
+	prevTitle := v.currentStepTitle
+	prevCurVars := v.stepCurrentVars
+	v.inStepBlock = true
+	v.currentStepTitle = st.Title
+	v.stepCurrentVars = make(map[string]bool)
+	err := v.checkStmts(st.Body, false)
+	if err == nil {
+		for name := range v.stepCurrentVars {
+			v.stepBoundVars[name] = st.Title
+		}
+	}
+	v.inStepBlock = prevInStep
+	v.currentStepTitle = prevTitle
+	v.stepCurrentVars = prevCurVars
+	return err
 }
 
 func (v *typeValidator) checkMustBeCondition(cond Expr, ctx string) error {

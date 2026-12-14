@@ -81,13 +81,7 @@ func (ev *Evaluator) execBlock(stmts []Stmt, env *Env) (Value, *reportSignal, er
 	return last, nil, nil
 }
 
-func (ev *Evaluator) execStmt(stmt Stmt, env *Env) (Value, *reportSignal, error) {
-	line, col := stmt.Pos()
-	if ev.debug != nil && !ev.inSwarmWorker {
-		if err := ev.debug.BeforeStmt(ev.filePath, line, col, env); err != nil {
-			return nil, nil, err
-		}
-	}
+func (ev *Evaluator) traceStmt(stmt Stmt, line int) {
 	switch s := stmt.(type) {
 	case *AssignStmt:
 		ev.logTrace("line %d: %s = ...", line, s.Name)
@@ -109,9 +103,21 @@ func (ev *Evaluator) execStmt(stmt Stmt, env *Env) (Value, *reportSignal, error)
 		ev.logTrace("line %d: -> end", line)
 	case *StepBlock:
 		ev.logTrace("line %d: step %q", line, s.Title)
-		return nil, nil, ev.execStepBlock(s, env)
 	}
+}
+
+func (ev *Evaluator) execStmt(stmt Stmt, env *Env) (Value, *reportSignal, error) {
+	line, col := stmt.Pos()
+	if ev.debug != nil && !ev.inSwarmWorker {
+		if err := ev.debug.BeforeStmt(ev.filePath, line, col, env); err != nil {
+			return nil, nil, err
+		}
+	}
+	ev.traceStmt(stmt, line)
+
 	switch s := stmt.(type) {
+	case *StepBlock:
+		return nil, nil, ev.execStepBlock(s, env)
 	case *ConstDeclStmt:
 		if env == ev.global {
 			if val, ok := env.Lookup(s.Name); ok {
@@ -168,104 +174,7 @@ func (ev *Evaluator) execStmt(stmt Stmt, env *Env) (Value, *reportSignal, error)
 		return ev.execTakeStmt(s, env)
 
 	case *LoopStmt:
-		if s.Iterable == nil {
-			var last Value
-			for idx := 0; ; idx++ {
-				loopEnv := NewEnv(env)
-				loopEnv.SetLoopIndex(float64(idx + 1))
-				val, sig, err := ev.execBlock(s.Body, loopEnv)
-				if err != nil {
-					return val, nil, err
-				}
-				if sig != nil {
-					if sig.loopStop {
-						break
-					}
-					return val, sig, nil
-				}
-				last = val
-			}
-			return last, nil, nil
-		}
-		iterVal, err := ev.EvalExpr(s.Iterable, env)
-		if err != nil {
-			return nil, nil, err
-		}
-		var iterItems []Value
-		var isSeq bool
-		switch c := iterVal.(type) {
-		case *SequenceValue:
-			isSeq = true
-			iterItems = c.ToSlice()
-		case *SetValue:
-			iterItems = c.ToSortedSlice()
-		case *BagValue:
-			iterItems = c.ToSortedSlice()
-		case *MapValue:
-			entries := c.ToSortedEntries()
-			iterItems = make([]Value, len(entries))
-			for i, ent := range entries {
-				iterItems[i] = &MapEntryValue{Key: ent.Key, Val: ent.Value}
-			}
-		case *GridValue:
-			iterItems = make([]Value, 0, c.Len())
-			c.ForEachRowMajor(func(x, y int, v Value) bool {
-				iterItems = append(iterItems, &GridCellValue{X: float64(x), Y: float64(y), Val: v})
-				return true
-			})
-		default:
-			line, col := s.Iterable.Pos()
-			if nFloat, isNum := iterVal.(float64); isNum {
-				return nil, nil, newError(
-					"TypeError",
-					line,
-					col,
-					ev.source,
-					fmt.Sprintf("'for each in' requires a sequence or range, got number. Use 'for each in range 1 %s' instead.", FormatValue(nFloat)),
-					fmt.Sprintf("Write: for each in range 1 %s ... end", FormatValue(nFloat)),
-				)
-			}
-			return nil, nil, newError(
-				"TypeError",
-				line,
-				col,
-				ev.source,
-				fmt.Sprintf("'for each in' requires a sequence, set, bag, or range, got %s", TypeName(iterVal)),
-				"Iterate over a container like 'for each in xs ... end' or a range like 'for each in range 1 5 ... end'.",
-			)
-		}
-		var last Value
-		var loopSig *reportSignal
-		var loopErr error
-		for idx, item := range iterItems {
-			loopEnv := NewEnv(env)
-			loopEnv.Define("it", item, false)
-			if isSeq {
-				loopEnv.SetLoopIndex(float64(idx + 1))
-			}
-			val, sig, err := ev.execBlock(s.Body, loopEnv)
-			if err != nil {
-				last = val
-				loopErr = err
-				break
-			}
-			if sig != nil {
-				if sig.loopStop {
-					break
-				}
-				last = val
-				loopSig = sig
-				break
-			}
-			last = val
-		}
-		if loopErr != nil {
-			return last, nil, loopErr
-		}
-		if loopSig != nil {
-			return last, loopSig, nil
-		}
-		return last, nil, nil
+		return ev.execLoopStmt(s, env)
 
 	case *ExprStmt:
 		val, err := ev.EvalExpr(s.Expression, env)
@@ -282,108 +191,199 @@ func (ev *Evaluator) execStmt(stmt Stmt, env *Env) (Value, *reportSignal, error)
 		return val, &reportSignal{val: val}, nil
 
 	case *CheckGuardStmt:
-		if s.IsEffectBlock {
-			condVal, err := ev.EvalExpr(s.Cond, env)
-			if err != nil {
-				return nil, nil, err
-			}
-			condBool, ok := condVal.(bool)
-			if !ok {
-				return nil, nil, newError("RuntimeError", s.Line, s.Col, ev.source, fmt.Sprintf("Check condition must be a condition, got %s", TypeName(condVal)), "")
-			}
-			if condBool {
-				val, sig, err := ev.execBlock(s.Body, NewEnv(env))
-				if err != nil || sig != nil {
-					return val, sig, err
-				}
-				return nil, nil, nil
-			}
-			if len(s.ElseBody) > 0 {
-				val, sig, err := ev.execBlock(s.ElseBody, NewEnv(env))
-				if err != nil || sig != nil {
-					return val, sig, err
-				}
-			}
-			return nil, nil, nil
-		}
-
-		for _, rule := range s.Rules {
-			condVal, err := ev.EvalExpr(rule.Cond, env)
-			if err != nil {
-				return nil, nil, err
-			}
-			condBool, ok := condVal.(bool)
-			if !ok {
-				return nil, nil, newError("RuntimeError", rule.Line, rule.Col, ev.source, fmt.Sprintf("Check condition must be a condition, got %s", TypeName(condVal)), "")
-			}
-			if condBool {
-				return ev.execStmt(rule.Action, NewEnv(env))
-			}
-		}
-		if len(s.ElseBody) > 0 {
-			val, sig, err := ev.execBlock(s.ElseBody, NewEnv(env))
-			if err != nil || sig != nil {
-				return val, sig, err
-			}
-		}
-		return nil, nil, nil
+		return ev.execCheckGuardStmt(s, env)
 
 	case *MatchStmt:
-		targetVal, err := ev.EvalExpr(s.Target, env)
+		return ev.execMatchStmt(s, env)
+
+	default:
+		return nil, nil, newError("RuntimeError", line, col, ev.source, "Unsupported statement", "")
+	}
+}
+
+func (ev *Evaluator) execOptionalBlock(stmts []Stmt, env *Env) (Value, *reportSignal, error) {
+	if len(stmts) == 0 {
+		return nil, nil, nil
+	}
+	val, sig, err := ev.execBlock(stmts, env)
+	if err != nil || sig != nil {
+		return val, sig, err
+	}
+	return nil, nil, nil
+}
+
+func (ev *Evaluator) execLoopStmt(s *LoopStmt, env *Env) (Value, *reportSignal, error) {
+	if s.Iterable == nil {
+		return ev.execInfiniteLoopStmt(s, env)
+	}
+	iterVal, err := ev.EvalExpr(s.Iterable, env)
+	if err != nil {
+		return nil, nil, err
+	}
+	iterItems, isSeq, err := ev.collectLoopItems(s.Iterable, iterVal)
+	if err != nil {
+		return nil, nil, err
+	}
+	var last Value
+	for idx, item := range iterItems {
+		loopEnv := NewEnv(env)
+		loopEnv.Define("it", item, false)
+		if isSeq {
+			loopEnv.SetLoopIndex(float64(idx + 1))
+		}
+		val, sig, err := ev.execBlock(s.Body, loopEnv)
+		if err != nil {
+			return val, nil, err
+		}
+		if sig != nil {
+			if sig.loopStop {
+				break
+			}
+			return val, sig, nil
+		}
+		last = val
+	}
+	return last, nil, nil
+}
+
+func (ev *Evaluator) execInfiniteLoopStmt(s *LoopStmt, env *Env) (Value, *reportSignal, error) {
+	var last Value
+	for idx := 0; ; idx++ {
+		loopEnv := NewEnv(env)
+		loopEnv.SetLoopIndex(float64(idx + 1))
+		val, sig, err := ev.execBlock(s.Body, loopEnv)
+		if err != nil {
+			return val, nil, err
+		}
+		if sig != nil {
+			if sig.loopStop {
+				break
+			}
+			return val, sig, nil
+		}
+		last = val
+	}
+	return last, nil, nil
+}
+
+func (ev *Evaluator) collectLoopItems(iterable Expr, iterVal Value) ([]Value, bool, error) {
+	switch c := iterVal.(type) {
+	case *SequenceValue:
+		return c.ToSlice(), true, nil
+	case *SetValue:
+		return c.ToSortedSlice(), false, nil
+	case *BagValue:
+		return c.ToSortedSlice(), false, nil
+	case *MapValue:
+		entries := c.ToSortedEntries()
+		items := make([]Value, len(entries))
+		for i, ent := range entries {
+			items[i] = &MapEntryValue{Key: ent.Key, Val: ent.Value}
+		}
+		return items, false, nil
+	case *GridValue:
+		items := make([]Value, 0, c.Len())
+		c.ForEachRowMajor(func(x, y int, v Value) bool {
+			items = append(items, &GridCellValue{X: float64(x), Y: float64(y), Val: v})
+			return true
+		})
+		return items, false, nil
+	default:
+		line, col := iterable.Pos()
+		if nFloat, isNum := iterVal.(float64); isNum {
+			return nil, false, newError(
+				"TypeError",
+				line,
+				col,
+				ev.source,
+				fmt.Sprintf("'for each in' requires a sequence or range, got number. Use 'for each in range 1 %s' instead.", FormatValue(nFloat)),
+				fmt.Sprintf("Write: for each in range 1 %s ... end", FormatValue(nFloat)),
+			)
+		}
+		return nil, false, newError(
+			"TypeError",
+			line,
+			col,
+			ev.source,
+			fmt.Sprintf("'for each in' requires a sequence, set, bag, or range, got %s", TypeName(iterVal)),
+			"Iterate over a container like 'for each in xs ... end' or a range like 'for each in range 1 5 ... end'.",
+		)
+	}
+}
+
+func (ev *Evaluator) execCheckGuardStmt(s *CheckGuardStmt, env *Env) (Value, *reportSignal, error) {
+	if s.IsEffectBlock {
+		condVal, err := ev.EvalExpr(s.Cond, env)
 		if err != nil {
 			return nil, nil, err
 		}
-		if err := ev.checkNotConditionValue(targetVal, s.Line, s.Col); err != nil {
+		condBool, ok := condVal.(bool)
+		if !ok {
+			return nil, nil, newError("RuntimeError", s.Line, s.Col, ev.source, fmt.Sprintf("Check condition must be a condition, got %s", TypeName(condVal)), "")
+		}
+		if condBool {
+			return ev.execOptionalBlock(s.Body, NewEnv(env))
+		}
+		return ev.execOptionalBlock(s.ElseBody, NewEnv(env))
+	}
+
+	for _, rule := range s.Rules {
+		condVal, err := ev.EvalExpr(rule.Cond, env)
+		if err != nil {
 			return nil, nil, err
 		}
-		tv, ok := targetVal.(string)
+		condBool, ok := condVal.(bool)
 		if !ok {
-			if _, isList := targetVal.(*SequenceValue); isList {
-				return nil, nil, newError(
-					"RuntimeError",
-					s.Line,
-					s.Col,
-					ev.source,
-					"List 'match' is a transformation expression and cannot be used as a standalone statement",
-					"Return or assign the result (e.g. '-> match items ... end' or 'result = match items ... end').",
-				)
-			}
-			return nil, nil, newError("RuntimeError", s.Line, s.Col, ev.source, fmt.Sprintf("'match' requires text target, got %s", TypeName(targetVal)), "")
+			return nil, nil, newError("RuntimeError", rule.Line, rule.Col, ev.source, fmt.Sprintf("Check condition must be a condition, got %s", TypeName(condVal)), "")
 		}
-
-		for _, arm := range s.Arms {
-			bindings, matched, err := matchPatternRunes(tv, arm.Pattern, env, ev.source)
-			if err != nil {
-				return nil, nil, err
-			}
-			if !matched {
-				continue
-			}
-			armEnv := NewEnv(env)
-			for k, v := range bindings {
-				armEnv.Define(k, v, false)
-			}
-			if len(arm.Body) > 0 {
-				val, sig, err := ev.execBlock(arm.Body, armEnv)
-				if err != nil || sig != nil {
-					return val, sig, err
-				}
-				return nil, nil, nil
-			}
-			return ev.execStmt(arm.Action, armEnv)
+		if condBool {
+			return ev.execStmt(rule.Action, NewEnv(env))
 		}
-		if len(s.ElseBody) > 0 {
-			val, sig, err := ev.execBlock(s.ElseBody, NewEnv(env))
-			if err != nil || sig != nil {
-				return val, sig, err
-			}
-		}
-		return nil, nil, nil
-
-	default:
-		line, col := stmt.Pos()
-		return nil, nil, newError("RuntimeError", line, col, ev.source, "Unsupported statement", "")
 	}
+	return ev.execOptionalBlock(s.ElseBody, NewEnv(env))
+}
+
+func (ev *Evaluator) execMatchStmt(s *MatchStmt, env *Env) (Value, *reportSignal, error) {
+	targetVal, err := ev.EvalExpr(s.Target, env)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := ev.checkNotConditionValue(targetVal, s.Line, s.Col); err != nil {
+		return nil, nil, err
+	}
+	tv, ok := targetVal.(string)
+	if !ok {
+		if _, isList := targetVal.(*SequenceValue); isList {
+			return nil, nil, newError(
+				"RuntimeError",
+				s.Line,
+				s.Col,
+				ev.source,
+				"List 'match' is a transformation expression and cannot be used as a standalone statement",
+				"Return or assign the result (e.g. '-> match items ... end' or 'result = match items ... end').",
+			)
+		}
+		return nil, nil, newError("RuntimeError", s.Line, s.Col, ev.source, fmt.Sprintf("'match' requires text target, got %s", TypeName(targetVal)), "")
+	}
+
+	for _, arm := range s.Arms {
+		bindings, matched, err := matchPatternRunes(tv, arm.Pattern, env, ev.source)
+		if err != nil {
+			return nil, nil, err
+		}
+		if !matched {
+			continue
+		}
+		armEnv := NewEnv(env)
+		for k, v := range bindings {
+			armEnv.Define(k, v, false)
+		}
+		if len(arm.Body) > 0 {
+			return ev.execOptionalBlock(arm.Body, armEnv)
+		}
+		return ev.execStmt(arm.Action, armEnv)
+	}
+	return ev.execOptionalBlock(s.ElseBody, NewEnv(env))
 }
 
 // EvalExpr evaluates a single expression node inside `env`.

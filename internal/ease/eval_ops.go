@@ -283,6 +283,106 @@ func closedLiteralUnionIndex(allowed []Value, val Value) (int, bool) {
 	return 0, false
 }
 
+func (ev *Evaluator) resolveUnionSortKey(fe *FieldExpr, val Value, elemType string, iterEnv *Env) (sortKeyVal, bool) {
+	targetVal, tErr := ev.EvalExpr(fe.Target, iterEnv)
+	if tErr != nil {
+		return sortKeyVal{}, false
+	}
+	if rec, isRec := targetVal.(*RecordValue); isRec {
+		if allowed, hasAllowed := rec.Allowed[fe.Field]; hasAllowed {
+			if idx, ok := closedLiteralUnionIndex(allowed, val); ok {
+				return sortKeyVal{kind: sortKeyUnionIdx, num: float64(idx)}, true
+			}
+		}
+		return sortKeyVal{}, false
+	}
+	if _, isEntry := targetVal.(*MapEntryValue); !isEntry || !strings.HasPrefix(elemType, "map_entry<") || !strings.HasSuffix(elemType, ">") {
+		return sortKeyVal{}, false
+	}
+	kType, vType, okSplit := splitMapTypeArgs(elemType[10 : len(elemType)-1])
+	if !okSplit {
+		return sortKeyVal{}, false
+	}
+	targetUName := ""
+	switch fe.Field {
+	case "key":
+		targetUName = kType
+	case "value":
+		targetUName = vType
+	}
+	if targetUName == "" {
+		return sortKeyVal{}, false
+	}
+	if u, isU := lookupUnion(ev.global, targetUName); isU {
+		if idx, ok := closedLiteralUnionIndex(u.Values, val); ok {
+			return sortKeyVal{kind: sortKeyUnionIdx, num: float64(idx)}, true
+		}
+	}
+	return sortKeyVal{}, false
+}
+
+func (ev *Evaluator) evalSortKeyVal(keyExpr Expr, elemType string, iterEnv *Env) (sortKeyVal, error) {
+	val, err := ev.EvalExpr(keyExpr, iterEnv)
+	if err != nil {
+		return sortKeyVal{}, err
+	}
+	// Check if keyExpr is a field access on a record or map_entry with a closed literal union constraint.
+	if fe, isField := keyExpr.(*FieldExpr); isField {
+		if kv, ok := ev.resolveUnionSortKey(fe, val, elemType, iterEnv); ok {
+			return kv, nil
+		}
+	}
+	switch v := val.(type) {
+	case float64:
+		if math.IsNaN(v) {
+			kLine, kCol := keyExpr.Pos()
+			return sortKeyVal{}, newError("RuntimeError", kLine, kCol, ev.source, "Cannot sort by NaN", "Ensure sort key values are valid numbers.")
+		}
+		return sortKeyVal{kind: sortKeyNum, num: v}, nil
+	case string:
+		return sortKeyVal{kind: sortKeyText, text: v}, nil
+	default:
+		kLine, kCol := keyExpr.Pos()
+		return sortKeyVal{}, newError(
+			"TypeError",
+			kLine,
+			kCol,
+			ev.source,
+			fmt.Sprintf("'sort ... by' key must be number, text, or a closed literal union field, got %s", TypeName(val)),
+			"Project a scalar field or expression (e.g. 'it.score', 'it.name', or 'it.priority').",
+		)
+	}
+}
+
+func (ev *Evaluator) evalSortRow(el Value, idx int, keys []Expr, colKinds []sortKeyKind, elemType string, env *Env) ([]sortKeyVal, error) {
+	iterEnv := NewEnv(env)
+	iterEnv.Define("it", el, false)
+	iterEnv.SetLoopIndex(float64(idx + 1))
+
+	row := make([]sortKeyVal, len(keys))
+	for j, keyExpr := range keys {
+		kv, err := ev.evalSortKeyVal(keyExpr, elemType, iterEnv)
+		if err != nil {
+			return nil, err
+		}
+		if idx == 0 {
+			colKinds[j] = kv.kind
+		} else if colKinds[j] != kv.kind {
+			kLine, kCol := keyExpr.Pos()
+			return nil, newError(
+				"TypeError",
+				kLine,
+				kCol,
+				ev.source,
+				"All elements in 'sort ... by' must produce the same key type",
+				"Ensure every element's key evaluates consistently to number or text.",
+			)
+		}
+		row[j] = kv
+	}
+	return row, nil
+}
+
 func (ev *Evaluator) evalSortByList(lv *SequenceValue, keys []Expr, env *Env) (*SequenceValue, error) {
 	n := lv.Len()
 	if n == 0 {
@@ -295,86 +395,10 @@ func (ev *Evaluator) evalSortByList(lv *SequenceValue, keys []Expr, env *Env) (*
 
 	var iterErr error
 	lv.ForEach(func(i int, el Value) bool {
-		iterEnv := NewEnv(env)
-		iterEnv.Define("it", el, false)
-		iterEnv.SetLoopIndex(float64(i + 1))
-
-		row := make([]sortKeyVal, kCount)
-		for j, keyExpr := range keys {
-			val, err := ev.EvalExpr(keyExpr, iterEnv)
-			if err != nil {
-				iterErr = err
-				return false
-			}
-			var kv sortKeyVal
-			// Check if keyExpr is a field access on a record or map_entry with a closed literal union constraint.
-			if fe, isField := keyExpr.(*FieldExpr); isField {
-				if targetVal, tErr := ev.EvalExpr(fe.Target, iterEnv); tErr == nil {
-					if rec, isRec := targetVal.(*RecordValue); isRec {
-						if allowed, hasAllowed := rec.Allowed[fe.Field]; hasAllowed {
-							if idx, ok := closedLiteralUnionIndex(allowed, val); ok {
-								kv = sortKeyVal{kind: sortKeyUnionIdx, num: float64(idx)}
-							}
-						}
-					} else if _, isEntry := targetVal.(*MapEntryValue); isEntry && strings.HasPrefix(lv.ElemType, "map_entry<") && strings.HasSuffix(lv.ElemType, ">") {
-						if kType, vType, okSplit := splitMapTypeArgs(lv.ElemType[10 : len(lv.ElemType)-1]); okSplit {
-							targetUName := ""
-							switch fe.Field {
-							case "key":
-								targetUName = kType
-							case "value":
-								targetUName = vType
-							}
-							if targetUName != "" {
-								if u, isU := lookupUnion(ev.global, targetUName); isU {
-									if idx, ok := closedLiteralUnionIndex(u.Values, val); ok {
-										kv = sortKeyVal{kind: sortKeyUnionIdx, num: float64(idx)}
-									}
-								}
-							}
-						}
-					}
-				}
-			}
-			if kv.kind == 0 {
-				switch v := val.(type) {
-				case float64:
-					if math.IsNaN(v) {
-						kLine, kCol := keyExpr.Pos()
-						iterErr = newError("RuntimeError", kLine, kCol, ev.source, "Cannot sort by NaN", "Ensure sort key values are valid numbers.")
-						return false
-					}
-					kv = sortKeyVal{kind: sortKeyNum, num: v}
-				case string:
-					kv = sortKeyVal{kind: sortKeyText, text: v}
-				default:
-					kLine, kCol := keyExpr.Pos()
-					iterErr = newError(
-						"TypeError",
-						kLine,
-						kCol,
-						ev.source,
-						fmt.Sprintf("'sort ... by' key must be number, text, or a closed literal union field, got %s", TypeName(val)),
-						"Project a scalar field or expression (e.g. 'it.score', 'it.name', or 'it.priority').",
-					)
-					return false
-				}
-			}
-			if i == 0 {
-				colKinds[j] = kv.kind
-			} else if colKinds[j] != kv.kind {
-				kLine, kCol := keyExpr.Pos()
-				iterErr = newError(
-					"TypeError",
-					kLine,
-					kCol,
-					ev.source,
-					"All elements in 'sort ... by' must produce the same key type",
-					"Ensure every element's key evaluates consistently to number or text.",
-				)
-				return false
-			}
-			row[j] = kv
+		row, err := ev.evalSortRow(el, i, keys, colKinds, lv.ElemType, env)
+		if err != nil {
+			iterErr = err
+			return false
 		}
 		rows[i] = row
 		return true

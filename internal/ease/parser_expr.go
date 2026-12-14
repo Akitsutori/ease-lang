@@ -258,125 +258,19 @@ func (p *Parser) parsePostfix() (Expr, error) {
 
 	for {
 		if p.match(TOK_DOT) {
-			if fieldTok, ok := p.matchFieldIdent(); ok {
-				if id, ok := expr.(*IdentExpr); ok {
-					if modFns, isMod := p.moduleArities[id.Name]; isMod {
-						if _, isFn := modFns[fieldTok.Lexeme]; isFn {
-							return nil, newError(
-								"TypeError",
-								fieldTok.Line,
-								fieldTok.Col,
-								p.source,
-								fmt.Sprintf("Cannot access module function %q on '%s' with '.'", fieldTok.Lexeme, id.Name),
-								fmt.Sprintf("Use ':' to call module functions, e.g. '%s:%s ...'.", id.Name, fieldTok.Lexeme),
-							)
-						}
-					}
-				}
-				line, col := expr.Pos()
-				expr = &FieldExpr{Line: line, Col: col, Target: expr, Field: fieldTok.Lexeme}
-				continue
+			expr, err = p.parseFieldPostfix(expr)
+			if err != nil {
+				return nil, err
 			}
-			if p.check(TOK_NUMBER) || p.check(TOK_LPAREN) {
-				tok := p.current()
-				return nil, newError(
-					"SyntaxError",
-					tok.Line,
-					tok.Col,
-					p.source,
-					"Dot-index access like '.1' or '.(i)' was removed from Ease",
-					"Use 'first <seq>', 'last <seq>', or 'get <seq> <pos>' instead.",
-				)
-			}
-			tok := p.current()
-			return nil, newError(
-				"SyntaxError",
-				tok.Line,
-				tok.Col,
-				p.source,
-				fmt.Sprintf("Expected field name after '.', got %q", tok.Lexeme),
-				"Use '.' only for named record fields (e.g. player.x) or module types.",
-			)
-		}
-
-		if !p.disallowWith && p.match(TOK_WITH) {
-			var updates []WithFieldUpdate
-			line, col := expr.Pos()
-			appendWithUpdate := func() error {
-				if p.check(TOK_NUMBER) || p.check(TOK_LPAREN) || p.check(TOK_DOT) {
-					tok := p.current()
-					return newError(
-						"SyntaxError",
-						tok.Line,
-						tok.Col,
-						p.source,
-						"'<seq> with <pos> = <val>' was replaced by 'update <seq> <pos> <val>'; 'with' is exclusively for 'def' records",
-						"Example: nums = update nums 2 99",
-					)
-				}
-				upd, err := p.parseWithFieldUpdate()
-				if err != nil {
-					return err
-				}
-				updates = append(updates, upd)
-				return nil
-			}
-			if p.match(TOK_NEWLINE) {
-				p.skipNewlines()
-				for !p.check(TOK_END) {
-					if p.check(TOK_EOF) {
-						return nil, newError(
-							"SyntaxError",
-							line,
-							col,
-							p.source,
-							"Multiline 'with' block is missing 'end'",
-							"Close every multiline 'with' block with 'end'.",
-						)
-					}
-					if err := appendWithUpdate(); err != nil {
-						return nil, err
-					}
-					hadComma := p.match(TOK_COMMA)
-					if err := p.expectStmtEnd("'with' entry"); err != nil {
-						return nil, err
-					}
-					p.skipNewlines()
-					if hadComma && p.check(TOK_END) {
-						tok := p.current()
-						return nil, newError(
-							"SyntaxError",
-							tok.Line,
-							tok.Col,
-							p.source,
-							"Trailing comma before 'end' in multiline 'with' block",
-							"Omit the comma on the last field line before 'end'.",
-						)
-					}
-				}
-				p.advance() // consume `end`
-			} else {
-				prevSingleWith := p.inSingleLineWith
-				p.inSingleLineWith = true
-				for {
-					if err := appendWithUpdate(); err != nil {
-						p.inSingleLineWith = prevSingleWith
-						return nil, err
-					}
-					if !p.match(TOK_COMMA) {
-						break
-					}
-					p.skipNewlines()
-				}
-				p.inSingleLineWith = prevSingleWith
-				if err := p.checkMissingWithComma(); err != nil {
-					return nil, err
-				}
-			}
-			expr = &WithExpr{Line: line, Col: col, Base: expr, Updates: updates}
 			continue
 		}
-
+		if !p.disallowWith && p.match(TOK_WITH) {
+			expr, err = p.parseWithPostfix(expr)
+			if err != nil {
+				return nil, err
+			}
+			continue
+		}
 		if !p.disallowWhere && p.check(TOK_WHERE) {
 			wTok := p.current()
 			return nil, newError(
@@ -388,206 +282,357 @@ func (p *Parser) parsePostfix() (Expr, error) {
 				"Example: paid = filter orders where it.status is \"paid\"",
 			)
 		}
-
 		if !p.disallowAs && p.match(TOK_AS) {
-			var typeName, mapValType, mapKeyType string
-			var typeLine, typeCol int
-			var err error
-			if p.check(TOK_GRID_KW) {
-				gTok := p.advance()
-				return nil, newError(
-					"SyntaxError",
-					gTok.Line,
-					gTok.Col,
-					p.source,
-					"Cannot cast to 'grid' with 'as grid'",
-					"Construct a grid with 'grid width W height H of <val>' or 'grid of <T> ... end'.",
-				)
-			} else if p.check(TOK_SEQUENCE_KW) || p.check(TOK_SET_KW) || p.check(TOK_BAG_KW) {
-				tTok := p.advance()
-				if (tTok.Type == TOK_SET_KW || tTok.Type == TOK_BAG_KW) && p.match(TOK_OF) {
-					elemName, _, _, elemErr := p.parseNestedTypeTarget(
-						fmt.Sprintf("Expected element type ('number', 'text', or a 'def' type) after 'as %s of'", tTok.Lexeme),
-						fmt.Sprintf("Example: xs as %s of number", tTok.Lexeme),
-					)
-					if elemErr != nil {
-						return nil, elemErr
-					}
-					typeName = tTok.Lexeme + "<" + elemName + ">"
-				} else {
-					typeName = tTok.Lexeme
-				}
-				typeLine, typeCol = tTok.Line, tTok.Col
-			} else if p.check(TOK_MAP_KW) {
-				mTok := p.advance()
-				valName, keyName, _, _, _, _, mErr := p.parseMapTypeSpec("as map")
-				if mErr != nil {
-					return nil, mErr
-				}
-				typeName = "map<" + keyName + "," + valName + ">"
-				mapValType = valName
-				mapKeyType = keyName
-				typeLine, typeCol = mTok.Line, mTok.Col
-			} else {
-				typeName, typeLine, typeCol, err = p.parseTypeTarget(
-					"Expected target type ('number', 'text', 'set', 'bag', 'map of <Val> by <Key>', or a 'def' type) after 'as'",
-					"Example: ask \"Age?\" as number or data as map of number by text",
-				)
-				if err != nil {
-					return nil, err
-				}
-			}
-			var fallback Expr
-			var orLine, orCol int
-			if p.match(TOK_OR) {
-				orTok := p.tokens[p.pos-1]
-				orLine, orCol = orTok.Line, orTok.Col
-				prevDisallowWhere := p.disallowWhere
-				p.disallowWhere = true
-				fallback, err = p.parseUnary()
-				p.disallowWhere = prevDisallowWhere
-				if err != nil {
-					return nil, err
-				}
-			}
-			line, col := expr.Pos()
-			expr = &CastExpr{
-				Line: line, Col: col,
-				Target:     expr,
-				TypeName:   typeName,
-				MapValType: mapValType,
-				MapKeyType: mapKeyType,
-				TypeLine:   typeLine,
-				TypeCol:    typeCol,
-				Fallback:   fallback,
-				OrLine:     orLine,
-				OrCol:      orCol,
+			expr, err = p.parseCastPostfix(expr)
+			if err != nil {
+				return nil, err
 			}
 			continue
 		}
-
 		if id, ok := expr.(*IdentExpr); ok {
-			if p.match(TOK_COLON) {
-				modFns, isMod := p.moduleArities[id.Name]
-				if !isMod {
-					return nil, newError(
-						"SyntaxError",
-						id.Line,
-						id.Col,
-						p.source,
-						fmt.Sprintf("Unknown module %q", id.Name),
-						fmt.Sprintf("Import the module first, e.g.: import \"./%s.ease\" as %s", id.Name, id.Name),
-					)
-				}
-				if !p.check(TOK_IDENT) {
-					cur := p.current()
-					return nil, newError(
-						"SyntaxError",
-						cur.Line,
-						cur.Col,
-						p.source,
-						fmt.Sprintf("Expected function name after '%s:', got %q", id.Name, cur.Lexeme),
-						fmt.Sprintf("Example: %s:fn arg1", id.Name),
-					)
-				}
-				fnTok := p.advance()
-				arity, exists := modFns[fnTok.Lexeme]
-				if !exists {
-					return nil, newError(
-						"SyntaxError",
-						fnTok.Line,
-						fnTok.Col,
-						p.source,
-						fmt.Sprintf("Module %q has no function %q", id.Name, fnTok.Lexeme),
-						fmt.Sprintf("Check the 'to' functions exported by module %q.", id.Name),
-					)
-				}
-				args, err := p.parseCallArgs(fmt.Sprintf("%s:%s", id.Name, fnTok.Lexeme), arity)
-				if err != nil {
-					return nil, err
-				}
-				line, col := id.Pos()
-				expr = &CallExpr{Line: line, Col: col, Module: id.Name, Callee: fnTok.Lexeme, Args: args}
-				continue
+			nextExpr, matched, err := p.parseIdentPostfix(id)
+			if err != nil {
+				return nil, err
 			}
-			if arity, isFunc := p.funcArities[id.Name]; isFunc {
-				args, err := p.parseCallArgs(id.Name, arity)
-				if err != nil {
-					return nil, err
-				}
-				line, col := id.Pos()
-				if id.Name == "sort" && p.check(TOK_IDENT) && p.current().Lexeme == "by" {
-					p.advance() // consume `by`
-					var keys []Expr
-					prevAs := p.disallowAs
-					prevWhere := p.disallowWhere
-					prevInCallArg := p.inCallArg
-					p.disallowAs = false
-					p.disallowWhere = true
-					p.inCallArg = false
-					for {
-						if p.isCallArgBoundary() {
-							p.disallowAs = prevAs
-							p.disallowWhere = prevWhere
-							p.inCallArg = prevInCallArg
-							cur := p.current()
-							return nil, newError(
-								"SyntaxError",
-								cur.Line,
-								cur.Col,
-								p.source,
-								"Expected sort key expression after 'by'",
-								"Write: sort <list> by <key1> [, <key2> ...]",
-							)
-						}
-						keyExpr, err := p.parseExpr()
-						if err != nil {
-							p.disallowAs = prevAs
-							p.disallowWhere = prevWhere
-							p.inCallArg = prevInCallArg
-							return nil, err
-						}
-						keys = append(keys, keyExpr)
-						if !p.match(TOK_COMMA) {
-							break
-						}
-						p.skipNewlines()
-					}
-					p.disallowAs = prevAs
-					p.disallowWhere = prevWhere
-					p.inCallArg = prevInCallArg
-					expr = &SortByExpr{Line: line, Col: col, Target: args[0], Keys: keys}
-					continue
-				}
-				expr = &CallExpr{Line: line, Col: col, Callee: id.Name, Args: args}
-				if id.Name == "load" && !p.check(TOK_AS) && !p.inCallArg && p.match(TOK_OR) {
-					orTok := p.tokens[p.pos-1]
-					prevDisallowWhere := p.disallowWhere
-					p.disallowWhere = true
-					fallback, err := p.parseUnary()
-					p.disallowWhere = prevDisallowWhere
-					if err != nil {
-						return nil, err
-					}
-					expr = &CastExpr{
-						Line: line, Col: col,
-						Target:   expr,
-						TypeName: "text",
-						TypeLine: orTok.Line,
-						TypeCol:  orTok.Col,
-						Fallback: fallback,
-						OrLine:   orTok.Line,
-						OrCol:    orTok.Col,
-					}
-				}
+			if matched {
+				expr = nextExpr
 				continue
 			}
 		}
-
 		break
 	}
 
 	return expr, nil
+}
+
+func (p *Parser) parseFieldPostfix(expr Expr) (Expr, error) {
+	if fieldTok, ok := p.matchFieldIdent(); ok {
+		if id, ok := expr.(*IdentExpr); ok {
+			if modFns, isMod := p.moduleArities[id.Name]; isMod {
+				if _, isFn := modFns[fieldTok.Lexeme]; isFn {
+					return nil, newError(
+						"TypeError",
+						fieldTok.Line,
+						fieldTok.Col,
+						p.source,
+						fmt.Sprintf("Cannot access module function %q on '%s' with '.'", fieldTok.Lexeme, id.Name),
+						fmt.Sprintf("Use ':' to call module functions, e.g. '%s:%s ...'.", id.Name, fieldTok.Lexeme),
+					)
+				}
+			}
+		}
+		line, col := expr.Pos()
+		return &FieldExpr{Line: line, Col: col, Target: expr, Field: fieldTok.Lexeme}, nil
+	}
+	if p.check(TOK_NUMBER) || p.check(TOK_LPAREN) {
+		tok := p.current()
+		return nil, newError(
+			"SyntaxError",
+			tok.Line,
+			tok.Col,
+			p.source,
+			"Dot-index access like '.1' or '.(i)' was removed from Ease",
+			"Use 'first <seq>', 'last <seq>', or 'get <seq> <pos>' instead.",
+		)
+	}
+	tok := p.current()
+	return nil, newError(
+		"SyntaxError",
+		tok.Line,
+		tok.Col,
+		p.source,
+		fmt.Sprintf("Expected field name after '.', got %q", tok.Lexeme),
+		"Use '.' only for named record fields (e.g. player.x) or module types.",
+	)
+}
+
+func (p *Parser) parseWithUpdateEntry(updates []WithFieldUpdate) ([]WithFieldUpdate, error) {
+	if p.check(TOK_NUMBER) || p.check(TOK_LPAREN) || p.check(TOK_DOT) {
+		tok := p.current()
+		return nil, newError(
+			"SyntaxError",
+			tok.Line,
+			tok.Col,
+			p.source,
+			"'<seq> with <pos> = <val>' was replaced by 'update <seq> <pos> <val>'; 'with' is exclusively for 'def' records",
+			"Example: nums = update nums 2 99",
+		)
+	}
+	upd, err := p.parseWithFieldUpdate()
+	if err != nil {
+		return nil, err
+	}
+	return append(updates, upd), nil
+}
+
+func (p *Parser) parseWithPostfix(expr Expr) (Expr, error) {
+	var updates []WithFieldUpdate
+	line, col := expr.Pos()
+	if p.match(TOK_NEWLINE) {
+		p.skipNewlines()
+		for !p.check(TOK_END) {
+			if p.check(TOK_EOF) {
+				return nil, newError(
+					"SyntaxError",
+					line,
+					col,
+					p.source,
+					"Multiline 'with' block is missing 'end'",
+					"Close every multiline 'with' block with 'end'.",
+				)
+			}
+			var err error
+			updates, err = p.parseWithUpdateEntry(updates)
+			if err != nil {
+				return nil, err
+			}
+			hadComma := p.match(TOK_COMMA)
+			if err := p.expectStmtEnd("'with' entry"); err != nil {
+				return nil, err
+			}
+			p.skipNewlines()
+			if hadComma && p.check(TOK_END) {
+				tok := p.current()
+				return nil, newError(
+					"SyntaxError",
+					tok.Line,
+					tok.Col,
+					p.source,
+					"Trailing comma before 'end' in multiline 'with' block",
+					"Omit the comma on the last field line before 'end'.",
+				)
+			}
+		}
+		p.advance() // consume `end`
+		return &WithExpr{Line: line, Col: col, Base: expr, Updates: updates}, nil
+	}
+
+	prevSingleWith := p.inSingleLineWith
+	p.inSingleLineWith = true
+	defer func() { p.inSingleLineWith = prevSingleWith }()
+	for {
+		var err error
+		updates, err = p.parseWithUpdateEntry(updates)
+		if err != nil {
+			return nil, err
+		}
+		if !p.match(TOK_COMMA) {
+			break
+		}
+		p.skipNewlines()
+	}
+	p.inSingleLineWith = prevSingleWith
+	if err := p.checkMissingWithComma(); err != nil {
+		return nil, err
+	}
+	return &WithExpr{Line: line, Col: col, Base: expr, Updates: updates}, nil
+}
+
+func (p *Parser) parseCastPostfix(expr Expr) (Expr, error) {
+	typeName, mapValType, mapKeyType, typeLine, typeCol, err := p.parseCastTargetType()
+	if err != nil {
+		return nil, err
+	}
+	var fallback Expr
+	var orLine, orCol int
+	if p.match(TOK_OR) {
+		orTok := p.tokens[p.pos-1]
+		orLine, orCol = orTok.Line, orTok.Col
+		prevDisallowWhere := p.disallowWhere
+		p.disallowWhere = true
+		fallback, err = p.parseUnary()
+		p.disallowWhere = prevDisallowWhere
+		if err != nil {
+			return nil, err
+		}
+	}
+	line, col := expr.Pos()
+	return &CastExpr{
+		Line: line, Col: col,
+		Target:     expr,
+		TypeName:   typeName,
+		MapValType: mapValType,
+		MapKeyType: mapKeyType,
+		TypeLine:   typeLine,
+		TypeCol:    typeCol,
+		Fallback:   fallback,
+		OrLine:     orLine,
+		OrCol:      orCol,
+	}, nil
+}
+
+func (p *Parser) parseCastTargetType() (typeName, mapValType, mapKeyType string, typeLine, typeCol int, err error) {
+	if p.check(TOK_GRID_KW) {
+		gTok := p.advance()
+		return "", "", "", 0, 0, newError(
+			"SyntaxError",
+			gTok.Line,
+			gTok.Col,
+			p.source,
+			"Cannot cast to 'grid' with 'as grid'",
+			"Construct a grid with 'grid width W height H of <val>' or 'grid of <T> ... end'.",
+		)
+	}
+	if p.check(TOK_SEQUENCE_KW) || p.check(TOK_SET_KW) || p.check(TOK_BAG_KW) {
+		tTok := p.advance()
+		if (tTok.Type == TOK_SET_KW || tTok.Type == TOK_BAG_KW) && p.match(TOK_OF) {
+			elemName, _, _, elemErr := p.parseNestedTypeTarget(
+				fmt.Sprintf("Expected element type ('number', 'text', or a 'def' type) after 'as %s of'", tTok.Lexeme),
+				fmt.Sprintf("Example: xs as %s of number", tTok.Lexeme),
+			)
+			if elemErr != nil {
+				return "", "", "", 0, 0, elemErr
+			}
+			return tTok.Lexeme + "<" + elemName + ">", "", "", tTok.Line, tTok.Col, nil
+		}
+		return tTok.Lexeme, "", "", tTok.Line, tTok.Col, nil
+	}
+	if p.check(TOK_MAP_KW) {
+		mTok := p.advance()
+		valName, keyName, _, _, _, _, mErr := p.parseMapTypeSpec("as map")
+		if mErr != nil {
+			return "", "", "", 0, 0, mErr
+		}
+		return "map<" + keyName + "," + valName + ">", valName, keyName, mTok.Line, mTok.Col, nil
+	}
+	typeName, typeLine, typeCol, err = p.parseTypeTarget(
+		"Expected target type ('number', 'text', 'set', 'bag', 'map of <Val> by <Key>', or a 'def' type) after 'as'",
+		"Example: ask \"Age?\" as number or data as map of number by text",
+	)
+	if err != nil {
+		return "", "", "", 0, 0, err
+	}
+	return typeName, "", "", typeLine, typeCol, nil
+}
+
+func (p *Parser) parseIdentPostfix(id *IdentExpr) (Expr, bool, error) {
+	if p.match(TOK_COLON) {
+		ex, err := p.parseModuleCallPostfix(id)
+		return ex, true, err
+	}
+	arity, isFunc := p.funcArities[id.Name]
+	if !isFunc {
+		return nil, false, nil
+	}
+	args, err := p.parseCallArgs(id.Name, arity)
+	if err != nil {
+		return nil, false, err
+	}
+	line, col := id.Pos()
+	if id.Name == "sort" && p.check(TOK_IDENT) && p.current().Lexeme == "by" {
+		ex, err := p.parseSortByPostfix(line, col, args[0])
+		return ex, true, err
+	}
+	expr := Expr(&CallExpr{Line: line, Col: col, Callee: id.Name, Args: args})
+	if id.Name == "load" && !p.check(TOK_AS) && !p.inCallArg && p.match(TOK_OR) {
+		ex, err := p.parseLoadFallbackPostfix(line, col, expr)
+		return ex, true, err
+	}
+	return expr, true, nil
+}
+
+func (p *Parser) parseModuleCallPostfix(id *IdentExpr) (Expr, error) {
+	modFns, isMod := p.moduleArities[id.Name]
+	if !isMod {
+		return nil, newError(
+			"SyntaxError",
+			id.Line,
+			id.Col,
+			p.source,
+			fmt.Sprintf("Unknown module %q", id.Name),
+			fmt.Sprintf("Import the module first, e.g.: import \"./%s.ease\" as %s", id.Name, id.Name),
+		)
+	}
+	if !p.check(TOK_IDENT) {
+		cur := p.current()
+		return nil, newError(
+			"SyntaxError",
+			cur.Line,
+			cur.Col,
+			p.source,
+			fmt.Sprintf("Expected function name after '%s:', got %q", id.Name, cur.Lexeme),
+			fmt.Sprintf("Example: %s:fn arg1", id.Name),
+		)
+	}
+	fnTok := p.advance()
+	arity, exists := modFns[fnTok.Lexeme]
+	if !exists {
+		return nil, newError(
+			"SyntaxError",
+			fnTok.Line,
+			fnTok.Col,
+			p.source,
+			fmt.Sprintf("Module %q has no function %q", id.Name, fnTok.Lexeme),
+			fmt.Sprintf("Check the 'to' functions exported by module %q.", id.Name),
+		)
+	}
+	args, err := p.parseCallArgs(fmt.Sprintf("%s:%s", id.Name, fnTok.Lexeme), arity)
+	if err != nil {
+		return nil, err
+	}
+	line, col := id.Pos()
+	return &CallExpr{Line: line, Col: col, Module: id.Name, Callee: fnTok.Lexeme, Args: args}, nil
+}
+
+func (p *Parser) parseSortByPostfix(line, col int, target Expr) (Expr, error) {
+	p.advance() // consume `by`
+	prevAs := p.disallowAs
+	prevWhere := p.disallowWhere
+	prevInCallArg := p.inCallArg
+	p.disallowAs = false
+	p.disallowWhere = true
+	p.inCallArg = false
+	defer func() {
+		p.disallowAs = prevAs
+		p.disallowWhere = prevWhere
+		p.inCallArg = prevInCallArg
+	}()
+
+	var keys []Expr
+	for {
+		if p.isCallArgBoundary() {
+			cur := p.current()
+			return nil, newError(
+				"SyntaxError",
+				cur.Line,
+				cur.Col,
+				p.source,
+				"Expected sort key expression after 'by'",
+				"Write: sort <list> by <key1> [, <key2> ...]",
+			)
+		}
+		keyExpr, err := p.parseExpr()
+		if err != nil {
+			return nil, err
+		}
+		keys = append(keys, keyExpr)
+		if !p.match(TOK_COMMA) {
+			break
+		}
+		p.skipNewlines()
+	}
+	return &SortByExpr{Line: line, Col: col, Target: target, Keys: keys}, nil
+}
+
+func (p *Parser) parseLoadFallbackPostfix(line, col int, target Expr) (Expr, error) {
+	orTok := p.tokens[p.pos-1]
+	prevDisallowWhere := p.disallowWhere
+	p.disallowWhere = true
+	defer func() { p.disallowWhere = prevDisallowWhere }()
+	fallback, err := p.parseUnary()
+	if err != nil {
+		return nil, err
+	}
+	return &CastExpr{
+		Line: line, Col: col,
+		Target:   target,
+		TypeName: "text",
+		TypeLine: orTok.Line,
+		TypeCol:  orTok.Col,
+		Fallback: fallback,
+		OrLine:   orTok.Line,
+		OrCol:    orTok.Col,
+	}, nil
 }
 
 func (p *Parser) isCallArgBoundary() bool {

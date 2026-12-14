@@ -23,119 +23,16 @@ func (p *Parser) collectSignatures(seen map[string]bool, activeStack []string, e
 		tok := p.tokens[i]
 		switch tok.Type {
 		case TOK_IMPORT:
-			if blockDepth == 0 && i+1 < len(p.tokens) {
-				if p.tokens[i+1].Type == TOK_IDENT {
-					modName := p.tokens[i+1].Lexeme
-					alias := modName
-					if i+3 < len(p.tokens) && p.tokens[i+2].Type == TOK_AS && p.tokens[i+3].Type == TOK_IDENT {
-						alias = p.tokens[i+3].Lexeme
-					}
-					modSrc, err := loadStdModuleSource(modName)
-					if err != nil {
-						return nil, newError(
-							"ImportError",
-							tok.Line,
-							tok.Col,
-							p.source,
-							err.Error(),
-							"Check available standard modules under std/, e.g. 'import network'.",
-						)
-					}
-					modProg, modErr := parseProgramWithContext(modSrc, "", map[string]bool{}, activeStack, nil, true, false)
-					if modErr != nil {
-						return nil, modErr
-					}
-					modFns := make(map[string]int, len(modProg.Functions))
-					for _, fn := range modProg.Functions {
-						modFns[fn.Name] = len(fn.Params)
-					}
-					p.moduleArities[alias] = modFns
-					p.stdModuleOrigNames[alias] = modName
-					p.fileImports[alias] = modProg
-					p.fileImportSrcs[alias] = modSrc
-				} else if p.tokens[i+1].Type == TOK_STRING && i+3 < len(p.tokens) && p.tokens[i+2].Type == TOK_AS && p.tokens[i+3].Type == TOK_IDENT {
-					pathStr := p.tokens[i+1].Lexeme
-					alias := p.tokens[i+3].Lexeme
-					baseDir := "."
-					if p.sourcePath != "" {
-						baseDir = filepath.Dir(p.sourcePath)
-					}
-					joined := filepath.Clean(filepath.Join(baseDir, pathStr))
-					absPath, err := filepath.Abs(joined)
-					if err != nil {
-						absPath = joined
-					}
-					if slices.Contains(activeStack, absPath) {
-						return nil, newError(
-							"ImportError",
-							tok.Line,
-							tok.Col,
-							p.source,
-							fmt.Sprintf("Cyclic import detected: %s -> %s", filepath.Base(p.sourcePath), pathStr),
-							"Remove the circular import between these module files.",
-						)
-					}
-					rawBytes, readErr := os.ReadFile(absPath)
-					if readErr != nil {
-						return nil, newError(
-							"ImportError",
-							tok.Line,
-							tok.Col,
-							p.source,
-							fmt.Sprintf("Cannot import %q: %v", pathStr, readErr),
-							"Check that the imported file path exists relative to the current file.",
-						)
-					}
-					modSrc := string(rawBytes)
-					nextStack := append(slices.Clone(activeStack), absPath)
-					modProg, modErr := parseProgramWithContext(modSrc, absPath, map[string]bool{}, nextStack, nil, false, false)
-					if modErr != nil {
-						return nil, modErr
-					}
-					if modProg.IsEmpty() {
-						tok := p.tokens[i]
-						return nil, newError(
-							"ImportError",
-							tok.Line,
-							tok.Col,
-							p.source,
-							fmt.Sprintf("Imported file %q contains no Ease declarations", pathStr),
-							"Save the module file and export at least one 'def' or 'to' declaration.",
-						)
-					}
-					modFns := make(map[string]int, len(modProg.Functions))
-					for _, fn := range modProg.Functions {
-						modFns[fn.Name] = len(fn.Params)
-					}
-					p.moduleArities[alias] = modFns
-					p.fileImports[alias] = modProg
-					p.fileImportSrcs[alias] = modSrc
+			if blockDepth == 0 {
+				if err := p.collectImportSignature(i, activeStack); err != nil {
+					return nil, err
 				}
 			}
 		case TOK_TO:
-			hasArrowOnLine := false
-			for k := i + 1; k < len(p.tokens); k++ {
-				if p.tokens[k].Type == TOK_NEWLINE || p.tokens[k].Type == TOK_EOF {
-					break
-				}
-				if p.tokens[k].Type == TOK_ARROW {
-					hasArrowOnLine = true
-					break
-				}
+			if blockDepth == 0 {
+				p.collectToSignature(i, arities)
 			}
-			if blockDepth == 0 && i+1 < len(p.tokens) && p.tokens[i+1].Type == TOK_IDENT {
-				fnName := p.tokens[i+1].Lexeme
-				paramCount := 0
-				j := i + 2
-				for j < len(p.tokens) && p.tokens[j].Type == TOK_IDENT {
-					paramCount++
-					j++
-				}
-				if _, isBuiltin := builtinArities[fnName]; !isBuiltin {
-					arities[fnName] = paramCount
-				}
-			}
-			if !hasArrowOnLine {
+			if !p.hasArrowBeforeLineEnd(i + 1) {
 				blockDepth++
 			}
 		case TOK_MATCH, TOK_TEST, TOK_TAKE, TOK_LOOP:
@@ -144,17 +41,7 @@ func (p *Parser) collectSignatures(seen map[string]bool, activeStack []string, e
 			if i > 0 && p.tokens[i-1].Type == TOK_SWARM {
 				break
 			}
-			hasArrowOnLine := false
-			for k := i + 1; k < len(p.tokens); k++ {
-				if p.tokens[k].Type == TOK_NEWLINE || p.tokens[k].Type == TOK_EOF {
-					break
-				}
-				if p.tokens[k].Type == TOK_ARROW {
-					hasArrowOnLine = true
-					break
-				}
-			}
-			if !hasArrowOnLine {
+			if !p.hasArrowBeforeLineEnd(i + 1) {
 				blockDepth++
 			}
 		case TOK_DEF:
@@ -162,61 +49,190 @@ func (p *Parser) collectSignatures(seen map[string]bool, activeStack []string, e
 				blockDepth++
 			}
 		case TOK_IF:
-			hasArrowOnLine := false
-			for k := i + 1; k < len(p.tokens); k++ {
-				if p.tokens[k].Type == TOK_NEWLINE || p.tokens[k].Type == TOK_EOF {
-					break
-				}
-				if p.tokens[k].Type == TOK_ARROW {
-					hasArrowOnLine = true
-					break
-				}
-			}
-			if !hasArrowOnLine {
+			if !p.hasArrowBeforeLineEnd(i + 1) {
 				blockDepth++
 			}
 		case TOK_EXPECT:
-			for k := i + 1; k < len(p.tokens); k++ {
-				if p.tokens[k].Type == TOK_NEWLINE || p.tokens[k].Type == TOK_EOF {
-					break
-				}
-				if p.tokens[k].Type == TOK_ARROW {
-					if k+1 < len(p.tokens) && (p.tokens[k+1].Type == TOK_NEWLINE || p.tokens[k+1].Type == TOK_EOF) {
-						blockDepth++
-					}
-					break
-				}
+			if p.isExpectBlockStart(i + 1) {
+				blockDepth++
 			}
 		case TOK_WITH, TOK_WHERE:
 			if i+1 < len(p.tokens) && p.tokens[i+1].Type == TOK_NEWLINE {
 				blockDepth++
 			}
 		case TOK_GRID_KW:
-			if i+1 < len(p.tokens) && p.tokens[i+1].Type == TOK_OF {
-				sameLinePrefix := false
-				for k := i - 1; k >= 0; k-- {
-					tk := p.tokens[k]
-					if tk.Type == TOK_NEWLINE {
-						break
-					}
-					if tk.Type == TOK_ARROW || tk.Type == TOK_RETURNS || tk.Type == TOK_OF || tk.Type == TOK_AS || tk.Type == TOK_DOT || (tk.Type == TOK_IDENT && tk.Lexeme == "by") {
-						sameLinePrefix = true
-						break
-					}
-				}
-				if !sameLinePrefix {
-					blockDepth++
-				}
+			if p.isGridBlockStart(i) {
+				blockDepth++
 			}
 		case TOK_END:
-			if i == 0 || p.tokens[i-1].Type != TOK_ARROW {
-				if blockDepth > 0 {
-					blockDepth--
-				}
+			if (i == 0 || p.tokens[i-1].Type != TOK_ARROW) && blockDepth > 0 {
+				blockDepth--
 			}
 		}
 	}
 	return arities, nil
+}
+
+func (p *Parser) collectImportSignature(i int, activeStack []string) error {
+	if i+1 >= len(p.tokens) {
+		return nil
+	}
+	tok := p.tokens[i]
+	if p.tokens[i+1].Type == TOK_IDENT {
+		return p.collectStdImport(i, tok, activeStack)
+	}
+	if p.tokens[i+1].Type == TOK_STRING && i+3 < len(p.tokens) && p.tokens[i+2].Type == TOK_AS && p.tokens[i+3].Type == TOK_IDENT {
+		return p.collectFileImport(i, tok, activeStack)
+	}
+	return nil
+}
+
+func (p *Parser) collectStdImport(i int, tok Token, activeStack []string) error {
+	modName := p.tokens[i+1].Lexeme
+	alias := modName
+	if i+3 < len(p.tokens) && p.tokens[i+2].Type == TOK_AS && p.tokens[i+3].Type == TOK_IDENT {
+		alias = p.tokens[i+3].Lexeme
+	}
+	modSrc, err := loadStdModuleSource(modName)
+	if err != nil {
+		return newError(
+			"ImportError",
+			tok.Line,
+			tok.Col,
+			p.source,
+			err.Error(),
+			"Check available standard modules under std/, e.g. 'import network'.",
+		)
+	}
+	modProg, modErr := parseProgramWithContext(modSrc, "", map[string]bool{}, activeStack, nil, true, false)
+	if modErr != nil {
+		return modErr
+	}
+	p.stdModuleOrigNames[alias] = modName
+	p.registerModuleArities(alias, modProg, modSrc)
+	return nil
+}
+
+func (p *Parser) collectFileImport(i int, tok Token, activeStack []string) error {
+	pathStr := p.tokens[i+1].Lexeme
+	alias := p.tokens[i+3].Lexeme
+	baseDir := "."
+	if p.sourcePath != "" {
+		baseDir = filepath.Dir(p.sourcePath)
+	}
+	joined := filepath.Clean(filepath.Join(baseDir, pathStr))
+	absPath, err := filepath.Abs(joined)
+	if err != nil {
+		absPath = joined
+	}
+	if slices.Contains(activeStack, absPath) {
+		return newError(
+			"ImportError",
+			tok.Line,
+			tok.Col,
+			p.source,
+			fmt.Sprintf("Cyclic import detected: %s -> %s", filepath.Base(p.sourcePath), pathStr),
+			"Remove the circular import between these module files.",
+		)
+	}
+	rawBytes, readErr := os.ReadFile(absPath)
+	if readErr != nil {
+		return newError(
+			"ImportError",
+			tok.Line,
+			tok.Col,
+			p.source,
+			fmt.Sprintf("Cannot import %q: %v", pathStr, readErr),
+			"Check that the imported file path exists relative to the current file.",
+		)
+	}
+	modSrc := string(rawBytes)
+	nextStack := append(slices.Clone(activeStack), absPath)
+	modProg, modErr := parseProgramWithContext(modSrc, absPath, map[string]bool{}, nextStack, nil, false, false)
+	if modErr != nil {
+		return modErr
+	}
+	if modProg.IsEmpty() {
+		return newError(
+			"ImportError",
+			tok.Line,
+			tok.Col,
+			p.source,
+			fmt.Sprintf("Imported file %q contains no Ease declarations", pathStr),
+			"Save the module file and export at least one 'def' or 'to' declaration.",
+		)
+	}
+	p.registerModuleArities(alias, modProg, modSrc)
+	return nil
+}
+
+func (p *Parser) registerModuleArities(alias string, modProg *Program, modSrc string) {
+	modFns := make(map[string]int, len(modProg.Functions))
+	for _, fn := range modProg.Functions {
+		modFns[fn.Name] = len(fn.Params)
+	}
+	p.moduleArities[alias] = modFns
+	p.fileImports[alias] = modProg
+	p.fileImportSrcs[alias] = modSrc
+}
+
+func (p *Parser) collectToSignature(i int, arities map[string]int) {
+	if i+1 >= len(p.tokens) || p.tokens[i+1].Type != TOK_IDENT {
+		return
+	}
+	fnName := p.tokens[i+1].Lexeme
+	paramCount := p.countLeadingIdentParams(i + 2)
+	if _, isBuiltin := builtinArities[fnName]; !isBuiltin {
+		arities[fnName] = paramCount
+	}
+}
+
+func (p *Parser) countLeadingIdentParams(startIdx int) int {
+	paramCount := 0
+	for j := startIdx; j < len(p.tokens) && p.tokens[j].Type == TOK_IDENT; j++ {
+		paramCount++
+	}
+	return paramCount
+}
+
+func (p *Parser) hasArrowBeforeLineEnd(startIdx int) bool {
+	for k := startIdx; k < len(p.tokens); k++ {
+		if p.tokens[k].Type == TOK_NEWLINE || p.tokens[k].Type == TOK_EOF {
+			return false
+		}
+		if p.tokens[k].Type == TOK_ARROW {
+			return true
+		}
+	}
+	return false
+}
+
+func (p *Parser) isExpectBlockStart(startIdx int) bool {
+	for k := startIdx; k < len(p.tokens); k++ {
+		if p.tokens[k].Type == TOK_NEWLINE || p.tokens[k].Type == TOK_EOF {
+			return false
+		}
+		if p.tokens[k].Type == TOK_ARROW {
+			return k+1 < len(p.tokens) && (p.tokens[k+1].Type == TOK_NEWLINE || p.tokens[k+1].Type == TOK_EOF)
+		}
+	}
+	return false
+}
+
+func (p *Parser) isGridBlockStart(idx int) bool {
+	if idx+1 >= len(p.tokens) || p.tokens[idx+1].Type != TOK_OF {
+		return false
+	}
+	for k := idx - 1; k >= 0; k-- {
+		tk := p.tokens[k]
+		if tk.Type == TOK_NEWLINE {
+			return true
+		}
+		if tk.Type == TOK_ARROW || tk.Type == TOK_RETURNS || tk.Type == TOK_OF || tk.Type == TOK_AS || tk.Type == TOK_DOT || (tk.Type == TOK_IDENT && tk.Lexeme == "by") {
+			return false
+		}
+	}
+	return true
 }
 
 func (p *Parser) parseProgram() (*Program, error) {
