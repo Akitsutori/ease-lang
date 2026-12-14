@@ -26,6 +26,7 @@ type ServiceOptions struct {
 	WatchInterval time.Duration
 	DebugEnabled  bool
 	DebugPort     int
+	DebugToken    string
 	JSONLogs      bool
 	Out           io.Writer
 	ErrOut        io.Writer
@@ -122,7 +123,7 @@ func StartService(opts ServiceOptions) (*Service, error) {
 	}
 
 	if opts.DebugEnabled {
-		ds, err := startDebugServer(svc, opts.DebugPort)
+		ds, err := startDebugServer(svc, opts.DebugPort, opts.DebugToken)
 		if err != nil {
 			ev.Close()
 			return nil, fmt.Errorf("failed to start debug server: %w", err)
@@ -380,6 +381,14 @@ func (s *Service) DebugPort() int {
 		return 0
 	}
 	return s.debugSrv.port
+}
+
+// DebugToken returns the per-session authentication token of the opt-in debug server, or "" if disabled.
+func (s *Service) DebugToken() string {
+	if s == nil || s.debugSrv == nil {
+		return ""
+	}
+	return s.debugSrv.token
 }
 
 func normalizeDebugChunk(chunk string) string {

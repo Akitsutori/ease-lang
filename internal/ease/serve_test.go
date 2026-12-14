@@ -193,6 +193,10 @@ start_service
 	if !strings.HasPrefix(dbgAddr, "127.0.0.1:") {
 		t.Fatalf("expected loopback debug address 127.0.0.1:..., got %q", dbgAddr)
 	}
+	dbgToken := svc.DebugToken()
+	if len(dbgToken) != 32 {
+		t.Fatalf("expected 32-char hex debug token, got %q", dbgToken)
+	}
 
 	listeners := svc.Listeners()
 	if len(listeners) != 1 {
@@ -216,6 +220,11 @@ start_service
 	banner, err := reader.ReadString('\n')
 	if err != nil || !strings.Contains(banner, "ease debug ready") {
 		t.Fatalf("unexpected debug banner: %q (%v)", banner, err)
+	}
+	_, _ = fmt.Fprintf(conn, ":auth %s\n", dbgToken)
+	authLine, err := reader.ReadString('\n')
+	if err != nil || strings.TrimSpace(authLine) != "ok: authenticated" {
+		t.Fatalf("expected ok: authenticated on conn1, got %q (%v)", authLine, err)
 	}
 
 	_, _ = fmt.Fprintln(conn, ":status")
@@ -249,6 +258,11 @@ start_service
 	defer func() { _ = conn2.Close() }()
 	r2 := bufio.NewReader(conn2)
 	_, _ = r2.ReadString('\n')
+	_, _ = fmt.Fprintf(conn2, ":auth %s\n", dbgToken)
+	authLine2, err := r2.ReadString('\n')
+	if err != nil || strings.TrimSpace(authLine2) != "ok: authenticated" {
+		t.Fatalf("expected ok: authenticated on conn2, got %q (%v)", authLine2, err)
+	}
 
 	// Still runs v1 after failed reload, state preserved (hits 1 -> 2)!
 	if got := mustHTTPGetText(t, httpURL); got != "v1:2" {
@@ -441,4 +455,195 @@ func readDebugUntilContains(t *testing.T, r *bufio.Reader, needle string) string
 	}
 	t.Fatalf("timed out waiting for %q, got %q", needle, b.String())
 	return ""
+}
+
+func startTestDebugService(t *testing.T, token string) (*Service, string, string) {
+	t.Helper()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "dbg.ease")
+	src := `import network
+
+to serve_loop requests
+    take requests
+        network:reply_text it 200 "ok"
+    end
+end
+
+to start_service
+    requests = inbox of network.http_request
+    port = network:serve_http 0 requests
+    say "PORT={port}"
+    spawn serve_loop requests
+end
+start_service
+`
+	if err := os.WriteFile(path, []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var out, errOut strings.Builder
+	var logMu sync.Mutex
+	svc, err := StartService(ServiceOptions{
+		FilePath:     path,
+		DebugEnabled: true,
+		DebugPort:    0,
+		DebugToken:   token,
+		Out:          &syncWriter{mu: &logMu, w: &out},
+		ErrOut:       &syncWriter{mu: &logMu, w: &errOut},
+	})
+	if err != nil {
+		t.Fatalf("StartService failed: %v", err)
+	}
+	t.Cleanup(func() { _ = svc.ShutdownService(2 * time.Second) })
+	return svc, svc.DebugAddr(), svc.DebugToken()
+}
+
+func dialDebugSession(t *testing.T, addr string) (net.Conn, *bufio.Reader) {
+	t.Helper()
+	conn, err := net.DialTimeout("tcp", addr, 2*time.Second)
+	if err != nil {
+		t.Fatalf("dial debug socket failed: %v", err)
+	}
+	_ = conn.SetDeadline(time.Now().Add(3 * time.Second))
+	r := bufio.NewReader(conn)
+	banner, err := r.ReadString('\n')
+	if err != nil || !strings.Contains(banner, "ease debug ready") {
+		_ = conn.Close()
+		t.Fatalf("expected debug banner, got %q (%v)", banner, err)
+	}
+	return conn, r
+}
+
+func TestDebugServerRejectsUnauthenticatedCommands(t *testing.T) {
+	_, addr, _ := startTestDebugService(t, "")
+	conn, r := dialDebugSession(t, addr)
+	defer func() { _ = conn.Close() }()
+
+	_, _ = fmt.Fprintln(conn, ":status")
+	line, err := r.ReadString('\n')
+	if err != nil || !strings.Contains(line, "error: authentication required") {
+		t.Fatalf("expected auth error, got %q (%v)", line, err)
+	}
+	if _, eofErr := r.ReadString('\n'); eofErr == nil {
+		t.Fatalf("expected connection to be closed after failed auth")
+	}
+}
+
+func TestDebugServerRejectsWrongToken(t *testing.T) {
+	_, addr, tok := startTestDebugService(t, "")
+	conn, r := dialDebugSession(t, addr)
+	defer func() { _ = conn.Close() }()
+
+	_, _ = fmt.Fprintln(conn, ":auth wrong-token-0000")
+	line, err := r.ReadString('\n')
+	if err != nil || !strings.Contains(line, "error: authentication required") {
+		t.Fatalf("expected auth error, got %q (%v)", line, err)
+	}
+	if strings.Contains(line, tok) {
+		t.Fatalf("auth error leaked expected token")
+	}
+	if _, eofErr := r.ReadString('\n'); eofErr == nil {
+		t.Fatalf("expected connection to be closed after wrong token")
+	}
+}
+
+func TestDebugServerBlocksCrossProtocolHTTPPost(t *testing.T) {
+	svc, addr, _ := startTestDebugService(t, "")
+	conn, r := dialDebugSession(t, addr)
+	defer func() { _ = conn.Close() }()
+
+	httpPayload := "POST / HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 24\r\n\r\nto pwned -> \"pwned\"\n"
+	_, _ = io.WriteString(conn, httpPayload)
+
+	tail, err := io.ReadAll(r)
+	if err != nil {
+		t.Fatalf("unexpected read error after cross-protocol close: %v", err)
+	}
+	if len(tail) != 0 {
+		t.Fatalf("expected silent close on HTTP cross-protocol attempt, got %q", string(tail))
+	}
+	for _, fn := range svc.Funcs() {
+		if fn.Name == "pwned" {
+			t.Fatalf("cross-protocol HTTP POST evaluated Ease code!")
+		}
+	}
+}
+
+func TestDebugServerConnectionLimit(t *testing.T) {
+	_, addr, tok := startTestDebugService(t, "limit-test-token")
+	conns := make([]net.Conn, 0, maxDebugConns)
+	for i := range maxDebugConns {
+		c, r := dialDebugSession(t, addr)
+		_, _ = fmt.Fprintf(c, ":auth %s\n", tok)
+		ack, err := r.ReadString('\n')
+		if err != nil || strings.TrimSpace(ack) != "ok: authenticated" {
+			_ = c.Close()
+			t.Fatalf("conn %d auth failed: %q (%v)", i, ack, err)
+		}
+		conns = append(conns, c)
+	}
+	defer func() {
+		for _, c := range conns {
+			_ = c.Close()
+		}
+	}()
+
+	// 9th connection must be rejected immediately (no banner).
+	extra, err := net.DialTimeout("tcp", addr, 2*time.Second)
+	if err != nil {
+		t.Fatalf("dial extra conn failed: %v", err)
+	}
+	_ = extra.SetReadDeadline(time.Now().Add(2 * time.Second))
+	extraBuf, _ := io.ReadAll(extra)
+	_ = extra.Close()
+	if len(extraBuf) != 0 {
+		t.Fatalf("expected 9th connection to close immediately without banner, got %q", string(extraBuf))
+	}
+
+	// Closing one active connection frees a slot cleanly.
+	_ = conns[0].Close()
+	conns = conns[1:]
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		c, dialErr := net.DialTimeout("tcp", addr, 500*time.Millisecond)
+		if dialErr != nil {
+			time.Sleep(15 * time.Millisecond)
+			continue
+		}
+		_ = c.SetReadDeadline(time.Now().Add(500 * time.Millisecond))
+		line, rErr := bufio.NewReader(c).ReadString('\n')
+		_ = c.Close()
+		if rErr == nil && strings.Contains(line, "ease debug ready") {
+			return
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	t.Fatalf("expected new debug connection to succeed after freeing a slot")
+}
+
+func TestDebugServerPanicRecovery(t *testing.T) {
+	ds, err := startDebugServer(nil, 0, "panic-test-token")
+	if err != nil {
+		t.Fatalf("startDebugServer failed: %v", err)
+	}
+	defer ds.close()
+
+	c1, r1 := dialDebugSession(t, ds.addr)
+	_, _ = fmt.Fprintf(c1, ":auth %s\n", ds.token)
+	if ack, aErr := r1.ReadString('\n'); aErr != nil || strings.TrimSpace(ack) != "ok: authenticated" {
+		_ = c1.Close()
+		t.Fatalf("c1 auth failed: %q (%v)", ack, aErr)
+	}
+	// EvalDebugChunk on nil svc triggers a panic inside handleConn; recover() must isolate it.
+	_, _ = fmt.Fprintln(c1, "1 + 1")
+	_, _ = io.ReadAll(r1)
+	_ = c1.Close()
+
+	// Server must still accept and authenticate new connections.
+	c2, r2 := dialDebugSession(t, ds.addr)
+	defer func() { _ = c2.Close() }()
+	_, _ = fmt.Fprintf(c2, ":auth %s\n", ds.token)
+	if ack, aErr := r2.ReadString('\n'); aErr != nil || strings.TrimSpace(ack) != "ok: authenticated" {
+		t.Fatalf("expected debug server to remain healthy after session panic, got %q (%v)", ack, aErr)
+	}
 }

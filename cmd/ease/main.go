@@ -579,12 +579,13 @@ func cmdServeWithContext(parentCtx context.Context, args []string, out, errOut i
 	listeners := svc.Listeners()
 	if jsonMode {
 		writeJSON(out, map[string]any{
-			"event":      "started",
-			"file":       file,
-			"listeners":  listeners,
-			"workers":    svc.ActiveWorkers(),
-			"watch":      watchMode,
-			"debug_addr": svc.DebugAddr(),
+			"event":       "started",
+			"file":        file,
+			"listeners":   listeners,
+			"workers":     svc.ActiveWorkers(),
+			"watch":       watchMode,
+			"debug_addr":  svc.DebugAddr(),
+			"debug_token": svc.DebugToken(),
 		})
 	} else {
 		fmt.Fprintf(out, "Serving %s (%d listener(s), %d worker(s))\n", file, len(listeners), svc.ActiveWorkers())
@@ -596,6 +597,7 @@ func cmdServeWithContext(parentCtx context.Context, args []string, out, errOut i
 		}
 		if addr := svc.DebugAddr(); addr != "" {
 			fmt.Fprintf(out, "  debug socket: %s (loopback opt-in)\n", addr)
+			fmt.Fprintf(out, "  debug auth:   :auth %s\n", svc.DebugToken())
 		}
 	}
 
