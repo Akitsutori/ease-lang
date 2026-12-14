@@ -9,10 +9,11 @@ import (
 )
 
 type ciConfig struct {
-	race    bool
-	version string
-	out     string
-	vscode  bool
+	race      bool
+	version   string
+	out       string
+	vscode    bool
+	srcBundle string
 }
 
 type ciContext struct {
@@ -35,13 +36,15 @@ func main() {
 	versionFlag := flag.String("version", "dev", "version string embedded via ldflags")
 	outFlag := flag.String("out", defaultOut, "output path for built CLI binary")
 	vscodeFlag := flag.Bool("vscode", false, "validate and package the VS Code extension (.vsix)")
+	srcBundleFlag := flag.String("src-bundle", "", "output path for concatenated source bundle (.txt)")
 	flag.Parse()
 
 	cfg := ciConfig{
-		race:    *raceFlag,
-		version: *versionFlag,
-		out:     *outFlag,
-		vscode:  *vscodeFlag,
+		race:      *raceFlag,
+		version:   *versionFlag,
+		out:       *outFlag,
+		vscode:    *vscodeFlag,
+		srcBundle: *srcBundleFlag,
 	}
 	if err := run(cfg); err != nil {
 		fmt.Fprintf(os.Stderr, "ci error: %v\n", err)
@@ -101,6 +104,12 @@ func run(cfg ciConfig) error {
 		steps = append(steps, ciStep{
 			title: "VS Code Extension Validation & Packaging (.vsix)",
 			run:   (*ciContext).stepVSCodeExtension,
+		})
+	}
+	if cfg.srcBundle != "" {
+		steps = append(steps, ciStep{
+			title: "Build Source Bundle (" + cfg.srcBundle + ")",
+			run:   (*ciContext).stepSrcBundle,
 		})
 	}
 

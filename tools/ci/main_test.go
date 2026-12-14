@@ -33,3 +33,77 @@ func TestFindRepoRoot(t *testing.T) {
 		t.Fatalf("expected locate error, got %v", err)
 	}
 }
+
+func TestBuildSourceBundle(t *testing.T) {
+	root := t.TempDir()
+	files := map[string]string{
+		"z.go":               "\uFEFFpackage main\r\nfunc main() {}\r\n",
+		"a.md":               "# Title\r\nhello\r\n",
+		"sub/b.ease":         "say \"hi\"\r\n",
+		"notes.txt":          "line1\nline2",
+		"go.mod":             "module example\n",
+		"tools/lint/go.mod":  "module example/lint\n",
+		"go.sum":             "h1:abc\n",
+		".github/ci.yml":     "name: ci\n",
+		"cfg.yaml":           "k: v\n",
+		"ext/app.js":         "console.log(1)\n",
+		"pkg.json":           "{}\n",
+		"run.py":             "print(1)\n",
+		"pyproject.toml":     "[project]\n",
+		"ease_0.1.0_src.txt": "OLD_BUNDLE",
+		"ease.gbnf":          "root ::= 'a'\n",
+		"ignored.png":        "PNG",
+		"ignored.exe":        "MZ",
+		".git/HEAD":          "ref: refs/heads/main\n",
+		"out_src.txt":        "OLD_SELF_CONTENT",
+	}
+	for rel, content := range files {
+		full := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatalf("mkdir %s: %v", rel, err)
+		}
+		if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
+			t.Fatalf("write %s: %v", rel, err)
+		}
+	}
+
+	outPath := filepath.Join(root, "out_src.txt")
+	if err := buildSourceBundle(root, outPath); err != nil {
+		t.Fatalf("buildSourceBundle failed: %v", err)
+	}
+
+	raw, err := os.ReadFile(outPath)
+	if err != nil {
+		t.Fatalf("read bundle: %v", err)
+	}
+	got := string(raw)
+	if strings.Contains(got, "\r\n") {
+		t.Fatalf("expected CRLF normalized to LF, got:\n%q", got)
+	}
+	if strings.Contains(got, "\uFEFF") {
+		t.Fatalf("expected UTF-8 BOM stripped, got:\n%q", got)
+	}
+	for _, skip := range []string{"OLD_SELF_CONTENT", "OLD_BUNDLE", "out_src.txt", "ease_0.1.0_src.txt", "go.sum", "ease.gbnf", "ignored.png", "ignored.exe", ".git/HEAD"} {
+		if strings.Contains(got, skip) {
+			t.Fatalf("bundle must exclude %s:\n%s", skip, got)
+		}
+	}
+	for _, wantHeader := range []string{
+		"=== .github/ci.yml ===",
+		"=== a.md ===",
+		"=== cfg.yaml ===",
+		"=== ext/app.js ===",
+		"=== go.mod ===",
+		"=== notes.txt ===",
+		"=== pkg.json ===",
+		"=== pyproject.toml ===",
+		"=== run.py ===",
+		"=== sub/b.ease ===",
+		"=== tools/lint/go.mod ===",
+		"=== z.go ===",
+	} {
+		if !strings.Contains(got, wantHeader) {
+			t.Fatalf("expected header %q in bundle:\n%s", wantHeader, got)
+		}
+	}
+}

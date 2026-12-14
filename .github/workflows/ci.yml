@@ -73,7 +73,7 @@ jobs:
         run: echo "version=dev-${GITHUB_SHA:0:7}" >> "$GITHUB_OUTPUT"
 
       - name: Run unified CI pipeline
-        run: go run ./tools/ci ${{ matrix.race_flag }} ${{ matrix.vscode_flag }} -version "${{ steps.ver.outputs.version }}" -out "${{ matrix.bin }}"
+        run: go run ./tools/ci ${{ matrix.race_flag }} ${{ matrix.vscode_flag }} -src-bundle "${{ runner.os == 'Linux' && format('ease_{0}_src.txt', steps.ver.outputs.version) || '' }}" -version "${{ steps.ver.outputs.version }}" -out "${{ matrix.bin }}"
 
       - name: Upload built ease binary
         uses: actions/upload-artifact@v4
@@ -88,4 +88,12 @@ jobs:
         with:
           name: ease-vscode-vsix
           path: editors/vscode/*.vsix
+          if-no-files-found: error
+
+      - name: Upload source bundle artifact
+        if: runner.os == 'Linux'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ease-src-bundle
+          path: ease_${{ steps.ver.outputs.version }}_src.txt
           if-no-files-found: error
