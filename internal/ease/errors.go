@@ -36,6 +36,18 @@ func isAskEOFError(err error) bool {
 	return errors.As(err, &easeErr) && easeErr.isAskEOF
 }
 
+func withErrorFile(err error, file string) error {
+	if err == nil || file == "" {
+		return err
+	}
+	if ee, ok := errors.AsType[*EaseError](err); ok && ee.File == "" {
+		cloned := *ee
+		cloned.File = file
+		return &cloned
+	}
+	return err
+}
+
 func (e *EaseError) Error() string {
 	var b strings.Builder
 	stage := e.Stage

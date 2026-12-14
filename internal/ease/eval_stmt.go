@@ -402,10 +402,7 @@ func (ev *Evaluator) callModuleFunction(name string, args []Value, line, col int
 	}
 	val, err := ev.callUserFunction(fn, args, line, col)
 	if err != nil {
-		if ee, isEase := errors.AsType[*EaseError](err); isEase && ee.File == "" {
-			ee.File = ev.errorFileLabel()
-		}
-		return nil, err
+		return nil, withErrorFile(err, ev.errorFileLabel())
 	}
 	return val, nil
 }
@@ -432,10 +429,7 @@ func (ev *Evaluator) callFunction(name string, args []Value, line, col int) (Val
 	}
 	val, err := ev.callUserFunction(fn, args, line, col)
 	if err != nil {
-		if ee, isEase := errors.AsType[*EaseError](err); isEase && ee.File == "" {
-			ee.File = ev.errorFileLabel()
-		}
-		return nil, err
+		return nil, withErrorFile(err, ev.errorFileLabel())
 	}
 	return val, nil
 }
