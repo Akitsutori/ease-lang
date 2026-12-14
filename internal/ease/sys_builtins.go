@@ -116,6 +116,31 @@ func (ev *Evaluator) execSysClock() Value {
 	return float64(time.Since(ev.startMono).Microseconds()) / 1000.0
 }
 
+func (ev *Evaluator) resolveSysRunProgram(rec *RecordValue, line, col int) (string, error) {
+	program, ok := rec.Fields["program"].(string)
+	if !ok || strings.TrimSpace(program) == "" {
+		return "", newError(
+			"RuntimeError",
+			line,
+			col,
+			ev.source,
+			"system:run requires a non-empty command.program",
+			"Set 'program = \"...\"' on your system.command record.",
+		)
+	}
+	if capErr := ev.policy.CheckRunProgram(program); capErr != nil {
+		return "", newError(
+			"RuntimeError",
+			line,
+			col,
+			ev.source,
+			capErr.Error(),
+			"Pass '--allow-run=<program>' to permit executing this program.",
+		)
+	}
+	return program, nil
+}
+
 func (ev *Evaluator) execSysRun(args []Value, line, col int) (Value, error) {
 	rec, ok := args[0].(*RecordValue)
 	if !ok || rec.TypeName != "command" {
@@ -129,16 +154,9 @@ func (ev *Evaluator) execSysRun(args []Value, line, col int) (Value, error) {
 		)
 	}
 
-	program, ok := rec.Fields["program"].(string)
-	if !ok || strings.TrimSpace(program) == "" {
-		return nil, newError(
-			"RuntimeError",
-			line,
-			col,
-			ev.source,
-			"system:run requires a non-empty command.program",
-			"Set 'program = \"...\"' on your system.command record.",
-		)
+	program, progErr := ev.resolveSysRunProgram(rec, line, col)
+	if progErr != nil {
+		return nil, progErr
 	}
 
 	rawArgs, ok := rec.Fields["args"].(*SequenceValue)
@@ -429,6 +447,16 @@ func (ev *Evaluator) execSysRemove(args []Value, line, col int) error {
 			ev.source,
 			"system:remove requires a non-empty path",
 			"Pass a valid file or directory path.",
+		)
+	}
+	if capErr := ev.policy.CheckPath(CapFSWrite, pathStr); capErr != nil {
+		return newError(
+			"RuntimeError",
+			line,
+			col,
+			ev.source,
+			capErr.Error(),
+			"Pass '--allow-write=<dir>' to permit removing this path.",
 		)
 	}
 	cleaned := filepath.Clean(pathStr)

@@ -355,6 +355,7 @@ func cmdRun(args []string) int {
 }
 
 func cmdRunWithWriters(args []string, out, errOut io.Writer) int {
+	policy, args := parseCapabilityFlags(args)
 	file := ""
 	ciMode := false
 	traceMode := false
@@ -430,6 +431,7 @@ func cmdRunWithWriters(args []string, out, errOut io.Writer) int {
 			Args:               nil,
 			SuppressStepOutput: jsonMode,
 			StepResults:        &stepResults,
+			Policy:             policy,
 		})
 	} else {
 		_, errEval = ease.EvalProgramWithOptions(string(src), file, ease.EvalOptions{
@@ -441,6 +443,7 @@ func cmdRunWithWriters(args []string, out, errOut io.Writer) int {
 			Env:                os.Environ(),
 			SuppressStepOutput: jsonMode,
 			StepResults:        &stepResults,
+			Policy:             policy,
 		})
 	}
 	if errEval != nil {
@@ -474,6 +477,7 @@ func cmdServe(args []string) int {
 }
 
 func cmdServeWithContext(parentCtx context.Context, args []string, out, errOut io.Writer) int {
+	policy, args := parseCapabilityFlags(args)
 	var file string
 	portOverride := 0
 	watchMode := false
@@ -563,6 +567,7 @@ func cmdServeWithContext(parentCtx context.Context, args []string, out, errOut i
 		Watch:        watchMode,
 		DebugEnabled: debugEnabled,
 		DebugPort:    debugPort,
+		Policy:       policy,
 		JSONLogs:     jsonMode,
 		Out:          out,
 		ErrOut:       errOut,
@@ -1077,7 +1082,8 @@ func printUsage() {
 	fmt.Println("Ease Programming Language CLI")
 	fmt.Println("")
 	fmt.Println("Usage:")
-	fmt.Println("  ease run <file.ease> [--json] [--ci] [--trace]       Run an Ease program (with optional CI/trace/JSON)")
+	fmt.Println("  ease run <file.ease> [--json] [--ci] [--trace] [--sandbox] [--allow-*]")
+	fmt.Println("                                                       Run an Ease program (with optional sandbox/capability flags)")
 	fmt.Println("  ease serve <file.ease> [--port <n>] [--watch] [--debug] [--debug-port <n>] [--json]")
 	fmt.Println("                                                       Run a persistent service with hot-reload and opt-in loopback debug port")
 	fmt.Println("  ease check <file.ease> [--json]                      Parse and type-check without executing")

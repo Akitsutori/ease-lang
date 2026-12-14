@@ -361,6 +361,7 @@ type hostState struct {
 	mixer          *Mixer
 	host           platformHost
 	headlessFrames int
+	policy         hostCapPolicy
 	stdinReader    *bufio.Reader
 	startMono      time.Time
 	ioMu           sync.Mutex
@@ -389,12 +390,14 @@ func newHostState(ctx context.Context, canvas *Canvas, mixer *Mixer, host platfo
 	if exePath, err := os.Executable(); err == nil {
 		progLabel = filepath.Base(exePath)
 	}
+	policy, _ := loadHostCapPolicyFromEnv(os.Getenv)
 	return &hostState{
 		ctx:            ctx,
 		canvas:         canvas,
 		mixer:          mixer,
 		host:           host,
 		headlessFrames: headlessFrames,
+		policy:         policy,
 		stdinReader:    bufio.NewReader(os.Stdin),
 		startMono:      time.Now(),
 		isStdoutTTY:    isTTY,

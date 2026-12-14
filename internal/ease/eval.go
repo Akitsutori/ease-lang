@@ -64,6 +64,7 @@ type Evaluator struct {
 	programEnv            []string
 	filePath              string
 	debug                 *DebugController
+	policy                CapabilityPolicy
 	startMono             time.Time
 	nowFunc               func() time.Time
 	clockFunc             func() float64
@@ -162,6 +163,10 @@ func NewEvaluatorWithInput(source string, prog *Program, in io.Reader, out io.Wr
 }
 
 func newEvaluatorWithOptions(source string, prog *Program, in io.Reader, out io.Writer, args []string, env []string, filePath string, dbg *DebugController) *Evaluator {
+	return newEvaluatorWithPolicy(source, prog, in, out, args, env, filePath, dbg, AllowAllPolicy())
+}
+
+func newEvaluatorWithPolicy(source string, prog *Program, in io.Reader, out io.Writer, args []string, env []string, filePath string, dbg *DebugController, policy CapabilityPolicy) *Evaluator {
 	if out == nil {
 		out = os.Stdout
 	}
@@ -181,6 +186,7 @@ func newEvaluatorWithOptions(source string, prog *Program, in io.Reader, out io.
 		programEnv:  slices.Clone(env),
 		filePath:    filePath,
 		debug:       dbg,
+		policy:      policy.Clone(),
 		startMono:   time.Now(),
 	}
 	if err := ev.RegisterDeclarations(prog); err != nil {
@@ -243,7 +249,7 @@ func (ev *Evaluator) registerImports(imports []*ImportDecl) error {
 				modPath = filepath.Clean(imp.Path)
 			}
 		}
-		modEv := newEvaluatorWithOptions(imp.ModuleSource, imp.ModuleProg, ev.inReader, ev.out, ev.programArgs, ev.programEnv, modPath, ev.debug)
+		modEv := newEvaluatorWithPolicy(imp.ModuleSource, imp.ModuleProg, ev.inReader, ev.out, ev.programArgs, ev.programEnv, modPath, ev.debug, ev.policy)
 		modEv.ioMu = ev.ioMu
 		modEv.rt = ev.rt
 		modEv.startMono = ev.startMono
@@ -617,6 +623,7 @@ type EvalOptions struct {
 	StepTickInterval   time.Duration
 	SuppressStepOutput bool
 	StepResults        *[]StepOutcome
+	Policy             CapabilityPolicy
 }
 
 // EvalProgramWithOptions parses and executes `source` resolved relative to `filePath` with `opts`.
@@ -664,7 +671,7 @@ func evalProgramWithEvalOptions(source string, filePath string, opts EvalOptions
 	if err != nil {
 		return nil, err
 	}
-	ev := newEvaluatorWithOptions(source, prog, opts.In, opts.Out, opts.Args, opts.Env, filePath, opts.Debug)
+	ev := newEvaluatorWithPolicy(source, prog, opts.In, opts.Out, opts.Args, opts.Env, filePath, opts.Debug, opts.Policy)
 	ev.nowFunc = opts.Now
 	ev.clockFunc = opts.Clock
 	ev.stepTTY = opts.StepTTY

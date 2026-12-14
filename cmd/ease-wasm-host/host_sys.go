@@ -46,6 +46,10 @@ func readHostLimitedLine(r *bufio.Reader, maxBytes int) (string, error) {
 }
 
 func (s *hostState) hostAsk(ctx context.Context, mod api.Module, promptPtr, promptLen uint32) uint64 {
+	if err := s.policy.checkUI("ask"); err != nil {
+		s.panicHost(err.Error())
+		return 0
+	}
 	promptText := readWasmString(mod, promptPtr, promptLen)
 	if promptText != "" {
 		if !strings.HasSuffix(promptText, " ") {
@@ -85,6 +89,9 @@ func (s *hostState) hostLoadFile(ctx context.Context, mod api.Module, pathPtr, p
 	pathStr := readWasmString(mod, pathPtr, pathLen)
 	if strings.TrimSpace(pathStr) == "" {
 		return writeLoadErr(ctx, mod, outStatusPtr, 2, "load requires a non-empty file path")
+	}
+	if err := s.policy.checkPath("fs-read", pathStr); err != nil {
+		return writeLoadErr(ctx, mod, outStatusPtr, 2, err.Error())
 	}
 	f, err := os.Open(pathStr)
 	if err != nil {
@@ -129,6 +136,10 @@ func (s *hostState) hostSaveFile(_ context.Context, mod api.Module, pathPtr, pat
 	if strings.TrimSpace(pathStr) == "" {
 		panicRuntimeError("save requires a non-empty text file path as first argument")
 	}
+	if err := s.policy.checkPath("fs-write", pathStr); err != nil {
+		s.panicHost(err.Error())
+		return
+	}
 	if mode == 1 {
 		elems := readWasmList(mod, uint32(payload))
 		buf := make([]byte, len(elems))
@@ -154,6 +165,10 @@ func (s *hostState) hostSaveFile(_ context.Context, mod api.Module, pathPtr, pat
 }
 
 func (s *hostState) hostSysArgs(ctx context.Context, mod api.Module) uint32 {
+	if err := s.policy.checkEnv("system.arguments"); err != nil {
+		s.panicHost(err.Error())
+		return 0
+	}
 	rawArgs := os.Args[1:]
 	elems := make([]uint64, len(rawArgs))
 	for i, a := range rawArgs {
@@ -166,6 +181,10 @@ func (s *hostState) hostSysArgs(ctx context.Context, mod api.Module) uint32 {
 }
 
 func (s *hostState) hostSysEnv(ctx context.Context, mod api.Module) uint32 {
+	if err := s.policy.checkEnv("system.environment"); err != nil {
+		s.panicHost(err.Error())
+		return 0
+	}
 	envMap := make(map[string]string)
 	for _, entry := range os.Environ() {
 		k, val, ok := strings.Cut(entry, "=")
@@ -260,6 +279,10 @@ func (s *hostState) hostSysRun(ctx context.Context, mod api.Module, cmdRecPtr, o
 	if strings.TrimSpace(program) == "" {
 		panicRuntimeError("system:run requires a non-empty command.program")
 	}
+	if err := s.policy.checkRunProgram(program); err != nil {
+		s.panicHost(err.Error())
+		return
+	}
 	argPtrs := readWasmList(mod, readCmdU32(mem, cmdRecPtr, 8))
 	cmdArgs := make([]string, len(argPtrs))
 	for i, ap := range argPtrs {
@@ -328,6 +351,10 @@ func (s *hostState) hostSysRemove(_ context.Context, mod api.Module, pathPtr, pa
 	trimmed := strings.TrimSpace(pathStr)
 	if trimmed == "" {
 		panicRuntimeError("system:remove requires a non-empty path")
+	}
+	if err := s.policy.checkPath("fs-write", pathStr); err != nil {
+		s.panicHost(err.Error())
+		return
 	}
 	cleaned := filepath.Clean(pathStr)
 	if pathStr == "." || pathStr == ".." || cleaned == "." || cleaned == ".." {

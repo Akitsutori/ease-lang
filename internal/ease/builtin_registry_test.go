@@ -9,9 +9,16 @@ import (
 )
 
 func TestBuiltinRegistryMetadata(t *testing.T) {
+	validCaps := map[Capability]bool{
+		CapPure: true, CapFSRead: true, CapFSWrite: true, CapNet: true,
+		CapSysExec: true, CapSysEnv: true, CapUI: true, CapMedia: true,
+	}
 	for name, spec := range builtinRegistry {
 		if spec.Arity < 0 {
 			t.Errorf("builtin %q has negative arity %d", name, spec.Arity)
+		}
+		if !validCaps[spec.Capability] {
+			t.Errorf("builtin %q has missing or invalid Capability %q", name, spec.Capability)
 		}
 		if spec.InternalHint == "" {
 			if spec.Sig == "" || spec.Desc == "" {

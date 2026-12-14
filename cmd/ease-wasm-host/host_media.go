@@ -50,6 +50,10 @@ func (s *hostState) hostPanic(_ context.Context, mod api.Module, ptr, length uin
 }
 
 func (s *hostState) hostOpenScreen(_ context.Context, mod api.Module, w, h float64, titlePtr, titleLen uint32, fps float64) {
+	if err := s.policy.checkMedia("screen:open"); err != nil {
+		s.panicHost(err.Error())
+		return
+	}
 	s.host.OpenScreen(int(math.Round(w)), int(math.Round(h)), readWasmString(mod, titlePtr, titleLen), fps, s.canvas)
 }
 
@@ -142,6 +146,10 @@ func (s *hostState) hostRandomInt(low, high int64) int64 {
 }
 
 func (s *hostState) hostPlayMelody(_ context.Context, mod api.Module, notesListPtr uint32, bpm float64, wavePtr, waveLen uint32, volume float64, isForever uint32) {
+	if err := s.policy.checkMedia("synth:play"); err != nil {
+		s.panicHost(err.Error())
+		return
+	}
 	if notesListPtr == 0 {
 		return
 	}

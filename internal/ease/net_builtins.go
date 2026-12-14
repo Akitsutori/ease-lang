@@ -30,6 +30,7 @@ const (
 )
 
 type httpCustomHeadersCtxKey struct{}
+type httpPolicyCtxKey struct{}
 
 func newHardenedHTTPClient() *http.Client {
 	var tr *http.Transport
@@ -119,6 +120,11 @@ func checkHTTPRedirect(req *http.Request, via []*http.Request) error {
 	}
 	if !isNonPublicHost(origin.URL.Hostname(), false) && isNonPublicHost(req.URL.Hostname(), true) {
 		return fmt.Errorf("refusing redirect from public host to non-public target %q", req.URL.Hostname())
+	}
+	if policy, ok := req.Context().Value(httpPolicyCtxKey{}).(CapabilityPolicy); ok && policy.Enforce {
+		if err := policy.CheckNetHost(req.URL.Hostname()); err != nil {
+			return err
+		}
 	}
 	if !sameHTTPOrigin(origin.URL, req.URL) {
 		for _, hdr := range []string{"Authorization", "Proxy-Authorization", "Cookie", "Cookie2"} {
@@ -227,6 +233,9 @@ func (ev *Evaluator) execNetServeHTTP(args []Value, line, col int) (Value, error
 	}
 	if ev.headlessNet || requests.IsClosed() || ev.rt.isAborted() {
 		return float64(0), nil
+	}
+	if capErr := ev.policy.CheckNetHost("127.0.0.1"); capErr != nil {
+		return nil, newError("RuntimeError", line, col, ev.source, capErr.Error(), "Pass '--allow-net=127.0.0.1' or '--allow-net' to permit local listeners.")
 	}
 	port = ev.rt.applyPortOverride(port)
 
@@ -415,6 +424,9 @@ func (ev *Evaluator) execNetServeTCP(args []Value, line, col int) (Value, error)
 	}
 	if ev.headlessNet || clients.IsClosed() || ev.rt.isAborted() {
 		return float64(0), nil
+	}
+	if capErr := ev.policy.CheckNetHost("127.0.0.1"); capErr != nil {
+		return nil, newError("RuntimeError", line, col, ev.source, capErr.Error(), "Pass '--allow-net=127.0.0.1' or '--allow-net' to permit local listeners.")
 	}
 	port = ev.rt.applyPortOverride(port)
 

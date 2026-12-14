@@ -1,5 +1,18 @@
 package ease
 
+type Capability string
+
+const (
+	CapPure    Capability = "pure"
+	CapFSRead  Capability = "fs-read"
+	CapFSWrite Capability = "fs-write"
+	CapNet     Capability = "net"
+	CapSysExec Capability = "sys-exec"
+	CapSysEnv  Capability = "sys-env"
+	CapUI      Capability = "ui"
+	CapMedia   Capability = "media"
+)
+
 type builtinSpec struct {
 	Arity        int
 	Sig          string
@@ -7,69 +20,70 @@ type builtinSpec struct {
 	InternalHint string
 	IsVoid       bool
 	VoidLabel    string
+	Capability   Capability
 }
 
 // builtinRegistry is the single source of truth for all Ease built-in metadata.
 var builtinRegistry = map[string]builtinSpec{
 	// Public built-ins (33)
-	"ask":      {Arity: 1, Sig: "ask <prompt>", Desc: "Read a UTF-8/NFC line from stdin and return it as `text`."},
-	"size":     {Arity: 1, Sig: "size <container_or_text>", Desc: "Return the element count of a container (`sequence`, `set`, `bag`) or rune length of `text`."},
-	"count":    {Arity: 2, Sig: "count <bag_or_seq> <item>", Desc: "Count occurrences of `<item>` in a `bag` or `sequence`."},
-	"range":    {Arity: 2, Sig: "range <start> <end>", Desc: "Build an inclusive integer `sequence<number>` from `start` to `end`."},
-	"append":   {Arity: 2, Sig: "append <seq> <item>", Desc: "Return a new `sequence` with an item appended."},
-	"concat":   {Arity: 2, Sig: "concat <seq_a> <seq_b>", Desc: "Return a new `sequence` containing all elements of `<seq_a>` followed by `<seq_b>`."},
-	"include":  {Arity: 2, Sig: "include <set_or_bag> <item>", Desc: "Return a new `set` or `bag` with `<item>` added."},
-	"exclude":  {Arity: 2, Sig: "exclude <set_or_bag> <item>", Desc: "Return a new `set` or `bag` with `<item>` removed (all copies in `set`, one copy in `bag`)."},
-	"merge":    {Arity: 2, Sig: "merge <set_or_bag_a> <set_or_bag_b>", Desc: "Return the union of two sets or the multiset sum of two bags."},
-	"insert":   {Arity: 3, Sig: "insert <map> <key> <val>", Desc: "Return a new `map` with `<key>` inserted (fails if `<key>` already exists)."},
-	"keys":     {Arity: 1, Sig: "keys <map>", Desc: "Return the keys of a `map` as a sorted `list`."},
-	"slice":    {Arity: 3, Sig: "slice <list_or_text> <start> <end>", Desc: "Return a 1-based inclusive sub-slice (clamped to `1..len`)."},
-	"split":    {Arity: 2, Sig: "split <text> <sep>", Desc: "Split `text` by separator `sep` into a `list<text>`."},
-	"join":     {Arity: 2, Sig: "join <text_list> <sep>", Desc: "Join a `list<text>` with separator `sep` into `text`."},
-	"trim":     {Arity: 1, Sig: "trim <text>", Desc: "Strip leading and trailing whitespace from `text`."},
-	"upper":    {Arity: 1, Sig: "upper <text>", Desc: "Convert `text` to uppercase."},
-	"lower":    {Arity: 1, Sig: "lower <text>", Desc: "Convert `text` to lowercase."},
-	"replace":  {Arity: 3, Sig: "replace <text> <old> <new>", Desc: "Replace all non-empty occurrences of `old` with `new`."},
-	"contains": {Arity: 2, Sig: "contains <text_or_atomic_list> <item>", Desc: "Condition checking whether `text` contains substring `item` or an atomic list (`number`, `text`, or scalar union) contains `item`."},
-	"sum":      {Arity: 1, Sig: "sum <num_list>", Desc: "Sum all numbers in a `list<number>`."},
-	"avg":      {Arity: 1, Sig: "avg <num_list>", Desc: "Compute the arithmetic mean of a non-empty `list<number>`."},
-	"sort":     {Arity: 1, Sig: "sort <list> [by <key1> [, <key2> ...]]", Desc: "Return a stably sorted copy of a list (optionally projected by one or more keys, with closed literal unions sorted in declaration order)."},
-	"abs":      {Arity: 1, Sig: "abs <number>", Desc: "Return the absolute value of a `number`."},
-	"floor":    {Arity: 1, Sig: "floor <number>", Desc: "Round a `number` down to the nearest integer."},
-	"round":    {Arity: 1, Sig: "round <number>", Desc: "Round a `number` to the nearest integer."},
-	"min":      {Arity: 2, Sig: "min <a> <b>", Desc: "Return the smaller of two numbers."},
-	"max":      {Arity: 2, Sig: "max <a> <b>", Desc: "Return the larger of two numbers."},
-	"type":     {Arity: 1, Sig: "type <value>", Desc: "Return the runtime type name of `<value>` as `text`."},
-	"fields":   {Arity: 1, Sig: "fields <record_or_map>", Desc: "Return the field/key names of a record or map as `list<text>`."},
-	"load":     {Arity: 1, Sig: "load <path> [as text|json|csv|bytes]", Desc: "Load a file (max 50 MB) in the specified format."},
-	"save":     {Arity: 2, Sig: "save <path> <data> [as text|json|csv|bytes]", Desc: "Write data to a file (`void` statement; `as <format>` required for structured/byte data).", IsVoid: true},
-	"put":      {Arity: 2, Sig: "put <inbox> <value>", Desc: "Send a value into a typed `inbox` (`void` statement).", IsVoid: true},
-	"close":    {Arity: 1, Sig: "close <inbox>", Desc: "Close an `inbox` idempotently (`void` statement).", IsVoid: true},
+	"ask":      {Arity: 1, Sig: "ask <prompt>", Desc: "Read a UTF-8/NFC line from stdin and return it as `text`.", Capability: CapUI},
+	"size":     {Arity: 1, Sig: "size <container_or_text>", Desc: "Return the element count of a container (`sequence`, `set`, `bag`) or rune length of `text`.", Capability: CapPure},
+	"count":    {Arity: 2, Sig: "count <bag_or_seq> <item>", Desc: "Count occurrences of `<item>` in a `bag` or `sequence`.", Capability: CapPure},
+	"range":    {Arity: 2, Sig: "range <start> <end>", Desc: "Build an inclusive integer `sequence<number>` from `start` to `end`.", Capability: CapPure},
+	"append":   {Arity: 2, Sig: "append <seq> <item>", Desc: "Return a new `sequence` with an item appended.", Capability: CapPure},
+	"concat":   {Arity: 2, Sig: "concat <seq_a> <seq_b>", Desc: "Return a new `sequence` containing all elements of `<seq_a>` followed by `<seq_b>`.", Capability: CapPure},
+	"include":  {Arity: 2, Sig: "include <set_or_bag> <item>", Desc: "Return a new `set` or `bag` with `<item>` added.", Capability: CapPure},
+	"exclude":  {Arity: 2, Sig: "exclude <set_or_bag> <item>", Desc: "Return a new `set` or `bag` with `<item>` removed (all copies in `set`, one copy in `bag`).", Capability: CapPure},
+	"merge":    {Arity: 2, Sig: "merge <set_or_bag_a> <set_or_bag_b>", Desc: "Return the union of two sets or the multiset sum of two bags.", Capability: CapPure},
+	"insert":   {Arity: 3, Sig: "insert <map> <key> <val>", Desc: "Return a new `map` with `<key>` inserted (fails if `<key>` already exists).", Capability: CapPure},
+	"keys":     {Arity: 1, Sig: "keys <map>", Desc: "Return the keys of a `map` as a sorted `list`.", Capability: CapPure},
+	"slice":    {Arity: 3, Sig: "slice <list_or_text> <start> <end>", Desc: "Return a 1-based inclusive sub-slice (clamped to `1..len`).", Capability: CapPure},
+	"split":    {Arity: 2, Sig: "split <text> <sep>", Desc: "Split `text` by separator `sep` into a `list<text>`.", Capability: CapPure},
+	"join":     {Arity: 2, Sig: "join <text_list> <sep>", Desc: "Join a `list<text>` with separator `sep` into `text`.", Capability: CapPure},
+	"trim":     {Arity: 1, Sig: "trim <text>", Desc: "Strip leading and trailing whitespace from `text`.", Capability: CapPure},
+	"upper":    {Arity: 1, Sig: "upper <text>", Desc: "Convert `text` to uppercase.", Capability: CapPure},
+	"lower":    {Arity: 1, Sig: "lower <text>", Desc: "Convert `text` to lowercase.", Capability: CapPure},
+	"replace":  {Arity: 3, Sig: "replace <text> <old> <new>", Desc: "Replace all non-empty occurrences of `old` with `new`.", Capability: CapPure},
+	"contains": {Arity: 2, Sig: "contains <text_or_atomic_list> <item>", Desc: "Condition checking whether `text` contains substring `item` or an atomic list (`number`, `text`, or scalar union) contains `item`.", Capability: CapPure},
+	"sum":      {Arity: 1, Sig: "sum <num_list>", Desc: "Sum all numbers in a `list<number>`.", Capability: CapPure},
+	"avg":      {Arity: 1, Sig: "avg <num_list>", Desc: "Compute the arithmetic mean of a non-empty `list<number>`.", Capability: CapPure},
+	"sort":     {Arity: 1, Sig: "sort <list> [by <key1> [, <key2> ...]]", Desc: "Return a stably sorted copy of a list (optionally projected by one or more keys, with closed literal unions sorted in declaration order).", Capability: CapPure},
+	"abs":      {Arity: 1, Sig: "abs <number>", Desc: "Return the absolute value of a `number`.", Capability: CapPure},
+	"floor":    {Arity: 1, Sig: "floor <number>", Desc: "Round a `number` down to the nearest integer.", Capability: CapPure},
+	"round":    {Arity: 1, Sig: "round <number>", Desc: "Round a `number` to the nearest integer.", Capability: CapPure},
+	"min":      {Arity: 2, Sig: "min <a> <b>", Desc: "Return the smaller of two numbers.", Capability: CapPure},
+	"max":      {Arity: 2, Sig: "max <a> <b>", Desc: "Return the larger of two numbers.", Capability: CapPure},
+	"type":     {Arity: 1, Sig: "type <value>", Desc: "Return the runtime type name of `<value>` as `text`.", Capability: CapPure},
+	"fields":   {Arity: 1, Sig: "fields <record_or_map>", Desc: "Return the field/key names of a record or map as `list<text>`.", Capability: CapPure},
+	"load":     {Arity: 1, Sig: "load <path> [as text|json|csv|bytes]", Desc: "Load a file (max 50 MB) in the specified format.", Capability: CapFSRead},
+	"save":     {Arity: 2, Sig: "save <path> <data> [as text|json|csv|bytes]", Desc: "Write data to a file (`void` statement; `as <format>` required for structured/byte data).", IsVoid: true, Capability: CapFSWrite},
+	"put":      {Arity: 2, Sig: "put <inbox> <value>", Desc: "Send a value into a typed `inbox` (`void` statement).", IsVoid: true, Capability: CapPure},
+	"close":    {Arity: 1, Sig: "close <inbox>", Desc: "Close an `inbox` idempotently (`void` statement).", IsVoid: true, Capability: CapPure},
 
 	// Internal stdlib primitives (23)
-	"http_call":      {Arity: 1, InternalHint: "network:fetch / network:send / network:request"},
-	"net_serve_http": {Arity: 2, InternalHint: "network:serve_http"},
-	"net_reply_text": {Arity: 3, InternalHint: "network:reply_text", IsVoid: true, VoidLabel: "network:reply_text"},
-	"net_reply_json": {Arity: 3, InternalHint: "network:reply_json", IsVoid: true, VoidLabel: "network:reply_json"},
-	"net_serve_tcp":  {Arity: 2, InternalHint: "network:serve_tcp"},
-	"net_send":       {Arity: 2, InternalHint: "network:tcp_send", IsVoid: true, VoidLabel: "network:tcp_send"},
-	"screen_open":    {Arity: 2, InternalHint: "screen:open", IsVoid: true, VoidLabel: "screen:open"},
-	"screen_present": {Arity: 2, InternalHint: "screen:present"},
-	"screen_clear":   {Arity: 2, InternalHint: "screen:clear", IsVoid: true, VoidLabel: "screen:clear"},
-	"screen_draw":    {Arity: 2, InternalHint: "screen:draw", IsVoid: true, VoidLabel: "screen:draw"},
-	"screen_show":    {Arity: 1, InternalHint: "screen:show"},
-	"rand_roll":      {Arity: 2, InternalHint: "random:roll"},
-	"rand_pick":      {Arity: 1, InternalHint: "random:pick"},
-	"rand_shuffle":   {Arity: 1, InternalHint: "random:shuffle"},
-	"synth_play":     {Arity: 1, InternalHint: "synth:play", IsVoid: true, VoidLabel: "synth:play"},
-	"synth_stop":     {Arity: 0, InternalHint: "synth:stop", IsVoid: true, VoidLabel: "synth:stop"},
-	"sys_args":       {Arity: 0, InternalHint: "system.arguments"},
-	"sys_env":        {Arity: 0, InternalHint: "system.environment"},
-	"sys_exit":       {Arity: 1, InternalHint: "system:exit", IsVoid: true, VoidLabel: "system:exit"},
-	"sys_remove":     {Arity: 1, InternalHint: "system:remove", IsVoid: true, VoidLabel: "system:remove"},
-	"sys_run":        {Arity: 1, InternalHint: "system:run"},
-	"sys_now":        {Arity: 0, InternalHint: "system:now"},
-	"sys_clock":      {Arity: 0, InternalHint: "system:clock"},
+	"http_call":      {Arity: 1, InternalHint: "network:fetch / network:send / network:request", Capability: CapNet},
+	"net_serve_http": {Arity: 2, InternalHint: "network:serve_http", Capability: CapNet},
+	"net_reply_text": {Arity: 3, InternalHint: "network:reply_text", IsVoid: true, VoidLabel: "network:reply_text", Capability: CapNet},
+	"net_reply_json": {Arity: 3, InternalHint: "network:reply_json", IsVoid: true, VoidLabel: "network:reply_json", Capability: CapNet},
+	"net_serve_tcp":  {Arity: 2, InternalHint: "network:serve_tcp", Capability: CapNet},
+	"net_send":       {Arity: 2, InternalHint: "network:tcp_send", IsVoid: true, VoidLabel: "network:tcp_send", Capability: CapNet},
+	"screen_open":    {Arity: 2, InternalHint: "screen:open", IsVoid: true, VoidLabel: "screen:open", Capability: CapMedia},
+	"screen_present": {Arity: 2, InternalHint: "screen:present", Capability: CapMedia},
+	"screen_clear":   {Arity: 2, InternalHint: "screen:clear", IsVoid: true, VoidLabel: "screen:clear", Capability: CapMedia},
+	"screen_draw":    {Arity: 2, InternalHint: "screen:draw", IsVoid: true, VoidLabel: "screen:draw", Capability: CapMedia},
+	"screen_show":    {Arity: 1, InternalHint: "screen:show", Capability: CapMedia},
+	"rand_roll":      {Arity: 2, InternalHint: "random:roll", Capability: CapPure},
+	"rand_pick":      {Arity: 1, InternalHint: "random:pick", Capability: CapPure},
+	"rand_shuffle":   {Arity: 1, InternalHint: "random:shuffle", Capability: CapPure},
+	"synth_play":     {Arity: 1, InternalHint: "synth:play", IsVoid: true, VoidLabel: "synth:play", Capability: CapMedia},
+	"synth_stop":     {Arity: 0, InternalHint: "synth:stop", IsVoid: true, VoidLabel: "synth:stop", Capability: CapMedia},
+	"sys_args":       {Arity: 0, InternalHint: "system.arguments", Capability: CapSysEnv},
+	"sys_env":        {Arity: 0, InternalHint: "system.environment", Capability: CapSysEnv},
+	"sys_exit":       {Arity: 1, InternalHint: "system:exit", IsVoid: true, VoidLabel: "system:exit", Capability: CapPure},
+	"sys_remove":     {Arity: 1, InternalHint: "system:remove", IsVoid: true, VoidLabel: "system:remove", Capability: CapFSWrite},
+	"sys_run":        {Arity: 1, InternalHint: "system:run", Capability: CapSysExec},
+	"sys_now":        {Arity: 0, InternalHint: "system:now", Capability: CapPure},
+	"sys_clock":      {Arity: 0, InternalHint: "system:clock", Capability: CapPure},
 }
 
 func internalBuiltinHint(name string) (string, bool) {

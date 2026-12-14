@@ -618,6 +618,7 @@ func (dc *DebugController) EvaluateInFrame(frameID int, exprText string) (DebugV
 		httpClient:     baseEv.httpClient,
 		programArgs:    baseEv.programArgs,
 		programEnv:     baseEv.programEnv,
+		policy:         baseEv.policy,
 		debug:          nil,
 	}
 	childEnv := NewEnv(frame.env)

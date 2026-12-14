@@ -27,6 +27,7 @@ type ServiceOptions struct {
 	DebugEnabled  bool
 	DebugPort     int
 	DebugToken    string
+	Policy        CapabilityPolicy
 	JSONLogs      bool
 	Out           io.Writer
 	ErrOut        io.Writer
@@ -83,7 +84,7 @@ func StartService(opts ServiceOptions) (*Service, error) {
 		return nil, err
 	}
 
-	ev := newEvaluatorWithOptions(src, prog, strings.NewReader(""), opts.Out, nil, os.Environ(), absEntry, nil)
+	ev := newEvaluatorWithPolicy(src, prog, strings.NewReader(""), opts.Out, nil, os.Environ(), absEntry, nil, opts.Policy)
 	if ev.initErr != nil {
 		ev.Close()
 		return nil, ev.initErr
@@ -743,6 +744,7 @@ func (s *Service) EvalDebugChunk(chunk string) (string, error) {
 		httpClient:     s.ev.httpClient,
 		programArgs:    s.ev.programArgs,
 		programEnv:     s.ev.programEnv,
+		policy:         s.ev.policy,
 	}
 
 	var lastVal Value

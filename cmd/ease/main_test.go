@@ -414,3 +414,44 @@ func TestCLIRunCrossModuleErrorTextAndJSON(t *testing.T) {
 		t.Fatalf("expected error.file=helper.ease and error.line=3, got: %+v", res.Error)
 	}
 }
+
+func TestParseCapabilityFlagsAndSandboxRun(t *testing.T) {
+	// Default without flags: Enforce=false (Option A).
+	pDefault, rem := parseCapabilityFlags([]string{"app.ease", "--", "--sandbox"})
+	if pDefault.Enforce || len(rem) != 3 || rem[2] != "--sandbox" {
+		t.Fatalf("unexpected default policy/remaining: %+v %v", pDefault, rem)
+	}
+
+	// Explicit --sandbox + selective allows.
+	pSand, rem := parseCapabilityFlags([]string{
+		"--sandbox", "--allow-read=./a,./b", "--allow-read=./c",
+		"--allow-write", "--allow-net=127.0.0.1", "--allow-run=go",
+		"--allow-env", "--allow-ui", "--allow-media", "app.ease",
+	})
+	if !pSand.Enforce || len(pSand.AllowRead) != 3 || !pSand.AllowAllWrite ||
+		len(pSand.AllowNet) != 1 || len(pSand.AllowRun) != 1 ||
+		!pSand.AllowEnv || !pSand.AllowUI || !pSand.AllowMedia {
+		t.Fatalf("unexpected parsed sandbox policy: %+v", pSand)
+	}
+	if len(rem) != 1 || rem[0] != "app.ease" {
+		t.Fatalf("unexpected remaining args: %v", rem)
+	}
+
+	// --allow-all disables enforcement unless --sandbox is also set.
+	pAll, _ := parseCapabilityFlags([]string{"--allow-all", "app.ease"})
+	if pAll.Enforce {
+		t.Fatalf("expected --allow-all without --sandbox to leave Enforce=false")
+	}
+
+	// End-to-end cmdRunWithWriters with --sandbox denying `load`.
+	dir := t.TempDir()
+	script := filepath.Join(dir, "deny.ease")
+	if err := os.WriteFile(script, []byte("to start\n    say load \"x.txt\"\nend\nstart\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var out, errOut bytes.Buffer
+	code := cmdRunWithWriters([]string{"--sandbox", script}, &out, &errOut)
+	if code == 0 || !strings.Contains(errOut.String(), "capability fs-read denied") {
+		t.Fatalf("expected sandboxed cmdRunWithWriters to deny load, code=%d stderr=%q", code, errOut.String())
+	}
+}

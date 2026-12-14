@@ -105,6 +105,7 @@ func (ev *Evaluator) forkWorker(outBuf io.Writer) *Evaluator {
 		httpClient:     ev.httpClient,
 		programArgs:    ev.programArgs,
 		programEnv:     ev.programEnv,
+		policy:         ev.policy,
 		startMono:      ev.startMono,
 		nowFunc:        ev.nowFunc,
 		clockFunc:      ev.clockFunc,

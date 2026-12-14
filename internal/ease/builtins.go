@@ -59,6 +59,9 @@ func readLimitedLine(r *bufio.Reader, maxBytes int) (string, error) {
 var builtinArities = buildBuiltinArities()
 
 func (ev *Evaluator) callBuiltin(name string, args []Value, line, col int) (Value, bool, error) {
+	if capErr := ev.policy.CheckBuiltin(name); capErr != nil {
+		return nil, true, newError("RuntimeError", line, col, ev.source, capErr.Error(), "Grant the required capability flag or run without '--sandbox'.")
+	}
 	var v Value
 	var err error
 	switch name {
@@ -657,6 +660,9 @@ func (ev *Evaluator) execHTTPCall(reqRec *RecordValue, line, col int) (*RecordVa
 	if parseErr != nil || !isAllowedHTTPScheme(parsedURL.Scheme) || parsedURL.Host == "" {
 		return ev.newHTTPResponseRecord(0, nil, "", "HTTP request URL must use http:// or https:// with a valid host"), nil
 	}
+	if hostErr := ev.policy.CheckNetHost(parsedURL.Hostname()); hostErr != nil {
+		return ev.newHTTPResponseRecord(0, nil, "", hostErr.Error()), nil
+	}
 	bodyText, _ := reqRec.Fields["body"].(string)
 	token, _ := reqRec.Fields["token"].(string)
 	timeoutSec := 5.0
@@ -718,6 +724,9 @@ func (ev *Evaluator) execHTTPCall(reqRec *RecordValue, line, col int) (*RecordVa
 	}
 	if len(customHeaders) > 0 {
 		httpReq = httpReq.WithContext(context.WithValue(httpReq.Context(), httpCustomHeadersCtxKey{}, customHeaders))
+	}
+	if ev.policy.Enforce {
+		httpReq = httpReq.WithContext(context.WithValue(httpReq.Context(), httpPolicyCtxKey{}, ev.policy))
 	}
 
 	client := ev.httpClient
@@ -1094,6 +1103,9 @@ func (ev *Evaluator) evalLoad(pathStr, mode string, line, col int) (Value, error
 	if strings.TrimSpace(pathStr) == "" {
 		return nil, newError("RuntimeError", line, col, ev.source, "load requires a non-empty file path", "Example: load \"./notes.txt\"")
 	}
+	if capErr := ev.policy.CheckPath(CapFSRead, pathStr); capErr != nil {
+		return nil, newError("RuntimeError", line, col, ev.source, capErr.Error(), "Pass '--allow-read=<dir>' to permit reading this path.")
+	}
 	f, err := os.Open(pathStr)
 	if err != nil {
 		return nil, &loadIOError{err: newError("RuntimeError", line, col, ev.source, fmt.Sprintf("Failed to read file %q: %v", pathStr, err), "Check that the file path exists and is readable.")}
@@ -1202,6 +1214,9 @@ func (ev *Evaluator) parseCSVText(text, sourceLabel string, line, col int) (*Seq
 func (ev *Evaluator) evalSave(pathStr string, data Value, format string, env *Env, line, col int) error {
 	if strings.TrimSpace(pathStr) == "" {
 		return newError("TypeError", line, col, ev.source, "save requires a non-empty text file path as first argument", "Example: save \"./out.txt\" content")
+	}
+	if capErr := ev.policy.CheckPath(CapFSWrite, pathStr); capErr != nil {
+		return newError("RuntimeError", line, col, ev.source, capErr.Error(), "Pass '--allow-write=<dir>' to permit writing this path.")
 	}
 	switch format {
 	case "", "text":
