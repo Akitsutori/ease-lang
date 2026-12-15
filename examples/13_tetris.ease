@@ -2,8 +2,7 @@ import screen
 import random
 import synth
 
-# Arcade Tetris in pure Ease — native desktop & browser WASM.
-def piece_kind = "I" | "O" | "T" | "S" | "Z" | "J" | "L"
+# Arcade Tetris in pure Ease — Grid-Algebra edition (native desktop & browser WASM).
 def pos_status = "valid" | "blocked"
 def hit_state = "hit" | "none"
 def game_status = "playing" | "paused" | "over"
@@ -11,27 +10,56 @@ def audio_mode = "on" | "muted"
 def player_action = "none" | "left" | "right" | "rotate" | "soft_drop" | "drop" | "pause" | "mute" | "restart"
 def sound_event = "none" | "rotated" | "locked" | "line" | "tetris" | "over"
 
-def piece_spec
-    kind   = piece_kind
-    color  = "#06b6d4"
-    cx     = 5
-    cy     = 2
-    coords = sequence of number
+def piece_colors = sequence "#06b6d4", "#eab308", "#a855f7", "#22c55e", "#ef4444", "#3b82f6", "#f97316"
+
+def shape_I = grid of number
+    0, 0, 0, 0
+    1, 1, 1, 1
+    0, 0, 0, 0
+    0, 0, 0, 0
 end
 
-def block
-    col   = 0
-    row   = 0
-    color = "#06b6d4"
+def shape_O = grid of number
+    2, 2
+    2, 2
+end
+
+def shape_T = grid of number
+    0, 3, 0
+    3, 3, 3
+    0, 0, 0
+end
+
+def shape_S = grid of number
+    0, 4, 4
+    4, 4, 0
+    0, 0, 0
+end
+
+def shape_Z = grid of number
+    5, 5, 0
+    0, 5, 5
+    0, 0, 0
+end
+
+def shape_J = grid of number
+    6, 0, 0
+    6, 6, 6
+    0, 0, 0
+end
+
+def shape_L = grid of number
+    0, 0, 7
+    7, 7, 7
+    0, 0, 0
 end
 
 def tetris_world
-    active     = sequence of block
-    board      = grid width 10 height 20 of ""
-    spec       = piece_spec
-    next_spec  = piece_spec
-    cx         = 5
-    cy         = 2
+    well       = grid width 10 height 20 of 0
+    shape      = grid width 3 height 3 of 0
+    next_shape = grid width 3 height 3 of 0
+    px         = 3
+    py         = 0
     score      = 0
     lines      = 0
     level      = 1
@@ -42,16 +70,6 @@ def tetris_world
     last_event = sound_event
 end
 
-def piece_catalog = sequence of piece_spec with
-    kind = "I", color = "#06b6d4", cx = 5.5, cy = 1.5, coords = (sequence 4, 1, 5, 1, 6, 1, 7, 1)
-    kind = "O", color = "#eab308", cx = 5.5, cy = 1.5, coords = (sequence 5, 1, 6, 1, 5, 2, 6, 2)
-    kind = "T", color = "#a855f7", cx = 5,   cy = 2,   coords = (sequence 5, 1, 4, 2, 5, 2, 6, 2)
-    kind = "S", color = "#22c55e", cx = 5,   cy = 2,   coords = (sequence 5, 1, 6, 1, 4, 2, 5, 2)
-    kind = "Z", color = "#ef4444", cx = 5,   cy = 2,   coords = (sequence 4, 1, 5, 1, 5, 2, 6, 2)
-    kind = "J", color = "#3b82f6", cx = 5,   cy = 2,   coords = (sequence 4, 1, 4, 2, 5, 2, 6, 2)
-    kind = "L", color = "#f97316", cx = 5,   cy = 2,   coords = (sequence 6, 1, 4, 2, 5, 2, 6, 2)
-end
-
 def korobeiniki_part_a = "E5/4 B4/8 C5/8 D5/4 C5/8 B4/8 A4/4 A4/8 C5/8 E5/4 D5/8 C5/8 B4/4 B4/8 C5/8 D5/4 E5/4 C5/4 A4/4 A4/2 REST/8 D5/4 F5/8 A5/4 G5/8 F5/8 E5/4 REST/8 C5/8 E5/4 D5/8 C5/8 B4/4 B4/8 C5/8 D5/4 E5/4 C5/4 A4/4 A4/2"
 def korobeiniki_bgm = synth.melody with notes = split "{korobeiniki_part_a} {korobeiniki_part_a} E4/2 C4/2 D4/2 B3/2 C4/2 A3/2 G#3/2 B3/4 REST/4 E4/2 C4/2 D4/2 B3/2 C4/4 E4/4 A4/2 G#4/2 REST/2" " ", bpm = 148, wave = "square", volume = 18, repeat = "forever"
 def sfx_rot = synth.melody with notes = (sequence "E5/32"), bpm = 240, wave = "triangle", volume = 45
@@ -60,10 +78,19 @@ def sfx_line = synth.melody with notes = (sequence "C5/16", "E5/16", "G5/16"), b
 def sfx_tet = synth.melody with notes = (sequence "C5/16", "E5/16", "G5/16", "C6/8"), bpm = 200, wave = "triangle", volume = 70
 def sfx_over = synth.melody with notes = (sequence "G4/8", "E4/8", "C4/4"), bpm = 160, wave = "triangle", volume = 65
 
-to spawn_blocks sp returns sequence of block
-    c = sp.coords
-    out = loop over (sequence 1, 3, 5, 7) -> block with col = get c it, row = get c (it + 1), color = sp.color
-    -> out
+to pick_shape returns grid of number
+    n = random:roll 1 7
+    if n is 1 -> shape_I
+    if n is 2 -> shape_O
+    if n is 3 -> shape_T
+    if n is 4 -> shape_S
+    if n is 5 -> shape_Z
+    if n is 6 -> shape_J
+    -> shape_L
+end
+
+to spawn_px shape returns number
+    -> floor ((10 - shape.width) / 2)
 end
 
 to key_hit held_keys prev k returns hit_state
@@ -81,65 +108,54 @@ to toggle_audio a returns audio_mode
     -> "on"
 end
 
-to valid_pos cand board returns pos_status
-    loop over cand
-        c = it.col
-        r = it.row
-        if c < 1 or c > 10 or r < -1 or r > 20 -> "blocked"
-        if r >= 1 and (get board c r) is not "" -> "blocked"
-    end
+to project_piece well shape px py returns grid of number
+    layer = loop over well -> get shape (it.x - px) (it.y - py) or 0
+    -> layer
+end
+
+to rotate_shape shape returns grid of number
+    if shape.width is 2 -> shape
+    rot = loop over shape -> get shape it.y (shape.width + 1 - it.x)
+    -> rot
+end
+
+to valid_pos well shape px py returns pos_status
+    layer = project_piece well shape px py
+    if sum layer < sum shape -> "blocked"
+    if any (well * layer) where it.value > 0 -> "blocked"
     -> "valid"
 end
 
-to ghost_blocks w returns sequence of block
-    cur = w.active
+to ghost_py w returns number
+    cur_y = w.py
     loop over range 1 22
-        nxt = update cur with row = it.row + 1
-        if valid_pos nxt w.board is "blocked" -> stop
-        cur = nxt
+        if valid_pos w.well w.shape w.px (cur_y + 1) is "blocked" -> stop
+        cur_y = cur_y + 1
     end
-    -> cur
+    -> cur_y
 end
 
-to place_piece board piece returns grid of text
-    cur = board
-    loop over piece
-        if it.col >= 1 and it.col <= 10 and it.row >= 1 and it.row <= 20
-            cur = update cur it.col it.row it.color
-        end
-    end
-    -> cur
+to row_open well r returns number
+    if any (range 1 10) where (get well it r) is 0 -> 1
+    -> 0
 end
 
-to clear_full_lines board returns grid of text
-    out = grid width 10 height 20 of ""
-    write_r = 20
-    loop over range 1 20
-        r = 21 - it
-        if any (range 1 10) where (get board it r) is ""
-            loop over range 1 10
-                c = it
-                val = get board c r
-                if val is not ""
-                    out = update out c write_r val
-                end
-            end
-            write_r = write_r - 1
-        end
-    end
+to clear_full_lines well returns grid of number
+    kept = filter (range 1 20) where (row_open well it) is 1
+    shift = 20 - (size kept)
+    out = loop over well -> get well it.x (get kept (it.y - shift) or 0) or 0
     -> out
 end
 
 to init_world audio returns tetris_world
-    s1 = random:pick piece_catalog
-    s2 = random:pick piece_catalog
+    s1 = pick_shape
+    s2 = pick_shape
     -> tetris_world with
-        active = spawn_blocks s1
-        board = grid width 10 height 20 of ""
-        spec = s1
-        next_spec = s2
-        cx = s1.cx
-        cy = s1.cy
+        well = grid width 10 height 20 of 0
+        shape = s1
+        next_shape = s2
+        px = spawn_px s1
+        py = 0
         audio = audio
     end
 end
@@ -163,28 +179,23 @@ to tick_move_cd held_keys w returns tetris_world
 end
 
 to shift_piece w dx returns tetris_world
-    cand = update w.active with col = it.col + dx
-    if valid_pos cand w.board is "blocked" -> w with move_cd = 7
-    -> w with active = cand, cx = w.cx + dx, move_cd = 7
+    if valid_pos w.well w.shape (w.px + dx) w.py is "blocked" -> w with move_cd = 7
+    -> w with px = w.px + dx, move_cd = 7
 end
 
 to rotate_piece w returns tetris_world
-    if w.spec.kind is "O" -> w
-    rot = update w.active with
-        col = w.cx - (it.row - w.cy)
-        row = w.cy + (it.col - w.cx)
-    end
+    if w.shape.width is 2 -> w
+    rot = rotate_shape w.shape
     kx = sequence 0, -1, 1, -2, 2, 0
     ky = sequence 0, 0, 0, 0, 0, -1
     loop over range 1 6
         dx_k = get kx it
         dy_k = get ky it
-        cand = update rot with col = it.col + dx_k, row = it.row + dy_k
-        if valid_pos cand w.board is "valid"
+        if valid_pos w.well rot (w.px + dx_k) (w.py + dy_k) is "valid"
             -> w with
-                active = cand
-                cx = w.cx + dx_k
-                cy = w.cy + dy_k
+                shape = rot
+                px = w.px + dx_k
+                py = w.py + dy_k
                 last_event = "rotated"
             end
         end
@@ -192,19 +203,22 @@ to rotate_piece w returns tetris_world
     -> w
 end
 
-to lock_and_spawn w piece bonus returns tetris_world
-    merged = place_piece w.board piece
+to lock_and_spawn w drop_py bonus returns tetris_world
+    merged = w.well + (project_piece w.well w.shape w.px drop_py)
     after = clear_full_lines merged
-    cleared = round (((count after "") - (count merged "")) / 10)
+    cleared = round (((count after 0) - (count merged 0)) / 10)
     nl = w.lines + cleared
     pts = bonus + ((get (sequence 0, 100, 300, 500, 800) (cleared + 1)) * w.level)
     evt = (get (sequence "locked", "line", "line", "line", "tetris") (cleared + 1)) as sound_event
-    nxt = spawn_blocks w.next_spec
+    nxt = w.next_shape
+    npx = spawn_px nxt
     lvl = 1 + (floor (nl / 10))
-    if valid_pos nxt after is "blocked"
+    if valid_pos after nxt npx 0 is "blocked"
         -> w with
-            active = nxt
-            board = after
+            well = after
+            shape = nxt
+            px = npx
+            py = 0
             score = w.score + pts
             lines = nl
             level = lvl
@@ -213,12 +227,11 @@ to lock_and_spawn w piece bonus returns tetris_world
         end
     end
     -> w with
-        active = nxt
-        board = after
-        spec = w.next_spec
-        next_spec = random:pick piece_catalog
-        cx = w.next_spec.cx
-        cy = w.next_spec.cy
+        well = after
+        shape = nxt
+        next_shape = pick_shape
+        px = npx
+        py = 0
         score = w.score + pts
         lines = nl
         level = lvl
@@ -228,22 +241,20 @@ to lock_and_spawn w piece bonus returns tetris_world
 end
 
 to hard_drop w returns tetris_world
-    dropped = ghost_blocks w
-    bonus = ((first dropped).row - (first w.active).row) * 2
-    -> lock_and_spawn w dropped bonus
+    drop_py = ghost_py w
+    bonus = (drop_py - w.py) * 2
+    -> lock_and_spawn w drop_py bonus
 end
 
 to step_fall w soft_pts returns tetris_world
-    nxt = update w.active with row = it.row + 1
-    if valid_pos nxt w.board is "valid"
+    if valid_pos w.well w.shape w.px (w.py + 1) is "valid"
         -> w with
-            active = nxt
-            cy = w.cy + 1
+            py = w.py + 1
             score = w.score + soft_pts
             grav_cd = 0
         end
     end
-    -> lock_and_spawn w w.active 0
+    -> lock_and_spawn w w.py 0
 end
 
 to handle_action w action returns tetris_world
@@ -295,10 +306,6 @@ to cell_rect col row color inset returns screen.box
     end
 end
 
-to cell_box b inset returns screen.box
-    -> cell_rect b.col b.row b.color inset
-end
-
 to draw_game win w
     screen:clear win "#0f172a"
     screen:draw win (sequence of screen.box with
@@ -312,17 +319,21 @@ to draw_game win w
     screen:draw win (loop over range 1 19 -> screen.line with x1 = 24, y1 = 52 + (it * 28), x2 = 304, y2 = 52 + (it * 28), width = 1, color = "#1e293b")
     screen:draw win (loop over range 1 9 -> screen.line with x1 = 24 + (it * 28), y1 = 52, x2 = 24 + (it * 28), y2 = 612, width = 1, color = "#1e293b")
     if w.status is "playing"
-        screen:draw win (loop over (filter (ghost_blocks w) where it.row >= 1) -> (cell_box it 2) with style = "outline", stroke = 2)
+        g_layer = project_piece w.well w.shape w.px (ghost_py w)
+        screen:draw win (loop over (filter g_layer where it.value > 0) -> (cell_rect it.x it.y (get piece_colors it.value) 2) with style = "outline", stroke = 2)
     end
-    placed = filter w.board where it.value is not ""
-    screen:draw win (loop over placed -> cell_rect it.x it.y it.value 1)
-    screen:draw win (loop over (filter w.active where it.row >= 1) -> cell_box it 1)
-    screen:draw win (loop over spawn_blocks w.next_spec -> screen.box with
-        x = 372 + ((it.col - 4) * 22)
-        y = 98 + ((it.row - 1) * 22)
+    scene = w.well
+    if w.status is not "over"
+        scene = w.well + (project_piece w.well w.shape w.px w.py)
+    end
+    screen:draw win (loop over (filter scene where it.value > 0) -> cell_rect it.x it.y (get piece_colors it.value) 1)
+    nx_off = 372 + ((4 - w.next_shape.width) * 11)
+    screen:draw win (loop over (filter w.next_shape where it.value > 0) -> screen.box with
+        x = nx_off + ((it.x - 1) * 22)
+        y = 98 + ((it.y - 1) * 22)
         width = 20
         height = 20
-        color = it.color
+        color = get piece_colors it.value
     end)
     screen:draw win (sequence of screen.label with
         x = 24, y = 16, content = "EASE TETRIS   60 FPS", size = 22, color = "#06b6d4"
@@ -367,32 +378,37 @@ to run_tetris
     synth:stop
 end
 
-test "tetris pure intent/action: rotation wall-kick and multi-line clear"
-    t = get piece_catalog 3
+test "tetris grid algebra: matrix rotation, wall-kick, hadamard collision and line clear"
+    r1 = rotate_shape shape_T
     w0 = tetris_world with
-        active = (update (spawn_blocks t) with col = it.col - 3, row = it.row + 2)
-        board = grid width 10 height 20 of ""
-        spec = t
-        next_spec = t
-        cx = 2
-        cy = 4
+        well = grid width 10 height 20 of 0
+        shape = r1
+        next_shape = shape_T
+        px = -1
+        py = 2
     end
+    expect valid_pos w0.well shape_T -1 2 is "blocked"
     w1 = handle_action w0 "rotate"
-    expect size w1.active is 4
-    expect w1.cx >= 2
+    expect w1.px >= 0
     expect w1.last_event is "rotated"
-    board = grid width 10 height 20 of ""
+    expect sum w1.shape is sum shape_T
+    well = grid width 10 height 20 of 0
     loop over range 1 10
-        board = update board it 19 "#06b6d4"
-        board = update board it 20 "#eab308"
+        well = update well it 19 1
+        well = update well it 20 2
     end
-    board = update board 5 18 "#a855f7"
-    after = clear_full_lines board
+    well = update well 5 18 3
+    expect valid_pos well shape_T 3 17 is "blocked"
+    after = clear_full_lines well
     expect after is grid
-    expect count after "" is 199
-    expect get after 5 20 is "#a855f7"
-    expect get after 5 18 is ""
-    expect size (ghost_blocks (w1 with board = after)) is 4
+    expect count after 0 is 199
+    expect get after 5 20 is 3
+    expect get after 5 18 is 0
+    gy = ghost_py (w1 with well = after, px = 3, py = 0)
+    expect gy > 10
+    w2 = lock_and_spawn (w1 with well = well, px = 0, py = 15) 15 0
+    expect w2.lines is 2
+    expect w2.last_event is "line"
 end
 
 run_tetris
