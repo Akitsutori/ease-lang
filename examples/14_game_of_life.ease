@@ -109,7 +109,7 @@ end
 # 3. Erst 0-Matrix anlegen, dann gezielt die lebenden Positionen setzen!
 to place_cells board live_cells returns grid of number
     next = board
-    for each in live_cells
+    loop over live_cells
         next = update next it.x it.y 1
     end
     -> next
@@ -126,7 +126,7 @@ end
 
 to build_pulsar w h cx cy returns grid of number
     board = grid width w height h of 0
-    for each in pulsar_quadrant
+    loop over pulsar_quadrant
         board = update board (cx + it.x) (cy + it.y) 1
         board = update board (cx - it.x) (cy + it.y) 1
         board = update board (cx + it.x) (cy - it.y) 1
@@ -161,7 +161,7 @@ to next_cell_state alive neighbors returns number
 end
 
 to step_generation g returns grid of number
-    next = for each in g -> next_cell_state it.value (count_neighbors g it.x it.y)
+    next = loop over g -> next_cell_state it.value (count_neighbors g it.x it.y)
     -> next
 end
 
@@ -212,7 +212,7 @@ end
 to draw_life win w
     alive_count = count w.cells 1
     live_cells  = filter w.cells where it.value is 1
-    boxes = for each in live_cells -> screen.box with
+    boxes = loop over live_cells -> screen.box with
         x      = board_x + ((it.x - 1) * cell_px)
         y      = board_y + ((it.y - 1) * cell_px)
         width  = cell_px - 1

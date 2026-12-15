@@ -115,7 +115,7 @@ def task
 end
 
 to double_all xs returns sequence of number
-    out = for each in xs -> it * 2
+    out = loop over xs -> it * 2
     -> out
 end
 
@@ -173,14 +173,14 @@ test "Milestone 1 end-to-end semantics"
     expect size matrix is 2
     expect get (get matrix 2) 2 is 4
 
-    # 5. for each in (block + projection) and swarm for each in
+    # 5. loop over (block + projection) and swarm over
     expect double_all nums is sequence 20, 40, 60
     sum_acc = 0
-    for each in nums
+    loop over nums
         sum_acc = sum_acc + it * it.index
     end
     expect sum_acc is 140
-    par = swarm for each in nums -> it + 1
+    par = swarm over nums -> it + 1
     expect par is sequence 11, 21, 31
 
     # 6. pure infinite loop ... end with -> stop
@@ -736,13 +736,13 @@ say g + g2
 		}
 	})
 
-	t.Run("for each in grid it.x it.y it.value", func(t *testing.T) {
+	t.Run("loop over grid it.x it.y it.value", func(t *testing.T) {
 		src := `
 g = grid of number
   7, 8
   9, 10
 end
-for each in g
+loop over g
   say "({it.x},{it.y})={it.value}"
 end
 `
@@ -765,7 +765,7 @@ g = grid of number
   1, 2, 3
   4, 5, 6
 end
-doubled = for each in g -> it.value * 2
+doubled = loop over g -> it.value * 2
 say doubled
 say doubled.width
 say doubled.height
@@ -791,7 +791,7 @@ g = grid of number
 end
 diag = filter g where it.x is it.y
 say size diag
-for each in diag
+loop over diag
   say "{it.x},{it.y}:{it.value}"
 end
 `
@@ -855,13 +855,13 @@ end
 		}
 	})
 
-	t.Run("swarm for each in grid returns grid", func(t *testing.T) {
+	t.Run("swarm over grid returns grid", func(t *testing.T) {
 		src := `
 g = grid of number
   1, 2
   3, 4
 end
-result = swarm for each in g -> it.value * 10
+result = swarm over g -> it.value * 10
 say result
 say result.width
 say result.height
@@ -884,12 +884,12 @@ say result.height
 to my_sum items returns number
   total = 0
   if items is grid
-    for each in items
+    loop over items
       total = total + it.value
     end
   end
   if items is sequence
-    for each in items
+    loop over items
       total = total + it
     end
   end
@@ -988,7 +988,7 @@ func TestGridM43Errors(t *testing.T) {
 		},
 		{
 			name: ".index on grid cell rejected with hint",
-			src:  "g = grid width 2 height 2 of 0\nfor each in g\n  say it.index\nend\n",
+			src:  "g = grid width 2 height 2 of 0\nloop over g\n  say it.index\nend\n",
 			want: "TypeError",
 		},
 		{
@@ -1011,12 +1011,12 @@ say bad_age '{}'
 			src: `to my_sum items returns number
   total = 0
   if items is grid
-    for each in items
+    loop over items
       total = total + it.value
     end
   end
   if items is sequence
-    for each in items
+    loop over items
       total = total + it
     end
   end

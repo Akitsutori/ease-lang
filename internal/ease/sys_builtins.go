@@ -559,8 +559,8 @@ func (ev *Evaluator) builtinSysExit(args []Value, line, col int) error {
 			line,
 			col,
 			ev.source,
-			"'system:exit' cannot be used inside 'swarm loop'",
-			"Return an outcome union/record from 'swarm loop' and call 'system:exit' at the top level.",
+			"'system:exit' cannot be used inside 'swarm over'",
+			"Return an outcome union/record from 'swarm over' and call 'system:exit' at the top level.",
 		)
 	}
 	switch val := args[0].(type) {

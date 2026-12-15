@@ -3,5 +3,5 @@ to run_case
     m = map of number by text with
         "a" -> 1
     end
-    xs = for each in m -> it.index
+    xs = loop over m -> it.index
 end

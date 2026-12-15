@@ -36,8 +36,8 @@ test "sets_and_bags"
 
     bumped_tags = update tags_set where it.name is "alpha" with score = 10
     filtered_bag = filter b_merged where it >= 4
-    projected_from_set = for each in s1 -> it * 2
-    swarm_from_bag = swarm for each in (bag 1, 2, 2) -> it + 10
+    projected_from_set = loop over s1 -> it * 2
+    swarm_from_bag = swarm over (bag 1, 2, 2) -> it + 10
     as_set_val = (sequence 5, 5, 6) as set
     as_bag_val = (sequence 5, 5, 6) as bag
     sorted_set = sort s1

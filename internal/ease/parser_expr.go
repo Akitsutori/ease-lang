@@ -639,7 +639,7 @@ func (p *Parser) isCallArgBoundary() bool {
 	switch p.current().Type {
 	case TOK_NEWLINE, TOK_EOF, TOK_END, TOK_ELSE, TOK_ARROW, TOK_RPAREN, TOK_COMMA,
 		TOK_IS, TOK_AND, TOK_OR, TOK_LT, TOK_LTE, TOK_GT, TOK_GTE,
-		TOK_PLUS, TOK_STAR, TOK_SLASH, TOK_MOD, TOK_ASSIGN, TOK_AS, TOK_WITH, TOK_WHERE, TOK_IN:
+		TOK_PLUS, TOK_STAR, TOK_SLASH, TOK_MOD, TOK_ASSIGN, TOK_AS, TOK_WITH, TOK_WHERE, TOK_OVER:
 		return true
 	default:
 		return false
@@ -1082,6 +1082,16 @@ func (p *Parser) parsePrimary() (Expr, error) {
 				"Use '<value> as json' or 'save <path> <value> as json' instead.",
 			)
 		}
+		if tok.Lexeme == "for" && (p.peekNext().Lexeme == "each" || (p.peekNext().Type == TOK_IDENT && p.pos+2 < len(p.tokens) && p.tokens[p.pos+2].Lexeme == "in")) {
+			return nil, newError(
+				"SyntaxError",
+				tok.Line,
+				tok.Col,
+				p.source,
+				"'for' loops were removed; use 'loop over' instead",
+				"Write: loop over <iterable> -> <expr> for inline projections.",
+			)
+		}
 		if tok.Lexeme == "at" {
 			parenDepth := 0
 			for k := p.pos + 1; k < len(p.tokens); k++ {
@@ -1096,7 +1106,7 @@ func (p *Parser) parsePrimary() (Expr, error) {
 						break
 					}
 					parenDepth--
-				} else if parenDepth == 0 && t.Type == TOK_IN {
+				} else if parenDepth == 0 && t.Type == TOK_IDENT && t.Lexeme == "in" {
 					return nil, newError(
 						"SyntaxError",
 						tok.Line,
@@ -1193,26 +1203,17 @@ func (p *Parser) parsePrimary() (Expr, error) {
 	case TOK_MATCH:
 		return p.parseMatchExpr()
 	case TOK_LOOP:
-		return nil, newError(
-			"SyntaxError",
-			tok.Line,
-			tok.Col,
-			p.source,
-			"'loop' is exclusively an infinite loop statement, not an expression",
-			"Use 'for each in <sequence> -> <expr>' for inline projections.",
-		)
-	case TOK_FOR:
 		if p.inCallArg {
 			return nil, newError(
 				"SyntaxError",
 				tok.Line,
 				tok.Col,
 				p.source,
-				"Wrap 'for each in <seq> -> <expr>' in parentheses or assign it to a variable first",
-				"Write e.g. 'sum (for each in xs -> it * 2)' or 'ys = for each in xs -> it * 2'.",
+				"Wrap 'loop over <seq> -> <expr>' in parentheses or assign it to a variable first",
+				"Write e.g. 'sum (loop over xs -> it * 2)' or 'ys = loop over xs -> it * 2'.",
 			)
 		}
-		return p.parseForProjectExpr()
+		return p.parseLoopProjectExpr()
 	case TOK_SWARM:
 		if p.inCallArg {
 			return nil, newError(
@@ -1220,8 +1221,8 @@ func (p *Parser) parsePrimary() (Expr, error) {
 				tok.Line,
 				tok.Col,
 				p.source,
-				"Wrap 'swarm for each in ... -> <expr>' in parentheses or assign it to a variable first",
-				"Write e.g. 'sum (swarm for each in ... -> <expr>)' or 'items = swarm for each in ... -> <expr>'.",
+				"Wrap 'swarm over <seq> -> <expr>' in parentheses or assign it to a variable first",
+				"Write e.g. 'sum (swarm over xs -> <expr>)' or 'items = swarm over xs -> <expr>'.",
 			)
 		}
 		return p.parseSwarmLoopExpr()
@@ -1310,7 +1311,8 @@ func (p *Parser) parseLookupExpr() (Expr, error) {
 
 	startTok := p.advance() // consume `first`, `last`, or `get`
 	kind := startTok.Lexeme
-	if (kind == "first" || kind == "last") && p.check(TOK_IN) {
+	if (kind == "first" || kind == "last") && p.check(TOK_IDENT) && p.current().Lexeme == "in" &&
+		p.peekNext().Type != TOK_NEWLINE && p.peekNext().Type != TOK_EOF && p.peekNext().Type != TOK_RPAREN {
 		inTok := p.current()
 		return nil, newError(
 			"SyntaxError",
@@ -1677,7 +1679,7 @@ func isMapBlockEntryStart(tokens []Token, idx int) bool {
 	switch first.Type {
 	case TOK_EOF, TOK_END, TOK_ELSE, TOK_ARROW,
 		TOK_TO, TOK_DEF, TOK_TEST, TOK_STEP, TOK_IMPORT,
-		TOK_SAY, TOK_LOOP, TOK_FOR, TOK_SWARM,
+		TOK_SAY, TOK_LOOP, TOK_SWARM,
 		TOK_IF, TOK_EXPECT, TOK_MATCH, TOK_SPAWN, TOK_TAKE:
 		return false
 	}
@@ -1926,14 +1928,24 @@ func (p *Parser) parseCallArgs(callee string, arity int) ([]Expr, error) {
 	return args, nil
 }
 
-func (p *Parser) parseForProjectExpr() (Expr, error) {
+func (p *Parser) parseLoopProjectExpr() (Expr, error) {
 	if err := p.enterDepth(); err != nil {
 		return nil, err
 	}
 	defer p.exitDepth()
 
-	forTok := p.advance() // consume `for`
-	iterExpr, err := p.parseForEachHeader("for", forTok)
+	loopTok := p.advance() // consume `loop`
+	if p.check(TOK_NEWLINE) || p.check(TOK_EOF) {
+		return nil, newError(
+			"SyntaxError",
+			loopTok.Line,
+			loopTok.Col,
+			p.source,
+			"'loop ... end' is a loop statement, not an expression",
+			"Use 'loop over <iterable> -> <expr>' for inline projections.",
+		)
+	}
+	iterExpr, err := p.parseOverIterable("loop", loopTok)
 	if err != nil {
 		return nil, err
 	}
@@ -1946,8 +1958,8 @@ func (p *Parser) parseForProjectExpr() (Expr, error) {
 			tok.Line,
 			tok.Col,
 			p.source,
-			"Expected '-> <expr>' after 'for each in' iterable in expression",
-			"Inline projection syntax: for each in <seq_or_range> -> <expr> (no 'end'). Use 'for each in <seq> ... end' on its own line for multi-line iterations.",
+			"Expected '-> <expr>' after 'loop over' iterable in expression",
+			"Inline projection syntax: loop over <seq_or_range> -> <expr> (no 'end'). Use 'loop over <seq> ... end' on its own line for multi-line iterations.",
 		)
 	}
 	prevArrowLine, err := p.enterArrowLine(arrowTok)
@@ -1962,7 +1974,7 @@ func (p *Parser) parseForProjectExpr() (Expr, error) {
 			tok.Line,
 			tok.Col,
 			p.source,
-			"Single-line projection 'for each in ... -> <expr>' cannot span multiple lines or end with 'end'",
+			"Single-line projection 'loop over ... -> <expr>' cannot span multiple lines or end with 'end'",
 			"Put the expression on the same line right after '->' (with no 'end'), or extract multi-line element logic into a 'to' function.",
 		)
 	}

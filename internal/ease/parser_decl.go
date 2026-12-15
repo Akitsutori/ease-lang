@@ -36,12 +36,9 @@ func (p *Parser) collectSignatures(seen map[string]bool, activeStack []string, e
 			if !p.hasArrowBeforeLineEnd(i + 1) {
 				blockDepth++
 			}
-		case TOK_MATCH, TOK_TEST, TOK_TAKE, TOK_LOOP:
+		case TOK_MATCH, TOK_TEST, TOK_TAKE:
 			blockDepth++
-		case TOK_FOR:
-			if i > 0 && p.tokens[i-1].Type == TOK_SWARM {
-				break
-			}
+		case TOK_LOOP:
 			if !p.hasArrowBeforeLineEnd(i + 1) {
 				blockDepth++
 			}
@@ -1342,7 +1339,7 @@ func (p *Parser) parseStepBlock() (*StepBlock, error) {
 
 func (p *Parser) parseTestItem() (Stmt, error) {
 	switch p.current().Type {
-	case TOK_LOOP, TOK_FOR, TOK_SAY, TOK_SPAWN, TOK_TAKE:
+	case TOK_LOOP, TOK_SAY, TOK_SPAWN, TOK_TAKE:
 		return p.parseStmt()
 	case TOK_IF:
 		tok := p.current()

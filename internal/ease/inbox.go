@@ -697,8 +697,8 @@ func (ev *Evaluator) execSpawnStmt(s *SpawnStmt, env *Env) (Value, *reportSignal
 			s.Line,
 			s.Col,
 			ev.source,
-			"'spawn' cannot be used inside 'swarm loop'; 'swarm loop' already runs iterations in parallel",
-			"Move 'spawn' outside 'swarm loop' or use top-level inbox pipelines.",
+			"'spawn' cannot be used inside 'swarm over'; 'swarm over' already runs iterations in parallel",
+			"Move 'spawn' outside 'swarm over' or use top-level inbox pipelines.",
 		)
 	}
 	args := make([]Value, len(s.Call.Args))

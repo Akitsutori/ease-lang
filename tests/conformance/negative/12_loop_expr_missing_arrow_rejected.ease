@@ -1,6 +1,6 @@
-# expect: SyntaxError: Expected '-> <expr>' after 'for each in'
+# expect: SyntaxError: Expected '-> <expr>' after 'loop over'
 to run_case
-    xs = for each in range 1 3
+    xs = loop over range 1 3
       it * 2
     end
 end

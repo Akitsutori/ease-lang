@@ -26,10 +26,10 @@ Once inside the system, business rules are expressed as clean, linear
 `test ... end` blocks with `expect ... is ...` and `expect ... is error` live right alongside the code. For an LLM generating code or a human refactoring it, the specification and the implementation occupy the exact same mental and textual space.
 
 ## Deterministic, Safe Concurrency
-Instead of shared-memory locks and race conditions, Ease models concurrency through explicit, typed message-passing (`inbox of <type>`, `put`, `take`, `spawn`) and isolated data-parallel workers (`swarm for each in`) that forbid mutating outer state.
+Instead of shared-memory locks and race conditions, Ease models concurrency through explicit, typed message-passing (`inbox of <type>`, `put`, `take`, `spawn`) and isolated data-parallel workers (`swarm over`) that forbid mutating outer state.
 
 ## One Canonical Way of Doing Things
-Ambiguity harms both humans and LLMs. Whenever a language offers three ways to write a loop, two ways to project a list, or optional punctuation, models mix them up and humans waste energy on style debates. Ease enforces **one canonical syntax per concept**: single-line projections (`for each in xs -> expr` without `end`), explicit multi-line statement blocks (`... end`), separate verbs for separate intents (`insert` vs. `update`, `size` vs. `count`), and extracting multi-line element logic into named `to` functions. *Good habits are made easy; bad habits are made syntactically hard.*
+Ambiguity harms both humans and LLMs. Whenever a language offers three ways to write a loop, two ways to project a list, or optional punctuation, models mix them up and humans waste energy on style debates. Ease enforces **one canonical syntax per concept**: single-line projections (`loop over xs -> expr` without `end`), explicit multi-line statement blocks (`... end`), separate verbs for separate intents (`insert` vs. `update`, `size` vs. `count`), and extracting multi-line element logic into named `to` functions. *Good habits are made easy; bad habits are made syntactically hard.*
 
 ## Making Invalid States Unrepresentable
 Ease has no `null`, no `undefined`, no uninitialized fields, and no raw booleans. Instead of stuffing every possible lifecycle state into one flat record full of `null`s and dummy defaults, Ease models valid states directly in the type system using **closed unions**, **numeric bounds**, **composable text patterns**, and **required fields**:

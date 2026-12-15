@@ -86,7 +86,7 @@ test "set and bag pipelines"
   expect size big is 2
   expect (contains big 30)
 
-  doubled = for each in nums -> it * 2
+  doubled = loop over nums -> it * 2
   expect doubled is bag
   expect sum doubled is 200
 

@@ -1,0 +1,6 @@
+# expect: SyntaxError: 'swarm for each in' was replaced by 'swarm over'
+to run_case
+    xs = sequence 1, 2, 3
+    ys = swarm for each in xs -> it * 2
+    say size ys
+end

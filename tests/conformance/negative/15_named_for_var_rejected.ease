@@ -1,4 +1,4 @@
-# expect: SyntaxError: Named loop variables like 'for x in ...' are not supported
+# expect: SyntaxError: 'for' loops were removed; use 'loop over' instead
 to run_case
     xs = sequence 1, 2, 3
     for x in xs

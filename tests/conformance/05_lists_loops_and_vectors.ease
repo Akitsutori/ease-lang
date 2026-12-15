@@ -41,7 +41,7 @@ test "lists, 1-based indexing, vectors, and loops"
     empty_items = sequence of item
 
     sum_idx = 0
-    for each in items
+    loop over items
         sum_idx = sum_idx + it.index + it.val
     end
 
@@ -84,7 +84,7 @@ to start
     sorted_items = sort items by it.val,
         -it.id
     sum_idx = 0
-    for each in items
+    loop over items
         sum_idx = sum_idx + it.index + it.val
     end
     counter = 0

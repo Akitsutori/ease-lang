@@ -404,8 +404,8 @@ func (v *typeValidator) checkStmt(s Stmt, inFunction bool) error {
 				st.Line,
 				st.Col,
 				v.source,
-				"'-> stop' cannot be used inside 'swarm for each in'",
-				"Use 'if <cond> -> <value>' to return early from a 'swarm for each in' iteration.",
+				"'-> stop' cannot be used inside 'swarm over'",
+				"Use 'if <cond> -> <value>' to return early from a 'swarm over' iteration.",
 			)
 		}
 		if v.loopDepth == 0 {
@@ -414,7 +414,7 @@ func (v *typeValidator) checkStmt(s Stmt, inFunction bool) error {
 				st.Line,
 				st.Col,
 				v.source,
-				"'-> stop' can only be used inside a 'loop', 'for each in', or 'take' block",
+				"'-> stop' can only be used inside a 'loop', 'loop over', or 'take' block",
 				"Use 'if <cond> -> stop' inside a loop, or 'if <cond> -> end' to exit a void 'to' procedure.",
 			)
 		}
@@ -442,8 +442,8 @@ func (v *typeValidator) checkStmt(s Stmt, inFunction bool) error {
 				st.Line,
 				st.Col,
 				v.source,
-				"'spawn' cannot be used inside 'swarm loop'; 'swarm loop' already runs iterations in parallel",
-				"Move 'spawn' outside 'swarm loop' or use top-level inbox pipelines.",
+				"'spawn' cannot be used inside 'swarm over'; 'swarm over' already runs iterations in parallel",
+				"Move 'spawn' outside 'swarm over' or use top-level inbox pipelines.",
 			)
 		}
 		return v.checkExpr(st.Call)
@@ -578,8 +578,8 @@ func (v *typeValidator) checkVoidReturnStmt(st *VoidReturnStmt, inFunction bool)
 			st.Line,
 			st.Col,
 			v.source,
-			"'-> end' cannot be used inside 'swarm for each in'",
-			"Use 'if <cond> -> <value>' to return early from a 'swarm for each in' iteration.",
+			"'-> end' cannot be used inside 'swarm over'",
+			"Use 'if <cond> -> <value>' to return early from a 'swarm over' iteration.",
 		)
 	}
 	if !inFunction {
@@ -607,7 +607,7 @@ func (v *typeValidator) checkVoidReturnStmt(st *VoidReturnStmt, inFunction bool)
 
 func (v *typeValidator) checkReturnStmt(st *ReturnStmt, inFunction bool) error {
 	if !inFunction && !v.inErrorTestExpr {
-		hint := "Return values with '-> <value>' only inside 'to' functions or 'swarm loop'."
+		hint := "Return values with '-> <value>' only inside 'to' functions or 'swarm over'."
 		if v.inStepBlock {
 			hint = "'step' blocks export top-level assignments directly without '->'."
 		}
@@ -645,8 +645,8 @@ func (v *typeValidator) checkLoopStmt(st *LoopStmt, inFunction bool) error {
 					lit.Line,
 					lit.Col,
 					v.source,
-					fmt.Sprintf("'loop' requires a list or range, got number. Use 'loop range 1 %s' instead.", FormatValue(lit.Value)),
-					fmt.Sprintf("Write: loop range 1 %s ... end", FormatValue(lit.Value)),
+					fmt.Sprintf("'loop over' requires a list or range, got number. Use 'loop over range 1 %s' instead.", FormatValue(lit.Value)),
+					fmt.Sprintf("Write: loop over range 1 %s ... end", FormatValue(lit.Value)),
 				)
 			case *StringExpr, *InterpStringExpr:
 				line, col := st.Iterable.Pos()
@@ -655,8 +655,8 @@ func (v *typeValidator) checkLoopStmt(st *LoopStmt, inFunction bool) error {
 					line,
 					col,
 					v.source,
-					"'loop' requires a list or range, got text",
-					"Iterate over a list like 'loop xs ... end' or a range like 'loop range 1 5 ... end'.",
+					"'loop over' requires a list or range, got text",
+					"Iterate over a list like 'loop over xs ... end' or a range like 'loop over range 1 5 ... end'.",
 				)
 			}
 		}

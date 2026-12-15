@@ -62,7 +62,7 @@ end
 # 6. Schleifen-Hilfsfunktionen für Negativtests
 to bad_loop x returns number
     seen = 0
-    for each in x
+    loop over x
         seen = seen + it
     end
     -> seen
@@ -70,7 +70,7 @@ end
 
 to bad_loop_range a b returns number
     seen = 0
-    for each in range a b
+    loop over range a b
         seen = seen + it
     end
     -> seen

@@ -12,7 +12,7 @@ Output ONLY valid Ease code with no markdown fences and no explanation.
 3. Write `to bump_center g delta returns grid of number`:
    - Updates cell `(2, 2)` of `g` to `(safe_cell g 2 2) + delta` using `update g 2 2 ...`.
 4. Write `to weighted_grid g returns grid of number`:
-   - Uses a single-line grid projection `for each in g -> it.value + it.x * 10 + it.y`.
+   - Uses a single-line grid projection `loop over g -> it.value + it.x * 10 + it.y`.
 5. Write `to count_above g threshold returns number`:
    - Filters `g` with `filter g where it.value > threshold` and returns `size ...`.
 

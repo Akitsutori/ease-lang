@@ -764,7 +764,7 @@ func (ev *Evaluator) evalProjectExpr(e *ProjectExpr, env *Env) (Value, error) {
 			e.Col,
 			ev.source,
 			fmt.Sprintf("Cannot project %s with '->'", TypeName(srcVal)),
-			"Projection 'for each in <c> -> <expr>' requires a sequence, set, or bag.",
+			"Projection 'loop over <c> -> <expr>' requires a sequence, set, or bag.",
 		)
 	}
 	out := make([]Value, 0, len(iterItems))

@@ -21,7 +21,7 @@ end
 
 to sum_rect_diag m returns number
     diag = filter m where it.x is it.y
-    vals = for each in diag -> it.value
+    vals = loop over diag -> it.value
     -> sum vals
 end
 
@@ -61,7 +61,7 @@ to start
     say "simd={get g_inv 1 1},{get g_inv 3 2}|{sum g_comb},{get g_comb 2 2}"
 
     # 6. Grid-to-grid projection (preserves width x height!)
-    proj = for each in g_a -> (it.value * 100) + (it.y * 10) + it.x
+    proj = loop over g_a -> (it.value * 100) + (it.y * 10) + it.x
     say "proj={proj.width}x{proj.height}:{get proj 1 1},{get proj 3 2}"
 
     # 7. Filter rectangular diagonal -> sequence of cells

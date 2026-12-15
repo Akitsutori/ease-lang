@@ -7,7 +7,7 @@ end
 
 to total_score scores returns number
   acc = 0
-  for each in scores
+  loop over scores
     acc = acc + it.value
   end
   -> acc as number
@@ -77,7 +77,7 @@ test "map error conditions and pipelines"
   expect contains high "Bob"
   expect not contains high "Ada"
 
-  labels = for each in m -> "{it.key}:{it.value}"
+  labels = loop over m -> "{it.key}:{it.value}"
   expect labels is bag
   expect size labels is 2
   expect contains labels "Ada:10"

@@ -42,7 +42,7 @@ to parse_columns raw_text returns map of sequence of number by text
     lines = split normalized "\n"
     left = sequence of number
     right = sequence of number
-    for each in lines
+    loop over lines
         tokens = split_non_empty it
         if size tokens >= 2
             a = (trim (get tokens 1)) as number or 0
@@ -63,7 +63,7 @@ to total_distance raw_text returns number
     sl = sort (get cols "left")
     sr = sort (get cols "right")
     total = 0
-    for each in sl
+    loop over sl
         total = total + (abs (it - (get sr it.index)))
     end
     -> total
@@ -73,7 +73,7 @@ to similarity_score raw_text returns number
     cols = parse_columns raw_text
     counts = (get cols "right") as bag
     score = 0
-    for each in (get cols "left")
+    loop over (get cols "left")
         score = score + it * (count counts it)
     end
     -> score
@@ -140,9 +140,9 @@ to compute_balances log_text returns map of number by text
     normalized = replace log_text "\r\n" "\n"
     lines = split normalized "\n"
     bal = map of number by text
-    for each in lines
+    loop over lines
         deltas = parse_line_deltas it
-        for each in deltas
+        loop over deltas
             if contains (keys bal) it.acct
                 prev = get bal it.acct or 0
                 bal = update bal it.acct (prev + it.delta)
@@ -155,7 +155,7 @@ to compute_balances log_text returns map of number by text
 end
 
 to top_accounts balances min_balance returns sequence of AccountRow
-    entries = filter (for each in balances -> AccountRow with account = it.key, balance = it.value) where it.balance >= min_balance
+    entries = filter (loop over balances -> AccountRow with account = it.key, balance = it.value) where it.balance >= min_balance
     -> sort entries by -it.balance, it.account
 end
 
@@ -164,7 +164,7 @@ to rollup_summary log_text min_balance returns LedgerSummary
     total = sum (bal as bag)
     cnt = size bal
     top = top_accounts bal min_balance
-    flagged = for each in top -> it.account
+    flagged = loop over top -> it.account
     -> LedgerSummary with total_balance = total, account_count = cnt, flagged = flagged
 end
 `,
@@ -183,10 +183,10 @@ end
     if h is 0 or w is 0
         -> g
     end
-    for each in (range 1 h)
+    loop over (range 1 h)
         y = it
         row_str = trim (get lines y)
-        for each in (range 1 w)
+        loop over (range 1 w)
             x = it
             if (get row_str x) is "#"
                 g = update g x y 1
@@ -198,10 +198,10 @@ end
 
 to count_neighbors g x y returns number
     total = 0
-    for each in (range -1 1)
+    loop over (range -1 1)
         dy = it
         ny = y + dy
-        for each in (range -1 1)
+        loop over (range -1 1)
             dx = it
             nx = x + dx
             if not (dx is 0 and dy is 0)
@@ -230,9 +230,9 @@ to step_grid g steps returns grid of number
         -> g
     end
     cur = g
-    for each in (range 1 steps)
+    loop over (range 1 steps)
         prev = cur
-        cur = for each in prev -> next_cell it.value (count_neighbors prev it.x it.y)
+        cur = loop over prev -> next_cell it.value (count_neighbors prev it.x it.y)
     end
     -> cur
 end
@@ -284,7 +284,7 @@ to summarize_csv csv_path min_amount returns map of number by text
         -> totals
     end
     rows = load csv_path as csv
-    for each in rows
+    loop over rows
         amt = (get it "amount" or "0") as number or 0
         if amt >= min_amount
             cat = get it "category" or ""
@@ -295,7 +295,7 @@ to summarize_csv csv_path min_amount returns map of number by text
 end
 
 to export_report_csv out_path totals returns number
-    rows = sort (for each in totals -> ReportRow with category = it.key, total = it.value) by it.category
+    rows = sort (loop over totals -> ReportRow with category = it.key, total = it.value) by it.category
     save out_path rows as csv
     -> size rows
 end
@@ -343,7 +343,7 @@ to batch_echo items returns sequence of text
     if size items is 0
         -> sequence of text
     end
-    res = swarm for each in items -> "ok:{it}"
+    res = swarm over items -> "ok:{it}"
     -> res
 end
 

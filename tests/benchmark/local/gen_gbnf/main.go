@@ -187,7 +187,7 @@ func main() {
 	lhsExcluded := []string{
 		// Keywords & core tokens
 		"import", "def", "to", "test", "step", "returns", "if", "else", "end",
-		"for", "each", "in", "loop", "take", "match", "spawn", "put",
+		"over", "loop", "take", "match", "spawn", "put",
 		"close", "say", "save", "expect", "swarm", "stop", "error",
 		"with", "where", "by", "of", "as", "or", "and", "not", "is",
 		"any", "none", "it",
@@ -204,7 +204,7 @@ func main() {
 		// Forbidden / foreign traps
 		"main", "void", "bool", "true", "false", "while", "elif", "break",
 		"continue", "return", "null", "None", "let", "var", "const",
-		"fn", "func", "function", "decode_json", "encode_json", "for_each",
+		"fn", "func", "function", "decode_json", "encode_json", "for_each", "for", "each", "in",
 	}
 	fieldExcluded := []string{"end", "else"}
 
@@ -215,7 +215,7 @@ func main() {
 	}
 	mustReject := []string{
 		"def", "to", "step", "grid", "map", "where", "void", "main", "fields", "while",
-		"size", "count", "it", "in", "is", "as", "or", "first", "last", "get",
+		"size", "count", "it", "over", "in", "is", "as", "or", "first", "last", "get",
 		"filter", "sort", "update", "random", "screen", "network", "synth", "system",
 		"bool", "true", "false", "None", "return", "decode_json", "for_each",
 	}
@@ -285,11 +285,10 @@ key-type  ::= "number" | "text" | std-type | var-ref
 
 # Statements inside blocks
 stmt-line ::= "\n" | indent stmt-body
-stmt-body ::= if-stmt | for-block | loop-stmt | take-stmt | match-stmt | spawn-stmt | put-stmt | close-stmt | say-stmt | save-stmt | return-stmt | std-proc-stmt | lhs-stmt
+stmt-body ::= if-stmt | loop-stmt | take-stmt | match-stmt | spawn-stmt | put-stmt | close-stmt | say-stmt | save-stmt | return-stmt | std-proc-stmt | lhs-stmt
 
 if-stmt   ::= "if " expr (" -> " ("end" | "stop" | expr) "\n" | "\n" stmt-line* (indent "else\n" stmt-line*)? indent "end\n")
-for-block ::= "for each in " expr "\n" stmt-line* indent "end\n"
-loop-stmt ::= "loop\n" stmt-line* indent "end\n"
+loop-stmt ::= "loop" (" over " expr)? "\n" stmt-line* indent "end\n"
 take-stmt ::= "take " expr "\n" stmt-line* indent "end\n"
 
 match-stmt ::= "match " expr "\n" match-arm+ (indent "else" (" -> " expr "\n" | "\n" stmt-line*))? indent "end\n"
@@ -317,7 +316,7 @@ with-block      ::= (std-type | var-ref) " with\n" (indent field-ident " = " exp
 seq-rec-block   ::= "sequence of " (std-type | var-ref) " with\n" (indent field-assign (", " field-assign)* "\n")+ indent "end\n"
 match-rhs-block ::= "match " expr "\n" match-arm+ (indent "else -> " expr "\n")? indent "end\n"
 
-projection-expr ::= ("swarm ")? "for each in " expr " -> " expr "\n"
+projection-expr ::= ("loop" | "swarm") " over " expr " -> " expr "\n"
 
 # Flat expressions (non-left-recursive)
 expr      ::= term-expr expr-tail*

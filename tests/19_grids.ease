@@ -12,12 +12,12 @@ end
 to sum_any items returns number
     total = 0
     if items is grid
-        for each in items
+        loop over items
             total = total + it.value
         end
     end
     if items is sequence
-        for each in items
+        loop over items
             total = total + it
         end
     end
@@ -61,7 +61,7 @@ test "grid aggregations, SIMD arithmetic, casts, iteration and filter"
     expect get scaled 1 1 is 3
     expect get scaled 2 2 is 9
 
-    doubled = for each in g -> it.value * 2
+    doubled = loop over g -> it.value * 2
     expect doubled is grid
     expect doubled.width is 2
     expect doubled.height is 2
@@ -100,6 +100,6 @@ test "grid of records"
     t11 = get board 1 1
     expect t11.kind is "wall"
     expect t11.hp is 5
-    hps = for each in board -> it.value.hp
+    hps = loop over board -> it.value.hp
     expect sum hps is 20
 end

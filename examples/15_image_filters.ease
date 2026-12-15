@@ -42,14 +42,14 @@ to clamp_byte v returns number
 end
 
 to clamp_grid g returns grid of number
-    res = for each in g -> clamp_byte it.value
+    res = loop over g -> clamp_byte it.value
     -> res
 end
 
 # 2. Prozedurales Testmotiv erzeugen: Pulsierende Ringe + helles Diamant-Emblem
 to synth_frame phase returns grid of number
     blank = grid width img_w height img_h of 0
-    out = for each in blank -> synth_pixel it.x it.y phase
+    out = loop over blank -> synth_pixel it.x it.y phase
     -> out
 end
 
@@ -66,12 +66,12 @@ end
 
 # 3. Die 5 Bildfilter (SIMD-Arithmetik & Nachbarschafts-Kerne ohne Rand-Boilerplate!)
 to box_blur_3x3 img returns grid of number
-    blurred = for each in img -> round (((get img (it.x - 1) (it.y - 1) or it.value) + (get img it.x (it.y - 1) or it.value) + (get img (it.x + 1) (it.y - 1) or it.value) + (get img (it.x - 1) it.y or it.value) + it.value + (get img (it.x + 1) it.y or it.value) + (get img (it.x - 1) (it.y + 1) or it.value) + (get img it.x (it.y + 1) or it.value) + (get img (it.x + 1) (it.y + 1) or it.value)) / 9)
+    blurred = loop over img -> round (((get img (it.x - 1) (it.y - 1) or it.value) + (get img it.x (it.y - 1) or it.value) + (get img (it.x + 1) (it.y - 1) or it.value) + (get img (it.x - 1) it.y or it.value) + it.value + (get img (it.x + 1) it.y or it.value) + (get img (it.x - 1) (it.y + 1) or it.value) + (get img it.x (it.y + 1) or it.value) + (get img (it.x + 1) (it.y + 1) or it.value)) / 9)
     -> blurred
 end
 
 to detect_edges img returns grid of number
-    edges = for each in img -> clamp_byte ((abs ((it.value * 4) - ((get img (it.x - 1) it.y or it.value) + (get img (it.x + 1) it.y or it.value) + (get img it.x (it.y - 1) or it.value) + (get img it.x (it.y + 1) or it.value)))) * 2)
+    edges = loop over img -> clamp_byte ((abs ((it.value * 4) - ((get img (it.x - 1) it.y or it.value) + (get img (it.x + 1) it.y or it.value) + (get img it.x (it.y - 1) or it.value) + (get img it.x (it.y + 1) or it.value)))) * 2)
     -> edges
 end
 
@@ -121,7 +121,7 @@ to draw_studio win img st
 
     # Nur sichtbare Pixel in Zeichen-Boxen projizieren:
     cells = filter img where it.value >= 0
-    tiles = for each in cells -> screen.box with
+    tiles = loop over cells -> screen.box with
         x      = canvas_x + ((it.x - 1) * tile_size)
         y      = canvas_y + ((it.y - 1) * tile_size)
         width  = tile_size - 1

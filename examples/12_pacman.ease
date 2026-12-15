@@ -203,7 +203,7 @@ to build_pacman_scene maze st returns screen.scene
     shapes = append shapes (screen.line with x1 = 0, y1 = 60, x2 = 600, y2 = 60, width = 2, color = "indigo")
 
     # Maze walls & pellets
-    for each in maze
+    loop over maze
         tx = (it.x - 1) * 40
         ty = 60 + ((it.y - 1) * 40)
         if it.value is 1

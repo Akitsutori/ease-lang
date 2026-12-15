@@ -52,7 +52,7 @@ start
 	t.Run("multiple spawn producers and early exit via check -> end in take", func(t *testing.T) {
 		src := `
 to worker ch start count_n
-  for each in range start (start + count_n - 1)
+  loop over range start (start + count_n - 1)
     put ch it
   end
 end
@@ -64,7 +64,7 @@ w1 = spawn worker ch 1 5
 		_ = src
 		src2 := `
 to worker ch done start count_n
-  for each in range start (start + count_n - 1)
+  loop over range start (start + count_n - 1)
     put ch it
   end
   put done 1
@@ -180,7 +180,7 @@ start
 		mainPath := filepath.Join(dir, "main.ease")
 		if err := os.WriteFile(modPath, []byte(`
 to emit ch count_n
-  for each in range 1 count_n
+  loop over range 1 count_n
     put ch it
   end
   close ch
@@ -236,7 +236,7 @@ end
 		beforeG := runtime.NumGoroutine()
 		stressSrc := `
 to sender ch done n
-  for each in range 1 n
+  loop over range 1 n
     put ch it
   end
   put done 1
@@ -254,7 +254,7 @@ end
 to start
     ch = inbox of number
     done = inbox of number
-    for each in range 1 16
+    loop over range 1 16
       spawn sender ch done 50
     end
     spawn close_after done ch 16
@@ -469,7 +469,7 @@ func TestSwarmWorkerPanicRecovery(t *testing.T) {
 
 to start
     xs = sequence 1, 2, 3, 4
-    res = swarm for each in xs -> system:now
+    res = swarm over xs -> system:now
     say size res
 end
 start
@@ -501,7 +501,7 @@ end
 
 to start
     ch = inbox of number
-    for each in range 1 256
+    loop over range 1 256
         spawn wait_on ch
     end
 end

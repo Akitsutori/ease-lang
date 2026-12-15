@@ -30,7 +30,7 @@ to route_alert a returns act_kind
 end
 
 to make_alerts n returns sequence of alert
-    items = for each in range 1 n -> alert with id = it, sev = "low", retries = 0
+    items = loop over range 1 n -> alert with id = it, sev = "low", retries = 0
     -> items
 end
 
@@ -40,7 +40,7 @@ to fact n returns number
 end
 
 to emit_positive xs
-    for each in xs
+    loop over xs
         if it < 0 -> end
         say "emit:{it}"
     end

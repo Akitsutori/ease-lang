@@ -31,8 +31,7 @@ const (
 	TOK_RETURNS TokenType = "returns"
 	TOK_ELSE    TokenType = "else"
 	TOK_LOOP    TokenType = "loop"
-	TOK_FOR     TokenType = "for"
-	TOK_IN      TokenType = "in"
+	TOK_OVER    TokenType = "over"
 	TOK_FIRST   TokenType = "first"
 	TOK_LAST    TokenType = "last"
 	TOK_GET     TokenType = "get"
@@ -97,8 +96,7 @@ var keywords = map[string]TokenType{
 	"returns":  TOK_RETURNS,
 	"else":     TOK_ELSE,
 	"loop":     TOK_LOOP,
-	"for":      TOK_FOR,
-	"in":       TOK_IN,
+	"over":     TOK_OVER,
 	"first":    TOK_FIRST,
 	"last":     TOK_LAST,
 	"get":      TOK_GET,

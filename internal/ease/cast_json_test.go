@@ -922,7 +922,7 @@ func TestJSONNestingStringGrowthAndAskLineLimits(t *testing.T) {
 	srcPlus := `
 to start
     s = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-    for each in range 1 25
+    loop over range 1 25
         s = s + s
     end
     say size s
@@ -937,7 +937,7 @@ start
 	srcInterp := `
 to start
     s = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-    for each in range 1 25
+    loop over range 1 25
         s = "{s}{s}"
     end
     say size s

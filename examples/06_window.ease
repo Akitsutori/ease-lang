@@ -23,7 +23,7 @@ to run_window returns text
     pos_x = 400
     state = screen.frame_state
 
-    for each in range 1 3600
+    loop over range 1 3600
         if state.status is "closed" -> "Fenster geschlossen"
 
         moved = move_x pos_x state.key

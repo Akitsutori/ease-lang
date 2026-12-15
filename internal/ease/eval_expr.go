@@ -120,7 +120,7 @@ func (ev *Evaluator) evalIdentExpr(e *IdentExpr, env *Env) (Value, error) {
 				e.Line,
 				e.Col,
 				ev.source,
-				fmt.Sprintf("Cannot modify outer variable %q inside 'swarm loop'", e.Name),
+				fmt.Sprintf("Cannot modify outer variable %q inside 'swarm over'", e.Name),
 				fmt.Sprintf("Assign to a different local variable name instead of reusing outer %q.", e.Name),
 			)
 		}

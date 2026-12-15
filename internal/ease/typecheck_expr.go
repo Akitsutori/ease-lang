@@ -790,7 +790,7 @@ func (v *typeValidator) checkSwarmOuterVarAccess(ex *IdentExpr) error {
 				ex.Line,
 				ex.Col,
 				v.source,
-				fmt.Sprintf("Cannot modify outer variable %q inside 'swarm loop'", ex.Name),
+				fmt.Sprintf("Cannot modify outer variable %q inside 'swarm over'", ex.Name),
 				fmt.Sprintf("Assign to a different local variable name instead of reusing outer %q.", ex.Name),
 			)
 		}

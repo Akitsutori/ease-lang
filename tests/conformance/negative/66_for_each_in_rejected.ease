@@ -1,0 +1,7 @@
+# expect: SyntaxError: 'for' loops were removed; use 'loop over' instead
+to run_case
+    xs = sequence 1, 2, 3
+    for each in xs
+        say it
+    end
+end

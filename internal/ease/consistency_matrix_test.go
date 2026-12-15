@@ -27,13 +27,13 @@ func TestStaticInvariantsAcrossAllContexts(t *testing.T) {
 		{
 			name: "inside_loop",
 			wrap: func(setup, stmt string) string {
-				return setup + "\nto wrapper\n" + indentBlock("for each in range 1 2\n"+indentBlock(stmt, "  ")+"\nend", "  ") + "\nend\n"
+				return setup + "\nto wrapper\n" + indentBlock("loop over range 1 2\n"+indentBlock(stmt, "  ")+"\nend", "  ") + "\nend\n"
 			},
 		},
 		{
 			name: "inside_swarm_loop",
 			wrap: func(setup, stmt string) string {
-				return setup + "\nto _swarm_ctx item\n" + indentBlock(stmt, "  ") + "\n  -> item\nend\nto _run_swarm\n  out = swarm for each in range 1 2 -> _swarm_ctx it\n  say size out\nend\n"
+				return setup + "\nto _swarm_ctx item\n" + indentBlock(stmt, "  ") + "\n  -> item\nend\nto _run_swarm\n  out = swarm over range 1 2 -> _swarm_ctx it\n  say size out\nend\n"
 			},
 		},
 	}

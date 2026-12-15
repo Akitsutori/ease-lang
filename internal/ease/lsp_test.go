@@ -622,13 +622,13 @@ end
 
 to start
     users = sequence of user
-    names = for each in users -> it.name
+    names = loop over users -> it.name
     say size names
 end
 start
 `
 	uri := "file:///proj.ease"
-	// Cursor on `name` in `for each in users -> it.name` (line 6, col 37)
+	// Cursor on `name` in `loop over users -> it.name` (line 6, col 37)
 	locs := DefinitionForURI(uri, src, LSPPosition{Line: 6, Character: 37})
 	if len(locs) != 1 || locs[0].Range.Start.Line != 1 {
 		t.Fatalf("expected definition jump to user.name at line 1, got: %+v", locs)
@@ -705,8 +705,8 @@ res1 = p.
 res2 = p.addr.
 res3 = (first players).
 res4 = w.
-res5 = for each in players -> it.
-loop role_set
+res5 = loop over players -> it.
+loop over role_set
     say it.
 end
 res6 = filter bag_items where it.
@@ -744,8 +744,8 @@ end
 		t.Fatalf("did not expect to-function helper_fn in w., got: %+v", dotMod)
 	}
 
-	// 5. `for each in players -> it.` (sequence) -> Player fields + `index`
-	dotSeqIt := completionLabels(CompletionItemsForURIAt(mainURI, mainSrc, LSPPosition{Line: 16, Character: 33}))
+	// 5. `loop over players -> it.` (sequence) -> Player fields + `index`
+	dotSeqIt := completionLabels(CompletionItemsForURIAt(mainURI, mainSrc, LSPPosition{Line: 16, Character: 31}))
 	if _, ok := dotSeqIt["name"]; !ok {
 		t.Fatalf("expected Player field 'name' on sequence it., got: %+v", dotSeqIt)
 	}
@@ -753,7 +753,7 @@ end
 		t.Fatalf("expected 'index' on sequence it., got: %+v", dotSeqIt)
 	}
 
-	// 6. `loop role_set` -> `it.` has Player fields, MUST NOT have `index`
+	// 6. `loop over role_set` -> `it.` has Player fields, MUST NOT have `index`
 	dotSetIt := completionLabels(CompletionItemsForURIAt(mainURI, mainSrc, LSPPosition{Line: 18, Character: 11}))
 	if _, ok := dotSetIt["name"]; !ok {
 		t.Fatalf("expected Player field 'name' on set it., got: %+v", dotSetIt)
@@ -1252,18 +1252,18 @@ func TestMapLSPCompletions(t *testing.T) {
 		return false
 	}
 
-	// 1. `it.` inside `for each in m -> "{it.}"` (string interpolation), `filter m where it.`, `any m where it.`, `swarm for each in m`
-	src1 := "def User\n    name = \"\"\nend\nstep \"s\"\nusers = map of User by text with\n    \"u1\" -> User with name = \"Ada\"\nend\nlabels = for each in users -> \"{it.}\"\nkept = filter users where it.\nhas_ada = any users where it.\nres = swarm for each in users -> it.\nend\n"
+	// 1. `it.` inside `loop over m -> "{it.}"` (string interpolation), `filter m where it.`, `any m where it.`, `swarm over m`
+	src1 := "def User\n    name = \"\"\nend\nstep \"s\"\nusers = map of User by text with\n    \"u1\" -> User with name = \"Ada\"\nend\nlabels = loop over users -> \"{it.}\"\nkept = filter users where it.\nhas_ada = any users where it.\nres = swarm over users -> it.\nend\n"
 
 	for _, tc := range []struct {
 		name string
 		line int
 		char int
 	}{
-		{"interp", 7, 35},
+		{"interp", 7, 33},
 		{"filter", 8, 29},
 		{"any", 9, 29},
-		{"swarm", 10, 36},
+		{"swarm", 10, 29},
 	} {
 		items := CompletionItemsForURIAt("file:///map_it.ease", src1, LSPPosition{Line: tc.line, Character: tc.char})
 		if !hasLabel(items, "key") || !hasLabel(items, "value") {
@@ -1275,8 +1275,8 @@ func TestMapLSPCompletions(t *testing.T) {
 	}
 
 	// 2. `it.value.` and `(get users "u1").` suggest Record fields (`name`)
-	src2 := "def User\n    name = \"\"\nend\nstep \"s\"\nusers = map of User by text with\n    \"u1\" -> User with name = \"Ada\"\nend\nnames = for each in users -> it.value.\nfirst_name = (get users \"u1\").\nend\n"
-	itValItems := CompletionItemsForURIAt("file:///map_rec.ease", src2, LSPPosition{Line: 7, Character: 38})
+	src2 := "def User\n    name = \"\"\nend\nstep \"s\"\nusers = map of User by text with\n    \"u1\" -> User with name = \"Ada\"\nend\nnames = loop over users -> it.value.\nfirst_name = (get users \"u1\").\nend\n"
+	itValItems := CompletionItemsForURIAt("file:///map_rec.ease", src2, LSPPosition{Line: 7, Character: 36})
 	if !hasLabel(itValItems, "name") {
 		t.Fatalf("expected User.name on it.value., got %+v", itValItems)
 	}
@@ -1327,8 +1327,8 @@ func TestGridLSPCompletions(t *testing.T) {
 		return false
 	}
 
-	// 1. `board.` suggests `width` and `height`; `it.` in `for each in board -> "{it.}"` and `for each in (filter board where ...) -> it.` suggests `x`, `y`, `value` (no `index`)
-	src1 := "step \"s\"\nboard = grid width 3 height 2 of 0\nw = board.\nlabels = for each in board -> \"{it.}\"\ndiag = filter board where it.x is it.y\ndiag_vals = for each in diag -> it.\nend\n"
+	// 1. `board.` suggests `width` and `height`; `it.` in `loop over board -> "{it.}"` and `loop over (filter board where ...) -> it.` suggests `x`, `y`, `value` (no `index`)
+	src1 := "step \"s\"\nboard = grid width 3 height 2 of 0\nw = board.\nlabels = loop over board -> \"{it.}\"\ndiag = filter board where it.x is it.y\ndiag_vals = loop over diag -> it.\nend\n"
 	boardItems := CompletionItemsForURIAt("file:///grid_dot.ease", src1, LSPPosition{Line: 2, Character: 10})
 	if !hasLabel(boardItems, "width") || !hasLabel(boardItems, "height") || len(boardItems) != 2 {
 		t.Fatalf("expected only 'width' and 'height' on board., got %+v", boardItems)
@@ -1338,8 +1338,8 @@ func TestGridLSPCompletions(t *testing.T) {
 		line int
 		char int
 	}{
-		{"interp", 3, 35},
-		{"filtered", 5, 35},
+		{"interp", 3, 33},
+		{"filtered", 5, 33},
 	} {
 		items := CompletionItemsForURIAt("file:///grid_dot.ease", src1, LSPPosition{Line: tc.line, Character: tc.char})
 		if !hasLabel(items, "x") || !hasLabel(items, "y") || !hasLabel(items, "value") {
@@ -1351,8 +1351,8 @@ func TestGridLSPCompletions(t *testing.T) {
 	}
 
 	// 2. `it.value.` on a Record-Grid suggests Record fields
-	src2 := "def Tile\n    kind = \"\"\n    hp = 0\nend\nstep \"s\"\nboard = grid width 2 height 2 of (Tile with kind = \"wall\")\nkinds = for each in board -> it.value.\nend\n"
-	recItems := CompletionItemsForURIAt("file:///grid_rec.ease", src2, LSPPosition{Line: 6, Character: 38})
+	src2 := "def Tile\n    kind = \"\"\n    hp = 0\nend\nstep \"s\"\nboard = grid width 2 height 2 of (Tile with kind = \"wall\")\nkinds = loop over board -> it.value.\nend\n"
+	recItems := CompletionItemsForURIAt("file:///grid_rec.ease", src2, LSPPosition{Line: 6, Character: 36})
 	if !hasLabel(recItems, "kind") || !hasLabel(recItems, "hp") {
 		t.Fatalf("expected Tile fields 'kind' and 'hp' on it.value., got %+v", recItems)
 	}
@@ -1429,5 +1429,20 @@ func TestSystem5BLSPCompletions(t *testing.T) {
 	colonItems := CompletionItemsForURIAt("file:///sys5b.ease", src, LSPPosition{Line: 5, Character: 18})
 	if !hasLabel(colonItems, "remove") {
 		t.Fatalf("expected 'remove' in system: completions, got %+v", colonItems)
+	}
+}
+
+func TestLSPLoopOverProjectionDoesNotShadowOuterBlock(t *testing.T) {
+	src := "def User\n    name = \"\"\nend\nstep \"s\"\nusers = sequence of User with\n    name = \"Ada\"\nend\nnames = loop over users -> it.name\nloop over users\n    say it.\nend\nend\n"
+	items := CompletionItemsForURIAt("file:///loop_proj.ease", src, LSPPosition{Line: 9, Character: 11})
+	hasName := false
+	for _, item := range items {
+		if item.Label == "name" {
+			hasName = true
+			break
+		}
+	}
+	if !hasName {
+		t.Fatalf("expected 'name' completion on it. inside loop over block after single-line loop over projection, got %+v", items)
 	}
 }

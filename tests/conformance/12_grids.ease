@@ -7,19 +7,19 @@ end
 
 to make_checkerboard n returns grid of number
     base = grid width n height n of 0
-    res = for each in base -> (it.x + it.y) % 2
+    res = loop over base -> (it.x + it.y) % 2
     -> res
 end
 
 to poly_sum items returns number
     total = 0
     if items is grid
-        for each in items
+        loop over items
             total = total + it.value
         end
     end
     if items is sequence
-        for each in items
+        loop over items
             total = total + it
         end
     end
@@ -77,7 +77,7 @@ test "grid SIMD arithmetic, quantifiers, filter, swarm, and casts"
     expect (get diag 1).value is 1
     expect (get diag 2).value is 4
 
-    sw = swarm for each in a -> it.value + it.x + it.y
+    sw = swarm over a -> it.value + it.x + it.y
     expect sw is grid
     expect sw.width is 2
     expect sw.height is 2
@@ -98,7 +98,7 @@ test "grid of records and polymorphic function narrowing"
     expect (get tiles2 1 1).kind is "wall"
     expect (get tiles2 1 2).kind is "empty"
 
-    hps = for each in tiles2 -> it.value.hp
+    hps = loop over tiles2 -> it.value.hp
     expect poly_sum hps is 10
     expect poly_sum (sequence 1, 2, 3) is 6
 end

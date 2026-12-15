@@ -1,0 +1,7 @@
+# expect: SyntaxError: Named loop variables like 'loop x over ...' are not supported
+to run_case
+    xs = sequence 1, 2, 3
+    loop x over xs
+        say x
+    end
+end

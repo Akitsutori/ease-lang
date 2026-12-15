@@ -65,8 +65,8 @@ func (v *typeValidator) checkCallPermissions(ex *CallExpr) error {
 			ex.Line,
 			ex.Col,
 			v.source,
-			"'ask' cannot be used inside 'swarm loop'",
-			"Read interactive input before 'swarm loop', not inside parallel workers.",
+			"'ask' cannot be used inside 'swarm over'",
+			"Read interactive input before 'swarm over', not inside parallel workers.",
 		)
 	}
 	if v.funcUsesSpawn(ex.Callee) {
@@ -75,8 +75,8 @@ func (v *typeValidator) checkCallPermissions(ex *CallExpr) error {
 			ex.Line,
 			ex.Col,
 			v.source,
-			fmt.Sprintf("Cannot call %q inside 'swarm loop' because it uses 'spawn'; 'swarm loop' already runs iterations in parallel", ex.Callee),
-			"Move 'spawn' outside 'swarm loop' or use top-level inbox pipelines.",
+			fmt.Sprintf("Cannot call %q inside 'swarm over' because it uses 'spawn'; 'swarm over' already runs iterations in parallel", ex.Callee),
+			"Move 'spawn' outside 'swarm over' or use top-level inbox pipelines.",
 		)
 	}
 	if forbidden := v.funcUsesSwarmForbidden(ex.Callee); forbidden != "" {
@@ -86,8 +86,8 @@ func (v *typeValidator) checkCallPermissions(ex *CallExpr) error {
 				ex.Line,
 				ex.Col,
 				v.source,
-				fmt.Sprintf("Cannot call %q inside 'swarm for each in' because it uses 'ask'", ex.Callee),
-				"Read interactive input before 'swarm for each in', not inside parallel workers.",
+				fmt.Sprintf("Cannot call %q inside 'swarm over' because it uses 'ask'", ex.Callee),
+				"Read interactive input before 'swarm over', not inside parallel workers.",
 			)
 		}
 		return newError(
@@ -95,8 +95,8 @@ func (v *typeValidator) checkCallPermissions(ex *CallExpr) error {
 			ex.Line,
 			ex.Col,
 			v.source,
-			fmt.Sprintf("Cannot call %q inside 'swarm for each in' because it uses 'system:exit'", ex.Callee),
-			"Return an outcome union/record from 'swarm for each in' and call 'system:exit' at the top level.",
+			fmt.Sprintf("Cannot call %q inside 'swarm over' because it uses 'system:exit'", ex.Callee),
+			"Return an outcome union/record from 'swarm over' and call 'system:exit' at the top level.",
 		)
 	}
 	return nil
@@ -212,8 +212,8 @@ func (v *typeValidator) checkSystemCall(ex *CallExpr) error {
 			ex.Line,
 			ex.Col,
 			v.source,
-			"'system:exit' cannot be used inside 'swarm loop'",
-			"Return an outcome union/record from 'swarm loop' and call 'system:exit' at the top level.",
+			"'system:exit' cannot be used inside 'swarm over'",
+			"Return an outcome union/record from 'swarm over' and call 'system:exit' at the top level.",
 		)
 	}
 	if len(ex.Args) == 1 && isSystemExitCall {
@@ -569,7 +569,7 @@ func (v *typeValidator) checkMergeBuiltinCall(ex *CallExpr) error {
 			ex.Col,
 			v.source,
 			"Cannot use 'merge' on a grid",
-			"Grids have fixed dimensions; use 'for each in <grid> -> ...' or arithmetic operators to combine grids.",
+			"Grids have fixed dimensions; use 'loop over <grid> -> ...' or arithmetic operators to combine grids.",
 		)
 	}
 	if k0 == "sequence" || k1 == "sequence" {

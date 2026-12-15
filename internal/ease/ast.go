@@ -124,7 +124,7 @@ type SayStmt struct {
 
 func (*SayStmt) stmtNode() {}
 
-// LoopStmt represents `loop [<iterable>] ... end` (binding `it.index`, and `it` when an iterable is given).
+// LoopStmt represents `loop [over <iterable>] ... end` (binding `it.index`, and `it` when an iterable is given).
 type LoopStmt struct {
 	posInfo
 	Iterable Expr
@@ -147,7 +147,7 @@ type VoidReturnStmt struct {
 
 func (*VoidReturnStmt) stmtNode() {}
 
-// ReturnStmt represents `-> <expr>` inside a `to` function or `swarm loop`.
+// ReturnStmt represents `-> <expr>` inside a `to` function or `swarm over`.
 type ReturnStmt struct {
 	posInfo
 	Value Expr
@@ -501,7 +501,7 @@ type WhereExpr struct {
 
 func (*WhereExpr) exprNode() {}
 
-// ProjectExpr represents `<source> -> <body>` declarative list projection.
+// ProjectExpr represents `loop over <source> -> <body>` declarative list projection.
 type ProjectExpr struct {
 	posInfo
 	Source Expr
@@ -587,7 +587,7 @@ type MatchExpr struct {
 
 func (*MatchExpr) exprNode() {}
 
-// SwarmLoopExpr represents parallel ordered projection `swarm for each in <iterable> -> <expr>`.
+// SwarmLoopExpr represents parallel ordered projection `swarm over <iterable> -> <expr>`.
 type SwarmLoopExpr struct {
 	posInfo
 	Iterable Expr

@@ -238,7 +238,7 @@ func (r *testRunner) runStmts(items []Stmt, env *Env) {
 					return true
 				})
 			default:
-				r.recordFail(c.Line, fmt.Sprintf("iterable = %s", FormatValue(iterVal)), fmt.Sprintf("'for each in' requires a sequence, set, bag, or map, got %s", TypeName(iterVal)))
+				r.recordFail(c.Line, fmt.Sprintf("iterable = %s", FormatValue(iterVal)), fmt.Sprintf("'loop over' requires a sequence, set, bag, or map, got %s", TypeName(iterVal)))
 				return
 			}
 			r.contextLines = append(r.contextLines, c.Line)

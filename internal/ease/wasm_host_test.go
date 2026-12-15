@@ -141,7 +141,7 @@ to start
     s1 = append s 77
 
     xs = sequence of number
-    for each in (range 1 5000)
+    loop over (range 1 5000)
       xs = append xs it
     end
 
@@ -476,7 +476,7 @@ to start
     m5 = merge m4 extra
 
     total = 0
-    for each in m5
+    loop over m5
       total = total + it.value
     end
 
@@ -594,10 +594,10 @@ to tag_item x returns number
 end
 
 to process_batch items returns text
-  doubled = swarm for each in items -> it * 2
-  tagged = swarm for each in items -> tag_item it
+  doubled = swarm over items -> it * 2
+  tagged = swarm over items -> tag_item it
   g = grid width 2 height 2 of 1
-  g2 = swarm for each in g -> it.x + it.y + it.value
+  g2 = swarm over g -> it.x + it.y + it.value
   -> "{sum doubled}|{sum tagged}|{sum g2}"
 end
 
@@ -605,7 +605,7 @@ to start
     res = process_batch (sequence 1, 2, 3)
     say res
 
-    for each in (sequence "sw1", "sw2")
+    loop over (sequence "sw1", "sw2")
       say "{it.index}:{it}"
     end
 end
@@ -701,7 +701,7 @@ end
 to compact_srt raw returns text
   lines = split raw "\n"
   st = ParserState
-  for each in lines
+  loop over lines
     kind = classify_line it
     if kind is "text"
       t = trim it
@@ -745,7 +745,7 @@ end
 
 to complex_swarm_step n returns number
     acc = 0
-    for each in range 1 n
+    loop over range 1 n
         acc = acc + it
     end
     if n % 2 is 0
@@ -764,17 +764,17 @@ to complex_swarm_step n returns number
 end
 
 to complex_swarm limit returns sequence of number
-    res = swarm for each in range 1 limit -> complex_swarm_step it
+    res = swarm over range 1 limit -> complex_swarm_step it
     -> res
 end
 
 to nested_swarm_step n returns number
-    inner = swarm for each in range 1 3 -> it * 10
+    inner = swarm over range 1 3 -> it * 10
     -> (sum inner) + n
 end
 
 to nested_swarm n returns sequence of number
-    res = swarm for each in range 1 n -> nested_swarm_step it
+    res = swarm over range 1 n -> nested_swarm_step it
     -> res
 end
 
@@ -817,7 +817,7 @@ to start
     # Set order independence, deterministic iteration, record set value-equality, and record field isolation
     s_unsorted = set "gamma", "alpha", "beta", "alpha"
     iter_log = ""
-    for each in s_unsorted
+    loop over s_unsorted
         iter_log = "{iter_log}{it};"
     end
     s_num_a = exclude (include (set 30, 10, 20) 40) 20
@@ -959,7 +959,7 @@ end
 to compact_srt raw returns text
   lines = split raw "\n"
   st = ParserState
-  for each in lines
+  loop over lines
     kind = classify_line it
     if kind is "text"
       t = trim it
@@ -998,7 +998,7 @@ to start
     system:remove "` + outPath + `"
 
     tasks = split reloaded "\n"
-    processed = swarm for each in tasks -> run_north_star_task it self_exe
+    processed = swarm over tasks -> run_north_star_task it self_exe
 
     say "{cfg}|{join processed \"|\"}"
 end
@@ -1250,7 +1250,7 @@ to start
     prompt_ans = ask ""
     raw = load "` + inPath + `" or ""
     st = ParserState
-    for each in (split raw "\n")
+    loop over (split raw "\n")
       t = trim it
       if t is not ""
         match t
@@ -1266,7 +1266,7 @@ to start
       end
     end
 
-    out = swarm for each in st.lines -> "{interval}:{prompt_ans}:{it}"
+    out = swarm over st.lines -> "{interval}:{prompt_ans}:{it}"
     joined = join out "|"
     cmd = system.command with
       program = "go"
@@ -1414,10 +1414,10 @@ end
 
 to compact_srt raw_text interval returns text
     lines  = split raw_text "\n"
-    parsed = for each in lines -> classify_line it
+    parsed = loop over lines -> classify_line it
 
     st = ParserState
-    for each in parsed
+    loop over parsed
         st = step_parser st it interval
     end
 
@@ -1426,7 +1426,7 @@ to compact_srt raw_text interval returns text
         final_blocks = append final_blocks (Block with ts = st.cur_ts, body = trim st.buf)
     end
 
-    formatted = for each in final_blocks -> "{it.ts} {it.body}"
+    formatted = loop over final_blocks -> "{it.ts} {it.body}"
     -> join formatted "\n\n"
 end
 
@@ -1533,15 +1533,15 @@ end
 to start
     xs = sequence "a", "bb", "ccc"
 
-    mapped = for each in xs -> make_item it
+    mapped = loop over xs -> make_item it
     acc1 = ""
-    for each in mapped
+    loop over mapped
       acc1 = "{acc1}{mid_label it}|"
     end
 
     filtered = filter mapped where it.val >= 2
     acc2 = ""
-    for each in filtered
+    loop over filtered
       acc2 = "{acc2}{mid_label it}|"
     end
 
@@ -1551,11 +1551,11 @@ to start
       else -> make_item "OTHER"
     end
     acc3 = ""
-    for each in matched
+    loop over matched
       acc3 = "{acc3}{mid_label it}|"
     end
 
-    swarmed = swarm for each in xs -> make_item it
+    swarmed = swarm over xs -> make_item it
     f = mid_label (first swarmed)
     l = mid_label (last swarmed)
     g = mid_label (get swarmed 2)

@@ -58,7 +58,7 @@ end
 
 to start
     client = network.network with url = %q, timeout = 5
-    items = swarm for each in range 0 3 -> fetch_item it client
+    items = swarm over range 0 3 -> fetch_item it client
     say "count={size items}"
     say "ids={(first items).id},{(get items 2).id},{(get items 3).id},{(get items 4).id}"
 end
@@ -92,23 +92,23 @@ to shipping_cost order returns number
 end
 
 to calc_shipping orders returns sequence of number
-  res = swarm for each in orders -> shipping_cost it
+  res = swarm over orders -> shipping_cost it
   -> res
 end
 
 to nested_sum_item n returns number
-  row = swarm for each in range 1 3 -> it * 10
+  row = swarm over range 1 3 -> it * 10
   -> sum row + n
 end
 
 to nested_sums n returns sequence of number
-  res = swarm for each in range 1 n -> nested_sum_item it
+  res = swarm over range 1 n -> nested_sum_item it
   -> res
 end
 
 to inner_seq_item limit returns number
   acc = 0
-  for each in range 1 limit
+  loop over range 1 limit
     if it > 3 -> stop
     acc = acc + it
   end
@@ -116,7 +116,7 @@ to inner_seq_item limit returns number
 end
 
 to inner_seq_loop items returns sequence of number
-  res = swarm for each in items -> inner_seq_item it
+  res = swarm over items -> inner_seq_item it
   -> res
 end
 
@@ -135,14 +135,14 @@ test "guards, nesting, and fast paths"
   expect costs is sequence 5.9, 0, 0
 
   # Parenthesized expression + filter
-  big = filter (swarm for each in range 1 5 -> it * it) where it > 10
+  big = filter (swarm over range 1 5 -> it * it) where it > 10
   expect big is sequence 16, 25
 
   # Empty and single-element fast paths
-  empty_res = swarm for each in (sequence of number) -> it + 1
+  empty_res = swarm over (sequence of number) -> it + 1
   expect size empty_res is 0
 
-  one_res = swarm for each in (sequence 7) -> map_seven it
+  one_res = swarm over (sequence 7) -> map_seven it
   expect one_res is sequence 70
 
   expect nested_sums 2 is sequence 61, 62
@@ -184,7 +184,7 @@ to fetch_and_check idx cl returns text
 end
 to start
     client = network.network with url = %q, timeout = 5
-    res = swarm for each in range 0 5 -> fetch_and_check it client
+    res = swarm over range 0 5 -> fetch_and_check it client
     say size res
 end
 start
@@ -218,7 +218,7 @@ end
 
 to start
     shared = sequence 10, 20
-    out = swarm for each in range 1 200 -> step_point it shared
+    out = swarm over range 1 200 -> step_point it shared
     say "{size out}|{(first out).x}|{(get out 2).label}|{size shared}"
 end
 
@@ -242,52 +242,57 @@ func TestSwarmLoopStaticAndRuntimeErrors(t *testing.T) {
 	}{
 		{
 			name:    "unbounded swarm loop rejected",
-			src:     "xs = swarm for each -> 1\n",
-			wantSub: "Expected 'in' after 'swarm for each'",
+			src:     "xs = swarm -> 1\n",
+			wantSub: "Expected 'over' after 'swarm'",
+		},
+		{
+			name:    "legacy swarm for each rejected",
+			src:     "xs = swarm for each in range 1 3 -> it\n",
+			wantSub: "'swarm for each in' was replaced by 'swarm over'",
 		},
 		{
 			name:    "bare swarm loop as function arg rejected",
-			src:     "total = sum swarm for each in range 1 5 -> it\n",
-			wantSub: "Wrap 'swarm for each in ... -> <expr>' in parentheses",
+			src:     "total = sum swarm over range 1 5 -> it\n",
+			wantSub: "Wrap 'swarm over <seq> -> <expr>' in parentheses",
 		},
 		{
 			name:    "multiline swarm block rejected",
-			src:     "xs = swarm for each in range 1 3\n  -> it * 2\nend\n",
-			wantSub: "Multi-line 'swarm for each in ... end' blocks are not supported",
+			src:     "xs = swarm over range 1 3\n  -> it * 2\nend\n",
+			wantSub: "Multi-line 'swarm over ... end' blocks are not supported",
 		},
 		{
 			name:    "newline after arrow in swarm projection rejected with hint",
-			src:     "xs = swarm for each in range 1 3 ->\n  it * 2\nend\n",
-			wantSub: "Single-line projection 'swarm for each in ... -> <expr>' cannot span multiple lines or end with 'end'",
+			src:     "xs = swarm over range 1 3 ->\n  it * 2\nend\n",
+			wantSub: "Single-line projection 'swarm over ... -> <expr>' cannot span multiple lines or end with 'end'",
 		},
 		{
 			name:    "newline after arrow in for projection rejected with hint",
-			src:     "xs = for each in range 1 3 ->\n  it * 2\nend\n",
-			wantSub: "Single-line projection 'for each in ... -> <expr>' cannot span multiple lines or end with 'end'",
+			src:     "xs = loop over range 1 3 ->\n  it * 2\nend\n",
+			wantSub: "Single-line projection 'loop over ... -> <expr>' cannot span multiple lines or end with 'end'",
 		},
 		{
 			name:    "statement form swarm rejected",
-			src:     "swarm for each in range 1 3 -> it\n",
-			wantSub: "'swarm for each in' is a projection expression, not a statement",
+			src:     "swarm over range 1 3 -> it\n",
+			wantSub: "'swarm over' is a projection expression, not a statement",
 		},
 		{
 			name:    "ask inside swarm projection rejected statically",
-			src:     "xs = swarm for each in range 1 3 -> ask \"name?\"\n",
-			wantSub: "'ask' cannot be used inside 'swarm loop'",
+			src:     "xs = swarm over range 1 3 -> ask \"name?\"\n",
+			wantSub: "'ask' cannot be used inside 'swarm over'",
 		},
 		{
 			name:    "transitive ask inside swarm helper rejected statically",
-			src:     "to ask_it x returns text\n  -> (ask \"name?\") as text\nend\nxs = swarm for each in range 1 3 -> ask_it it\n",
+			src:     "to ask_it x returns text\n  -> (ask \"name?\") as text\nend\nxs = swarm over range 1 3 -> ask_it it\n",
 			wantSub: "because it uses 'ask'",
 		},
 		{
 			name:    "transitive system:exit inside swarm helper rejected statically",
-			src:     "import system\nto exit_it x returns number\n  system:exit 1\n  -> x\nend\nxs = swarm for each in range 1 3 -> exit_it it\n",
+			src:     "import system\nto exit_it x returns number\n  system:exit 1\n  -> x\nend\nxs = swarm over range 1 3 -> exit_it it\n",
 			wantSub: "because it uses 'system:exit'",
 		},
 		{
 			name:    "condition returned in swarm loop rejected",
-			src:     "xs = swarm for each in range 1 3 -> it > 1\n",
+			src:     "xs = swarm over range 1 3 -> it > 1\n",
 			wantSub: "Conditions cannot be stored or printed",
 		},
 		{
@@ -296,7 +301,7 @@ func TestSwarmLoopStaticAndRuntimeErrors(t *testing.T) {
 def Item
   code = 0
 end
-res = swarm for each in range 1 3 -> Item with code = it
+res = swarm over range 1 3 -> Item with code = it
 bad = filter res where it.missing is 1
 `,
 			wantSub: `Item has no field "missing"`,
@@ -304,7 +309,7 @@ bad = filter res where it.missing is 1
 		{
 			name: "downstream inferred text list rejected by sum",
 			src: `
-res = swarm for each in range 1 3 -> "{it}"
+res = swarm over range 1 3 -> "{it}"
 s = sum res
 `,
 			wantSub: "sum requires a list of numbers",
@@ -343,12 +348,12 @@ to id_or_text x returns NumOrText
   -> "two"
 end
 to start
-    res = swarm for each in range 1 2 -> id_or_text it
+    res = swarm over range 1 2 -> id_or_text it
     say size res
 end
 start
 `
-	if _, err := EvalProgram(dynMixed, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "Mixed result types in 'swarm loop'") {
+	if _, err := EvalProgram(dynMixed, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "Mixed result types in 'swarm over'") {
 		t.Fatalf("expected runtime mixed result type error, got: %v", err)
 	}
 }

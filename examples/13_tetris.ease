@@ -62,7 +62,7 @@ def sfx_over = synth.melody with notes = (sequence "G4/8", "E4/8", "C4/4"), bpm 
 
 to spawn_blocks sp returns sequence of block
     c = sp.coords
-    out = for each in (sequence 1, 3, 5, 7) -> block with col = get c it, row = get c (it + 1), color = sp.color
+    out = loop over (sequence 1, 3, 5, 7) -> block with col = get c it, row = get c (it + 1), color = sp.color
     -> out
 end
 
@@ -82,7 +82,7 @@ to toggle_audio a returns audio_mode
 end
 
 to valid_pos cand board returns pos_status
-    for each in cand
+    loop over cand
         c = it.col
         r = it.row
         if c < 1 or c > 10 or r < -1 or r > 20 -> "blocked"
@@ -93,7 +93,7 @@ end
 
 to ghost_blocks w returns sequence of block
     cur = w.active
-    for each in range 1 22
+    loop over range 1 22
         nxt = update cur with row = it.row + 1
         if valid_pos nxt w.board is "blocked" -> stop
         cur = nxt
@@ -103,7 +103,7 @@ end
 
 to place_piece board piece returns grid of text
     cur = board
-    for each in piece
+    loop over piece
         if it.col >= 1 and it.col <= 10 and it.row >= 1 and it.row <= 20
             cur = update cur it.col it.row it.color
         end
@@ -114,10 +114,10 @@ end
 to clear_full_lines board returns grid of text
     out = grid width 10 height 20 of ""
     write_r = 20
-    for each in range 1 20
+    loop over range 1 20
         r = 21 - it
         if any (range 1 10) where (get board it r) is ""
-            for each in range 1 10
+            loop over range 1 10
                 c = it
                 val = get board c r
                 if val is not ""
@@ -176,7 +176,7 @@ to rotate_piece w returns tetris_world
     end
     kx = sequence 0, -1, 1, -2, 2, 0
     ky = sequence 0, 0, 0, 0, 0, -1
-    for each in range 1 6
+    loop over range 1 6
         dx_k = get kx it
         dy_k = get ky it
         cand = update rot with col = it.col + dx_k, row = it.row + dy_k
@@ -309,15 +309,15 @@ to draw_game win w
         x = 332, y = 200, width = 164, height = 176, color = "#334155", style = "outline", stroke = 2
         x = 22, y = 50, width = 284, height = 564, color = "#334155", style = "outline", stroke = 2
     end)
-    screen:draw win (for each in range 1 19 -> screen.line with x1 = 24, y1 = 52 + (it * 28), x2 = 304, y2 = 52 + (it * 28), width = 1, color = "#1e293b")
-    screen:draw win (for each in range 1 9 -> screen.line with x1 = 24 + (it * 28), y1 = 52, x2 = 24 + (it * 28), y2 = 612, width = 1, color = "#1e293b")
+    screen:draw win (loop over range 1 19 -> screen.line with x1 = 24, y1 = 52 + (it * 28), x2 = 304, y2 = 52 + (it * 28), width = 1, color = "#1e293b")
+    screen:draw win (loop over range 1 9 -> screen.line with x1 = 24 + (it * 28), y1 = 52, x2 = 24 + (it * 28), y2 = 612, width = 1, color = "#1e293b")
     if w.status is "playing"
-        screen:draw win (for each in (filter (ghost_blocks w) where it.row >= 1) -> (cell_box it 2) with style = "outline", stroke = 2)
+        screen:draw win (loop over (filter (ghost_blocks w) where it.row >= 1) -> (cell_box it 2) with style = "outline", stroke = 2)
     end
     placed = filter w.board where it.value is not ""
-    screen:draw win (for each in placed -> cell_rect it.x it.y it.value 1)
-    screen:draw win (for each in (filter w.active where it.row >= 1) -> cell_box it 1)
-    screen:draw win (for each in spawn_blocks w.next_spec -> screen.box with
+    screen:draw win (loop over placed -> cell_rect it.x it.y it.value 1)
+    screen:draw win (loop over (filter w.active where it.row >= 1) -> cell_box it 1)
+    screen:draw win (loop over spawn_blocks w.next_spec -> screen.box with
         x = 372 + ((it.col - 4) * 22)
         y = 98 + ((it.row - 1) * 22)
         width = 20
@@ -382,7 +382,7 @@ test "tetris pure intent/action: rotation wall-kick and multi-line clear"
     expect w1.cx >= 2
     expect w1.last_event is "rotated"
     board = grid width 10 height 20 of ""
-    for each in range 1 10
+    loop over range 1 10
         board = update board it 19 "#06b6d4"
         board = update board it 20 "#eab308"
     end

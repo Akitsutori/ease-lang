@@ -1671,7 +1671,7 @@ start
 }
 
 func TestAuditConsistencyGuardrails(t *testing.T) {
-	// 1. Transitive `spawn` inside `swarm for each in` rejected statically + at runtime.
+	// 1. Transitive `spawn` inside `swarm over` rejected statically + at runtime.
 	transitiveSpawnSwarm := `
 to leaf n
     say n
@@ -1684,11 +1684,11 @@ to step_a n returns number
     -> step_b n
 end
 to start
-    res = swarm for each in range 1 2 -> step_a it
+    res = swarm over range 1 2 -> step_a it
     say size res
 end
 `
-	if _, err := ParseProgram(transitiveSpawnSwarm); err == nil || !strings.Contains(err.Error(), `Cannot call "step_a" inside 'swarm loop' because it uses 'spawn'`) {
+	if _, err := ParseProgram(transitiveSpawnSwarm); err == nil || !strings.Contains(err.Error(), `Cannot call "step_a" inside 'swarm over' because it uses 'spawn'`) {
 		t.Fatalf("expected TypeError for transitive spawn in swarm loop, got: %v", err)
 	}
 
@@ -1700,7 +1700,7 @@ end
 		Line: 1, Col: 1,
 		Call: &CallExpr{Callee: "leaf"},
 	}, ev.global)
-	if rtSpawnErr == nil || !strings.Contains(rtSpawnErr.Error(), "'spawn' cannot be used inside 'swarm loop'") {
+	if rtSpawnErr == nil || !strings.Contains(rtSpawnErr.Error(), "'spawn' cannot be used inside 'swarm over'") {
 		t.Fatalf("expected RuntimeError from execSpawnStmt in swarm worker, got: %v", rtSpawnErr)
 	}
 
@@ -1881,7 +1881,7 @@ to dispatch cmd returns text
 end
 
 test "arrow law and effect blocks"
-    doubled = swarm for each in range 1 3 -> it * 2
+    doubled = swarm over range 1 3 -> it * 2
 
     expect add 2 3 is 5
     expect shipping 12 is 9
@@ -1961,8 +1961,8 @@ end
 		},
 		{
 			name:    "multiline swarm block rejected",
-			src:     "xs = swarm for each in range 1 3\n  say it\nend\n",
-			wantSub: "Multi-line 'swarm for each in ... end' blocks are not supported",
+			src:     "xs = swarm over range 1 3\n  say it\nend\n",
+			wantSub: "Multi-line 'swarm over ... end' blocks are not supported",
 		},
 	}
 
@@ -2836,11 +2836,11 @@ func TestUnclosedCheckInsideFunctionDiagnosticHint(t *testing.T) {
 		},
 		{
 			name: "unclosed loop directly enclosing nested to",
-			src:  "to f x\n  for each in range 1 3\n    say it\n  to g y\n    -> y\n  end\nend\n",
+			src:  "to f x\n  loop over range 1 3\n    say it\n  to g y\n    -> y\n  end\nend\n",
 			wantSubs: []string{
 				"SyntaxError",
 				"Nested 'to' function definitions are not allowed",
-				"Unclosed 'for each' block started at line 2",
+				"Unclosed 'loop over' block started at line 2",
 			},
 		},
 	}
@@ -2968,12 +2968,12 @@ end
 		},
 		{
 			name:     "item5 list .index inside loop",
-			src:      "xs = sequence 10, 20\nfor each in xs\n  say xs.index\nend\n",
+			src:      "xs = sequence 10, 20\nloop over xs\n  say xs.index\nend\n",
 			wantSubs: []string{"TypeError", "Cannot access field '.index' on a list", "it.index"},
 		},
 		{
 			name:     "item5 copied loop variable .index",
-			src:      "def cust\n  name = \"a\"\nend\ncs = sequence of cust\nfor each in cs\n  c = it\n  say c.index\nend\n",
+			src:      "def cust\n  name = \"a\"\nend\ncs = sequence of cust\nloop over cs\n  c = it\n  say c.index\nend\n",
 			wantSubs: []string{"TypeError", `cust has no field "index"`, "it.index"},
 		},
 		{
@@ -3588,7 +3588,7 @@ start
 		},
 		{
 			name:     "arrow return rejected with migration hint",
-			src:      "for each in range 1 3\n    if it is 2 -> return\nend\n",
+			src:      "loop over range 1 3\n    if it is 2 -> return\nend\n",
 			wantSubs: []string{"SyntaxError", "Ease has no 'return' keyword"},
 		},
 		{
@@ -3604,7 +3604,7 @@ start
 		{
 			name:     "arrow stop at top level rejected",
 			src:      "step \"s\"\n  if 1 is 1 -> stop\nend\n",
-			wantSubs: []string{"TypeError", "'-> stop' can only be used inside a 'loop', 'for each in', or 'take' block"},
+			wantSubs: []string{"TypeError", "'-> stop' can only be used inside a 'loop', 'loop over', or 'take' block"},
 		},
 		{
 			name:     "arrow end at top level rejected",
@@ -3623,17 +3623,17 @@ start
 		},
 		{
 			name:     "project non-list rejected",
-			src:      "x = for each in 42 -> it + 1\n",
+			src:      "x = loop over 42 -> it + 1\n",
 			wantSubs: []string{"TypeError", "Cannot project non-list value"},
 		},
 		{
 			name:     "project condition body rejected",
-			src:      "xs = for each in range 1 3 -> it > 1\n",
+			src:      "xs = loop over range 1 3 -> it > 1\n",
 			wantSubs: []string{"TypeError", "Conditions cannot be"},
 		},
 		{
 			name:     "project void body rejected",
-			src:      "xs = for each in range 1 3 -> say it\n",
+			src:      "xs = loop over range 1 3 -> say it\n",
 			wantSubs: []string{"SyntaxError"},
 		},
 		{
@@ -3648,12 +3648,12 @@ start
 		},
 		{
 			name:     "two arrows on same line rejected",
-			src:      "to f xs\n  -> for each in xs -> it * 2\nend\n",
+			src:      "to f xs\n  -> loop over xs -> it * 2\nend\n",
 			wantSubs: []string{"SyntaxError"},
 		},
 		{
 			name:     "two arrows in check and swarm loop rejected",
-			src:      "if 1 is 1 -> swarm for each in range 1 3 -> it * 2\n",
+			src:      "if 1 is 1 -> swarm over range 1 3 -> it * 2\n",
 			wantSubs: []string{"SyntaxError", "Only one '->' is allowed per line"},
 		},
 	}
@@ -3687,7 +3687,7 @@ to make_box b returns screen.box
     -> screen.box with x = b.col, y = b.row, width = 10, height = 10
 end
 to first_x xs returns number
-    if size (for each in xs -> it.col) > 0 -> (first xs).col
+    if size (loop over xs -> it.col) > 0 -> (first xs).col
     -> 0
 end
 
@@ -3695,19 +3695,19 @@ to start
     bs = sequence of block with
         col = 2, row = 3
     end
-    cols = for each in bs -> it.col
-    doubled = for each in range 1 5 -> it * 2
-    swarmed = swarm for each in range 1 4 -> it * 3
-    filtered_boxes = for each in (filter bs where it.row >= 1) -> screen.box with
+    cols = loop over bs -> it.col
+    doubled = loop over range 1 5 -> it * 2
+    swarmed = swarm over range 1 4 -> it * 3
+    filtered_boxes = loop over (filter bs where it.row >= 1) -> screen.box with
         x = it.col
         y = it.row
         width = 10
         height = 10
     end
-    helper_boxes = for each in bs -> make_box it
-    empty_boxes = for each in (sequence of block) -> make_box it
-    cols_only = for each in bs -> it.col
-    chained = for each in cols_only -> it + 1
+    helper_boxes = loop over bs -> make_box it
+    empty_boxes = loop over (sequence of block) -> make_box it
+    cols_only = loop over bs -> it.col
+    chained = loop over cols_only -> it + 1
 
     say first cols + first doubled + first swarmed + (first filtered_boxes).x + (first helper_boxes).x + (size empty_boxes) + first chained + (first_x bs)
 end
@@ -3914,7 +3914,7 @@ func TestSwarmLoopInsideTypedReturnFunction(t *testing.T) {
 		{
 			name: "inline swarm loop inside list of number return function",
 			src: `to double_all nums returns sequence of number
-    res = swarm for each in nums -> it * 2
+    res = swarm over nums -> it * 2
     -> res
 end
 
@@ -3933,7 +3933,7 @@ end
 end
 
 to tag_all nums returns sequence of text
-    res = swarm for each in nums -> tag_item it
+    res = swarm over nums -> tag_item it
     -> res
 end
 
@@ -3949,7 +3949,7 @@ end
 end
 
 to make_items nums returns sequence of Item
-    res = swarm for each in nums -> Item with val = it * 10
+    res = swarm over nums -> Item with val = it * 10
     -> res
 end
 
@@ -3972,7 +3972,7 @@ to classify_item n returns Status
 end
 
 to classify_all nums returns sequence of Status
-    res = swarm for each in nums -> classify_item it
+    res = swarm over nums -> classify_item it
     -> res
 end
 
@@ -3984,7 +3984,7 @@ end
 		{
 			name: "swarm loop yielding numbers inside scalar number return function",
 			src: `to sum_doubled nums returns number
-    vals = swarm for each in nums -> it * 2
+    vals = swarm over nums -> it * 2
     -> sum vals
 end
 
@@ -3996,7 +3996,7 @@ end
 		{
 			name: "swarm loop yielding text inside scalar text return function",
 			src: `to join_tags nums returns text
-    labels = swarm for each in nums -> "v{it}"
+    labels = swarm over nums -> "v{it}"
     -> join labels ","
 end
 
@@ -4012,7 +4012,7 @@ end
 end
 
 to build_report nums returns Report
-    vals = swarm for each in nums -> it * 3
+    vals = swarm over nums -> it * 3
     -> Report with total = sum vals
 end
 
@@ -4027,7 +4027,7 @@ end
 			src: `def Status = "high" | "low"
 
 to overall_status nums returns Status
-    vals = swarm for each in nums -> it * 2
+    vals = swarm over nums -> it * 2
     if (sum vals) >= 10
         -> "high"
     end
@@ -4062,7 +4062,7 @@ end
 		{
 			name: "swarm loop returning numbers fails list of text return contract",
 			src: `to bad_tags nums returns sequence of text
-    res = swarm for each in nums -> it * 2
+    res = swarm over nums -> it * 2
     -> res
 end
 `,
@@ -4079,7 +4079,7 @@ def Other
 end
 
 to bad_items nums returns sequence of Item
-    res = swarm for each in nums -> Other with val = it
+    res = swarm over nums -> Other with val = it
     -> res
 end
 `,
@@ -4097,7 +4097,7 @@ to bad_status_item n returns text
 end
 
 to bad_statuses nums returns sequence of Status
-    res = swarm for each in nums -> bad_status_item it
+    res = swarm over nums -> bad_status_item it
     -> res
 end
 `,
@@ -4106,7 +4106,7 @@ end
 		{
 			name: "returning swarm loop list directly fails scalar number return contract",
 			src: `to bad_num nums returns number
-    res = swarm for each in nums -> it * 2
+    res = swarm over nums -> it * 2
     -> res
 end
 `,
@@ -4115,7 +4115,7 @@ end
 		{
 			name: "returning swarm loop list directly fails scalar text return contract",
 			src: `to bad_text nums returns text
-    res = swarm for each in nums -> "x:{it}"
+    res = swarm over nums -> "x:{it}"
     -> res
 end
 `,
@@ -4128,7 +4128,7 @@ end
 end
 
 to bad_report nums returns Report
-    res = swarm for each in nums -> Report with total = it
+    res = swarm over nums -> Report with total = it
     -> res
 end
 `,
@@ -4139,7 +4139,7 @@ end
 			src: `def Status = "high" | "low"
 
 to bad_status nums returns Status
-    res = swarm for each in nums -> "high"
+    res = swarm over nums -> "high"
     -> res
 end
 `,
@@ -4148,7 +4148,7 @@ end
 		{
 			name: "outer return contract still enforced after swarm loop completes",
 			src: `to bad_after_swarm nums returns number
-    vals = swarm for each in nums -> it * 2
+    vals = swarm over nums -> it * 2
     total = sum vals
     if total < 0
         -> total
@@ -4327,9 +4327,9 @@ start
 		t.Fatalf("unexpected output for unused-local test: %q", unusedOut.String())
 	}
 
-	// 2. swarm for each in untyped param with `returns grid of number`
+	// 2. swarm over untyped param with `returns grid of number`
 	swarmPosSrc := `to par_step_inline g returns grid of number
-	res = swarm for each in g -> it.value + 1
+	res = swarm over g -> it.value + 1
 	-> res
 end
 
@@ -4339,12 +4339,12 @@ to inc_cell val returns number
 end
 
 to par_step_block g returns grid of number
-	res = swarm for each in g -> inc_cell it.value
+	res = swarm over g -> inc_cell it.value
 	-> res
 end
 
 to par_step_direct g returns grid of number
-	res = swarm for each in g -> it.value + 1
+	res = swarm over g -> it.value + 1
 	-> res
 end
 
@@ -4372,7 +4372,7 @@ start
 		{
 			name: "sequence passed to grid-returning swarm helper",
 			src: `to par_step g returns grid of number
-	res = swarm for each in g -> it.value + 1
+	res = swarm over g -> it.value + 1
 	-> res
 end
 to start
@@ -4385,7 +4385,7 @@ start
 		{
 			name: "text grid passed to number-grid-returning swarm helper",
 			src: `to par_step g returns grid of number
-	res = swarm for each in g -> it.value + 1
+	res = swarm over g -> it.value + 1
 	-> res
 end
 to start
@@ -4439,7 +4439,7 @@ to swarm_probe x returns number
 end
 
 to start
-	out = swarm for each in range 1 2 -> swarm_probe it
+	out = swarm over range 1 2 -> swarm_probe it
 	say out
 end
 `, strings.ReplaceAll(tc.body, "(spawn_helper it)", "(spawn_helper x)"))

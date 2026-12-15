@@ -198,8 +198,8 @@ func (ev *Evaluator) builtinAsk(args []Value, line, col int) (Value, error) {
 			line,
 			col,
 			ev.source,
-			"'ask' cannot be used inside 'swarm loop'",
-			"Read interactive input before 'swarm loop', not inside parallel workers.",
+			"'ask' cannot be used inside 'swarm over'",
+			"Read interactive input before 'swarm over', not inside parallel workers.",
 		)
 	}
 	if len(args) != 1 {

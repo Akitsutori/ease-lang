@@ -9,7 +9,7 @@ end
 
 to sum_squares xs returns number
     total = 0
-    for each in xs
+    loop over xs
         total = total + (it * it)
     end
     -> total
@@ -18,7 +18,7 @@ end
 to count_down start returns sequence of number
     out = sequence of number
     cur = start
-    for each in range 1 start
+    loop over range 1 start
         out = append out cur
         cur = cur - 1
     end
@@ -53,7 +53,7 @@ test "Listen, Schleifen & Verzweigungen"
     expect (get cloud 2).state is "active"
 
     sum_x = 0
-    for each in cloud
+    loop over cloud
         sum_x = sum_x + it.x
     end
     expect sum_x is 10
@@ -61,7 +61,7 @@ test "Listen, Schleifen & Verzweigungen"
     vx = 100
     seen_outer = 0
     seen_vx = 0
-    for each in cloud
+    loop over cloud
         seen_outer = vx
         seen_vx = seen_vx + it.vx
     end

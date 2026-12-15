@@ -442,8 +442,8 @@ func enrichScopeFromLiveLines(sc *lspScopeInfo, prog *Program, liveLines []strin
 		verb string
 		sep  string
 	}{
-		{"swarm for each in ", " -> "},
-		{"for each in ", " -> "},
+		{"swarm over ", " -> "},
+		{"loop over ", " -> "},
 		{"filter ", " where "},
 		{"update ", " where "},
 		{"any ", " where "},
@@ -481,11 +481,8 @@ func enrichScopeFromLiveLines(sc *lspScopeInfo, prog *Program, liveLines []strin
 			continue
 		}
 		switch {
-		case strings.HasPrefix(trimmed, "for each in "):
-			setLiveIt(strings.TrimSpace(trimmed[len("for each in "):]), false)
-			return
-		case strings.HasPrefix(trimmed, "loop "):
-			setLiveIt(strings.TrimSpace(trimmed[len("loop "):]), false)
+		case strings.HasPrefix(trimmed, "loop over "):
+			setLiveIt(strings.TrimSpace(trimmed[len("loop over "):]), false)
 			return
 		case trimmed == "loop":
 			sc.itHasIndex = true
@@ -507,7 +504,10 @@ func isBlockOpeningHeader(trimmed string) bool {
 	if trimmed == "loop" || trimmed == "test" || trimmed == "check" {
 		return true
 	}
-	for _, prefix := range []string{"to ", "def ", "test ", "loop ", "for each in ", "take ", "if ", "match ", "check "} {
+	if strings.HasPrefix(trimmed, "loop ") && !strings.Contains(trimmed, " -> ") {
+		return true
+	}
+	for _, prefix := range []string{"to ", "def ", "test ", "take ", "if ", "match ", "check "} {
 		if strings.HasPrefix(trimmed, prefix) {
 			return true
 		}

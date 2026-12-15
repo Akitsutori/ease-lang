@@ -584,7 +584,7 @@ func (v *typeValidator) checkBulkUpdateTargetKind(ex *UpdateExpr, targetSt varTy
 			ex.Col,
 			v.source,
 			"Cannot use bulk 'update ... with' on a grid",
-			"Use 'update <grid> <x> <y> <val>' to update a cell, or 'for each in <grid> -> ...' to transform a grid.",
+			"Use 'update <grid> <x> <y> <val>' to update a cell, or 'loop over <grid> -> ...' to transform a grid.",
 		)
 	}
 	if targetSt.listElemType != "" && v.defs[targetSt.listElemType] == nil {

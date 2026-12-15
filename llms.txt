@@ -16,7 +16,7 @@ Character rules:
 
 Top-Level Declarations
 
-Top level allows ONLY `import`, `def`, `to`, `test`, `step`, `say`, and void entry calls (no `x = ...`, `if`/`for`/`loop`/`match`/`take`/`spawn`/`save`/`put`/`close`). Verb-first `to` names; `def` before `to`.
+Top level allows ONLY `import`, `def`, `to`, `test`, `step`, `say`, and void entry calls (no `x = ...`, `if`/`loop`/`match`/`take`/`spawn`/`save`/`put`/`close`). Verb-first `to` names; `def` before `to`.
 
 ```ease
 import <mod>
@@ -54,16 +54,16 @@ end
 Function (`to`): value functions MUST specify `returns <Type>` (e.g. `returns grid of number`) and end with `-> <expr>` outside `if ... end`. Procedure `to` omits `returns`.
 ```ease
 to scale_grid g k returns grid of number
-  res = for each in g -> it.value * k
+  res = loop over g -> it.value * k
   -> res
 end
 ```
 
 Branch (`if`/`else`): use sequential `if ... end` or `else` + indented `if ... end` (NEVER `else if`, NEVER inline `if` inside `->`; extract helper `to` function).
 
-Loops (`for each in`, `loop`, `take`): item is always `it` (no `for x in xs`, `loop xs`, or `while`). Conditional loops use `loop` + `if ... -> stop` (`-> stop` exits ENTIRE loop; skip via `if`); `-> end` exits void procedures only.
+Loops (`loop over`, `loop`, `take`): item is always `it` (no `for x in xs`, `loop xs`, or `while`). Conditional loops use `loop` + `if ... -> stop` (`-> stop` exits ENTIRE loop; skip via `if`); `-> end` exits void procedures only.
 ```ease
-for each in lines
+loop over lines
   line = trim it
   if line is not ""
     acc = append acc line
@@ -114,7 +114,7 @@ end
 
 Scoping
 
-Params are read-only inside `to` (copy `cur = x` before reassigning). Block locals stay inside `if`/`for`/`loop`/`take`/`match`; init accumulators BEFORE the block. `to` & `test` are isolated (share via `def` only, never `step` vars). Unused vars/imports or ignored returns fail TypeError.
+Params are read-only inside `to` (copy `cur = x` before reassigning). Block locals stay inside `if`/`loop`/`take`/`match`; init accumulators BEFORE the block. `to` & `test` are isolated (share via `def` only, never `step` vars). Unused vars/imports or ignored returns fail TypeError.
 ```ease
 import "./palette.ease" as palette
 
@@ -123,7 +123,7 @@ def LIMIT = 10
 
 to sum_above nums returns number
   acc = 0
-  for each in nums
+  loop over nums
     if it > LIMIT
       acc = acc + it
     end
@@ -145,7 +145,7 @@ Concurrency
 import network
 
 to batch_echo items returns sequence of text
-  res = swarm for each in items -> "ok:{it}"
+  res = swarm over items -> "ok:{it}"
   -> res
 end
 
@@ -173,10 +173,10 @@ end
 
 Expressions & One-Line Forms
 
-One-line projections (bind `res = for each ...` then `-> res`, NEVER `-> for each`; max one `->`, NO `end`/newline; multi-line `for each` cannot be assigned; `.index` is ONLY on `it`, save `y = it.index` before inner loops):
+One-line projections (bind `res = loop over ...` then `-> res`, NEVER `-> loop over`; max one `->`, NO `end`/newline; multi-line `loop over` cannot be assigned; `.index` is ONLY on `it`, save `y = it.index` before inner loops):
 ```ease
-res = for each in <xs> -> <expr>
-nxt = for each in g -> next_cell g it
+res = loop over <xs> -> <expr>
+nxt = loop over g -> next_cell g it
 -> res
 ```
 
@@ -222,8 +222,8 @@ Containers (immutable writes: `<var> = <op> <x> ...`):
 `sequence`: `sequence a, b` or `sequence of <T>`. Read `first`/`last`, `get s i [or fb]`, `slice s a b`, `size`, `count s x`, `sum`, `avg`. Write `append`, `concat`, `update s i v`, `update recs [where c] with f = v`, `sort`. Loop `it`, `it.index`; SIMD `+ - * / %`.
 `set`: `set a, b`, `set of <T>`, `xs as set`. Read `size`, `contains`, `sort s` -> `sequence`. Write `include`, `exclude`, `merge`. Unordered (no `get`/`first`/`append`).
 `bag`: `bag a, b`, `bag of <T>`, `xs as bag`. Read `size`, `count b x`, `contains`, `sum`, `sort b` -> `sequence`. Write `include`, `exclude`, `merge`. Unordered (no `keys`/`join`/`-it.count`/`append`).
-`map`: `map of <V> by <K>` (empty) or `map of <V> by <K> with ... end`. Read `get m k [or fb]`, `contains`, `size`, `keys m` -> `set`, `m as bag/set` (`sum (m as bag)`). Write `insert m k v` (new ONLY), `update m k v` (existing ONLY; guard `contains`), `exclude`, `merge`, `sort m by -it.value` -> `.key`/`.value`. Loop `it.key`, `it.value`: `for each in m -> ...` yields unordered `bag` (`sort` it before `join`; `keys` takes `map` only; no `it.index`, `first m`, `m as sequence`, bare `sort m`).
-`grid`: `grid width w height h of 0` (dynamic) or `grid of <T> ... end` (static). Read `get g x y [or fb]`, `.width`, `.height`, `size`, `count`, `sum`, `avg`. Write `update g x y v`, `for each`/`swarm` -> `grid`, `filter` -> `sequence` of cells. Loop `it.x`, `it.y`, `it.value`; SIMD `+ - * / %`. No `json`/`csv`/`sort`/`with`.
+`map`: `map of <V> by <K>` (empty) or `map of <V> by <K> with ... end`. Read `get m k [or fb]`, `contains`, `size`, `keys m` -> `set`, `m as bag/set` (`sum (m as bag)`). Write `insert m k v` (new ONLY), `update m k v` (existing ONLY; guard `contains`), `exclude`, `merge`, `sort m by -it.value` -> `.key`/`.value`. Loop `it.key`, `it.value`: `loop over m -> ...` yields unordered `bag` (`sort` it before `join`; `keys` takes `map` only; no `it.index`, `first m`, `m as sequence`, bare `sort m`).
+`grid`: `grid width w height h of 0` (dynamic) or `grid of <T> ... end` (static). Read `get g x y [or fb]`, `.width`, `.height`, `size`, `count`, `sum`, `avg`. Write `update g x y v`, `loop over`/`swarm over` -> `grid`, `filter` -> `sequence` of cells. Loop `it.x`, `it.y`, `it.value`; SIMD `+ - * / %`. No `json`/`csv`/`sort`/`with`.
 
 Reserved (FORBIDDEN as var/param/to): `fields, size, count, map, get, first, last, range, slice, sort, filter, sum, avg, type, min, max, abs, floor, round, ask, append, concat, include, exclude, merge, insert, update, keys, split, join, trim, upper, lower, replace, contains, load, save, put, close, of, returns, it, for, in, grid`.
 (`def` fields: no `index`; `first`/`last`/`get`/`size`/`map`/`grid` ok.)
@@ -285,7 +285,7 @@ end
 to summarize_urgent items returns sequence of Summary
   kept = filter items where it.prio is "urgent"
   ordered = sort kept by it.prio, it.id
-  res = for each in ordered -> Summary with id = it.id, label = "{it.index}:{it.name}"
+  res = loop over ordered -> Summary with id = it.id, label = "{it.index}:{it.name}"
   -> res
 end
 
@@ -307,7 +307,7 @@ to run_relay nums returns sequence of number
   src = inbox of number
   dst = inbox of number
   spawn relay_items src dst
-  for each in nums
+  loop over nums
     put src it
   end
   close src
@@ -327,7 +327,7 @@ end
 
 to top_k_frequent nums k returns sequence of number
   counts = map of number by number
-  for each in nums
+  loop over nums
     if contains counts it
       counts = update counts it ((get counts it) + 1)
     else
@@ -336,12 +336,12 @@ to top_k_frequent nums k returns sequence of number
   end
   ranked = sort counts by -it.value, it.key
   top = slice ranked 1 k
-  ids = for each in top -> it.key
+  ids = loop over top -> it.key
   -> ids
 end
 
 to scale_grid g k returns grid of number
-  res = for each in g -> it.value * k
+  res = loop over g -> it.value * k
   -> res
 end
 
@@ -370,7 +370,7 @@ test "reference"
   scores = update scores "Ada" 12
   board = grid width 2 height 2 of 1
   board = update board 2 1 5
-  board2 = for each in board -> it.value + it.x
+  board2 = loop over board -> it.value + it.x
 
   expect bumped is sequence 0, 1, 0, 0
   expect joined is sequence 1, 2, 3, 4

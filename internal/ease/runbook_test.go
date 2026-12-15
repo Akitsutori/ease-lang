@@ -29,7 +29,7 @@ end
 
 step "Check math"
     total = 0
-    for each in range 1 3
+    loop over range 1 3
         total = total + it
     end
     expect total is 6
@@ -192,7 +192,7 @@ test "system clock and now work hermetically"
     expect t1 >= t0
     expect contains now_str "T"
     expect contains now_str "Z"
-    ys = swarm for each in (sequence 1, 2) -> system:clock
+    ys = swarm over (sequence 1, 2) -> system:clock
     expect size ys is 2
 end
 `
@@ -265,8 +265,8 @@ func TestRunbookNegativeMatrix(t *testing.T) {
 			want: "cannot be nested inside control-flow blocks",
 		},
 		{
-			name: "expect nested in for each inside test",
-			src:  "test \"t1\"\n  for each in (sequence 1, 2)\n    expect it > 0\n  end\nend\n",
+			name: "expect nested in loop overside test",
+			src:  "test \"t1\"\n  loop over (sequence 1, 2)\n    expect it > 0\n  end\nend\n",
 			want: "cannot be nested inside control-flow blocks",
 		},
 		{
@@ -307,7 +307,7 @@ func TestRunbookNegativeMatrix(t *testing.T) {
 		{
 			name: "arrow stop on step top level",
 			src:  "step \"s1\"\n  -> stop\nend\n",
-			want: "'-> stop' can only be used inside a 'loop', 'for each in', or 'take' block",
+			want: "'-> stop' can only be used inside a 'loop', 'loop over', or 'take' block",
 		},
 		{
 			name: "step without title",

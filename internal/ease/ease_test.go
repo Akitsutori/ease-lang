@@ -57,7 +57,7 @@ end
 test "loops and mutability"
   factor = 3
   acc = 0
-  for each in range 1 4
+  loop over range 1 4
     acc = acc + factor
   end
   expect acc is 12
@@ -512,7 +512,7 @@ test
     scores = sequence 10, 25, 40
     names  = sequence "Aria", "Ben", "Cid"
     sum_x = 0
-    for each in cloud
+    loop over cloud
         sum_x = sum_x + it.x
     end
 
@@ -609,7 +609,7 @@ to run_window returns text
     pos_x = 400
     state = screen.frame_state
 
-    for each in range 1 10
+    loop over range 1 10
         if state.status is "closed" -> "Fenster geschlossen:{pos_x}"
 
         pos_x = move_x pos_x state.key
@@ -649,7 +649,7 @@ end
 func TestSingleLineLoopExpressions(t *testing.T) {
 	src := `
 to start
-    for each in range 1 10 say it end
+    loop over range 1 10 say it end
 end
 start
 `
@@ -665,7 +665,7 @@ start
 	srcNamed := `
 test "single-line loop"
     total = 0
-    for each in range 1 4 total = total + it end
+    loop over range 1 4 total = total + it end
     expect total is 10
 end
 `
@@ -690,7 +690,7 @@ end
 
 test "comma-free parameters and calls"
     total = 0
-    for each in range 1 3 total = total + it end
+    loop over range 1 3 total = total + it end
     expect greet "Welt" "!" is "Hallo Welt!"
     expect greet "Welt" "" is "Hallo Welt"
     expect add_three 2 3 4 is 9
@@ -951,7 +951,7 @@ end
 to check_param_and_field vx items returns number
     outer_seen = 0
     field_seen = 0
-    for each in items
+    loop over items
         if vx is not 100 -> -1
         if it.vx is not 5 -> -2
         outer_seen = vx
@@ -967,7 +967,7 @@ test "no implicit field injection in loop"
     ps = append ps p
     outer_seen = 0
     field_seen = 0
-    for each in ps
+    loop over ps
         outer_seen = vx
         field_seen = it.vx
     end
@@ -984,7 +984,7 @@ end
 		t.Fatalf("expected 3 passed / 0 failed checks, got %d passed / %d failed:\n%+v", report.Passed, report.Failed, report.Results)
 	}
 
-	// 2. Accessing an undefined bare field `vx` inside `for each in ps` produces a tailored error pointing to `it.vx`.
+	// 2. Accessing an undefined bare field `vx` inside `loop over ps` produces a tailored error pointing to `it.vx`.
 	missingFieldSrc := `
 def particle
     vx = 0
@@ -995,7 +995,7 @@ to start
     ps = sequence of particle
     ps = append ps p
 
-    for each in ps
+    loop over ps
         say "{vx}"
     end
 end
@@ -1127,7 +1127,7 @@ def tax_rate = 0.2
 
 to sum_to n returns number
     total = 0
-    for each in range 1 n
+    loop over range 1 n
         total = total + it
     end
     -> total
@@ -1258,7 +1258,7 @@ func TestIssue8CheckFormsArrowSemanticsAndTopLevelValueError(t *testing.T) {
 	arrowLoopSrc := `
 to count_a words returns number
     cnt = 0
-    for each in words
+    loop over words
         if it is "a"
             cnt = cnt + 1
         end
@@ -1267,7 +1267,7 @@ to count_a words returns number
 end
 
 to first_big xs returns number
-    for each in xs
+    loop over xs
         if it > 1 -> it
     end
     -> 0
@@ -1309,7 +1309,7 @@ start
 
 func TestHardeningEvalRepeatHTTPPoolingScreenCloseAndListDefaults(t *testing.T) {
 	// 1. Loop range limit (Finding 2 / maxListSize)
-	_, err := EvalProgram("to start\n    for each in range 1 1000001\n        say it\n    end\nend\nstart\n", &bytes.Buffer{})
+	_, err := EvalProgram("to start\n    loop over range 1 1000001\n        say it\n    end\nend\nstart\n", &bytes.Buffer{})
 	var easeErr *EaseError
 	if err == nil || !errors.As(err, &easeErr) || easeErr.Stage != "RuntimeError" || !strings.Contains(easeErr.Message, "range too large") {
 		t.Fatalf("expected RuntimeError for oversized loop range, got: %v", err)
@@ -1459,13 +1459,13 @@ to start
         label = "b"
     end
 
-    for each in items
+    loop over items
         say "{it.index}:{(get items it.index).label}"
     end
 
     # Fibonacci with loop range 1 100, seq.(it.index - 1), and check -> end
     seq = sequence 0, 1
-    for each in range 1 100
+    loop over range 1 100
         if it.index <= 2
             say "seed:{get seq it.index}"
         else
@@ -1492,7 +1492,7 @@ start
 	nestedAndFnSrc := `
 to find_first_over limit xs returns number
     found = -1
-    for each in xs
+    loop over xs
         if it <= limit
             say "small:{it}"
         else
@@ -1508,9 +1508,9 @@ to start
     say find_first_over 5 xs_in
 
     pairs = sequence of text
-    for each in range 1 2
+    loop over range 1 2
         outer = it
-        for each in range 10 12
+        loop over range 10 12
             if it is 11 -> stop
             pairs = append pairs "{outer}:{it}:{it.index}"
         end
@@ -1538,33 +1538,33 @@ start
 	}{
 		{
 			name: "loop scalar number",
-			src:  "to start\n  for each in 3\n    say it\n  end\nend\n",
+			src:  "to start\n  loop over 3\n    say it\n  end\nend\n",
 			want: "requires a",
 		},
 		{
 			name: "loop scalar text",
-			src:  "to start\n  for each in \"abc\"\n    say it\n  end\nend\n",
+			src:  "to start\n  loop over \"abc\"\n    say it\n  end\nend\n",
 			want: "requires a",
 		},
 		{
 			name: "loop named var",
-			src:  "to start\n  xs = sequence 1, 2\n  for x in xs\n    say x\n  end\nend\n",
-			want: "Named loop variables like 'for x in ...' are not supported",
+			src:  "to start\n  xs = sequence 1, 2\n  loop x over xs\n    say x\n  end\nend\n",
+			want: "Named loop variables like 'loop x over ...' are not supported",
 		},
 		{
 			name: "legacy for",
 			src:  "to start\n  xs = sequence 1\n  for xs do\n    say it\n  end\nend\n",
-			want: "Expected 'each' after 'for'",
+			want: "'for' loops were removed; use 'loop over' instead",
 		},
 		{
 			name: "legacy repeat",
 			src:  "to start\n    repeat 3\n        say 1\n    end\nend\n",
-			want: "'repeat' loops were removed; use 'loop range' instead",
+			want: "'repeat' loops were removed; use 'loop over range' instead",
 		},
 		{
 			name: "arrow stop at top level",
 			src:  "to start\n    x = 1\n    if x > 0 -> stop\nend\n",
-			want: "'-> stop' can only be used inside a 'loop', 'for each in', or 'take' block",
+			want: "'-> stop' can only be used inside a 'loop', 'loop over', or 'take' block",
 		},
 		{
 			name: "arrow end in value-returning function",
@@ -1578,7 +1578,7 @@ start
 		},
 		{
 			name: "reassign it inside loop",
-			src:  "to start\n    for each in range 1 3\n        it = 99\n        say it\n    end\nend\nstart\n",
+			src:  "to start\n    loop over range 1 3\n        it = 99\n        say it\n    end\nend\nstart\n",
 			want: "Cannot reassign constant \"it\"",
 		},
 	}
@@ -1613,7 +1613,7 @@ end
 
 to sum_squares xs returns number
     total = 0
-    for each in xs
+    loop over xs
         total = total + (it * it)
     end
     -> total
@@ -1633,7 +1633,7 @@ to start
     decoded_u = raw as json
     u = decoded_u as user
     say u.name
-    for each in range 1 3 say it end
+    loop over range 1 3 say it end
 end
 start
 `
@@ -1727,7 +1727,7 @@ to start
     say (sequence 10, 7) % (sequence 3, 4)
 
     seq = sequence 1, 1
-    for each in range 1 3
+    loop over range 1 3
         next = (last seq) + (get seq ((size seq) - 1))
         seq = append seq next
     end
@@ -1748,7 +1748,7 @@ to start
 
     # Typecheck inference for vectorized arithmetic and loop over result
     scaled = (sequence 1, 2) * 3
-    for each in scaled
+    loop over scaled
         say it
     end
 end
@@ -2228,10 +2228,10 @@ func TestErgonomicParserHintsForMultilineArrowCheckAndLoopExpr(t *testing.T) {
 		t.Fatalf("expected multiline single-line if hint, got: %v", err)
 	}
 
-	loopExpr := "to start\n  xs = for each in range 1 3\n    it * 2\n  end\nend\n"
+	loopExpr := "to start\n  xs = loop over range 1 3\n    it * 2\n  end\nend\n"
 	if _, err := ParseProgram(loopExpr); err == nil ||
-		!strings.Contains(err.Error(), "Expected '-> <expr>' after 'for each in' iterable in expression") ||
-		!strings.Contains(err.Error(), "Inline projection syntax: for each in") {
+		!strings.Contains(err.Error(), "Expected '-> <expr>' after 'loop over' iterable in expression") ||
+		!strings.Contains(err.Error(), "Inline projection syntax: loop over") {
 		t.Fatalf("expected for-each-as-expression hint, got: %v", err)
 	}
 }
@@ -2325,7 +2325,7 @@ end
 func TestHalfValueReturningFunctionRejected(t *testing.T) {
 	badLoop := `
 to find_even xs returns number
-  for each in xs
+  loop over xs
     if it % 2 is 0 -> it
     say it
   end
@@ -2356,7 +2356,7 @@ end
 
 	okEndExit := `
 to print_until_zero xs
-  for each in xs
+  loop over xs
     if it is 0 -> stop
     say it
   end
@@ -2368,7 +2368,7 @@ end
 
 	okConsistentReturn := `
 to find_even_or_zero xs returns number
-  for each in xs
+  loop over xs
     if it % 2 is 0 -> it
   end
   -> 0
@@ -2486,7 +2486,7 @@ func TestElseAfterSingleLineCheckAndContinueHints(t *testing.T) {
 		t.Fatalf("expected hint %q, got: %v", wantElseHint, err)
 	}
 
-	contSrc := "to start\n  for each in range 1 3\n    if it is 2\n      continue\n    end\n    say it\n  end\nend\n"
+	contSrc := "to start\n  loop over range 1 3\n    if it is 2\n      continue\n    end\n    say it\n  end\nend\n"
 	wantContHint := "Ease has no 'continue' keyword; wrap the remaining loop body in 'check <inverted_cond> ... end' instead."
 	if _, err := ParseProgram(contSrc); err == nil || !strings.Contains(err.Error(), wantContHint) {
 		t.Fatalf("expected hint %q, got: %v", wantContHint, err)
@@ -2587,7 +2587,7 @@ to log_nonzero x
 end
 
 to find_first_gt limit
-    for each in range 1 5
+    loop over range 1 5
         if it > limit
             say "found:{it}"
             -> end
@@ -2597,7 +2597,7 @@ to find_first_gt limit
 end
 
 to start
-    for each in range 1 5
+    loop over range 1 5
         if it is 3
             log_nonzero 0
         else
@@ -2630,14 +2630,14 @@ end
 
 to scale_row row returns sequence of number
     out = sequence of number
-    for each in row
+    loop over row
         out = append out (it * 10 + it.index)
     end
     -> out
 end
 
 to count_doubled row returns number
-    d = for each in row -> it * 2
+    d = loop over row -> it * 2
     -> size d
 end
 
@@ -2648,13 +2648,13 @@ to start
         name = "Eve", age = 25
     end
 
-    names = for each in (filter users where it.age >= 18) -> "{it.index}:{it.name}"
-    doubled = for each in range 1 4 -> it * 2
-    empty_proj = for each in (sequence of user) -> it.name
+    names = loop over (filter users where it.age >= 18) -> "{it.index}:{it.name}"
+    doubled = loop over range 1 4 -> it * 2
+    empty_proj = loop over (sequence of user) -> it.name
     matrix = sequence (sequence 1, 2), (sequence 3, 4)
 
-    nested = for each in matrix -> scale_row it
-    outer_idx = for each in matrix -> (count_doubled it) + it.index
+    nested = loop over matrix -> scale_row it
+    outer_idx = loop over matrix -> (count_doubled it) + it.index
 
     say join names ","
     say sum doubled

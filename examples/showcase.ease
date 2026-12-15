@@ -6,7 +6,7 @@
 #   - Two-form `if` only (`if <cond> -> <val|stop>` & `if <cond> ... end`)
 #   - Sequential union rest-narrowing & exhaustive union functions
 #   - Pattern matching (`match ... end`) with typed captures & explicit `->`
-#   - Persistent `sequence`, `set`, `bag`, `map`, `filter ... where`, `for each in`, `swarm for each in`, and `inbox`/`spawn`
+#   - Persistent `sequence`, `set`, `bag`, `map`, `filter ... where`, `loop over`, `swarm over`, and `inbox`/`spawn`
 #   - Strict `as json` / `as <def>` boundaries & `as <type> or <fallback>`
 # ==============================================================================
 
@@ -82,7 +82,7 @@ end
 # 5. Loops, Sequences, `where`, `contains` & Immutable Parameters
 to sum_squares nums returns number
     total = 0
-    for each in nums
+    loop over nums
         total = total + (it * it)
     end
     -> total
@@ -90,7 +90,7 @@ end
 
 to first_over limit nums returns number
     found = 0
-    for each in nums
+    loop over nums
         if it > limit
             found = it
             -> stop
@@ -174,7 +174,7 @@ test "JSON Boundaries, Fallbacks & Concurrency"
     expect ("INVALID" as status or "OK") is "OK"
     expect with_tax 100 is 119
 
-    doubled = swarm for each in range 1 4 -> it * 2
+    doubled = swarm over range 1 4 -> it * 2
     expect doubled is sequence 2, 4, 6, 8
 
     ch = inbox of number

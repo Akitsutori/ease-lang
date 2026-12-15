@@ -160,8 +160,8 @@ func (ev *Evaluator) evalSwarmLoop(e *SwarmLoopExpr, env *Env) (Value, error) {
 			e.Line,
 			e.Col,
 			ev.source,
-			fmt.Sprintf("'swarm for each in' requires a sequence, set, bag, map, or range, got %s", TypeName(iterVal)),
-			"Iterate over a container like 'swarm for each in xs ... end' or a range like 'swarm for each in range 1 5 ... end'.",
+			fmt.Sprintf("'swarm over' requires a sequence, set, bag, map, or range, got %s", TypeName(iterVal)),
+			"Iterate over a container like 'swarm over xs -> <expr>' or a range like 'swarm over range 1 5 -> <expr>'.",
 		)
 	}
 
@@ -235,8 +235,8 @@ func (ev *Evaluator) evalSwarmLoop(e *SwarmLoopExpr, env *Env) (Value, error) {
 				e.Line,
 				e.Col,
 				ev.source,
-				fmt.Sprintf("Mixed result types in 'swarm loop': expected %s, got %s", firstType, gotType),
-				"All iterations of 'swarm loop' must return the same type.",
+				fmt.Sprintf("Mixed result types in 'swarm over': expected %s, got %s", firstType, gotType),
+				"All iterations of 'swarm over' must return the same type.",
 			)
 		}
 	}

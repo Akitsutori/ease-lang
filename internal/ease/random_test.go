@@ -13,10 +13,10 @@ test "random:roll covers inclusive integer bounds including negatives and equali
     expect random:roll 5 5 is 5
     expect random:roll -3 -3 is -3
 
-    pos_rolls = for each in range 1 50 -> random:roll 1 6
+    pos_rolls = loop over range 1 50 -> random:roll 1 6
     expect none pos_rolls where it < 1 or it > 6 or (floor it) is not it
 
-    neg_rolls = for each in range 1 30 -> random:roll -5 2
+    neg_rolls = loop over range 1 30 -> random:roll -5 2
     expect none neg_rolls where it < -5 or it > 2 or (floor it) is not it
 
     expect (random:roll 10 3) is error

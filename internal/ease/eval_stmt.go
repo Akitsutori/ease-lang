@@ -296,8 +296,8 @@ func (ev *Evaluator) collectLoopItems(iterable Expr, iterVal Value) ([]Value, bo
 				line,
 				col,
 				ev.source,
-				fmt.Sprintf("'for each in' requires a sequence or range, got number. Use 'for each in range 1 %s' instead.", FormatValue(nFloat)),
-				fmt.Sprintf("Write: for each in range 1 %s ... end", FormatValue(nFloat)),
+				fmt.Sprintf("'loop over' requires a sequence or range, got number. Use 'loop over range 1 %s' instead.", FormatValue(nFloat)),
+				fmt.Sprintf("Write: loop over range 1 %s ... end", FormatValue(nFloat)),
 			)
 		}
 		return nil, false, newError(
@@ -305,8 +305,8 @@ func (ev *Evaluator) collectLoopItems(iterable Expr, iterVal Value) ([]Value, bo
 			line,
 			col,
 			ev.source,
-			fmt.Sprintf("'for each in' requires a sequence, set, bag, or range, got %s", TypeName(iterVal)),
-			"Iterate over a container like 'for each in xs ... end' or a range like 'for each in range 1 5 ... end'.",
+			fmt.Sprintf("'loop over' requires a sequence, set, bag, or range, got %s", TypeName(iterVal)),
+			"Iterate over a container like 'loop over xs ... end' or a range like 'loop over range 1 5 ... end'.",
 		)
 	}
 }

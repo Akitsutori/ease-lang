@@ -93,7 +93,7 @@ test "maps_iteration_and_filter"
         "Ada" -> 10
         "Bob" -> 25
     end
-    labels = for each in scores -> "{it.key}:{it.value}"
+    labels = loop over scores -> "{it.key}:{it.value}"
     expect labels is bag "Ada:10", "Bob:25"
 
     high = filter scores where it.value > 15
@@ -103,11 +103,11 @@ test "maps_iteration_and_filter"
     expect any scores where it.key is "Ada" and it.value is 10
     expect none scores where it.value > 100
 
-    par = swarm for each in scores -> it.value * 2
+    par = swarm over scores -> it.value * 2
     expect par is bag 20, 50
 
     seen = ""
-    for each in scores
+    loop over scores
         seen = seen + it.key
     end
     expect seen is "AdaBob"
@@ -146,7 +146,7 @@ test "maps_sort_by"
     top2 = slice ranked 1 2
     expect size top2 is 2
 
-    labels = for each in ranked -> "{it.index}:{it.key}={it.value}"
+    labels = loop over ranked -> "{it.index}:{it.key}={it.value}"
     expect labels is sequence "1:ID-03=9", "2:ID-01=5", "3:ID-02=5"
 
     ties = filter ranked where it.value is 5

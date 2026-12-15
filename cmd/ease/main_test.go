@@ -29,7 +29,7 @@ func TestCLISystemArgumentsAndExitCodes(t *testing.T) {
 	argsSrc := `import system
 to start
     say size system.arguments
-    for each in system.arguments
+    loop over system.arguments
         say "{it.index}:{it}"
     end
 end

@@ -61,7 +61,7 @@ to simulate_clinic arrivals returns sequence of treatment_record
     spawn close_when_done done treated 2
 
     randomized = random:shuffle arrivals
-    for each in randomized
+    loop over randomized
         put waiting it
     end
     close waiting
@@ -88,7 +88,7 @@ test "all clinic arrivals finish consultation with valid rooms and durations"
     expect size charts is 6
 
     expect none charts where it.minutes < 5 or it.minutes > 30
-    durations = for each in charts -> it.minutes
+    durations = loop over charts -> it.minutes
 
     expect sum durations >= 30
     expect avg durations >= 5
@@ -103,7 +103,7 @@ to start
     end
 
     results = simulate_clinic patients
-    for each in results
+    loop over results
         say "[#{it.patient_id}] {it.doctor} treated patient in {it.room} ({it.minutes}m)"
     end
 end

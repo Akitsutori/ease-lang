@@ -278,7 +278,7 @@ func TestCapabilityRunProgramAndInheritance(t *testing.T) {
 
 to start
     xs = sequence "a.txt"
-    res = swarm for each in xs -> h:read_secret it
+    res = swarm over xs -> h:read_secret it
     say size res
 end
 start

@@ -446,7 +446,7 @@ test "dynamic subrange and pattern expressions"
     b = include b "BX-0001"
     b = include b "BX-0001"
     sorted_boxes = sort b by it
-    items = for each in sorted_boxes -> BoxFreq with box = it, freq = count b it
+    items = loop over sorted_boxes -> BoxFreq with box = it, freq = count b it
     expect (first items).freq is 2
 
     a = 15
@@ -609,7 +609,7 @@ to start
     say "{(get ranked 1).key}:{(get ranked 1).value}"
     say "{(get ranked 2).key}:{(get ranked 3).key}"
     say top_key freq
-    for each in (slice ranked 1 2)
+    loop over (slice ranked 1 2)
         say "{it.index}:{it.key}={it.value}"
     end
     ties = filter ranked where it.value is 5

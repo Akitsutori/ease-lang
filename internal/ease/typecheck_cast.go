@@ -512,7 +512,7 @@ func (v *typeValidator) checkSaveCastExpr(ex *CastExpr, call *CallExpr) error {
 				ex.TypeCol,
 				v.source,
 				"Cannot save grid with 'as json'",
-				"Convert cells with 'filter <grid> where ...' or 'for each in <grid>' if you need JSON output.",
+				"Convert cells with 'filter <grid> where ...' or 'loop over <grid>' if you need JSON output.",
 			)
 		}
 		return nil
@@ -959,7 +959,7 @@ func (v *typeValidator) checkCastJSONTarget(ex *CastExpr) error {
 			ex.TypeCol,
 			v.source,
 			"Cannot format grid with 'as json'",
-			"Convert cells with 'filter <grid> where ...' or 'for each in <grid>' if you need JSON output.",
+			"Convert cells with 'filter <grid> where ...' or 'loop over <grid>' if you need JSON output.",
 		)
 	}
 	if targetSt.isMap() {

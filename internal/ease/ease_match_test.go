@@ -33,7 +33,7 @@ end
 to run_side_effects items returns text
   hits = 0
   log = ""
-  for each in items
+  loop over items
     match it
       "quit" -> stop
       "add:{n as number}"

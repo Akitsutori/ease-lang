@@ -864,7 +864,7 @@ to print_nonzero x
 end
 
 to find_first limit
-    for each in range 1 5
+    loop over range 1 5
         if it > limit
             say it
             -> end
@@ -874,7 +874,7 @@ to find_first limit
 end
 
 to start
-    for each in range 1 4
+    loop over range 1 4
         if it is 2
             print_nonzero 0
         else
@@ -913,8 +913,8 @@ to start
         val = 2
     end
 
-    doubled = for each in range 1 3 -> it * 2
-    bumped = for each in (filter xs where it.val >= 2) -> bump it
+    doubled = loop over range 1 3 -> it * 2
+    bumped = loop over (filter xs where it.val >= 2) -> bump it
     say (sum doubled) + (first bumped).val + (get bumped 2).val
 end
 start
@@ -1035,7 +1035,7 @@ to start
     say get g_sub 3 2
     say get g_add 2 2
 
-    mapped = for each in g -> it.value * 2 + it.x
+    mapped = loop over g -> it.value * 2 + it.x
     if mapped is grid
         say "mapped_is_grid"
     end
@@ -1047,7 +1047,7 @@ to start
     if diag is sequence
         say "diag_is_sequence"
     end
-    diag_vals = for each in diag -> it.value
+    diag_vals = loop over diag -> it.value
     say size diag_vals
     say get diag_vals 1
     say get diag_vals 2

@@ -42,7 +42,7 @@ What numeric value is printed?
 ```ease
 to start
     nums = sequence 1, 2, 3, 4
-    res = for each in (filter nums where it > 1) -> it * 10 + it.index
+    res = loop over (filter nums where it > 1) -> it * 10 + it.index
     say sum res
 end
 

@@ -52,17 +52,17 @@ end
 
 to merge_headers base_headers override_headers
     overridden = set of text
-    for each in override_headers
+    loop over override_headers
         overridden = include overridden (lower it.key)
     end
     out = map of text by text
-    for each in base_headers
+    loop over base_headers
         lk = lower it.key
         if not (contains overridden lk)
             out = insert out it.key it.value
         end
     end
-    for each in override_headers
+    loop over override_headers
         if contains out it.key
             out = update out it.key it.value
         else

@@ -1,4 +1,4 @@
-# expect: SyntaxError: 'loop' is exclusively for infinite loops
+# expect: SyntaxError: Expected 'over <iterable>' or a newline after 'loop'
 to run_case
     xs = sequence 1, 2, 3
     loop xs

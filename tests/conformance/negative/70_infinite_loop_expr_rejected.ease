@@ -1,0 +1,7 @@
+# expect: SyntaxError: 'loop ... end' is a loop statement, not an expression
+to run_case
+    ys = loop
+        -> 1
+    end
+    say ys
+end

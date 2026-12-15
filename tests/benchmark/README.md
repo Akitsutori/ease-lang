@@ -26,7 +26,7 @@ go run ./tests/benchmark/local -llama-bin <path-to-llama-server> -hf-home <path-
 ### Grammar-Constrained Decoding (GBNF) with Local Models
 
 You can constrain local `llama.cpp` generations to valid Ease syntax using [`ease.gbnf`](../../ease.gbnf). The grammar enforces:
-- Bracket-free Ease syntax and `end`-closed multi-line blocks (`to`, `def`, `if`/`else`, `for each`, `loop`, `take`, `match`, `test`, `with`).
+- Bracket-free Ease syntax and `end`-closed multi-line blocks (`to`, `def`, `if`/`else`, `loop`, `take`, `match`, `test`, `with`).
 - Trie-DFA identifier exclusion so reserved keywords, built-ins, stdlib modules, and foreign language traps (`while`, `return`, `void`, `main`, `for_each`, etc.) cannot be emitted as variable or function names.
 - Exact built-in and stdlib module arities plus named `with` record fields.
 

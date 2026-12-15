@@ -185,7 +185,7 @@ end
 			},
 			{
 				name:      "top_level_for_each",
-				src:       "for each in range 1 3\n  say it\nend\n",
+				src:       "loop over range 1 3\n  say it\nend\n",
 				wantStage: "SyntaxError",
 				wantSubs:  []string{"Top-level control flow"},
 			},

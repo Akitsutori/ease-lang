@@ -309,8 +309,6 @@ func (p *Parser) parseStmt() (Stmt, error) {
 		return &SayStmt{Line: tok.Line, Col: tok.Col, Value: val}, nil
 	case TOK_LOOP:
 		return p.parseLoopStmt()
-	case TOK_FOR:
-		return p.parseForEachStmt()
 	case TOK_IF:
 		return p.parseCheckGuardStmt()
 	case TOK_EXPECT:
@@ -341,8 +339,8 @@ func (p *Parser) parseStmt() (Stmt, error) {
 			swarmStmtTok.Line,
 			swarmStmtTok.Col,
 			p.source,
-			"'swarm for each in' is a projection expression, not a statement",
-			"Assign its result to a variable: res = swarm for each in <iterable> -> <expr> (with no 'end'), or use 'for each in <iterable> ... end' for side-effect loops.",
+			"'swarm over' is a projection expression, not a statement",
+			"Assign its result to a variable: res = swarm over <iterable> -> <expr> (with no 'end'), or use 'loop over <iterable> ... end' for side-effect loops.",
 		)
 	case TOK_SPAWN:
 		return p.parseSpawnStmt()
@@ -454,8 +452,8 @@ func (p *Parser) parseStmt() (Stmt, error) {
 					tok.Line,
 					tok.Col,
 					p.source,
-					"'for' loops were removed; use 'loop' instead",
-					"Write: loop items ... end (access the current item via 'it' and index via 'it.index').",
+					"'for' loops were removed; use 'loop over' instead",
+					"Write: loop over <iterable> ... end (or 'loop over <iterable> -> <expr>' for inline projections; access the current item via 'it' and index via 'it.index').",
 				)
 			}
 			if tok.Lexeme == "repeat" {
@@ -464,8 +462,8 @@ func (p *Parser) parseStmt() (Stmt, error) {
 					tok.Line,
 					tok.Col,
 					p.source,
-					"'repeat' loops were removed; use 'loop range' instead",
-					"Write: loop range 1 N ... end",
+					"'repeat' loops were removed; use 'loop over range' instead",
+					"Write: loop over range 1 N ... end",
 				)
 			}
 		}
@@ -559,20 +557,52 @@ func (p *Parser) parseBareAssignStmt() (Stmt, error) {
 
 func (p *Parser) parseLoopStmt() (Stmt, error) {
 	loopTok := p.advance()
+	var iterExpr Expr
+	blockKind := "loop"
+
 	if !p.check(TOK_NEWLINE) && !p.check(TOK_EOF) {
-		tok := p.current()
-		return nil, newError(
-			"SyntaxError",
-			tok.Line,
-			tok.Col,
-			p.source,
-			"'loop' is exclusively for infinite loops and takes no iterable",
-			"Use 'for each in <sequence> ... end' (or 'for each in range 1 5 ... end') to iterate over items, and 'loop ... end' only for infinite loops with '-> stop' or '-> <value>'.",
-		)
+		if !p.check(TOK_OVER) {
+			if p.check(TOK_IDENT) && p.peekNext().Type == TOK_OVER {
+				return nil, newError(
+					"SyntaxError",
+					p.current().Line,
+					p.current().Col,
+					p.source,
+					fmt.Sprintf("Named loop variables like 'loop %s over ...' are not supported", p.current().Lexeme),
+					"Write 'loop over <iterable>' and access the current element via 'it' (and 'it.index').",
+				)
+			}
+			tok := p.current()
+			return nil, newError(
+				"SyntaxError",
+				tok.Line,
+				tok.Col,
+				p.source,
+				"Expected 'over <iterable>' or a newline after 'loop'",
+				"Use 'loop over <iterable> ... end' (or 'loop over range 1 5 ... end') to iterate over items, and 'loop ... end' for open loops with '-> stop' or '-> <value>'.",
+			)
+		}
+		var err error
+		iterExpr, err = p.parseOverIterable("loop", loopTok)
+		if err != nil {
+			return nil, err
+		}
+		if p.check(TOK_ARROW) {
+			arrowTok := p.current()
+			return nil, newError(
+				"SyntaxError",
+				arrowTok.Line,
+				arrowTok.Col,
+				p.source,
+				"Projection 'loop over ... -> <expr>' is an expression, not a statement",
+				"Assign its result to a variable: res = loop over <iterable> -> <expr> (with no 'end'), or omit '->' for a multi-line 'loop over <iterable> ... end' block.",
+			)
+		}
+		blockKind = "loop over"
 	}
 
 	p.skipNewlines()
-	p.pushBlock("loop", "", loopTok.Line)
+	p.pushBlock(blockKind, "", loopTok.Line)
 	defer p.popBlock()
 
 	var body []Stmt
@@ -583,8 +613,8 @@ func (p *Parser) parseLoopStmt() (Stmt, error) {
 				loopTok.Line,
 				loopTok.Col,
 				p.source,
-				"'loop' is missing 'end'",
-				p.eofBlockHint("Close every 'loop' block with 'end'."),
+				fmt.Sprintf("'%s' is missing 'end'", blockKind),
+				p.eofBlockHint(fmt.Sprintf("Close every '%s' block with 'end'.", blockKind)),
 			)
 		}
 		s, err := p.parseStmt()
@@ -595,61 +625,48 @@ func (p *Parser) parseLoopStmt() (Stmt, error) {
 		p.skipNewlines()
 	}
 	p.advance() // consume `end`
-	if err := p.expectStmtEnd("'loop' block"); err != nil {
+	if err := p.expectStmtEnd(fmt.Sprintf("'%s' block", blockKind)); err != nil {
 		return nil, err
 	}
 
 	return &LoopStmt{
 		Line: loopTok.Line, Col: loopTok.Col,
-		Iterable: nil,
+		Iterable: iterExpr,
 		Body:     body,
 	}, nil
 }
 
-// parseForEachHeader parses `each in <iterable>` after `TOK_FOR` has been consumed.
-func (p *Parser) parseForEachHeader(prefix string, startTok Token) (Expr, error) {
-	if p.check(TOK_IDENT) && p.current().Lexeme != "each" && p.peekNext().Type == TOK_IN {
+// parseOverIterable parses `over <iterable>` after `TOK_LOOP` or `TOK_SWARM` has been consumed.
+func (p *Parser) parseOverIterable(prefix string, startTok Token) (Expr, error) {
+	if p.check(TOK_IDENT) && p.peekNext().Type == TOK_OVER {
 		return nil, newError(
 			"SyntaxError",
 			p.current().Line,
 			p.current().Col,
 			p.source,
-			fmt.Sprintf("Named loop variables like '%s %s in ...' are not supported", prefix, p.current().Lexeme),
-			fmt.Sprintf("Write '%s each in <sequence>' and access the current element via 'it' (and 'it.index').", prefix),
+			fmt.Sprintf("Named loop variables like '%s %s over ...' are not supported", prefix, p.current().Lexeme),
+			fmt.Sprintf("Write '%s over <iterable>' and access the current element via 'it' (and 'it.index').", prefix),
 		)
 	}
-	if !p.check(TOK_IDENT) || p.current().Lexeme != "each" {
+	if !p.match(TOK_OVER) {
 		cur := p.current()
+		if prefix == "swarm" && cur.Type == TOK_IDENT && cur.Lexeme == "for" {
+			return nil, newError(
+				"SyntaxError",
+				cur.Line,
+				cur.Col,
+				p.source,
+				"'swarm for each in' was replaced by 'swarm over'",
+				"Write: swarm over <iterable> -> <expr>",
+			)
+		}
 		return nil, newError(
 			"SyntaxError",
 			cur.Line,
 			cur.Col,
 			p.source,
-			fmt.Sprintf("Expected 'each' after '%s', got %q", prefix, cur.Lexeme),
-			fmt.Sprintf("Write: %s each in <sequence>", prefix),
-		)
-	}
-	p.advance() // consume `each`
-
-	if p.check(TOK_IDENT) && p.peekNext().Type == TOK_IN {
-		return nil, newError(
-			"SyntaxError",
-			p.current().Line,
-			p.current().Col,
-			p.source,
-			fmt.Sprintf("Named loop variables like '%s each %s in ...' are not supported", prefix, p.current().Lexeme),
-			fmt.Sprintf("Write '%s each in <sequence>' and access the current element via 'it' (and 'it.index').", prefix),
-		)
-	}
-	if !p.match(TOK_IN) {
-		cur := p.current()
-		return nil, newError(
-			"SyntaxError",
-			cur.Line,
-			cur.Col,
-			p.source,
-			fmt.Sprintf("Expected 'in' after '%s each', got %q", prefix, cur.Lexeme),
-			fmt.Sprintf("Write: %s each in <sequence>", prefix),
+			fmt.Sprintf("Expected 'over' after '%s', got %q", prefix, cur.Lexeme),
+			fmt.Sprintf("Write: %s over <iterable>", prefix),
 		)
 	}
 	if p.check(TOK_NEWLINE) || p.check(TOK_EOF) {
@@ -658,8 +675,8 @@ func (p *Parser) parseForEachHeader(prefix string, startTok Token) (Expr, error)
 			startTok.Line,
 			startTok.Col,
 			p.source,
-			fmt.Sprintf("'%s each in' requires a sequence or 'range start end'", prefix),
-			fmt.Sprintf("Write: %s each in items ... end or %s each in range 1 10 ... end", prefix, prefix),
+			fmt.Sprintf("'%s over' requires a sequence or 'range start end'", prefix),
+			fmt.Sprintf("Write: %s over items ... end or %s over range 1 10 ... end", prefix, prefix),
 		)
 	}
 
@@ -682,48 +699,6 @@ func (p *Parser) parseForEachHeader(prefix string, startTok Token) (Expr, error)
 	return p.parseExpr()
 }
 
-func (p *Parser) parseForEachStmt() (Stmt, error) {
-	forTok := p.advance() // consume `for`
-	iterExpr, err := p.parseForEachHeader("for", forTok)
-	if err != nil {
-		return nil, err
-	}
-
-	p.skipNewlines()
-	p.pushBlock("for each", "", forTok.Line)
-	defer p.popBlock()
-
-	var body []Stmt
-	for !p.check(TOK_END) {
-		if p.check(TOK_EOF) {
-			return nil, newError(
-				"SyntaxError",
-				forTok.Line,
-				forTok.Col,
-				p.source,
-				"'for each in' is missing 'end'",
-				p.eofBlockHint("Close every 'for each in' block with 'end'."),
-			)
-		}
-		s, err := p.parseStmt()
-		if err != nil {
-			return nil, err
-		}
-		body = append(body, s)
-		p.skipNewlines()
-	}
-	p.advance() // consume `end`
-	if err := p.expectStmtEnd("'for each in' block"); err != nil {
-		return nil, err
-	}
-
-	return &LoopStmt{
-		Line: forTok.Line, Col: forTok.Col,
-		Iterable: iterExpr,
-		Body:     body,
-	}, nil
-}
-
 func (p *Parser) parseSwarmLoopExpr() (Expr, error) {
 	if err := p.enterDepth(); err != nil {
 		return nil, err
@@ -731,19 +706,7 @@ func (p *Parser) parseSwarmLoopExpr() (Expr, error) {
 	defer p.exitDepth()
 
 	swarmTok := p.advance() // consume `swarm`
-	if !p.match(TOK_FOR) {
-		cur := p.current()
-		return nil, newError(
-			"SyntaxError",
-			cur.Line,
-			cur.Col,
-			p.source,
-			fmt.Sprintf("Expected 'for each in' after 'swarm', got %q", cur.Lexeme),
-			"Write: swarm for each in <iterable> -> <expr>",
-		)
-	}
-
-	iterExpr, err := p.parseForEachHeader("swarm for", swarmTok)
+	iterExpr, err := p.parseOverIterable("swarm", swarmTok)
 	if err != nil {
 		return nil, err
 	}
@@ -756,8 +719,8 @@ func (p *Parser) parseSwarmLoopExpr() (Expr, error) {
 			tok.Line,
 			tok.Col,
 			p.source,
-			"Multi-line 'swarm for each in ... end' blocks are not supported; expected '-> <expr>' on the same line",
-			"Write: swarm for each in <iterable> -> <expr> (with no 'end'), or extract multi-line element logic into a 'to' function.",
+			"Multi-line 'swarm over ... end' blocks are not supported; expected '-> <expr>' on the same line",
+			"Write: swarm over <iterable> -> <expr> (with no 'end'), or extract multi-line element logic into a 'to' function.",
 		)
 	}
 	prevArrowLine, err := p.enterArrowLine(arrowTok)
@@ -772,7 +735,7 @@ func (p *Parser) parseSwarmLoopExpr() (Expr, error) {
 			tok.Line,
 			tok.Col,
 			p.source,
-			"Single-line projection 'swarm for each in ... -> <expr>' cannot span multiple lines or end with 'end'",
+			"Single-line projection 'swarm over ... -> <expr>' cannot span multiple lines or end with 'end'",
 			"Put the expression on the same line right after '->' (with no 'end'), or extract multi-line element logic into a 'to' function.",
 		)
 	}
@@ -1089,15 +1052,15 @@ func (p *Parser) validateArrowExprStart() error {
 		)
 	}
 	switch tok.Type {
-	case TOK_SAY, TOK_LOOP, TOK_FOR, TOK_IF, TOK_EXPECT, TOK_SPAWN, TOK_TAKE, TOK_TO, TOK_DEF, TOK_TEST, TOK_STEP, TOK_END:
-		if tok.Type == TOK_LOOP || tok.Type == TOK_FOR {
+	case TOK_SAY, TOK_LOOP, TOK_IF, TOK_EXPECT, TOK_SPAWN, TOK_TAKE, TOK_TO, TOK_DEF, TOK_TEST, TOK_STEP, TOK_END:
+		if tok.Type == TOK_LOOP {
 			return newError(
 				"SyntaxError",
 				tok.Line,
 				tok.Col,
 				p.source,
 				"Statements and nested '->' iterations are not allowed after '->'",
-				"Bind 'for each in <seq> -> <expr>' to a variable on the previous line, or use a multi-line block.",
+				"Bind 'loop over <seq> -> <expr>' to a variable on the previous line, or use a multi-line block.",
 			)
 		}
 		return newError(
