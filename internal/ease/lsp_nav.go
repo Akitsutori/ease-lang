@@ -493,7 +493,11 @@ func collectItBindingsInStmts(stmts []Stmt, cursorLine int, setItFromContainer f
 }
 
 func funcEndLine(fn *FuncDecl) int {
-	return stmtsMaxLine(fn.Body, fn.Line) + 1
+	maxLine := stmtsMaxLine(fn.Body, fn.Line)
+	if len(fn.Body) > 0 && maxLine == fn.Line {
+		return fn.Line
+	}
+	return maxLine + 1
 }
 
 func stmtsMaxLine(stmts []Stmt, base int) int {

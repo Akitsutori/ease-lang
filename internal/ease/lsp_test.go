@@ -1446,3 +1446,52 @@ func TestLSPLoopOverProjectionDoesNotShadowOuterBlock(t *testing.T) {
 		t.Fatalf("expected 'name' completion on it. inside loop over block after single-line loop over projection, got %+v", items)
 	}
 }
+
+func TestLSPSingleLineToAndIfHeaders(t *testing.T) {
+	if isBlockOpeningHeader("to double x returns number -> x * 2") {
+		t.Fatalf("expected single-line 'to ... -> ...' not to be treated as block opening header")
+	}
+	if !isBlockOpeningHeader("to double x returns number") {
+		t.Fatalf("expected multi-line 'to ...' to be treated as block opening header")
+	}
+	if isBlockOpeningHeader("if x > 0 -> x") {
+		t.Fatalf("expected single-line 'if ... -> ...' not to be treated as block opening header")
+	}
+	if !isBlockOpeningHeader("if x > 0") {
+		t.Fatalf("expected multi-line 'if ...' to be treated as block opening header")
+	}
+
+	src := "def Box\n    x = 0\nend\nto double n returns number -> n * 2\nto mk_box v returns Box -> Box with x = v\nsay double 3\n"
+	prog, err := ParseProgram(src)
+	if err != nil {
+		t.Fatalf("ParseProgram failed: %v", err)
+	}
+	if len(prog.Functions) != 2 {
+		t.Fatalf("expected 2 functions, got %d", len(prog.Functions))
+	}
+	if endLine := funcEndLine(prog.Functions[0]); endLine != 4 {
+		t.Fatalf("expected funcEndLine=4 for single-line 'to' on line 4, got %d", endLine)
+	}
+	sc := collectLSPScope(prog, 6)
+	if sc.enclosingFn != nil {
+		t.Fatalf("expected no enclosingFn on line 6 after single-line 'to' on line 5, got %s", sc.enclosingFn.Name)
+	}
+	if _, leaked := sc.params["v"]; leaked {
+		t.Fatalf("single-line 'to' parameter 'v' leaked into top-level scope on line 6")
+	}
+
+	syms := DocumentSymbolsForSource(src)
+	foundDouble := false
+	foundMkBox := false
+	for _, sym := range syms {
+		if sym.Name == "double" && sym.Kind == 12 {
+			foundDouble = true
+		}
+		if sym.Name == "mk_box" && sym.Kind == 12 {
+			foundMkBox = true
+		}
+	}
+	if !foundDouble || !foundMkBox {
+		t.Fatalf("expected DocumentSymbols for single-line 'to' functions, got %+v", syms)
+	}
+}

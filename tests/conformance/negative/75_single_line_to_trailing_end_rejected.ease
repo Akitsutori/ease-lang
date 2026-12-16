@@ -1,0 +1,2 @@
+# expect: SyntaxError: Single-line 'to double ... -> <expr>' cannot end with 'end'
+to double x returns number -> x * 2 end

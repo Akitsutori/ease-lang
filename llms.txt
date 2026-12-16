@@ -11,7 +11,7 @@ Character rules:
 `:` ONLY for `<mod>:<fn>` and match widths (`{id: 4}`).
 `.` ONLY for `<rec>.<field>`, `<mod>.<Type>`, `it.*`, decimals.
 `|` ONLY for closed unions (`def <Type> = "a" | "b"`).
-`->` ONLY for returns, `-> end`, `-> stop`, 1-line projections, map entries, match arms.
+`->` ONLY for returns, `-> end`, `-> stop`, 1-line `to`/projections, map entries, match arms.
 `[ ]` and `;` do not exist.
 
 Top-Level Declarations
@@ -26,8 +26,8 @@ def <Type> = <Var1> | <Var2>
 def <Type> = number >= 1
 def <Tag4> = "{Digit: 4}"
 def <const> = <expr>
+to <verb_fn> <p1> returns <Type> -> <expr>
 to <verb_fn> <p1> returns <Type> ... end
-to <verb_grid> <p1> returns grid of number ... end
 to <verb_proc> <p1> ... end
 test "<name>" ... end
 step "<title>" ... end
@@ -51,7 +51,7 @@ def Ticket
 end
 ```
 
-Function (`to`): value functions MUST specify `returns <Type>` (e.g. `returns grid of number`) and end with `-> <expr>` outside `if ... end`. Procedure `to` omits `returns`.
+Function (`to`): value fns MUST specify `returns <Type>` (e.g. `returns grid of number`) and end with `-> <expr>` outside `if ... end`; 1-line: `to f x returns T -> expr` (no `end`, max 1 `->`). Procedures omit `returns`.
 ```ease
 to scale_grid g k returns grid of number
   res = loop over g -> it.value * k
@@ -346,6 +346,8 @@ to scale_grid g k returns grid of number
   -> res
 end
 
+to double x returns number -> x * 2
+
 test "reference"
   slots = (range 1 4) * 0
   bumped = update slots 2 ((get slots 2) + 1)
@@ -394,6 +396,7 @@ test "reference"
   expect ("0O42" as Tag4) is error
   expect get board2 2 1 is 7
   expect sum (scale_grid board 2) is 16
+  expect double 7 is 14
   expect top_k_frequent (sequence 5, 5, 2, 5, 9, 2) 2 is sequence 5, 2
 end
 ```

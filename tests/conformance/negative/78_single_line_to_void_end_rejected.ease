@@ -1,0 +1,2 @@
+# expect: SyntaxError: Single-line 'to noop ... -> <expr>' requires an explicit 'returns <type>'
+to noop x -> end

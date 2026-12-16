@@ -1,0 +1,2 @@
+# expect: SyntaxError: Statements and side effects are not allowed after '->'
+to greet x returns text -> say x

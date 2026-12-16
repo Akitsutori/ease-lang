@@ -1,0 +1,2 @@
+# expect: SyntaxError: Only one '->' is allowed per line
+to mult xs returns sequence of number -> swarm over xs -> it * 2

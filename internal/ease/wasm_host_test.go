@@ -1785,3 +1785,47 @@ end
 		}
 	})
 }
+
+func TestSingleLineToWasmParity(t *testing.T) {
+	src := `def Box
+    x = 0
+    y = 0
+end
+
+to answer returns number -> 42
+to double x returns number -> x * 2
+to inc x returns number -> x + 1
+to scale xs returns sequence of number -> xs * 2
+to make_grid w h returns grid of number -> grid width w height h of 3
+to mk_box x y returns Box -> Box with x = x, y = y
+
+to start
+    say "{answer}"
+    say "{inc (double 5)}"
+    say "{sum (scale (sequence 1, 2, 3))}"
+    say "{sum (make_grid 2 2)}"
+    b = mk_box 4 5
+    say "{b.x}:{b.y}"
+end
+
+start
+`
+	var interpOut bytes.Buffer
+	if _, err := EvalProgram(src, &interpOut); err != nil {
+		t.Fatalf("EvalProgram failed: %v", err)
+	}
+	want := strings.ReplaceAll(interpOut.String(), "\r\n", "\n")
+
+	wasmBytes, err := CompileProgramToWasm(src, "")
+	if err != nil {
+		t.Fatalf("CompileProgramToWasm failed: %v", err)
+	}
+	nodeRes := runWasmInNode(t, wasmBytes, "[]", 0)
+	nodeOut := ""
+	if len(nodeRes.Prints) > 0 {
+		nodeOut = strings.Join(nodeRes.Prints, "\n") + "\n"
+	}
+	if nodeOut != want {
+		t.Fatalf("Node WASM vs Interpreter mismatch:\nnode:\n%s\ninterp:\n%s", nodeOut, want)
+	}
+}

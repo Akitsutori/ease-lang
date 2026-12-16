@@ -3624,9 +3624,9 @@ start
 			wantSubs: []string{"SyntaxError"},
 		},
 		{
-			name:     "single-line to declaration rejected",
+			name:     "single-line to declaration without returns rejected",
 			src:      "to add a b -> a + b\n",
-			wantSubs: []string{"SyntaxError", "Single-line 'to add ... -> <expr>' declarations are not allowed"},
+			wantSubs: []string{"SyntaxError", "requires an explicit 'returns <type>'"},
 		},
 		{
 			name:     "bare list arrow projection rejected",
@@ -4704,6 +4704,70 @@ end
 		t.Run(tc.name, func(t *testing.T) {
 			if _, err := ParseProgram(tc.src); err != nil {
 				t.Fatalf("expected valid program, got error:\n%v", err)
+			}
+		})
+	}
+}
+
+func TestSingleLineToEdgeCases(t *testing.T) {
+	src := `def Box
+    x = 0
+    y = 0
+end
+
+to answer returns number -> 42
+to double x returns number -> x * 2
+to square x returns number -> x * x
+to inc x returns number -> x + 1
+to scale xs returns sequence of number -> xs * 2
+to empty_scores returns map of number by text -> map of number by text
+to make_grid w h returns grid of number -> grid width w height h of 0
+to mk_box x y returns Box -> Box with x = x, y = y
+
+step "single-line to"
+    expect answer is 42
+    expect inc (square (double 3)) is 37
+    expect scale (sequence 1, 2, 3) is sequence 2, 4, 6
+    expect size empty_scores is 0
+    expect get (make_grid 2 2) 1 1 is 0
+    b = mk_box 3 4
+    expect b.x + b.y is 7
+end
+`
+	if _, err := ParseProgram(src); err != nil {
+		t.Fatalf("ParseProgram failed: %v", err)
+	}
+	var out strings.Builder
+	if _, err := EvalProgram(src, &out); err != nil {
+		t.Fatalf("EvalProgram failed: %v\noutput:\n%s", err, out.String())
+	}
+
+	// Return-contract mismatch on line 1
+	if _, err := ParseProgram("to bad x returns number -> \"oops\"\n"); err == nil || !strings.Contains(err.Error(), "TypeError") || !strings.Contains(err.Error(), "line 1") {
+		t.Fatalf("expected TypeError on line 1 for return-contract mismatch, got: %v", err)
+	}
+
+	// Trailing 'end' must not trigger IsIncompleteBlockError
+	_, trailErr := ParseProgram("to double x returns number -> x * 2 end\n")
+	if trailErr == nil || !strings.Contains(trailErr.Error(), "cannot end with 'end'") {
+		t.Fatalf("expected trailing end SyntaxError, got: %v", trailErr)
+	}
+	if IsIncompleteBlockError(trailErr) {
+		t.Fatalf("trailing end error must not be classified as IsIncompleteBlockError: %v", trailErr)
+	}
+
+	// Multi-line expressions must be rejected
+	multiCases := []struct {
+		name string
+		src  string
+	}{
+		{"newline after arrow", "to f x returns number ->\n    x + 1\nend\n"},
+		{"multiline sequence expr", "to f returns sequence of number -> sequence 1,\n    2\n"},
+	}
+	for _, mc := range multiCases {
+		t.Run(mc.name, func(t *testing.T) {
+			if _, err := ParseProgram(mc.src); err == nil || !strings.Contains(err.Error(), "SyntaxError") {
+				t.Fatalf("expected SyntaxError for %s, got: %v", mc.name, err)
 			}
 		})
 	}

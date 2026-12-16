@@ -169,7 +169,7 @@ func (ds *debugServer) handleDebugCommand(conn net.Conn, trimmed string, pending
 		ds.writeLine(conn, "  :funcs   - List loaded 'to' functions")
 		ds.writeLine(conn, "  :reload  - Hot-reload the entry file cleanly")
 		ds.writeLine(conn, "  :quit    - Close this debug session")
-		ds.writeLine(conn, "  <ease>   - Evaluate Ease code or 'to name args -> expr'")
+		ds.writeLine(conn, "  <ease>   - Evaluate Ease code or 'to name args returns <type> -> expr'")
 		return true, false
 	case ":status":
 		ds.writeStatus(conn)

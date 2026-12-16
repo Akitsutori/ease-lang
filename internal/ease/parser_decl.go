@@ -596,14 +596,7 @@ func (p *Parser) parseFuncDecl() (*FuncDecl, error) {
 	}
 
 	if arrowTok := p.current(); p.match(TOK_ARROW) {
-		return nil, newError(
-			"SyntaxError",
-			arrowTok.Line,
-			arrowTok.Col,
-			p.source,
-			fmt.Sprintf("Single-line 'to %s ... -> <expr>' declarations are not allowed", nameTok.Lexeme),
-			fmt.Sprintf("Separate declaration and implementation: put the body on indented lines and close with 'end':\n  to %s ...\n      -> <expr>\n  end", nameTok.Lexeme),
-		)
+		return p.parseSingleLineFuncDecl(toTok, nameTok, params, returnType, returnElemType, returnKeyType, returnTypeLine, returnTypeCol, arrowTok)
 	}
 
 	if !p.check(TOK_NEWLINE) && !p.check(TOK_EOF) && !p.check(TOK_END) {
@@ -663,6 +656,92 @@ func (p *Parser) parseFuncDecl() (*FuncDecl, error) {
 		ReturnTypeLine: returnTypeLine,
 		ReturnTypeCol:  returnTypeCol,
 		Body:           body,
+	}, nil
+}
+
+func (p *Parser) parseSingleLineFuncDecl(toTok, nameTok Token, params []string, returnType, returnElemType, returnKeyType string, returnTypeLine, returnTypeCol int, arrowTok Token) (*FuncDecl, error) {
+	if returnType == "" {
+		return nil, newError(
+			"SyntaxError",
+			arrowTok.Line,
+			arrowTok.Col,
+			p.source,
+			fmt.Sprintf("Single-line 'to %s ... -> <expr>' requires an explicit 'returns <type>'", nameTok.Lexeme),
+			fmt.Sprintf("Add 'returns <type>' before '->' (e.g. 'to %s ... returns number -> <expr>'), or use a multi-line 'to %s ... end' block for void procedures.", nameTok.Lexeme, nameTok.Lexeme),
+		)
+	}
+	prevArrowLine, err := p.enterArrowLine(arrowTok)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { p.arrowLine = prevArrowLine }()
+
+	if p.check(TOK_NEWLINE) || p.check(TOK_EOF) || p.check(TOK_END) {
+		tok := p.current()
+		return nil, newError(
+			"SyntaxError",
+			tok.Line,
+			tok.Col,
+			p.source,
+			fmt.Sprintf("Single-line 'to %s ... -> <expr>' cannot span multiple lines or end with 'end'", nameTok.Lexeme),
+			fmt.Sprintf("Put the return expression on the same line right after '->' (with no 'end'), or omit '->' on the header for a multi-line 'to %s ... end' block.", nameTok.Lexeme),
+		)
+	}
+	if startErr := p.validateArrowExprStart(); startErr != nil {
+		return nil, startErr
+	}
+	val, err := p.parseExpr()
+	if err != nil {
+		return nil, err
+	}
+	if p.pos > 0 && p.tokens[p.pos-1].Line != arrowTok.Line {
+		tok := p.tokens[p.pos-1]
+		return nil, newError(
+			"SyntaxError",
+			tok.Line,
+			tok.Col,
+			p.source,
+			fmt.Sprintf("Single-line 'to %s ... -> <expr>' must stay on one line", nameTok.Lexeme),
+			fmt.Sprintf("Keep the return expression on one line, or omit '->' on the header for a multi-line 'to %s ... end' block.", nameTok.Lexeme),
+		)
+	}
+	if p.check(TOK_END) {
+		endTok := p.current()
+		return nil, newError(
+			"SyntaxError",
+			endTok.Line,
+			endTok.Col,
+			p.source,
+			fmt.Sprintf("Single-line 'to %s ... -> <expr>' cannot end with 'end'", nameTok.Lexeme),
+			fmt.Sprintf("Remove the trailing 'end' (single-line 'to ... returns <type> -> <expr>' ends at the line break), or omit '->' on the header for a multi-line 'to %s ... end' block.", nameTok.Lexeme),
+		)
+	}
+	if p.check(TOK_ELSE) {
+		elseTok := p.current()
+		return nil, newError(
+			"SyntaxError",
+			elseTok.Line,
+			elseTok.Col,
+			p.source,
+			"Unexpected 'else' after single-line 'to' declaration",
+			"Remove 'else' or use a multi-line 'to ... end' block.",
+		)
+	}
+	if err := p.expectStmtEnd(fmt.Sprintf("single-line 'to %s' declaration", nameTok.Lexeme)); err != nil {
+		return nil, err
+	}
+	return &FuncDecl{
+		Line: toTok.Line, Col: toTok.Col,
+		Name:           nameTok.Lexeme,
+		Params:         params,
+		ReturnType:     returnType,
+		ReturnElemType: returnElemType,
+		ReturnKeyType:  returnKeyType,
+		ReturnTypeLine: returnTypeLine,
+		ReturnTypeCol:  returnTypeCol,
+		Body: []Stmt{
+			&ReturnStmt{Line: arrowTok.Line, Col: arrowTok.Col, Value: val},
+		},
 	}, nil
 }
 

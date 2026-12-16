@@ -1,2 +1,2 @@
-# expect: SyntaxError: Single-line 'to
+# expect: SyntaxError: Single-line 'to add ... -> <expr>' requires an explicit 'returns <type>'
 to add a b -> a + b
