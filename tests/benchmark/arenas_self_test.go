@@ -348,15 +348,16 @@ to batch_echo items returns sequence of text
 end
 
 to handle_one req
-    match "{req.method} {req.path}"
-        "GET /ping"
-            network:reply_text req 200 "pong"
-        "GET /status"
-            network:reply_text req 200 '{"status":"healthy","mode":"bench"}'
-        "POST /echo"
-            network:reply_text req 200 "posted:{req.body}"
-        else
-            network:reply_text req 404 "missing"
+    body = match "{req.method} {req.path}"
+        "GET /ping"   -> "pong"
+        "GET /status" -> '{"status":"healthy","mode":"bench"}'
+        "POST /echo"  -> "posted:{req.body}"
+        else          -> "__404__"
+    end
+    if body is "__404__"
+        network:reply_text req 404 "missing"
+    else
+        network:reply_text req 200 body
     end
 end
 

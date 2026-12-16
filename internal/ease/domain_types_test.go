@@ -30,7 +30,7 @@ func wrapDomainCase(src string) string {
 			}
 			if depth > 0 {
 				decls = append(decls, l)
-				if strings.HasPrefix(t, "match ") || strings.HasPrefix(t, "loop") || strings.HasPrefix(t, "for ") || strings.HasPrefix(t, "take ") || (strings.HasPrefix(t, "if ") && !strings.Contains(t, "->")) || strings.HasSuffix(t, " with") {
+				if strings.HasPrefix(t, "match ") || strings.Contains(t, " = match ") || strings.HasPrefix(t, "loop") || strings.HasPrefix(t, "for ") || strings.HasPrefix(t, "take ") || (strings.HasPrefix(t, "if ") && !strings.Contains(t, "->")) || strings.HasSuffix(t, " with") {
 					depth++
 				} else if t == "end" {
 					depth--
@@ -194,11 +194,12 @@ def Card
 end
 
 to extract_card line returns PartyId
-	-> match line
+	res = match line
 		"card:{c as CardLast4}" -> c
 		"guest" -> "guest"
 		else -> "guest"
 	end
+	-> res
 end
 
 test "Text pattern domain types"

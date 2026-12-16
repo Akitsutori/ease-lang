@@ -178,15 +178,6 @@ func stmtsHaveReturn(stmts []Stmt) bool {
 					return true
 				}
 			}
-		case *MatchStmt:
-			if stmtsHaveReturn(st.ElseBody) {
-				return true
-			}
-			for _, arm := range st.Arms {
-				if (arm.Action != nil && stmtsHaveReturn([]Stmt{arm.Action})) || stmtsHaveReturn(arm.Body) {
-					return true
-				}
-			}
 		}
 	}
 	return false
@@ -285,25 +276,6 @@ type MatchPattern struct {
 	Raw      string
 	Segments []MatchSegment
 }
-
-// MatchArmStmt represents one `<pattern> -> <action>` branch in a `match` statement.
-type MatchArmStmt struct {
-	Line    int
-	Col     int
-	Pattern MatchPattern
-	Action  Stmt
-	Body    []Stmt
-}
-
-// MatchStmt represents `match <target> ... end` in statement position.
-type MatchStmt struct {
-	posInfo
-	Target   Expr
-	Arms     []MatchArmStmt
-	ElseBody []Stmt
-}
-
-func (*MatchStmt) stmtNode() {}
 
 // Expressions
 
@@ -580,8 +552,6 @@ type MatchExpr struct {
 	posInfo
 	Target    Expr
 	Arms      []MatchArmExpr
-	HasElse   bool
-	ElseBody  []Stmt
 	ElseValue Expr
 }
 

@@ -6,13 +6,19 @@ def ping_reply
 end
 
 to handle_http req
-    match req.path
-        "/health"
-            network:reply_json req 200 (ping_reply)
-        "/hello"
+    route = match req.path
+        "/health" -> "health"
+        "/hello"  -> "hello"
+        else      -> "missing"
+    end
+    if route is "health"
+        network:reply_json req 200 (ping_reply)
+    else
+        if route is "hello"
             network:reply_text req 200 "Hello Ease"
         else
             network:reply_text req 404 "not found"
+        end
     end
 end
 

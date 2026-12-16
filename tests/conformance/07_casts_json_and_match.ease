@@ -11,24 +11,20 @@ def log_entry
 end
 
 to parse_log line returns log_entry
-    -> match line
+    entry = match line
         "{lvl as log_level} [{code as number}] {msg}" -> log_entry with level = lvl, code = code, msg = msg
         else -> log_entry with level = "ERROR", code = 0, msg = "bad"
     end
+    -> entry
 end
 
 to classify_code raw returns text
-    kind = "unknown"
-    match raw
-        "PIN:{pin: 4}:{...}"
-            kind = "pin:{pin}"
-        'RAW:\{ok\}' -> "literal"
-        "{n as number}={n}"
-            kind = "eq:{n}"
-        else
-            kind = "miss"
+    kind = match raw
+        "PIN:{pin: 4}:{...}" -> "pin:{pin}"
+        'RAW:\{ok\}'          -> "literal"
+        "{n as number}={n}"  -> "eq:{n}"
+        else                 -> "miss"
     end
-    if kind is "unknown" -> "literal"
     -> kind
 end
 
@@ -49,22 +45,26 @@ test "casts, fallback or, json two-step, and match forms"
     expect classify_code 'RAW:\{ok\}' is "literal"
     expect classify_code "7=7" is "eq:7"
     expect classify_code "7=8" is "miss"
-    expect (match "00:04,480 --> end"
+    m1 = match "00:04,480 --> end"
         "{m as number}:{s as number},{...:3 as number} --> {...}" -> "{m}:{s}"
         else -> "no"
-    end) is "0:4"
-    expect (match "00:04,48 --> end"
+    end
+    expect m1 is "0:4"
+    m2 = match "00:04,48 --> end"
         "{m as number}:{s as number},{...: 3 as number} --> {...}" -> "{m}:{s}"
         else -> "no"
-    end) is "no"
-    expect (match "DE893704"
+    end
+    expect m2 is "no"
+    m3 = match "DE893704"
         "{...:2}{bank as number}" -> bank
         else -> -1
-    end) is 893704
-    expect (match "[INFO] 42 ok"
+    end
+    expect m3 is 893704
+    m4 = match "[INFO] 42 ok"
         "[{... as log_level}] {... as number} {msg}" -> msg
         else -> "no"
-    end) is "ok"
+    end
+    expect m4 is "ok"
     expect size entries is 3
     expect (get entries 3).code is 503
     expect port is 8080

@@ -1,0 +1,7 @@
+# expect: SyntaxError: 'match' cannot appear directly after '->'
+to f s returns text
+  -> match s
+    "a" -> "b"
+    else -> "c"
+  end
+end

@@ -404,7 +404,7 @@ func (p *Parser) parseProgram() (*Program, error) {
 					fmt.Sprintf("Top-level variable assignment %q is not allowed", s.Name),
 					fmt.Sprintf("Use 'def %s = ...' for a pure constant, or move local variables inside a 'to ... end' procedure or 'step \"...\" ... end' runbook.", s.Name),
 				)
-			case *CheckGuardStmt, *LoopStmt, *MatchStmt, *TakeStmt:
+			case *CheckGuardStmt, *LoopStmt, *TakeStmt:
 				line, col := st.Pos()
 				return nil, newError(
 					"SyntaxError",
@@ -1339,7 +1339,7 @@ func (p *Parser) parseStepBlock() (*StepBlock, error) {
 
 func (p *Parser) parseTestItem() (Stmt, error) {
 	switch p.current().Type {
-	case TOK_LOOP, TOK_SAY, TOK_SPAWN, TOK_TAKE:
+	case TOK_LOOP, TOK_SAY, TOK_SPAWN, TOK_TAKE, TOK_MATCH:
 		return p.parseStmt()
 	case TOK_IF:
 		tok := p.current()

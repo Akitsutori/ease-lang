@@ -778,14 +778,6 @@ func (v *typeValidator) inferFuncUnionParams(fn *FuncDecl, fnScope *typeScope) {
 				collectFromStmts(st.Body)
 			case *TakeStmt:
 				collectFromStmts(st.Body)
-			case *MatchStmt:
-				for _, arm := range st.Arms {
-					if arm.Action != nil {
-						collectFromStmts([]Stmt{arm.Action})
-					}
-					collectFromStmts(arm.Body)
-				}
-				collectFromStmts(st.ElseBody)
 			}
 		}
 	}

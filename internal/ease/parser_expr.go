@@ -1201,7 +1201,14 @@ func (p *Parser) parsePrimary() (Expr, error) {
 			"Read messages with: take <inbox> ... end",
 		)
 	case TOK_MATCH:
-		return p.parseMatchExpr()
+		return nil, newError(
+			"SyntaxError",
+			tok.Line,
+			tok.Col,
+			p.source,
+			"'match' can only appear directly on the right-hand side of a variable assignment",
+			"Bind the match result to a variable first: result = match <target> ... end (no parentheses, call arguments, or nested 'match' arms).",
+		)
 	case TOK_LOOP:
 		if p.inCallArg {
 			return nil, newError(

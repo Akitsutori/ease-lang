@@ -1,0 +1,11 @@
+# expect: SyntaxError: 'match' can only appear directly on the right-hand side of a variable assignment
+to f s returns text
+  res = match s
+    "WRAP:{x}" -> match x
+      "a" -> "ok"
+      else -> "no"
+    end
+    else -> "miss"
+  end
+  -> res
+end

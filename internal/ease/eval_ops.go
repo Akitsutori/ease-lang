@@ -10,7 +10,7 @@ import (
 	"golang.org/x/text/unicode/norm"
 )
 
-func (ev *Evaluator) evalMatchList(lv *SequenceValue, arms []MatchArmExpr, hasElse bool, elseBody []Stmt, elseVal Expr, env *Env, line, col int) (*SequenceValue, error) {
+func (ev *Evaluator) evalMatchList(lv *SequenceValue, arms []MatchArmExpr, elseVal Expr, env *Env, line, col int) (*SequenceValue, error) {
 	if lv.ElemType != "" && lv.ElemType != "text" {
 		return nil, newError(
 			"RuntimeError",
@@ -83,25 +83,11 @@ func (ev *Evaluator) evalMatchList(lv *SequenceValue, arms []MatchArmExpr, hasEl
 			break
 		}
 
-		if !matchedAny && hasElse {
-			elseEnv := NewEnv(itemEnv)
-			val, sig, err := ev.execBlock(elseBody, elseEnv)
+		if !matchedAny && elseVal != nil {
+			val, err := ev.EvalExpr(elseVal, NewEnv(itemEnv))
 			if err != nil {
 				iterErr = err
 				return false
-			}
-			if sig != nil {
-				if sig.loopStop {
-					iterErr = newError("RuntimeError", line, col, ev.source, "Unexpected '-> stop' inside 'match' expression", "")
-					return false
-				}
-				val = sig.val
-			} else if elseVal != nil {
-				val, err = ev.EvalExpr(elseVal, elseEnv)
-				if err != nil {
-					iterErr = err
-					return false
-				}
 			}
 			if err := ev.checkNotConditionValue(val, line, col); err != nil {
 				iterErr = err
@@ -111,10 +97,7 @@ func (ev *Evaluator) evalMatchList(lv *SequenceValue, arms []MatchArmExpr, hasEl
 			if len(items) == 0 {
 				firstType = gotType
 			} else if gotType != firstType {
-				elLine, elCol := line, col
-				if len(elseBody) > 0 {
-					elLine, elCol = elseBody[len(elseBody)-1].Pos()
-				}
+				elLine, elCol := elseVal.Pos()
 				iterErr = newError(
 					"TypeError",
 					elLine,

@@ -218,72 +218,6 @@ func (v *typeValidator) checkMatchListResultExpr(expectedType *string, expr Expr
 	return nil
 }
 
-func (v *typeValidator) checkMatchStmt(st *MatchStmt, inFunction bool) error {
-	if err := v.checkExpr(st.Target); err != nil {
-		return err
-	}
-	if err := v.checkNotCondition(st.Target); err != nil {
-		return err
-	}
-	isList, _, badType := v.classifyMatchTarget(st.Target)
-	if !v.inErrorTestExpr && badType != "" {
-		return newError(
-			"TypeError",
-			st.Line,
-			st.Col,
-			v.source,
-			fmt.Sprintf("'match' requires text or a list of text, got %s", badType),
-			"Pass a text string or a list of text items to 'match'.",
-		)
-	}
-
-	if isList {
-		return newError(
-			"TypeError",
-			st.Line,
-			st.Col,
-			v.source,
-			"List 'match' is a transformation expression and cannot be used as a standalone statement",
-			"Return or assign the result (e.g. '-> match items ... end' or 'result = match items ... end').",
-		)
-	}
-
-	for _, arm := range st.Arms {
-		armScope := v.pushScope()
-		err := v.validateAndBindMatchPattern(arm.Pattern, armScope)
-		if err == nil {
-			if len(arm.Body) > 0 {
-				err = v.checkStmts(arm.Body, inFunction)
-			} else {
-				err = v.checkStmt(arm.Action, inFunction)
-			}
-		}
-		if err == nil {
-			reads := make(map[string]bool)
-			if len(arm.Body) > 0 {
-				collectStmtReads(arm.Body, reads)
-			} else if arm.Action != nil {
-				collectStmtReads([]Stmt{arm.Action}, reads)
-			}
-			err = v.checkUnusedMatchCaptures(arm.Pattern, reads)
-		}
-		v.popScope()
-		if err != nil {
-			return err
-		}
-	}
-
-	if len(st.ElseBody) > 0 {
-		v.pushScope()
-		err := v.checkStmts(st.ElseBody, inFunction)
-		v.popScope()
-		if err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 func (v *typeValidator) checkMatchExpr(ex *MatchExpr) error {
 	if err := v.checkExpr(ex.Target); err != nil {
 		return err
@@ -302,18 +236,8 @@ func (v *typeValidator) checkMatchExpr(ex *MatchExpr) error {
 			"Pass a text string or a list of text items to 'match'.",
 		)
 	}
-	if !v.inErrorTestExpr && isText && !ex.HasElse {
-		return newError(
-			"TypeError",
-			ex.Line,
-			ex.Col,
-			v.source,
-			"'match' expression on text requires an 'else' branch",
-			"Add 'else -> <fallback>' before 'end', or use statement form without assignment.",
-		)
-	}
 
-	treatAsList := isList || (!isText && !ex.HasElse)
+	treatAsList := isList
 	bindIt := isList || !isText
 	if bindIt {
 		matchScope := v.pushScope()
@@ -349,20 +273,17 @@ func (v *typeValidator) checkMatchExpr(ex *MatchExpr) error {
 		}
 	}
 
-	if ex.HasElse {
+	if ex.ElseValue != nil {
 		v.pushScope()
-		err := v.checkStmts(ex.ElseBody, false)
-		if err == nil && ex.ElseValue != nil {
-			err = v.checkExpr(ex.ElseValue)
-			if err == nil {
-				err = v.checkNotCondition(ex.ElseValue)
-			}
-			if err == nil {
-				err = v.checkNotVoidValue(ex.ElseValue)
-			}
-			if err == nil && treatAsList {
-				err = v.checkMatchListResultExpr(&expectedType, ex.ElseValue, true)
-			}
+		err := v.checkExpr(ex.ElseValue)
+		if err == nil {
+			err = v.checkNotCondition(ex.ElseValue)
+		}
+		if err == nil {
+			err = v.checkNotVoidValue(ex.ElseValue)
+		}
+		if err == nil && treatAsList {
+			err = v.checkMatchListResultExpr(&expectedType, ex.ElseValue, true)
 		}
 		v.popScope()
 		if err != nil {
@@ -492,16 +413,9 @@ func (v *typeValidator) inferMatchExprTypeState(ex *MatchExpr) varTypeState {
 		v.popScope()
 	}
 
-	if ex.HasElse {
-		elseScope := v.pushScope()
-		for _, s := range ex.ElseBody {
-			if as, ok := s.(*AssignStmt); ok {
-				elseScope.vars[as.Name] = v.inferExprTypeState(as.Value)
-			}
-		}
-		if ex.ElseValue != nil {
-			states = append(states, v.inferExprTypeState(ex.ElseValue))
-		}
+	if ex.ElseValue != nil {
+		v.pushScope()
+		states = append(states, v.inferExprTypeState(ex.ElseValue))
 		v.popScope()
 	}
 

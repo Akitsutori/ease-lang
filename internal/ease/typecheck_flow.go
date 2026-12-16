@@ -22,20 +22,6 @@ func (v *typeValidator) stmtAlwaysReturnsExpr(stmts []Stmt) bool {
 	}
 	last := stmts[len(stmts)-1]
 	switch st := last.(type) {
-	case *MatchStmt:
-		if len(st.ElseBody) == 0 || !v.stmtAlwaysReturnsExpr(st.ElseBody) {
-			return false
-		}
-		for _, arm := range st.Arms {
-			if arm.Action != nil {
-				if !v.stmtAlwaysReturnsExpr([]Stmt{arm.Action}) {
-					return false
-				}
-			} else if !v.stmtAlwaysReturnsExpr(arm.Body) {
-				return false
-			}
-		}
-		return true
 	case *CheckGuardStmt:
 		if st.IsEffectBlock {
 			return len(st.ElseBody) > 0 && v.stmtAlwaysReturnsExpr(st.Body) && v.stmtAlwaysReturnsExpr(st.ElseBody)
@@ -90,20 +76,6 @@ func (v *typeValidator) findFirstReturn(stmts []Stmt) (int, int, bool) {
 			}
 		case *TakeStmt:
 			if line, col, ok := v.findFirstReturn(st.Body); ok {
-				return line, col, true
-			}
-		case *MatchStmt:
-			for _, arm := range st.Arms {
-				if arm.Action != nil {
-					if line, col, ok := v.findFirstReturn([]Stmt{arm.Action}); ok {
-						return line, col, true
-					}
-				}
-				if line, col, ok := v.findFirstReturn(arm.Body); ok {
-					return line, col, true
-				}
-			}
-			if line, col, ok := v.findFirstReturn(st.ElseBody); ok {
 				return line, col, true
 			}
 		}
@@ -319,27 +291,6 @@ func hasLoopExit(stmts []Stmt, inFunction, directLoop bool) bool {
 			if inFunction && hasLoopExit(st.Body, inFunction, false) {
 				return true
 			}
-		case *MatchStmt:
-			for _, arm := range st.Arms {
-				if arm.Action == nil {
-					continue
-				}
-				if _, isStop := arm.Action.(*LoopStopStmt); isStop && directLoop {
-					return true
-				}
-				if _, isVoidRet := arm.Action.(*VoidReturnStmt); isVoidRet && inFunction {
-					return true
-				}
-				if _, isExpr := arm.Action.(*ExprStmt); isExpr && inFunction {
-					return true
-				}
-				if hasLoopExit([]Stmt{arm.Action}, inFunction, directLoop) {
-					return true
-				}
-			}
-			if hasLoopExit(st.ElseBody, inFunction, directLoop) {
-				return true
-			}
 		}
 	}
 	return false
@@ -431,9 +382,6 @@ func (v *typeValidator) checkStmt(s Stmt, inFunction bool) error {
 
 	case *CheckGuardStmt:
 		return v.checkCheckGuardStmt(st, inFunction)
-
-	case *MatchStmt:
-		return v.checkMatchStmt(st, inFunction)
 
 	case *SpawnStmt:
 		if v.swarmDepth > 0 && !v.inErrorTestExpr {
@@ -1369,20 +1317,6 @@ func (v *typeValidator) checkUnusedLocals(stmts []Stmt, params []string) error {
 						if err := checkDecls([]Stmt{r.Action}, true); err != nil {
 							return err
 						}
-					}
-				}
-				if err := checkDecls(st.ElseBody, true); err != nil {
-					return err
-				}
-			case *MatchStmt:
-				for _, arm := range st.Arms {
-					if arm.Action != nil {
-						if err := checkDecls([]Stmt{arm.Action}, true); err != nil {
-							return err
-						}
-					}
-					if err := checkDecls(arm.Body, true); err != nil {
-						return err
 					}
 				}
 				if err := checkDecls(st.ElseBody, true); err != nil {

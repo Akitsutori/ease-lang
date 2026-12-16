@@ -24,13 +24,6 @@ func TestWalkAllStmtAndExprChildren(t *testing.T) {
 			Body:     []Stmt{&SayStmt{Value: id("guard_body")}},
 			ElseBody: []Stmt{&SayStmt{Value: id("guard_else")}},
 		},
-		&MatchStmt{
-			Target: id("match_stmt_target"),
-			Arms: []MatchArmStmt{
-				{Action: &ReturnStmt{Value: id("match_arm_act")}, Body: []Stmt{&SayStmt{Value: id("match_arm_body")}}},
-			},
-			ElseBody: []Stmt{&SayStmt{Value: id("match_stmt_else")}},
-		},
 		&CheckIsStmt{Actual: id("is_actual"), Expected: id("is_expected")},
 		&CheckIsNotStmt{Actual: id("isnot_actual"), Unexpected: id("isnot_unexpected")},
 		&CheckCondStmt{Condition: id("check_cond")},
@@ -63,7 +56,6 @@ func TestWalkAllStmtAndExprChildren(t *testing.T) {
 		&ExprStmt{Expression: &MatchExpr{
 			Target:    id("me_target"),
 			Arms:      []MatchArmExpr{{Value: id("me_arm")}},
-			ElseBody:  []Stmt{&SayStmt{Value: id("me_else_stmt")}},
 			ElseValue: id("me_else_val"),
 		}},
 		&ExprStmt{Expression: &SwarmLoopExpr{Iterable: id("swarm_iter"), Body: id("swarm_body")}},
@@ -90,7 +82,6 @@ func TestWalkAllStmtAndExprChildren(t *testing.T) {
 		"step_say", "const_val", "assign_val", "ret_val", "expr_stmt",
 		"loop_iter", "take_inbox", "take_say",
 		"guard_cond", "rule_cond", "rule_act", "guard_body", "guard_else",
-		"match_stmt_target", "match_arm_act", "match_arm_body", "match_stmt_else",
 		"is_actual", "is_expected", "isnot_actual", "isnot_unexpected", "check_cond", "check_is_err",
 		"spawn_arg", "interp_expr", "seq_el", "tseq_val", "map_k", "map_v",
 		"grid_w", "grid_h", "grid_f", "grid_cell",
@@ -99,7 +90,7 @@ func TestWalkAllStmtAndExprChildren(t *testing.T) {
 		"proj_src", "proj_body", "quant_src", "quant_cond",
 		"upd_target", "upd_where", "upd_i1", "upd_i2", "upd_val", "upd_field",
 		"sort_target", "sort_key", "lkp_target", "lkp_i1", "lkp_i2", "lkp_fb",
-		"me_target", "me_arm", "me_else_stmt", "me_else_val",
+		"me_target", "me_arm", "me_else_val",
 		"swarm_iter", "swarm_body", "num_bound", "txt_ref",
 	}
 	for _, w := range want {

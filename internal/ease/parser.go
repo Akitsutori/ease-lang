@@ -331,7 +331,14 @@ func (p *Parser) parseStmt() (Stmt, error) {
 			"Write 'if <cond> -> ...' or 'if <cond> ... end' for runtime guards, or place 'expect ...' inside 'step ... end' or 'test ... end'.",
 		)
 	case TOK_MATCH:
-		return p.parseMatchStmt()
+		return nil, newError(
+			"SyntaxError",
+			tok.Line,
+			tok.Col,
+			p.source,
+			"'match' is a value expression and must be assigned to a variable",
+			"Assign its result to a variable: result = match <target> ... end, then branch on 'result' with 'if' for side effects.",
+		)
 	case TOK_SWARM:
 		swarmStmtTok := p.current()
 		return nil, newError(
@@ -545,7 +552,13 @@ func (p *Parser) parseBareAssignStmt() (Stmt, error) {
 		)
 	}
 	p.advance() // '='
-	val, err := p.parseExpr()
+	var val Expr
+	var err error
+	if p.check(TOK_MATCH) {
+		val, err = p.parseMatchExpr()
+	} else {
+		val, err = p.parseExpr()
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -1052,6 +1065,15 @@ func (p *Parser) validateArrowExprStart() error {
 		)
 	}
 	switch tok.Type {
+	case TOK_MATCH:
+		return newError(
+			"SyntaxError",
+			tok.Line,
+			tok.Col,
+			p.source,
+			"'match' cannot appear directly after '->'",
+			"Bind the match result to a variable first: result = match <target> ... end, then return '-> result'.",
+		)
 	case TOK_SAY, TOK_LOOP, TOK_IF, TOK_EXPECT, TOK_SPAWN, TOK_TAKE, TOK_TO, TOK_DEF, TOK_TEST, TOK_STEP, TOK_END:
 		if tok.Type == TOK_LOOP {
 			return newError(

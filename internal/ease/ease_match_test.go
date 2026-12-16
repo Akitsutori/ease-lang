@@ -8,38 +8,40 @@ import (
 )
 
 func TestMatchStatementsExpressionsAndPatterns(t *testing.T) {
-	t.Run("text statement forms, routing, early return, and loop exit", func(t *testing.T) {
+	t.Run("named value match, routing, early return, and loop exit", func(t *testing.T) {
 		src := `
 to route_cmd cmd returns text
-  match cmd
+  res = match cmd
     "PING" -> "PONG"
     "ECHO: {body}" -> "echo={body}"
     "PING" -> "UNREACHABLE"
-  else
-    -> "IGNORED"
+    else -> "IGNORED"
   end
-  -> "IGNORED"
+  -> res
 end
 
 to route_with_else cmd returns text
-  match cmd
+  res = match cmd
     "A" -> "alpha"
-  else
-    prefix = "other:"
-    -> prefix + cmd
+    else -> "other:" + cmd
   end
+  -> res
 end
 
 to run_side_effects items returns text
   hits = 0
   log = ""
   loop over items
-    match it
-      "quit" -> stop
-      "add:{n as number}"
-        hits = hits + n
-      else
-        log = "{log}{it};"
+    act = match it
+      "quit" -> -1
+      "add:{n as number}" -> n
+      else -> -2
+    end
+    if act is -1 -> stop
+    if act >= 0
+      hits = hits + act
+    else
+      log = "{log}{it};"
     end
   end
   -> "{hits}|{log}"
@@ -53,12 +55,11 @@ say run_side_effects (sequence "a", "add:4", "add:6", "quit", "add:99")
 
 to start
     line = "PING"
-    match line
-      "PING"
-        say "top_ok"
-      else
-        say "top_other"
+    res = match line
+      "PING" -> "top_ok"
+      else -> "top_other"
     end
+    say res
 end
 start
 `
@@ -72,59 +73,89 @@ start
 		}
 	})
 
-	t.Run("captures are immutable inside match arms", func(t *testing.T) {
-		src := `
-s = "KEY=val"
-match s
-  "KEY={v}"
-    v = "changed"
-end
-`
-		if _, err := EvalProgram(src, &bytes.Buffer{}); err == nil {
-			t.Fatalf("expected runtime error when mutating capture variable")
+	t.Run("forbidden match forms and trailing tokens rejected", func(t *testing.T) {
+		badCases := []struct {
+			name string
+			src  string
+			want string
+		}{
+			{
+				name: "standalone statement match",
+				src:  "to f s\n  match s\n    \"a\" -> \"b\"\n    else -> \"c\"\n  end\nend\n",
+				want: "'match' is a value expression and must be assigned to a variable",
+			},
+			{
+				name: "match after arrow",
+				src:  "to f s returns text\n  -> match s\n    \"a\" -> \"b\"\n    else -> \"c\"\n  end\nend\n",
+				want: "'match' cannot appear directly after '->'",
+			},
+			{
+				name: "parenthesized match in call",
+				src:  "to f\n  say (match \"a\"\n    \"a\" -> \"b\"\n    else -> \"c\"\n  end)\nend\n",
+				want: "'match' can only appear directly on the right-hand side of a variable assignment",
+			},
+			{
+				name: "nested match in arm",
+				src:  "to f s returns text\n  res = match s\n    \"W:{x}\" -> match x\n      \"a\" -> \"ok\"\n      else -> \"no\"\n    end\n    else -> \"miss\"\n  end\n  -> res\nend\n",
+				want: "'match' can only appear directly on the right-hand side of a variable assignment",
+			},
+			{
+				name: "multi-line else rejected",
+				src:  "to f s returns text\n  res = match s\n    \"a\" -> \"b\"\n    else\n      -> \"c\"\n  end\n  -> res\nend\n",
+				want: "'match' 'else' branch must be a single-line 'else -> <expr>'",
+			},
+			{
+				name: "trailing token after match assignment",
+				src:  "to f s returns number\n  res = match s\n    \"a\" -> 1\n    else -> 2\n  end + 1\n  -> res\nend\n",
+				want: "Unexpected \"+\" after assignment",
+			},
+		}
+		for _, tc := range badCases {
+			t.Run(tc.name, func(t *testing.T) {
+				if _, err := ParseProgram(tc.src); err == nil || !strings.Contains(err.Error(), tc.want) {
+					t.Fatalf("expected error containing %q, got: %v", tc.want, err)
+				}
+			})
 		}
 	})
 
-	t.Run("text expressions, multi-line else, error handling, nesting, and parens", func(t *testing.T) {
+	t.Run("text expressions and error handling", func(t *testing.T) {
 		src := `
 def Role = "admin" | "guest"
 
 to classify msg returns text
   res = match msg
     "ROLE:{r as Role}" -> "role={r}"
-    "WRAP:{inner}" -> match inner
-      "OK" -> "wrapped-ok"
-      else -> "wrapped-other"
-    end
     else -> "unknown:{msg}"
   end
   -> res
 end
 
 to must_parse msg returns number
-  -> match msg
+  res = match msg
     "ID={id as number}" -> id * 2
     else -> 1 / 0
   end
+  -> res
 end
 
 test "text match expressions"
   expect classify "ROLE:admin" is "role=admin"
   expect classify "ROLE:root" is "unknown:ROLE:root"
-  expect classify "WRAP:OK" is "wrapped-ok"
   expect must_parse "ID=21" is 42
   expect must_parse "ID=nope" is error
-  expect (match "hi"
+  hi_res = match "hi"
     "hi" -> "bye"
     else -> "none"
-  end) is "bye"
+  end
+  expect hi_res is "bye"
 end
 `
 		report, err := RunChecks(src)
 		if err != nil {
 			t.Fatalf("RunChecks failed: %v", err)
 		}
-		if report.Total != 6 || report.Passed != 6 || report.Failed != 0 {
+		if report.Total != 5 || report.Passed != 5 || report.Failed != 0 {
 			t.Fatalf("unexpected check report: %+v", report)
 		}
 	})
@@ -140,10 +171,11 @@ def LogEntry
 end
 
 to extract_errors lines returns sequence of LogEntry
-  -> match lines
+  res = match lines
     "{lvl as Level}: {body}" -> LogEntry with idx = it.index, level = lvl, msg = body
     else -> LogEntry with idx = it.index, level = "INFO", msg = "skip"
   end
+  -> res
 end
 
 test "list extraction and transformations"
@@ -189,125 +221,148 @@ end
 def HttpCode = 200 | 404 | 500
 
 to check_anchor s returns text
-  match s
+  res = match s
     "MSG: {body}" -> body
     else -> "NO"
   end
+  -> res
 end
 
 def NumOrText = number | text
 to check_nums s returns NumOrText
-  match s
-    "{a as number} - {b as number}" -> a + b
-    "{a} - {b} - {...}" -> "{a}&{b}"
-    else -> "NONE"
+  res = match s
+    "{a as number} - {b as number}" -> (a + b) as NumOrText
+    "{a} - {b} - {...}" -> "{a}&{b}" as NumOrText
+    else -> "NONE" as NumOrText
   end
+  -> res
 end
 
 to check_fixed_and_raw s returns text
-  match s
+  res = match s
     "{a: 2}{b}" -> "{a}|{b}"
     else -> "MISS"
   end
+  -> res
 end
 
 test "pattern semantics"
   expect check_anchor "MSG: a: b" is "a: b"
   expect check_nums "10 - 25" is 35
   expect check_nums "10 - 20 - 30" is "10&20"
-  expect (match "10 - 20 - 30"
+  m_trunc = match "10 - 20 - 30"
     "{a as number} - {b as number}" -> a + b
     else -> -999
-  end) is -999
+  end
+  expect m_trunc is -999
 
   # Minimum capture length is 0+ runes
-  expect (match "KEY="
+  m_empty1 = match "KEY="
     "KEY={v}" -> "val=[{v}]"
     else -> "no"
-  end) is "val=[]"
-  expect (match "<b></b>"
+  end
+  expect m_empty1 is "val=[]"
+  m_empty2 = match "<b></b>"
     "<{t}>{body}</{t}>" -> "{t}:{body}"
     else -> "no"
-  end) is "b:"
+  end
+  expect m_empty2 is "b:"
 
   # Single-quoted raw strings match brace literals literally
-  expect (match '{"ok": true}'
+  m_raw = match '{"ok": true}'
     '{"ok": true}' -> "raw-json"
     else -> "no"
-  end) is "raw-json"
+  end
+  expect m_raw is "raw-json"
 
   # Fixed rune widths handle multi-byte UTF-8 runes properly
   expect check_fixed_and_raw "äöü" is "äö|ü"
-  expect (match "2026-04-19"
+  m_date = match "2026-04-19"
     "{y: 4}-{m: 2}-{d: 2}" -> "{y}/{m}/{d}"
     else -> "bad"
-  end) is "2026/04/19"
-  expect (match "foobarXY"
+  end
+  expect m_date is "2026/04/19"
+  m_end = match "foobarXY"
     "{...}{tag: 2}" -> tag
     else -> "bad"
-  end) is "XY"
-  expect (match "1234"
+  end
+  expect m_end is "XY"
+  m_pair = match "1234"
     "{a: 2}{b: 2}" -> "{a}-{b}"
     else -> "bad"
-  end) is "12-34"
+  end
+  expect m_pair is "12-34"
 
   # Strict number parsing rejects whitespace, underscores, NaN, Inf
-  expect (match "ID=42"
+  m_n1 = match "ID=42"
     "ID={n as number}" -> n
     else -> -1
-  end) is 42
-  expect (match "ID=-3.5"
+  end
+  expect m_n1 is 42
+  m_n2 = match "ID=-3.5"
     "ID={n as number}" -> n
     else -> 0
-  end) is -3.5
-  expect (match "ID= 42"
+  end
+  expect m_n2 is -3.5
+  m_n3 = match "ID= 42"
     "ID={n as number}" -> n
     else -> -1
-  end) is -1
-  expect (match "ID=1_000"
+  end
+  expect m_n3 is -1
+  m_n4 = match "ID=1_000"
     "ID={n as number}" -> n
     else -> -1
-  end) is -1
-  expect (match "ID=NaN"
+  end
+  expect m_n4 is -1
+  m_n5 = match "ID=NaN"
     "ID={n as number}" -> n
     else -> -1
-  end) is -1
-  expect (match "ID=Inf"
+  end
+  expect m_n5 is -1
+  m_n6 = match "ID=Inf"
     "ID={n as number}" -> n
     else -> -1
-  end) is -1
+  end
+  expect m_n6 is -1
 
   # Union captures (including numeric unions) fall through on mismatch
-  expect (match "HTTP 404"
+  m_u1 = match "HTTP 404"
     "HTTP {c as HttpCode}" -> c + 1
     else -> 0
-  end) is 405
-  expect (match "HTTP 418"
+  end
+  expect m_u1 is 405
+  m_u2 = match "HTTP 418"
     "HTTP {c as HttpCode}" -> c + 1
     else -> 0
-  end) is 0
+  end
+  expect m_u2 is 0
 
   # Backreferences enforce structural equality and inherit types
-  expect (match "<a>hello</a>"
+  m_b1 = match "<a>hello</a>"
     "<{tag}>{body}</{tag}>" -> "{tag}:{body}"
     else -> "mismatch"
-  end) is "a:hello"
-  expect (match "<a>hello</b>"
+  end
+  expect m_b1 is "a:hello"
+  m_b2 = match "<a>hello</b>"
     "<{tag}>{body}</{tag}>" -> "{tag}:{body}"
     else -> "mismatch"
-  end) is "mismatch"
-  expect (match "07:7"
+  end
+  expect m_b2 is "mismatch"
+  m_b3 = match "07:7"
     "{n as number}:{n}" -> n + 10
     else -> -1
-  end) is 17
-  expect (match "7:8"
+  end
+  expect m_b3 is 17
+  m_b4 = match "7:8"
     "{n as number}:{n}" -> n + 10
     else -> -1
-  end) is -1
-  expect (match "abab"
+  end
+  expect m_b4 is -1
+  m_b5 = match "abab"
     "{a: 2}{a: 2}" -> a
     else -> "no"
-  end) is "ab"
+  end
+  expect m_b5 is "ab"
 end
 `
 		report, err := RunChecks(src)
@@ -325,33 +380,18 @@ end
 			t.Fatalf("expected step limit error on pathological backtracking, got: %v", err)
 		}
 
-		// Missing else on untyped text param caught get MatchExpr runtime
-		missingElseDyn := `
-to run_match x
-  res = match x
-    "A" -> 1
-  end
-  -> res
-end
-say run_match "A"
-`
-		if _, err := EvalProgram(missingElseDyn, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "requires an 'else' branch") {
-			t.Fatalf("expected runtime error for text match without else on untyped param, got: %v", err)
-		}
-
 		// Non-text target passed dynamically
 		badTargetDyn := `
 to run_match x
-  match x
-    "A"
-      say "ok"
-    else
-      say "other"
+  res = match x
+    "A" -> "ok"
+    else -> "other"
   end
+  say res
 end
 run_match 123
 `
-		if _, err := EvalProgram(badTargetDyn, &bytes.Buffer{}); err == nil || (!strings.Contains(err.Error(), "'match' requires text target, got number") && !strings.Contains(err.Error(), "'match' requires text or a list of text, got number")) {
+		if _, err := EvalProgram(badTargetDyn, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "'match' requires text or a list of text, got number") {
 			t.Fatalf("expected type error for numeric target, got: %v", err)
 		}
 
@@ -384,38 +424,43 @@ def Env = "prod" | "staging"
 def Code = 200 | 404
 
 to parse_srt line returns text
-  -> match line
+  res = match line
     "{h as number}:{m as number}:{s as number},{...:3 as number} --> {...}" -> "{h}:{m}:{s}"
     else -> "no"
   end
+  -> res
 end
 
 to parse_srt_spaced line returns text
-  -> match line
+  res = match line
     "{h as number}:{m as number}:{s as number},{...: 3 as number} --> {...}" -> "{h}:{m}:{s}"
     else -> "no"
   end
+  -> res
 end
 
 to parse_env_log line returns text
-  -> match line
+  res = match line
     "[{... as Env}] {... as Code} {msg}" -> msg
     else -> "no"
   end
+  -> res
 end
 
 to parse_id_backtrack line returns text
-  -> match line
+  res = match line
     "id={... as number}-{rest}" -> rest
     else -> "no"
   end
+  -> res
 end
 
 to parse_trailing_num line returns text
-  -> match line
+  res = match line
     "prefix:{... as number}" -> "ok"
     else -> "no"
   end
+  -> res
 end
 
 test "symmetric wildcard matrix"
@@ -430,28 +475,33 @@ test "symmetric wildcard matrix"
   expect parse_srt_spaced "00:00:04,480 --> 00:00:06,789" is "0:0:4"
 
   # 2. Explicit as text with fixed width & UTF-8 multibyte runes
-  expect (match "äöü-123"
+  w1 = match "äöü-123"
     "{key:3 as text}-{...:3 as number}" -> key
     else -> "no"
-  end) is "äöü"
-  expect (match "👍🎉🚀rest"
+  end
+  expect w1 is "äöü"
+  w2 = match "👍🎉🚀rest"
     "{...:3}{tail}" -> tail
     else -> "no"
-  end) is "rest"
+  end
+  expect w2 is "rest"
 
   # 3. Adjacent placeholders separated by fixed width
-  expect (match "DE893704"
+  w3 = match "DE893704"
     "{...:2}{bank as number}" -> bank
     else -> -1
-  end) is 893704
-  expect (match "480ms"
+  end
+  expect w3 is 893704
+  w4 = match "480ms"
     "{...:3 as number}{unit:2 as text}" -> unit
     else -> "no"
-  end) is "ms"
-  expect (match "abcd"
+  end
+  expect w4 is "ms"
+  w5 = match "abcd"
     "{...:2}{...:2}" -> "ok"
     else -> "no"
-  end) is "ok"
+  end
+  expect w5 is "ok"
 
   # 4. Variable-length typed wildcards + backtracking
   expect parse_env_log "[prod] 200 OK" is "OK"
@@ -472,14 +522,16 @@ test "symmetric wildcard matrix"
   expect labels is (sequence "ok", "skip", "missing")
 
   # 6. Backreference without body read stays allowed
-  expect (match "<h1>Hallo</h1>"
+  b_ok = match "<h1>Hallo</h1>"
     "<{tag}>{body}</{tag}>" -> body
     else -> "no"
-  end) is "Hallo"
-  expect (match "<h1>Hallo</h2>"
+  end
+  expect b_ok is "Hallo"
+  b_no = match "<h1>Hallo</h2>"
     "<{tag}>{body}</{tag}>" -> body
     else -> "no"
-  end) is "no"
+  end
+  expect b_no is "no"
 end
 `
 	report, err := RunChecks(src)

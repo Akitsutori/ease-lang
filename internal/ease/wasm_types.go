@@ -274,7 +274,7 @@ func (wc *wasmCompiler) inferMatchTypeWithEnv(ex *MatchExpr, env map[string]wasm
 		arm := ex.Arms[0]
 		armEnv := wc.bindMatchArmEnv(arm.Pattern, env, isList)
 		elemRet = wc.inferExprTypeWithEnv(arm.Value, armEnv, modPrefix)
-	} else if ex.HasElse && ex.ElseValue != nil {
+	} else if ex.ElseValue != nil {
 		elemRet = wc.inferExprTypeWithEnv(ex.ElseValue, env, modPrefix)
 	}
 	if isList {

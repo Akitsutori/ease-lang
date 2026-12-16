@@ -1,0 +1,8 @@
+# expect: SyntaxError: 'match' is a value expression and must be assigned to a variable
+to f s returns text
+  match s
+    "a" -> "b"
+    else -> "c"
+  end
+  -> "done"
+end

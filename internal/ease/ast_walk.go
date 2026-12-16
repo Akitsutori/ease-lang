@@ -38,8 +38,6 @@ func walkStmt(st Stmt, onStmt func(Stmt) bool, onExpr func(Expr) bool) bool {
 		return walkExpr(s.Inbox, onStmt, onExpr) && walkStmts(s.Body, onStmt, onExpr)
 	case *CheckGuardStmt:
 		return walkCheckGuardStmt(s, onStmt, onExpr)
-	case *MatchStmt:
-		return walkMatchStmt(s, onStmt, onExpr)
 	case *CheckIsStmt:
 		return walkExpr(s.Actual, onStmt, onExpr) && walkExpr(s.Expected, onStmt, onExpr)
 	case *CheckIsNotStmt:
@@ -71,21 +69,6 @@ func walkCheckGuardStmt(s *CheckGuardStmt, onStmt func(Stmt) bool, onExpr func(E
 		}
 	}
 	return walkStmts(s.Body, onStmt, onExpr) && walkStmts(s.ElseBody, onStmt, onExpr)
-}
-
-func walkMatchStmt(s *MatchStmt, onStmt func(Stmt) bool, onExpr func(Expr) bool) bool {
-	if !walkExpr(s.Target, onStmt, onExpr) {
-		return false
-	}
-	for _, arm := range s.Arms {
-		if arm.Action != nil && !walkStmt(arm.Action, onStmt, onExpr) {
-			return false
-		}
-		if !walkStmts(arm.Body, onStmt, onExpr) {
-			return false
-		}
-	}
-	return walkStmts(s.ElseBody, onStmt, onExpr)
 }
 
 // walkExpr visits e and all of its child expressions and statements in pre-order.
@@ -248,5 +231,5 @@ func walkMatchExpr(ex *MatchExpr, onStmt func(Stmt) bool, onExpr func(Expr) bool
 			return false
 		}
 	}
-	return walkStmts(ex.ElseBody, onStmt, onExpr) && walkExpr(ex.ElseValue, onStmt, onExpr)
+	return walkExpr(ex.ElseValue, onStmt, onExpr)
 }

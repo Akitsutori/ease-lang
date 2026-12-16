@@ -89,8 +89,6 @@ func (ev *Evaluator) traceStmt(stmt Stmt, line int) {
 		ev.logTrace("line %d: say ...", line)
 	case *CheckGuardStmt:
 		ev.logTrace("line %d: if guard (%d rule(s))", line, len(s.Rules))
-	case *MatchStmt:
-		ev.logTrace("line %d: match (%d arm(s))", line, len(s.Arms))
 	case *LoopStmt:
 		ev.logTrace("line %d: loop ...", line)
 	case *TakeStmt:
@@ -192,9 +190,6 @@ func (ev *Evaluator) execStmt(stmt Stmt, env *Env) (Value, *reportSignal, error)
 
 	case *CheckGuardStmt:
 		return ev.execCheckGuardStmt(s, env)
-
-	case *MatchStmt:
-		return ev.execMatchStmt(s, env)
 
 	default:
 		return nil, nil, newError("RuntimeError", line, col, ev.source, "Unsupported statement", "")
@@ -339,49 +334,6 @@ func (ev *Evaluator) execCheckGuardStmt(s *CheckGuardStmt, env *Env) (Value, *re
 		if condBool {
 			return ev.execStmt(rule.Action, NewEnv(env))
 		}
-	}
-	return ev.execOptionalBlock(s.ElseBody, NewEnv(env))
-}
-
-func (ev *Evaluator) execMatchStmt(s *MatchStmt, env *Env) (Value, *reportSignal, error) {
-	targetVal, err := ev.EvalExpr(s.Target, env)
-	if err != nil {
-		return nil, nil, err
-	}
-	if err := ev.checkNotConditionValue(targetVal, s.Line, s.Col); err != nil {
-		return nil, nil, err
-	}
-	tv, ok := targetVal.(string)
-	if !ok {
-		if _, isList := targetVal.(*SequenceValue); isList {
-			return nil, nil, newError(
-				"RuntimeError",
-				s.Line,
-				s.Col,
-				ev.source,
-				"List 'match' is a transformation expression and cannot be used as a standalone statement",
-				"Return or assign the result (e.g. '-> match items ... end' or 'result = match items ... end').",
-			)
-		}
-		return nil, nil, newError("RuntimeError", s.Line, s.Col, ev.source, fmt.Sprintf("'match' requires text target, got %s", TypeName(targetVal)), "")
-	}
-
-	for _, arm := range s.Arms {
-		bindings, matched, err := matchPatternRunes(tv, arm.Pattern, env, ev.source)
-		if err != nil {
-			return nil, nil, err
-		}
-		if !matched {
-			continue
-		}
-		armEnv := NewEnv(env)
-		for k, v := range bindings {
-			armEnv.Define(k, v, false)
-		}
-		if len(arm.Body) > 0 {
-			return ev.execOptionalBlock(arm.Body, armEnv)
-		}
-		return ev.execStmt(arm.Action, armEnv)
 	}
 	return ev.execOptionalBlock(s.ElseBody, NewEnv(env))
 }

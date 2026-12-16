@@ -42,13 +42,19 @@ def api_info
 end
 
 to handle_req req
-    match req.path
-        "/hello"
-            network:reply_text req 200 "Grüß Gott!"
-        "/json"
+    route = match req.path
+        "/hello" -> "hello"
+        "/json"  -> "json"
+        else     -> "missing"
+    end
+    if route is "hello"
+        network:reply_text req 200 "Grüß Gott!"
+    else
+        if route is "json"
             network:reply_json req 200 (api_info with service = "ease-net")
         else
             network:reply_text req 404 "not found"
+        end
     end
 end
 

@@ -519,15 +519,6 @@ func stmtsMaxLine(stmts []Stmt, base int) int {
 			if sub := stmtsMaxLine(s.ElseBody, m); sub > m {
 				m = sub
 			}
-		case *MatchStmt:
-			for _, arm := range s.Arms {
-				if sub := stmtsMaxLine(arm.Body, arm.Line); sub > m {
-					m = sub
-				}
-			}
-			if sub := stmtsMaxLine(s.ElseBody, m); sub > m {
-				m = sub
-			}
 		}
 	}
 	return m
@@ -559,11 +550,6 @@ func collectVarsFromStmts(stmts []Stmt, sc *lspScopeInfo, cursorLine int, allowS
 			collectVarsFromStmts(s.Body, sc, cursorLine, allowShadow)
 		case *CheckGuardStmt:
 			collectVarsFromStmts(s.Body, sc, cursorLine, allowShadow)
-			collectVarsFromStmts(s.ElseBody, sc, cursorLine, allowShadow)
-		case *MatchStmt:
-			for _, arm := range s.Arms {
-				collectVarsFromStmts(arm.Body, sc, cursorLine, allowShadow)
-			}
 			collectVarsFromStmts(s.ElseBody, sc, cursorLine, allowShadow)
 		case *StepBlock:
 			collectVarsFromStmts(s.Body, sc, cursorLine, allowShadow)

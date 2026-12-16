@@ -10,16 +10,23 @@ def server_status
     layer   = 7
 end
 
+def http_reply
+    kind   = "text"
+    status = 200
+    body   = ""
+end
+
 to handle_http req
-    match "{req.method} {req.path}"
-        "GET /"
-            network:reply_text req 200 "Welcome to Ease HTTP!"
-        "GET /health"
-            network:reply_json req 200 (server_status)
-        "GET /hello/{name}"
-            network:reply_text req 200 "Hello, {name}!"
-        else
-            network:reply_text req 404 "Not Found"
+    res = match "{req.method} {req.path}"
+        "GET /"             -> http_reply with body = "Welcome to Ease HTTP!"
+        "GET /health"       -> http_reply with kind = "json"
+        "GET /hello/{name}" -> http_reply with body = "Hello, {name}!"
+        else                -> http_reply with status = 404, body = "Not Found"
+    end
+    if res.kind is "json"
+        network:reply_json req res.status (server_status)
+    else
+        network:reply_text req res.status res.body
     end
 end
 

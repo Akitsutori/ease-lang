@@ -17,7 +17,7 @@
     ["\"", "\""]
   ],
   "indentationRules": {
-    "increaseIndentPattern": "^\\s*(?:(to|if|loop)\\b(?!.*->).*|expect\\b.*->\\s*$|(def|else|test|match|take)\\b.*)$",
+    "increaseIndentPattern": "^\\s*(?:(to|if|loop)\\b(?!.*->).*|expect\\b.*->\\s*$|(def|else|test|take)\\b.*|[A-Za-z_][A-Za-z0-9_]*\\s*=\\s*match\\b.*)$",
     "decreaseIndentPattern": "^\\s*(end|else)\\b.*$"
   }
 }

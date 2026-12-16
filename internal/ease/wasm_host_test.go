@@ -619,27 +619,26 @@ start
 def Env = "prod" | "dev"
 
 to parse_srt line returns text
-  -> match line
+  res = match line
     "{h as number}:{m as number}:{s as number},{...:3 as number} --> {...}" -> "{h}:{m}:{s}"
     else -> "no"
   end
+  -> res
 end
 
 to check_num line returns text
-  -> match line
+  res = match line
     "N={n as number}" -> "num:{n}"
     else -> "bad"
   end
+  -> res
 end
 
 to stmt_test line returns text
-  out = "init"
-  match line
-    "[{e as Env}] {msg}"
-      out = "{e}:{msg}"
+  out = match line
+    "[{e as Env}] {msg}" -> "{e}:{msg}"
     "<{t}>{b}</{t}>" -> "tag:{t}:{b}"
-    else
-      out = "miss"
+    else -> "miss"
   end
   -> out
 end
@@ -691,11 +690,12 @@ end
 to classify_line line returns LineKind
   t = trim line
   if t is "" -> "blank"
-  -> match t
+  res = match t
     "{... as number}" -> "index"
     "{...}:{...}:{...},{...:3 as number} --> {...}" -> "time"
     else -> "text"
   end
+  -> res
 end
 
 to compact_srt raw returns text
@@ -755,11 +755,11 @@ to complex_swarm_step n returns number
             -> acc
         end
     end
-    match "{n}"
+    hit = match "{n}"
         "3" -> 999
-        else
-            acc = acc
+        else -> -1
     end
+    if hit is 999 -> 999
     -> acc + 1
 end
 
@@ -949,11 +949,12 @@ end
 to classify_line line returns LineKind
   t = trim line
   if t is "" -> "blank"
-  -> match t
+  res = match t
     "{... as number}" -> "index"
     "{... as number}:{... as number}:{... as number},{...:3 as number} --> {...}" -> "time"
     else -> "text"
   end
+  -> res
 end
 
 to compact_srt raw returns text
@@ -1253,15 +1254,15 @@ to start
     loop over (split raw "\n")
       t = trim it
       if t is not ""
-        match t
-          "{... as number}"
-            t = t
-          "{... as number}:{... as number}:{... as number},{...:3 as number} --> {...}"
-            t = t
-          else
-            if not (contains st.seen t)
-              st = st with seen = (include st.seen t), lines = (append st.lines t)
-            end
+        kind = match t
+          "{... as number}" -> "skip"
+          "{... as number}:{... as number}:{... as number},{...:3 as number} --> {...}" -> "skip"
+          else -> "text"
+        end
+        if kind is "text"
+          if not (contains st.seen t)
+            st = st with seen = (include st.seen t), lines = (append st.lines t)
+          end
         end
       end
     end
@@ -1374,13 +1375,14 @@ to classify_line raw returns ParsedLine
     idx = clean as number or -1
     if idx >= 0 -> ParsedLine with kind = "skip"
 
-    -> match clean
+    res = match clean
         "{h as number}:{m as number}:{s as number},{...:3 as number} --> {...}" -> ParsedLine with
             kind = "timestamp"
             sec  = (h * 3600) + (m * 60) + s
         end
         else -> ParsedLine with kind = "caption", text = clean
     end
+    -> res
 end
 
 to append_caption st line interval returns ParserState

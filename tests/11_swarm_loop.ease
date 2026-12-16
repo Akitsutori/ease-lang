@@ -31,11 +31,12 @@ to double_range n returns sequence of number
 end
 
 to parse_log_tag line returns text
-  match line
+  res = match line
     "ERR:{msg}" -> "fail:{msg}"
     "OK:{msg}" -> "pass:{msg}"
     else -> "unknown"
   end
+  -> res
 end
 
 test "swarm over transforms, guards, scoping, and downstream type inference"

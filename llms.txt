@@ -79,7 +79,7 @@ loop
 end
 ```
 
-Pattern match (`match`): `{...}`, `{...: N}`, `{<var>}`, `{<var>: N}`, `{<var> as number}`, `{<var> as <Union>}`, `'raw'` (unused `{<var>}` errors; use `{...}`). Every `match` MUST have an `else` branch (both `text` and `sequence` `match`; no silent drops). Value-returning `match` (`res = match ...`) allows only a single-line expression `else -> <fb>`:
+Pattern match (`match`): `{...}`, `{...: N}`, `{<var>}`, `{<var>: N}`, `{<var> as number}`, `{<var> as <Union>}`, `'raw'` (unused `{<var>}` errors; use `{...}`). `match` is ONLY allowed directly as `res = match <target> ... else -> <fb> end` (no standalone/nested/parenthesized `match`; `else -> <expr>` is always required):
 ```ease
 valid = match lines
   "{id as BoxId}" -> id
@@ -319,10 +319,11 @@ to run_relay nums returns sequence of number
 end
 
 to parse_line line returns text
-  match line
+  out = match line
     "{lvl as Priority} [{code as number}] {msg}" -> "{lvl}:{code}:{msg}"
     else -> "invalid"
   end
+  -> out
 end
 
 to top_k_frequent nums k returns sequence of number

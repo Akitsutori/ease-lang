@@ -507,10 +507,13 @@ func isBlockOpeningHeader(trimmed string) bool {
 	if strings.HasPrefix(trimmed, "loop ") && !strings.Contains(trimmed, " -> ") {
 		return true
 	}
-	for _, prefix := range []string{"to ", "def ", "test ", "take ", "if ", "match ", "check "} {
+	for _, prefix := range []string{"to ", "def ", "test ", "take ", "if ", "check "} {
 		if strings.HasPrefix(trimmed, prefix) {
 			return true
 		}
+	}
+	if strings.Contains(trimmed, " = match ") {
+		return true
 	}
 	if strings.HasSuffix(trimmed, " with") || trimmed == "with" {
 		return true

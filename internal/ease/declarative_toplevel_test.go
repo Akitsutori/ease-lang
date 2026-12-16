@@ -199,7 +199,7 @@ end
 				name:      "top_level_match",
 				src:       "match \"a\"\n  \"a\"\n    say \"ok\"\n  else\n    say \"no\"\nend\n",
 				wantStage: "SyntaxError",
-				wantSubs:  []string{"Top-level control flow"},
+				wantSubs:  []string{"'match' is a value expression and must be assigned to a variable"},
 			},
 			{
 				name:      "top_level_take",

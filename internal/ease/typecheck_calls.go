@@ -451,21 +451,6 @@ func (v *typeValidator) inferFuncReturnState(modName string, fn *FuncDecl, argSt
 						walkStmts(st.ElseBody)
 					}
 				}
-			case *MatchStmt:
-				for _, arm := range st.Arms {
-					targetV.pushScope()
-					if arm.Action != nil {
-						walkStmts([]Stmt{arm.Action})
-					} else {
-						walkStmts(arm.Body)
-					}
-					targetV.popScope()
-				}
-				if len(st.ElseBody) > 0 {
-					targetV.pushScope()
-					walkStmts(st.ElseBody)
-					targetV.popScope()
-				}
 			}
 		}
 	}

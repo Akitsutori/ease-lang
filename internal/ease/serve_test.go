@@ -49,11 +49,14 @@ to crash_when_told req
 end
 
 to handle_req req
-    match "{req.method} {req.path}"
-        "GET /boom"
-            crash_when_told req
-        else
-            network:reply_text req 200 "still alive"
+    route = match "{req.method} {req.path}"
+        "GET /boom" -> "boom"
+        else        -> "ok"
+    end
+    if route is "boom"
+        crash_when_told req
+    else
+        network:reply_text req 200 "still alive"
     end
 end
 

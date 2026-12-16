@@ -63,13 +63,19 @@ to run_world world returns world_state
 end
 
 to route_http req world
-    match "{req.method} {req.path}"
-        "GET /status"
-            put world (room_event with kind = "status", reply = req)
-        "POST /chat"
+    action = match "{req.method} {req.path}"
+        "GET /status" -> "status"
+        "POST /chat"  -> "chat"
+        else          -> "not_found"
+    end
+    if action is "status"
+        put world (room_event with kind = "status", reply = req)
+    else
+        if action is "chat"
             put world (room_event with kind = "chat", player = "http", body = req.body, reply = req)
         else
             network:reply_text req 404 "Not Found"
+        end
     end
 end
 
@@ -79,18 +85,34 @@ to accept_http http_reqs world
     end
 end
 
+def tcp_action
+    kind = "quit" | "move" | "chat" | "err"
+    x    = 0
+    y    = 0
+    body = ""
+end
+
 to handle_tcp_client client world
     network:tcp_send client "WELCOME TO ROOM 1\n"
     take client.lines
-        match it
-            "QUIT"
-                close client.lines
-            "MOVE {x as number} {y as number}"
-                put world (room_event with kind = "move", player = client.remote, x = x, y = y)
-            "CHAT {msg}"
-                put world (room_event with kind = "chat", player = client.remote, body = msg)
+        act = match it
+            "QUIT"                         -> tcp_action with kind = "quit"
+            "MOVE {x as number} {y as number}" -> tcp_action with kind = "move", x = x, y = y
+            "CHAT {msg}"                   -> tcp_action with kind = "chat", body = msg
+            else                           -> tcp_action with kind = "err"
+        end
+        if act.kind is "quit"
+            close client.lines
+        else
+            if act.kind is "move"
+                put world (room_event with kind = "move", player = client.remote, x = act.x, y = act.y)
             else
-                network:tcp_send client "ERR: use MOVE x y | CHAT msg | QUIT\n"
+                if act.kind is "chat"
+                    put world (room_event with kind = "chat", player = client.remote, body = act.body)
+                else
+                    network:tcp_send client "ERR: use MOVE x y | CHAT msg | QUIT\n"
+                end
+            end
         end
     end
 end

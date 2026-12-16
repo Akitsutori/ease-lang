@@ -285,14 +285,13 @@ key-type  ::= "number" | "text" | std-type | var-ref
 
 # Statements inside blocks
 stmt-line ::= "\n" | indent stmt-body
-stmt-body ::= if-stmt | loop-stmt | take-stmt | match-stmt | spawn-stmt | put-stmt | close-stmt | say-stmt | save-stmt | return-stmt | std-proc-stmt | lhs-stmt
+stmt-body ::= if-stmt | loop-stmt | take-stmt | spawn-stmt | put-stmt | close-stmt | say-stmt | save-stmt | return-stmt | std-proc-stmt | lhs-stmt
 
 if-stmt   ::= "if " expr (" -> " ("end" | "stop" | expr) "\n" | "\n" stmt-line* (indent "else\n" stmt-line*)? indent "end\n")
 loop-stmt ::= "loop" (" over " expr)? "\n" stmt-line* indent "end\n"
 take-stmt ::= "take " expr "\n" stmt-line* indent "end\n"
 
-match-stmt ::= "match " expr "\n" match-arm+ (indent "else" (" -> " expr "\n" | "\n" stmt-line*))? indent "end\n"
-match-arm  ::= indent string-lit (" -> " expr "\n" | "\n" stmt-line*)
+match-arm ::= indent string-lit " -> " expr "\n"
 
 spawn-stmt  ::= "spawn " lhs-ident (":" field-ident)? (" " arg)+ "\n"
 put-stmt    ::= "put " arg " " arg "\n"
@@ -314,7 +313,7 @@ map-block       ::= "map of " type-expr " by " key-type " with\n" (indent expr "
 grid-block      ::= "grid of " elem-type "\n" (indent arg (" " arg)* "\n")+ indent "end\n"
 with-block      ::= (std-type | var-ref) " with\n" (indent field-ident " = " expr "\n")+ indent "end\n"
 seq-rec-block   ::= "sequence of " (std-type | var-ref) " with\n" (indent field-assign (", " field-assign)* "\n")+ indent "end\n"
-match-rhs-block ::= "match " expr "\n" match-arm+ (indent "else -> " expr "\n")? indent "end\n"
+match-rhs-block ::= "match " expr "\n" match-arm+ indent "else -> " expr "\n" indent "end\n"
 
 projection-expr ::= ("loop" | "swarm") " over " expr " -> " expr "\n"
 

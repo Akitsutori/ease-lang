@@ -326,14 +326,6 @@ func collectAssignedNames(stmts []Stmt) map[string]bool {
 					}
 				}
 				walk(s.ElseBody)
-			case *MatchStmt:
-				for _, arm := range s.Arms {
-					if arm.Action != nil {
-						walk([]Stmt{arm.Action})
-					}
-					walk(arm.Body)
-				}
-				walk(s.ElseBody)
 			}
 		}
 	}

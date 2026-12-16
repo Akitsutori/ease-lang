@@ -1,0 +1,7 @@
+# expect: SyntaxError: 'match' can only appear directly on the right-hand side of a variable assignment
+test "parenthesized match rejected"
+  say (match "a"
+    "a" -> "b"
+    else -> "c"
+  end)
+end

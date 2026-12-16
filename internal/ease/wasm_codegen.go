@@ -487,9 +487,6 @@ func (wc *wasmCompiler) emitStmt(c *wasmCodeBuf, st Stmt) error {
 	case *LoopStmt:
 		return wc.emitLoopStmt(c, s)
 
-	case *MatchStmt:
-		return wc.emitMatchStmt(c, s)
-
 	case *SpawnStmt:
 		if s.Call != nil && s.Call.Module == "synth" && s.Call.Callee == "play" {
 			return wc.emitCallExpr(c, s.Call)

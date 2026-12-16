@@ -554,7 +554,7 @@ func (ev *Evaluator) evalMatchExpr(e *MatchExpr, env *Env) (Value, error) {
 	case string:
 		return ev.evalMatchStringExpr(e, tv, env)
 	case *SequenceValue:
-		return ev.evalMatchList(tv, e.Arms, e.HasElse, e.ElseBody, e.ElseValue, env, e.Line, e.Col)
+		return ev.evalMatchList(tv, e.Arms, e.ElseValue, env, e.Line, e.Col)
 	default:
 		return nil, newError(
 			"RuntimeError",
@@ -568,16 +568,6 @@ func (ev *Evaluator) evalMatchExpr(e *MatchExpr, env *Env) (Value, error) {
 }
 
 func (ev *Evaluator) evalMatchStringExpr(e *MatchExpr, tv string, env *Env) (Value, error) {
-	if !e.HasElse {
-		return nil, newError(
-			"RuntimeError",
-			e.Line,
-			e.Col,
-			ev.source,
-			"'match' expression on text requires an 'else' branch",
-			"Add 'else -> <fallback>' before 'end', or use statement form without assignment.",
-		)
-	}
 	for _, arm := range e.Arms {
 		bindings, matched, err := matchPatternRunes(tv, arm.Pattern, env, ev.source)
 		if err != nil {
@@ -599,21 +589,9 @@ func (ev *Evaluator) evalMatchStringExpr(e *MatchExpr, tv string, env *Env) (Val
 		}
 		return val, nil
 	}
-	elseEnv := NewEnv(env)
-	val, sig, err := ev.execBlock(e.ElseBody, elseEnv)
+	val, err := ev.EvalExpr(e.ElseValue, NewEnv(env))
 	if err != nil {
 		return nil, err
-	}
-	if sig != nil {
-		if sig.loopStop {
-			return nil, newError("RuntimeError", e.Line, e.Col, ev.source, "Unexpected '-> stop' inside 'match' expression", "")
-		}
-		val = sig.val
-	} else if e.ElseValue != nil {
-		val, err = ev.EvalExpr(e.ElseValue, elseEnv)
-		if err != nil {
-			return nil, err
-		}
 	}
 	if condErr := ev.checkNotConditionValue(val, e.Line, e.Col); condErr != nil {
 		return nil, condErr

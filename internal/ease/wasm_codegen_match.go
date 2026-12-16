@@ -181,55 +181,6 @@ func (wc *wasmCompiler) bindMatchSlots(c *wasmCodeBuf, outValsPtr uint32, slots 
 	}
 }
 
-func (wc *wasmCompiler) emitMatchStmt(c *wasmCodeBuf, s *MatchStmt) error {
-	targetL := wc.allocLocal(wasmI64)
-	if err := wc.emitExpr(c, s.Target, wasmTypeInfo{kind: wkText}); err != nil {
-		return err
-	}
-	c.localSet(targetL)
-
-	c.block()
-	for _, arm := range s.Arms {
-		descPtr, slots := wc.encodeMatchPattern(arm.Pattern)
-		outValsPtr := wc.allocLocal(wasmI32)
-		allocSize := int32(max(8, len(slots)*8))
-		c.i32Const(allocSize)
-		c.call(wc.rt.fnAlloc)
-		c.localSet(outValsPtr)
-
-		c.localGet(targetL)
-		c.i32Const(int32(descPtr))
-		c.localGet(outValsPtr)
-		c.call(wc.rt.fnMatchPattern)
-		c.ifOp(wasmBlockVoid)
-		restore := wc.bindMatchSlots(c, outValsPtr, slots)
-		wc.breakDepth += 2
-		var err error
-		if len(arm.Body) > 0 {
-			err = wc.emitStmts(c, arm.Body)
-		} else if arm.Action != nil {
-			err = wc.emitStmt(c, arm.Action)
-		}
-		wc.breakDepth -= 2
-		restore()
-		if err != nil {
-			return err
-		}
-		c.br(1)
-		c.op(opEnd)
-	}
-	if len(s.ElseBody) > 0 {
-		wc.breakDepth++
-		err := wc.emitStmts(c, s.ElseBody)
-		wc.breakDepth--
-		if err != nil {
-			return err
-		}
-	}
-	c.op(opEnd)
-	return nil
-}
-
 func (wc *wasmCompiler) emitMatchExpr(c *wasmCodeBuf, ex *MatchExpr, targetType wasmTypeInfo) error {
 	lt := wc.inferExprTypeWithEnv(ex.Target, wc.curEnvTypes(), "")
 	isList := lt.kind == wkList || lt.kind == wkSet
@@ -316,20 +267,13 @@ func (wc *wasmCompiler) emitMatchExpr(c *wasmCodeBuf, ex *MatchExpr, targetType 
 			c.br(1)
 			c.op(opEnd)
 		}
-		if ex.HasElse {
-			if len(ex.ElseBody) > 0 {
-				if err := wc.emitStmts(c, ex.ElseBody); err != nil {
-					return err
-				}
+		if ex.ElseValue != nil {
+			c.localGet(outList)
+			if err := wc.emitExprAsI64(c, ex.ElseValue, elemRet); err != nil {
+				return err
 			}
-			if ex.ElseValue != nil {
-				c.localGet(outList)
-				if err := wc.emitExprAsI64(c, ex.ElseValue, elemRet); err != nil {
-					return err
-				}
-				c.call(wc.rt.fnListPush)
-				c.localSet(outList)
-			}
+			c.call(wc.rt.fnListPush)
+			c.localSet(outList)
 		}
 		c.op(opEnd)
 
@@ -385,18 +329,11 @@ func (wc *wasmCompiler) emitMatchExpr(c *wasmCodeBuf, ex *MatchExpr, targetType 
 		c.br(1)
 		c.op(opEnd)
 	}
-	if ex.HasElse {
-		if len(ex.ElseBody) > 0 {
-			if err := wc.emitStmts(c, ex.ElseBody); err != nil {
-				return err
-			}
+	if ex.ElseValue != nil {
+		if err := wc.emitExpr(c, ex.ElseValue, resType); err != nil {
+			return err
 		}
-		if ex.ElseValue != nil {
-			if err := wc.emitExpr(c, ex.ElseValue, resType); err != nil {
-				return err
-			}
-			c.localSet(resL)
-		}
+		c.localSet(resL)
 	}
 	c.op(opEnd)
 	c.localGet(resL)

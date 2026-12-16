@@ -235,141 +235,55 @@ func (p *Parser) parseMatchPattern() (MatchPattern, error) {
 	}
 }
 
-func (p *Parser) parseMatchElseBlock(matchTok Token, isExpr bool) ([]Stmt, Expr, bool, error) {
+func (p *Parser) parseMatchElseExpr() (Expr, error) {
 	if !p.match(TOK_ELSE) {
 		cur := p.current()
-		hint := "Add 'else' before 'end' to handle non-matching cases."
-		if isExpr {
-			hint = "Add 'else -> <fallback>' before 'end' to handle non-matching cases."
-		}
-		return nil, nil, false, newError(
+		return nil, newError(
 			"SyntaxError",
 			cur.Line,
 			cur.Col,
 			p.source,
 			"'match' requires an 'else' branch",
-			hint,
+			"Add 'else -> <fallback>' before 'end' to handle non-matching cases.",
 		)
 	}
-	var elseBody []Stmt
-	if arrowTok := p.current(); p.match(TOK_ARROW) {
-		if p.check(TOK_NEWLINE) || p.check(TOK_EOF) {
-			cur := p.current()
-			if isExpr {
-				return nil, nil, true, newError(
-					"SyntaxError",
-					cur.Line,
-					cur.Col,
-					p.source,
-					"'match' 'else -> <value>' branch cannot be empty",
-					"Write 'else -> <expression>' on the same line.",
-				)
-			}
-			return nil, nil, true, newError(
-				"SyntaxError",
-				cur.Line,
-				cur.Col,
-				p.source,
-				"'match' 'else -> <value | end>' branch cannot be empty",
-				"Write 'else -> <value>' on one line or use a multi-line 'else ... end' block.",
-			)
-		}
-		if isExpr {
-			prevArrowLine, err := p.enterArrowLine(arrowTok)
-			if err != nil {
-				return nil, nil, true, err
-			}
-			elseExpr, err := p.parseExpr()
-			p.arrowLine = prevArrowLine
-			if err != nil {
-				return nil, nil, true, err
-			}
-			if err := p.expectStmtEnd("'match' else branch"); err != nil {
-				return nil, nil, true, err
-			}
-			p.skipNewlines()
-			return nil, elseExpr, true, nil
-		}
-		action, err := p.parseArrowAction(arrowTok)
-		if err != nil {
-			return nil, nil, true, err
-		}
-		elseBody = append(elseBody, action)
-		p.skipNewlines()
-		return elseBody, nil, true, nil
-	}
-
-	if isExpr {
+	arrowTok := p.current()
+	if !p.match(TOK_ARROW) {
 		cur := p.current()
-		return nil, nil, true, newError(
+		return nil, newError(
 			"SyntaxError",
 			cur.Line,
 			cur.Col,
 			p.source,
-			"'match' expression 'else' branch must be a single-line 'else -> <expr>'",
-			"Write 'else -> <fallback_expression>' on the same line, or use statement-form 'match ... end' for multi-line actions.",
+			"'match' 'else' branch must be a single-line 'else -> <expr>'",
+			"Write 'else -> <fallback_expression>' on the same line.",
 		)
 	}
-	if !p.match(TOK_NEWLINE) {
+	if p.check(TOK_NEWLINE) || p.check(TOK_EOF) {
 		cur := p.current()
-		hint := "Write 'else -> <action>' or start a block on the next line."
-		if isExpr {
-			hint = "Write 'else -> <expression>' or start a block on the next line."
-		}
-		return nil, nil, true, newError(
+		return nil, newError(
 			"SyntaxError",
 			cur.Line,
 			cur.Col,
 			p.source,
-			fmt.Sprintf("Expected '->' or newline after 'else' in 'match', got %q", cur.Lexeme),
-			hint,
+			"'match' 'else -> <value>' branch cannot be empty",
+			"Write 'else -> <expression>' on the same line.",
 		)
+	}
+	prevArrowLine, err := p.enterArrowLine(arrowTok)
+	if err != nil {
+		return nil, err
+	}
+	elseExpr, err := p.parseExpr()
+	p.arrowLine = prevArrowLine
+	if err != nil {
+		return nil, err
+	}
+	if err := p.expectStmtEnd("'match' else branch"); err != nil {
+		return nil, err
 	}
 	p.skipNewlines()
-	for !p.check(TOK_END) {
-		if p.check(TOK_EOF) {
-			return nil, nil, true, newError(
-				"SyntaxError",
-				matchTok.Line,
-				matchTok.Col,
-				p.source,
-				"'match ... else' block is missing 'end'",
-				"Close every 'match ... else' block with 'end'.",
-			)
-		}
-		s, err := p.parseStmt()
-		if err != nil {
-			return nil, nil, true, err
-		}
-		elseBody = append(elseBody, s)
-		p.skipNewlines()
-	}
-	if isExpr {
-		if len(elseBody) == 0 {
-			return nil, nil, true, newError(
-				"SyntaxError",
-				matchTok.Line,
-				matchTok.Col,
-				p.source,
-				"'match' expression 'else' block must end with '-> <expression>'",
-				"End the 'else' block with '-> <fallback_expression>', or write 'else -> <expression>'.",
-			)
-		}
-		ret, ok := elseBody[len(elseBody)-1].(*ReturnStmt)
-		if !ok {
-			elLine, elCol := elseBody[len(elseBody)-1].Pos()
-			return nil, nil, true, newError(
-				"SyntaxError",
-				elLine,
-				elCol,
-				p.source,
-				"'match' expression 'else' block must end with '-> <expression>'",
-				"Use explicit '-> <fallback_expression>' at the end of the 'else' block (implicit returns are not allowed).",
-			)
-		}
-		return elseBody[:len(elseBody)-1], ret.Value, true, nil
-	}
-	return elseBody, nil, true, nil
+	return elseExpr, nil
 }
 
 func segsOrSlice(s []MatchSegment) []MatchSegment {
@@ -377,162 +291,6 @@ func segsOrSlice(s []MatchSegment) []MatchSegment {
 		return []MatchSegment{}
 	}
 	return s
-}
-
-func (p *Parser) parseMatchStmt() (Stmt, error) {
-	if err := p.enterDepth(); err != nil {
-		return nil, err
-	}
-	defer p.exitDepth()
-
-	matchTok := p.advance() // consume `match`
-	target, err := p.parseExpr()
-	if err != nil {
-		return nil, err
-	}
-	if !p.match(TOK_NEWLINE) {
-		tok := p.current()
-		return nil, newError(
-			"SyntaxError",
-			tok.Line,
-			tok.Col,
-			p.source,
-			"Expected newline after 'match' target",
-			"Write 'match <expression>' followed by pattern branches on new lines, closing with 'end'.",
-		)
-	}
-	p.skipNewlines()
-	p.pushBlock("match", "", matchTok.Line)
-	defer p.popBlock()
-
-	var arms []MatchArmStmt
-	for !p.check(TOK_END) && !p.check(TOK_ELSE) {
-		if p.check(TOK_EOF) {
-			return nil, newError(
-				"SyntaxError",
-				matchTok.Line,
-				matchTok.Col,
-				p.source,
-				"'match' block is missing 'end'",
-				p.eofBlockHint("Close every 'match' block with 'end'."),
-			)
-		}
-		armTok := p.current()
-		pat, patErr := p.parseMatchPattern()
-		if patErr != nil {
-			return nil, patErr
-		}
-		if arrowTok := p.current(); p.match(TOK_ARROW) {
-			if p.check(TOK_NEWLINE) || p.check(TOK_EOF) {
-				cur := p.current()
-				return nil, newError(
-					"SyntaxError",
-					cur.Line,
-					cur.Col,
-					p.source,
-					"'match' branch '-> <value | end>' cannot be empty",
-					"Put a value expression or 'end' on the same line as '->', or start an effect block on the next line without '->'.",
-				)
-			}
-			action, actErr := p.parseArrowAction(arrowTok)
-			if actErr != nil {
-				return nil, actErr
-			}
-			arms = append(arms, MatchArmStmt{
-				Line:    armTok.Line,
-				Col:     armTok.Col,
-				Pattern: pat,
-				Action:  action,
-			})
-			p.skipNewlines()
-		} else if p.match(TOK_NEWLINE) {
-			p.skipNewlines()
-			var armBody []Stmt
-			for !p.check(TOK_STRING) && !p.check(TOK_INTERP_STRING) && !p.check(TOK_ELSE) && !p.check(TOK_END) {
-				if p.check(TOK_EOF) {
-					return nil, newError(
-						"SyntaxError",
-						matchTok.Line,
-						matchTok.Col,
-						p.source,
-						"'match' block is missing 'end'",
-						"Close every 'match' block with 'end'.",
-					)
-				}
-				s, stmtErr := p.parseStmt()
-				if stmtErr != nil {
-					return nil, stmtErr
-				}
-				armBody = append(armBody, s)
-				p.skipNewlines()
-			}
-			if len(armBody) == 0 {
-				cur := p.current()
-				return nil, newError(
-					"SyntaxError",
-					cur.Line,
-					cur.Col,
-					p.source,
-					"Effect arm in 'match' cannot be empty",
-					"Add one or more statements below the pattern, or use '-> <value | end>'.",
-				)
-			}
-			arms = append(arms, MatchArmStmt{
-				Line:    armTok.Line,
-				Col:     armTok.Col,
-				Pattern: pat,
-				Body:    armBody,
-			})
-		} else {
-			cur := p.current()
-			return nil, newError(
-				"SyntaxError",
-				cur.Line,
-				cur.Col,
-				p.source,
-				fmt.Sprintf("Expected '->' or newline after match pattern, got %q", cur.Lexeme),
-				"Write '\"pattern\" -> <value | end>' or put statements on the next line without '->'.",
-			)
-		}
-	}
-
-	if len(arms) == 0 {
-		return nil, newError(
-			"SyntaxError",
-			matchTok.Line,
-			matchTok.Col,
-			p.source,
-			"'match' block requires at least one pattern branch",
-			"Add at least one pattern branch before 'end'.",
-		)
-	}
-
-	elseBody, _, _, err := p.parseMatchElseBlock(matchTok, false)
-	if err != nil {
-		return nil, err
-	}
-
-	if !p.match(TOK_END) {
-		tok := p.current()
-		return nil, newError(
-			"SyntaxError",
-			tok.Line,
-			tok.Col,
-			p.source,
-			"Expected 'end' to close 'match' block",
-			"Close every 'match' block with 'end'.",
-		)
-	}
-	if err := p.expectStmtEnd("'match' block"); err != nil {
-		return nil, err
-	}
-
-	return &MatchStmt{
-		Line: matchTok.Line, Col: matchTok.Col,
-		Target:   target,
-		Arms:     arms,
-		ElseBody: elseBody,
-	}, nil
 }
 
 func (p *Parser) parseMatchExpr() (Expr, error) {
@@ -591,7 +349,7 @@ func (p *Parser) parseMatchExpr() (Expr, error) {
 				matchTok.Col,
 				p.source,
 				"'match' block is missing 'end'",
-				"Close every 'match' block with 'end'.",
+				p.eofBlockHint("Close every 'match' block with 'end'."),
 			)
 		}
 		armTok := p.current()
@@ -615,8 +373,8 @@ func (p *Parser) parseMatchExpr() (Expr, error) {
 		if arrowErr != nil {
 			return nil, arrowErr
 		}
-		defer func() { p.arrowLine = prevArrowLine }()
 		if p.check(TOK_NEWLINE) || p.check(TOK_EOF) {
+			p.arrowLine = prevArrowLine
 			cur := p.current()
 			return nil, newError(
 				"SyntaxError",
@@ -628,6 +386,7 @@ func (p *Parser) parseMatchExpr() (Expr, error) {
 			)
 		}
 		valExpr, valErr := p.parseExpr()
+		p.arrowLine = prevArrowLine
 		if valErr != nil {
 			return nil, valErr
 		}
@@ -654,7 +413,7 @@ func (p *Parser) parseMatchExpr() (Expr, error) {
 		)
 	}
 
-	elseBody, elseVal, hasElse, err := p.parseMatchElseBlock(matchTok, true)
+	elseVal, err := p.parseMatchElseExpr()
 	if err != nil {
 		return nil, err
 	}
@@ -675,8 +434,6 @@ func (p *Parser) parseMatchExpr() (Expr, error) {
 		Line: matchTok.Line, Col: matchTok.Col,
 		Target:    target,
 		Arms:      arms,
-		HasElse:   hasElse,
-		ElseBody:  elseBody,
 		ElseValue: elseVal,
 	}, nil
 }

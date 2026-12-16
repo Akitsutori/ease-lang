@@ -841,8 +841,9 @@ func TestMatchStaticTypecheckingAndInference(t *testing.T) {
 			name: "adjacent variable captures",
 			src: `
 s = "ab"
-match s
-  "{a}{b}" -> say a
+res = match s
+  "{a}{b}" -> a
+  else -> ""
 end
 `,
 			wantSub: "Adjacent variable-length placeholders",
@@ -851,8 +852,9 @@ end
 			name: "adjacent wildcard and capture",
 			src: `
 s = "ab"
-match s
-  "{...}{b}" -> say b
+res = match s
+  "{...}{b}" -> b
+  else -> ""
 end
 `,
 			wantSub: "Adjacent variable-length placeholders",
@@ -861,8 +863,9 @@ end
 			name: "adjacent capture and wildcard",
 			src: `
 s = "ab"
-match s
-  "{a}{...}" -> say a
+res = match s
+  "{a}{...}" -> a
+  else -> ""
 end
 `,
 			wantSub: "Adjacent variable-length placeholders",
@@ -871,8 +874,9 @@ end
 			name: "adjacent wildcards",
 			src: `
 s = "ab"
-match s
-  "{...}{...}" -> say "x"
+res = match s
+  "{...}{...}" -> "x"
+  else -> ""
 end
 `,
 			wantSub: "Adjacent variable-length placeholders",
@@ -881,8 +885,9 @@ end
 			name: "zero fixed width rejected",
 			src: `
 s = "ab"
-match s
-  "{a: 0}{b}" -> say a
+res = match s
+  "{a: 0}{b}" -> a
+  else -> ""
 end
 `,
 			wantSub: "positive integer (>= 1)",
@@ -891,8 +896,9 @@ end
 			name: "fractional fixed width rejected",
 			src: `
 s = "ab"
-match s
-  "{a: 1.5}{b}" -> say a
+res = match s
+  "{a: 1.5}{b}" -> a
+  else -> ""
 end
 `,
 			wantSub: "positive integer (>= 1)",
@@ -901,8 +907,9 @@ end
 			name: "reserved capture name it rejected",
 			src: `
 s = "ab"
-match s
-  "{it}" -> say it
+res = match s
+  "{it}" -> it
+  else -> ""
 end
 `,
 			wantSub: "reserved name 'it'",
@@ -911,7 +918,7 @@ end
 			name: "empty match rejected",
 			src: `
 s = "ab"
-match s
+res = match s
 end
 `,
 			wantSub: "requires at least one pattern branch",
@@ -927,7 +934,7 @@ end
 			wantSub: "'match' requires an 'else' branch",
 		},
 		{
-			name: "top level match returning value rejected",
+			name: "standalone match statement rejected",
 			src: `
 step "s"
   s = "hello"
@@ -937,45 +944,41 @@ step "s"
   end
 end
 `,
-			wantSub: "Cannot use '-> <value>' at top level",
+			wantSub: "'match' is a value expression and must be assigned to a variable",
 		},
 		{
-			name: "top level list match statement without assignment rejected",
+			name: "match after arrow rejected",
 			src: `
-to start
+to start returns text
   xs = sequence "a", "b"
-  match xs
+  -> match xs
     "{v}" -> v
     else -> ""
   end
 end
 `,
-			wantSub: "List 'match' is a transformation expression and cannot be used as a standalone statement",
+			wantSub: "'match' cannot appear directly after '->'",
 		},
 		{
-			name: "list match statement with non-expression action rejected",
+			name: "parenthesized match rejected",
 			src: `
 to f
   xs = sequence "a", "b"
-  match xs
-    "{v}"
-      say v
-    else
-      say "none"
-  end
+  say (match xs
+    "{v}" -> v
+    else -> "none"
+  end)
 end
 `,
-			wantSub: "List 'match' is a transformation expression and cannot be used as a standalone statement",
+			wantSub: "'match' can only appear directly on the right-hand side of a variable assignment",
 		},
 		{
 			name: "numeric target rejected statically",
 			src: `
 n = 10
-match n
-  "10"
-    say "ten"
-  else
-    say "other"
+res = match n
+  "10" -> "ten"
+  else -> "other"
 end
 `,
 			wantSub: "'match' requires text or a list of text, got number",
@@ -995,11 +998,9 @@ end
 			name: "unknown type string suggests text",
 			src: `
 s = "hi"
-match s
-  "{v as string}"
-    say v
-  else
-    say "no"
+res = match s
+  "{v as string}" -> v
+  else -> "no"
 end
 `,
 			wantSub: "Did you mean 'text'?",
@@ -1008,11 +1009,9 @@ end
 			name: "bool capture type rejected",
 			src: `
 s = "true"
-match s
-  "{v as bool}"
-    say v
-  else
-    say "no"
+res = match s
+  "{v as bool}" -> v
+  else -> "no"
 end
 `,
 			wantSub: `Boolean ("bool") is not a built-in type`,
@@ -1024,11 +1023,9 @@ def Item
   name = ""
 end
 s = "hi"
-match s
-  "{v as Item}"
-    say "ok"
-  else
-    say "no"
+res = match s
+  "{v as Item}" -> "ok"
+  else -> "no"
 end
 `,
 			wantSub: `Record type "Item" cannot be used directly in match capture`,
@@ -1044,11 +1041,9 @@ def B
 end
 def RecOnly = A | B
 s = "hi"
-match s
-  "{v as RecOnly}"
-    say "ok"
-  else
-    say "no"
+res = match s
+  "{v as RecOnly}" -> "ok"
+  else -> "no"
 end
 `,
 			wantSub: `Union "RecOnly" contains only record variants`,
@@ -1057,11 +1052,9 @@ end
 			name: "conflicting repeated capture number vs text",
 			src: `
 s = "1-1"
-match s
-  "{n as number}-{n as text}"
-    say n
-  else
-    say "no"
+res = match s
+  "{n as number}-{n as text}" -> n
+  else -> 0
 end
 `,
 			wantSub: `Conflicting types for repeated capture "n"`,
@@ -1070,11 +1063,9 @@ end
 			name: "conflicting repeated capture implicit text vs number",
 			src: `
 s = "1-1"
-match s
-  "{n}-{n as number}"
-    say n
-  else
-    say "no"
+res = match s
+  "{n}-{n as number}" -> n
+  else -> 0
 end
 `,
 			wantSub: `Conflicting types for repeated capture "n"`,
@@ -1086,11 +1077,9 @@ to helper x returns text
   -> x
 end
 s = "abc"
-match s
-  "{helper}"
-    say "ok"
-  else
-    say "no"
+res = match s
+  "{helper}" -> "ok"
+  else -> "no"
 end
 `,
 			wantSub: `Cannot name capture variable "helper" the same as a 'to' function`,
@@ -1354,14 +1343,12 @@ end
 			wantSub: "Use '{...: 3 as number}' to validate and discard text without binding an unused variable.",
 		},
 		{
-			name: "unused single capture in match stmt rejected",
+			name: "unused single capture in match rejected",
 			src: `
 s = "KEY=1"
-match s
-  "KEY={val}"
-    say "ok"
-  else
-    say "no"
+res = match s
+  "KEY={val}" -> "ok"
+  else -> "no"
 end
 `,
 			wantSub: `Match capture "val" is never used`,
@@ -1391,11 +1378,12 @@ to loop_with_match_exit cmds returns number
   i = 1
   loop
     if i > size cmds -> stop
-    match get cmds i
-      "quit" -> stop
-      else
-        i = i + 1
+    act = match get cmds i
+      "quit" -> "stop"
+      else -> "next"
     end
+    if act is "stop" -> stop
+    i = i + 1
   end
   -> i - 1
 end
@@ -1868,14 +1856,13 @@ to classify n returns text
 end
 
 to dispatch cmd returns text
-    out = ""
-    match cmd
-        "PING"
-            log_step "pong"
-            out = "pong"
+    out = match cmd
+        "PING" -> "pong"
         "STOP" -> "stopped"
-        else
-            out = "other:{cmd}"
+        else -> "other:{cmd}"
+    end
+    if out is "pong"
+        log_step "pong"
     end
     -> out
 end
@@ -2573,7 +2560,7 @@ end
 		{
 			name:    "match expr else without explicit arrow rejected",
 			src:     "to f raw\n  res = match raw\n    \"a\" -> 1\n    else\n      say raw\n      2\n  end\n  -> res\nend\n",
-			wantSub: "'match' expression 'else' branch must be a single-line 'else -> <expr>'",
+			wantSub: "'match' 'else' branch must be a single-line 'else -> <expr>'",
 		},
 		{
 			name:    "empty void procedure rejected",
@@ -3836,10 +3823,11 @@ def log_entry
 end
 
 to parse_log_line line returns log_entry
-    -> match line
+    res = match line
         "{lvl as log_level} [{code as number}] {msg}" -> log_entry with level = lvl, code = code, msg = msg
         else -> log_entry with level = "ERROR", code = 0, msg = "invalid"
     end
+    -> res
 end
 
 say parse_log_line "WARN [42] ok"

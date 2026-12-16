@@ -1000,22 +1000,6 @@ func (wc *wasmCompiler) walkScopedStmts(stmts []Stmt, env map[string]wasmTypeInf
 			if !wc.walkScopedStmts(s.ElseBody, cloneTypeEnv(env, 2), onExpr) {
 				return false
 			}
-		case *MatchStmt:
-			if !wc.walkScopedExpr(s.Target, env, onExpr) {
-				return false
-			}
-			for _, arm := range s.Arms {
-				armEnv := wc.bindMatchArmEnv(arm.Pattern, env, false)
-				if arm.Action != nil && !wc.walkScopedStmts([]Stmt{arm.Action}, armEnv, onExpr) {
-					return false
-				}
-				if !wc.walkScopedStmts(arm.Body, armEnv, onExpr) {
-					return false
-				}
-			}
-			if !wc.walkScopedStmts(s.ElseBody, cloneTypeEnv(env, 2), onExpr) {
-				return false
-			}
 		case *CheckIsStmt:
 			if !wc.walkScopedExpr(s.Actual, env, onExpr) || !wc.walkScopedExpr(s.Expected, env, onExpr) {
 				return false
@@ -1177,8 +1161,7 @@ func (wc *wasmCompiler) walkScopedExpr(e Expr, env map[string]wasmTypeInfo, onEx
 				return false
 			}
 		}
-		return wc.walkScopedStmts(ex.ElseBody, cloneTypeEnv(env, 2), onExpr) &&
-			wc.walkScopedExpr(ex.ElseValue, env, onExpr)
+		return wc.walkScopedExpr(ex.ElseValue, env, onExpr)
 	case *SwarmLoopExpr:
 		if !wc.walkScopedExpr(ex.Iterable, env, onExpr) {
 			return false
@@ -1233,18 +1216,15 @@ func (wc *wasmCompiler) guessParamType(fn *FuncDecl, param string) wasmTypeInfo 
 	if guessed.kind != wkVoid {
 		return guessed
 	}
-	walkStmtsAndExprs(fn.Body, func(st Stmt) {
-		if guessed.kind != wkVoid {
-			return
-		}
-		if ms, ok := st.(*MatchStmt); ok {
-			if id, isId := ms.Target.(*IdentExpr); isId && id.Name == param {
-				guessed = wasmTypeInfo{kind: wkText}
-			}
-		}
-	}, func(e Expr) {
+	walkStmtsAndExprs(fn.Body, nil, func(e Expr) {
 		if guessed.kind != wkVoid || e == nil {
 			return
+		}
+		if me, ok := e.(*MatchExpr); ok {
+			if id, isId := me.Target.(*IdentExpr); isId && id.Name == param {
+				guessed = wasmTypeInfo{kind: wkText}
+				return
+			}
 		}
 		if ce, ok := e.(*CallExpr); ok && ce.Module == "" {
 			switch ce.Callee {

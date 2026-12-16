@@ -533,7 +533,6 @@ func scoreProgramAST(prog *ease.Program, rb rubric) (int, int, []string) {
 				walkExpr(arm.Value)
 			}
 			walkExpr(ex.ElseValue)
-			walkStmts(ex.ElseBody, 1)
 		case *ease.CastExpr:
 			if ex.TypeName == "set" || ex.TypeName == "bag" {
 				found["set_or_bag"] = true
@@ -653,16 +652,6 @@ func scoreProgramAST(prog *ease.Program, rb rubric) (int, int, []string) {
 					walkStmts(st.Body, depth+1)
 					walkStmts(st.ElseBody, depth+1)
 				}
-			case *ease.MatchStmt:
-				found["match"] = true
-				walkExpr(st.Target)
-				for _, arm := range st.Arms {
-					if arm.Action != nil {
-						walkStmts([]ease.Stmt{arm.Action}, depth+1)
-					}
-					walkStmts(arm.Body, depth+1)
-				}
-				walkStmts(st.ElseBody, depth+1)
 			case *ease.SayStmt:
 				walkExpr(st.Value)
 			case *ease.ExprStmt:
@@ -736,15 +725,6 @@ func fnHasValueReturn(stmts []ease.Stmt) bool {
 			}
 		case *ease.TakeStmt:
 			if fnHasValueReturn(st.Body) {
-				return true
-			}
-		case *ease.MatchStmt:
-			for _, arm := range st.Arms {
-				if (arm.Action != nil && fnHasValueReturn([]ease.Stmt{arm.Action})) || fnHasValueReturn(arm.Body) {
-					return true
-				}
-			}
-			if fnHasValueReturn(st.ElseBody) {
 				return true
 			}
 		}
