@@ -205,8 +205,6 @@ type typeValidator struct {
 	callSpecDepth          int
 	currentReturnFunc      *FuncDecl
 	inSpecializedCall      bool
-	inErrorTestExpr        bool
-	inErrorBlock           bool
 	inTestBlock            bool
 	inStepBlock            bool
 	currentStepTitle       string
@@ -327,7 +325,7 @@ func (v *typeValidator) bindAssignedVarState(name string, val Expr) {
 func (v *typeValidator) checkStmt(s Stmt, inFunction bool) error {
 	switch st := s.(type) {
 	case *ConstDeclStmt:
-		if !inFunction && !v.inErrorTestExpr && v.consts[st.Name] != 0 {
+		if !inFunction && v.consts[st.Name] != 0 {
 			return nil
 		}
 		if err := v.checkNameNotCallable(st.Name, st.Line, st.Col, "constant"); err != nil {
@@ -384,7 +382,7 @@ func (v *typeValidator) checkStmt(s Stmt, inFunction bool) error {
 		return v.checkCheckGuardStmt(st, inFunction)
 
 	case *SpawnStmt:
-		if v.swarmDepth > 0 && !v.inErrorTestExpr {
+		if v.swarmDepth > 0 {
 			return newError(
 				"TypeError",
 				st.Line,
@@ -426,23 +424,6 @@ func (v *typeValidator) checkStmt(s Stmt, inFunction bool) error {
 		}
 		return v.checkMustBeCondition(st.Condition, "expect")
 
-	case *CheckIsErrorStmt:
-		if v.inStepBlock {
-			return newError(
-				"TypeError",
-				st.Line,
-				st.Col,
-				v.source,
-				"'expect ... is [not] error' cannot be used inside a 'step' block",
-				"'expect ... is [not] error' is only for 'test' blocks; in 'step' blocks, handle expected failures explicitly via domain values (e.g. 'rep.code', 'load ... or \"\"') or let unexpected runtime errors fail fast.",
-			)
-		}
-		prevErrTest := v.inErrorTestExpr
-		v.inErrorTestExpr = true
-		err := v.checkExpr(st.Expression)
-		v.inErrorTestExpr = prevErrTest
-		return err
-
 	case *StepBlock:
 		return v.checkStepBlock(st, inFunction)
 	}
@@ -468,17 +449,15 @@ func (v *typeValidator) checkAssignStmt(st *AssignStmt) error {
 	if err := v.checkNameNotCallable(st.Name, st.Line, st.Col, "variable"); err != nil {
 		return err
 	}
-	if !v.inErrorTestExpr {
-		if cur, ok := v.lookupVar(st.Name); ok && cur.isParam {
-			return newError(
-				"TypeError",
-				st.Line,
-				st.Col,
-				v.source,
-				fmt.Sprintf("Cannot reassign function parameter %q", st.Name),
-				fmt.Sprintf("Parameters are read-only inputs; bind a new local variable name (e.g. 'next_%s = ...') instead.", st.Name),
-			)
-		}
+	if cur, ok := v.lookupVar(st.Name); ok && cur.isParam {
+		return newError(
+			"TypeError",
+			st.Line,
+			st.Col,
+			v.source,
+			fmt.Sprintf("Cannot reassign function parameter %q", st.Name),
+			fmt.Sprintf("Parameters are read-only inputs; bind a new local variable name (e.g. 'next_%s = ...') instead.", st.Name),
+		)
 	}
 	if err := v.checkValueExprWithVoidHint(st.Value); err != nil {
 		return err
@@ -490,9 +469,6 @@ func (v *typeValidator) checkAssignStmt(st *AssignStmt) error {
 func (v *typeValidator) checkExprStmt(st *ExprStmt) error {
 	if err := v.checkExpr(st.Expression); err != nil {
 		return err
-	}
-	if v.inErrorTestExpr {
-		return nil
 	}
 	if err := v.checkNotStandaloneCondition(st.Expression); err != nil {
 		return err
@@ -554,7 +530,7 @@ func (v *typeValidator) checkVoidReturnStmt(st *VoidReturnStmt, inFunction bool)
 }
 
 func (v *typeValidator) checkReturnStmt(st *ReturnStmt, inFunction bool) error {
-	if !inFunction && !v.inErrorTestExpr {
+	if !inFunction {
 		hint := "Return values with '-> <value>' only inside 'to' functions or 'swarm over'."
 		if v.inStepBlock {
 			hint = "'step' blocks export top-level assignments directly without '->'."
@@ -571,7 +547,7 @@ func (v *typeValidator) checkReturnStmt(st *ReturnStmt, inFunction bool) error {
 	if err := v.checkValueExprWithVoidHint(st.Value); err != nil {
 		return err
 	}
-	if v.currentReturnFunc != nil && v.currentReturnFunc.ReturnType != "" && !v.inErrorTestExpr {
+	if v.currentReturnFunc != nil && v.currentReturnFunc.ReturnType != "" {
 		return v.checkReturnValueConforms(v.currentReturnFunc, st.Value, st.Line, st.Col)
 	}
 	return nil
@@ -585,30 +561,28 @@ func (v *typeValidator) checkLoopStmt(st *LoopStmt, inFunction bool) error {
 		if err := v.checkNotCondition(st.Iterable); err != nil {
 			return err
 		}
-		if !v.inErrorTestExpr {
-			switch lit := st.Iterable.(type) {
-			case *NumberExpr:
-				return newError(
-					"TypeError",
-					lit.Line,
-					lit.Col,
-					v.source,
-					fmt.Sprintf("'loop over' requires a list or range, got number. Use 'loop over range 1 %s' instead.", FormatValue(lit.Value)),
-					fmt.Sprintf("Write: loop over range 1 %s ... end", FormatValue(lit.Value)),
-				)
-			case *StringExpr, *InterpStringExpr:
-				line, col := st.Iterable.Pos()
-				return newError(
-					"TypeError",
-					line,
-					col,
-					v.source,
-					"'loop over' requires a list or range, got text",
-					"Iterate over a list like 'loop over xs ... end' or a range like 'loop over range 1 5 ... end'.",
-				)
-			}
+		switch lit := st.Iterable.(type) {
+		case *NumberExpr:
+			return newError(
+				"TypeError",
+				lit.Line,
+				lit.Col,
+				v.source,
+				fmt.Sprintf("'loop over' requires a list or range, got number. Use 'loop over range 1 %s' instead.", FormatValue(lit.Value)),
+				fmt.Sprintf("Write: loop over range 1 %s ... end", FormatValue(lit.Value)),
+			)
+		case *StringExpr, *InterpStringExpr:
+			line, col := st.Iterable.Pos()
+			return newError(
+				"TypeError",
+				line,
+				col,
+				v.source,
+				"'loop over' requires a list or range, got text",
+				"Iterate over a list like 'loop over xs ... end' or a range like 'loop over range 1 5 ... end'.",
+			)
 		}
-	} else if !v.inErrorTestExpr && !hasLoopExit(st.Body, inFunction, true) {
+	} else if !hasLoopExit(st.Body, inFunction, true) {
 		return newError(
 			"TypeError",
 			st.Line,
@@ -650,7 +624,7 @@ func (v *typeValidator) checkTakeStmt(st *TakeStmt, inFunction bool) error {
 		return err
 	}
 	inSt := v.inferExprTypeState(st.Inbox)
-	if !v.inErrorTestExpr && inSt.inboxElemType == "" {
+	if inSt.inboxElemType == "" {
 		if inSt.exactRecord != "" || inSt.exactNonRecord || inSt.unionName != "" || inSt.listElemType != "" || inSt.exactBaseType != "" {
 			return newError(
 				"TypeError",
@@ -719,7 +693,7 @@ func (v *typeValidator) checkStepBlock(st *StepBlock, inFunction bool) error {
 }
 
 func (v *typeValidator) checkMustBeCondition(cond Expr, ctx string) error {
-	if v.inErrorTestExpr || cond == nil || isConditionExpr(cond) {
+	if cond == nil || isConditionExpr(cond) {
 		return nil
 	}
 	line, col := cond.Pos()

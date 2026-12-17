@@ -70,12 +70,11 @@ test "casts, fallback or, json two-step, and match forms"
     expect port is 8080
     expect parsed_lvl is "WARN"
     expect json_entry.code is 201
-    expect "nope" as number is error
+    expect ("nope" as number or -1) is -1
     expect ((sequence "57", "43") as number) is sequence 57, 43
     expect ((sequence "57", "bad") as number or 0) is sequence 57, 0
     expect ((sequence "57", "-5") as Cents or 0) is sequence 57, 0
     expect ((sequence 1, 2) as text) is sequence "1", "2"
-    expect (sequence "57", "bad") as number is error
     mix_res = (sequence "57", "free", "-5", "bad") as Mix or "free"
     expect size mix_res is 4
     expect (get mix_res 1) is 57

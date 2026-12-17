@@ -112,7 +112,7 @@ test "Constrained number domain types"
 	expect parse_port "99999" is 8080
 	expect parse_port "abc" is 8080
 
-	expect ("-1" as Cents) is error
+	expect not (-1 is Cents)
 	expect ("-1" as Cents or 0) is 0
 	expect add_cents 100 50 is 150
 
@@ -125,12 +125,15 @@ test "Constrained number domain types"
 	raw_ok = '{"cents": 500, "currency": "USD"}' as json
 	parsed_ok = raw_ok as Money
 	expect parsed_ok.cents is 500
-
-	raw_bad = '{"cents": -5, "currency": "USD"}' as json
-	expect (raw_bad as Money) is error
 end
 `
 	runEaseTestSource(t, src)
+	if _, err := EvalProgram("def Cents = number >= 0\nsay (\"-1\" as Cents)\n", &strings.Builder{}); err == nil || !strings.Contains(err.Error(), "TypeError") {
+		t.Fatalf("expected TypeError for \"-1\" as Cents, got %v", err)
+	}
+	if _, err := EvalProgram("def Cents = number >= 0\ndef Money\n  cents = Cents\n  currency = \"EUR\" | \"USD\"\nend\nto start\n  raw_bad = '{\"cents\": -5, \"currency\": \"USD\"}' as json\n  m = raw_bad as Money\n  say m.cents\nend\nstart\n", &strings.Builder{}); err == nil || !strings.Contains(err.Error(), "TypeError") {
+		t.Fatalf("expected TypeError for negative cents JSON cast, got %v", err)
+	}
 }
 
 func TestConstrainedNumberStaticErrors(t *testing.T) {
@@ -219,7 +222,6 @@ test "Text pattern domain types"
 	expect extract_card "card:0O42" is "guest"
 	expect extract_card "card:-123" is "guest"
 
-	expect ("0O42" as CardLast4) is error
 	expect ("0O42" as CardLast4 or "0000") is "0000"
 
 	s = set of CardLast4
@@ -459,13 +461,22 @@ test "dynamic subrange and pattern expressions"
     code = "0042"
     bf = BoxFreq with box = "BX-{code}", freq = 1
     expect bf.box is "BX-0042"
-
-    expect (bad_subrange 10) is error
-    expect (make_cents 5) is error
-    expect (bad_box "ABCD") is error
 end
 `
 	runEaseTestSource(t, src)
+	prefix := "def Digit = \"0\" | \"1\" | \"2\" | \"3\" | \"4\" | \"5\" | \"6\" | \"7\" | \"8\" | \"9\"\ndef BoxId = \"BX-{Digit: 4}\"\ndef Cents = number >= 0\ndef Freq = number >= 1\ndef Money\n  cents = Cents\nend\ndef BoxFreq\n  box = BoxId\n  freq = Freq\nend\nto make_cents x returns Cents\n  -> x - 10\nend\nto bad_subrange x returns Money\n  -> Money with cents = x - 100\nend\nto bad_box code returns BoxFreq\n  -> BoxFreq with box = \"BX-{code}\", freq = 1\nend\n"
+	for _, tc := range []struct {
+		call string
+		want string
+	}{
+		{`bad_subrange 10`, "Invalid value"},
+		{`make_cents 5`, "declares return type 'Cents'"},
+		{`bad_box "ABCD"`, "Invalid value"},
+	} {
+		if _, err := EvalProgram(prefix+"say ("+tc.call+")\n", &strings.Builder{}); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Fatalf("expected %q error for %s, got %v", tc.want, tc.call, err)
+		}
+	}
 }
 
 func TestMatchSieveForDomainTypes(t *testing.T) {
@@ -574,11 +585,11 @@ to make_cents_list x returns sequence of Cents
     xs = sequence (x - 10)
     -> xs
 end
-test "runtime return sequence of Cents error"
-    expect (make_cents_list 5) is error
-end
+say make_cents_list 5
 `
-	runEaseTestSource(t, runtimeSeqSrc)
+	if _, err := EvalProgram(runtimeSeqSrc, &strings.Builder{}); err == nil || !strings.Contains(err.Error(), "TypeError") {
+		t.Fatalf("expected TypeError for runtime return sequence of Cents, got %v", err)
+	}
 }
 
 func TestSortMapByParityAndErrors(t *testing.T) {
@@ -744,8 +755,6 @@ test "batch sequence cast parity"
     expect ((sequence "57", "bad") as number or 0) is sequence 57, 0
     expect ((sequence "57", "-5") as Cents or 0) is sequence 57, 0
     expect ((sequence 1, 2) as text) is sequence "1", "2"
-    expect (sequence "57", "bad") as number is error
-    expect (sequence "57", "-5") as Cents is error
 end
 `
 	var goOut strings.Builder

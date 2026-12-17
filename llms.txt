@@ -36,7 +36,7 @@ say <expr>
 `to` declares functions (call `to start ... end` via `start`, never `to main`).
 `def` declares top-level constants, records, constrained domains, and unions. Use `number`/`text` directly (no bare type aliases).
 
-Runbooks (`step`): files with `step "<title>" ... end` allow only `import`/`def`/`to`/`test`/`step` at top level; `step` exports SSA bindings, allows flat `expect` (no `is error`/nested), and fails fast (exit 1).
+Runbooks (`step`): files with `step "<title>" ... end` allow only `import`/`def`/`to`/`test`/`step` at top level; `step` exports SSA bindings, allows flat `expect` (model failures via `def` unions or `or <fb>`), and fails fast (exit 1).
 
 Blocks
 
@@ -366,8 +366,8 @@ test "reference"
   expect parsed.id is 9
   expect random:roll 1 1 is 1
   expect ("abc" as number or 0) is 0
-  expect "abc" as number is error
-  expect ("0O42" as Tag4) is error
+  expect ("abc" as number or -1) is -1
+  expect not ("0O42" is Tag4)
   expect get board2 2 1 is 7
   expect sum (scale_grid board 2) is 16
   expect double 7 is 14

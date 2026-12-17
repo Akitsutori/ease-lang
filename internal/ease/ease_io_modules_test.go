@@ -87,29 +87,34 @@ func TestUTF8ValidationNFCAndTextBuiltins(t *testing.T) {
 		"    expect nfd is nfc\n" +
 		"    expect size nfd is 1\n" +
 		"    expect first nfd is \"ä\"\n\n" +
-		"    # contains as condition in if, where, and test (including is error)\n" +
+		"    # contains as condition in if and where\n" +
 		"    expect classify_msg \"status: ok\" is \"accepted\"\n" +
 		"    expect classify_msg \"status: fail\" is \"rejected\"\n" +
-		"    expect contains \"hello world\" \"world\"\n" +
-		"    expect (contains 123 \"a\") is error\n" +
-		"    expect contains 123 \"a\" is error\n\n" +
+		"    expect contains \"hello world\" \"world\"\n\n" +
 		"    users = sequence of user with\n" +
 		"        email = \"ada@example.com\"\n" +
 		"        email = \"bob@other.org\"\n" +
 		"    end\n" +
 		"    matched = filter users where contains it.email \"@example.com\"\n" +
 		"    expect size matched is 1\n" +
-		"    expect (first matched).email is \"ada@example.com\"\n\n" +
-		"    expect replace \"abc\" \"\" \"x\" is error\n" +
-		"    expect join (sequence 1, 2) \",\" is error\n" +
+		"    expect (first matched).email is \"ada@example.com\"\n" +
 		"end\n"
 
 	report, err := RunChecks(happySrc)
 	if err != nil {
 		t.Fatalf("RunChecks failed: %v", err)
 	}
-	if report.Failed != 0 || report.Passed != 17 {
-		t.Fatalf("expected 17 passed / 0 failed checks, got %d passed / %d failed:\n%+v", report.Passed, report.Failed, report.Results)
+	if report.Failed != 0 || report.Passed != 13 {
+		t.Fatalf("expected 13 passed / 0 failed checks, got %d passed / %d failed:\n%+v", report.Passed, report.Failed, report.Results)
+	}
+	for _, badCode := range []string{
+		`to start` + "\n" + `  if contains 123 "a"` + "\n" + `    say "x"` + "\n" + `  end` + "\n" + `end` + "\n" + `start` + "\n",
+		`say (replace "abc" "" "x")` + "\n",
+		`say (join (sequence 1, 2) ",")` + "\n",
+	} {
+		if _, bErr := EvalProgram(badCode, &bytes.Buffer{}); bErr == nil {
+			t.Fatalf("expected error for %q, got nil", badCode)
+		}
 	}
 
 	// 2. Invalid UTF-8 in source code (lexer).
@@ -845,31 +850,35 @@ test "load, save, bytes, and CSV boundary mapping"
     direct_entries = clean_rows as sales_entry
     expect size direct_entries is 2
     expect (first direct_entries).price is 89.5
-
-    # 5. Negative runtime assertions
-    expect load %q is error
-    expect load %q as csv is error
-    expect load %q as csv is error
-    expect load %q as csv is error
-    expect load %q as csv is error
-    nan_rows = load %q as csv
-    expect nan_rows as sales_entry is error
-    expect get (first raw_rows) 99 is error
-    expect get (first raw_rows) "missing" is error
-    expect save %q (sequence -1) as bytes is error
-    expect save %q (sequence 256) as bytes is error
-    expect save %q (sequence 1.5) as bytes is error
 end
-`, txtPath, txtPath, txtPath, txtPath, binPath, binPath, asiaCSVPath, cleanCSVPath,
-		badUTF8Path, badUTF8Path, badCSVPath, emptyCSVPath, dupCSVPath, nanCSVPath,
-		binPath, binPath, binPath)
+`, txtPath, txtPath, txtPath, txtPath, binPath, binPath, asiaCSVPath, cleanCSVPath)
 
 	report, err := RunChecks(happySrc)
 	if err != nil {
 		t.Fatalf("RunChecks failed: %v", err)
 	}
-	if report.Failed != 0 || report.Passed != 23 {
-		t.Fatalf("expected 23 passed / 0 failed checks, got %d passed / %d failed:\n%+v", report.Passed, report.Failed, report.Results)
+	if report.Failed != 0 || report.Passed != 12 {
+		t.Fatalf("expected 12 passed / 0 failed checks, got %d passed / %d failed:\n%+v", report.Passed, report.Failed, report.Results)
+	}
+	for _, tc := range []struct {
+		name string
+		code string
+	}{
+		{"bad utf8 text", fmt.Sprintf("say (load %q)\n", badUTF8Path)},
+		{"bad utf8 csv", fmt.Sprintf("say (size (load %q as csv))\n", badUTF8Path)},
+		{"bad csv", fmt.Sprintf("say (size (load %q as csv))\n", badCSVPath)},
+		{"empty csv", fmt.Sprintf("say (size (load %q as csv))\n", emptyCSVPath)},
+		{"dup csv", fmt.Sprintf("say (size (load %q as csv))\n", dupCSVPath)},
+		{"nan csv cast", fmt.Sprintf("def sales_entry\n  id = 0\n  product = \"\"\n  price = 0\n  paid = \"\"\nend\nto start\n  r = load %q as csv\n  say (size (r as sales_entry))\nend\nstart\n", nanCSVPath)},
+		{"csv row index 99", fmt.Sprintf("to start\n  r = load %q as csv\n  say (get (first r) 99)\nend\nstart\n", cleanCSVPath)},
+		{"csv row missing key", fmt.Sprintf("to start\n  r = load %q as csv\n  say (get (first r) \"missing\")\nend\nstart\n", cleanCSVPath)},
+		{"save bytes -1", fmt.Sprintf("to start\n  save %q (sequence -1) as bytes\nend\nstart\n", binPath)},
+		{"save bytes 256", fmt.Sprintf("to start\n  save %q (sequence 256) as bytes\nend\nstart\n", binPath)},
+		{"save bytes 1.5", fmt.Sprintf("to start\n  save %q (sequence 1.5) as bytes\nend\nstart\n", binPath)},
+	} {
+		if _, err := EvalProgram(tc.code, &bytes.Buffer{}); err == nil {
+			t.Fatalf("expected error for %s, got nil", tc.name)
+		}
 	}
 
 	// Verify static TypeError when `as bytes` is used outside `load`/`save`.
@@ -1090,9 +1099,8 @@ to start
 end
 start
 
-test "interactive loop does not hang ease test and ask EOF is RuntimeError"
+test "interactive loop does not hang ease test"
   expect format_cmd "help" is "> help"
-  expect (ask "?") is error
 end
 `
 	// 1. `ease test` stops top-level setup cleanly at `ask` EOF and runs all test blocks.
@@ -1100,8 +1108,11 @@ end
 	if err != nil {
 		t.Fatalf("RunChecks failed on interactive ask loop: %v", err)
 	}
-	if report.Passed != 2 || report.Failed != 0 {
-		t.Fatalf("expected 2 passed / 0 failed, got %+v", report)
+	if report.Passed != 1 || report.Failed != 0 {
+		t.Fatalf("expected 1 passed / 0 failed, got %+v", report)
+	}
+	if _, askErr := EvalProgramWithInput("say (ask \"?\")\n", strings.NewReader(""), &bytes.Buffer{}); askErr == nil || !strings.Contains(askErr.Error(), "EOF") {
+		t.Fatalf("expected EOF RuntimeError from ask, got: %v", askErr)
 	}
 
 	// 2. `ease run --ci` (headless) exits cleanly at `ask` EOF without hanging or failing.
@@ -1145,15 +1156,14 @@ def cap = 40
 
 test "trailing const visible and worker does not hang"
   expect cap is 40
-  expect (ask "?") is error
 end
 `
 	report2, err := RunChecks(spawnAndTrailingConstSrc)
 	if err != nil {
 		t.Fatalf("RunChecks failed with spawned worker + trailing const: %v", err)
 	}
-	if report2.Passed != 2 || report2.Failed != 0 {
-		t.Fatalf("expected 2 passed / 0 failed, got %+v", report2)
+	if report2.Passed != 1 || report2.Failed != 0 {
+		t.Fatalf("expected 1 passed / 0 failed, got %+v", report2)
 	}
 	if _, err := EvalProgramHeadlessWithTrace(spawnAndTrailingConstSrc, strings.NewReader(""), &bytes.Buffer{}, nil); err != nil {
 		t.Fatalf("EvalProgramHeadlessWithTrace failed with spawned worker: %v", err)
@@ -1385,22 +1395,26 @@ test "system:run captures exit 0, non-zero process_report, and rejects invalid c
     expect bad_rep is system.process_report
     expect bad_rep.code > 0
     expect size bad_rep.stderr > 0
-
-    # Programmer/OS errors raise RuntimeError
-    expect system:run system.command is error
-    expect system:run (system.command with program = "") is error
-    expect system:run (system.command with program = "go", timeout = 0) is error
-    expect system:run (system.command with program = "go", max_mb = 0) is error
-    expect system:run (system.command with program = "go", max_mb = 600) is error
-    expect system:run (system.command with program = "definitely_missing_binary_ease_999") is error
 end
 `
 	report, err := RunChecks(src)
 	if err != nil {
 		t.Fatalf("RunChecks failed: %v", err)
 	}
-	if report.Failed != 0 || report.Passed != 14 {
-		t.Fatalf("expected 14 passed / 0 failed, got passed=%d failed=%d results=%+v", report.Passed, report.Failed, report.Results)
+	if report.Failed != 0 || report.Passed != 8 {
+		t.Fatalf("expected 8 passed / 0 failed, got passed=%d failed=%d results=%+v", report.Passed, report.Failed, report.Results)
+	}
+	for _, cmdExpr := range []string{
+		`system.command`,
+		`system.command with program = ""`,
+		`system.command with program = "go", timeout = 0`,
+		`system.command with program = "go", max_mb = 0`,
+		`system.command with program = "go", max_mb = 600`,
+		`system.command with program = "definitely_missing_binary_ease_999"`,
+	} {
+		if _, rErr := EvalProgram("import system\nsay (system:run ("+cmdExpr+")).code\n", &bytes.Buffer{}); rErr == nil {
+			t.Fatalf("expected RuntimeError for system:run (%s)", cmdExpr)
+		}
 	}
 }
 
@@ -1481,23 +1495,18 @@ test "system.command stdin and env"
     rep2 = system:run env_cmd
     expect rep2.code is 0
     expect (trim rep2.stdout) is "https://example.invalid"
-
-    bad_env = system.command with
-        program = "go"
-        args    = sequence "version"
-        env     = map of text by text with
-            "BAD=KEY" -> "1"
-        end
-    end
-    expect system:run bad_env is error
 end
 `
 	repCmd, err := RunChecks(cmdSrc)
 	if err != nil {
 		t.Fatalf("RunChecks command stdin/env failed: %v", err)
 	}
-	if repCmd.Failed != 0 || repCmd.Passed != 5 {
-		t.Fatalf("expected 5 passed / 0 failed, got %+v", repCmd)
+	if repCmd.Failed != 0 || repCmd.Passed != 4 {
+		t.Fatalf("expected 4 passed / 0 failed, got %+v", repCmd)
+	}
+	badEnvSrc := "import system\nto start\n  bad_env = system.command with\n    program = \"go\"\n    args = sequence \"version\"\n    env = map of text by text with\n      \"BAD=KEY\" -> \"1\"\n    end\n  end\n  say (system:run bad_env).code\nend\nstart\n"
+	if _, eErr := EvalProgram(badEnvSrc, &bytes.Buffer{}); eErr == nil {
+		t.Fatalf("expected RuntimeError for BAD=KEY env var")
 	}
 
 	// 5. system:remove (file, recursive dir, idempotent, safety guards)
@@ -1527,21 +1536,19 @@ test "system:remove file, dir, idempotency, and safety guards"
 
     # Idempotent on non-existent path
     system:remove %q
-
-    # Safety guards
-    expect (system:remove "") is error
-    expect (system:remove "   ") is error
-    expect (system:remove ".") is error
-    expect (system:remove "..") is error
-    expect (system:remove "/") is error
 end
 `, targetFile, targetFile, subDir, filepath.Join(targetDir, "a.txt"), missingPath)
 	repRem, err := RunChecks(remSrc)
 	if err != nil {
 		t.Fatalf("RunChecks system:remove failed: %v", err)
 	}
-	if repRem.Failed != 0 || repRem.Passed != 7 {
-		t.Fatalf("expected 7 passed / 0 failed, got %+v", repRem)
+	if repRem.Failed != 0 || repRem.Passed != 2 {
+		t.Fatalf("expected 2 passed / 0 failed, got %+v", repRem)
+	}
+	for _, badTarget := range []string{"", "   ", ".", "..", "/"} {
+		if _, rErr := EvalProgram(fmt.Sprintf("import system\nsystem:remove %q\n", badTarget), &bytes.Buffer{}); rErr == nil {
+			t.Fatalf("expected RuntimeError for system:remove %q", badTarget)
+		}
 	}
 }
 
@@ -1582,18 +1589,21 @@ test "load ... [as text|bytes] or fallback"
     expect (load %q as bytes or sequence 9) is sequence 1, 2, 255
     expect (load %q as bytes or sequence 9, 8) is sequence 9, 8
     expect (load %q as bytes or sequence of number) is sequence of number
-
-    # Hard contract errors must NOT be swallowed by 'or'
-    expect (load "" or "x") is error
-    expect (load %q or "x") is error
 end
-`, okTxt, okTxt, okTxt, missing, missing, subDir, okBin, missing, missing, badUTF8)
+`, okTxt, okTxt, okTxt, missing, missing, subDir, okBin, missing, missing)
 
 	rep, err := RunChecks(src)
 	if err != nil {
 		t.Fatalf("RunChecks TestLoadOrFallbackRuntime failed: %v", err)
 	}
-	if rep.Failed != 0 || rep.Passed != 11 {
-		t.Fatalf("expected 11 passed / 0 failed, got %+v", rep)
+	if rep.Failed != 0 || rep.Passed != 9 {
+		t.Fatalf("expected 9 passed / 0 failed, got %+v", rep)
+	}
+	// Hard contract errors must NOT be swallowed by 'or'
+	if _, lErr := EvalProgram(`say (load "" or "x")`+"\n", &bytes.Buffer{}); lErr == nil {
+		t.Fatalf("expected RuntimeError for empty path load or")
+	}
+	if _, lErr := EvalProgram(fmt.Sprintf(`say (load %q or "x")`+"\n", badUTF8), &bytes.Buffer{}); lErr == nil {
+		t.Fatalf("expected RuntimeError for invalid UTF-8 load or")
 	}
 }

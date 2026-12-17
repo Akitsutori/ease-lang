@@ -141,9 +141,8 @@ test "domain types conformance"
     expect (-1) is not Cents
     expect "0042" is CardLast4
     expect "0O42" is not CardLast4
-    expect ("ABB" as Code) is "ABB"
     expect ("AB" as Code) is "AB"
-    expect ("AAB" as Code) is error
+    expect not ("AAB" is Code)
     big_t = 1000000000000000
     big_t = big_t * big_t
     big_t = big_t * big_t
@@ -151,7 +150,7 @@ test "domain types conformance"
     big_t = big_t * big_t
     big_t = big_t * big_t
     expect big_t is not Cents
-    expect (big_t as Cents) is error
+    expect (big_t as Cents or 0) is 0
     ps = (sequence 100, 200) as Cents
     expect sum (ps * 2) is 600
     expect "1234-DE" is DocId

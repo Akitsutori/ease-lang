@@ -1509,7 +1509,7 @@ func (p *Parser) parseExpectStmt() (Stmt, error) {
 			expTok.Col,
 			p.source,
 			"Expected assertion expression after 'expect'",
-			"Write e.g. 'expect x is 5' or 'expect safe_div 1 0 is error'.",
+			"Write e.g. 'expect x is 5' or 'expect size xs > 0'.",
 		)
 	}
 
@@ -1532,23 +1532,12 @@ func (p *Parser) parseExpectStmt() (Stmt, error) {
 			arrowTok.Col,
 			p.source,
 			"'expect ... -> ... end' error blocks have been removed from Ease",
-			"Use 'expect <expr> is error' or 'expect <expr> is not error' inside a 'test' block instead.",
+			"Model expected failures as explicit 'def' unions/records or 'or <fallback>' and assert the concrete outcome.",
 		)
 	}
 
 	if p.match(TOK_IS) {
 		negated := p.match(TOK_NOT)
-		if p.check(TOK_IDENT) && p.current().Lexeme == "error" {
-			p.advance()
-			if err := p.expectStmtEnd("'is error' assertion"); err != nil {
-				return nil, err
-			}
-			return &CheckIsErrorStmt{
-				Line: line, Col: col,
-				Expression: expr,
-				Negated:    negated,
-			}, nil
-		}
 		isBareContainerType := (p.check(TOK_SEQUENCE_KW) || p.check(TOK_SET_KW) || p.check(TOK_BAG_KW) || p.check(TOK_MAP_KW) || p.check(TOK_GRID_KW)) && p.isTypeAssertionEnd(p.peekNext().Type)
 		if p.check(TOK_TEXT) || p.check(TOK_NUMBER_KW) || isBareContainerType {
 			typeTok := p.advance()

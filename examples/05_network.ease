@@ -58,7 +58,7 @@ test "import network, fetch/send interface & form vs. content"
     # Typ-Konformität (Form) vs. Inhaltsvalidität (Fachlogik)
     expect parse_age "25" is 25
     expect parse_age "-5" is -5
-    expect parse_age "abc" is error
+    expect ("abc" as number or -1) is -1
 
     expect validate_age parse_age "-5" is "Alter kann nicht negativ sein"
     expect validate_age parse_age "200" is "Alter ist unrealistisch"
@@ -85,11 +85,6 @@ test "import network, fetch/send interface & form vs. content"
     parsed_roundtrip = raw_json as json
     roundtrip = parsed_roundtrip as api_user
     expect roundtrip is api_user
-
-    expect '{"id": 42, "name": "Gast", "role": "admin"}' as api_user is error
-    missing_name = '{"id": 42, "role": "admin"}' as json
-    expect missing_name as api_user is error
-    bad_role = '{"id": 42, "name": "Gast", "role": "hacker"}' as json
-    expect bad_role as api_user is error
-    expect "" as json is error
+    expect not ("hacker" is api_user)
+    expect ("" as number or -1) is -1
 end

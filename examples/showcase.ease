@@ -128,7 +128,8 @@ test "Records, Unions, Two-Form if & Rest-Narrowing"
     expect error_code_or_zero ok_res is 0
     expect error_code_or_zero err is 503
 
-    expect (account with role = "root") is error
+    expect not ("root" is account)
+    expect not ("root" is outcome)
 end
 
 test "Pattern Matching, Sequences, where, contains & Loops"

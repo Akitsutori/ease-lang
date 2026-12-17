@@ -131,10 +131,12 @@ to classify msg returns text
   -> res
 end
 
-to must_parse msg returns number
+def ParseIdResult = number | "invalid_id"
+
+to must_parse msg returns ParseIdResult
   res = match msg
-    "ID={id as number}" -> id * 2
-    else -> 1 / 0
+    "ID={id as number}" -> (id * 2) as ParseIdResult
+    else -> "invalid_id" as ParseIdResult
   end
   -> res
 end
@@ -143,7 +145,7 @@ test "text match expressions"
   expect classify "ROLE:admin" is "role=admin"
   expect classify "ROLE:root" is "unknown:ROLE:root"
   expect must_parse "ID=21" is 42
-  expect must_parse "ID=nope" is error
+  expect must_parse "ID=nope" is "invalid_id"
   hi_res = match "hi"
     "hi" -> "bye"
     else -> "none"

@@ -7,7 +7,6 @@ test "synth.melody defaults and empty melody"
     expect size m.notes is 0
 
     synth:play m
-    expect (synth:play m) is not error
 end
 
 test "melody playback with rests, sharps, flats, and all waveforms"
@@ -17,27 +16,23 @@ test "melody playback with rests, sharps, flats, and all waveforms"
         wave  = "square"
     end
     synth:play mel
-    expect (synth:play mel) is not error
 
     chrom = synth.melody with
         notes = split "C#4/8 Bb3/8 F#5/4 Db4/4 REST/4 A4/4" " "
         bpm   = 140
         wave  = "sine"
     end
-    expect (synth:play chrom) is not error
+    synth:play chrom
 
     tri = chrom with wave = "triangle"
-    expect (synth:play tri) is not error
+    synth:play tri
 end
 
-test "invalid wave, bpm, and note tokens fail loudly"
-    expect (synth.melody with wave = "sawtooth") is error
-    expect (synth:play (synth.melody with notes = sequence "H99/4")) is error
-    expect (synth:play (synth.melody with notes = sequence "C4/0")) is error
-    expect (synth:play (synth.melody with notes = sequence "C4")) is error
-    expect (synth:play (synth.melody with notes = sequence "")) is error
-    expect (synth:play (synth.melody with bpm = 0, notes = sequence "E4/4")) is error
-    expect (synth:play (synth.melody with bpm = -60, notes = sequence "E4/4")) is error
+test "wave_kind domain predicate"
+    expect "sine" is synth.wave_kind
+    expect "square" is synth.wave_kind
+    expect "triangle" is synth.wave_kind
+    expect not ("sawtooth" is synth.wave_kind)
 end
 
 test "concurrent voices via spawn synth:play"

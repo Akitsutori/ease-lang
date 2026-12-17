@@ -22,10 +22,8 @@ func (v *typeValidator) checkMapExpr(ex *MapExpr) error {
 	if err := v.validateTypeTarget(ex.KeyType, ex.KeyTypeLine, ex.KeyTypeCol, "map ... by", false); err != nil {
 		return err
 	}
-	if !v.inErrorTestExpr {
-		if err := v.checkHashableElemType(ex.KeyType, ex.KeyTypeLine, ex.KeyTypeCol, "map key", make(map[string]bool)); err != nil {
-			return err
-		}
+	if err := v.checkHashableElemType(ex.KeyType, ex.KeyTypeLine, ex.KeyTypeCol, "map key", make(map[string]bool)); err != nil {
+		return err
 	}
 	seenKeys := make(map[string]int, len(ex.Entries))
 	for _, ent := range ex.Entries {
@@ -40,9 +38,6 @@ func (v *typeValidator) checkMapExpr(ex *MapExpr) error {
 		}
 		if err := v.checkNotBareMapEntry(ent.Value); err != nil {
 			return err
-		}
-		if v.inErrorTestExpr {
-			continue
 		}
 		if err := v.checkTypedElementValue(ex.KeyType, ent.Key, "use as key in", "map"); err != nil {
 			return err
@@ -95,15 +90,10 @@ func (v *typeValidator) checkGridDimensionsExpr(ex *GridExpr) error {
 	if err := v.checkNotBareMapEntry(ex.FillExpr); err != nil {
 		return err
 	}
-	if !v.inErrorTestExpr {
-		if err := v.checkTypedElementValue("number", ex.WidthExpr, "set width of", "grid"); err != nil {
-			return err
-		}
-		if err := v.checkTypedElementValue("number", ex.HeightExpr, "set height of", "grid"); err != nil {
-			return err
-		}
+	if err := v.checkTypedElementValue("number", ex.WidthExpr, "set width of", "grid"); err != nil {
+		return err
 	}
-	return nil
+	return v.checkTypedElementValue("number", ex.HeightExpr, "set height of", "grid")
 }
 
 func (v *typeValidator) checkGridRow(elemType string, row []Expr) error {
@@ -114,10 +104,8 @@ func (v *typeValidator) checkGridRow(elemType string, row []Expr) error {
 		if err := v.checkNotBareMapEntry(cell); err != nil {
 			return err
 		}
-		if !v.inErrorTestExpr {
-			if err := v.checkTypedElementValue(elemType, cell, "store in", "grid"); err != nil {
-				return err
-			}
+		if err := v.checkTypedElementValue(elemType, cell, "store in", "grid"); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -139,12 +127,12 @@ func (v *typeValidator) checkTypedSequenceExpr(ex *TypedSequenceExpr) error {
 	if err := v.validateTypeTarget(ex.ElemType, ex.TypeLine, ex.TypeCol, cKind+" of", requireRecord); err != nil {
 		return err
 	}
-	if !v.inErrorTestExpr && (cKind == "set" || cKind == "bag") {
+	if cKind == "set" || cKind == "bag" {
 		if err := v.checkHashableElemType(ex.ElemType, ex.TypeLine, ex.TypeCol, cKind+" of", make(map[string]bool)); err != nil {
 			return err
 		}
 	}
-	if !v.inErrorTestExpr && len(ex.Rows) > 0 && v.defs[ex.ElemType] != nil {
+	if len(ex.Rows) > 0 && v.defs[ex.ElemType] != nil {
 		for _, row := range ex.Rows {
 			for _, upd := range row {
 				if err := v.checkNotRequiredRecordPrototype(upd.Value); err != nil {
@@ -171,7 +159,7 @@ func (v *typeValidator) checkSequenceExpr(ex *SequenceExpr) error {
 		if err := v.checkNotRequiredRecordPrototype(el); err != nil {
 			return err
 		}
-		if !v.inErrorTestExpr && (cKind == "set" || cKind == "bag") {
+		if cKind == "set" || cKind == "bag" {
 			elSt := v.inferExprTypeState(el)
 			if err := v.checkHashableTypeState(elSt, el, cKind); err != nil {
 				return err
@@ -185,10 +173,8 @@ func (v *typeValidator) checkLookupExpr(ex *LookupExpr) error {
 	if err := v.checkValueExpr(ex.Target); err != nil {
 		return err
 	}
-	if !v.inErrorTestExpr {
-		if err := v.checkLookupTargetShape(ex); err != nil {
-			return err
-		}
+	if err := v.checkLookupTargetShape(ex); err != nil {
+		return err
 	}
 	if ex.Index != nil {
 		if err := v.checkLookupIndex1(ex); err != nil {
@@ -199,10 +185,8 @@ func (v *typeValidator) checkLookupExpr(ex *LookupExpr) error {
 		if err := v.checkValueExpr(ex.Index2); err != nil {
 			return err
 		}
-		if !v.inErrorTestExpr {
-			if err := v.checkTypedElementValue("number", ex.Index2, "use as y coordinate in", "grid"); err != nil {
-				return err
-			}
+		if err := v.checkTypedElementValue("number", ex.Index2, "use as y coordinate in", "grid"); err != nil {
+			return err
 		}
 	}
 	if ex.Fallback != nil {
@@ -277,9 +261,6 @@ func (v *typeValidator) checkLookupIndex1(ex *LookupExpr) error {
 	if err := v.checkValueExpr(ex.Index); err != nil {
 		return err
 	}
-	if v.inErrorTestExpr {
-		return nil
-	}
 	tSt := v.inferExprTypeState(ex.Target)
 	if tSt.isMap() {
 		return v.checkTypedElementValue(tSt.mapKeyType, ex.Index, "look up in", "map")
@@ -293,9 +274,6 @@ func (v *typeValidator) checkLookupIndex1(ex *LookupExpr) error {
 func (v *typeValidator) checkLookupFallback(ex *LookupExpr) error {
 	if err := v.checkValueExpr(ex.Fallback); err != nil {
 		return err
-	}
-	if v.inErrorTestExpr {
-		return nil
 	}
 	targetSt := v.inferExprTypeState(ex.Target)
 	if targetSt.listElemType != "" && targetSt.listElemType != "any" && targetSt.listElemType != "map" && !strings.HasPrefix(targetSt.listElemType, "sequence<") {
@@ -328,10 +306,8 @@ func (v *typeValidator) checkWithExpr(ex *WithExpr) error {
 		}
 	}
 	baseSt := v.inferExprTypeState(ex.Base)
-	if !v.inErrorTestExpr {
-		if err := v.checkWithTargetKind(ex, baseSt); err != nil {
-			return err
-		}
+	if err := v.checkWithTargetKind(ex, baseSt); err != nil {
+		return err
 	}
 	for _, upd := range ex.Updates {
 		if err := v.checkValueExpr(upd.Value); err != nil {
@@ -341,7 +317,7 @@ func (v *typeValidator) checkWithExpr(ex *WithExpr) error {
 			return err
 		}
 	}
-	if !v.inErrorTestExpr && baseSt.exactRecord != "" && v.defs[baseSt.exactRecord] != nil {
+	if baseSt.exactRecord != "" && v.defs[baseSt.exactRecord] != nil {
 		if v.isRecordPrototypeExpr(ex.Base) {
 			if err := v.checkRecordRequiredFieldsSet(baseSt.exactRecord, ex.Updates, ex.Line, ex.Col); err != nil {
 				return err
@@ -418,9 +394,6 @@ func (v *typeValidator) checkPositionalUpdate(ex *UpdateExpr, targetSt varTypeSt
 	}
 	if err := v.checkValueExpr(ex.Val); err != nil {
 		return err
-	}
-	if v.inErrorTestExpr {
-		return nil
 	}
 	if targetSt.isSetOrBag() {
 		return newError(
@@ -531,10 +504,8 @@ func (v *typeValidator) checkPositionalSequenceUpdate(ex *UpdateExpr, targetSt v
 }
 
 func (v *typeValidator) checkBulkRecordUpdate(ex *UpdateExpr, targetSt varTypeState) error {
-	if !v.inErrorTestExpr {
-		if err := v.checkBulkUpdateTargetKind(ex, targetSt); err != nil {
-			return err
-		}
+	if err := v.checkBulkUpdateTargetKind(ex, targetSt); err != nil {
+		return err
 	}
 	updateScope := v.pushScope()
 	prevUnordered := v.unorderedIterDepth
@@ -615,7 +586,7 @@ func (v *typeValidator) checkBulkUpdateBody(ex *UpdateExpr, targetSt varTypeStat
 			return err
 		}
 	}
-	if !v.inErrorTestExpr && targetSt.listElemType != "" && v.defs[targetSt.listElemType] != nil {
+	if targetSt.listElemType != "" && v.defs[targetSt.listElemType] != nil {
 		return v.checkRecordWithUpdates(targetSt.listElemType, ex.Updates, ex.Line, ex.Col)
 	}
 	return nil
@@ -626,10 +597,8 @@ func (v *typeValidator) checkSortByExpr(ex *SortByExpr) error {
 		return err
 	}
 	targetSt := v.inferExprTypeState(ex.Target)
-	if !v.inErrorTestExpr {
-		if err := v.checkSortTargetKind(ex, targetSt); err != nil {
-			return err
-		}
+	if err := v.checkSortTargetKind(ex, targetSt); err != nil {
+		return err
 	}
 	sortScope := v.pushScope()
 	prevUnordered := v.unorderedIterDepth
@@ -690,9 +659,6 @@ func (v *typeValidator) checkSortTargetKind(ex *SortByExpr, targetSt varTypeStat
 func (v *typeValidator) checkSortKeyExpr(k Expr) error {
 	if err := v.checkValueExpr(k); err != nil {
 		return err
-	}
-	if v.inErrorTestExpr {
-		return nil
 	}
 	kSt := v.inferExprTypeState(k)
 	kLine, kCol := k.Pos()
@@ -755,7 +721,7 @@ func (v *typeValidator) checkWhereExpr(ex *WhereExpr) error {
 		return err
 	}
 	targetSt := v.inferExprTypeState(ex.Target)
-	if !v.inErrorTestExpr && (targetSt.exactRecord != "" || targetSt.exactNonRecord || targetSt.unionName != "") {
+	if targetSt.exactRecord != "" || targetSt.exactNonRecord || targetSt.unionName != "" {
 		return newError(
 			"TypeError",
 			ex.Line,
@@ -797,7 +763,7 @@ func (v *typeValidator) checkProjectExpr(ex *ProjectExpr) error {
 		return err
 	}
 	sourceSt := v.inferExprTypeState(ex.Source)
-	if !v.inErrorTestExpr && (sourceSt.exactRecord != "" || sourceSt.exactNonRecord || sourceSt.unionName != "" || sourceSt.inboxElemType != "") {
+	if sourceSt.exactRecord != "" || sourceSt.exactNonRecord || sourceSt.unionName != "" || sourceSt.inboxElemType != "" {
 		return newError(
 			"TypeError",
 			ex.Line,
@@ -833,7 +799,7 @@ func (v *typeValidator) checkQuantifierExpr(ex *QuantifierExpr) error {
 		return err
 	}
 	sourceSt := v.inferExprTypeState(ex.Source)
-	if !v.inErrorTestExpr && (sourceSt.exactRecord != "" || sourceSt.exactNonRecord || sourceSt.unionName != "" || sourceSt.inboxElemType != "") {
+	if sourceSt.exactRecord != "" || sourceSt.exactNonRecord || sourceSt.unionName != "" || sourceSt.inboxElemType != "" {
 		return newError(
 			"TypeError",
 			ex.Line,

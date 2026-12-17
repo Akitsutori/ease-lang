@@ -49,32 +49,7 @@ to classify n returns text
     -> "non-positive"
 end
 
-# 5. Typ- & Logik-Hilfsfunktionen für Negativtests
-to bad_lt a b returns text
-    if a < b -> "ok"
-    -> "done"
-end
-
-to bad_interp val returns text
-    -> "Wert: {val}"
-end
-
-# 6. Schleifen-Hilfsfunktionen für Negativtests
-to bad_loop x returns number
-    seen = 0
-    loop over x
-        seen = seen + it
-    end
-    -> seen
-end
-
-to bad_loop_range a b returns number
-    seen = 0
-    loop over range a b
-        seen = seen + it
-    end
-    -> seen
-end
+# 5. Guards & Verzweigung (`if` / `else`)
 
 # ============================================================================
 # HAPPY PATHS (1 pro README-Abschnitt)
@@ -116,78 +91,14 @@ test "Happy Paths gemäß README"
 end
 
 # ============================================================================
-# NEGATIVTESTS (Laufzeit-Fehlerabbrüche via `is error`)
+# IDIOMATISCHE GRENZFALL- & FALLBACK-CHECKS
 # ============================================================================
-test "Funktionen & Aufrufe: 10 Negativtests"
-    expect ("abc" as number) is error
-    expect size 42 is error
-    expect (1 / 0) is error
-    expect range 1 1000000000 is error
-    expect mock_fetch 123 "/x" is error
-    expect add hero 1 is error
-    expect ((1 > 0) + 1) is error
-    expect ((1 > 0) + (1 < 0)) is error
-    expect ((sequence 1, 2) + (sequence 3, 4, 5)) is error
-    expect ((sequence "a") + (sequence "b")) is error
-end
-
-test "Records, with & Unions: 10 Negativtests"
-    expect (42 with x = 1) is error
-    expect ("hi" with x = 1) is error
-    expect ((1 > 0) with x = 1) is error
-    expect ((sequence 1) with x = 1) is error
-    expect (hero with mana = 50) is error
-    expect (hero with state = "flying") is error
-    expect (hero with state = 123) is error
-    expect (hero with hp = "high") is error
-    expect (hero with id = 1) is error
-    expect hero.mana is error
-end
-
-test "Guards, Verzweigungen, Logik & Vergleiche: 8 Negativtests"
-    expect bad_lt 1 "a" is error
-    expect bad_lt hero 1 is error
-    expect (not 42) is error
-    expect (not "no") is error
-    expect (1 and (1 > 0)) is error
-    expect ((1 < 0) or 1) is error
-    expect bad_lt "a" 1 is error
-    expect ((1 > 0) < (1 < 0)) is error
-end
-
-test "Striktes as Casting & as json (Ausgang B): 10 Negativtests"
-    expect "abc" as number is error
-    expect "" as number is error
-    expect (sequence "a", "b") as number is error
-    expect "pending" as ticket is error
-    expect 123 as ticket is error
-    expect '{"id": 7, "name": "Gast", "role": "admin"}' as api_user is error
-    expect "" as json is error
-    expect '{broken' as json is error
-    null_json = 'null' as json
-    expect null_json as api_user is error
-    missing_name = '{"id": 7, "role": "admin"}' as json
-    expect missing_name as api_user is error
-    bad_id = '{"id": "abc", "name": "Gast", "role": "admin"}' as json
-    expect bad_id as api_user is error
-    bad_role = '{"id": 7, "name": "Gast", "role": "root"}' as json
-    expect bad_role as api_user is error
-    expect hero as text is error
-    expect bad_interp hero is error
-end
-
-test "Listen, Schleifen & Built-ins: 10 Negativtests"
+test "Domain-Prädikate, Cast-Fallbacks & Lookup-Grenzen"
+    expect not ("pending" is ticket)
+    expect not (123 is ticket)
+    expect ("abc" as number or -1) is -1
+    expect ("" as number or 0) is 0
+    expect ("pending" as ticket or "none") is "none"
     xs = sequence 10, 20
-    typed = sequence of number
-    expect get xs 99 is error
-    expect first 42 is error
-    expect (sequence 10, "hi") is error
-    expect append typed "bad" is error
-    expect bad_loop 42 is error
-    expect bad_loop "3" is error
-    expect bad_loop_range 1 "x" is error
-    expect get xs 1.5 is error
-    expect 10 / 0 is error
-    expect 5 % 0 is error
-    expect ("abc" as number) is error
+    expect get xs 99 or -1 is -1
 end

@@ -52,9 +52,8 @@ test "batch sequence fallback conversions and downstream pipelines"
   lvls = raw_lvls as LogLevel or "WARN"
   expect lvls is sequence "INFO", "WARN", "ERROR"
 
-  # Bare casts without `or` remain strict runtime/type errors
-  expect "abc" as number is error
-  expect "TRACE" as LogLevel is error
-  expect (sequence "10", "bad") as number is error
-  expect (1 / 0) as number or 0 is error
+  # Fallbacks handle invalid inputs cleanly as explicit values
+  expect ("abc" as number or -1) is -1
+  expect ("TRACE" as LogLevel or "INFO") is "INFO"
+  expect ((sequence "10", "bad") as number or -1) is sequence 10, -1
 end

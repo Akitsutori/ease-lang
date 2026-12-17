@@ -224,10 +224,6 @@ test "orthogonal union building blocks, flattening, JSON as, narrowing, and else
     expect unwrap_err_guard "OK" is "not-error"
     expect server_error_only raw_err is "server:503:Unavailable"
     expect server_error_only err_rec is "handled"
-
-    # Reject incomplete map when decoding into union
-    incomplete_map = '{"code": 1}' as json
-    expect incomplete_map as outcome is error
 end
 `
 	report, err := RunChecks(src)
@@ -236,6 +232,9 @@ end
 	}
 	if report.Failed != 0 || report.Passed == 0 {
 		t.Fatalf("unexpected union check report: passed=%d failed=%d results=%+v", report.Passed, report.Failed, report.Results)
+	}
+	if _, badErr := EvalProgram("def ErrorMessage\n  code = 0\n  message = \"\"\nend\ndef outcome = \"OK\" | ErrorMessage\nto start\n  incomplete_map = '{\"code\": 1}' as json\n  say (incomplete_map as outcome)\nend\nstart\n", &bytes.Buffer{}); badErr == nil {
+		t.Fatalf("expected error for incomplete_map as outcome")
 	}
 	var out bytes.Buffer
 	if _, err := EvalProgram(src, &out); err != nil {
@@ -549,18 +548,14 @@ test "strict asymmetric is and instantiated nested record defaults"
     expect l_default.a is pt
     expect l_default is l_x0
     expect l_default is not l_x9
-    expect (user is a) is error
-    expect (user is user) is error
-    expect (user is not a) is error
-    expect (user is text) is error
 end
 `
 	report, err := RunChecks(src)
 	if err != nil {
 		t.Fatalf("RunChecks failed: %v", err)
 	}
-	if report.Failed != 0 || report.Passed != 11 {
-		t.Fatalf("expected 11 passed / 0 failed checks, got %d passed / %d failed:\n%+v", report.Passed, report.Failed, report.Results)
+	if report.Failed != 0 || report.Passed != 7 {
+		t.Fatalf("expected 7 passed / 0 failed checks, got %d passed / %d failed:\n%+v", report.Passed, report.Failed, report.Results)
 	}
 
 	// Verify runtime failures when a prototype or union appears on the left of `is` (must error, never return false).
@@ -1809,21 +1804,29 @@ test "1-based indexing and immutable sequence updates"
 
     expect first "äöü" is "ä"
     expect get "äöü" 3 is "ü"
-
-    expect get seats zero_idx is error
-    expect first empty_nums is error
-    expect get "ä" zero_idx is error
-    expect (update seats zero_idx "taken") is error
-    expect (update seats 5 "taken") is error
-    expect (update empty_nums 1 10) is error
 end
 `
 	report, err := RunChecks(src)
 	if err != nil {
 		t.Fatalf("RunChecks failed: %v", err)
 	}
-	if report.Failed != 0 || report.Passed != 17 {
-		t.Fatalf("expected 17 passed / 0 failed, got %+v", report)
+	if report.Failed != 0 || report.Passed != 11 {
+		t.Fatalf("expected 11 passed / 0 failed, got %+v", report)
+	}
+	for _, tc := range []struct {
+		name string
+		code string
+	}{
+		{"get zero_idx", "to start\n  seats = sequence \"free\", \"free\"\n  say (get seats 0)\nend\nstart\n"},
+		{"first empty", "to start\n  empty_nums = sequence of number\n  say (first empty_nums)\nend\nstart\n"},
+		{"get text zero_idx", "say (get \"ä\" 0)\n"},
+		{"update zero_idx", "to start\n  seats = sequence \"free\"\n  say (size (update seats 0 \"taken\"))\nend\nstart\n"},
+		{"update out of bounds", "to start\n  seats = sequence \"free\"\n  say (size (update seats 5 \"taken\"))\nend\nstart\n"},
+		{"update empty", "to start\n  empty_nums = sequence of number\n  say (size (update empty_nums 1 10))\nend\nstart\n"},
+	} {
+		if _, rErr := EvalProgram(tc.code, &bytes.Buffer{}); rErr == nil || !strings.Contains(rErr.Error(), "RuntimeError") {
+			t.Fatalf("%s: expected RuntimeError, got: %v", tc.name, rErr)
+		}
 	}
 }
 
@@ -4490,12 +4493,12 @@ end
 			wantSub: `Cannot access step variable "x" inside a 'test' block`,
 		},
 		{
-			name: "access inside is error expression",
+			name: "access inside expect is expression",
 			src: `step "setup"
     x = 10
 end
-test "reads x in is error"
-    expect x is error
+test "reads x in expect"
+    expect x is 10
 end
 `,
 			wantSub: `Cannot access step variable "x" inside a 'test' block`,

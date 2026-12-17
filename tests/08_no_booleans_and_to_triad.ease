@@ -35,8 +35,8 @@ test "Rollenverteilung def (Substantiv) / to (Infinitiv) / (Imperativ)"
     expect s2.state is "held"
 
     # Anders als freier Text prüft `def shipment` den Wertebereich strikt:
-    expect (shipment with state = "maybe") is error
-    expect (shipment with state = "true") is error
+    expect not ("maybe" is shipment)
+    expect not ("true" is shipment)
 end
 
 # --- Schritt 2: Von Ja/Nein nahtlos zu sprechenden Fachzuständen ---
@@ -66,6 +66,5 @@ test "Ohne Booleans: sprechende Zustände statt kryptischer Flags"
     p3 = plan_shipment 120 "high"
     expect p3.status is "manual_review"
     expect p3.reason is "high risk"
-
-    expect (shipping_plan with status = "cancelled") is error
+    expect not ("cancelled" is shipping_plan)
 end

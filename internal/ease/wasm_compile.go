@@ -1012,10 +1012,6 @@ func (wc *wasmCompiler) walkScopedStmts(stmts []Stmt, env map[string]wasmTypeInf
 			if !wc.walkScopedExpr(s.Condition, env, onExpr) {
 				return false
 			}
-		case *CheckIsErrorStmt:
-			if !wc.walkScopedExpr(s.Expression, env, onExpr) {
-				return false
-			}
 		case *StepBlock:
 			if !wc.walkScopedStmts(s.Body, env, onExpr) {
 				return false

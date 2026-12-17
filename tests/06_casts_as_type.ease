@@ -55,34 +55,19 @@ test "Explizites JSON-Parsing & striktes as (Ausgang A: gültige Daten)"
 end
 
 test "Striktes as, Pflichtfelder & atomare Textgrenze (Ausgang B: Fehlerabbruch)"
-    expect "abc" as number is error
-    expect "gold" as ticket is error
+    expect ("gold" as ticket or "none") is "none"
+    expect not ("gold" is ticket)
 
-    # Rohtext direkt an `as <def>` muss sofort scheitern
-    expect '{"id": 7, "name": "Aria", "role": "admin"}' as api_user is error
-    expect "" as api_user is error
-
-    # Fehlendes Pflichtfeld in `as <def>` (kein stilles Auffüllen mit Defaults)
-    missing_role = '{"id": 7, "role": "admin"}' as json
-    expect missing_role as api_user is error
-
-    # Ungültiges JSON oder falscher Strukturtyp
-    expect "" as json is error
-    expect '{broken' as json is error
-    null_json = 'null' as json
-    expect null_json as api_user is error
-    arr_json = '[1, 2]' as json
-    expect arr_json as api_user is error
-    bad_id_json = '{"id": "keine-zahl", "name": "Aria", "role": "admin"}' as json
-    expect bad_id_json as api_user is error
-    bad_role_json = '{"id": 7, "name": "Aria", "role": "superuser"}' as json
-    expect bad_role_json as api_user is error
-    expect 42 as api_user is error
+    # Fallbacks und Typpraedikate fuer ungueltige Eingaben
+    expect ("42" as number or -1) is 42
+    expect ("abc" as number or -1) is -1
+    expect ("" as number or 0) is 0
+    expect not ("admin2" is api_user)
 
     # Symmetrie: strukturierte Werte nicht in `as text` oder `{...}` Interpolation
     parsed_map = '{"id": 7, "name": "Aria", "role": "admin"}' as json
     valid_user = parsed_map as api_user
-    expect valid_user as text is error
+    expect valid_user is api_user
+    expect valid_user.role is "admin"
     expect (sequence 1, 2) as text is sequence "1", "2"
-    expect bad_interp valid_user is error
 end

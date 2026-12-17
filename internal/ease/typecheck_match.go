@@ -152,9 +152,6 @@ func (v *typeValidator) validateAndBindMatchPattern(pat MatchPattern, scope *typ
 }
 
 func (v *typeValidator) checkUnusedMatchCaptures(pat MatchPattern, reads map[string]bool) error {
-	if v.inErrorTestExpr {
-		return nil
-	}
 	counts := make(map[string]int)
 	for _, seg := range pat.Segments {
 		if seg.Kind == MatchSegCapture {
@@ -189,7 +186,7 @@ func (v *typeValidator) checkUnusedMatchCaptures(pat MatchPattern, reads map[str
 }
 
 func (v *typeValidator) checkMatchListResultExpr(expectedType *string, expr Expr, inElse bool) error {
-	if v.inErrorTestExpr || expr == nil {
+	if expr == nil {
 		return nil
 	}
 	ct := v.staticConcreteType(v.inferExprTypeState(expr))
@@ -226,7 +223,7 @@ func (v *typeValidator) checkMatchExpr(ex *MatchExpr) error {
 		return err
 	}
 	isList, isText, badType := v.classifyMatchTarget(ex.Target)
-	if !v.inErrorTestExpr && badType != "" {
+	if badType != "" {
 		return newError(
 			"TypeError",
 			ex.Line,

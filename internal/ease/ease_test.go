@@ -51,7 +51,6 @@ test "functions"
   expect double 4 is 8
   expect double 4 is not 9
   expect divide 10 2 is 5
-  expect divide 1 0 is error
 end
 
 test "loops and mutability"
@@ -73,7 +72,7 @@ start
 	if err != nil {
 		t.Fatalf("RunChecks failed: %v", err)
 	}
-	if report.Total != 5 || report.Passed != 5 || report.Failed != 0 {
+	if report.Total != 4 || report.Passed != 4 || report.Failed != 0 {
 		t.Fatalf("unexpected check report: %+v", report)
 	}
 
@@ -818,16 +817,19 @@ test "float modulo and modulo by zero"
     expect 5 % 0.5 is 0
     expect 5.5 % 2 is 1.5
     expect 10 % 3 is 1
-    expect 5 % 0 is error
-    expect 5 % 0.0 is error
 end
 `
 	report, err := RunChecks(src)
 	if err != nil {
 		t.Fatalf("RunChecks failed: %v", err)
 	}
-	if report.Passed != 5 || report.Failed != 0 {
-		t.Fatalf("expected 5 passed checks, got %d passed / %d failed: %+v", report.Passed, report.Failed, report.Results)
+	if report.Passed != 3 || report.Failed != 0 {
+		t.Fatalf("expected 3 passed checks, got %d passed / %d failed: %+v", report.Passed, report.Failed, report.Results)
+	}
+	for _, zeroSrc := range []string{"say (1 / 0)\n", "say (5 % 0)\n", "say (5 % 0.0)\n"} {
+		if _, zErr := EvalProgram(zeroSrc, &bytes.Buffer{}); zErr == nil || !strings.Contains(zErr.Error(), "zero") {
+			t.Fatalf("expected division/modulo by zero error for %q, got %v", zeroSrc, zErr)
+		}
 	}
 }
 
@@ -1835,17 +1837,20 @@ def div_case
     b = 0
 end
 
-to safe_div a b returns number
+def DivResult = number | "division_by_zero"
+
+to safe_div a b returns DivResult
+  if b is 0 -> "division_by_zero"
   -> a / b
 end
 
-test "data-driven rules and error blocks"
+test "data-driven rules and domain errors"
     a = 10
     b = 3
     expect a - b >= 0
     expect a + b <= 20
-    expect safe_div 10 2 is not error
-    expect safe_div 1 0 is error
+    expect safe_div 10 2 is 5
+    expect safe_div 1 0 is "division_by_zero"
 
     cases = sequence of div_case with
         a = 10, b = 2
@@ -1889,7 +1894,7 @@ test "Error handling"
         a = 1, b = 0
     end
     c0 = first cases
-    expect safe_div c0.a c0.b is not error
+    expect safe_div c0.a c0.b is 1
 end
 `
 	failReport, err := RunChecks(failSrc)
@@ -1923,8 +1928,8 @@ end
 	wantSecond := "FAIL  test \"Error handling\" (tests/discount.ease:23)\n" +
 		"  18 | test \"Error handling\"\n" +
 		"   . |     ...\n" +
-		"  23 |     expect safe_div c0.a c0.b is not error\n" +
-		"     |     -> c0.a = 1, c0.b = 0 (raised RuntimeError: Division by zero)\n"
+		"  23 |     expect safe_div c0.a c0.b is 1\n" +
+		"     |     -> c0.a = 1, c0.b = 0 (Division by zero)\n"
 	if failedOutputs[1] != wantSecond {
 		t.Fatalf("second failure format mismatch:\ngot:\n%s\nwant:\n%s", failedOutputs[1], wantSecond)
 	}
@@ -1955,13 +1960,6 @@ end
 		if _, pErr := ParseProgram(wrapDomainCase(tc.src)); pErr == nil || !strings.Contains(pErr.Error(), tc.want) {
 			t.Fatalf("%s: expected error containing %q, got: %v", tc.name, tc.want, pErr)
 		}
-	}
-
-	// `expect ... is not error` when expression fails must fail.
-	noErrSrc := "test \"no err\"\n    expect 10 / 0 is not error\nend\n"
-	noErrRep, err := RunChecks(noErrSrc)
-	if err != nil || noErrRep.Failed != 1 {
-		t.Fatalf("expected 1 failed check when is not error fails, got rep=%+v err=%v", noErrRep, err)
 	}
 }
 
@@ -2092,16 +2090,10 @@ say "hello " + "world"
 say 10 + 32
 say "a" + "b"
 
-test "strict + operator happy and negative cases"
+test "strict + operator happy cases"
   expect ("hello " + "world") is "hello world"
   expect (10 + 32) is 42
   expect ((sequence 1, 2) + (sequence 3, 4)) is (sequence 4, 6)
-  expect ("41" + 1) is error
-  expect (1 + "41") is error
-  expect ("user: " + user) is error
-  expect ("items: " + (sequence 1, 2)) is error
-  expect ((sequence "a") + "b") is error
-  expect (bad_add "41" 1) is error
 end
 `
 	var out bytes.Buffer
@@ -2116,8 +2108,8 @@ end
 	if err != nil {
 		t.Fatalf("RunChecks failed: %v", err)
 	}
-	if report.Failed != 0 || report.Passed != 9 {
-		t.Fatalf("expected 9 passed / 0 failed checks, got %d passed / %d failed:\n%+v", report.Passed, report.Failed, report.Results)
+	if report.Failed != 0 || report.Passed != 3 {
+		t.Fatalf("expected 3 passed / 0 failed checks, got %d passed / %d failed:\n%+v", report.Passed, report.Failed, report.Results)
 	}
 
 	// Static TypeError checks outside `is error`
@@ -2173,17 +2165,23 @@ test "math, text, and slice built-ins"
   expect (slice txt -1 2) is "äö"
   expect (slice txt 3 10) is "ü€!"
   expect (slice "" 1 3) is ""
-  expect (slice "abc" 1.5 2) is error
-  expect (floor "x") is error
-  expect (upper 123) is error
 end
 `
 	report, err := RunChecks(src)
 	if err != nil {
 		t.Fatalf("RunChecks failed: %v", err)
 	}
-	if report.Failed != 0 || report.Passed != 21 {
-		t.Fatalf("expected 21 passed / 0 failed checks, got %d passed / %d failed:\n%+v", report.Passed, report.Failed, report.Results)
+	if report.Failed != 0 || report.Passed != 18 {
+		t.Fatalf("expected 18 passed / 0 failed checks, got %d passed / %d failed:\n%+v", report.Passed, report.Failed, report.Results)
+	}
+	for _, badCode := range []string{
+		`say (slice "abc" 1.5 2)` + "\n",
+		`say (floor "x")` + "\n",
+		`say (upper 123)` + "\n",
+	} {
+		if _, bErr := EvalProgram(badCode, &bytes.Buffer{}); bErr == nil {
+			t.Fatalf("expected error for %q, got nil", badCode)
+		}
 	}
 
 	// Did you mean hints for variables, functions, and record fields
@@ -2246,20 +2244,22 @@ func TestNotTypecheckAndCanonicalAsConversions(t *testing.T) {
 		}
 	}
 
-	// Runtime error test inside `test` block + canonical `as text` / `as number`
-	src := `test "not condition if and canonical conversions"
+	// Canonical `as text` / `as number` + fallback
+	src := `test "canonical conversions"
   expect (42 as text) is "42"
   expect ("42" as number) is 42
-  expect ("abc" as number) is error
-  expect (not 42) is error
+  expect ("abc" as number or -1) is -1
 end
 `
 	report, err := RunChecks(src)
 	if err != nil {
 		t.Fatalf("RunChecks failed: %v", err)
 	}
-	if report.Failed != 0 || report.Passed != 4 {
-		t.Fatalf("expected 4 passed / 0 failed checks, got %d passed / %d failed:\n%+v", report.Passed, report.Failed, report.Results)
+	if report.Failed != 0 || report.Passed != 3 {
+		t.Fatalf("expected 3 passed / 0 failed checks, got %d passed / %d failed:\n%+v", report.Passed, report.Failed, report.Results)
+	}
+	if _, nErr := EvalProgram("to start\n  if not 42\n    say \"x\"\n  end\nend\nstart\n", &bytes.Buffer{}); nErr == nil {
+		t.Fatalf("expected error for 'not 42'")
 	}
 
 	// `str` and `num` built-ins are removed
@@ -2508,7 +2508,6 @@ test "runtime contains on atomic lists and error tests"
   expect not (contains nums 99)
   expect contains roles "guest"
   expect not (contains empty_json "nope")
-  expect (check_dynamic_bad (sequence "a", "b") 32) is error
 end
 `
 	if _, err := ParseProgram(src); err != nil {
@@ -2518,8 +2517,11 @@ end
 	if err != nil {
 		t.Fatalf("RunChecks failed: %v", err)
 	}
-	if report.Passed != 5 || report.Failed != 0 {
-		t.Fatalf("expected 5 passed / 0 failed, got %d/%d: %+v", report.Passed, report.Failed, report.Results)
+	if report.Passed != 4 || report.Failed != 0 {
+		t.Fatalf("expected 4 passed / 0 failed, got %d/%d: %+v", report.Passed, report.Failed, report.Results)
+	}
+	if _, dErr := EvalProgram("to check_dynamic_bad xs v returns text\n  if contains xs v -> \"yes\"\n  -> \"no\"\nend\nsay (check_dynamic_bad (sequence \"a\", \"b\") 32)\n", &bytes.Buffer{}); dErr == nil || !strings.Contains(dErr.Error(), "Cannot check 'contains'") {
+		t.Fatalf("expected TypeError for check_dynamic_bad, got: %v", dErr)
 	}
 }
 

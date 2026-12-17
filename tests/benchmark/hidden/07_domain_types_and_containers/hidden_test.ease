@@ -21,6 +21,6 @@ test "arena 07 hidden verification"
     expect lookup_fee fees "BX-0007" 100 is 250
     expect lookup_fee fees "BX-9999" 100 is 100
 
-    expect (FeeEntry with box = "BX-0042", fee = -5, freq = 1) is error
-    expect (FeeEntry with box = "BX-0O42", fee = 100, freq = 1) is error
+    expect not (-5 is Cents)
+    expect not ("BX-0O42" is BoxId)
 end

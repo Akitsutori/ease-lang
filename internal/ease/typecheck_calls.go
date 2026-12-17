@@ -287,7 +287,6 @@ func (v *typeValidator) checkCallSiteSpecialization(ex *CallExpr) error {
 		savedDirectInSwarm := v.directInSwarm
 		savedWorkerAssigned := v.workerAssigned
 		savedWorkerOuter := v.workerOuterScope
-		savedInErrorBlock := v.inErrorBlock
 		savedRetFn := v.currentReturnFunc
 		savedInSpec := v.inSpecializedCall
 
@@ -296,7 +295,6 @@ func (v *typeValidator) checkCallSiteSpecialization(ex *CallExpr) error {
 		v.directInSwarm = false
 		v.workerAssigned = nil
 		v.workerOuterScope = nil
-		v.inErrorBlock = false
 		v.currentReturnFunc = fn
 		v.inSpecializedCall = true
 
@@ -320,7 +318,6 @@ func (v *typeValidator) checkCallSiteSpecialization(ex *CallExpr) error {
 		v.directInSwarm = savedDirectInSwarm
 		v.workerAssigned = savedWorkerAssigned
 		v.workerOuterScope = savedWorkerOuter
-		v.inErrorBlock = savedInErrorBlock
 		v.currentReturnFunc = savedRetFn
 		v.inSpecializedCall = savedInSpec
 	}

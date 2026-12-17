@@ -500,7 +500,7 @@ func (v *typeValidator) checkHashableElemType(elemType string, line, col int, ct
 }
 
 func (v *typeValidator) checkNotBareMapEntry(e Expr) error {
-	if e == nil || v.inErrorTestExpr {
+	if e == nil {
 		return nil
 	}
 	st := v.inferExprTypeState(e)
@@ -661,7 +661,7 @@ func (v *typeValidator) checkRecordRequiredFieldsSet(recName string, updates []W
 }
 
 func (v *typeValidator) checkNotRequiredRecordPrototype(e Expr) error {
-	if e == nil || v.inErrorTestExpr {
+	if e == nil {
 		return nil
 	}
 	var recName string
@@ -743,9 +743,6 @@ func (v *typeValidator) staticMapKeySig(e Expr) (string, bool) {
 func (v *typeValidator) inferFieldExprTypeState(ex *FieldExpr) varTypeState {
 	if id, ok := ex.Target.(*IdentExpr); ok {
 		if id.Name == "it" && ex.Field == "index" && v.loopDepth > 0 {
-			return varTypeState{exactNonRecord: true}
-		}
-		if id.Name == "error" && (ex.Field == "type" || ex.Field == "message") && v.inErrorBlock {
 			return varTypeState{exactNonRecord: true}
 		}
 		if mod, isMod := v.modules[id.Name]; isMod {

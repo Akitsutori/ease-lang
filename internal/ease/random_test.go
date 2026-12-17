@@ -18,11 +18,6 @@ test "random:roll covers inclusive integer bounds including negatives and equali
 
     neg_rolls = loop over range 1 30 -> random:roll -5 2
     expect none neg_rolls where it < -5 or it > 2 or (floor it) is not it
-
-    expect (random:roll 10 3) is error
-    expect (random:roll 1.5 6) is error
-    expect (random:roll 1 4.2) is error
-    expect (random:roll "a" 5) is error
 end
 `
 	report, err := RunChecks(src)
@@ -39,6 +34,12 @@ end
 	}
 	if _, err := EvalProgram("import random\nsay random:roll 1.5 5\n", &out); err == nil || !strings.Contains(err.Error(), "integer bounds") {
 		t.Fatalf("expected integer bounds RuntimeError, got %v", err)
+	}
+	if _, err := EvalProgram("import random\nsay random:roll 1 4.2\n", &out); err == nil || !strings.Contains(err.Error(), "integer bounds") {
+		t.Fatalf("expected integer bounds RuntimeError for high=4.2, got %v", err)
+	}
+	if _, err := EvalProgram("import random\nsay random:roll \"a\" 5\n", &out); err == nil || !strings.Contains(err.Error(), "low got text") {
+		t.Fatalf("expected RuntimeError (low got text) for non-number roll arg, got %v", err)
 	}
 }
 
@@ -59,9 +60,6 @@ test "random:pick and immutable random:shuffle"
 
     empty = sequence of number
     expect size (random:shuffle empty) is 0
-    expect (random:pick empty) is error
-    expect (random:pick 42) is error
-    expect (random:shuffle "abc") is error
 end
 `
 	report, err := RunChecks(src)
@@ -70,6 +68,17 @@ end
 	}
 	if report.Failed != 0 || report.Passed == 0 {
 		t.Fatalf("unexpected report: passed=%d failed=%d", report.Passed, report.Failed)
+	}
+
+	var out bytes.Buffer
+	if _, err := EvalProgram("import random\nto start\n  empty = sequence of number\n  say random:pick empty\nend\nstart\n", &out); err == nil || !strings.Contains(err.Error(), "RuntimeError") {
+		t.Fatalf("expected RuntimeError for random:pick empty, got %v", err)
+	}
+	if _, err := EvalProgram("import random\nsay random:pick 42\n", &out); err == nil || !strings.Contains(err.Error(), "RuntimeError") {
+		t.Fatalf("expected RuntimeError for random:pick 42, got %v", err)
+	}
+	if _, err := EvalProgram("import random\nsay random:shuffle \"abc\"\n", &out); err == nil || !strings.Contains(err.Error(), "RuntimeError") {
+		t.Fatalf("expected RuntimeError for random:shuffle \"abc\", got %v", err)
 	}
 }
 

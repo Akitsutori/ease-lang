@@ -277,7 +277,7 @@ func (r *testRunner) runStmts(items []Stmt, env *Env) {
 				r.contextLines = r.contextLines[:len(r.contextLines)-1]
 			}
 
-		case *CheckIsStmt, *CheckIsNotStmt, *CheckCondStmt, *CheckIsErrorStmt:
+		case *CheckIsStmt, *CheckIsNotStmt, *CheckCondStmt:
 			res := evalExpectStmt(r.ev, item, env)
 			if res.passed {
 				r.recordPass(res.line, res.passMsg)
@@ -374,34 +374,8 @@ func evalExpectStmt(ev *Evaluator, item Stmt, env *Env) expectEvalResult {
 		suffix := condComparisonSuffix(ev, c.Condition, env)
 		detail := buildVarsDetail(ev, []Expr{c.Condition}, suffix, env)
 		return expectEvalResult{handled: true, line: c.Line, varsDetail: detail, failMsg: fmt.Sprintf("Line %d: %s", c.Line, detail)}
-
-	case *CheckIsErrorStmt:
-		val, err := ev.EvalExpr(c.Expression, env)
-		if c.Negated {
-			if err == nil {
-				return expectEvalResult{handled: true, passed: true, line: c.Line, passMsg: fmt.Sprintf("Line %d: succeeded with %s (ok)", c.Line, FormatValue(val))}
-			}
-			detail := buildVarsDetail(ev, []Expr{c.Expression}, fmt.Sprintf("raised %s: %s", errStage(err), errMessage(err)), env)
-			return expectEvalResult{handled: true, line: c.Line, varsDetail: detail, failMsg: fmt.Sprintf("Line %d: %s", c.Line, detail)}
-		}
-		if err != nil {
-			return expectEvalResult{handled: true, passed: true, line: c.Line, passMsg: fmt.Sprintf("Line %d: raised %s (ok)", c.Line, errStage(err))}
-		}
-		detail := buildVarsDetail(ev, []Expr{c.Expression}, fmt.Sprintf("succeeded with %s", FormatValue(val)), env)
-		return expectEvalResult{handled: true, line: c.Line, varsDetail: detail, failMsg: fmt.Sprintf("Line %d: %s", c.Line, detail)}
 	}
 	return expectEvalResult{}
-}
-
-func errStage(err error) string {
-	if _, ok := errors.AsType[*ExitError](err); ok {
-		return "ExitError"
-	}
-	var easeErr *EaseError
-	if errors.As(err, &easeErr) && easeErr.Stage != "" {
-		return easeErr.Stage
-	}
-	return "RuntimeError"
 }
 
 func errMessage(err error) string {

@@ -12,18 +12,16 @@ func (v *typeValidator) checkCallExpr(ex *CallExpr) error {
 	if err := v.checkModuleCall(ex); err != nil {
 		return err
 	}
-	if !v.inErrorTestExpr {
-		if err := v.checkSystemCall(ex); err != nil {
+	if err := v.checkSystemCall(ex); err != nil {
+		return err
+	}
+	if ex.Module == "" {
+		if err := v.checkBuiltinCall(ex); err != nil {
 			return err
 		}
-		if ex.Module == "" {
-			if err := v.checkBuiltinCall(ex); err != nil {
-				return err
-			}
-		} else if mod, isMod := v.modules[ex.Module]; isMod && mod.origName == "random" && ex.Callee == "shuffle" && len(ex.Args) >= 1 {
-			if err := v.checkRandomShuffleCall(ex); err != nil {
-				return err
-			}
+	} else if mod, isMod := v.modules[ex.Module]; isMod && mod.origName == "random" && ex.Callee == "shuffle" && len(ex.Args) >= 1 {
+		if err := v.checkRandomShuffleCall(ex); err != nil {
+			return err
 		}
 	}
 	for _, arg := range ex.Args {
@@ -34,14 +32,11 @@ func (v *typeValidator) checkCallExpr(ex *CallExpr) error {
 			return err
 		}
 	}
-	if !v.inErrorTestExpr {
-		return v.checkCallSiteSpecialization(ex)
-	}
-	return nil
+	return v.checkCallSiteSpecialization(ex)
 }
 
 func (v *typeValidator) checkCallPermissions(ex *CallExpr) error {
-	if ex.Module != "" || v.inErrorTestExpr {
+	if ex.Module != "" {
 		return nil
 	}
 	if !v.allowInternalBuiltins {
@@ -127,7 +122,7 @@ func (v *typeValidator) checkModuleCall(ex *CallExpr) error {
 			fmt.Sprintf("Define 'to %s ...' in module %q.", ex.Callee, ex.Module),
 		)
 	}
-	if !v.inErrorTestExpr && mod.origName == "screen" {
+	if mod.origName == "screen" {
 		return v.checkScreenModuleCall(ex)
 	}
 	return nil

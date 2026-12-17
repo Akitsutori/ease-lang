@@ -105,10 +105,12 @@ test "sequence extraction, sieve semantics, rune widths, and backreferences"
   expect b3 is 70
 end
 
-to require_id txt returns number
+def IdResult = number | "invalid_id"
+
+to require_id txt returns IdResult
   res = match txt
-    "ID={id as number}" -> id
-    else -> 1 / 0
+    "ID={id as number}" -> id as IdResult
+    else -> "invalid_id" as IdResult
   end
   -> res
 end
@@ -136,5 +138,5 @@ test "match inside infinite loop exit and runtime error handling"
   expect count_until_quit (sequence "step", "step", "quit", "step") is 2
 
   expect require_id "ID=42" is 42
-  expect require_id "ID=abc" is error
+  expect require_id "ID=abc" is "invalid_id"
 end

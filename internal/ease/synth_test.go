@@ -226,9 +226,7 @@ say "done"
 
 test "headless synth checks"
     synth:play (synth.melody)
-    expect (synth:play mel) is not error
-    expect (synth:play (synth.melody with notes = sequence "H99/4")) is error
-    expect (synth:play (synth.melody with bpm = 0, notes = sequence "C4/4")) is error
+    synth:play mel
 end
 `
 	var out bytes.Buffer
@@ -252,12 +250,30 @@ end
 		t.Fatalf("expected nil value from standalone synth:play, got %#v", nilRes)
 	}
 
+	// Runtime error checks for invalid notes and bpm <= 0 (migrated from ease tests)
+	for _, tc := range []struct {
+		name string
+		mel  string
+	}{
+		{"invalid pitch", `synth.melody with notes = sequence "H99/4"`},
+		{"zero duration", `synth.melody with notes = sequence "C4/0"`},
+		{"missing duration", `synth.melody with notes = sequence "C4"`},
+		{"empty note token", `synth.melody with notes = sequence ""`},
+		{"zero bpm", `synth.melody with bpm = 0, notes = sequence "E4/4"`},
+		{"negative bpm", `synth.melody with bpm = -60, notes = sequence "E4/4"`},
+	} {
+		errSrc := "import synth\nsynth:play (" + tc.mel + ")\n"
+		if _, playErr := EvalProgramHeadlessWithTrace(errSrc, strings.NewReader(""), &bytes.Buffer{}, nil); playErr == nil {
+			t.Fatalf("expected error for %s, got nil", tc.name)
+		}
+	}
+
 	report, err := RunChecks(src)
 	if err != nil {
 		t.Fatalf("RunChecks failed: %v", err)
 	}
-	if report.Passed != 3 || report.Failed != 0 {
-		t.Fatalf("expected 3 passed checks, got %+v", report)
+	if report.Failed != 0 || report.TestBlocks != 1 {
+		t.Fatalf("expected 0 failed checks in 1 test block, got %+v", report)
 	}
 
 	// Standalone call inside a helper returning nil, plus compile-time rejection of value usage.

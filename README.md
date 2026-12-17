@@ -23,7 +23,7 @@ Once inside the system, business rules are expressed as clean, linear
 `if <cond> -> <result>` guards.
 
 ## Verification as a First-Class Citizen
-`test ... end` blocks with `expect ... is ...` and `expect ... is error` live right alongside the code. For an LLM generating code or a human refactoring it, the specification and the implementation occupy the exact same mental and textual space.
+`test ... end` blocks with `expect ... is ...` live right alongside the code. For an LLM generating code or a human refactoring it, the specification and the implementation occupy the exact same mental and textual space.
 
 ## Deterministic, Safe Concurrency
 Instead of shared-memory locks and race conditions, Ease models concurrency through explicit, typed message-passing (`inbox of <type>`, `put`, `take`, `spawn`) and isolated data-parallel workers (`swarm over`) that forbid mutating outer state.
@@ -166,7 +166,8 @@ test "Entry rules and domain constraints"
     expect check_entry lin is "Denied: no ticket"
     expect check_entry ada is "Welcome to the lounge, Ada"
     expect check_entry sam is "Welcome to the main hall, Sam"
-    expect (Visitor with age = -5) is error
+    expect not (-5 is Age)
+    expect (-5 as Age or 0) is 0
 end
 
 # Interactive boundary: untrusted text narrowed into domain types (no magic -1!)

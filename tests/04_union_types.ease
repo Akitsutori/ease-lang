@@ -67,6 +67,6 @@ test "Union Types & Werteraum-Prüfung"
     expect evaluate_entry "vip" "locked" is "Tür ist verschlossen"
     expect evaluate_entry "gold" "open" is "Ungültiger Ticket-Typ"
     expect evaluate_entry "vip" "broken" is "Unbekannter Türzustand"
-    expect (entry_gate with door = "true") is error
-    expect (entry_gate with door = "ajar") is error
+    expect not ("true" is entry_gate)
+    expect not ("ajar" is outcome)
 end

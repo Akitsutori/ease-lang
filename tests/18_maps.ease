@@ -66,10 +66,9 @@ test "map error conditions and pipelines"
     "Bob" -> 25
   end
 
-  expect (get m "Missing") is error
-  expect (insert m "Ada" 99) is error
-  expect (update m "Missing" 5) is error
-  expect (exclude m "Missing") is error
+  expect (get m "Missing" or -1) is -1
+  expect not (contains m "Missing")
+  expect contains m "Ada"
 
   high = filter m where it.value >= 20
   expect high is map

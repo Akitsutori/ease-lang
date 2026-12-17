@@ -100,28 +100,26 @@ func (v *typeValidator) checkSwarmLoopExpr(ex *SwarmLoopExpr) error {
 	if err := v.checkNotCondition(ex.Iterable); err != nil {
 		return err
 	}
-	if !v.inErrorTestExpr {
-		switch lit := ex.Iterable.(type) {
-		case *NumberExpr:
-			return newError(
-				"TypeError",
-				lit.Line,
-				lit.Col,
-				v.source,
-				fmt.Sprintf("'swarm over' requires a list or range, got number. Use 'swarm over range 1 %s' instead.", FormatValue(lit.Value)),
-				fmt.Sprintf("Write: swarm over range 1 %s -> <expr>", FormatValue(lit.Value)),
-			)
-		case *StringExpr, *InterpStringExpr:
-			line, col := ex.Iterable.Pos()
-			return newError(
-				"TypeError",
-				line,
-				col,
-				v.source,
-				"'swarm over' requires a list or range, got text",
-				"Iterate over a list like 'swarm over xs -> <expr>' or a range like 'swarm over range 1 5 -> <expr>'.",
-			)
-		}
+	switch lit := ex.Iterable.(type) {
+	case *NumberExpr:
+		return newError(
+			"TypeError",
+			lit.Line,
+			lit.Col,
+			v.source,
+			fmt.Sprintf("'swarm over' requires a list or range, got number. Use 'swarm over range 1 %s' instead.", FormatValue(lit.Value)),
+			fmt.Sprintf("Write: swarm over range 1 %s -> <expr>", FormatValue(lit.Value)),
+		)
+	case *StringExpr, *InterpStringExpr:
+		line, col := ex.Iterable.Pos()
+		return newError(
+			"TypeError",
+			line,
+			col,
+			v.source,
+			"'swarm over' requires a list or range, got text",
+			"Iterate over a list like 'swarm over xs -> <expr>' or a range like 'swarm over range 1 5 -> <expr>'.",
+		)
 	}
 
 	outerScope := v.scope

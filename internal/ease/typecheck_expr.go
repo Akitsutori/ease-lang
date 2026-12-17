@@ -458,10 +458,10 @@ func (v *typeValidator) checkBinaryExpr(ex *BinaryExpr) error {
 	if err := v.checkValueExpr(ex.Right); err != nil {
 		return err
 	}
-	if (ex.Op == "is" || ex.Op == "is not") && !v.inErrorTestExpr {
+	if ex.Op == "is" || ex.Op == "is not" {
 		return v.checkUnionLiteralComparison(ex)
 	}
-	if !v.inErrorTestExpr && (ex.Op == "+" || ex.Op == "-" || ex.Op == "*" || ex.Op == "/" || ex.Op == "%") {
+	if ex.Op == "+" || ex.Op == "-" || ex.Op == "*" || ex.Op == "/" || ex.Op == "%" {
 		return v.checkBinaryArithmeticExpr(ex)
 	}
 	return nil
@@ -553,9 +553,6 @@ func (v *typeValidator) checkFieldExpr(ex *FieldExpr) error {
 		if err := v.checkNotRequiredRecordPrototype(ex.Target); err != nil {
 			return err
 		}
-		if v.inErrorTestExpr {
-			return nil
-		}
 		targetSt := v.inferExprTypeState(ex.Target)
 		return v.checkFieldAccessOnState(targetSt, "", ex)
 	}
@@ -564,36 +561,10 @@ func (v *typeValidator) checkFieldExpr(ex *FieldExpr) error {
 			return err
 		}
 	}
-	if v.inErrorTestExpr {
-		return nil
-	}
 	return v.checkIdentFieldExpr(id, ex)
 }
 
 func (v *typeValidator) checkIdentFieldExpr(id *IdentExpr, ex *FieldExpr) error {
-	if id.Name == "error" {
-		if !v.inErrorBlock {
-			return newError(
-				"TypeError",
-				ex.Line,
-				ex.Col,
-				v.source,
-				"'error' can only be used inside an 'expr -> ... end' error block",
-				"Wrap error assertions in 'expr -> error.type is \"...\" end'.",
-			)
-		}
-		if ex.Field != "type" && ex.Field != "message" {
-			return newError(
-				"TypeError",
-				ex.Line,
-				ex.Col,
-				v.source,
-				fmt.Sprintf("error has no field %q", ex.Field),
-				"Available fields on error: type, message.",
-			)
-		}
-		return nil
-	}
 	if id.Name == "it" && ex.Field == "index" && v.loopDepth > 0 {
 		if st, ok := v.lookupVar("it"); ok && st.isGridCell {
 			return newError(
@@ -673,38 +644,36 @@ func (v *typeValidator) checkIdentExpr(ex *IdentExpr) error {
 	if err := v.checkIdentScopeIsolation(ex); err != nil {
 		return err
 	}
-	if !v.inErrorTestExpr {
-		if ex.Name == "decode_json" {
+	if ex.Name == "decode_json" {
+		return newError(
+			"TypeError",
+			ex.Line,
+			ex.Col,
+			v.source,
+			"'decode_json' was removed from Ease",
+			"Use '<text> as json' instead (e.g. 'data = raw as json').",
+		)
+	}
+	if ex.Name == "encode_json" {
+		return newError(
+			"TypeError",
+			ex.Line,
+			ex.Col,
+			v.source,
+			"'encode_json' was removed from Ease",
+			"Use '<value> as json' instead (e.g. 'raw = user as json').",
+		)
+	}
+	if ex.Name == "continue" {
+		if _, ok := v.lookupVar("continue"); !ok {
 			return newError(
 				"TypeError",
 				ex.Line,
 				ex.Col,
 				v.source,
-				"'decode_json' was removed from Ease",
-				"Use '<text> as json' instead (e.g. 'data = raw as json').",
+				`Unknown variable "continue"`,
+				"Ease has no 'continue' keyword; wrap the remaining loop body in 'check <inverted_cond> ... end' instead.",
 			)
-		}
-		if ex.Name == "encode_json" {
-			return newError(
-				"TypeError",
-				ex.Line,
-				ex.Col,
-				v.source,
-				"'encode_json' was removed from Ease",
-				"Use '<value> as json' instead (e.g. 'raw = user as json').",
-			)
-		}
-		if ex.Name == "continue" {
-			if _, ok := v.lookupVar("continue"); !ok {
-				return newError(
-					"TypeError",
-					ex.Line,
-					ex.Col,
-					v.source,
-					`Unknown variable "continue"`,
-					"Ease has no 'continue' keyword; wrap the remaining loop body in 'check <inverted_cond> ... end' instead.",
-				)
-			}
 		}
 	}
 	if v.swarmDepth > 0 && v.workerAssigned != nil && v.workerAssigned[ex.Name] {

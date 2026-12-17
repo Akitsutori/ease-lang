@@ -44,8 +44,6 @@ func walkStmt(st Stmt, onStmt func(Stmt) bool, onExpr func(Expr) bool) bool {
 		return walkExpr(s.Actual, onStmt, onExpr) && walkExpr(s.Unexpected, onStmt, onExpr)
 	case *CheckCondStmt:
 		return walkExpr(s.Condition, onStmt, onExpr)
-	case *CheckIsErrorStmt:
-		return walkExpr(s.Expression, onStmt, onExpr)
 	case *SpawnStmt:
 		if s.Call != nil {
 			return walkExpr(s.Call, onStmt, onExpr)

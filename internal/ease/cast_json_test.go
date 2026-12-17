@@ -97,7 +97,7 @@ test "std/network real HTTP GET/POST & Form/Inhalt"
     # Typ-Konformität (as) vs. Inhaltsvalidität (to + if)
     expect parse_age raw_ok is 25
     expect parse_age raw_neg is -5
-    expect parse_age raw_bad is error
+    expect (raw_bad as number or -1) is -1
     expect validate_age parse_age raw_ok is 25
     expect validate_age parse_age raw_neg is "Alter kann nicht negativ sein"
 
@@ -113,6 +113,9 @@ end
 	}
 	if report.Passed != 8 || report.Failed != 0 {
 		t.Fatalf("expected 8 passed checks, got %d passed / %d failed: %+v", report.Passed, report.Failed, report.Results)
+	}
+	if _, err := EvalProgram("say (\"not_a_num\" as number)\n", &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "RuntimeError") {
+		t.Fatalf("expected RuntimeError for invalid number cast, got %v", err)
 	}
 }
 
@@ -150,39 +153,37 @@ test "Record <-> JSON via 'as json' and strict 'as'"
     with_defaults = api_user with id = 9
     expect with_defaults.name is "Gast"
     expect with_defaults.role is "member"
-
-    # Raw text directly passed to 'as <def>' is rejected immediately
-    expect '{"id": 7, "name": "Aria", "role": "admin"}' as api_user is error
-    expect "" as api_user is error
-
-    # Missing required fields in 'as <def>' (no silent default filling!)
-    missing_name_map = '{"id": 7, "role": "admin"}' as json
-    expect missing_name_map as api_user is error
-
-    # Invalid JSON / non-map decoded values / wrong types / invalid union -> immediate error
-    expect "" as json is error
-    expect '{broken' as json is error
-    expect 42 as json is error
-    null_val = 'null' as json
-    expect null_val as api_user is error
-    arr_val = '[1, 2]' as json
-    expect arr_val as api_user is error
-    bad_num_map = '{"id": "not-a-num", "name": "Aria", "role": "admin"}' as json
-    expect bad_num_map as api_user is error
-    bad_role_map = '{"id": 7, "name": "Aria", "role": "superuser"}' as json
-    expect bad_role_map as api_user is error
-    expect 42 as api_user is error
-
-    # Symmetry: no JSON magic in 'as text'
-    expect u as text is error
 end
 `
 	report, err := RunChecks(src)
 	if err != nil {
 		t.Fatalf("RunChecks failed: %v", err)
 	}
-	if report.Passed != 25 || report.Failed != 0 {
-		t.Fatalf("expected 25 passed checks, got %d passed / %d failed: %+v", report.Passed, report.Failed, report.Results)
+	if report.Passed != 13 || report.Failed != 0 {
+		t.Fatalf("expected 13 passed checks, got %d passed / %d failed: %+v", report.Passed, report.Failed, report.Results)
+	}
+
+	apiDef := "def api_user\n    id   = 0\n    name = \"Gast\"\n    role = \"member\" | \"admin\"\nend\n"
+	for _, tc := range []struct {
+		name string
+		code string
+	}{
+		{"raw string to as api_user", apiDef + "say ('{\"id\": 7, \"name\": \"Aria\", \"role\": \"admin\"}' as api_user)\n"},
+		{"empty string to as api_user", apiDef + "say (\"\" as api_user)\n"},
+		{"missing required field", apiDef + "to start\n  m = '{\"id\": 7, \"role\": \"admin\"}' as json\n  say (m as api_user)\nend\nstart\n"},
+		{"empty as json", "say (\"\" as json)\n"},
+		{"broken json", "say ('{broken' as json)\n"},
+		{"number as json", "say (42 as json)\n"},
+		{"null json as api_user", apiDef + "to start\n  m = 'null' as json\n  say (m as api_user)\nend\nstart\n"},
+		{"array json as api_user", apiDef + "to start\n  m = '[1, 2]' as json\n  say (m as api_user)\nend\nstart\n"},
+		{"bad id type in json", apiDef + "to start\n  m = '{\"id\": \"not-a-num\", \"name\": \"Aria\", \"role\": \"admin\"}' as json\n  say (m as api_user)\nend\nstart\n"},
+		{"bad role union in json", apiDef + "to start\n  m = '{\"id\": 7, \"name\": \"Aria\", \"role\": \"superuser\"}' as json\n  say (m as api_user)\nend\nstart\n"},
+		{"number as api_user", apiDef + "say (42 as api_user)\n"},
+		{"record as text", apiDef + "to start\n  u = api_user with id = 1, name = \"A\"\n  say (u as text)\nend\nstart\n"},
+	} {
+		if _, err := EvalProgram(tc.code, &bytes.Buffer{}); err == nil {
+			t.Fatalf("expected error for %s, got nil", tc.name)
+		}
 	}
 }
 
@@ -446,15 +447,7 @@ test "Rule 1 & 2: strict list types and 'as' validation"
     expect t is team
     expect t.scores is sequence 10, 20
 
-    expect (sequence "a", "b") as number is error
     expect (sequence 1, 2) as text is sequence "1", "2"
-    expect (sequence "vip", "gold") as ticket is error
-    bad_nums = '[1, "bad"]' as json
-    expect bad_nums as number is error
-    bad_users = '[{"id": 1, "name": "Ada"}, {"id": 2}]' as json
-    expect bad_users as user is error
-    bad_team = '{"title": "Red", "scores": [10, "bad"]}' as json
-    expect bad_team as team is error
 end
 
 test "Rule 3: homogeneous list concatenation with append and vector +"
@@ -466,9 +459,6 @@ test "Rule 3: homogeneous list concatenation with append and vector +"
     combined3 = concat (sequence 7, 8) empty_json
     expect combined3 is sequence 7, 8
     expect ((sequence 1, 2) + (sequence 3, 4)) is sequence 4, 6
-    expect concat (sequence 1, 2) (sequence "a", "b") is error
-    expect concat (sequence of number) (sequence of text) is error
-    expect ((sequence 1, 2) + (sequence "a", "b")) is error
 end
 
 test "Rule 4: batch-with on record lists"
@@ -489,8 +479,6 @@ test "Rule 4: batch-with on record lists"
     expect (first moved2).x is 4
     expect (get moved2 2).x is 10
     expect (get (concat moved2 (sequence p1)) 3).x is 1
-
-    expect ((sequence 1, 2) with x = 1) is error
 end
 
 test "Rule 5: append type lock and value semantics under aliasing"
@@ -506,17 +494,14 @@ test "Rule 5: append type lock and value semantics under aliasing"
     dyn_num = append dyn 42
     expect dyn_num is sequence 42
     expect size dyn is 0
-    expect append dyn_num "bad" is error
-    bad_empty = sequence of number
-    expect append bad_empty "bad" is error
 end
 `
 	report, err := RunChecks(src)
 	if err != nil {
 		t.Fatalf("RunChecks failed: %v", err)
 	}
-	if report.Failed != 0 || report.Passed != 39 {
-		t.Fatalf("expected 39 passed / 0 failed checks, got %d passed / %d failed:\n%+v", report.Passed, report.Failed, report.Results)
+	if report.Failed != 0 || report.Passed != 28 {
+		t.Fatalf("expected 28 passed / 0 failed checks, got %d passed / %d failed:\n%+v", report.Passed, report.Failed, report.Results)
 	}
 
 	// Verify TypeError / RuntimeError stage explicitly for cast, +, and append failures.
@@ -678,19 +663,25 @@ test "cast fallback comprehensive behavior"
   raw_json_list = '[1, "bad", null, "4"]' as json
   json_nums = raw_json_list as number or -1
   expect json_nums is sequence 1, -1, -1, 4
-
-  # Errors that must NOT be masked by 'or'
-  expect "abc" as number is error
-  expect (sequence "a", "b") as number is error
-  expect (1 / 0) as number or 0 is error
 end
 `
 		report, err := RunChecks(src)
 		if err != nil {
 			t.Fatalf("RunChecks failed: %v", err)
 		}
-		if report.Failed != 0 || report.Passed != 42 {
+		if report.Failed != 0 || report.Passed != 39 {
 			t.Fatalf("unexpected if report: passed=%d failed=%d total=%d\n%+v", report.Passed, report.Failed, report.Total, report.Results)
+		}
+
+		// Errors that must NOT be masked by 'or'
+		for _, badSrc := range []string{
+			`say ("abc" as number)` + "\n",
+			`say ((sequence "a", "b") as number)` + "\n",
+			`say ((1 / 0) as number or 0)` + "\n",
+		} {
+			if _, err := EvalProgram(badSrc, &bytes.Buffer{}); err == nil {
+				t.Fatalf("expected error for %q, got nil", badSrc)
+			}
 		}
 	})
 
@@ -893,20 +884,22 @@ test "embedded map, set, and bag fields roundtrip via JSON"
     expect contains encoded "true"
     expect (get reparsed.players "ada").x is 14
     expect get reparsed.flags "dark" is "true"
-
-    bad_null = '{"tags": ["a"], "counts": [1], "players": {"ada": null}, "flags": {}}' as json
-    expect bad_null as Snapshot is error
-
-    bad_set = '{"tags": [123], "counts": [1], "players": {}, "flags": {}}' as json
-    expect bad_set as Snapshot is error
 end
 `
 	report, err := RunChecksFromFile(src, "cast_embedded.ease")
 	if err != nil {
 		t.Fatalf("RunChecksFromFile failed: %v", err)
 	}
-	if report.Failed != 0 || report.Passed != 12 {
+	if report.Failed != 0 || report.Passed != 10 {
 		t.Fatalf("unexpected report: passed=%d failed=%d\n%+v", report.Passed, report.Failed, report.Results)
+	}
+
+	snapPrefix := "def Point\n  x = 0\n  y = 0\nend\ndef Snapshot\n  tags = set of text\n  counts = bag of number\n  players = map of Point by text\n  flags = map of text by text\nend\n"
+	if _, err := EvalProgram(snapPrefix+"to start\n  bad_null = '{\"tags\": [\"a\"], \"counts\": [1], \"players\": {\"ada\": null}, \"flags\": {}}' as json\n  say (bad_null as Snapshot)\nend\nstart\n", &bytes.Buffer{}); err == nil {
+		t.Fatalf("expected error for bad_null as Snapshot")
+	}
+	if _, err := EvalProgram(snapPrefix+"to start\n  bad_set = '{\"tags\": [123], \"counts\": [1], \"players\": {}, \"flags\": {}}' as json\n  say (bad_set as Snapshot)\nend\nstart\n", &bytes.Buffer{}); err == nil {
+		t.Fatalf("expected error for bad_set as Snapshot")
 	}
 }
 

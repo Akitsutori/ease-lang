@@ -703,7 +703,7 @@ func (ev *Evaluator) execStepBlock(s *StepBlock, env *Env) error {
 
 	for _, st := range s.Body {
 		switch st.(type) {
-		case *CheckIsStmt, *CheckIsNotStmt, *CheckCondStmt, *CheckIsErrorStmt:
+		case *CheckIsStmt, *CheckIsNotStmt, *CheckCondStmt:
 			res := evalExpectStmt(ev, st, env)
 			if !res.passed {
 				failLine = res.line

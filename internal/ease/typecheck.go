@@ -509,7 +509,7 @@ func (v *typeValidator) voidBuiltinCallName(e Expr) (string, bool) {
 }
 
 func (v *typeValidator) checkNotVoidValue(e Expr) error {
-	if v.inErrorTestExpr || e == nil {
+	if e == nil {
 		return nil
 	}
 	name, isVoid := v.voidBuiltinCallName(e)
@@ -1019,7 +1019,7 @@ func isConditionExpr(e Expr) bool {
 }
 
 func (v *typeValidator) checkNotCondition(e Expr) error {
-	if v.inErrorTestExpr || e == nil || !isConditionExpr(e) {
+	if e == nil || !isConditionExpr(e) {
 		return nil
 	}
 	line, col := e.Pos()
@@ -1034,7 +1034,7 @@ func (v *typeValidator) checkNotCondition(e Expr) error {
 }
 
 func (v *typeValidator) checkNotStandaloneCondition(e Expr) error {
-	if v.inErrorTestExpr || e == nil || !isConditionExpr(e) {
+	if e == nil || !isConditionExpr(e) {
 		return nil
 	}
 	line, col := e.Pos()

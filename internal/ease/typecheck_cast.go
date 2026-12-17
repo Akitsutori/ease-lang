@@ -68,9 +68,6 @@ func (v *typeValidator) checkCastFallback(ex *CastExpr) error {
 	if err := v.checkNotCondition(ex.Fallback); err != nil {
 		return err
 	}
-	if v.inErrorTestExpr {
-		return nil
-	}
 
 	if info, ok := v.known[ex.TypeName]; ok && info.isRecord {
 		return newError(
@@ -454,19 +451,16 @@ func (v *typeValidator) checkSaveCastExpr(ex *CastExpr, call *CallExpr) error {
 		if err := v.checkExpr(ex.Fallback); err != nil {
 			return err
 		}
-		if !v.inErrorTestExpr {
-			return newError(
-				"TypeError",
-				ex.OrLine,
-				ex.OrCol,
-				v.source,
-				"'or' fallback cannot be used with 'save'",
-				"Write: save \"./out.json\" data as json",
-			)
-		}
-		return nil
+		return newError(
+			"TypeError",
+			ex.OrLine,
+			ex.OrCol,
+			v.source,
+			"'or' fallback cannot be used with 'save'",
+			"Write: save \"./out.json\" data as json",
+		)
 	}
-	if v.inErrorTestExpr || len(call.Args) != 2 {
+	if len(call.Args) != 2 {
 		return nil
 	}
 	dataExpr := call.Args[1]
@@ -693,7 +687,7 @@ func (v *typeValidator) checkCastExpr(ex *CastExpr) error {
 	if err := v.checkNotVoidValue(ex.Target); err != nil {
 		return err
 	}
-	if !v.inErrorTestExpr && ex.MapKeyType != "" && ex.MapValType != "" {
+	if ex.MapKeyType != "" && ex.MapValType != "" {
 		return v.checkCastMapTarget(ex)
 	}
 	if handled, err := v.checkCastContainerTarget(ex); handled || err != nil {
@@ -721,10 +715,7 @@ func (v *typeValidator) checkCastExpr(ex *CastExpr) error {
 	if ex.Fallback != nil {
 		return v.checkCastFallback(ex)
 	}
-	if !v.inErrorTestExpr {
-		return v.checkCastScalarOrUnionTarget(ex)
-	}
-	return nil
+	return v.checkCastScalarOrUnionTarget(ex)
 }
 
 func (v *typeValidator) checkCastMapTarget(ex *CastExpr) error {
@@ -754,7 +745,7 @@ func (v *typeValidator) checkCastContainerTarget(ex *CastExpr) (bool, error) {
 	} else if strings.HasPrefix(ex.TypeName, "bag<") && strings.HasSuffix(ex.TypeName, ">") {
 		typedSetBagKind, typedSetBagElem, isTypedSetBag = "bag", ex.TypeName[4:len(ex.TypeName)-1], true
 	}
-	if v.inErrorTestExpr || (ex.TypeName != "set" && ex.TypeName != "bag" && ex.TypeName != "sequence" && !isTypedSetBag) {
+	if ex.TypeName != "set" && ex.TypeName != "bag" && ex.TypeName != "sequence" && !isTypedSetBag {
 		return false, nil
 	}
 	displayTarget := ex.TypeName
@@ -849,9 +840,6 @@ func (v *typeValidator) checkCastLoadFallback(ex *CastExpr) error {
 	if err := v.checkNotVoidValue(ex.Fallback); err != nil {
 		return err
 	}
-	if v.inErrorTestExpr {
-		return nil
-	}
 	if ex.TypeName == "text" {
 		return v.checkTypedElementValue("text", ex.Fallback, "use as fallback in", "load")
 	}
@@ -876,9 +864,6 @@ func (v *typeValidator) checkCastDisallowedFallback(ex *CastExpr, isLoadCall boo
 	if err := v.checkNotCondition(ex.Fallback); err != nil {
 		return err
 	}
-	if v.inErrorTestExpr {
-		return nil
-	}
 	if isLoadCall {
 		return newError(
 			"TypeError",
@@ -902,7 +887,7 @@ func (v *typeValidator) checkCastDisallowedFallback(ex *CastExpr, isLoadCall boo
 func (v *typeValidator) checkCastFormatTarget(ex *CastExpr, isLoadCall bool) (bool, error) {
 	switch ex.TypeName {
 	case "bytes":
-		if !isLoadCall && !v.inErrorTestExpr {
+		if !isLoadCall {
 			return true, newError(
 				"TypeError",
 				ex.TypeLine,
@@ -914,12 +899,12 @@ func (v *typeValidator) checkCastFormatTarget(ex *CastExpr, isLoadCall bool) (bo
 		}
 		return true, nil
 	case "json":
-		if isLoadCall || v.inErrorTestExpr {
+		if isLoadCall {
 			return true, nil
 		}
 		return true, v.checkCastJSONTarget(ex)
 	case "csv":
-		if isLoadCall || v.inErrorTestExpr {
+		if isLoadCall {
 			return true, nil
 		}
 		return true, v.checkCSVFormatArg(ex.Target, ex.TypeLine, ex.TypeCol)

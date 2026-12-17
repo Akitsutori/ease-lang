@@ -147,8 +147,6 @@ test "Milestone 1 end-to-end semantics"
     empty = sequence of number
     expect first empty or 0 is 0
     expect last empty or -5 is -5
-    expect first empty is error
-    expect get nums 1.5 or 0 is error
 
     expect first "äöü" is "ä"
     expect last "äöü" is "ü"
@@ -1163,5 +1161,30 @@ start
 `
 	if _, err := EvalProgram(badSrc, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "TypeError") {
 		t.Fatalf("expected TypeError for mismatched 'as set of number', got %v", err)
+	}
+}
+
+func TestMapAndInboxRuntimeErrors(t *testing.T) {
+	mapPrefix := "to start\n  m = map of number by text with\n    \"Ada\" -> 10\n    \"Bob\" -> 25\n  end\n"
+	for _, tc := range []struct {
+		name string
+		body string
+		want string
+	}{
+		{"get missing key", "  say (get m \"Missing\")\n", "RuntimeError"},
+		{"insert duplicate key", "  m2 = insert m \"Ada\" 99\n  say size m2\n", "RuntimeError"},
+		{"update missing key", "  m2 = update m \"Missing\" 5\n  say size m2\n", "RuntimeError"},
+		{"exclude missing key", "  m2 = exclude m \"Missing\"\n  say size m2\n", "RuntimeError"},
+		{"merge duplicate key", "  rev = map of number by text with\n    \"Ada\" -> 1\n  end\n  m2 = merge m rev\n  say size m2\n", "RuntimeError"},
+	} {
+		src := mapPrefix + tc.body + "end\nstart\n"
+		if _, err := EvalProgram(src, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Fatalf("%s: expected %s, got: %v", tc.name, tc.want, err)
+		}
+	}
+
+	closedInboxSrc := "to start\n  ch = inbox of text\n  close ch\n  put ch \"late\"\nend\nstart\n"
+	if _, err := EvalProgram(closedInboxSrc, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "RuntimeError") {
+		t.Fatalf("expected RuntimeError for put into closed inbox, got: %v", err)
 	}
 }

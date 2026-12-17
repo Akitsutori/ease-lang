@@ -63,11 +63,6 @@ test "maps_core"
     expect not contains scores "Zed"
     expect get scores "Ada" is 10
     expect get scores "Zed" or -1 is -1
-    expect get scores "Zed" is error
-    expect insert scores "Ada" 99 is error
-    expect update scores "Zed" 99 is error
-    expect exclude scores "Zed" is error
-    expect merge scores rev is error
 
     expect size merged is 3
     expect get merged "Ada" is 12
@@ -124,8 +119,6 @@ test "maps_json_bridge"
     expect get flags "beta" is "false"
     expect contains flags_json "true"
     expect contains flags_json "false"
-    bad_raw = '{"a": null}' as json
-    expect bad_raw as map of number by text is error
 end
 
 test "maps_sort_by"

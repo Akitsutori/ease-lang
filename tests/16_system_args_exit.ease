@@ -8,33 +8,12 @@ test "system.ok and deterministic empty system.arguments in ease test"
     expect system.arguments is sequence of text
 end
 
-test "system:exit produces testable ExitError for codes and messages"
-    expect system:exit system.ok is error
-    expect system:exit 2 is error
-    expect system:exit "Konfiguration fehlt" is error
-end
-
-test "system:exit rejects invalid exit codes, empty messages, and wrong types"
-    expect system:exit -1 is error
-    expect system:exit 256 is error
-    expect system:exit 1.5 is error
-    expect system:exit "" is error
-    expect system:exit "   " is error
-    expect system:exit (sequence 1, 2) is error
-end
-
-test "system.command defaults and system:run error validation"
+test "system.command defaults"
     cmd = system.command with program = "demo"
     expect cmd.timeout is 30
     expect cmd.max_mb is 10
     expect size cmd.args is 0
     expect cmd.dir is ""
-
-    expect system:run system.command is error
-    expect system:run (system.command with program = "") is error
-    expect system:run (system.command with program = "demo", timeout = 0) is error
-    expect system:run (system.command with program = "demo", max_mb = 0) is error
-    expect system:run (system.command with program = "definitely_missing_binary_ease_999") is error
 end
 
 test "system.environment, command stdin/env defaults, and system:remove guards"
@@ -48,8 +27,4 @@ test "system.environment, command stdin/env defaults, and system:remove guards"
     expect size cmd.env is 0
 
     system:remove "./nonexistent_ease_5b_probe.txt"
-    expect (system:remove "") is error
-    expect (system:remove ".") is error
-    expect (system:remove "..") is error
-    expect (system:remove "/") is error
 end

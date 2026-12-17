@@ -80,9 +80,4 @@ test "spawn, typed inbox, put, take, and close"
     acc = acc + it
   end
   expect acc is 15
-
-  # Putting into a closed inbox raises RuntimeError cleanly
-  closed_box = inbox of text
-  close closed_box
-  expect put closed_box "late" is error
 end

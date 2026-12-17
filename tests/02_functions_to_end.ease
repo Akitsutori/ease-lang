@@ -4,7 +4,10 @@ to add a b returns number
     -> a + b
 end
 
-to safe_div a b returns number
+def DivResult = number | "division_by_zero"
+
+to safe_div a b returns DivResult
+    if b is 0 -> "division_by_zero"
     -> a / b
 end
 
@@ -13,5 +16,5 @@ test
     expect add 10 -4 is 6
     expect safe_div 10 2 is 5
     expect safe_div 9 3 is 3
-    expect safe_div 1 0 is error
+    expect safe_div 1 0 is "division_by_zero"
 end

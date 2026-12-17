@@ -238,15 +238,6 @@ type CheckCondStmt struct {
 
 func (*CheckCondStmt) stmtNode() {}
 
-// CheckIsErrorStmt represents `expr is error` or `expr is not error` inside a `test` block.
-type CheckIsErrorStmt struct {
-	posInfo
-	Expression Expr
-	Negated    bool
-}
-
-func (*CheckIsErrorStmt) stmtNode() {}
-
 // MatchSegKind identifies the kind of segment in a parsed `match` pattern.
 type MatchSegKind int
 
