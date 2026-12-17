@@ -188,6 +188,8 @@ def PostalCode = "{Country}-{Digit: 5}"
 def IsoDate    = "{Digit: 4}-{Digit: 2}-{Digit: 2}"
 def MaskedCard = "****-{CardLast4}"
 def Digit      = "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9"
+def Decade     = "0" | "1" | "2" | "3"
+def FullYear   = "20{Decade: 1}{Digit: 1}"
 def Country    = "DE" | "AT" | "CH"
 def PartyId    = CardLast4 | "guest"
 
@@ -201,6 +203,14 @@ to extract_card line returns PartyId
 		"card:{c as CardLast4}" -> c
 		"guest" -> "guest"
 		else -> "guest"
+	end
+	-> res
+end
+
+to extract_year line returns text
+	res = match line
+		"[{y as FullYear}] {...}" -> y
+		else -> ""
 	end
 	-> res
 end
@@ -221,6 +231,13 @@ test "Text pattern domain types"
 	expect extract_card "card:0042" is "0042"
 	expect extract_card "card:0O42" is "guest"
 	expect extract_card "card:-123" is "guest"
+
+	expect "2019" is FullYear
+	expect "2026" is FullYear
+	expect "1999" is not FullYear
+	expect "8080" is not FullYear
+	expect extract_year "[2019] Deployed v1" is "2019"
+	expect extract_year "[8080] Listening" is ""
 
 	expect ("0O42" as CardLast4 or "0000") is "0000"
 

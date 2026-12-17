@@ -120,6 +120,22 @@ start
 - Passing `"0O42"` (letter `O`) to `Card.last4` or `-50` to `Money.cents` is a compile-time `TypeError` (and a runtime error for dynamic inputs).
 - Adding `"refunded"` to `InvoiceState` later immediately flags every non-exhaustive `if s is ...` handler at compile time.
 
+**4. Literal union & structural pattern types (`def` + `match`):**
+```nim
+def Decade   = "0" | "1" | "2" | "3"
+def Year     = "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9"
+def FullYear = "20{Decade: 1}{Year: 1}"   # only 2000–2039 ("2019" ok, "8080" -> rejected)
+
+to extract_year line returns text
+    res = match line
+        "[{y as FullYear}] {...}" -> y
+        else -> ""
+    end
+    -> res
+end
+```
+`extract_year "[2019] Deployed v1"` returns `"2019"`, while `extract_year "[8080] Listening"` returns `""` — arbitrary 4-digit numbers like port `8080` or `"1999"` never leak through as valid years.
+
 
 # How Ease Differs from Existing "LLM-Native" Paradigms
 

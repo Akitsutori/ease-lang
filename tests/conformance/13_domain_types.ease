@@ -3,6 +3,8 @@
 
 def Currency      = "EUR" | "USD"
 def Digit         = "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9"
+def Decade        = "0" | "1" | "2" | "3"
+def FullYear      = "20{Decade: 1}{Digit: 1}"
 def Country       = "DE" | "AT" | "CH"
 def CardLast4     = "{Digit: 4}"
 def PostalCode    = "{Country}-{Digit: 5}"
@@ -58,6 +60,14 @@ end
 
 to invoice_summary inv returns text
     -> "Invoice #{inv.id} ({inv.total.cents} {inv.total.currency}): {describe_status inv.status}"
+end
+
+to extract_year line returns text
+    res = match line
+        "[{y as FullYear}] {...}" -> y
+        else -> ""
+    end
+    -> res
 end
 
 to start
@@ -156,4 +166,10 @@ test "domain types conformance"
     expect "1234-DE" is DocId
     expect "1234-US" is DocId
     expect "1234-FR" is not DocId
+    expect "2019" is FullYear
+    expect "2026" is FullYear
+    expect "1999" is not FullYear
+    expect "8080" is not FullYear
+    expect extract_year "[2019] Deployed v1" is "2019"
+    expect extract_year "[8080] Listening" is ""
 end
