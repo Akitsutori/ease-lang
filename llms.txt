@@ -217,9 +217,7 @@ Modules (`<mod>:<fn>`, `<mod>.<Type>`; records use `with`):
 win = screen.screen with width = 320, height = 200, title = title_text, fps = 60
 events = inbox of screen.event
 screen:open win events
-raw = screen:present win scene
-decoded = raw as json
-st = decoded as screen.frame_state
+st = screen:present win scene
 close events
 ```
 `synth`: `mel = synth.melody with notes = notes, bpm = tempo, wave = "sine", volume = 50, repeat = "once"` (`wave`: `"triangle" | "square" | "sine"`, `repeat`: `"once" | "forever"`), `synth:play mel`, `synth:stop` (0 args).

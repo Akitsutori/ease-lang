@@ -761,7 +761,7 @@ func (v *typeValidator) inferModuleCallTypeState(ex *CallExpr) varTypeState {
 			return varTypeState{exactRecord: ex.Module + ".process_report"}
 		}
 	case "screen":
-		if ex.Callee == "show" {
+		if ex.Callee == "show" || ex.Callee == "present" {
 			return varTypeState{exactRecord: ex.Module + ".frame_state"}
 		}
 	case "network":
@@ -810,7 +810,7 @@ func (v *typeValidator) inferBuiltinCallTypeState(ex *CallExpr) varTypeState {
 		return varTypeState{exactNonRecord: true, exactBaseType: "text"}
 	case "sys_clock", "size", "count", "floor", "round", "abs", "min", "max", "sum", "avg", "rand_roll":
 		return varTypeState{exactNonRecord: true, exactBaseType: "number"}
-	case "screen_show":
+	case "screen_present", "screen_show":
 		return varTypeState{exactRecord: "frame_state"}
 	case "http_call":
 		return varTypeState{exactRecord: "http_response"}

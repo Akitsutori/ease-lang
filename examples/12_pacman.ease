@@ -280,10 +280,7 @@ to run_pacman
 
     loop
         sc = build_pacman_scene maze st
-        raw_state = screen:present win sc
-        parsed = raw_state as json
-        frame = parsed as screen.frame_state
-        if frame is not screen.frame_state -> stop
+        frame = screen:present win sc
         if frame.status is "closed" -> stop
         if frame.key is "escape" -> stop
 

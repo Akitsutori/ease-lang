@@ -623,10 +623,7 @@ to run_window returns text
             end
         end
 
-        raw_state = screen:present win current
-        decoded_state = raw_state as json
-        state = decoded_state as screen.frame_state
-        if state is not screen.frame_state -> "Fensterfehler"
+        state = screen:present win current
     end
 
     -> "Fertig"

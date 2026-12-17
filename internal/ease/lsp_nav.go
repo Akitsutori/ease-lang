@@ -971,7 +971,7 @@ func lspInferModuleCallType(ex *CallExpr, sc *lspScopeInfo) string {
 	if !isImp {
 		return ""
 	}
-	if imp.Name == "screen" && ex.Callee == "show" {
+	if imp.Name == "screen" && (ex.Callee == "show" || ex.Callee == "present") {
 		return ex.Module + ".frame_state"
 	}
 	if imp.Name == "system" && ex.Callee == "run" {

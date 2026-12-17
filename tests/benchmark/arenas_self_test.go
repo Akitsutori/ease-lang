@@ -421,10 +421,7 @@ to render_preview_frame title_text returns text
     sc = build_preview_scene title_text
     st = screen:present cfg sc
     close events
-    if st is screen.frame_state
-        -> st.status as text
-    end
-    -> "closed"
+    -> st.status as text
 end
 
 to play_chime tempo returns number

@@ -172,7 +172,7 @@ func (wc *wasmCompiler) emitScreenModuleCall(c *wasmCodeBuf, ex *CallExpr) (bool
 			}
 			c.call(wc.rt.fnPresentScene)
 		}
-		c.i64Const(int64(wc.mod.internString("{}")))
+		wc.emitBuildFrameStateFromBuf(c)
 		return true, nil
 	case "clear":
 		if len(ex.Args) >= 1 {

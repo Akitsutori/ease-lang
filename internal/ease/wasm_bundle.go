@@ -197,7 +197,7 @@ func CanCompileToWasmExe(prog *Program) (bool, string) {
 					hasScreenEventInbox = true
 				}
 			case *CastExpr:
-				if ex.TypeName != "" && ex.TypeName != "screen.frame_state" && recordNames[ex.TypeName] {
+				if ex.TypeName != "" && recordNames[ex.TypeName] {
 					hasUserRecordCast = true
 				}
 			}

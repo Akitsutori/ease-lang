@@ -343,17 +343,9 @@ func (wc *wasmCompiler) emitStmt(c *wasmCodeBuf, st Stmt) error {
 		return nil
 
 	case *AssignStmt:
-		// Special case: `raw_state = screen:present ...` followed by `as json` + `as screen.frame_state`
 		wt := wc.inferExprTypeWithEnv(s.Value, wc.curEnvTypes(), "")
 		if wt.kind == wkVoid {
 			wt = wasmTypeInfo{kind: wkNum}
-		}
-		if ce, ok := s.Value.(*CastExpr); ok && ce.TypeName == "screen.frame_state" {
-			wt = wasmTypeInfo{kind: wkRec, name: "screen.frame_state"}
-			slot := wc.ensureVar(s.Name, wt)
-			wc.emitBuildFrameStateFromBuf(c)
-			wc.emitSetVar(c, slot)
-			return nil
 		}
 		slot := wc.ensureVar(s.Name, wt)
 		before := len(c.b)

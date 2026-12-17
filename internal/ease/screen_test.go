@@ -122,9 +122,7 @@ func TestScreenHeadlessEventsInboxAndEarlyClose(t *testing.T) {
 to render_loop win
     loop
         sc = screen.scene with background = "midnight"
-        raw = screen:present win sc
-        decoded_st = raw as json
-        st = decoded_st as screen.frame_state
+        st = screen:present win sc
         if st.status is "closed" -> stop
     end
 end
@@ -164,9 +162,7 @@ to start
     screen:open win events
     close events
 
-    raw = screen:present win (screen.scene)
-    decoded_st = raw as json
-    st = decoded_st as screen.frame_state
+    st = screen:present win (screen.scene)
     say st.status
 end
 
@@ -203,9 +199,7 @@ to start
     events = inbox of screen.event
     screen:open win events
 
-    raw = screen:present win (screen.scene)
-    decoded = raw as json
-    st = decoded as screen.frame_state
+    st = screen:present win (screen.scene)
     say "{st.status}:{st.key}:{size st.keys}:{first st.keys}"
 end
 
@@ -269,5 +263,33 @@ func TestParseScreenConfigClampsOversizedDimensions(t *testing.T) {
 	}
 	if cfg.width*cfg.height > maxCanvasPixels {
 		t.Fatalf("expected pixel count <= %d, got %d", maxCanvasPixels, cfg.width*cfg.height)
+	}
+}
+
+func TestScreenPresentTypedFrameState(t *testing.T) {
+	okSrc := `import screen
+
+to check_frame win sc returns text
+    st = screen:present win sc
+    if st.status is "closed"
+        -> "closed"
+    end
+    -> "{st.status}:{st.key}:{size st.keys}:{st.mouse_x}:{st.mouse_y}"
+end
+`
+	if _, err := ParseProgram(okSrc); err != nil {
+		t.Fatalf("expected valid typed screen:present program, got error: %v", err)
+	}
+
+	badSrc := `import screen
+
+to check_bad win sc returns text
+    st = screen:present win sc
+    -> "{st.nonexistent}"
+end
+`
+	_, err := ParseProgram(badSrc)
+	if err == nil || !strings.Contains(err.Error(), "TypeError") {
+		t.Fatalf("expected TypeError for invalid field st.nonexistent on screen:present result, got: %v", err)
 	}
 }

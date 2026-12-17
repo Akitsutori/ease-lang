@@ -150,10 +150,6 @@ func (wc *wasmCompiler) emitCastExpr(c *wasmCodeBuf, ex *CastExpr) error {
 		c.i64Const(int64(wc.mod.internString("[]")))
 		return nil
 	}
-	if ex.TypeName == "screen.frame_state" {
-		wc.emitBuildFrameStateFromBuf(c)
-		return nil
-	}
 	return wc.emitExpr(c, ex.Target, wasmTypeInfo{kind: wkText})
 }
 

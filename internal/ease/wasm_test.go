@@ -707,9 +707,7 @@ to start
 
     loop
         sc = screen.scene with background = "#0f172a"
-        raw = screen:present win sc
-        parsed = raw as json
-        st = parsed as screen.frame_state
+        st = screen:present win sc
         if st.status is "closed" -> stop
         spawn synth:play sfx
         has_left = "no"

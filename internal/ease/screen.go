@@ -3,7 +3,6 @@ package ease
 import (
 	"bytes"
 	_ "embed"
-	"encoding/json"
 	"fmt"
 	"image"
 	"image/color"
@@ -127,11 +126,11 @@ type screenScene struct {
 }
 
 type screenFrameState struct {
-	Status string   `json:"status"`
-	Key    string   `json:"key"`
-	Keys   []string `json:"keys"`
-	MouseX int      `json:"mouse_x"`
-	MouseY int      `json:"mouse_y"`
+	Status string
+	Key    string
+	Keys   []string
+	MouseX int
+	MouseY int
 }
 
 func newScreenEventRecord(kind, key string, x, y int) *RecordValue {
@@ -206,7 +205,7 @@ type screenGame struct {
 	width     int
 	height    int
 	sceneCh   chan screenScene
-	stateCh   chan string
+	stateCh   chan screenFrameState
 	doneCh    chan struct{}
 	events    *InboxValue
 	current   screenScene
@@ -305,15 +304,14 @@ func (g *screenGame) Update() error {
 				g.emitEvent("close", "", mx, my)
 				g.events.Close()
 			}
-			b, _ := json.Marshal(screenFrameState{
+			select {
+			case g.stateCh <- screenFrameState{
 				Status: "closed",
 				Key:    "",
 				Keys:   []string{},
 				MouseX: mx,
 				MouseY: my,
-			})
-			select {
-			case g.stateCh <- string(b):
+			}:
 			default:
 			}
 		}
@@ -367,15 +365,14 @@ func (g *screenGame) Update() error {
 			key = heldKeys[0]
 		}
 		mx, my := ebiten.CursorPosition()
-		b, _ := json.Marshal(screenFrameState{
+		select {
+		case g.stateCh <- screenFrameState{
 			Status: "open",
 			Key:    key,
 			Keys:   heldKeys,
 			MouseX: mx,
 			MouseY: my,
-		})
-		select {
-		case g.stateCh <- string(b):
+		}:
 		case <-g.doneCh:
 			return ebiten.Termination
 		}
@@ -507,7 +504,7 @@ func startScreenSession(cfg screenConfig, events *InboxValue) *screenSession {
 		width:   cfg.width,
 		height:  cfg.height,
 		sceneCh: make(chan screenScene, 1),
-		stateCh: make(chan string, 1),
+		stateCh: make(chan screenFrameState, 1),
 		doneCh:  make(chan struct{}),
 		events:  events,
 		current: screenScene{Background: "black"},
@@ -549,19 +546,17 @@ func startScreenSession(cfg screenConfig, events *InboxValue) *screenSession {
 	return sess
 }
 
-func (s *screenSession) present(sc screenScene) string {
+func (s *screenSession) present(sc screenScene) screenFrameState {
 	select {
 	case <-s.exited:
-		b, _ := json.Marshal(screenFrameState{Status: "closed"})
-		return string(b)
+		return screenFrameState{Status: "closed", Keys: []string{}}
 	case s.game.sceneCh <- sc:
 	}
 	select {
-	case stateJSON := <-s.game.stateCh:
-		return stateJSON
+	case state := <-s.game.stateCh:
+		return state
 	case <-s.exited:
-		b, _ := json.Marshal(screenFrameState{Status: "closed"})
-		return string(b)
+		return screenFrameState{Status: "closed", Keys: []string{}}
 	}
 }
 
@@ -909,13 +904,11 @@ func (ev *Evaluator) execScreenPresent(args []Value, line, col int) (Value, erro
 			} else {
 				st.Status = "closed"
 			}
-			b, _ := json.Marshal(st)
-			return string(b), nil
+			return frameStateToRecordValue(st), nil
 		}
 
 		if events.IsClosed() || ev.rt.isAborted() {
-			b, _ := json.Marshal(screenFrameState{Status: "closed", Keys: []string{}})
-			return string(b), nil
+			return frameStateToRecordValue(screenFrameState{Status: "closed", Keys: []string{}}), nil
 		}
 
 		st := screenFrameState{Status: "open", Keys: []string{}}
@@ -933,8 +926,7 @@ func (ev *Evaluator) execScreenPresent(args []Value, line, col int) (Value, erro
 			events.TryPut(newScreenEventRecord("close", "", 0, 0))
 			events.Close()
 		}
-		b, _ := json.Marshal(st)
-		return string(b), nil
+		return frameStateToRecordValue(st), nil
 	}
 
 	cfg := parseScreenConfig(winRec)
@@ -946,7 +938,11 @@ func (ev *Evaluator) execScreenPresent(args []Value, line, col int) (Value, erro
 	}
 	ev.rt.screenMu.Unlock()
 
-	return sess.present(recordToScreenScene(sceneRec)), nil
+	st := sess.present(recordToScreenScene(sceneRec))
+	if st.Keys == nil {
+		st.Keys = []string{}
+	}
+	return frameStateToRecordValue(st), nil
 }
 
 func appendRecordToScene(sc *screenScene, sr *RecordValue, line, col int, src string) error {
@@ -1121,11 +1117,7 @@ func (ev *Evaluator) execScreenShow(args []Value, line, col int) (Value, error) 
 	ev.rt.hasPendingScene = false
 	ev.rt.screenMu.Unlock()
 
-	raw := sess.present(sc)
-	var st screenFrameState
-	if err := json.Unmarshal([]byte(raw), &st); err != nil {
-		st = screenFrameState{Status: "open", Keys: []string{}}
-	}
+	st := sess.present(sc)
 	if st.Keys == nil {
 		st.Keys = []string{}
 	}

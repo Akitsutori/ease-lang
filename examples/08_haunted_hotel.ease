@@ -61,9 +61,7 @@ end
 to render_hotel win note_text
     loop
         sc = build_hotel_scene it.index note_text
-        raw = screen:present win sc
-        parsed_st = raw as json
-        st = parsed_st as screen.frame_state
+        st = screen:present win sc
         if st.status is "closed" -> stop
     end
 end
