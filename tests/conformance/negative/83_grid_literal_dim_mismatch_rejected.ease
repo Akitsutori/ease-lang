@@ -1,0 +1,7 @@
+# expect: TypeError: Grid literal has 3 column(s) per row, but header declares x = 2
+to run_case
+    g = grid 2 2 of number with
+        1, 2, 3
+        4, 5, 6
+    end
+end

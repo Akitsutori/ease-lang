@@ -46,6 +46,21 @@ func NewGridFill(elemType string, w, h int, fill Value) (*GridValue, error) {
 	return &GridValue{ElemType: elemType, Width: w, Height: h, Cells: NewSequence(elemType, elems...)}, nil
 }
 
+// NewGridFromSequence reshapes a flat row-major sequence into a w x h grid.
+func NewGridFromSequence(elemType string, w, h int, seq *SequenceValue) (*GridValue, error) {
+	if err := gridDimsError(w, h); err != nil {
+		return nil, err
+	}
+	if seq == nil || seq.Len() != w*h {
+		got := 0
+		if seq != nil {
+			got = seq.Len()
+		}
+		return nil, fmt.Errorf("cannot convert sequence of size %d to %dx%d grid (expected %d elements)", got, w, h, w*h)
+	}
+	return &GridValue{ElemType: elemType, Width: w, Height: h, Cells: NewSequence(elemType, seq.ToSlice()...)}, nil
+}
+
 // NewGridFromRows creates a grid from row-major rows; every row must have the same length.
 func NewGridFromRows(elemType string, rows [][]Value) (*GridValue, error) {
 	h := len(rows)
@@ -141,6 +156,11 @@ func (g *GridValue) ToBag() *BagValue { return NewBag(g.ElemType, g.Cells.ToSlic
 
 // ToSet returns the deduplicated cell values as a set.
 func (g *GridValue) ToSet() *SetValue { return NewSet(g.ElemType, g.Cells.ToSlice()...) }
+
+// ToSequence returns all cell values in row-major order as a sequence.
+func (g *GridValue) ToSequence() *SequenceValue {
+	return NewSequence(g.ElemType, g.Cells.ToSlice()...)
+}
 
 // firstNonHashable returns the first cell value that cannot be stored in a set or bag.
 func (g *GridValue) firstNonHashable() Value {

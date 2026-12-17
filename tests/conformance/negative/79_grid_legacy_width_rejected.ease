@@ -1,0 +1,4 @@
+# expect: SyntaxError: 'grid width ... height ... of ...' was replaced by 'grid <x> <y> of <Type> [with <val>]'
+to run_case
+    g = grid width 2 height 2 of 0
+end

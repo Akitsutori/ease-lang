@@ -84,7 +84,7 @@ func (wc *wasmCompiler) inferFieldTypeWithEnv(ex *FieldExpr, env map[string]wasm
 			}
 		}
 	}
-	if t.kind == wkGrid && (ex.Field == "width" || ex.Field == "height") {
+	if t.kind == wkGrid && (ex.Field == "x" || ex.Field == "y") {
 		return wasmTypeInfo{kind: wkNum}
 	}
 	if t.kind == wkGridCell {
@@ -162,6 +162,12 @@ func (wc *wasmCompiler) inferCastTypeWithEnv(ex *CastExpr, env map[string]wasmTy
 	case "set":
 		vt := wc.inferExprTypeWithEnv(ex.Target, env, modPrefix)
 		return wasmTypeInfo{kind: wkSet, name: vt.name, elemKind: vt.elemKind}
+	case "grid":
+		vt := wc.inferExprTypeWithEnv(ex.Target, env, modPrefix)
+		return wasmTypeInfo{kind: wkGrid, name: vt.name, elemKind: vt.elemKind}
+	case "sequence":
+		vt := wc.inferExprTypeWithEnv(ex.Target, env, modPrefix)
+		return wasmTypeInfo{kind: wkList, name: vt.name, elemKind: vt.elemKind}
 	}
 	if wc.records[ex.TypeName] != nil {
 		return wasmTypeInfo{kind: wkRec, name: ex.TypeName}

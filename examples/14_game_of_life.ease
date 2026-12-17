@@ -11,7 +11,7 @@ def run_state   = "running" | "paused"
 def preset_name = "Gosper Glider Gun" | "R-Pentomino Chaos" | "Pulsar" | "Blank Sandbox"
 
 def life_world
-    cells  = grid width 40 height 26 of 0
+    cells  = grid 40 26 of number
     flow   = run_state
     preset = preset_name
     gen    = 0
@@ -29,12 +29,12 @@ def hud_frame = screen.box with x = 20, y = 14, width = 640, height = 58, color 
 def sim_frame = screen.box with x = 18, y = 84, width = 644, height = 420, color = "#334155", style = "outline", stroke = 2
 
 # 2. Visuelle Pattern-Grids (statt langer Koordinatenlisten)
-def block_2x2 = grid of number
+def block_2x2 = grid 2 2 of number with
     1, 1
     1, 1
 end
 
-def gun_left_shuttle = grid of number
+def gun_left_shuttle = grid 8 7 of number with
     0, 0, 1, 1, 0, 0, 0, 0
     0, 1, 0, 0, 0, 1, 0, 0
     1, 0, 0, 0, 0, 0, 1, 0
@@ -44,7 +44,7 @@ def gun_left_shuttle = grid of number
     0, 0, 1, 1, 0, 0, 0, 0
 end
 
-def gun_right_prism = grid of number
+def gun_right_prism = grid 5 7 of number with
     0, 0, 0, 0, 1
     0, 0, 1, 0, 1
     1, 1, 0, 0, 0
@@ -54,13 +54,13 @@ def gun_right_prism = grid of number
     0, 0, 0, 0, 1
 end
 
-def r_pentomino = grid of number
+def r_pentomino = grid 3 3 of number with
     0, 1, 1
     1, 1, 0
     0, 1, 0
 end
 
-def pulsar_quadrant = grid of number
+def pulsar_quadrant = grid 6 6 of number with
     0, 1, 1, 1, 0, 0
     1, 0, 0, 0, 0, 1
     1, 0, 0, 0, 0, 1
@@ -76,17 +76,17 @@ to stamp_grid board pat ox oy returns grid of number
 end
 
 to mirror_x pat returns grid of number
-    out = loop over pat -> get pat (pat.width + 1 - it.x) it.y
+    out = loop over pat -> get pat (pat.x + 1 - it.x) it.y
     -> out
 end
 
 to mirror_y pat returns grid of number
-    out = loop over pat -> get pat it.x (pat.height + 1 - it.y)
+    out = loop over pat -> get pat it.x (pat.y + 1 - it.y)
     -> out
 end
 
 to build_glider_gun w h returns grid of number
-    board = grid width w height h of 0
+    board = grid w h of number
     board = stamp_grid board block_2x2 2 8
     board = stamp_grid board gun_left_shuttle 12 6
     board = stamp_grid board gun_right_prism 22 4
@@ -98,7 +98,7 @@ to build_pulsar w h cx cy returns grid of number
     mx = mirror_x pulsar_quadrant
     my = mirror_y pulsar_quadrant
     mxy = mirror_x my
-    board = grid width w height h of 0
+    board = grid w h of number
     board = stamp_grid board pulsar_quadrant cx cy
     board = stamp_grid board mx (cx - 7) cy
     board = stamp_grid board my cx (cy - 7)
@@ -107,7 +107,7 @@ to build_pulsar w h cx cy returns grid of number
 end
 
 to load_preset kind returns life_world
-    blank = grid width board_w height board_h of 0
+    blank = grid board_w board_h of number
     if kind is "Gosper Glider Gun"
         -> life_world with cells = build_glider_gun board_w board_h, flow = "running", preset = kind, gen = 0
     end
@@ -229,8 +229,8 @@ end
 test "Conway's Game of Life: Pattern Grids, swarm over, Blinker, Glider, and Pulsar"
     # 1. Gosper Gun aus den 4 Pattern-Grids hat exakt 36 lebende Zellen
     gun = build_glider_gun 40 26
-    expect gun.width is 40
-    expect gun.height is 26
+    expect gun.x is 40
+    expect gun.y is 26
     expect count gun 1 is 36
 
     # 2. Pulsar ist ein echter Periode-3-Oszillator (nach 3 Generationen identisch!)
@@ -240,10 +240,10 @@ test "Conway's Game of Life: Pattern Grids, swarm over, Blinker, Glider, and Pul
     expect p3 is p0
 
     # 3. Kleines 5x5-Testbrett: Blinker-Grid gestempelt
-    blinker_pat = grid of number
+    blinker_pat = grid 3 1 of number with
         1, 1, 1
     end
-    blinker_h = stamp_grid (grid width 5 height 5 of 0) blinker_pat 1 2
+    blinker_h = stamp_grid (grid 5 5 of number) blinker_pat 1 2
     blinker_v = step_generation blinker_h
     expect count blinker_v 1 is 3
     expect get blinker_v 3 2 is 1
@@ -252,12 +252,12 @@ test "Conway's Game of Life: Pattern Grids, swarm over, Blinker, Glider, and Pul
     expect step_generation blinker_v is blinker_h
 
     # 4. Glider wandert nach 4 Schritten exakt um (+1, +1)
-    glider_pat = grid of number
+    glider_pat = grid 3 3 of number with
         0, 1, 0
         0, 0, 1
         1, 1, 1
     end
-    glider0 = stamp_grid (grid width 5 height 5 of 0) glider_pat 0 0
+    glider0 = stamp_grid (grid 5 5 of number) glider_pat 0 0
     glider4 = step_generation (step_generation (step_generation (step_generation glider0)))
     expect count glider4 1 is 5
     expect get glider4 3 2 is 1

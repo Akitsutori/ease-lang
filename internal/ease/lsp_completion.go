@@ -3,6 +3,7 @@ package ease
 import (
 	"errors"
 	"maps"
+	"slices"
 	"sort"
 	"strings"
 	"unicode/utf16"
@@ -842,8 +843,8 @@ func dotCompletionItems(recv string, sc *lspScopeInfo) ([]LSPCompletionItem, boo
 	}
 	if kind, _, ok := unpackContainerType(recType); ok && kind == "grid" {
 		return []LSPCompletionItem{
-			{Label: "width", Kind: lspKindField, Detail: "number (grid width)", SortText: "0_width"},
-			{Label: "height", Kind: lspKindField, Detail: "number (grid height)", SortText: "0_height"},
+			{Label: "x", Kind: lspKindField, Detail: "number (grid columns)", SortText: "0_x"},
+			{Label: "y", Kind: lspKindField, Detail: "number (grid rows)", SortText: "0_y"},
 		}, true
 	}
 	if cellElem, isCell := unpackGridCellType(recType); isCell {
@@ -1068,13 +1069,13 @@ func typeTargetCompletionItems(ctxPrefix string, sc *lspScopeInfo) ([]LSPComplet
 		items = append(items, collectDeclaredTypes()...)
 		return items, true
 	}
-	// `sequence|set|bag|map|grid|inbox of `
-	if n >= 2 && (words[n-2] == "sequence" || words[n-2] == "set" || words[n-2] == "bag" || words[n-2] == "map" || words[n-2] == "grid" || words[n-2] == "inbox") && words[n-1] == "of" {
+	// `sequence|set|bag|map|grid|inbox of ` and `grid <x> <y> of `
+	if isTypeOfTargetContext(words) {
 		items := []LSPCompletionItem{
 			{Label: "number", Kind: lspKindKeyword, Detail: "element type", SortText: "0_number"},
 			{Label: "text", Kind: lspKindKeyword, Detail: "element type", SortText: "0_text"},
 		}
-		if words[n-2] == "sequence" || words[n-2] == "set" || words[n-2] == "bag" {
+		if n >= 2 && (words[n-2] == "sequence" || words[n-2] == "set" || words[n-2] == "bag") {
 			items = append(items, LSPCompletionItem{Label: "grid", Kind: lspKindKeyword, Detail: "grid of <type>", SortText: "0_grid"})
 		}
 		items = append(items, collectDeclaredTypes()...)
@@ -1095,6 +1096,7 @@ func typeTargetCompletionItems(ctxPrefix string, sc *lspScopeInfo) ([]LSPComplet
 			{Label: "number", Kind: lspKindKeyword, Detail: "target type", SortText: "0_number"},
 			{Label: "text", Kind: lspKindKeyword, Detail: "target type", SortText: "0_text"},
 			{Label: "sequence", Kind: lspKindKeyword, Detail: "container conversion", SortText: "0_sequence"},
+			{Label: "grid", Kind: lspKindKeyword, Detail: "grid <x> <y> conversion", SortText: "0_grid"},
 			{Label: "set", Kind: lspKindKeyword, Detail: "container conversion", SortText: "0_set"},
 			{Label: "bag", Kind: lspKindKeyword, Detail: "container conversion", SortText: "0_bag"},
 			{Label: "json", Kind: lspKindKeyword, Detail: "format conversion", SortText: "0_json"},
@@ -1105,6 +1107,18 @@ func typeTargetCompletionItems(ctxPrefix string, sc *lspScopeInfo) ([]LSPComplet
 		return items, true
 	}
 	return nil, false
+}
+
+func isTypeOfTargetContext(words []string) bool {
+	n := len(words)
+	if n < 2 || words[n-1] != "of" {
+		return false
+	}
+	switch words[n-2] {
+	case "sequence", "set", "bag", "map", "grid", "inbox":
+		return true
+	}
+	return slices.Contains(words[:n-1], "grid")
 }
 
 type unionLitCandidate struct {

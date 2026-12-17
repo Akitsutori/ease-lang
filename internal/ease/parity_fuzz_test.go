@@ -360,6 +360,7 @@ func generateParityProgram(seed []byte) (src string, scenario int) {
 		}
 		b.WriteString("if n1 is R1\n    say \"n1:in\"\nelse\n    say \"n1:out\"\nend\n")
 		fmt.Fprintf(&b, "c_num = n1 as R1 or %s\nsay c_num\n", r1.validNum)
+		b.WriteString("gd = grid 2 2 of number with c_num\ngs = gd as sequence\ngr = gs as grid 2 2\nsay \"{gr.x}:{gr.y}:{get gr 2 2}\"\n")
 		if c.intn(2) == 0 {
 			b.WriteString("strict_r = n1 as R1\nsay strict_r\n")
 		}
@@ -728,6 +729,18 @@ func TestMetamorphicLiteralIndirection(t *testing.T) {
 			lit:      `"42"`,
 			useExpr:  "m = Money with cents = {VAL}\nsay m.cents\n",
 			cloneUse: "m0 = Money with cents = 10\nm1 = m0 with cents = {VAL}\nsay m1.cents\n",
+		},
+		{
+			name:     "invalid_grid_fill_cents_literal",
+			preamble: "def Cents = number >= 0\n",
+			lit:      "-1",
+			useExpr:  "g = grid 2 2 of Cents with {VAL}\nsay size g\n",
+		},
+		{
+			name:     "invalid_grid_fill_pattern_literal",
+			preamble: "def Digit = \"0\" | \"1\" | \"2\" | \"3\" | \"4\" | \"5\" | \"6\" | \"7\" | \"8\" | \"9\"\ndef CardLast4 = \"{Digit: 4}\"\n",
+			lit:      `"ABCD"`,
+			useExpr:  "g = grid 2 2 of CardLast4 with {VAL}\nsay size g\n",
 		},
 	}
 

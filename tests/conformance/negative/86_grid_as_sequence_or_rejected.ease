@@ -1,0 +1,5 @@
+# expect: TypeError: 'or' fallback cannot be used with 'as sequence'
+to run_case
+    g = grid 2 2 of number
+    xs = g as sequence or (sequence 1)
+end

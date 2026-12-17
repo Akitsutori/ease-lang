@@ -16,7 +16,7 @@ Implement three top-level functions:
 
 1. `parse_grid raw_text` -> returns a 2D numeric grid (`grid`) where `#` is `1` and `.` is `0`.
    - Lines are separated by `\n` or `\r\n`; ignore empty lines.
-   - Grid dimensions are `width` (number of characters per row) and `height` (number of non-empty rows).
+   - Grid dimensions are `x` (number of characters per row) and `y` (number of non-empty rows).
 
 2. `step_grid g steps` -> returns the resulting `grid` after advancing `steps` generations (`steps >= 0`).
    - If `steps` is `0`, return `g` unchanged.

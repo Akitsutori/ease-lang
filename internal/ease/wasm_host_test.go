@@ -596,7 +596,7 @@ end
 to process_batch items returns text
   doubled = swarm over items -> it * 2
   tagged = swarm over items -> tag_item it
-  g = grid width 2 height 2 of 1
+  g = grid 2 2 of number with 1
   g2 = swarm over g -> it.x + it.y + it.value
   -> "{sum doubled}|{sum tagged}|{sum g2}"
 end
@@ -1179,7 +1179,7 @@ to start
     end
     empty_seq = sequence of text
     seq = sequence "WARN", "bad"
-    grid_str = grid width 2 height 2 of "42"
+    grid_str = grid 2 2 of text with "42"
 
     v1 = get m "MISSING" as number or 30
     v2 = get m "PORT" as number or 30
@@ -1216,7 +1216,7 @@ start
 			src  string
 		}{
 			{"float_seq", "to start\n  xs = sequence \"10\"\n  say (get xs 1.5 as number or 0)\nend\nstart\n"},
-			{"float_grid", "to start\n  g = grid width 2 height 2 of \"10\"\n  say (get g 1.5 1 as number or 0)\nend\nstart\n"},
+			{"float_grid", "to start\n  g = grid 2 2 of text with \"10\"\n  say (get g 1.5 1 as number or 0)\nend\nstart\n"},
 		} {
 			trapExe := filepath.Join(tmpDir, tc.name+ext)
 			if err := BuildWasmExeFromFile(tc.src, "", trapExe); err != nil {
@@ -1796,7 +1796,7 @@ to answer returns number -> 42
 to double x returns number -> x * 2
 to inc x returns number -> x + 1
 to scale xs returns sequence of number -> xs * 2
-to make_grid w h returns grid of number -> grid width w height h of 3
+to make_grid w h returns grid of number -> grid w h of number with 3
 to mk_box x y returns Box -> Box with x = x, y = y
 
 to start

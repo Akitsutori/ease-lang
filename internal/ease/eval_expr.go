@@ -434,12 +434,14 @@ func (ev *Evaluator) evalFieldExpr(e *FieldExpr, env *Env) (Value, error) {
 	}
 	if gv, ok := targetVal.(*GridValue); ok {
 		switch e.Field {
-		case "width":
+		case "x":
 			return float64(gv.Width), nil
-		case "height":
+		case "y":
 			return float64(gv.Height), nil
+		case "width", "height":
+			return nil, newError("TypeError", e.Line, e.Col, ev.source, fmt.Sprintf("Grid has no field '.%s'", e.Field), "Use '<grid>.x' and '<grid>.y' to read grid dimensions.")
 		default:
-			return nil, newError("TypeError", e.Line, e.Col, ev.source, fmt.Sprintf("Grid has no field '.%s'", e.Field), "Grids only have '.width' and '.height' fields.")
+			return nil, newError("TypeError", e.Line, e.Col, ev.source, fmt.Sprintf("Grid has no field '.%s'", e.Field), "Grids only have '.x' and '.y' fields.")
 		}
 	}
 	if gc, ok := targetVal.(*GridCellValue); ok {

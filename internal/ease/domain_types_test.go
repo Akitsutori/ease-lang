@@ -339,8 +339,8 @@ end
 		},
 		{
 			name: "bare_required_record_in_grid_fill",
-			src:  "def Money\n  cents = number\nend\ng = grid width 2 height 2 of Money\n",
-			want: "cannot be used without 'with'",
+			src:  "def Money\n  cents = number\nend\ng = grid 2 2 of Money\n",
+			want: "requires 'with <val>'",
 		},
 		{
 			name: "wrong_type_for_bare_text_field",

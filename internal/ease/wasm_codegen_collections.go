@@ -108,14 +108,51 @@ func (wc *wasmCompiler) emitMapExpr(c *wasmCodeBuf, ex *MapExpr) error {
 }
 
 func (wc *wasmCompiler) emitGridExpr(c *wasmCodeBuf, ex *GridExpr) error {
-	if ex.WidthExpr != nil {
-		return wc.emitFillGridExpr(c, ex)
+	xL := wc.allocLocal(wasmF64)
+	yL := wc.allocLocal(wasmF64)
+	if err := wc.emitExpr(c, ex.XExpr, wasmTypeInfo{kind: wkNum}); err != nil {
+		return err
 	}
+	c.localSet(xL)
+	if err := wc.emitExpr(c, ex.YExpr, wasmTypeInfo{kind: wkNum}); err != nil {
+		return err
+	}
+	c.localSet(yL)
+	if len(ex.Rows) > 0 {
+		return wc.emitGridRowsLiteral(c, ex, xL, yL)
+	}
+	elemT := wasmTypeInfo{kind: wc.typeKindForName(ex.ElemType), name: ex.ElemType}
+	if ex.FillExpr != nil {
+		return wc.emitFillGridExpr(c, ex, elemT, xL, yL)
+	}
+	return wc.emitDefaultGridExpr(c, elemT, xL, yL)
+}
+
+func (wc *wasmCompiler) emitGridRowsLiteral(c *wasmCodeBuf, ex *GridExpr, xL, yL uint32) error {
 	rows := len(ex.Rows)
-	cols := 0
-	if rows > 0 {
-		cols = len(ex.Rows[0])
-	}
+	cols := len(ex.Rows[0])
+	// Verify xL and yL are integers matching cols and rows
+	c.localGet(xL)
+	c.localGet(xL)
+	c.op(opF64Trunc)
+	c.op(opF64Ne)
+	c.localGet(yL)
+	c.localGet(yL)
+	c.op(opF64Trunc)
+	c.op(opF64Ne)
+	c.op(opI32Or)
+	c.localGet(xL)
+	c.f64Const(float64(cols))
+	c.op(opF64Ne)
+	c.op(opI32Or)
+	c.localGet(yL)
+	c.f64Const(float64(rows))
+	c.op(opF64Ne)
+	c.op(opI32Or)
+	c.ifOp(wasmBlockVoid)
+	wc.rt.emitPanicConst(c, "Grid literal dimensions do not match header")
+	c.op(opEnd)
+
 	c.i32Const(int32(cols))
 	c.i32Const(int32(rows))
 	c.call(wc.rt.fnGridAlloc)
@@ -124,12 +161,7 @@ func (wc *wasmCompiler) emitGridExpr(c *wasmCodeBuf, ex *GridExpr) error {
 	c.memOp(opI32Load, 2, 0)
 	dataL := wc.allocLocal(wasmI32)
 	c.localSet(dataL)
-	var elemT wasmTypeInfo
-	if ex.ElemType != "" {
-		elemT = wasmTypeInfo{kind: wc.typeKindForName(ex.ElemType), name: ex.ElemType}
-	} else if rows > 0 && cols > 0 {
-		elemT = wc.inferExprTypeWithEnv(ex.Rows[0][0], wc.curEnvTypes(), "")
-	}
+	elemT := wasmTypeInfo{kind: wc.typeKindForName(ex.ElemType), name: ex.ElemType}
 	for y, row := range ex.Rows {
 		for x, cellExpr := range row {
 			idx := y*cols + x
@@ -138,7 +170,7 @@ func (wc *wasmCompiler) emitGridExpr(c *wasmCodeBuf, ex *GridExpr) error {
 				c.i32Const(int32(idx * 8))
 				c.op(opI32Add)
 			}
-			if err := wc.emitExprAsI64(c, cellExpr, elemT); err != nil {
+			if err := wc.emitGridCellValueI64(c, cellExpr, elemT); err != nil {
 				return err
 			}
 			c.memOp(opI64Store, 3, 0)
@@ -148,38 +180,70 @@ func (wc *wasmCompiler) emitGridExpr(c *wasmCodeBuf, ex *GridExpr) error {
 	return nil
 }
 
-func (wc *wasmCompiler) emitFillGridExpr(c *wasmCodeBuf, ex *GridExpr) error {
-	wL := wc.allocLocal(wasmF64)
-	hL := wc.allocLocal(wasmF64)
-	if err := wc.emitExpr(c, ex.WidthExpr, wasmTypeInfo{kind: wkNum}); err != nil {
-		return err
-	}
-	c.localSet(wL)
-	if err := wc.emitExpr(c, ex.HeightExpr, wasmTypeInfo{kind: wkNum}); err != nil {
-		return err
-	}
-	c.localSet(hL)
-	ft := wc.inferExprTypeWithEnv(ex.FillExpr, wc.curEnvTypes(), "")
-	if ft.kind == wkRec {
-		if lay := wc.records[ft.name]; lay != nil {
-			return wc.emitFillRecordGrid(c, ex.FillExpr, ft, lay, wL, hL)
+func (wc *wasmCompiler) emitGridCellValueI64(c *wasmCodeBuf, valExpr Expr, elemT wasmTypeInfo) error {
+	if ul := wc.unions[elemT.name]; ul != nil && (elemT.kind == wkNum || elemT.kind == wkText) {
+		valL := wc.allocLocal(elemT.wasmStorageType())
+		if err := wc.emitExpr(c, valExpr, elemT); err != nil {
+			return err
 		}
+		c.localSet(valL)
+		wc.emitCheckVariants(c, valL, elemT, ul.variants)
+		c.op(opI32Eqz)
+		c.ifOp(wasmBlockVoid)
+		wc.rt.emitPanicConst(c, "Grid element does not satisfy domain constraint")
+		c.op(opEnd)
+		c.localGet(valL)
+		if elemT.kind == wkNum {
+			c.op(opI64ReinterpretF64)
+		}
+		return nil
+	}
+	return wc.emitExprAsI64(c, valExpr, elemT)
+}
+
+func (wc *wasmCompiler) emitFillGridExpr(c *wasmCodeBuf, ex *GridExpr, elemT wasmTypeInfo, wL, hL uint32) error {
+	if elemT.kind == wkRec {
+		if lay := wc.records[elemT.name]; lay != nil {
+			return wc.emitFillRecordGrid(c, ex.FillExpr, elemT, lay, wL, hL)
+		}
+	}
+	if elemT.kind == wkUnion {
+		return wc.emitFillBoxedUnionGrid(c, ex.FillExpr, elemT, wL, hL)
 	}
 	c.localGet(wL)
 	c.localGet(hL)
-	if err := wc.emitExprAsI64(c, ex.FillExpr, ft); err != nil {
+	if err := wc.emitGridCellValueI64(c, ex.FillExpr, elemT); err != nil {
 		return err
 	}
 	c.call(wc.rt.fnGridNew)
 	return nil
 }
 
-func (wc *wasmCompiler) emitFillRecordGrid(c *wasmCodeBuf, fillExpr Expr, ft wasmTypeInfo, lay *wasmRecordLayout, wL, hL uint32) error {
-	protoL := wc.allocLocal(wasmI32)
-	if err := wc.emitExpr(c, fillExpr, ft); err != nil {
+func (wc *wasmCompiler) emitDefaultGridExpr(c *wasmCodeBuf, elemT wasmTypeInfo, wL, hL uint32) error {
+	if elemT.kind == wkRec {
+		if lay := wc.records[elemT.name]; lay != nil {
+			return wc.emitDefaultRecordGrid(c, elemT, lay, wL, hL)
+		}
+	}
+	if elemT.kind == wkUnion {
+		return wc.emitDefaultBoxedUnionGrid(c, elemT, wL, hL)
+	}
+	c.localGet(wL)
+	c.localGet(hL)
+	if err := wc.emitDefaultValue(c, elemT); err != nil {
 		return err
 	}
-	c.localSet(protoL)
+	switch elemT.wasmStorageType() {
+	case wasmF64:
+		c.op(opI64ReinterpretF64)
+	case wasmI32:
+		c.op(opI64ExtendI32U)
+	}
+	c.call(wc.rt.fnGridNew)
+	return nil
+}
+
+func (wc *wasmCompiler) emitClonePtrGrid(c *wasmCodeBuf, protoL uint32, cloneSize int32, wL, hL uint32) {
 	gridL := wc.allocLocal(wasmI32)
 	c.localGet(wL)
 	c.localGet(hL)
@@ -207,11 +271,11 @@ func (wc *wasmCompiler) emitFillRecordGrid(c *wasmCodeBuf, fillExpr Expr, ft was
 	c.localGet(totalL)
 	c.op(opI32GeS)
 	c.brIf()
-	c.i32Const(int32(lay.size))
+	c.i32Const(cloneSize)
 	c.call(wc.rt.fnAlloc)
 	c.localTee(cellL)
 	c.localGet(protoL)
-	c.i32Const(int32(lay.size))
+	c.i32Const(cloneSize)
 	c.call(wc.rt.fnMemcpy)
 	c.localGet(dataL)
 	c.localGet(iL)
@@ -229,6 +293,45 @@ func (wc *wasmCompiler) emitFillRecordGrid(c *wasmCodeBuf, fillExpr Expr, ft was
 	c.op(opEnd)
 	c.op(opEnd)
 	c.localGet(gridL)
+}
+
+func (wc *wasmCompiler) emitFillRecordGrid(c *wasmCodeBuf, fillExpr Expr, ft wasmTypeInfo, lay *wasmRecordLayout, wL, hL uint32) error {
+	protoL := wc.allocLocal(wasmI32)
+	if err := wc.emitExpr(c, fillExpr, ft); err != nil {
+		return err
+	}
+	c.localSet(protoL)
+	wc.emitClonePtrGrid(c, protoL, int32(lay.size), wL, hL)
+	return nil
+}
+
+func (wc *wasmCompiler) emitDefaultRecordGrid(c *wasmCodeBuf, ft wasmTypeInfo, lay *wasmRecordLayout, wL, hL uint32) error {
+	protoL := wc.allocLocal(wasmI32)
+	if err := wc.emitDefaultValue(c, ft); err != nil {
+		return err
+	}
+	c.localSet(protoL)
+	wc.emitClonePtrGrid(c, protoL, int32(lay.size), wL, hL)
+	return nil
+}
+
+func (wc *wasmCompiler) emitFillBoxedUnionGrid(c *wasmCodeBuf, fillExpr Expr, ft wasmTypeInfo, wL, hL uint32) error {
+	protoL := wc.allocLocal(wasmI32)
+	if err := wc.emitExpr(c, fillExpr, ft); err != nil {
+		return err
+	}
+	c.localSet(protoL)
+	wc.emitClonePtrGrid(c, protoL, 16, wL, hL)
+	return nil
+}
+
+func (wc *wasmCompiler) emitDefaultBoxedUnionGrid(c *wasmCodeBuf, ft wasmTypeInfo, wL, hL uint32) error {
+	protoL := wc.allocLocal(wasmI32)
+	if err := wc.emitDefaultValue(c, ft); err != nil {
+		return err
+	}
+	c.localSet(protoL)
+	wc.emitClonePtrGrid(c, protoL, 16, wL, hL)
 	return nil
 }
 

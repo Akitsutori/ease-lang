@@ -596,8 +596,8 @@ func scoreProgramAST(prog *ease.Program, rb rubric) (int, int, []string) {
 			}
 		case *ease.GridExpr:
 			found["grid"] = true
-			walkExpr(ex.WidthExpr)
-			walkExpr(ex.HeightExpr)
+			walkExpr(ex.XExpr)
+			walkExpr(ex.YExpr)
 			walkExpr(ex.FillExpr)
 			for _, row := range ex.Rows {
 				for _, cell := range row {

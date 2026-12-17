@@ -342,6 +342,15 @@ func (v *typeValidator) checkCallSiteSpecialization(ex *CallExpr) error {
 	return nil
 }
 
+func mergeContainerReturnStates(first varTypeState, retStates []varTypeState) (varTypeState, bool) {
+	for _, rs := range retStates[1:] {
+		if rs.listElemType != first.listElemType || rs.containerKind != first.containerKind {
+			return varTypeState{}, false
+		}
+	}
+	return varTypeState{containerKind: first.containerKind, listElemType: first.listElemType}, true
+}
+
 func (v *typeValidator) inferFuncReturnState(modName string, fn *FuncDecl, argStates []varTypeState) varTypeState {
 	if fn == nil {
 		return varTypeState{}
@@ -472,15 +481,8 @@ func (v *typeValidator) inferFuncReturnState(modName string, fn *FuncDecl, argSt
 		}
 	}
 	if !hasConcreteTypeInfo(out) && first.listElemType != "" {
-		allMatch := true
-		for _, rs := range retStates[1:] {
-			if rs.listElemType != first.listElemType {
-				allMatch = false
-				break
-			}
-		}
-		if allMatch {
-			out = varTypeState{listElemType: first.listElemType}
+		if merged, ok := mergeContainerReturnStates(first, retStates); ok {
+			out = merged
 		}
 	}
 	if !hasConcreteTypeInfo(out) && first.exactRecord != "" {

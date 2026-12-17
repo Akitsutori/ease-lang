@@ -90,67 +90,80 @@ func (ev *Evaluator) evalMapExpr(e *MapExpr, env *Env) (Value, error) {
 	return m, nil
 }
 
-func (ev *Evaluator) evalGridExpr(e *GridExpr, env *Env) (Value, error) {
-	if e.WidthExpr != nil && e.HeightExpr != nil {
-		return ev.evalGridFillExpr(e, env)
-	}
-	rows := make([][]Value, len(e.Rows))
-	for rIdx, rowExprs := range e.Rows {
-		rowVals := make([]Value, len(rowExprs))
-		for cIdx, cellExpr := range rowExprs {
-			cellVal, err := ev.EvalExpr(cellExpr, env)
-			if err != nil {
-				return nil, err
-			}
-			if condErr := ev.checkNotConditionValue(cellVal, e.Line, e.Col); condErr != nil {
-				return nil, condErr
-			}
-			if !matchesListElemType(cellVal, e.ElemType, env) {
-				return nil, newError("TypeError", e.Line, e.Col, ev.source, fmt.Sprintf("Grid element expected %s, got %s (%s)", e.ElemType, TypeName(cellVal), FormatValue(cellVal)), fmt.Sprintf("Use values of type %s in 'grid of %s'.", e.ElemType, e.ElemType))
-			}
-			rowVals[cIdx] = cellVal
-		}
-		rows[rIdx] = rowVals
-	}
-	gv, err := NewGridFromRows(e.ElemType, rows)
+func (ev *Evaluator) evalGridDim(dimExpr Expr, axis string, line, col int, env *Env) (int, error) {
+	val, err := ev.EvalExpr(dimExpr, env)
 	if err != nil {
-		return nil, newError("RuntimeError", e.Line, e.Col, ev.source, err.Error(), "Ensure every row in the grid has the same number of elements.")
+		return 0, err
 	}
-	return gv, nil
+	f, ok := val.(float64)
+	if !ok || math.IsNaN(f) || math.IsInf(f, 0) || math.Trunc(f) != f {
+		return 0, newError("RuntimeError", line, col, ev.source, fmt.Sprintf("Grid %s dimension must be an integer, got %s", axis, FormatValue(val)), "Use an integer >= 1 for grid dimensions.")
+	}
+	if f < 1 || f > float64(maxListSize) {
+		return 0, newError("RuntimeError", line, col, ev.source, fmt.Sprintf("Grid %s dimension %d must be >= 1 and <= %d", axis, int(f), maxListSize), "Grid dimensions must be >= 1 and total cells <= 1000000.")
+	}
+	return int(f), nil
 }
 
-func (ev *Evaluator) evalGridFillExpr(e *GridExpr, env *Env) (Value, error) {
-	wVal, err := ev.EvalExpr(e.WidthExpr, env)
+func (ev *Evaluator) evalGridExpr(e *GridExpr, env *Env) (Value, error) {
+	xDim, err := ev.evalGridDim(e.XExpr, "x", e.Line, e.Col, env)
 	if err != nil {
 		return nil, err
 	}
-	wFloat, ok := wVal.(float64)
-	if !ok || math.IsNaN(wFloat) || math.IsInf(wFloat, 0) || math.Trunc(wFloat) != wFloat {
-		return nil, newError("RuntimeError", e.Line, e.Col, ev.source, fmt.Sprintf("Grid width must be an integer, got %s", FormatValue(wVal)), "Use an integer >= 1 for grid width.")
-	}
-	hVal, err := ev.EvalExpr(e.HeightExpr, env)
+	yDim, err := ev.evalGridDim(e.YExpr, "y", e.Line, e.Col, env)
 	if err != nil {
 		return nil, err
 	}
-	hFloat, ok := hVal.(float64)
-	if !ok || math.IsNaN(hFloat) || math.IsInf(hFloat, 0) || math.Trunc(hFloat) != hFloat {
-		return nil, newError("RuntimeError", e.Line, e.Col, ev.source, fmt.Sprintf("Grid height must be an integer, got %s", FormatValue(hVal)), "Use an integer >= 1 for grid height.")
+	if dimErr := gridDimsError(xDim, yDim); dimErr != nil {
+		return nil, newError("RuntimeError", e.Line, e.Col, ev.source, dimErr.Error(), "Grid dimensions must be >= 1 and total cells <= 1000000.")
 	}
-	fillVal, err := ev.EvalExpr(e.FillExpr, env)
-	if err != nil {
-		return nil, err
+	if len(e.Rows) > 0 {
+		if len(e.Rows) != yDim || len(e.Rows[0]) != xDim {
+			return nil, newError("RuntimeError", e.Line, e.Col, ev.source, fmt.Sprintf("Grid literal has %dx%d cells, expected %dx%d", len(e.Rows[0]), len(e.Rows), xDim, yDim), "Match the grid literal dimensions to the header '<x> <y>'.")
+		}
+		rows := make([][]Value, len(e.Rows))
+		for rIdx, rowExprs := range e.Rows {
+			rowVals := make([]Value, len(rowExprs))
+			for cIdx, cellExpr := range rowExprs {
+				cellVal, cellErr := ev.EvalExpr(cellExpr, env)
+				if cellErr != nil {
+					return nil, cellErr
+				}
+				if condErr := ev.checkNotConditionValue(cellVal, e.Line, e.Col); condErr != nil {
+					return nil, condErr
+				}
+				if !matchesListElemType(cellVal, e.ElemType, env) {
+					return nil, newError("TypeError", e.Line, e.Col, ev.source, fmt.Sprintf("Grid element expected %s, got %s (%s)", e.ElemType, TypeName(cellVal), FormatValue(cellVal)), fmt.Sprintf("Use values of type %s in 'grid ... of %s'.", e.ElemType, e.ElemType))
+				}
+				rowVals[cIdx] = cellVal
+			}
+			rows[rIdx] = rowVals
+		}
+		gv, rowErr := NewGridFromRows(e.ElemType, rows)
+		if rowErr != nil {
+			return nil, newError("RuntimeError", e.Line, e.Col, ev.source, rowErr.Error(), "Ensure every row in the grid has the same number of elements.")
+		}
+		return gv, nil
 	}
-	if condErr := ev.checkNotConditionValue(fillVal, e.Line, e.Col); condErr != nil {
-		return nil, condErr
-	}
-	elemType := e.ElemType
-	if elemType == "" {
-		elemType = structuredTypeName(fillVal)
-		if elemType == "none" {
-			elemType = ""
+	var fillVal Value
+	if e.FillExpr != nil {
+		fillVal, err = ev.EvalExpr(e.FillExpr, env)
+		if err != nil {
+			return nil, err
+		}
+		if condErr := ev.checkNotConditionValue(fillVal, e.Line, e.Col); condErr != nil {
+			return nil, condErr
+		}
+		if !matchesListElemType(fillVal, e.ElemType, env) {
+			return nil, newError("TypeError", e.Line, e.Col, ev.source, fmt.Sprintf("Grid fill expected %s, got %s (%s)", e.ElemType, TypeName(fillVal), FormatValue(fillVal)), fmt.Sprintf("Use a fill value of type %s.", e.ElemType))
+		}
+	} else {
+		fillVal, err = ev.defaultValueForTypeName(e.ElemType, env, e.ElemTypeLine, e.ElemTypeCol)
+		if err != nil {
+			return nil, err
 		}
 	}
-	gv, err := NewGridFill(elemType, int(wFloat), int(hFloat), fillVal)
+	gv, err := NewGridFill(e.ElemType, xDim, yDim, fillVal)
 	if err != nil {
 		return nil, newError("RuntimeError", e.Line, e.Col, ev.source, err.Error(), "Grid dimensions must be >= 1 and total cells <= 1000000.")
 	}
@@ -374,7 +387,7 @@ func (ev *Evaluator) evalLookupGrid(e *LookupExpr, gv *GridValue, idxVal Value, 
 			e.Col,
 			ev.source,
 			fmt.Sprintf("Grid coordinates (%d, %d) out of range for %dx%d grid", x, y, gv.Width, gv.Height),
-			"Grid coordinates are 1-based: x in 1..width, y in 1..height.",
+			"Grid coordinates are 1-based: x in 1..g.x, y in 1..g.y.",
 		)}
 	}
 	return val, nil
@@ -565,7 +578,7 @@ func (ev *Evaluator) evalGridUpdate(e *UpdateExpr, gv *GridValue, env *Env) (Val
 	x, y := int(xFloat), int(yFloat)
 	updated, inBounds := gv.Set(x, y, newVal)
 	if !inBounds {
-		return nil, newError("RuntimeError", e.Line, e.Col, ev.source, fmt.Sprintf("Grid coordinates (%d, %d) out of range for %dx%d grid", x, y, gv.Width, gv.Height), "Grid coordinates are 1-based: x in 1..width, y in 1..height.")
+		return nil, newError("RuntimeError", e.Line, e.Col, ev.source, fmt.Sprintf("Grid coordinates (%d, %d) out of range for %dx%d grid", x, y, gv.Width, gv.Height), "Grid coordinates are 1-based: x in 1..g.x, y in 1..g.y.")
 	}
 	return updated, nil
 }

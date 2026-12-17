@@ -85,6 +85,8 @@ type wasmRuntime struct {
 	fnGridEqNum          uint32
 	fnGridEqText         uint32
 	fnGridEqRec          uint32
+	fnGridToList         uint32
+	fnUnionEq            uint32
 	fnMapNew             uint32
 	fnMapFindIdx         uint32
 	fnMapInsert          uint32
@@ -189,7 +191,9 @@ func newWasmRuntime(mod *wasmModule, allowHostCLI bool) *wasmRuntime {
 	rt.fnGridContainsText = mod.reserveFunc([]byte{wasmI32, wasmI64}, []byte{wasmI32})
 	rt.fnGridEqNum = mod.reserveFunc([]byte{wasmI32, wasmI32}, []byte{wasmI32})
 	rt.fnGridEqText = mod.reserveFunc([]byte{wasmI32, wasmI32}, []byte{wasmI32})
-	rt.fnGridEqRec = mod.reserveFunc([]byte{wasmI32, wasmI32}, []byte{wasmI32})
+	rt.fnGridEqRec = mod.reserveFunc([]byte{wasmI32, wasmI32, wasmI32}, []byte{wasmI32})
+	rt.fnGridToList = mod.reserveFunc([]byte{wasmI32}, []byte{wasmI32})
+	rt.fnUnionEq = mod.reserveFunc([]byte{wasmI32, wasmI32, wasmI32}, []byte{wasmI32})
 	rt.fnMapNew = mod.reserveFunc(nil, []byte{wasmI32})
 	rt.fnMapFindIdx = mod.reserveFunc([]byte{wasmI32, wasmI64, wasmI32}, []byte{wasmI32})
 	rt.fnMapInsert = mod.reserveFunc([]byte{wasmI32, wasmI64, wasmI64, wasmI32}, []byte{wasmI32})
@@ -293,6 +297,8 @@ func (rt *wasmRuntime) emitAllBodies() {
 	rt.emitGridEq(rt.fnGridEqNum, 0)
 	rt.emitGridEq(rt.fnGridEqText, 1)
 	rt.emitGridEq(rt.fnGridEqRec, 2)
+	rt.emitGridToList()
+	rt.emitUnionEq()
 	rt.emitMapOps()
 	rt.emitSetOps()
 	rt.emitMatchOps()

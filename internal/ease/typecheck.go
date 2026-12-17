@@ -87,6 +87,10 @@ func (s varTypeState) isGrid() bool {
 	return s.containerKind == "grid" && s.listElemType != ""
 }
 
+func (s varTypeState) isSequence() bool {
+	return s.listElemType != "" && s.effectiveContainerKind() == "sequence"
+}
+
 func (s varTypeState) isUnorderedContainer() bool {
 	k := s.effectiveContainerKind()
 	return k == "set" || k == "bag" || k == "map"
@@ -1102,14 +1106,19 @@ func toposortConsts(stmts []Stmt, source string) ([]*ConstDeclStmt, error) {
 				collectDeps(ent.Value, deps)
 			}
 		case *GridExpr:
-			collectDeps(ex.WidthExpr, deps)
-			collectDeps(ex.HeightExpr, deps)
+			collectDeps(ex.XExpr, deps)
+			collectDeps(ex.YExpr, deps)
 			collectDeps(ex.FillExpr, deps)
 			for _, row := range ex.Rows {
 				for _, cell := range row {
 					collectDeps(cell, deps)
 				}
 			}
+		case *CastExpr:
+			collectDeps(ex.Target, deps)
+			collectDeps(ex.GridXExpr, deps)
+			collectDeps(ex.GridYExpr, deps)
+			collectDeps(ex.Fallback, deps)
 		case *TypedSequenceExpr:
 			for _, row := range ex.Rows {
 				for _, upd := range row {
@@ -1262,29 +1271,9 @@ func (v *typeValidator) checkPureConstExpr(e Expr) error {
 		}
 		return nil
 	case *GridExpr:
-		if ex.WidthExpr != nil {
-			if err := v.checkPureConstExpr(ex.WidthExpr); err != nil {
-				return err
-			}
-		}
-		if ex.HeightExpr != nil {
-			if err := v.checkPureConstExpr(ex.HeightExpr); err != nil {
-				return err
-			}
-		}
-		if ex.FillExpr != nil {
-			if err := v.checkPureConstExpr(ex.FillExpr); err != nil {
-				return err
-			}
-		}
-		for _, row := range ex.Rows {
-			for _, cell := range row {
-				if err := v.checkPureConstExpr(cell); err != nil {
-					return err
-				}
-			}
-		}
-		return nil
+		return v.checkPureConstGridExpr(ex)
+	case *CastExpr:
+		return v.checkPureConstCastExpr(ex)
 	case *WithExpr:
 		if err := v.checkPureConstExpr(ex.Base); err != nil {
 			return err
@@ -1359,4 +1348,33 @@ func (v *typeValidator) checkPureConstExpr(e Expr) error {
 			"Use literals, other 'def' constants, records ('with'), or typed lists ('list as ...').",
 		)
 	}
+}
+
+func (v *typeValidator) checkPureConstGridExpr(ex *GridExpr) error {
+	for _, sub := range []Expr{ex.XExpr, ex.YExpr, ex.FillExpr} {
+		if sub != nil {
+			if err := v.checkPureConstExpr(sub); err != nil {
+				return err
+			}
+		}
+	}
+	for _, row := range ex.Rows {
+		for _, cell := range row {
+			if err := v.checkPureConstExpr(cell); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func (v *typeValidator) checkPureConstCastExpr(ex *CastExpr) error {
+	for _, sub := range []Expr{ex.Target, ex.GridXExpr, ex.GridYExpr, ex.Fallback} {
+		if sub != nil {
+			if err := v.checkPureConstExpr(sub); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }

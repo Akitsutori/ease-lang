@@ -86,7 +86,10 @@ func walkExpr(e Expr, onStmt func(Stmt) bool, onExpr func(Expr) bool) bool {
 	case *TypeCheckExpr:
 		return walkExpr(ex.Target, onStmt, onExpr)
 	case *CastExpr:
-		return walkExpr(ex.Target, onStmt, onExpr) && walkExpr(ex.Fallback, onStmt, onExpr)
+		return walkExpr(ex.Target, onStmt, onExpr) &&
+			walkExpr(ex.GridXExpr, onStmt, onExpr) &&
+			walkExpr(ex.GridYExpr, onStmt, onExpr) &&
+			walkExpr(ex.Fallback, onStmt, onExpr)
 	case *FieldExpr:
 		return walkExpr(ex.Target, onStmt, onExpr)
 	case *ProjectExpr:
@@ -207,8 +210,8 @@ func walkUpdateExpr(ex *UpdateExpr, onStmt func(Stmt) bool, onExpr func(Expr) bo
 }
 
 func walkGridExpr(ex *GridExpr, onStmt func(Stmt) bool, onExpr func(Expr) bool) bool {
-	if !walkExpr(ex.WidthExpr, onStmt, onExpr) ||
-		!walkExpr(ex.HeightExpr, onStmt, onExpr) ||
+	if !walkExpr(ex.XExpr, onStmt, onExpr) ||
+		!walkExpr(ex.YExpr, onStmt, onExpr) ||
 		!walkExpr(ex.FillExpr, onStmt, onExpr) {
 		return false
 	}

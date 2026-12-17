@@ -5,6 +5,76 @@ import (
 	"strings"
 )
 
+func (v *typeValidator) checkGridFieldAccess(ex *FieldExpr) error {
+	switch ex.Field {
+	case "x", "y":
+		return nil
+	case "width", "height":
+		return newError(
+			"TypeError",
+			ex.Line,
+			ex.Col,
+			v.source,
+			fmt.Sprintf("Grid has no field '.%s'", ex.Field),
+			"Use '<grid>.x' and '<grid>.y' to read grid dimensions.",
+		)
+	case "index":
+		return newError(
+			"TypeError",
+			ex.Line,
+			ex.Col,
+			v.source,
+			fmt.Sprintf("Grid has no field '.%s'", ex.Field),
+			"'.index' is not available on grids; use 'it.x' and 'it.y' inside a grid loop.",
+		)
+	default:
+		return newError(
+			"TypeError",
+			ex.Line,
+			ex.Col,
+			v.source,
+			fmt.Sprintf("Grid has no field '.%s'", ex.Field),
+			"Grids only have '.x' and '.y' fields; use 'get <grid> <x> <y>' to read a cell.",
+		)
+	}
+}
+
+func (v *typeValidator) checkRecordMapOrGridFieldUpdate(recName, fieldName string, def Expr, valSt varTypeState, line, col int) error {
+	switch defEx := def.(type) {
+	case *MapExpr:
+		if !valSt.isMap() || valSt.mapKeyType != defEx.KeyType || valSt.listElemType != defEx.ValType {
+			got := v.staticConcreteType(valSt)
+			if got == "" {
+				got = "incompatible value"
+			}
+			return newError(
+				"TypeError",
+				line,
+				col,
+				v.source,
+				fmt.Sprintf("Field '%s.%s' expected map of %s by %s, got %s", recName, fieldName, defEx.ValType, defEx.KeyType, got),
+				fmt.Sprintf("Assign a 'map of %s by %s' to field %q.", defEx.ValType, defEx.KeyType, fieldName),
+			)
+		}
+	case *GridExpr:
+		if !valSt.isGrid() || (defEx.ElemType != "" && valSt.listElemType != "" && valSt.listElemType != "any" && valSt.listElemType != defEx.ElemType) {
+			got := v.staticConcreteType(valSt)
+			if got == "" {
+				got = "incompatible value"
+			}
+			return newError(
+				"TypeError",
+				line,
+				col,
+				v.source,
+				fmt.Sprintf("Field '%s.%s' expected grid of %s, got %s", recName, fieldName, defEx.ElemType, got),
+				fmt.Sprintf("Assign a 'grid of %s' to field %q.", defEx.ElemType, fieldName),
+			)
+		}
+	}
+	return nil
+}
+
 func (v *typeValidator) checkFieldAccessOnState(st varTypeState, varName string, ex *FieldExpr) error {
 	if st.isGridCell {
 		if ex.Field == "x" || ex.Field == "y" || ex.Field == "value" {
@@ -24,21 +94,7 @@ func (v *typeValidator) checkFieldAccessOnState(st varTypeState, varName string,
 		)
 	}
 	if st.isGrid() {
-		if ex.Field == "width" || ex.Field == "height" {
-			return nil
-		}
-		hint := "Grids only have '.width' and '.height' fields; use 'get <grid> <x> <y>' to read a cell."
-		if ex.Field == "index" {
-			hint = "'.index' is not available on grids; use 'it.x' and 'it.y' inside a grid loop."
-		}
-		return newError(
-			"TypeError",
-			ex.Line,
-			ex.Col,
-			v.source,
-			fmt.Sprintf("Grid has no field '.%s'", ex.Field),
-			hint,
-		)
+		return v.checkGridFieldAccess(ex)
 	}
 	if st.isMapEntry {
 		if ex.Field == "key" || ex.Field == "value" {
@@ -328,20 +384,9 @@ func (v *typeValidator) checkRecordWithUpdates(recName string, updates []WithFie
 					fmt.Sprintf("Assign text to field %q.", f.Name),
 				)
 			}
-		case *MapExpr:
-			if !valSt.isMap() || valSt.mapKeyType != defEx.KeyType || valSt.listElemType != defEx.ValType {
-				got := v.staticConcreteType(valSt)
-				if got == "" {
-					got = "incompatible value"
-				}
-				return newError(
-					"TypeError",
-					line,
-					col,
-					v.source,
-					fmt.Sprintf("Field '%s.%s' expected map of %s by %s, got %s", recName, f.Name, defEx.ValType, defEx.KeyType, got),
-					fmt.Sprintf("Assign a 'map of %s by %s' to field %q.", defEx.ValType, defEx.KeyType, f.Name),
-				)
+		case *MapExpr, *GridExpr:
+			if err := v.checkRecordMapOrGridFieldUpdate(recName, f.Name, f.Default, valSt, line, col); err != nil {
+				return err
 			}
 		case *TypedSequenceExpr, *SequenceExpr:
 			wantKind := "sequence"
@@ -759,7 +804,7 @@ func (v *typeValidator) inferFieldExprTypeState(ex *FieldExpr) varTypeState {
 	}
 	targetSt := v.inferExprTypeState(ex.Target)
 	if targetSt.isGrid() {
-		if ex.Field == "width" || ex.Field == "height" {
+		if ex.Field == "x" || ex.Field == "y" {
 			return varTypeState{exactNonRecord: true, exactBaseType: "number"}
 		}
 		return varTypeState{}

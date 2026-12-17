@@ -27,13 +27,13 @@ end
 test "11_grid_neighbor_sim_asymmetric_rect"
     rect = "###\n..."
     gr0 = parse_grid rect
-    expect gr0.width is 3
-    expect gr0.height is 2
+    expect gr0.x is 3
+    expect gr0.y is 2
     expect live_count gr0 is 3
 
     gr1 = step_grid gr0 1
-    expect gr1.width is 3
-    expect gr1.height is 2
+    expect gr1.x is 3
+    expect gr1.y is 2
     expect live_count gr1 is 2
     expect get gr1 2 1 is 1
     expect get gr1 2 2 is 1

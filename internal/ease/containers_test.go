@@ -509,7 +509,7 @@ def cell_holder
 end
 
 to make_board w h returns grid of number
-    -> grid width w height h of 0
+    -> grid w h of number
 end
 
 a = get xs 1 - 1
@@ -517,7 +517,7 @@ b = get board x y or 1
 c = get board (-1) 2
 d = update xs 1 a + b
 e = update board x y (a + 1)
-m = grid of number
+m = grid 3 2 of number with
     1, 2, 3
     4, 5, 6
 end
@@ -579,10 +579,10 @@ ok = m is grid
 		src  string
 		sub  string
 	}{
-		{"ragged row", "m = grid of number\n  1, 2\n  3\nend\n", "expected 2"},
-		{"empty block", "m = grid of number\nend\n", "at least 1 row"},
-		{"single line grid of", "m = grid of number 1\n", "cannot be empty"},
-		{"bare as grid", "x = 1 as grid\n", "Cannot cast to 'grid'"},
+		{"ragged row", "m = grid 2 2 of number with\n  1, 2\n  3\nend\n", "expected 2"},
+		{"empty block", "m = grid 2 2 of number with\nend\n", "at least 1 row"},
+		{"single line grid of", "m = grid of number 1\n", "requires explicit '<x> <y>'"},
+		{"bare as grid", "x = 1 as grid\n", "requires explicit '<x> <y>'"},
 	}
 	for _, tc := range badCases {
 		if _, err := parseOnly(tc.src); err == nil || !strings.Contains(err.Error(), tc.sub) {
@@ -600,12 +600,12 @@ func TestGridM43(t *testing.T) {
 		wrapped := "to start\n    " + strings.ReplaceAll(strings.TrimSpace(body), "\n", "\n    ") + "\nend\nstart\n"
 		return EvalProgram(wrapped, out)
 	}
-	t.Run("form1 fill grid width height", func(t *testing.T) {
+	t.Run("form1 default-filled grid x y of Type", func(t *testing.T) {
 		src := `
-g = grid width 3 height 2 of 0
+g = grid 3 2 of number
 say g
-say g.width
-say g.height
+say g.x
+say g.y
 say size g
 `
 		var out bytes.Buffer
@@ -617,25 +617,25 @@ say size g
 			t.Fatalf("expected grid(3x2: ...) in output, got: %q", got)
 		}
 		if !strings.Contains(got, "3\n") {
-			t.Fatalf("expected width 3, got: %q", got)
+			t.Fatalf("expected x 3, got: %q", got)
 		}
 		if !strings.Contains(got, "2\n") {
-			t.Fatalf("expected height 2, got: %q", got)
+			t.Fatalf("expected y 2, got: %q", got)
 		}
 		if !strings.Contains(got, "6\n") {
 			t.Fatalf("expected size 6, got: %q", got)
 		}
 	})
 
-	t.Run("form2 literal grid of number", func(t *testing.T) {
+	t.Run("form2 literal grid x y of number with", func(t *testing.T) {
 		src := `
-g = grid of number
+g = grid 3 2 of number with
   1, 2, 3
   4, 5, 6
 end
 say g
-say g.width
-say g.height
+say g.x
+say g.y
 `
 		var out bytes.Buffer
 		if _, err := evalStart(src, &out); err != nil {
@@ -646,16 +646,16 @@ say g.height
 			t.Fatalf("expected grid(3x2: ...), got: %q", got)
 		}
 		if !strings.Contains(got, "3\n") {
-			t.Fatalf("expected width 3, got: %q", got)
+			t.Fatalf("expected x 3, got: %q", got)
 		}
 		if !strings.Contains(got, "2\n") {
-			t.Fatalf("expected height 2, got: %q", got)
+			t.Fatalf("expected y 2, got: %q", got)
 		}
 	})
 
 	t.Run("get with or fallback and update", func(t *testing.T) {
 		src := `
-g = grid of number
+g = grid 2 2 of number with
   10, 20
   30, 40
 end
@@ -679,7 +679,7 @@ say get g 1 2
 
 	t.Run("sum avg count contains", func(t *testing.T) {
 		src := `
-g = grid of number
+g = grid 3 2 of number with
   1, 2, 3
   4, 5, 6
 end
@@ -706,13 +706,13 @@ end
 
 	t.Run("SIMD arithmetic grid+number grid*grid", func(t *testing.T) {
 		src := `
-g = grid of number
+g = grid 2 2 of number with
   1, 2
   3, 4
 end
 say g + 10
 say g * 2
-g2 = grid of number
+g2 = grid 2 2 of number with
   10, 20
   30, 40
 end
@@ -736,7 +736,7 @@ say g + g2
 
 	t.Run("loop over grid it.x it.y it.value", func(t *testing.T) {
 		src := `
-g = grid of number
+g = grid 2 2 of number with
   7, 8
   9, 10
 end
@@ -759,14 +759,14 @@ end
 
 	t.Run("project arrow grid stays grid same dimensions", func(t *testing.T) {
 		src := `
-g = grid of number
+g = grid 3 2 of number with
   1, 2, 3
   4, 5, 6
 end
 doubled = loop over g -> it.value * 2
 say doubled
-say doubled.width
-say doubled.height
+say doubled.x
+say doubled.y
 `
 		var out bytes.Buffer
 		if _, err := evalStart(src, &out); err != nil {
@@ -783,7 +783,7 @@ say doubled.height
 
 	t.Run("filter grid where returns sequence of grid_cell", func(t *testing.T) {
 		src := `
-g = grid of number
+g = grid 3 2 of number with
   1, 2, 3
   4, 5, 6
 end
@@ -805,7 +805,7 @@ end
 
 	t.Run("any none quantifiers on grid", func(t *testing.T) {
 		src := `
-g = grid of number
+g = grid 2 2 of number with
   1, 2
   3, 4
 end
@@ -828,7 +828,7 @@ end
 
 	t.Run("as bag and as set", func(t *testing.T) {
 		src := `
-g = grid of number
+g = grid 2 2 of number with
   1, 2
   2, 3
 end
@@ -855,14 +855,14 @@ end
 
 	t.Run("swarm over grid returns grid", func(t *testing.T) {
 		src := `
-g = grid of number
+g = grid 2 2 of number with
   1, 2
   3, 4
 end
 result = swarm over g -> it.value * 10
 say result
-say result.width
-say result.height
+say result.x
+say result.y
 `
 		var out bytes.Buffer
 		if _, err := evalStart(src, &out); err != nil {
@@ -895,7 +895,7 @@ to my_sum items returns number
 end
 
 to start
-    g = grid of number
+    g = grid 2 2 of number with
       1, 2
       3, 4
     end
@@ -919,11 +919,11 @@ start
 	t.Run("is grid type check in test block", func(t *testing.T) {
 		src := `
 test "grid type checks"
-  g = grid width 2 height 2 of 1
+  g = grid 2 2 of number with 1
   expect g is grid
   expect g is not sequence
-  expect g.width is 2
-  expect g.height is 2
+  expect g.x is 2
+  expect g.y is 2
   expect sum g is 4
 end
 `
@@ -946,27 +946,27 @@ func TestGridM43Errors(t *testing.T) {
 	}{
 		{
 			name: "sort grid rejected",
-			src:  "g = grid width 2 height 2 of 0\nsay sort g\n",
+			src:  "g = grid 2 2 of number\nsay sort g\n",
 			want: "TypeError",
 		},
 		{
 			name: "append to grid rejected",
-			src:  "g = grid width 2 height 2 of 0\nsay append g 1\n",
+			src:  "g = grid 2 2 of number\nsay append g 1\n",
 			want: "TypeError",
 		},
 		{
 			name: "concat grid rejected",
-			src:  "g = grid width 2 height 2 of 0\ng2 = grid width 2 height 2 of 1\nsay concat g g2\n",
+			src:  "g = grid 2 2 of number\ng2 = grid 2 2 of number with 1\nsay concat g g2\n",
 			want: "TypeError",
 		},
 		{
 			name: "grid as json rejected",
-			src:  "g = grid width 2 height 2 of 0\nsay g as json\n",
+			src:  "g = grid 2 2 of number\nsay g as json\n",
 			want: "TypeError",
 		},
 		{
 			name: "get grid needs 2 indices",
-			src:  "g = grid width 2 height 2 of 0\nsay get g 1\n",
+			src:  "g = grid 2 2 of number\nsay get g 1\n",
 			want: "TypeError",
 		},
 		{
@@ -976,23 +976,28 @@ func TestGridM43Errors(t *testing.T) {
 		},
 		{
 			name: "float coordinate is runtime error",
-			src:  "g = grid width 2 height 2 of 0\nsay get g 1.5 1\n",
+			src:  "g = grid 2 2 of number\nsay get g 1.5 1\n",
 			want: "RuntimeError",
 		},
 		{
 			name: "grid size mismatch arithmetic",
-			src:  "g1 = grid width 2 height 2 of 1\ng2 = grid width 3 height 2 of 1\nsay g1 + g2\n",
+			src:  "g1 = grid 2 2 of number with 1\ng2 = grid 3 2 of number with 1\nsay g1 + g2\n",
 			want: "RuntimeError",
 		},
 		{
 			name: ".index on grid cell rejected with hint",
-			src:  "g = grid width 2 height 2 of 0\nloop over g\n  say it.index\nend\n",
+			src:  "g = grid 2 2 of number\nloop over g\n  say it.index\nend\n",
 			want: "TypeError",
 		},
 		{
 			name: "with on grid rejected",
-			src:  "g = grid width 2 height 2 of 0\nsay g with width = 5\n",
+			src:  "g = grid 2 2 of number\nsay g with x = 5\n",
 			want: "TypeError",
+		},
+		{
+			name: ".width on grid rejected with .x/.y hint",
+			src:  "g = grid 2 2 of number\nsay g.width\n",
+			want: "Use '<grid>.x' and '<grid>.y' to read grid dimensions",
 		},
 		{
 			name: "uncast JSON + hole in returns number rejected",
@@ -1020,18 +1025,18 @@ say bad_age '{}'
   end
   -> total
 end
-say my_sum (grid width 2 height 2 of "bad")
+say my_sum (grid 2 2 of text with "bad")
 `,
 			want: "TypeError",
 		},
 		{
 			name: "sum on grid of text rejected statically",
-			src:  "say sum (grid width 2 height 2 of \"a\")\n",
+			src:  "say sum (grid 2 2 of text with \"a\")\n",
 			want: "TypeError",
 		},
 		{
 			name: "avg on grid of text rejected statically",
-			src:  "say avg (grid width 2 height 2 of \"a\")\n",
+			src:  "say avg (grid 2 2 of text with \"a\")\n",
 			want: "TypeError",
 		},
 	}
@@ -1066,7 +1071,7 @@ to to_bag xs returns bag of number
 end
 
 to scale_grid w h init scale returns grid of number
-    g = grid width w height h of init
+    g = grid w h of number with init
     -> g * scale
 end
 
@@ -1110,7 +1115,7 @@ say to_bag 42
 			name: "scale_grid called with text fill rejected at call site",
 			src: `
 to scale_grid w h init scale returns grid of number
-    g = grid width w height h of init
+    g = grid w h of number with init
     -> g * scale
 end
 say scale_grid 2 2 "bad" 3
@@ -1186,5 +1191,51 @@ func TestMapAndInboxRuntimeErrors(t *testing.T) {
 	closedInboxSrc := "to start\n  ch = inbox of text\n  close ch\n  put ch \"late\"\nend\nstart\n"
 	if _, err := EvalProgram(closedInboxSrc, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "RuntimeError") {
 		t.Fatalf("expected RuntimeError for put into closed inbox, got: %v", err)
+	}
+}
+
+func TestGridRedesignEvaluatorCases(t *testing.T) {
+	posSrc := `def Tile
+  kind = "floor" | "wall"
+  hp = 1
+end
+to start
+  g_num = grid 2 2 of number
+  g_txt = grid 2 2 of text
+  g_rec = grid 2 2 of Tile
+  expect_x = g_num.x + g_txt.y + (get g_rec 1 1).hp
+  xs = sequence 10, 20, 30, 40
+  g_from = xs as grid 2 2
+  xs_back = g_from as sequence
+  g_fb = (sequence 1, 2) as grid 2 2 or (grid 2 2 of number with 7)
+  zero = 0
+  g_fb2 = xs as grid zero 2 or (grid 2 2 of number with 8)
+  say "{expect_x}|{get g_from 2 1},{get g_from 1 2}|{size xs_back}|{get g_fb 1 1},{get g_fb2 1 1}"
+end
+start
+`
+	var out bytes.Buffer
+	if _, err := EvalProgram(posSrc, &out); err != nil {
+		t.Fatalf("EvalProgram failed: %v", err)
+	}
+	if strings.TrimSpace(out.String()) != "5|20,30|4|7,8" {
+		t.Fatalf("unexpected output: %q", out.String())
+	}
+
+	errCases := []struct {
+		name string
+		src  string
+		want string
+	}{
+		{"dynamic_literal_dim_mismatch", "to start\n  w = 3\n  g = grid w 2 of number with\n    1, 2\n    3, 4\n  end\n  say size g\nend\nstart\n", "RuntimeError"},
+		{"as_grid_size_mismatch", "to start\n  xs = sequence 1, 2, 3\n  g = xs as grid 2 2\n  say size g\nend\nstart\n", "RuntimeError"},
+		{"as_grid_dim_div_zero_propagates_even_with_or", "to start\n  xs = sequence 1, 2\n  g = xs as grid (1 / 0) 2 or (grid 2 2 of number)\n  say size g\nend\nstart\n", "RuntimeError"},
+	}
+	for _, tc := range errCases {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := EvalProgram(tc.src, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("%s: expected %s, got: %v", tc.name, tc.want, err)
+			}
+		})
 	}
 }

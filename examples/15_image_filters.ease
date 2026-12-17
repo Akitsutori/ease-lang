@@ -48,7 +48,7 @@ end
 
 # 2. Prozedurales Testmotiv erzeugen: Pulsierende Ringe + helles Diamant-Emblem
 to synth_frame phase returns grid of number
-    blank = grid width img_w height img_h of 0
+    blank = grid img_w img_h of number
     out = loop over blank -> synth_pixel it.x it.y phase
     -> out
 end
@@ -163,7 +163,7 @@ to run_studio
 end
 
 test "SIMD image filters, convolution kernels, and edge detection"
-    sample = grid of number
+    sample = grid 3 3 of number with
           0,   0,   0
           0, 180,   0
           0,   0,   0
@@ -186,15 +186,15 @@ test "SIMD image filters, convolution kernels, and edge detection"
     expect get blurred 1 1 is 20
 
     # 4. Laplace-Kantendetektor: homogene Fläche -> 0, harter Peak -> 255
-    flat = grid width 4 height 4 of 120
+    flat = grid 4 4 of number with 120
     expect sum (apply_filter flat ("edges" as filter_mode)) is 0
     edges = apply_filter sample ("edges" as filter_mode)
     expect get edges 2 2 is 255
 
     # 5. Prozeduraler Generator liefert exakt img_w x img_h
     f0 = synth_frame 0
-    expect f0.width is 28
-    expect f0.height is 20
+    expect f0.x is 28
+    expect f0.y is 20
 end
 
 run_studio

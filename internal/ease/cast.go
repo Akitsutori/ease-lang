@@ -665,12 +665,71 @@ func (ev *Evaluator) castWithFallback(e *CastExpr, targetVal Value, env *Env, li
 	return getFallback()
 }
 
+func (ev *Evaluator) castToSequence(targetVal Value, line, col int) (Value, error) {
+	switch c := targetVal.(type) {
+	case *GridValue:
+		return c.ToSequence(), nil
+	case *SequenceValue:
+		return c, nil
+	case *MapValue:
+		return nil, newError("TypeError", line, col, ev.source, "Cannot convert unordered map to 'sequence' with 'as sequence'", "Maps are unordered and cannot be cast with 'as sequence'. Use 'sort <map> by it.value' (or 'by it.key') directly to get an ordered sequence of .key/.value entries.")
+	default:
+		return nil, newError("TypeError", line, col, ev.source, "Cannot convert container to 'sequence' with 'as sequence'", "Use 'sort <c>' to convert a set or bag into an ordered sequence.")
+	}
+}
+
+func (ev *Evaluator) castToGrid(e *CastExpr, targetVal Value, env *Env, line, col int) (Value, error) {
+	seq, ok := targetVal.(*SequenceValue)
+	if !ok {
+		return nil, newError("TypeError", line, col, ev.source, fmt.Sprintf("Cannot convert %s to 'grid' with 'as grid'", TypeName(targetVal)), "'as grid <x> <y>' requires a sequence.")
+	}
+	xVal, err := ev.EvalExpr(e.GridXExpr, env)
+	if err != nil {
+		return nil, err
+	}
+	yVal, err := ev.EvalExpr(e.GridYExpr, env)
+	if err != nil {
+		return nil, err
+	}
+	xFloat, xOK := xVal.(float64)
+	yFloat, yOK := yVal.(float64)
+	validDims := xOK && yOK &&
+		!math.IsNaN(xFloat) && !math.IsInf(xFloat, 0) && math.Trunc(xFloat) == xFloat &&
+		!math.IsNaN(yFloat) && !math.IsInf(yFloat, 0) && math.Trunc(yFloat) == yFloat &&
+		xFloat >= 1 && yFloat >= 1 && xFloat <= float64(maxListSize) && yFloat <= float64(maxListSize) &&
+		int64(xFloat) <= int64(maxListSize)/int64(yFloat)
+	if validDims {
+		x, y := int(xFloat), int(yFloat)
+		if seq.Len() == x*y {
+			return NewGridFromSequence(seq.ElemType, x, y, seq)
+		}
+	}
+	if e.Fallback != nil {
+		fbVal, fbErr := ev.EvalExpr(e.Fallback, env)
+		if fbErr != nil {
+			return nil, fbErr
+		}
+		fbGrid, isGrid := fbVal.(*GridValue)
+		if !isGrid {
+			return nil, newError("TypeError", e.OrLine, e.OrCol, ev.source, fmt.Sprintf("Fallback for 'as grid' must be a grid, got %s", TypeName(fbVal)), "Provide a fallback grid of matching element type.")
+		}
+		return fbGrid, nil
+	}
+	if !validDims {
+		return nil, newError("RuntimeError", line, col, ev.source, fmt.Sprintf("Invalid grid dimensions (%s, %s) for 'as grid'", FormatValue(xVal), FormatValue(yVal)), "Grid dimensions must be integers >= 1 with x * y <= 1000000.")
+	}
+	return nil, newError("RuntimeError", line, col, ev.source, fmt.Sprintf("Cannot convert sequence of size %d to %dx%d grid (expected %d elements)", seq.Len(), int(xFloat), int(yFloat), int(xFloat)*int(yFloat)), "Ensure 'size seq == x * y' or provide an 'or <fallback>' grid.")
+}
+
 func (ev *Evaluator) castValue(e *CastExpr, targetVal Value, env *Env) (Value, error) {
 	line, col := e.TypeLine, e.TypeCol
 	if line == 0 {
 		line, col = e.Line, e.Col
 	}
 
+	if e.TypeName == "grid" {
+		return ev.castToGrid(e, targetVal, env, line, col)
+	}
 	if e.Fallback != nil {
 		return ev.castWithFallback(e, targetVal, env, line, col)
 	}
@@ -738,10 +797,7 @@ func (ev *Evaluator) castValue(e *CastExpr, targetVal Value, env *Env) (Value, e
 			return nil, newError("TypeError", line, col, ev.source, fmt.Sprintf("Cannot convert %s with 'as bag'", TypeName(targetVal)), "'as bag' requires a sequence, set, bag, or map (map values).")
 		}
 	case "sequence":
-		if _, isMap := targetVal.(*MapValue); isMap {
-			return nil, newError("TypeError", line, col, ev.source, "Cannot convert unordered map to 'sequence' with 'as sequence'", "Maps are unordered and cannot be cast with 'as sequence'. Use 'sort <map> by it.value' (or 'by it.key') directly to get an ordered sequence of .key/.value entries.")
-		}
-		return nil, newError("TypeError", line, col, ev.source, "Cannot convert container to 'sequence' with 'as sequence'", "Use 'sort <c>' to convert a set or bag into an ordered sequence.")
+		return ev.castToSequence(targetVal, line, col)
 	}
 
 	if strings.HasPrefix(e.TypeName, "set<") && strings.HasSuffix(e.TypeName, ">") {

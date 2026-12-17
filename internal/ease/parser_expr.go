@@ -429,7 +429,7 @@ func (p *Parser) parseWithPostfix(expr Expr) (Expr, error) {
 }
 
 func (p *Parser) parseCastPostfix(expr Expr) (Expr, error) {
-	typeName, mapValType, mapKeyType, typeLine, typeCol, err := p.parseCastTargetType()
+	typeName, mapValType, mapKeyType, gridX, gridY, typeLine, typeCol, err := p.parseCastTargetType()
 	if err != nil {
 		return nil, err
 	}
@@ -453,6 +453,8 @@ func (p *Parser) parseCastPostfix(expr Expr) (Expr, error) {
 		TypeName:   typeName,
 		MapValType: mapValType,
 		MapKeyType: mapKeyType,
+		GridXExpr:  gridX,
+		GridYExpr:  gridY,
 		TypeLine:   typeLine,
 		TypeCol:    typeCol,
 		Fallback:   fallback,
@@ -461,17 +463,44 @@ func (p *Parser) parseCastPostfix(expr Expr) (Expr, error) {
 	}, nil
 }
 
-func (p *Parser) parseCastTargetType() (typeName, mapValType, mapKeyType string, typeLine, typeCol int, err error) {
+func (p *Parser) parseCastTargetType() (typeName, mapValType, mapKeyType string, gridX, gridY Expr, typeLine, typeCol int, err error) {
 	if p.check(TOK_GRID_KW) {
 		gTok := p.advance()
-		return "", "", "", 0, 0, newError(
-			"SyntaxError",
-			gTok.Line,
-			gTok.Col,
-			p.source,
-			"Cannot cast to 'grid' with 'as grid'",
-			"Construct a grid with 'grid width W height H of <val>' or 'grid of <T> ... end'.",
-		)
+		if p.isCallArgBoundary() || p.check(TOK_MINUS) || p.check(TOK_OR) {
+			return "", "", "", nil, nil, 0, 0, newError(
+				"SyntaxError",
+				gTok.Line,
+				gTok.Col,
+				p.source,
+				"'as grid' requires explicit '<x> <y>' dimensions",
+				"Use '<seq> as grid <x> <y>' (e.g. 'xs as grid 4 3').",
+			)
+		}
+		prevWhere, prevWith, prevAs, prevCall := p.disallowWhere, p.disallowWith, p.disallowAs, p.inCallArg
+		p.disallowWhere, p.disallowWith, p.disallowAs, p.inCallArg = true, true, true, true
+		gx, xErr := p.parseUnary()
+		if xErr != nil {
+			p.disallowWhere, p.disallowWith, p.disallowAs, p.inCallArg = prevWhere, prevWith, prevAs, prevCall
+			return "", "", "", nil, nil, 0, 0, xErr
+		}
+		if p.isCallArgBoundary() || p.check(TOK_MINUS) || p.check(TOK_OR) {
+			p.disallowWhere, p.disallowWith, p.disallowAs, p.inCallArg = prevWhere, prevWith, prevAs, prevCall
+			tok := p.current()
+			return "", "", "", nil, nil, 0, 0, newError(
+				"SyntaxError",
+				tok.Line,
+				tok.Col,
+				p.source,
+				"'as grid' requires both '<x>' and '<y>' dimensions",
+				"Use '<seq> as grid <x> <y>' (e.g. 'xs as grid 4 3').",
+			)
+		}
+		gy, yErr := p.parseUnary()
+		p.disallowWhere, p.disallowWith, p.disallowAs, p.inCallArg = prevWhere, prevWith, prevAs, prevCall
+		if yErr != nil {
+			return "", "", "", nil, nil, 0, 0, yErr
+		}
+		return "grid", "", "", gx, gy, gTok.Line, gTok.Col, nil
 	}
 	if p.check(TOK_SEQUENCE_KW) || p.check(TOK_SET_KW) || p.check(TOK_BAG_KW) {
 		tTok := p.advance()
@@ -481,28 +510,28 @@ func (p *Parser) parseCastTargetType() (typeName, mapValType, mapKeyType string,
 				fmt.Sprintf("Example: xs as %s of number", tTok.Lexeme),
 			)
 			if elemErr != nil {
-				return "", "", "", 0, 0, elemErr
+				return "", "", "", nil, nil, 0, 0, elemErr
 			}
-			return tTok.Lexeme + "<" + elemName + ">", "", "", tTok.Line, tTok.Col, nil
+			return tTok.Lexeme + "<" + elemName + ">", "", "", nil, nil, tTok.Line, tTok.Col, nil
 		}
-		return tTok.Lexeme, "", "", tTok.Line, tTok.Col, nil
+		return tTok.Lexeme, "", "", nil, nil, tTok.Line, tTok.Col, nil
 	}
 	if p.check(TOK_MAP_KW) {
 		mTok := p.advance()
 		valName, keyName, _, _, _, _, mErr := p.parseMapTypeSpec("as map")
 		if mErr != nil {
-			return "", "", "", 0, 0, mErr
+			return "", "", "", nil, nil, 0, 0, mErr
 		}
-		return "map<" + keyName + "," + valName + ">", valName, keyName, mTok.Line, mTok.Col, nil
+		return "map<" + keyName + "," + valName + ">", valName, keyName, nil, nil, mTok.Line, mTok.Col, nil
 	}
 	typeName, typeLine, typeCol, err = p.parseTypeTarget(
 		"Expected target type ('number', 'text', 'set', 'bag', 'map of <Val> by <Key>', or a 'def' type) after 'as'",
 		"Example: ask \"Age?\" as number or data as map of number by text",
 	)
 	if err != nil {
-		return "", "", "", 0, 0, err
+		return "", "", "", nil, nil, 0, 0, err
 	}
-	return typeName, "", "", typeLine, typeCol, nil
+	return typeName, "", "", nil, nil, typeLine, typeCol, nil
 }
 
 func (p *Parser) parseIdentPostfix(id *IdentExpr) (Expr, bool, error) {
@@ -2007,68 +2036,125 @@ func (p *Parser) parseGridExpr() (Expr, error) {
 
 	gridTok := p.advance() // consume `grid`
 	if p.check(TOK_IDENT) && p.current().Lexeme == "width" {
-		p.advance() // consume `width`
-		prevWhere, prevWith, prevAs, prevCall := p.disallowWhere, p.disallowWith, p.disallowAs, p.inCallArg
-		p.disallowWhere, p.disallowWith, p.disallowAs, p.inCallArg = true, true, true, true
-		wExpr, err := p.parseUnary()
+		tok := p.current()
+		return nil, newError(
+			"SyntaxError",
+			tok.Line,
+			tok.Col,
+			p.source,
+			"'grid width ... height ... of ...' was replaced by 'grid <x> <y> of <Type> [with <val>]'",
+			"Use 'grid 10 20 of number' (default fill) or 'grid w h of number with init_val'.",
+		)
+	}
+	if p.check(TOK_OF) {
+		tok := p.current()
+		return nil, newError(
+			"SyntaxError",
+			tok.Line,
+			tok.Col,
+			p.source,
+			"'grid' requires explicit '<x> <y>' dimensions before 'of <Type>'",
+			"Use 'grid <x> <y> of <Type>' or 'grid <x> <y> of <Type> with\n  ...\nend'.",
+		)
+	}
+
+	prevWhere, prevWith, prevAs, prevCall := p.disallowWhere, p.disallowWith, p.disallowAs, p.inCallArg
+	p.disallowWhere, p.disallowWith, p.disallowAs, p.inCallArg = true, true, true, true
+	xExpr, err := p.parseUnary()
+	if err != nil {
 		p.disallowWhere, p.disallowWith, p.disallowAs, p.inCallArg = prevWhere, prevWith, prevAs, prevCall
-		if err != nil {
-			return nil, err
-		}
-		if !p.check(TOK_IDENT) || p.current().Lexeme != "height" {
-			tok := p.current()
-			return nil, newError("SyntaxError", tok.Line, tok.Col, p.source,
-				fmt.Sprintf("Expected 'height <expr>' after 'grid width <expr>', got %q", tok.Lexeme),
-				"Write: grid width 10 height 20 of 0")
-		}
-		p.advance() // consume `height`
-		p.disallowWhere, p.disallowWith, p.disallowAs, p.inCallArg = true, true, true, true
-		hExpr, err := p.parseUnary()
+		return nil, err
+	}
+	if p.check(TOK_OF) || p.isCallArgBoundary() || p.check(TOK_MINUS) {
 		p.disallowWhere, p.disallowWith, p.disallowAs, p.inCallArg = prevWhere, prevWith, prevAs, prevCall
-		if err != nil {
-			return nil, err
-		}
-		if !p.match(TOK_OF) {
-			tok := p.current()
-			return nil, newError("SyntaxError", tok.Line, tok.Col, p.source,
-				fmt.Sprintf("Expected 'of <fill>' after 'grid width <W> height <H>', got %q", tok.Lexeme),
-				"Write: grid width 10 height 20 of 0")
-		}
-		p.disallowWhere, p.disallowWith = true, true
-		fillExpr, err := p.parseUnary()
-		p.disallowWhere, p.disallowWith = prevWhere, prevWith
-		if err != nil {
-			return nil, err
-		}
-		return &GridExpr{
-			Line: gridTok.Line, Col: gridTok.Col,
-			WidthExpr:  wExpr,
-			HeightExpr: hExpr,
-			FillExpr:   fillExpr,
-		}, nil
+		tok := p.current()
+		return nil, newError(
+			"SyntaxError",
+			tok.Line,
+			tok.Col,
+			p.source,
+			"'grid' requires both '<x>' and '<y>' dimensions before 'of <Type>'",
+			"Write: grid 10 20 of number",
+		)
+	}
+	yExpr, err := p.parseUnary()
+	p.disallowWhere, p.disallowWith, p.disallowAs, p.inCallArg = prevWhere, prevWith, prevAs, prevCall
+	if err != nil {
+		return nil, err
 	}
 
 	if !p.match(TOK_OF) {
 		tok := p.current()
-		return nil, newError("SyntaxError", tok.Line, tok.Col, p.source,
-			fmt.Sprintf("Expected 'width <W> height <H> of <fill>' or 'of <type>' after 'grid', got %q", tok.Lexeme),
-			"Examples:\n  grid width 10 height 20 of 0\n  grid of number\n      1, 2\n      3, 4\n  end")
+		return nil, newError(
+			"SyntaxError",
+			tok.Line,
+			tok.Col,
+			p.source,
+			fmt.Sprintf("Expected 'of <Type>' after 'grid <x> <y>', got %q", tok.Lexeme),
+			"Write: grid 10 20 of number",
+		)
 	}
 
 	elemType, elemLine, elemCol, err := p.parseNestedTypeTarget(
-		"Expected element type ('number', 'text', or a 'def' type) after 'grid of'",
-		"Example: grid of number",
+		"Expected element type ('number', 'text', or a 'def' type) after 'grid <x> <y> of'",
+		"Example: grid 10 20 of number",
 	)
 	if err != nil {
 		return nil, err
 	}
 
-	if p.hasArrowBeforeOnLine(gridTok) || p.inCallArg || p.inSingleLineWith || !p.check(TOK_NEWLINE) {
-		tok := p.current()
-		return nil, newError("SyntaxError", tok.Line, tok.Col, p.source,
-			"Grids cannot be empty or single-line 'grid of <type>'; provide rows in a multi-line block or use 'grid width W height H of <fill>'",
-			fmt.Sprintf("Example:\n  grid of %s\n      ...\n  end\nor:\n  grid width 10 height 10 of <fill>", elemType))
+	if !p.match(TOK_WITH) {
+		return &GridExpr{
+			Line: gridTok.Line, Col: gridTok.Col,
+			XExpr:        xExpr,
+			YExpr:        yExpr,
+			ElemType:     elemType,
+			ElemTypeLine: elemLine,
+			ElemTypeCol:  elemCol,
+		}, nil
 	}
+
+	if p.check(TOK_NEWLINE) {
+		return p.parseGridRowsLiteral(gridTok, xExpr, yExpr, elemType, elemLine, elemCol)
+	}
+
+	p.disallowWhere, p.disallowWith = true, true
+	fillExpr, err := p.parseUnary()
+	p.disallowWhere, p.disallowWith = prevWhere, prevWith
+	if err != nil {
+		return nil, err
+	}
+	return &GridExpr{
+		Line: gridTok.Line, Col: gridTok.Col,
+		XExpr:        xExpr,
+		YExpr:        yExpr,
+		FillExpr:     fillExpr,
+		ElemType:     elemType,
+		ElemTypeLine: elemLine,
+		ElemTypeCol:  elemCol,
+	}, nil
+}
+
+func (p *Parser) parseGridRowsLiteral(gridTok Token, xExpr, yExpr Expr, elemType string, elemLine, elemCol int) (Expr, error) {
+	if p.hasArrowBeforeOnLine(gridTok) || p.inCallArg || p.inSingleLineWith {
+		tok := p.current()
+		return nil, newError(
+			"SyntaxError",
+			tok.Line,
+			tok.Col,
+			p.source,
+			"Multi-line 'grid ... with' literal must be bound to a variable on its own line",
+			"Assign it first: 'g = grid <x> <y> of <Type> with\n  ...\nend'.",
+		)
+	}
+	p.pushBlock("grid", "", gridTok.Line)
+	defer p.popBlock()
+
+	prevWhere, prevWith, prevAs, prevCall, prevSingleWith := p.disallowWhere, p.disallowWith, p.disallowAs, p.inCallArg, p.inSingleLineWith
+	p.disallowWhere, p.disallowWith, p.disallowAs, p.inCallArg, p.inSingleLineWith = false, false, false, false, false
+	defer func() {
+		p.disallowWhere, p.disallowWith, p.disallowAs, p.inCallArg, p.inSingleLineWith = prevWhere, prevWith, prevAs, prevCall, prevSingleWith
+	}()
 
 	var rows [][]Expr
 	p.skipNewlines()
@@ -2087,32 +2173,54 @@ func (p *Parser) parseGridExpr() (Expr, error) {
 			p.skipNewlines()
 		}
 		if len(rows) > 0 && len(row) != len(rows[0]) {
-			return nil, newError("SyntaxError", rowStart.Line, rowStart.Col, p.source,
+			return nil, newError(
+				"SyntaxError",
+				rowStart.Line,
+				rowStart.Col,
+				p.source,
 				fmt.Sprintf("Grid row %d has %d column(s), expected %d to match row 1", len(rows)+1, len(row), len(rows[0])),
-				"Every row in a 'grid of ... end' literal must have the exact same number of comma-separated columns.")
+				"Every row in a 'grid ... with ... end' literal must have the exact same number of comma-separated columns.",
+			)
 		}
 		rows = append(rows, row)
 		if !p.check(TOK_NEWLINE) && !p.check(TOK_END) {
 			tok := p.current()
-			return nil, newError("SyntaxError", tok.Line, tok.Col, p.source,
+			return nil, newError(
+				"SyntaxError",
+				tok.Line,
+				tok.Col,
+				p.source,
 				fmt.Sprintf("Unexpected %q in grid row; separate columns with ',' and end each row with a newline", tok.Lexeme),
-				"Example:\n  1, 2, 3\n  4, 5, 6")
+				"Example:\n  1, 2, 3\n  4, 5, 6",
+			)
 		}
 		p.skipNewlines()
 	}
 	if !p.match(TOK_END) {
 		tok := p.current()
-		return nil, newError("SyntaxError", tok.Line, tok.Col, p.source,
-			"Missing 'end' to close multi-line 'grid' literal",
-			"Close the grid block with 'end'.")
+		return nil, newError(
+			"SyntaxError",
+			tok.Line,
+			tok.Col,
+			p.source,
+			"Multi-line 'grid' literal is missing 'end'",
+			"Close the grid block with 'end'.",
+		)
 	}
 	if len(rows) == 0 {
-		return nil, newError("SyntaxError", gridTok.Line, gridTok.Col, p.source,
-			"Empty 'grid of ... end' block is not allowed; a grid must have at least 1 row and 1 column",
-			fmt.Sprintf("Add at least one row or use 'grid width 1 height 1 of <fill>' instead of empty 'grid of %s'.", elemType))
+		return nil, newError(
+			"SyntaxError",
+			gridTok.Line,
+			gridTok.Col,
+			p.source,
+			"Empty 'grid ... with ... end' block is not allowed; a grid must have at least 1 row and 1 column",
+			fmt.Sprintf("Add at least one row or omit 'with' for default fill: 'grid <x> <y> of %s'.", elemType),
+		)
 	}
 	return &GridExpr{
 		Line: gridTok.Line, Col: gridTok.Col,
+		XExpr:        xExpr,
+		YExpr:        yExpr,
 		ElemType:     elemType,
 		ElemTypeLine: elemLine,
 		ElemTypeCol:  elemCol,

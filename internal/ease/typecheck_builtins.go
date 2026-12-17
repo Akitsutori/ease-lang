@@ -521,7 +521,7 @@ func (v *typeValidator) checkFieldsBuiltinCall(ex *CallExpr) error {
 			ex.Col,
 			v.source,
 			"'fields' cannot be used on a grid",
-			"Grids have '.width' and '.height' properties; use 'get <grid> <x> <y>' to access cells.",
+			"Grids have '.x' and '.y' properties; use 'get <grid> <x> <y>' to access cells.",
 		)
 	}
 	return nil

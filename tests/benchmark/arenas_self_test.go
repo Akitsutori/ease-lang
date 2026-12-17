@@ -179,7 +179,7 @@ end
     if h > 0
         w = size (trim (get lines 1))
     end
-    g = grid width w height h of 0
+    g = grid w h of number
     if h is 0 or w is 0
         -> g
     end

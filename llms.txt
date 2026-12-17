@@ -78,9 +78,9 @@ Empty vs multi-line blocks: empty `map of <V> by <K>` has NO `end`. Multi-line `
 ```ease
 empty_m = map of number by text
 
-g = grid of number
-  1 2
-  3 4
+g = grid 2 2 of number with
+  1, 2
+  3, 4
 end
 
 sc = screen.scene with
@@ -199,7 +199,7 @@ Containers (immutable writes: `<var> = <op> <x> ...`):
 `set`: `set a, b`, `set of <T>`, `xs as set`. Read `size`, `contains`, `sort s` -> `sequence`. Write `include`, `exclude`, `merge`. Unordered (no `get`/`first`/`append`).
 `bag`: `bag a, b`, `bag of <T>`, `xs as bag`. Read `size`, `count b x`, `contains`, `sum`, `sort b` -> `sequence`. Write `include`, `exclude`, `merge`. Unordered (no `keys`/`join`/`-it.count`/`append`).
 `map`: `map of <V> by <K>` (empty) or `map of <V> by <K> with ... end`. Read `get m k [or fb]`, `contains`, `size`, `keys m` -> `set`, `m as bag/set` (`sum (m as bag)`). Write `insert m k v` (new ONLY), `update m k v` (existing ONLY; guard `contains`), `exclude`, `merge`, `sort m by -it.value` -> `.key`/`.value`. Loop `it.key`, `it.value`: `loop over m -> ...` yields unordered `bag` (`sort` it before `join`; `keys` takes `map` only; no `it.index`, `first m`, `m as sequence`, bare `sort m`).
-`grid`: `grid width w height h of 0` (dynamic) or `grid of <T> ... end` (static). Read `get g x y [or fb]`, `.width`, `.height`, `size`, `count`, `sum`, `avg`. Write `update g x y v`, `loop over`/`swarm over` -> `grid`, `filter` -> `sequence` of cells. Loop `it.x`, `it.y`, `it.value`; SIMD `+ - * / %`. No `json`/`csv`/`sort`/`with`.
+`grid`: `grid w h of <T>` (default fill; `with <v>` required for constrained/required types), `grid w h of <T> with <v>`, or `grid w h of <T> with ... end`. Convert `xs as grid w h [or fb]`, `g as sequence`. Read `get g x y [or fb]`, `.x`, `.y`, `size`, `count`, `sum`, `avg`. Write `update g x y v`, `loop over`/`swarm over` -> `grid`, `filter` -> `sequence` of cells. Loop `it.x`, `it.y`, `it.value`; SIMD `+ - * / %`. No `json`/`csv`/`sort`.
 
 Reserved (FORBIDDEN as var/param/to): all Built-ins below plus `map, get, first, last, filter, put, close, of, returns, it, for, in, grid`.
 (`def` fields: no `index`; `first`/`last`/`get`/`size`/`map`/`grid` ok.)
@@ -345,7 +345,7 @@ test "reference"
   end
   scores = insert scores "Cy" 30
   scores = update scores "Ada" 12
-  board = grid width 2 height 2 of 1
+  board = grid 2 2 of number with 1
   board = update board 2 1 5
   board2 = loop over board -> it.value + it.x
 
@@ -369,6 +369,9 @@ test "reference"
   expect ("abc" as number or -1) is -1
   expect not ("0O42" is Tag4)
   expect get board2 2 1 is 7
+  expect board.x is 2
+  expect (board as sequence) is sequence 1, 5, 1, 1
+  expect ((sequence 1, 5, 1, 1) as grid 2 2) is board
   expect sum (scale_grid board 2) is 16
   expect double 7 is 14
   expect top_k_frequent (sequence 5, 5, 2, 5, 9, 2) 2 is sequence 5, 2

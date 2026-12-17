@@ -131,6 +131,12 @@ func (wc *wasmCompiler) emitCastExpr(c *wasmCodeBuf, ex *CastExpr) error {
 	if ex.TypeName == "set" {
 		return wc.emitCastToSet(c, ex.Target)
 	}
+	if ex.TypeName == "grid" {
+		return wc.emitCastToGrid(c, ex)
+	}
+	if ex.TypeName == "sequence" {
+		return wc.emitCastToSequence(c, ex)
+	}
 	if ex.TypeName == "text" || ex.TypeName == "number" || wc.unions[ex.TypeName] != nil {
 		return wc.emitCastTextNumOrUnion(c, ex)
 	}
@@ -151,6 +157,121 @@ func (wc *wasmCompiler) emitCastExpr(c *wasmCodeBuf, ex *CastExpr) error {
 		return nil
 	}
 	return wc.emitExpr(c, ex.Target, wasmTypeInfo{kind: wkText})
+}
+
+func (wc *wasmCompiler) emitCastToGrid(c *wasmCodeBuf, ex *CastExpr) error {
+	vt := wc.inferExprTypeWithEnv(ex.Target, wc.curEnvTypes(), "")
+	seqL := wc.allocLocal(wasmI32)
+	if err := wc.emitExpr(c, ex.Target, vt); err != nil {
+		return err
+	}
+	c.localSet(seqL)
+	xfL := wc.allocLocal(wasmF64)
+	yfL := wc.allocLocal(wasmF64)
+	if err := wc.emitExpr(c, ex.GridXExpr, wasmTypeInfo{kind: wkNum}); err != nil {
+		return err
+	}
+	c.localSet(xfL)
+	if err := wc.emitExpr(c, ex.GridYExpr, wasmTypeInfo{kind: wkNum}); err != nil {
+		return err
+	}
+	c.localSet(yfL)
+
+	// Validate dims without trapping (NaN-safe: xfL >= 1.0 && xfL <= 1000000.0 && xfL == trunc(xfL))
+	okL := wc.allocLocal(wasmI32)
+	c.localGet(xfL)
+	c.f64Const(1.0)
+	c.op(opF64Ge)
+	c.localGet(xfL)
+	c.f64Const(1000000.0)
+	c.op(opF64Le)
+	c.op(opI32And)
+	c.localGet(xfL)
+	c.localGet(xfL)
+	c.op(opF64Trunc)
+	c.op(opF64Eq)
+	c.op(opI32And)
+	c.localGet(yfL)
+	c.f64Const(1.0)
+	c.op(opF64Ge)
+	c.op(opI32And)
+	c.localGet(yfL)
+	c.f64Const(1000000.0)
+	c.op(opF64Le)
+	c.op(opI32And)
+	c.localGet(yfL)
+	c.localGet(yfL)
+	c.op(opF64Trunc)
+	c.op(opF64Eq)
+	c.op(opI32And)
+	c.localSet(okL)
+
+	xiL := wc.allocLocal(wasmI32)
+	yiL := wc.allocLocal(wasmI32)
+	seqLenL := wc.allocLocal(wasmI32)
+	c.localGet(okL)
+	c.ifOp(wasmBlockVoid)
+	c.localGet(xfL)
+	c.op(opI32TruncF64S)
+	c.localSet(xiL)
+	c.localGet(yfL)
+	c.op(opI32TruncF64S)
+	c.localSet(yiL)
+	c.localGet(seqL)
+	c.memOp(opI32Load, 2, 4)
+	c.localSet(seqLenL)
+	// Overflow-safe: (xiL <= 1000000 / yiL) && (xiL * yiL == seqLenL)
+	c.localGet(xiL)
+	c.i32Const(1000000)
+	c.localGet(yiL)
+	c.op(opI32DivS)
+	c.op(opI32LeS)
+	c.localGet(xiL)
+	c.localGet(yiL)
+	c.op(opI32Mul)
+	c.localGet(seqLenL)
+	c.op(opI32Eq)
+	c.op(opI32And)
+	c.localSet(okL)
+	c.op(opEnd)
+
+	c.localGet(okL)
+	c.ifOp(wasmI32)
+	gridL := wc.allocLocal(wasmI32)
+	c.localGet(xiL)
+	c.localGet(yiL)
+	c.call(wc.rt.fnGridAlloc)
+	c.localTee(gridL)
+	c.memOp(opI32Load, 2, 0)
+	c.localGet(seqL)
+	c.memOp(opI32Load, 2, 0)
+	c.localGet(seqLenL)
+	c.i32Const(8)
+	c.op(opI32Mul)
+	c.call(wc.rt.fnMemcpy)
+	c.localGet(gridL)
+	c.op(opElse)
+	if ex.Fallback != nil {
+		if err := wc.emitExpr(c, ex.Fallback, wasmTypeInfo{kind: wkGrid, name: vt.name, elemKind: vt.elemKind}); err != nil {
+			return err
+		}
+	} else {
+		wc.rt.emitPanicConst(c, "Cannot convert sequence to grid: invalid dimensions or size mismatch")
+		c.i32Const(0)
+	}
+	c.op(opEnd)
+	return nil
+}
+
+func (wc *wasmCompiler) emitCastToSequence(c *wasmCodeBuf, ex *CastExpr) error {
+	vt := wc.inferExprTypeWithEnv(ex.Target, wc.curEnvTypes(), "")
+	if err := wc.emitExpr(c, ex.Target, vt); err != nil {
+		return err
+	}
+	if vt.kind == wkGrid {
+		c.call(wc.rt.fnGridToList)
+	}
+	return nil
 }
 
 func (wc *wasmCompiler) emitCastToSet(c *wasmCodeBuf, target Expr) error {

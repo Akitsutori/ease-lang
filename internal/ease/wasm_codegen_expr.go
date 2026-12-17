@@ -147,11 +147,11 @@ func (wc *wasmCompiler) emitFieldExpr(c *wasmCodeBuf, ex *FieldExpr) error {
 		}
 	}
 	recT := wc.inferExprTypeWithEnv(ex.Target, wc.curEnvTypes(), "")
-	if recT.kind == wkGrid && (ex.Field == "width" || ex.Field == "height") {
+	if recT.kind == wkGrid && (ex.Field == "x" || ex.Field == "y") {
 		if err := wc.emitExpr(c, ex.Target, recT); err != nil {
 			return err
 		}
-		if ex.Field == "width" {
+		if ex.Field == "x" {
 			c.memOp(opI32Load, 2, 4)
 		} else {
 			c.memOp(opI32Load, 2, 8)
@@ -440,25 +440,9 @@ func (wc *wasmCompiler) emitDefaultRecord(c *wasmCodeBuf, lay *wasmRecordLayout)
 		}
 		if rf.typ.kind == wkUnion {
 			if ul := wc.unions[rf.typ.name]; ul != nil && len(ul.variants) > 0 {
-				v0 := ul.variants[0]
-				boxPtr := wc.allocLocal(wasmI32)
-				c.i32Const(16)
-				c.call(wc.rt.fnAlloc)
-				c.localTee(boxPtr)
-				c.i32Const(v0.tag)
-				c.memOp(opI32Store, 2, 0)
-				c.localGet(boxPtr)
-				switch v0.kind {
-				case wkText:
-					c.i64Const(int64(wc.mod.internString(v0.lit)))
-				case wkNum:
-					c.f64Const(v0.num)
-					c.op(opI64ReinterpretF64)
-				default:
-					c.i64Const(0)
+				if err := wc.emitDefaultUnionBox(c, ul); err != nil {
+					return err
 				}
-				c.memOp(opI64Store, 3, 8)
-				c.localGet(boxPtr)
 				c.memOp(opI32Store, 2, rf.offset)
 				continue
 			}
@@ -479,5 +463,78 @@ func (wc *wasmCompiler) emitDefaultRecord(c *wasmCodeBuf, lay *wasmRecordLayout)
 		emitTypedMemStore(c, rf.typ, rf.offset)
 	}
 	c.localGet(tmp)
+	return nil
+}
+
+func (wc *wasmCompiler) emitDefaultValue(c *wasmCodeBuf, t wasmTypeInfo) error {
+	switch t.kind {
+	case wkNum:
+		if ul := wc.unions[t.name]; ul != nil && len(ul.variants) > 0 && !ul.variants[0].isBase {
+			c.f64Const(ul.variants[0].num)
+			return nil
+		}
+		c.f64Const(0)
+		return nil
+	case wkText:
+		if ul := wc.unions[t.name]; ul != nil && len(ul.variants) > 0 && !ul.variants[0].isBase {
+			c.i64Const(int64(wc.mod.internString(ul.variants[0].lit)))
+			return nil
+		}
+		c.i64Const(int64(wc.mod.internString("")))
+		return nil
+	case wkRec:
+		if lay := wc.records[t.name]; lay != nil {
+			return wc.emitDefaultRecord(c, lay)
+		}
+		c.i32Const(0)
+		return nil
+	case wkUnion:
+		if ul := wc.unions[t.name]; ul != nil && len(ul.variants) > 0 {
+			return wc.emitDefaultUnionBox(c, ul)
+		}
+		c.i32Const(0)
+		return nil
+	case wkList, wkSet:
+		c.i32Const(4)
+		c.call(wc.rt.fnListNew)
+		return nil
+	case wkMap:
+		c.call(wc.rt.fnMapNew)
+		return nil
+	default:
+		c.i32Const(0)
+		return nil
+	}
+}
+
+func (wc *wasmCompiler) emitDefaultUnionBox(c *wasmCodeBuf, ul *wasmUnionLayout) error {
+	v0 := ul.variants[0]
+	boxPtr := wc.allocLocal(wasmI32)
+	c.i32Const(16)
+	c.call(wc.rt.fnAlloc)
+	c.localTee(boxPtr)
+	c.i32Const(v0.tag)
+	c.memOp(opI32Store, 2, 0)
+	c.localGet(boxPtr)
+	switch v0.kind {
+	case wkText:
+		c.i64Const(int64(wc.mod.internString(v0.lit)))
+	case wkNum:
+		c.f64Const(v0.num)
+		c.op(opI64ReinterpretF64)
+	case wkRec:
+		if subLay := wc.records[v0.name]; subLay != nil {
+			if err := wc.emitDefaultRecord(c, subLay); err != nil {
+				return err
+			}
+			c.op(opI64ExtendI32U)
+		} else {
+			c.i64Const(0)
+		}
+	default:
+		c.i64Const(0)
+	}
+	c.memOp(opI64Store, 3, 8)
+	c.localGet(boxPtr)
 	return nil
 }

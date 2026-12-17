@@ -1,5 +1,5 @@
 # expect: TypeError: 'it.index' is not available on grids
 to run_case
-    g = grid width 2 height 2 of 0
+    g = grid 2 2 of number
     xs = loop over g -> it.index
 end

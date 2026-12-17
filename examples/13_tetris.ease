@@ -12,52 +12,52 @@ def sound_event = "none" | "rotated" | "locked" | "line" | "tetris" | "over"
 
 def piece_colors = sequence "#06b6d4", "#eab308", "#a855f7", "#22c55e", "#ef4444", "#3b82f6", "#f97316"
 
-def shape_I = grid of number
+def shape_I = grid 4 4 of number with
     0, 0, 0, 0
     1, 1, 1, 1
     0, 0, 0, 0
     0, 0, 0, 0
 end
 
-def shape_O = grid of number
+def shape_O = grid 2 2 of number with
     2, 2
     2, 2
 end
 
-def shape_T = grid of number
+def shape_T = grid 3 3 of number with
     0, 3, 0
     3, 3, 3
     0, 0, 0
 end
 
-def shape_S = grid of number
+def shape_S = grid 3 3 of number with
     0, 4, 4
     4, 4, 0
     0, 0, 0
 end
 
-def shape_Z = grid of number
+def shape_Z = grid 3 3 of number with
     5, 5, 0
     0, 5, 5
     0, 0, 0
 end
 
-def shape_J = grid of number
+def shape_J = grid 3 3 of number with
     6, 0, 0
     6, 6, 6
     0, 0, 0
 end
 
-def shape_L = grid of number
+def shape_L = grid 3 3 of number with
     0, 0, 7
     7, 7, 7
     0, 0, 0
 end
 
 def tetris_world
-    well       = grid width 10 height 20 of 0
-    shape      = grid width 3 height 3 of 0
-    next_shape = grid width 3 height 3 of 0
+    well       = grid 10 20 of number
+    shape      = grid 3 3 of number
+    next_shape = grid 3 3 of number
     px         = 3
     py         = 0
     score      = 0
@@ -90,7 +90,7 @@ to pick_shape returns grid of number
 end
 
 to spawn_px shape returns number
-    -> floor ((10 - shape.width) / 2)
+    -> floor ((10 - shape.x) / 2)
 end
 
 to key_hit held_keys prev k returns hit_state
@@ -114,8 +114,8 @@ to project_piece well shape px py returns grid of number
 end
 
 to rotate_shape shape returns grid of number
-    if shape.width is 2 -> shape
-    rot = loop over shape -> get shape it.y (shape.width + 1 - it.x)
+    if shape.x is 2 -> shape
+    rot = loop over shape -> get shape it.y (shape.x + 1 - it.x)
     -> rot
 end
 
@@ -151,7 +151,7 @@ to init_world audio returns tetris_world
     s1 = pick_shape
     s2 = pick_shape
     -> tetris_world with
-        well = grid width 10 height 20 of 0
+        well = grid 10 20 of number
         shape = s1
         next_shape = s2
         px = spawn_px s1
@@ -184,7 +184,7 @@ to shift_piece w dx returns tetris_world
 end
 
 to rotate_piece w returns tetris_world
-    if w.shape.width is 2 -> w
+    if w.shape.x is 2 -> w
     rot = rotate_shape w.shape
     kx = sequence 0, -1, 1, -2, 2, 0
     ky = sequence 0, 0, 0, 0, 0, -1
@@ -327,7 +327,7 @@ to draw_game win w
         scene = w.well + (project_piece w.well w.shape w.px w.py)
     end
     screen:draw win (loop over (filter scene where it.value > 0) -> cell_rect it.x it.y (get piece_colors it.value) 1)
-    nx_off = 372 + ((4 - w.next_shape.width) * 11)
+    nx_off = 372 + ((4 - w.next_shape.x) * 11)
     screen:draw win (loop over (filter w.next_shape where it.value > 0) -> screen.box with
         x = nx_off + ((it.x - 1) * 22)
         y = 98 + ((it.y - 1) * 22)
@@ -381,7 +381,7 @@ end
 test "tetris grid algebra: matrix rotation, wall-kick, hadamard collision and line clear"
     r1 = rotate_shape shape_T
     w0 = tetris_world with
-        well = grid width 10 height 20 of 0
+        well = grid 10 20 of number
         shape = r1
         next_shape = shape_T
         px = -1
@@ -392,7 +392,7 @@ test "tetris grid algebra: matrix rotation, wall-kick, hadamard collision and li
     expect w1.px >= 0
     expect w1.last_event is "rotated"
     expect sum w1.shape is sum shape_T
-    well = grid width 10 height 20 of 0
+    well = grid 10 20 of number
     loop over range 1 10
         well = update well it 19 1
         well = update well it 20 2

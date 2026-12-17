@@ -688,10 +688,7 @@ func lspInferExprType(e Expr, sc *lspScopeInfo) string {
 	case *MapExpr:
 		return "map<" + ex.KeyType + "," + ex.ValType + ">"
 	case *GridExpr:
-		if ex.ElemType != "" {
-			return "grid<" + ex.ElemType + ">"
-		}
-		return "grid<" + lspInferExprType(ex.FillExpr, sc) + ">"
+		return "grid<" + ex.ElemType + ">"
 	case *InboxExpr:
 		return "inbox<" + ex.ElemType + ">"
 	case *FieldExpr:
@@ -826,9 +823,9 @@ func lspInferCastExprType(ex *CastExpr, sc *lspScopeInfo) string {
 		return "sequence<map>"
 	case "bytes":
 		return "sequence<number>"
-	case "set", "bag", "sequence":
+	case "set", "bag", "sequence", "grid":
 		t := lspInferExprType(ex.Target, sc)
-		if ex.TypeName != "sequence" {
+		if ex.TypeName != "sequence" && ex.TypeName != "grid" {
 			if _, vT, isMap := unpackMapType(t); isMap && vT != "" {
 				return ex.TypeName + "<" + vT + ">"
 			}
@@ -859,7 +856,7 @@ func lspInferFieldExprType(ex *FieldExpr, sc *lspScopeInfo) string {
 	}
 	recT := lspInferExprType(ex.Target, sc)
 	if kind, _, ok := unpackContainerType(recT); ok && kind == "grid" {
-		if ex.Field == "width" || ex.Field == "height" {
+		if ex.Field == "x" || ex.Field == "y" {
 			return "number"
 		}
 		return ""
@@ -1573,6 +1570,31 @@ func (s *LSPServer) collectImporterRefs(targetPath, symName string) []LSPLocatio
 	return locs
 }
 
+func collectLocalTypeRefExpr(e Expr, name string, nameLen int, add func(line, col, rLen int)) {
+	switch ex := e.(type) {
+	case *CastExpr:
+		if ex.TypeName == name && ex.TypeLine > 0 {
+			add(ex.TypeLine, ex.TypeCol, nameLen)
+		}
+	case *TypeCheckExpr:
+		if ex.TypeName == name {
+			add(ex.Line, ex.Col, nameLen)
+		}
+	case *TypedSequenceExpr:
+		if ex.ElemType == name && ex.TypeLine > 0 {
+			add(ex.TypeLine, ex.TypeCol, nameLen)
+		}
+	case *GridExpr:
+		if ex.ElemType == name && ex.ElemTypeLine > 0 {
+			add(ex.ElemTypeLine, ex.ElemTypeCol, nameLen)
+		}
+	case *InboxExpr:
+		if ex.ElemType == name && ex.TypeLine > 0 {
+			add(ex.TypeLine, ex.TypeCol, nameLen)
+		}
+	}
+}
+
 func collectLocalSymbolRefs(uri string, prog *Program, lines []string, name string, onlyInFn *FuncDecl, includeDecl bool) []LSPLocation {
 	var locs []LSPLocation
 	seen := make(map[string]bool)
@@ -1624,22 +1646,8 @@ func collectLocalSymbolRefs(uri string, prog *Program, lines []string, name stri
 					add(u.Line, u.Col, nameLen)
 				}
 			}
-		case *CastExpr:
-			if ex.TypeName == name && ex.TypeLine > 0 {
-				add(ex.TypeLine, ex.TypeCol, nameLen)
-			}
-		case *TypeCheckExpr:
-			if ex.TypeName == name {
-				add(ex.Line, ex.Col, nameLen)
-			}
-		case *TypedSequenceExpr:
-			if ex.ElemType == name && ex.TypeLine > 0 {
-				add(ex.TypeLine, ex.TypeCol, nameLen)
-			}
-		case *InboxExpr:
-			if ex.ElemType == name && ex.TypeLine > 0 {
-				add(ex.TypeLine, ex.TypeCol, nameLen)
-			}
+		case *CastExpr, *TypeCheckExpr, *TypedSequenceExpr, *GridExpr, *InboxExpr:
+			collectLocalTypeRefExpr(ex, name, nameLen, add)
 		}
 	}
 

@@ -1,7 +1,7 @@
 test "arena 08 hidden verification"
     g = make_scaled_grid 3 3 2 3 1
-    expect g.width is 3
-    expect g.height is 3
+    expect g.x is 3
+    expect g.y is 3
     expect safe_cell g 1 1 is 7
     expect safe_cell g 9 9 is 0
 

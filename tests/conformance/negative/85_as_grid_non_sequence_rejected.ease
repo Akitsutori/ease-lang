@@ -1,0 +1,4 @@
+# expect: TypeError: Cannot convert number to 'grid' with 'as grid'
+to run_case
+    g = 42 as grid 2 2
+end

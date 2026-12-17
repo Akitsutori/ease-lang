@@ -6,7 +6,7 @@ def Tile
 end
 
 to make_checkerboard n returns grid of number
-    base = grid width n height n of 0
+    base = grid n n of number
     res = loop over base -> (it.x + it.y) % 2
     -> res
 end
@@ -27,14 +27,14 @@ to poly_sum items returns number
 end
 
 test "grid literal, fill, get, update, and immutability"
-    g = grid of number
+    g = grid 3 2 of number with
         10, 20, 30
         40, 50, 60
     end
     expect g is grid
     expect g is not sequence
-    expect g.width is 3
-    expect g.height is 2
+    expect g.x is 3
+    expect g.y is 2
     expect size g is 6
     expect get g 1 1 is 10
     expect get g 3 2 is 60
@@ -46,18 +46,18 @@ test "grid literal, fill, get, update, and immutability"
     expect get g 2 2 is 50
 
     cb = make_checkerboard 3
-    expect cb.width is 3
-    expect cb.height is 3
+    expect cb.x is 3
+    expect cb.y is 3
     expect get cb 1 1 is 0
     expect get cb 2 1 is 1
 end
 
 test "grid SIMD arithmetic, quantifiers, filter, swarm, and casts"
-    a = grid of number
+    a = grid 2 2 of number with
         1, 2
         3, 4
     end
-    b = grid of number
+    b = grid 2 2 of number with
         10, 20
         30, 40
     end
@@ -79,21 +79,25 @@ test "grid SIMD arithmetic, quantifiers, filter, swarm, and casts"
 
     sw = swarm over a -> it.value + it.x + it.y
     expect sw is grid
-    expect sw.width is 2
-    expect sw.height is 2
+    expect sw.x is 2
+    expect sw.y is 2
     expect get sw 1 1 is 3
     expect get sw 2 2 is 8
 
     as_b = a as bag
     as_s = a as set
+    as_seq = a as sequence
     expect size as_b is 4
     expect size as_s is 4
+    expect as_seq is (sequence 1, 2, 3, 4)
+    expect (as_seq as grid 2 2) is a
+    expect ((sequence 1, 2) as grid 2 2 or (grid 2 2 of number)) is (grid 2 2 of number)
 end
 
 test "grid of records and polymorphic function narrowing"
     wall = Tile with kind = "wall", hp = 3
     empty_tile = Tile with kind = "empty", hp = 1
-    tiles = grid width 2 height 2 of wall
+    tiles = grid 2 2 of Tile with wall
     tiles2 = update tiles 1 2 empty_tile
     expect (get tiles2 1 1).kind is "wall"
     expect (get tiles2 1 2).kind is "empty"

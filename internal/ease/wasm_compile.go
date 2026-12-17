@@ -1047,18 +1047,7 @@ func (wc *wasmCompiler) walkScopedExpr(e Expr, env map[string]wasmTypeInfo, onEx
 			wc.walkScopedExpr(ex.Index2, env, onExpr) &&
 			wc.walkScopedExpr(ex.Fallback, env, onExpr)
 	case *GridExpr:
-		if !wc.walkScopedExpr(ex.WidthExpr, env, onExpr) ||
-			!wc.walkScopedExpr(ex.HeightExpr, env, onExpr) ||
-			!wc.walkScopedExpr(ex.FillExpr, env, onExpr) {
-			return false
-		}
-		for _, row := range ex.Rows {
-			for _, cell := range row {
-				if !wc.walkScopedExpr(cell, env, onExpr) {
-					return false
-				}
-			}
-		}
+		return wc.walkScopedGridExpr(ex, env, onExpr)
 	case *SequenceExpr:
 		for _, el := range ex.Elements {
 			if !wc.walkScopedExpr(el, env, onExpr) {
@@ -1136,7 +1125,7 @@ func (wc *wasmCompiler) walkScopedExpr(e Expr, env map[string]wasmTypeInfo, onEx
 			}
 		}
 	case *CastExpr:
-		return wc.walkScopedExpr(ex.Target, env, onExpr) && wc.walkScopedExpr(ex.Fallback, env, onExpr)
+		return wc.walkScopedCastExpr(ex, env, onExpr)
 	case *TypeCheckExpr:
 		return wc.walkScopedExpr(ex.Target, env, onExpr)
 	case *InterpStringExpr:
@@ -1167,6 +1156,29 @@ func (wc *wasmCompiler) walkScopedExpr(e Expr, env map[string]wasmTypeInfo, onEx
 		return wc.walkScopedExpr(ex.Body, swEnv, onExpr)
 	}
 	return true
+}
+
+func (wc *wasmCompiler) walkScopedGridExpr(ex *GridExpr, env map[string]wasmTypeInfo, onExpr func(Expr, map[string]wasmTypeInfo) bool) bool {
+	if !wc.walkScopedExpr(ex.XExpr, env, onExpr) ||
+		!wc.walkScopedExpr(ex.YExpr, env, onExpr) ||
+		!wc.walkScopedExpr(ex.FillExpr, env, onExpr) {
+		return false
+	}
+	for _, row := range ex.Rows {
+		for _, cell := range row {
+			if !wc.walkScopedExpr(cell, env, onExpr) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func (wc *wasmCompiler) walkScopedCastExpr(ex *CastExpr, env map[string]wasmTypeInfo, onExpr func(Expr, map[string]wasmTypeInfo) bool) bool {
+	return wc.walkScopedExpr(ex.Target, env, onExpr) &&
+		wc.walkScopedExpr(ex.GridXExpr, env, onExpr) &&
+		wc.walkScopedExpr(ex.GridYExpr, env, onExpr) &&
+		wc.walkScopedExpr(ex.Fallback, env, onExpr)
 }
 
 func (wc *wasmCompiler) guessParamType(fn *FuncDecl, param string) wasmTypeInfo {

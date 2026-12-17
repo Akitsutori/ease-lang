@@ -797,7 +797,7 @@ to start
     end
     empty_seq = sequence of text
     seq = sequence "WARN", "bad"
-    grid_str = grid width 2 height 2 of "42"
+    grid_str = grid 2 2 of text with "42"
 
     v1 = get m "MISSING" as number or 30
     v2 = get m "PORT" as number or 30
@@ -828,7 +828,7 @@ start
 			},
 			{
 				name: "float_grid_coord",
-				src:  "to start\n    g = grid width 2 height 2 of \"10\"\n    say (get g 1.5 1 as number or 0)\nend\nstart\n",
+				src:  "to start\n    g = grid 2 2 of text with \"10\"\n    say (get g 1.5 1 as number or 0)\nend\nstart\n",
 			},
 			{
 				name: "div_zero_index",

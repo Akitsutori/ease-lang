@@ -189,6 +189,34 @@ func (wc *wasmCompiler) encodeRecordEqDesc(elemType wasmTypeInfo) int32 {
 	return int32(wc.mod.allocStaticBytes(buf))
 }
 
+func (wc *wasmCompiler) encodeUnionEqDesc(unionName string) int32 {
+	ul := wc.unions[unionName]
+	if ul == nil || len(ul.variants) == 0 {
+		return 0
+	}
+	buf := make([]byte, 4+len(ul.variants)*4)
+	binary.LittleEndian.PutUint32(buf[0:4], uint32(len(ul.variants)))
+	for i, vr := range ul.variants {
+		var vk uint32
+		switch vr.kind {
+		case wkNum:
+			vk = 0
+		case wkText:
+			vk = 1
+		case wkRec:
+			if rd := wc.encodeRecordEqDesc(wasmTypeInfo{kind: wkRec, name: vr.name}); rd > 0 {
+				vk = uint32(rd)
+			} else {
+				vk = 2
+			}
+		default:
+			vk = 2
+		}
+		binary.LittleEndian.PutUint32(buf[4+i*4:8+i*4], vk)
+	}
+	return int32(wc.mod.allocStaticBytes(buf))
+}
+
 func (wc *wasmCompiler) emitSortSetIfNeeded(c *wasmCodeBuf, lt wasmTypeInfo) {
 	if lt.kind != wkSet {
 		return

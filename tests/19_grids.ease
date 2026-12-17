@@ -6,7 +6,7 @@ def Tile
 end
 
 to make_board w h returns grid of number
-    -> grid width w height h of 0
+    -> grid w h of number
 end
 
 to sum_any items returns number
@@ -27,18 +27,18 @@ end
 test "grid construction, dimensions, get and update"
     g1 = make_board 3 2
     expect g1 is grid
-    expect g1.width is 3
-    expect g1.height is 2
+    expect g1.x is 3
+    expect g1.y is 2
     expect size g1 is 6
     expect get g1 1 1 is 0
     expect get g1 9 9 or -1 is -1
 
-    g2 = grid of number
+    g2 = grid 3 2 of number with
         1, 2, 3
         4, 5, 6
     end
-    expect g2.width is 3
-    expect g2.height is 2
+    expect g2.x is 3
+    expect g2.y is 2
     expect get g2 2 1 is 2
     expect get g2 3 2 is 6
 
@@ -48,7 +48,7 @@ test "grid construction, dimensions, get and update"
 end
 
 test "grid aggregations, SIMD arithmetic, casts, iteration and filter"
-    g = grid of number
+    g = grid 2 2 of number with
         1, 2
         3, 4
     end
@@ -63,8 +63,8 @@ test "grid aggregations, SIMD arithmetic, casts, iteration and filter"
 
     doubled = loop over g -> it.value * 2
     expect doubled is grid
-    expect doubled.width is 2
-    expect doubled.height is 2
+    expect doubled.x is 2
+    expect doubled.y is 2
     expect get doubled 2 2 is 8
 
     diag = filter g where it.x is it.y
@@ -78,14 +78,24 @@ test "grid aggregations, SIMD arithmetic, casts, iteration and filter"
 
     b = g as bag
     s = g as set
+    flat = g as sequence
     expect size b is 4
     expect size s is 4
     expect contains b 2
     expect contains s 2
+    expect flat is (sequence 1, 2, 3, 4)
+
+    reshaped = flat as grid 4 1
+    expect reshaped.x is 4
+    expect reshaped.y is 1
+    expect get reshaped 4 1 is 4
+
+    fb = (sequence 1, 2, 3) as grid 2 2 or (grid 2 2 of number with 9)
+    expect get fb 1 1 is 9
 end
 
 test "polymorphic grid and sequence narrowing"
-    g = grid of number
+    g = grid 2 2 of number with
         1, 2
         3, 4
     end
@@ -96,7 +106,7 @@ end
 
 test "grid of records"
     wall = Tile with kind = "wall", hp = 5
-    board = grid width 2 height 2 of wall
+    board = grid 2 2 of Tile with wall
     t11 = get board 1 1
     expect t11.kind is "wall"
     expect t11.hp is 5

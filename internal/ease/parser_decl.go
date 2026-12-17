@@ -58,10 +58,6 @@ func (p *Parser) collectSignatures(seen map[string]bool, activeStack []string, e
 			if i+1 < len(p.tokens) && p.tokens[i+1].Type == TOK_NEWLINE {
 				blockDepth++
 			}
-		case TOK_GRID_KW:
-			if p.isGridBlockStart(i) {
-				blockDepth++
-			}
 		case TOK_END:
 			if (i == 0 || p.tokens[i-1].Type != TOK_ARROW) && blockDepth > 0 {
 				blockDepth--
@@ -234,22 +230,6 @@ func (p *Parser) isExpectBlockStart(startIdx int) bool {
 		}
 	}
 	return false
-}
-
-func (p *Parser) isGridBlockStart(idx int) bool {
-	if idx+1 >= len(p.tokens) || p.tokens[idx+1].Type != TOK_OF {
-		return false
-	}
-	for k := idx - 1; k >= 0; k-- {
-		tk := p.tokens[k]
-		if tk.Type == TOK_NEWLINE {
-			return true
-		}
-		if tk.Type == TOK_ARROW || tk.Type == TOK_RETURNS || tk.Type == TOK_OF || tk.Type == TOK_AS || tk.Type == TOK_DOT || (tk.Type == TOK_IDENT && tk.Lexeme == "by") {
-			return false
-		}
-	}
-	return true
 }
 
 func (p *Parser) parseProgram() (*Program, error) {

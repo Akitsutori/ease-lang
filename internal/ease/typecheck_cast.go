@@ -285,7 +285,7 @@ func (v *typeValidator) validateTypeTarget(typeName string, line, col int, ctx s
 				return v.checkHashableElemType(k, line, col, "map key", make(map[string]bool))
 			}
 		}
-		for _, p := range []string{"sequence<", "set<", "bag<"} {
+		for _, p := range []string{"sequence<", "set<", "bag<", "grid<"} {
 			if strings.HasPrefix(typeName, p) && strings.HasSuffix(typeName, ">") {
 				inner := typeName[len(p) : len(typeName)-1]
 				if err := v.validateTypeTarget(inner, line, col, ctx, false); err != nil {
@@ -690,6 +690,9 @@ func (v *typeValidator) checkCastExpr(ex *CastExpr) error {
 	if ex.MapKeyType != "" && ex.MapValType != "" {
 		return v.checkCastMapTarget(ex)
 	}
+	if ex.TypeName == "grid" {
+		return v.checkCastGridTarget(ex)
+	}
 	if handled, err := v.checkCastContainerTarget(ex); handled || err != nil {
 		return err
 	}
@@ -716,6 +719,67 @@ func (v *typeValidator) checkCastExpr(ex *CastExpr) error {
 		return v.checkCastFallback(ex)
 	}
 	return v.checkCastScalarOrUnionTarget(ex)
+}
+
+func (v *typeValidator) checkCastGridTarget(ex *CastExpr) error {
+	if err := v.checkGridDimensionExpr(ex.GridXExpr, "x"); err != nil {
+		return err
+	}
+	if err := v.checkGridDimensionExpr(ex.GridYExpr, "y"); err != nil {
+		return err
+	}
+	targetSt := v.inferExprTypeState(ex.Target)
+	if !targetSt.isSequence() {
+		if !hasConcreteTypeInfo(targetSt) && v.exprDependsOnUnspecializedParam(ex.Target) {
+			return nil
+		}
+		got := v.staticConcreteType(targetSt)
+		if got == "" {
+			got = "non-sequence"
+		}
+		return newError(
+			"TypeError",
+			ex.TypeLine,
+			ex.TypeCol,
+			v.source,
+			fmt.Sprintf("Cannot convert %s to 'grid' with 'as grid'", got),
+			"'as grid <x> <y>' requires a sequence.",
+		)
+	}
+	if ex.Fallback != nil {
+		if err := v.checkExpr(ex.Fallback); err != nil {
+			return err
+		}
+		if err := v.checkNotCondition(ex.Fallback); err != nil {
+			return err
+		}
+		fbSt := v.inferExprTypeState(ex.Fallback)
+		if !fbSt.isGrid() {
+			got := v.staticConcreteType(fbSt)
+			if got == "" {
+				got = "incompatible value"
+			}
+			return newError(
+				"TypeError",
+				ex.OrLine,
+				ex.OrCol,
+				v.source,
+				fmt.Sprintf("Fallback for 'as grid' must be a grid, got %s", got),
+				"Provide a fallback grid of matching element type (e.g. 'or (grid w h of number)').",
+			)
+		}
+		if targetSt.listElemType != "" && targetSt.listElemType != "any" && fbSt.listElemType != "" && fbSt.listElemType != "any" && fbSt.listElemType != targetSt.listElemType {
+			return newError(
+				"TypeError",
+				ex.OrLine,
+				ex.OrCol,
+				v.source,
+				fmt.Sprintf("Fallback grid element type mismatch: expected grid of %s, got grid of %s", targetSt.listElemType, fbSt.listElemType),
+				fmt.Sprintf("Use a fallback of type 'grid of %s'.", targetSt.listElemType),
+			)
+		}
+	}
+	return nil
 }
 
 func (v *typeValidator) checkCastMapTarget(ex *CastExpr) error {
@@ -774,6 +838,12 @@ func (v *typeValidator) checkCastContainerTarget(ex *CastExpr) (bool, error) {
 	}
 	targetSt := v.inferExprTypeState(ex.Target)
 	if ex.TypeName == "sequence" {
+		if targetSt.isGrid() || targetSt.isSequence() {
+			return true, nil
+		}
+		if !hasConcreteTypeInfo(targetSt) && v.exprDependsOnUnspecializedParam(ex.Target) {
+			return true, nil
+		}
 		if targetSt.isMap() {
 			return true, newError(
 				"TypeError",
@@ -1049,6 +1119,21 @@ func (v *typeValidator) inferCastExprTypeState(ex *CastExpr) varTypeState {
 			containerKind: ex.TypeName,
 			listElemType:  "any",
 			fromParam:     !hasConcreteTypeInfo(targetSt) && v.exprDependsOnUnspecializedParam(ex.Target),
+		}
+	case "grid":
+		targetSt := v.inferExprTypeState(ex.Target)
+		elem := targetSt.listElemType
+		if elem == "" && ex.Fallback != nil {
+			elem = v.inferExprTypeState(ex.Fallback).listElemType
+		}
+		if elem == "" {
+			elem = "any"
+		}
+		return varTypeState{
+			containerKind:    "grid",
+			listElemType:     elem,
+			listElemVariants: targetSt.listElemVariants,
+			fromParam:        targetSt.fromParam,
 		}
 	case "sequence":
 		targetSt := v.inferExprTypeState(ex.Target)

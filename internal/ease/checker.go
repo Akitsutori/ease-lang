@@ -491,6 +491,9 @@ func buildVarsDetail(ev *Evaluator, exprs []Expr, suffix string, env *Env) strin
 			}
 		case *CastExpr:
 			walk(ex.Target)
+			walk(ex.GridXExpr)
+			walk(ex.GridYExpr)
+			walk(ex.Fallback)
 		case *TypeCheckExpr:
 			walk(ex.Target)
 		case *SequenceExpr:
@@ -503,8 +506,8 @@ func buildVarsDetail(ev *Evaluator, exprs []Expr, suffix string, env *Env) strin
 				walk(ent.Value)
 			}
 		case *GridExpr:
-			walk(ex.WidthExpr)
-			walk(ex.HeightExpr)
+			walk(ex.XExpr)
+			walk(ex.YExpr)
 			walk(ex.FillExpr)
 			for _, row := range ex.Rows {
 				for _, cell := range row {

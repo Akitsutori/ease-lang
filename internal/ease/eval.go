@@ -603,6 +603,54 @@ func defaultValueForUnionOption(opt Value) Value {
 	}
 }
 
+func (ev *Evaluator) defaultValueForTypeName(typeName string, env *Env, line, col int) (Value, error) {
+	switch typeName {
+	case "number":
+		return float64(0), nil
+	case "text":
+		return "", nil
+	}
+	if strings.HasPrefix(typeName, "sequence<") && strings.HasSuffix(typeName, ">") {
+		return NewSequence(typeName[9 : len(typeName)-1]), nil
+	}
+	if strings.HasPrefix(typeName, "set<") && strings.HasSuffix(typeName, ">") {
+		return NewSet(typeName[4 : len(typeName)-1]), nil
+	}
+	if strings.HasPrefix(typeName, "bag<") && strings.HasSuffix(typeName, ">") {
+		return NewBag(typeName[4 : len(typeName)-1]), nil
+	}
+	if strings.HasPrefix(typeName, "map<") && strings.HasSuffix(typeName, ">") {
+		inner := typeName[4 : len(typeName)-1]
+		if k, v, ok := strings.Cut(inner, ","); ok {
+			return NewMap(k, v), nil
+		}
+	}
+	typeVal, ok := lookupTypeInEnv(env, typeName)
+	if !ok {
+		return nil, newError("TypeError", line, col, ev.source, fmt.Sprintf("Unknown grid element type %q", typeName), "Declare the type with 'def' or use 'number'/'text'.")
+	}
+	switch tv := typeVal.(type) {
+	case *RecordValue:
+		if len(tv.Required) > 0 {
+			return nil, newError("TypeError", line, col, ev.source, fmt.Sprintf("Record %q has required fields and cannot be default-filled in 'grid'", typeName), fmt.Sprintf("Provide an explicit fill value: 'grid <x> <y> of %s with <val>'.", typeName))
+		}
+		return instantiateRecordValue(tv), nil
+	case *UnionValue:
+		if len(tv.Values) == 0 {
+			return nil, newError("TypeError", line, col, ev.source, fmt.Sprintf("Union %q has no default value", typeName), fmt.Sprintf("Provide an explicit fill value: 'grid <x> <y> of %s with <val>'.", typeName))
+		}
+		if rec, isRec := tv.Values[0].(*RecordValue); isRec && len(rec.Required) > 0 {
+			return nil, newError("TypeError", line, col, ev.source, fmt.Sprintf("Union %q has required fields on its first variant and cannot be default-filled in 'grid'", typeName), fmt.Sprintf("Provide an explicit fill value: 'grid <x> <y> of %s with <val>'.", typeName))
+		}
+		defVal := defaultValueForUnionOption(tv.Values[0])
+		if defVal == nil {
+			return nil, newError("TypeError", line, col, ev.source, fmt.Sprintf("Type %q has no default value and requires 'with <val>' in 'grid'", typeName), fmt.Sprintf("Provide an explicit fill value: 'grid <x> <y> of %s with <val>'.", typeName))
+		}
+		return defVal, nil
+	}
+	return nil, newError("TypeError", line, col, ev.source, fmt.Sprintf("Type %q has no default value and requires 'with <val>' in 'grid'", typeName), fmt.Sprintf("Provide an explicit fill value: 'grid <x> <y> of %s with <val>'.", typeName))
+}
+
 // EvalProgramWithInput parses and executes `source` with custom stdin/stdout streams.
 func EvalProgramWithInput(source string, in io.Reader, out io.Writer) (Value, error) {
 	return EvalProgramWithTrace(source, in, out, nil)

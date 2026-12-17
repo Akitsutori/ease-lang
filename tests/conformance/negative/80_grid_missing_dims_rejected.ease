@@ -1,0 +1,6 @@
+# expect: SyntaxError: 'grid' requires explicit '<x> <y>' dimensions before 'of <Type>'
+to run_case
+    g = grid of number
+        1, 2
+    end
+end

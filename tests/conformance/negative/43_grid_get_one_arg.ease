@@ -1,5 +1,5 @@
 # expect: TypeError: 'get' on a grid requires two coordinates
 to run_case
-    g = grid width 2 height 2 of 0
+    g = grid 2 2 of number
     v = get g 1
 end

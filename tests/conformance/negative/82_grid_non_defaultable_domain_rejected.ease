@@ -1,0 +1,6 @@
+# expect: TypeError: Type "Cents" has no default value and requires 'with <val>' in 'grid'
+def Cents = number >= 0
+
+to run_case
+    g = grid 2 2 of Cents
+end

@@ -193,7 +193,14 @@ func (wc *wasmCompiler) emitValueEqualityOp(c *wasmCodeBuf, ex *BinaryExpr, lt w
 			c.call(wc.rt.fnGridEqText)
 		case wkNum:
 			c.call(wc.rt.fnGridEqNum)
+		case wkRec:
+			c.i32Const(wc.encodeRecordEqDesc(wasmTypeInfo{kind: wkRec, name: lt.name}))
+			c.call(wc.rt.fnGridEqRec)
+		case wkUnion:
+			c.i32Const(-wc.encodeUnionEqDesc(lt.name))
+			c.call(wc.rt.fnGridEqRec)
 		default:
+			c.i32Const(0)
 			c.call(wc.rt.fnGridEqRec)
 		}
 	case lt.kind == wkSet:

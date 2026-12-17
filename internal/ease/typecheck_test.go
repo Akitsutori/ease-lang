@@ -4273,12 +4273,12 @@ func TestGridAndMapEdgeCasesUnusedSpawnAndSwarmReturn(t *testing.T) {
 	w = a + 1
 	h = b + 1
 	fill = c * 2
-	-> grid width w height h of fill
+	-> grid w h of number with fill
 end
 
 to build_lit_grid a returns grid of number
 	cell = a * 10
-	g = grid of number
+	g = grid 2 2 of number with
 		cell, 1
 		2, 3
 	end
@@ -4340,7 +4340,7 @@ to par_step_direct g returns grid of number
 end
 
 to start
-  g0 = grid width 2 height 2 of 5
+  g0 = grid 2 2 of number with 5
   g1 = par_step_inline g0
   g2 = par_step_block g0
   g3 = par_step_direct g0
@@ -4380,7 +4380,7 @@ start
 	-> res
 end
 to start
-	g1 = par_step (grid width 2 height 2 of "text")
+	g1 = par_step (grid 2 2 of text with "text")
 	say g1
 end
 start
@@ -4400,7 +4400,7 @@ start
 	}{
 		{
 			name: "GridExpr",
-			body: "g = grid width (spawn_helper it) height 1 of 0\n\t-> size g",
+			body: "g = grid (spawn_helper it) 1 of number\n\t-> size g",
 		},
 		{
 			name: "MapExpr",
@@ -4408,11 +4408,11 @@ start
 		},
 		{
 			name: "LookupExpr.Index2",
-			body: "board = grid width 2 height 2 of 0\n\t-> get board 1 (spawn_helper it)",
+			body: "board = grid 2 2 of number\n\t-> get board 1 (spawn_helper it)",
 		},
 		{
 			name: "UpdateExpr.Index2",
-			body: "board = grid width 2 height 2 of 0\n\tb2 = update board 1 (spawn_helper it) 0\n\t-> get b2 1 1",
+			body: "board = grid 2 2 of number\n\tb2 = update board 1 (spawn_helper it) 0\n\t-> get b2 1 1",
 		},
 	}
 	for _, tc := range spawnCases {
@@ -4724,7 +4724,7 @@ to square x returns number -> x * x
 to inc x returns number -> x + 1
 to scale xs returns sequence of number -> xs * 2
 to empty_scores returns map of number by text -> map of number by text
-to make_grid w h returns grid of number -> grid width w height h of 0
+to make_grid w h returns grid of number -> grid w h of number
 to mk_box x y returns Box -> Box with x = x, y = y
 
 step "single-line to"
@@ -4771,6 +4771,92 @@ end
 		t.Run(mc.name, func(t *testing.T) {
 			if _, err := ParseProgram(mc.src); err == nil || !strings.Contains(err.Error(), "SyntaxError") {
 				t.Fatalf("expected SyntaxError for %s, got: %v", mc.name, err)
+			}
+		})
+	}
+}
+
+func TestGridRedesignTypeAndCastCases(t *testing.T) {
+	posCases := []struct {
+		name string
+		src  string
+	}{
+		{
+			name: "defaultable_types_without_with",
+			src: `def Tile
+    kind = "floor" | "wall"
+end
+def Cell = "dead" | "alive"
+def MixedBase = number | text
+def ValOrTile = Tile | number
+to start
+    g1 = grid 2 2 of number
+    g2 = grid 2 2 of text
+    g3 = grid 2 2 of Tile
+    g4 = grid 2 2 of Cell
+    g5 = grid 2 2 of MixedBase
+    g6 = grid 2 2 of ValOrTile
+    g7 = grid 2 2 of sequence of number
+    say "{g1.x}:{g2.y}:{size g3}:{size g4}:{size g5}:{size g6}:{size g7}"
+end
+start
+`,
+		},
+		{
+			name: "explicit_with_for_non_defaultable_and_cast_roundtrip",
+			src: `def Port = number >= 1 and <= 65535
+def Digit = "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9"
+def BoxId = "BX-{Digit: 4}"
+def Money
+    cents = number
+end
+to start
+    g1 = grid 2 2 of Port with 8080
+    g2 = grid 2 2 of BoxId with "BX-1234"
+    g3 = grid 2 2 of Money with (Money with cents = 100)
+    g4 = grid 2 2 of grid of number with (grid 1 1 of number)
+    xs = sequence 1, 2, 3, 4
+    xs2 = xs as sequence
+    g5 = xs2 as grid 2 2
+    xs3 = g5 as sequence
+    g6 = (sequence 1, 2) as grid 2 2 or (grid 2 2 of number)
+    say "{g1.x}:{g2.y}:{size g3}:{size g4}:{size xs3}:{g6.x}"
+end
+start
+`,
+		},
+	}
+	for _, tc := range posCases {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := ParseProgram(tc.src); err != nil {
+				t.Fatalf("%s: unexpected parse/typecheck error: %v", tc.name, err)
+			}
+		})
+	}
+
+	negCases := []struct {
+		name string
+		src  string
+		want string
+	}{
+		{"constrained_num_no_with", "def Port = number >= 1 and <= 65535\nto start\n  g = grid 2 2 of Port\nend\nstart\n", "requires 'with <val>'"},
+		{"text_pattern_no_with", "def Digit = \"0\" | \"1\" | \"2\" | \"3\" | \"4\" | \"5\" | \"6\" | \"7\" | \"8\" | \"9\"\ndef Id = \"BX-{Digit: 4}\"\nto start\n  g = grid 2 2 of Id\nend\nstart\n", "requires 'with <val>'"},
+		{"required_record_no_with", "def Money\n  cents = number\nend\nto start\n  g = grid 2 2 of Money\nend\nstart\n", "requires 'with <val>'"},
+		{"union_first_variant_non_defaultable", "def Port = number >= 1 and <= 65535\ndef MaybePort = Port | \"none\"\nto start\n  g = grid 2 2 of MaybePort\nend\nstart\n", "requires 'with <val>'"},
+		{"nested_grid_no_with", "to start\n  g = grid 2 2 of grid of number\nend\nstart\n", "requires 'with <val>'"},
+		{"static_literal_col_mismatch", "to start\n  g = grid 2 2 of number with\n    1, 2, 3\n    4, 5, 6\n  end\nend\nstart\n", "declares x = 2"},
+		{"static_literal_row_mismatch", "to start\n  g = grid 2 3 of number with\n    1, 2\n    3, 4\n  end\nend\nstart\n", "declares y = 3"},
+		{"as_grid_non_sequence", "to start\n  g = (set 1, 2, 3, 4) as grid 2 2\nend\nstart\n", "requires a sequence"},
+		{"as_grid_fallback_type_mismatch", "to start\n  g = (sequence 1, 2) as grid 2 2 or (grid 2 2 of text)\nend\nstart\n", "Fallback grid element type mismatch"},
+		{"as_grid_chained_as_rejected", "to start\n  xs = sequence 1, 2\n  g = xs as grid 2 2 or (xs as grid 2 2)\nend\nstart\n", "Cannot chain multiple 'as'"},
+		{"as_sequence_on_set_rejected", "to start\n  xs = (set 1, 2) as sequence\nend\nstart\n", "Cannot convert container to 'sequence'"},
+		{"as_sequence_with_or_rejected", "to start\n  g = grid 2 2 of number\n  xs = g as sequence or (sequence 1)\nend\nstart\n", "'or' fallback cannot be used with 'as sequence'"},
+		{"grid_dot_width_hint", "to start\n  g = grid 2 2 of number\n  w = g.width\nend\nstart\n", "Use '<grid>.x' and '<grid>.y' to read grid dimensions."},
+	}
+	for _, tc := range negCases {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := ParseProgram(tc.src); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("%s: expected error containing %q, got: %v", tc.name, tc.want, err)
 			}
 		})
 	}

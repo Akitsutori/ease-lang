@@ -371,11 +371,11 @@ type MapExpr struct {
 
 func (*MapExpr) exprNode() {}
 
-// GridExpr represents `grid width <W> height <H> of <Fill>` or multi-line `grid of <T>\n  r1\nend`.
+// GridExpr represents `grid <x> <y> of <Type> [with <val> | with\n  ...\nend]`.
 type GridExpr struct {
 	posInfo
-	WidthExpr    Expr
-	HeightExpr   Expr
+	XExpr        Expr
+	YExpr        Expr
 	FillExpr     Expr
 	ElemType     string
 	ElemTypeLine int
@@ -410,6 +410,8 @@ type CastExpr struct {
 	TypeName   string
 	MapValType string
 	MapKeyType string
+	GridXExpr  Expr
+	GridYExpr  Expr
 	TypeLine   int
 	TypeCol    int
 	Fallback   Expr

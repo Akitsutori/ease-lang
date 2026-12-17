@@ -989,26 +989,26 @@ func TestWasmRejectsSetAndBagWithCompileError(t *testing.T) {
 func TestWasmGridOperationsAndParity(t *testing.T) {
 	src := `
 def BoardState
-    board = grid width 3 height 2 of ""
+    board = grid 3 2 of text
     score = 0
 end
 
 to start
     st = BoardState
-    say st.board.width
-    say st.board.height
+    say st.board.x
+    say st.board.y
     say size st.board
     say get st.board 2 2
 
-    g = grid of number
+    g = grid 3 2 of number with
         1, 2, 3
         4, 5, 6
     end
     if g is grid
         say "g_is_grid"
     end
-    say g.width
-    say g.height
+    say g.x
+    say g.y
     say size g
     say count g 5
     if contains g 4
@@ -1037,8 +1037,8 @@ to start
     if mapped is grid
         say "mapped_is_grid"
     end
-    say mapped.width
-    say mapped.height
+    say mapped.x
+    say mapped.y
     say get mapped 3 2
 
     diag = filter g where it.x is it.y
@@ -1057,7 +1057,7 @@ to start
         say "none_gt_10"
     end
 
-    g_same = grid of number
+    g_same = grid 3 2 of number with
         1, 2, 3
         4, 5, 6
     end
@@ -1095,7 +1095,7 @@ start
 	t.Run("panic_on_float_coords_even_with_or", func(t *testing.T) {
 		panicSrc := `
 to start
-    g = grid width 2 height 2 of 7
+    g = grid 2 2 of number with 7
     say get g 1.5 1 or -1
 end
 start
@@ -1113,8 +1113,8 @@ start
 	t.Run("panic_on_dimension_mismatch", func(t *testing.T) {
 		panicSrc := `
 to start
-    a = grid width 2 height 2 of 1
-    b = grid width 3 height 2 of 2
+    a = grid 2 2 of number with 1
+    b = grid 3 2 of number with 2
     c = a + b
     say size c
 end

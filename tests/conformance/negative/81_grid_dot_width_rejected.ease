@@ -1,0 +1,5 @@
+# expect: TypeError: Grid has no field '.width'
+to run_case
+    g = grid 2 2 of number
+    w = g.width
+end

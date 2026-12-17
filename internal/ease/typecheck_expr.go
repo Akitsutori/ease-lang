@@ -912,12 +912,15 @@ func (v *typeValidator) exprDependsOnUnspecializedParam(e Expr) bool {
 	case *MatchExpr:
 		return v.exprDependsOnUnspecializedParam(ex.Target)
 	case *CastExpr:
+		if v.exprDependsOnUnspecializedParam(ex.GridXExpr) || v.exprDependsOnUnspecializedParam(ex.GridYExpr) {
+			return true
+		}
 		if ex.TypeName == "json" || ex.TypeName == "csv" || ex.TypeName == "bytes" || ex.MapKeyType != "" {
 			return false
 		}
 		return v.exprDependsOnUnspecializedParam(ex.Target)
 	case *GridExpr:
-		if v.exprDependsOnUnspecializedParam(ex.WidthExpr) || v.exprDependsOnUnspecializedParam(ex.HeightExpr) || v.exprDependsOnUnspecializedParam(ex.FillExpr) {
+		if v.exprDependsOnUnspecializedParam(ex.XExpr) || v.exprDependsOnUnspecializedParam(ex.YExpr) || v.exprDependsOnUnspecializedParam(ex.FillExpr) {
 			return true
 		}
 		for _, row := range ex.Rows {
