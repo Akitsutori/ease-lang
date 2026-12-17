@@ -745,94 +745,17 @@ func (ev *Evaluator) castValue(e *CastExpr, targetVal Value, env *Env) (Value, e
 			return ev.parseCSVText(s, "CSV text", line, col)
 		}
 		return ev.formatCSVValue(targetVal, env, line, col)
-	case "set":
-		switch c := targetVal.(type) {
-		case *SetValue:
-			return c, nil
-		case *SequenceValue:
-			return NewSet(c.ElemType, c.ToSlice()...), nil
-		case *BagValue:
-			res := NewSet(c.ElemType)
-			for _, ent := range c.ToSortedEntries() {
-				res = res.Include(ent.Value)
-			}
-			return res, nil
-		case *GridValue:
-			if bad := c.firstNonHashable(); bad != nil {
-				return nil, newError("TypeError", line, col, ev.source, fmt.Sprintf("Cannot convert grid of %s to 'set'; value %s is not hashable", c.ElemType, FormatValue(bad)), "Only text, number, unions, sequences/sets/bags of hashables, and immutable def-records without inbox/map fields can be extracted with 'as set'.")
-			}
-			return c.ToSet(), nil
-		case *MapValue:
-			if bad := firstNonHashableMapValue(c); bad != nil {
-				return nil, newError("TypeError", line, col, ev.source, fmt.Sprintf("Cannot convert map of %s to 'set'; value %s is not hashable", c.ValType, FormatValue(bad)), "Only text, number, unions, sequences/sets/bags of hashables, and immutable def-records without inbox/map fields can be extracted with 'as set'.")
-			}
-			res := NewSet(c.ValType)
-			c.ForEachSorted(func(_, val Value) bool {
-				res = res.Include(val)
-				return true
-			})
-			return res, nil
-		default:
-			return nil, newError("TypeError", line, col, ev.source, fmt.Sprintf("Cannot convert %s with 'as set'", TypeName(targetVal)), "'as set' requires a sequence, set, bag, or map (map values).")
-		}
-	case "bag":
-		switch c := targetVal.(type) {
-		case *BagValue:
-			return c, nil
-		case *SequenceValue:
-			return NewBag(c.ElemType, c.ToSlice()...), nil
-		case *SetValue:
-			return NewBag(c.ElemType, c.ToSortedSlice()...), nil
-		case *GridValue:
-			if bad := c.firstNonHashable(); bad != nil {
-				return nil, newError("TypeError", line, col, ev.source, fmt.Sprintf("Cannot convert grid of %s to 'bag'; value %s is not hashable", c.ElemType, FormatValue(bad)), "Only text, number, unions, sequences/sets/bags of hashables, and immutable def-records without inbox/map fields can be extracted with 'as bag'.")
-			}
-			return c.ToBag(), nil
-		case *MapValue:
-			if bad := firstNonHashableMapValue(c); bad != nil {
-				return nil, newError("TypeError", line, col, ev.source, fmt.Sprintf("Cannot convert map of %s to 'bag'; value %s is not hashable", c.ValType, FormatValue(bad)), "Only text, number, unions, sequences/sets/bags of hashables, and immutable def-records without inbox/map fields can be extracted with 'as bag'.")
-			}
-			return c.Values(), nil
-		default:
-			return nil, newError("TypeError", line, col, ev.source, fmt.Sprintf("Cannot convert %s with 'as bag'", TypeName(targetVal)), "'as bag' requires a sequence, set, bag, or map (map values).")
-		}
+	case "set", "bag":
+		return ev.castToSetOrBag(e.TypeName, targetVal, line, col)
 	case "sequence":
 		return ev.castToSequence(targetVal, line, col)
 	}
 
 	if strings.HasPrefix(e.TypeName, "set<") && strings.HasSuffix(e.TypeName, ">") {
-		elemType := e.TypeName[4 : len(e.TypeName)-1]
-		baseCast := *e
-		baseCast.TypeName = "set"
-		resVal, err := ev.castValue(&baseCast, targetVal, env)
-		if err != nil {
-			return nil, err
-		}
-		sv := resVal.(*SetValue)
-		for _, item := range sv.ToSortedSlice() {
-			if !matchesListElemType(item, elemType, env) {
-				return nil, newError("TypeError", line, col, ev.source, fmt.Sprintf("Cannot convert element %s to %q in 'as set of %s'", FormatValue(item), elemType, elemType), fmt.Sprintf("All elements must match %s.", elemType))
-			}
-		}
-		sv.ElemType = elemType
-		return sv, nil
+		return ev.castTypedSetOrBag("set", e.TypeName[4:len(e.TypeName)-1], e, targetVal, env)
 	}
 	if strings.HasPrefix(e.TypeName, "bag<") && strings.HasSuffix(e.TypeName, ">") {
-		elemType := e.TypeName[4 : len(e.TypeName)-1]
-		baseCast := *e
-		baseCast.TypeName = "bag"
-		resVal, err := ev.castValue(&baseCast, targetVal, env)
-		if err != nil {
-			return nil, err
-		}
-		bv := resVal.(*BagValue)
-		for _, ent := range bv.ToSortedEntries() {
-			if !matchesListElemType(ent.Value, elemType, env) {
-				return nil, newError("TypeError", line, col, ev.source, fmt.Sprintf("Cannot convert element %s to %q in 'as bag of %s'", FormatValue(ent.Value), elemType, elemType), fmt.Sprintf("All elements must match %s.", elemType))
-			}
-		}
-		bv.ElemType = elemType
-		return bv, nil
+		return ev.castTypedSetOrBag("bag", e.TypeName[4:len(e.TypeName)-1], e, targetVal, env)
 	}
 
 	if e.MapKeyType != "" && e.MapValType != "" {
@@ -912,102 +835,177 @@ func (ev *Evaluator) evalCastScalar(targetVal Value, targetType string, line, co
 	}
 }
 
-func (ev *Evaluator) evalCastNamed(targetVal Value, targetType string, line, col int, env *Env) (Value, error) {
-	switch targetType {
+func (ev *Evaluator) castToSetOrBag(kind string, targetVal Value, line, col int) (Value, error) {
+	hashHint := fmt.Sprintf("Only text, number, unions, sequences/sets/bags of hashables, and immutable def-records without inbox/map fields can be extracted with 'as %s'.", kind)
+	switch c := targetVal.(type) {
+	case *SetValue:
+		if kind == "set" {
+			return c, nil
+		}
+		return NewBag(c.ElemType, c.ToSortedSlice()...), nil
+	case *BagValue:
+		if kind == "bag" {
+			return c, nil
+		}
+		res := NewSet(c.ElemType)
+		for _, ent := range c.ToSortedEntries() {
+			res = res.Include(ent.Value)
+		}
+		return res, nil
+	case *SequenceValue:
+		return newContainerOfKind(kind, c.ElemType, c.ToSlice()...), nil
+	case *GridValue:
+		if bad := c.firstNonHashable(); bad != nil {
+			return nil, newError("TypeError", line, col, ev.source, fmt.Sprintf("Cannot convert grid of %s to '%s'; value %s is not hashable", c.ElemType, kind, FormatValue(bad)), hashHint)
+		}
+		if kind == "set" {
+			return c.ToSet(), nil
+		}
+		return c.ToBag(), nil
+	case *MapValue:
+		if bad := firstNonHashableMapValue(c); bad != nil {
+			return nil, newError("TypeError", line, col, ev.source, fmt.Sprintf("Cannot convert map of %s to '%s'; value %s is not hashable", c.ValType, kind, FormatValue(bad)), hashHint)
+		}
+		if kind == "bag" {
+			return c.Values(), nil
+		}
+		res := NewSet(c.ValType)
+		c.ForEachSorted(func(_, val Value) bool {
+			res = res.Include(val)
+			return true
+		})
+		return res, nil
 	default:
-		protoVal, ok := lookupTypeInEnv(env, targetType)
-		if !ok {
-			return nil, newError(
-				"TypeError",
-				line,
-				col,
-				ev.source,
-				fmt.Sprintf("Unknown type %q after 'as'", targetType),
-				"Only built-in types (text, number) or a previously defined/imported 'def' blueprint are allowed after 'as'.",
-			)
-		}
-
-		if union, isUnion := protoVal.(*UnionValue); isUnion {
-			coerced, cErr := castScalarToUnion(targetVal, union, env, targetType)
-			if cErr != nil {
-				allowed := formatUnionOptions(union.Values)
-				msg := fmt.Sprintf("Value %s is not valid for union %q", FormatValue(targetVal), targetType)
-				if _, isMap := targetVal.(*RawMapValue); isMap {
-					msg = fmt.Sprintf("Value %s is not valid for union %q (%s)", FormatValue(targetVal), targetType, cErr.Error())
-				}
-				return nil, newError(
-					"TypeError",
-					line,
-					col,
-					ev.source,
-					msg,
-					fmt.Sprintf("Allowed values for %s: %s.", targetType, strings.Join(allowed, ", ")),
-				)
-			}
-			return coerced, nil
-		}
-
-		proto, isRec := protoVal.(*RecordValue)
-		if !isRec || !proto.IsPrototype {
-			return nil, newError(
-				"TypeError",
-				line,
-				col,
-				ev.source,
-				fmt.Sprintf("%q is not a 'def' blueprint or built-in type", targetType),
-				"Only built-in types (text, number) or a 'def' blueprint can be used after 'as'.",
-			)
-		}
-
-		if rec, already := targetVal.(*RecordValue); already {
-			if rec.TypeName == targetType {
-				return rec, nil
-			}
-			return nil, newError(
-				"TypeError",
-				line,
-				col,
-				ev.source,
-				fmt.Sprintf("Cannot validate record %q as %q", rec.TypeName, targetType),
-				fmt.Sprintf("Expected a map from '<text> as json' or a %s record matching 'def %s'.", targetType, targetType),
-			)
-		}
-
-		mv, isMap := targetVal.(*RawMapValue)
-		if !isMap {
-			if _, isStr := targetVal.(string); isStr {
-				return nil, newError(
-					"TypeError",
-					line,
-					col,
-					ev.source,
-					fmt.Sprintf("Cannot validate text as %s: expected structured map or %s record", targetType, targetType),
-					fmt.Sprintf("Parse JSON text first ('data = raw as json'), then validate with 'data as %s'.", targetType),
-				)
-			}
-			return nil, newError(
-				"TypeError",
-				line,
-				col,
-				ev.source,
-				fmt.Sprintf("Cannot validate %s as %s: expected structured map or %s record", TypeName(targetVal), targetType, targetType),
-				fmt.Sprintf("Expected a map from '<text> as json' or a %s record matching 'def %s'.", targetType, targetType),
-			)
-		}
-
-		mapped, mapErr := mapToRecord(mv.Fields, proto, env, targetType, mv.FromCSV)
-		if mapErr != nil {
-			return nil, newError(
-				"TypeError",
-				line,
-				col,
-				ev.source,
-				mapErr.Error(),
-				fmt.Sprintf("Ensure all fields declared in 'def %s' are present with matching types and valid union values.", targetType),
-			)
-		}
-		return mapped, nil
+		return nil, newError("TypeError", line, col, ev.source, fmt.Sprintf("Cannot convert %s with 'as %s'", TypeName(targetVal), kind), fmt.Sprintf("'as %s' requires a sequence, set, bag, or map (map values).", kind))
 	}
+}
+
+func (ev *Evaluator) castTypedSetOrBag(kind, elemType string, e *CastExpr, targetVal Value, env *Env) (Value, error) {
+	baseCast := *e
+	baseCast.TypeName = kind
+	resVal, err := ev.castValue(&baseCast, targetVal, env)
+	if err != nil {
+		return nil, err
+	}
+	checkElem := func(item Value) error {
+		if !matchesListElemType(item, elemType, env) {
+			return newError("TypeError", e.Line, e.Col, ev.source, fmt.Sprintf("Cannot convert element %s to %q in 'as %s of %s'", FormatValue(item), elemType, kind, elemType), fmt.Sprintf("All elements must match %s.", elemType))
+		}
+		return nil
+	}
+	if kind == "set" {
+		sv := resVal.(*SetValue)
+		for _, item := range sv.ToSortedSlice() {
+			if err := checkElem(item); err != nil {
+				return nil, err
+			}
+		}
+		sv.ElemType = elemType
+		return sv, nil
+	}
+	bv := resVal.(*BagValue)
+	for _, ent := range bv.ToSortedEntries() {
+		if err := checkElem(ent.Value); err != nil {
+			return nil, err
+		}
+	}
+	bv.ElemType = elemType
+	return bv, nil
+}
+
+func (ev *Evaluator) evalCastNamed(targetVal Value, targetType string, line, col int, env *Env) (Value, error) {
+	protoVal, ok := lookupTypeInEnv(env, targetType)
+	if !ok {
+		return nil, newError(
+			"TypeError",
+			line,
+			col,
+			ev.source,
+			fmt.Sprintf("Unknown type %q after 'as'", targetType),
+			"Only built-in types (text, number) or a previously defined/imported 'def' blueprint are allowed after 'as'.",
+		)
+	}
+
+	if union, isUnion := protoVal.(*UnionValue); isUnion {
+		coerced, cErr := castScalarToUnion(targetVal, union, env, targetType)
+		if cErr != nil {
+			allowed := formatUnionOptions(union.Values)
+			msg := fmt.Sprintf("Value %s is not valid for union %q", FormatValue(targetVal), targetType)
+			if _, isMap := targetVal.(*RawMapValue); isMap {
+				msg = fmt.Sprintf("Value %s is not valid for union %q (%s)", FormatValue(targetVal), targetType, cErr.Error())
+			}
+			return nil, newError(
+				"TypeError",
+				line,
+				col,
+				ev.source,
+				msg,
+				fmt.Sprintf("Allowed values for %s: %s.", targetType, strings.Join(allowed, ", ")),
+			)
+		}
+		return coerced, nil
+	}
+
+	proto, isRec := protoVal.(*RecordValue)
+	if !isRec || !proto.IsPrototype {
+		return nil, newError(
+			"TypeError",
+			line,
+			col,
+			ev.source,
+			fmt.Sprintf("%q is not a 'def' blueprint or built-in type", targetType),
+			"Only built-in types (text, number) or a 'def' blueprint can be used after 'as'.",
+		)
+	}
+
+	if rec, already := targetVal.(*RecordValue); already {
+		if rec.TypeName == targetType {
+			return rec, nil
+		}
+		return nil, newError(
+			"TypeError",
+			line,
+			col,
+			ev.source,
+			fmt.Sprintf("Cannot validate record %q as %q", rec.TypeName, targetType),
+			fmt.Sprintf("Expected a map from '<text> as json' or a %s record matching 'def %s'.", targetType, targetType),
+		)
+	}
+
+	mv, isMap := targetVal.(*RawMapValue)
+	if !isMap {
+		if _, isStr := targetVal.(string); isStr {
+			return nil, newError(
+				"TypeError",
+				line,
+				col,
+				ev.source,
+				fmt.Sprintf("Cannot validate text as %s: expected structured map or %s record", targetType, targetType),
+				fmt.Sprintf("Parse JSON text first ('data = raw as json'), then validate with 'data as %s'.", targetType),
+			)
+		}
+		return nil, newError(
+			"TypeError",
+			line,
+			col,
+			ev.source,
+			fmt.Sprintf("Cannot validate %s as %s: expected structured map or %s record", TypeName(targetVal), targetType, targetType),
+			fmt.Sprintf("Expected a map from '<text> as json' or a %s record matching 'def %s'.", targetType, targetType),
+		)
+	}
+
+	mapped, mapErr := mapToRecord(mv.Fields, proto, env, targetType, mv.FromCSV)
+	if mapErr != nil {
+		return nil, newError(
+			"TypeError",
+			line,
+			col,
+			ev.source,
+			mapErr.Error(),
+			fmt.Sprintf("Ensure all fields declared in 'def %s' are present with matching types and valid union values.", targetType),
+		)
+	}
+	return mapped, nil
 }
 
 func mapToRecord(rawMap map[string]Value, proto *RecordValue, env *Env, path string, fromCSV bool) (*RecordValue, error) {

@@ -249,19 +249,82 @@ func locationFromPos(uri string, lines []string, line, col, runeLen int) LSPLoca
 }
 
 type lspScopeInfo struct {
-	enclosingFn *FuncDecl
-	params      map[string]posInfo
-	vars        map[string]posInfo
-	varTypes    map[string]string
-	consts      map[string]bool
-	itHasIndex  bool
-	itMapKey    string
-	itMapVal    string
-	itGridElem  string
-	defs        map[string]*DefDecl
-	unions      map[string]*UnionDecl
-	funcs       map[string]*FuncDecl
-	imports     map[string]*ImportDecl
+	enclosingFn  *FuncDecl
+	params       map[string]posInfo
+	vars         map[string]posInfo
+	varTypes     map[string]string
+	consts       map[string]bool
+	itHasIndex   bool
+	itMapKey     string
+	itMapVal     string
+	itGridElem   string
+	defs         map[string]*DefDecl
+	unions       map[string]*UnionDecl
+	funcs        map[string]*FuncDecl
+	imports      map[string]*ImportDecl
+	moduleScopes map[string]*lspScopeInfo
+}
+
+func (sc *lspScopeInfo) moduleScope(alias string, imp *ImportDecl) *lspScopeInfo {
+	if sc == nil || imp == nil || imp.ModuleProg == nil {
+		return nil
+	}
+	if sc.moduleScopes == nil {
+		sc.moduleScopes = make(map[string]*lspScopeInfo)
+	}
+	if cached, ok := sc.moduleScopes[alias]; ok {
+		return cached
+	}
+	modSc := collectLSPScope(imp.ModuleProg, len(splitLinesNormalized(imp.ModuleSource))+1)
+	sc.moduleScopes[alias] = modSc
+	return modSc
+}
+
+func (sc *lspScopeInfo) bindItFromExpr(target Expr, forceIndexed bool) {
+	if target == nil {
+		return
+	}
+	if call, isCall := target.(*CallExpr); isCall && call.Module == "" && call.Callee == "range" {
+		sc.varTypes["it"] = "number"
+		sc.itHasIndex = true
+		return
+	}
+	srcT := lspInferExprType(target, sc)
+	if kT, vT, isMap := unpackMapType(srcT); isMap {
+		sc.itMapKey = kT
+		sc.itMapVal = vT
+		sc.itGridElem = ""
+		sc.itHasIndex = false
+		delete(sc.varTypes, "it")
+		return
+	}
+	sc.itMapKey = ""
+	sc.itMapVal = ""
+	sc.itGridElem = ""
+	kind, elem, ok := unpackContainerType(srcT)
+	if !ok {
+		if forceIndexed {
+			sc.itHasIndex = true
+		}
+		return
+	}
+	if kind == "grid" {
+		if elem == "" {
+			elem = "any"
+		}
+		sc.itGridElem = elem
+		sc.itHasIndex = false
+		delete(sc.varTypes, "it")
+		return
+	}
+	if elem != "" && elem != "any" {
+		sc.varTypes["it"] = elem
+	}
+	if forceIndexed {
+		sc.itHasIndex = true
+	} else {
+		sc.itHasIndex = kind != "set" && kind != "bag"
+	}
 }
 
 func unpackMapType(t string) (keyType, valType string, ok bool) {
@@ -381,59 +444,13 @@ func collectLSPScope(prog *Program, cursorLine int) *lspScopeInfo {
 			collectVarsFromStmts(chk.Body, sc, cursorLine, true)
 		}
 	}
-	setItFromContainer := func(target Expr, forceIndexed bool) {
-		if target == nil {
-			return
-		}
-		if call, isCall := target.(*CallExpr); isCall && call.Module == "" && call.Callee == "range" {
-			sc.varTypes["it"] = "number"
-			sc.itHasIndex = true
-			return
-		}
-		srcT := lspInferExprType(target, sc)
-		if kT, vT, isMap := unpackMapType(srcT); isMap {
-			sc.itMapKey = kT
-			sc.itMapVal = vT
-			sc.itGridElem = ""
-			sc.itHasIndex = false
-			delete(sc.varTypes, "it")
-			return
-		}
-		sc.itMapKey = ""
-		sc.itMapVal = ""
-		sc.itGridElem = ""
-		kind, elem, ok := unpackContainerType(srcT)
-		if !ok {
-			if forceIndexed {
-				sc.itHasIndex = true
-			}
-			return
-		}
-		if kind == "grid" {
-			if elem == "" {
-				elem = "any"
-			}
-			sc.itGridElem = elem
-			sc.itHasIndex = false
-			delete(sc.varTypes, "it")
-			return
-		}
-		if elem != "" && elem != "any" {
-			sc.varTypes["it"] = elem
-		}
-		if forceIndexed {
-			sc.itHasIndex = true
-		} else {
-			sc.itHasIndex = kind != "set" && kind != "bag"
-		}
-	}
-	collectItBindingsInStmts(prog.Body, cursorLine, setItFromContainer)
+	collectItBindingsInStmts(prog.Body, cursorLine, sc.bindItFromExpr)
 	if bestFn != nil {
-		collectItBindingsInStmts(bestFn.Body, cursorLine, setItFromContainer)
+		collectItBindingsInStmts(bestFn.Body, cursorLine, sc.bindItFromExpr)
 	}
 	for _, chk := range prog.Checks {
 		if chk.Line <= cursorLine && cursorLine <= stmtsMaxLine(chk.Body, chk.Line)+1 {
-			collectItBindingsInStmts(chk.Body, cursorLine, setItFromContainer)
+			collectItBindingsInStmts(chk.Body, cursorLine, sc.bindItFromExpr)
 		}
 	}
 	return sc
@@ -851,7 +868,7 @@ func lspInferFieldExprType(ex *FieldExpr, sc *lspScopeInfo) string {
 			}
 		}
 		if imp, isImp := sc.imports[id.Name]; isImp && imp.ModuleProg != nil {
-			return lspInferModuleFieldType(id.Name, imp, ex.Field)
+			return lspInferModuleFieldType(id.Name, imp, ex.Field, sc)
 		}
 	}
 	recT := lspInferExprType(ex.Target, sc)
@@ -908,7 +925,7 @@ func lspInferItFieldType(field string, sc *lspScopeInfo) (string, bool) {
 	return "", false
 }
 
-func lspInferModuleFieldType(modName string, imp *ImportDecl, field string) string {
+func lspInferModuleFieldType(modName string, imp *ImportDecl, field string, sc *lspScopeInfo) string {
 	for _, d := range imp.ModuleProg.Defs {
 		if d.Name == field {
 			return modName + "." + field
@@ -921,7 +938,7 @@ func lspInferModuleFieldType(modName string, imp *ImportDecl, field string) stri
 	}
 	for _, st := range imp.ModuleProg.Body {
 		if cs, isConst := st.(*ConstDeclStmt); isConst && cs.Name == field {
-			modSc := collectLSPScope(imp.ModuleProg, len(splitLinesNormalized(imp.ModuleSource))+1)
+			modSc := sc.moduleScope(modName, imp)
 			return qualifyModuleTypeName(modName, imp, lspInferExprType(cs.Value, modSc))
 		}
 	}
@@ -940,7 +957,7 @@ func lspInferRecordFieldType(recT, field string, sc *lspScopeInfo) string {
 		if f.Default != nil {
 			var ft string
 			if imp != nil && imp.ModuleProg != nil {
-				modSc := collectLSPScope(imp.ModuleProg, len(splitLinesNormalized(imp.ModuleSource))+1)
+				modSc := sc.moduleScope(modAlias, imp)
 				ft = qualifyModuleTypeName(modAlias, imp, lspInferExprType(f.Default, modSc))
 			} else {
 				ft = lspInferExprType(f.Default, sc)
@@ -1165,17 +1182,9 @@ func (s *LSPServer) definitionForURI(uri string, pos LSPPosition) []LSPLocation 
 	// 2. Qualified symbol: `mod:fn` or `mod.Rec` or `rec.field`.
 	if tok.qualLeft != "" {
 		if imp, isImp := sc.imports[tok.qualLeft]; isImp {
-			if imp.IsFileImport {
-				targetURI := s.resolveTargetURI(uri, imp.Path)
-				tProg, _, tLines, tOk := s.resolveProgramWithFallback(targetURI)
-				if !tOk && imp.ModuleProg != nil {
-					tProg = imp.ModuleProg
-					tLines = splitLinesNormalized(imp.ModuleSource)
-				}
-				if tProg != nil {
-					if loc, hit := findDeclLocation(targetURI, tProg, tLines, tok.word); hit {
-						return []LSPLocation{loc}
-					}
+			if targetURI, tProg, tLines, ok := s.resolveImportedModule(uri, imp); ok {
+				if loc, hit := findDeclLocation(targetURI, tProg, tLines, tok.word); hit {
+					return []LSPLocation{loc}
 				}
 			}
 			return []LSPLocation{}
@@ -1251,18 +1260,25 @@ func findDeclLocation(uri string, prog *Program, lines []string, name string) (L
 	return LSPLocation{}, false
 }
 
+func (s *LSPServer) resolveImportedModule(baseURI string, imp *ImportDecl) (targetURI string, tProg *Program, tLines []string, ok bool) {
+	if imp == nil || !imp.IsFileImport {
+		return "", nil, nil, false
+	}
+	targetURI = s.resolveTargetURI(baseURI, imp.Path)
+	tProg, _, tLines, tOk := s.resolveProgramWithFallback(targetURI)
+	if !tOk && imp.ModuleProg != nil {
+		tProg = imp.ModuleProg
+		tLines = splitLinesNormalized(imp.ModuleSource)
+	}
+	return targetURI, tProg, tLines, tProg != nil
+}
+
 func (s *LSPServer) findFieldLocation(uri string, lines []string, sc *lspScopeInfo, recType, fieldName string) (LSPLocation, bool) {
 	if dot := strings.IndexByte(recType, '.'); dot > 0 {
 		modAlias := recType[:dot]
 		defName := recType[dot+1:]
-		if imp, ok := sc.imports[modAlias]; ok && imp.IsFileImport {
-			targetURI := s.resolveTargetURI(uri, imp.Path)
-			tProg, _, tLines, tOk := s.resolveProgramWithFallback(targetURI)
-			if !tOk && imp.ModuleProg != nil {
-				tProg = imp.ModuleProg
-				tLines = splitLinesNormalized(imp.ModuleSource)
-			}
-			if tProg != nil {
+		if imp, ok := sc.imports[modAlias]; ok {
+			if targetURI, tProg, tLines, ok := s.resolveImportedModule(uri, imp); ok {
 				for _, d := range tProg.Defs {
 					if d.Name == defName {
 						for _, f := range d.Fields {

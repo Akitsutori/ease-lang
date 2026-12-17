@@ -72,165 +72,147 @@ func walkCheckGuardStmt(s *CheckGuardStmt, onStmt func(Stmt) bool, onExpr func(E
 // walkExpr visits e and all of its child expressions and statements in pre-order.
 // Returning false from onStmt or onExpr stops the walk immediately.
 func walkExpr(e Expr, onStmt func(Stmt) bool, onExpr func(Expr) bool) bool {
+	if onExpr == nil {
+		return walkExprCtrl(e, onStmt, nil)
+	}
+	return walkExprCtrl(e, onStmt, func(ex Expr) (bool, bool) {
+		ok := onExpr(ex)
+		return ok, ok
+	})
+}
+
+// walkExprCtrl visits e and its children in pre-order.
+// onExpr returns (descend, cont): descend=false skips e's children; cont=false stops the walk.
+func walkExprCtrl(e Expr, onStmt func(Stmt) bool, onExpr func(Expr) (descend, cont bool)) bool {
 	if e == nil {
 		return true
 	}
-	if onExpr != nil && !onExpr(e) {
-		return false
+	if onExpr != nil {
+		descend, cont := onExpr(e)
+		if !cont {
+			return false
+		}
+		if !descend {
+			return true
+		}
 	}
+	var wrap func(Expr) bool
+	if onExpr != nil {
+		return walkExprChildren(e, onStmt, onExpr)
+	}
+	_ = wrap
+	return walkExprChildren(e, onStmt, nil)
+}
+
+func walkExprChildren(e Expr, onStmt func(Stmt) bool, onExpr func(Expr) (bool, bool)) bool {
+	walk := func(sub Expr) bool { return walkExprCtrl(sub, onStmt, onExpr) }
 	switch ex := e.(type) {
 	case *UnaryExpr:
-		return walkExpr(ex.Right, onStmt, onExpr)
+		return walk(ex.Right)
 	case *BinaryExpr:
-		return walkExpr(ex.Left, onStmt, onExpr) && walkExpr(ex.Right, onStmt, onExpr)
+		return walk(ex.Left) && walk(ex.Right)
 	case *TypeCheckExpr:
-		return walkExpr(ex.Target, onStmt, onExpr)
+		return walk(ex.Target)
 	case *CastExpr:
-		return walkExpr(ex.Target, onStmt, onExpr) &&
-			walkExpr(ex.GridXExpr, onStmt, onExpr) &&
-			walkExpr(ex.GridYExpr, onStmt, onExpr) &&
-			walkExpr(ex.Fallback, onStmt, onExpr)
+		return walk(ex.Target) && walk(ex.GridXExpr) && walk(ex.GridYExpr) && walk(ex.Fallback)
 	case *FieldExpr:
-		return walkExpr(ex.Target, onStmt, onExpr)
+		return walk(ex.Target)
 	case *ProjectExpr:
-		return walkExpr(ex.Source, onStmt, onExpr) && walkExpr(ex.Body, onStmt, onExpr)
+		return walk(ex.Source) && walk(ex.Body)
 	case *QuantifierExpr:
-		return walkExpr(ex.Source, onStmt, onExpr) && walkExpr(ex.Cond, onStmt, onExpr)
+		return walk(ex.Source) && walk(ex.Cond)
 	case *SwarmLoopExpr:
-		return walkExpr(ex.Iterable, onStmt, onExpr) && walkExpr(ex.Body, onStmt, onExpr)
+		return walk(ex.Iterable) && walk(ex.Body)
 	case *LookupExpr:
-		return walkExpr(ex.Target, onStmt, onExpr) &&
-			walkExpr(ex.Index, onStmt, onExpr) &&
-			walkExpr(ex.Index2, onStmt, onExpr) &&
-			walkExpr(ex.Fallback, onStmt, onExpr)
+		return walk(ex.Target) && walk(ex.Index) && walk(ex.Index2) && walk(ex.Fallback)
 	case *CallExpr:
-		return walkExprSlice(ex.Args, onStmt, onExpr)
+		return walkExprSliceCtrl(ex.Args, onStmt, onExpr)
 	case *SequenceExpr:
-		return walkExprSlice(ex.Elements, onStmt, onExpr)
+		return walkExprSliceCtrl(ex.Elements, onStmt, onExpr)
 	case *WhereExpr:
-		return walkExpr(ex.Target, onStmt, onExpr) && walkExprSlice(ex.Conditions, onStmt, onExpr)
+		return walk(ex.Target) && walkExprSliceCtrl(ex.Conditions, onStmt, onExpr)
 	case *SortByExpr:
-		return walkExpr(ex.Target, onStmt, onExpr) && walkExprSlice(ex.Keys, onStmt, onExpr)
+		return walk(ex.Target) && walkExprSliceCtrl(ex.Keys, onStmt, onExpr)
 	case *WithExpr:
-		return walkExpr(ex.Base, onStmt, onExpr) && walkWithUpdates(ex.Updates, onStmt, onExpr)
+		return walk(ex.Base) && walkWithUpdatesCtrl(ex.Updates, onStmt, onExpr)
 	case *TypedSequenceExpr:
-		return walkTypedSequenceExpr(ex, onStmt, onExpr)
-	case *UpdateExpr:
-		return walkUpdateExpr(ex, onStmt, onExpr)
-	case *GridExpr:
-		return walkGridExpr(ex, onStmt, onExpr)
-	case *MapExpr:
-		return walkMapExpr(ex, onStmt, onExpr)
-	case *InterpStringExpr:
-		return walkInterpStringExpr(ex, onStmt, onExpr)
-	case *MatchExpr:
-		return walkMatchExpr(ex, onStmt, onExpr)
-	case *NumberConstraintExpr:
-		return walkNumberConstraintExpr(ex, onStmt, onExpr)
-	case *TextPatternExpr:
-		return walkTextPatternExpr(ex, onStmt, onExpr)
-	case *NumberExpr, *StringExpr, *BoolExpr, *IdentExpr, *InboxExpr:
+		for _, row := range ex.Rows {
+			if !walkWithUpdatesCtrl(row, onStmt, onExpr) {
+				return false
+			}
+		}
 		return true
+	case *UpdateExpr:
+		return walk(ex.Target) && walk(ex.Where) && walk(ex.Index) && walk(ex.Index2) && walk(ex.Val) && walkWithUpdatesCtrl(ex.Updates, onStmt, onExpr)
+	default:
+		return walkCompoundExprCtrl(e, onStmt, onExpr)
 	}
-	return true
 }
 
-func walkTypedSequenceExpr(ex *TypedSequenceExpr, onStmt func(Stmt) bool, onExpr func(Expr) bool) bool {
-	for _, row := range ex.Rows {
-		if !walkWithUpdates(row, onStmt, onExpr) {
+func walkExprSliceCtrl(exprs []Expr, onStmt func(Stmt) bool, onExpr func(Expr) (bool, bool)) bool {
+	for _, sub := range exprs {
+		if !walkExprCtrl(sub, onStmt, onExpr) {
 			return false
 		}
 	}
 	return true
 }
 
-func walkMapExpr(ex *MapExpr, onStmt func(Stmt) bool, onExpr func(Expr) bool) bool {
-	for _, ent := range ex.Entries {
-		if !walkExpr(ent.Key, onStmt, onExpr) || !walkExpr(ent.Value, onStmt, onExpr) {
-			return false
-		}
-	}
-	return true
-}
-
-func walkInterpStringExpr(ex *InterpStringExpr, onStmt func(Stmt) bool, onExpr func(Expr) bool) bool {
-	for _, p := range ex.Parts {
-		if p.IsExpr && !walkExpr(p.Expr, onStmt, onExpr) {
-			return false
-		}
-	}
-	return true
-}
-
-func walkNumberConstraintExpr(ex *NumberConstraintExpr, onStmt func(Stmt) bool, onExpr func(Expr) bool) bool {
-	for _, b := range ex.Bounds {
-		if !walkExpr(b.Value, onStmt, onExpr) {
-			return false
-		}
-	}
-	return true
-}
-
-func walkTextPatternExpr(ex *TextPatternExpr, onStmt func(Stmt) bool, onExpr func(Expr) bool) bool {
-	for _, seg := range ex.Segments {
-		if seg.IsExpr && !walkExpr(seg.TypeRef, onStmt, onExpr) {
-			return false
-		}
-	}
-	return true
-}
-
-func walkExprSlice(exprs []Expr, onStmt func(Stmt) bool, onExpr func(Expr) bool) bool {
-	for _, ex := range exprs {
-		if !walkExpr(ex, onStmt, onExpr) {
-			return false
-		}
-	}
-	return true
-}
-
-func walkWithUpdates(updates []WithFieldUpdate, onStmt func(Stmt) bool, onExpr func(Expr) bool) bool {
+func walkWithUpdatesCtrl(updates []WithFieldUpdate, onStmt func(Stmt) bool, onExpr func(Expr) (bool, bool)) bool {
 	for _, u := range updates {
-		if !walkExpr(u.Value, onStmt, onExpr) {
+		if !walkExprCtrl(u.Value, onStmt, onExpr) {
 			return false
 		}
 	}
 	return true
 }
 
-func walkUpdateExpr(ex *UpdateExpr, onStmt func(Stmt) bool, onExpr func(Expr) bool) bool {
-	if !walkExpr(ex.Target, onStmt, onExpr) ||
-		!walkExpr(ex.Where, onStmt, onExpr) ||
-		!walkExpr(ex.Index, onStmt, onExpr) ||
-		!walkExpr(ex.Index2, onStmt, onExpr) ||
-		!walkExpr(ex.Val, onStmt, onExpr) {
-		return false
-	}
-	return walkWithUpdates(ex.Updates, onStmt, onExpr)
-}
-
-func walkGridExpr(ex *GridExpr, onStmt func(Stmt) bool, onExpr func(Expr) bool) bool {
-	if !walkExpr(ex.XExpr, onStmt, onExpr) ||
-		!walkExpr(ex.YExpr, onStmt, onExpr) ||
-		!walkExpr(ex.FillExpr, onStmt, onExpr) {
-		return false
-	}
-	for _, row := range ex.Rows {
-		if !walkExprSlice(row, onStmt, onExpr) {
+func walkCompoundExprCtrl(e Expr, onStmt func(Stmt) bool, onExpr func(Expr) (bool, bool)) bool {
+	walk := func(sub Expr) bool { return walkExprCtrl(sub, onStmt, onExpr) }
+	switch ex := e.(type) {
+	case *GridExpr:
+		if !walk(ex.XExpr) || !walk(ex.YExpr) || !walk(ex.FillExpr) {
 			return false
+		}
+		for _, row := range ex.Rows {
+			if !walkExprSliceCtrl(row, onStmt, onExpr) {
+				return false
+			}
+		}
+	case *MapExpr:
+		for _, ent := range ex.Entries {
+			if !walk(ent.Key) || !walk(ent.Value) {
+				return false
+			}
+		}
+	case *InterpStringExpr:
+		for _, p := range ex.Parts {
+			if p.IsExpr && !walk(p.Expr) {
+				return false
+			}
+		}
+	case *MatchExpr:
+		if !walk(ex.Target) {
+			return false
+		}
+		for _, arm := range ex.Arms {
+			if !walk(arm.Value) {
+				return false
+			}
+		}
+		return walk(ex.ElseValue)
+	case *NumberConstraintExpr:
+		for _, b := range ex.Bounds {
+			if !walk(b.Value) {
+				return false
+			}
+		}
+	case *TextPatternExpr:
+		for _, seg := range ex.Segments {
+			if seg.IsExpr && !walk(seg.TypeRef) {
+				return false
+			}
 		}
 	}
 	return true
-}
-
-func walkMatchExpr(ex *MatchExpr, onStmt func(Stmt) bool, onExpr func(Expr) bool) bool {
-	if !walkExpr(ex.Target, onStmt, onExpr) {
-		return false
-	}
-	for _, arm := range ex.Arms {
-		if !walkExpr(arm.Value, onStmt, onExpr) {
-			return false
-		}
-	}
-	return walkExpr(ex.ElseValue, onStmt, onExpr)
 }

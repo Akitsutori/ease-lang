@@ -216,18 +216,13 @@ func extractReceiverBeforeDot(beforeDot string) string {
 	return strings.TrimSpace(string(runes[i:end]))
 }
 
-func extractTrailingClauseWords(prefix string) string {
-	// Split on unambiguous clause/expression boundaries outside quotes so
-	// `if contains `, `x = append `, `say (size ` all isolate `contains `, `append `, `size `.
-	runes := []rune(prefix)
-	inDQ := false
-	inSQ := false
-	esc := false
-	lastSplit := 0
-	for i := range runes {
-		r := runes[i]
+func scanLineOutsideQuotes(s string, trackParens bool, onChar func(i int, b byte, depth int) bool) {
+	inDQ, inSQ, esc := false, false, false
+	depth := 0
+	for i := 0; i < len(s); i++ {
+		b := s[i]
 		if inSQ {
-			if r == '\'' {
+			if b == '\'' {
 				inSQ = false
 			}
 			continue
@@ -237,33 +232,52 @@ func extractTrailingClauseWords(prefix string) string {
 				esc = false
 				continue
 			}
-			if r == '\\' {
+			if b == '\\' {
 				esc = true
 				continue
 			}
-			if r == '"' {
+			if b == '"' {
 				inDQ = false
 			}
 			continue
 		}
-		if r == '"' {
+		if b == '"' {
 			inDQ = true
 			continue
 		}
-		if r == '\'' {
+		if b == '\'' {
 			inSQ = true
 			continue
 		}
-		if r == '(' || r == '=' || r == ',' {
-			lastSplit = i + 1
-			continue
+		if trackParens {
+			if b == '(' {
+				depth++
+				continue
+			}
+			if b == ')' {
+				if depth > 0 {
+					depth--
+				}
+				continue
+			}
 		}
-		if r == '>' && i > 0 && runes[i-1] == '-' {
-			lastSplit = i + 1
-			continue
+		if !onChar(i, b, depth) {
+			return
 		}
 	}
-	clause := string(runes[lastSplit:])
+}
+
+func extractTrailingClauseWords(prefix string) string {
+	// Split on unambiguous clause/expression boundaries outside quotes so
+	// `if contains `, `x = append `, `say (size ` all isolate `contains `, `append `, `size `.
+	lastSplit := 0
+	scanLineOutsideQuotes(prefix, false, func(i int, b byte, _ int) bool {
+		if b == '(' || b == '=' || b == ',' || (b == '>' && i > 0 && prefix[i-1] == '-') {
+			lastSplit = i + 1
+		}
+		return true
+	})
+	clause := prefix[lastSplit:]
 	// Strip leading statement/guard keywords if followed by whitespace.
 	for {
 		trimmed := strings.TrimLeft(clause, " \t")
@@ -387,50 +401,8 @@ func enrichScopeFromLiveLines(sc *lspScopeInfo, prog *Program, liveLines []strin
 	// 2. If cursor is on an incomplete line (e.g. `filter users where it.` or inside an unclosed `loop users` / `take ch`),
 	// infer `it` directly from the live line or enclosing live block header.
 	setLiveIt := func(targetSnippet string, forceIndexed bool) {
-		e, ok := parseSnippetExpr(targetSnippet, sc)
-		if !ok {
-			return
-		}
-		if call, isCall := e.(*CallExpr); isCall && call.Module == "" && call.Callee == "range" {
-			sc.varTypes["it"] = "number"
-			sc.itHasIndex = true
-			return
-		}
-		t := lspInferExprType(e, sc)
-		if kT, vT, isMap := unpackMapType(t); isMap {
-			sc.itMapKey = kT
-			sc.itMapVal = vT
-			sc.itGridElem = ""
-			sc.itHasIndex = false
-			delete(sc.varTypes, "it")
-			return
-		}
-		sc.itMapKey = ""
-		sc.itMapVal = ""
-		sc.itGridElem = ""
-		kind, elem, ok := unpackContainerType(t)
-		if !ok {
-			if forceIndexed {
-				sc.itHasIndex = true
-			}
-			return
-		}
-		if kind == "grid" {
-			if elem == "" {
-				elem = "any"
-			}
-			sc.itGridElem = elem
-			sc.itHasIndex = false
-			delete(sc.varTypes, "it")
-			return
-		}
-		if elem != "" && elem != "any" {
-			sc.varTypes["it"] = elem
-		}
-		if forceIndexed {
-			sc.itHasIndex = true
-		} else {
-			sc.itHasIndex = kind != "set" && kind != "bag"
+		if e, ok := parseSnippetExpr(targetSnippet, sc); ok {
+			sc.bindItFromExpr(e, forceIndexed)
 		}
 	}
 
@@ -526,41 +498,15 @@ func isBlockOpeningHeader(trimmed string) bool {
 }
 
 func stripLineComment(line string) string {
-	inDQ := false
-	inSQ := false
-	esc := false
-	for i := 0; i < len(line); i++ {
-		b := line[i]
-		if inSQ {
-			if b == '\'' {
-				inSQ = false
-			}
-			continue
+	cut := len(line)
+	scanLineOutsideQuotes(line, false, func(i int, b byte, _ int) bool {
+		if b == '#' {
+			cut = i
+			return false
 		}
-		if inDQ {
-			if esc {
-				esc = false
-				continue
-			}
-			if b == '\\' {
-				esc = true
-				continue
-			}
-			if b == '"' {
-				inDQ = false
-			}
-			continue
-		}
-		switch b {
-		case '"':
-			inDQ = true
-		case '\'':
-			inSQ = true
-		case '#':
-			return line[:i]
-		}
-	}
-	return line
+		return true
+	})
+	return line[:cut]
 }
 
 func parseBestEffortProgramForURI(uri, src string, cursorLineIdx int) *Program {
@@ -743,7 +689,7 @@ func dotCompletionItems(recv string, sc *lspScopeInfo) ([]LSPCompletionItem, boo
 					SortText: "1_" + u.Name,
 				})
 			}
-			modSc := collectLSPScope(imp.ModuleProg, len(splitLinesNormalized(imp.ModuleSource))+1)
+			modSc := sc.moduleScope(recv, imp)
 			for _, st := range imp.ModuleProg.Body {
 				if cs, ok := st.(*ConstDeclStmt); ok {
 					detail := "const"
@@ -874,7 +820,7 @@ func defFieldItems(d *DefDecl, recType string, imp *ImportDecl, sc *lspScopeInfo
 		modAlias = recType[:dot]
 	}
 	if imp != nil && imp.ModuleProg != nil {
-		modSc = collectLSPScope(imp.ModuleProg, len(splitLinesNormalized(imp.ModuleSource))+1)
+		modSc = sc.moduleScope(modAlias, imp)
 	}
 	for _, f := range d.Fields {
 		detail := "field of " + recType
@@ -1477,50 +1423,21 @@ func hasUnclosedFieldAssign(s string) bool {
 	if s == "" {
 		return false
 	}
-	inDQ, inSQ, esc := false, false, false
-	lastEq := -1
-	lastComma := -1
-	for i := 0; i < len(s); i++ {
-		b := s[i]
-		if inSQ {
-			if b == '\'' {
-				inSQ = false
-			}
-			continue
-		}
-		if inDQ {
-			if esc {
-				esc = false
-				continue
-			}
-			if b == '\\' {
-				esc = true
-				continue
-			}
-			if b == '"' {
-				inDQ = false
-			}
-			continue
-		}
+	lastEq, lastComma := -1, -1
+	scanLineOutsideQuotes(s, false, func(i int, b byte, _ int) bool {
 		switch b {
-		case '"':
-			inDQ = true
-		case '\'':
-			inSQ = true
 		case '=':
 			lastEq = i
 		case ',':
 			lastComma = i
 		}
-	}
+		return true
+	})
 	return lastEq > lastComma
 }
 
 func extractAssignedFieldsOnRow(row string) map[string]bool {
 	out := make(map[string]bool)
-	// Split segments at top-level commas.
-	inDQ, inSQ, esc := false, false, false
-	depth := 0
 	start := 0
 	scanSegment := func(seg string) {
 		if eq := strings.IndexByte(seg, '='); eq > 0 {
@@ -1530,46 +1447,13 @@ func extractAssignedFieldsOnRow(row string) map[string]bool {
 			}
 		}
 	}
-	for i := 0; i < len(row); i++ {
-		b := row[i]
-		if inSQ {
-			if b == '\'' {
-				inSQ = false
-			}
-			continue
+	scanLineOutsideQuotes(row, true, func(i int, b byte, depth int) bool {
+		if b == ',' && depth == 0 {
+			scanSegment(row[start:i])
+			start = i + 1
 		}
-		if inDQ {
-			if esc {
-				esc = false
-				continue
-			}
-			if b == '\\' {
-				esc = true
-				continue
-			}
-			if b == '"' {
-				inDQ = false
-			}
-			continue
-		}
-		switch b {
-		case '"':
-			inDQ = true
-		case '\'':
-			inSQ = true
-		case '(':
-			depth++
-		case ')':
-			if depth > 0 {
-				depth--
-			}
-		case ',':
-			if depth == 0 {
-				scanSegment(row[start:i])
-				start = i + 1
-			}
-		}
-	}
+		return true
+	})
 	if start < len(row) {
 		scanSegment(row[start:])
 	}
@@ -1577,52 +1461,17 @@ func extractAssignedFieldsOnRow(row string) map[string]bool {
 }
 
 func findLastTopLevelWithIndex(s string) int {
-	inDQ, inSQ, esc := false, false, false
-	depth := 0
 	lastWith := -1
-	for i := 0; i < len(s); i++ {
-		b := s[i]
-		if inSQ {
-			if b == '\'' {
-				inSQ = false
-			}
-			continue
-		}
-		if inDQ {
-			if esc {
-				esc = false
-				continue
-			}
-			if b == '\\' {
-				esc = true
-				continue
-			}
-			if b == '"' {
-				inDQ = false
-			}
-			continue
-		}
-		switch b {
-		case '"':
-			inDQ = true
-		case '\'':
-			inSQ = true
-		case '(':
-			depth++
-		case ')':
-			if depth > 0 {
-				depth--
-			}
-		default:
-			if depth == 0 && i+4 <= len(s) && s[i:i+4] == "with" {
-				leftOK := i == 0 || (!isIdentRune(rune(s[i-1])))
-				rightOK := i+4 == len(s) || s[i+4] == ' ' || s[i+4] == '\t'
-				if leftOK && rightOK {
-					lastWith = i
-				}
+	scanLineOutsideQuotes(s, true, func(i int, _ byte, depth int) bool {
+		if depth == 0 && i+4 <= len(s) && s[i:i+4] == "with" {
+			leftOK := i == 0 || !isIdentRune(rune(s[i-1]))
+			rightOK := i+4 == len(s) || s[i+4] == ' ' || s[i+4] == '\t'
+			if leftOK && rightOK {
+				lastWith = i
 			}
 		}
-	}
+		return true
+	})
 	return lastWith
 }
 
@@ -1723,7 +1572,7 @@ func withFieldCompletionItems(ctxPrefix string, liveLines []string, lineIdx int,
 	}
 	var modSc *lspScopeInfo
 	if imp != nil && imp.ModuleProg != nil {
-		modSc = collectLSPScope(imp.ModuleProg, len(splitLinesNormalized(imp.ModuleSource))+1)
+		modSc = sc.moduleScope(modAlias, imp)
 	}
 	items := make([]LSPCompletionItem, 0, len(d.Fields))
 	for _, f := range d.Fields {
@@ -1980,21 +1829,31 @@ func generalFallbackItems(sc *lspScopeInfo) []LSPCompletionItem {
 			})
 		}
 	}
+	return appendBuiltinAndKeywordItems(items, true)
+}
+
+func appendBuiltinAndKeywordItems(items []LSPCompletionItem, withSort bool) []LSPCompletionItem {
 	for name, doc := range builtinDocs {
-		items = append(items, LSPCompletionItem{
-			Label:    name,
-			Kind:     lspKindFunction,
-			Detail:   doc.sig,
-			SortText: "5_" + name,
-		})
+		item := LSPCompletionItem{
+			Label:  name,
+			Kind:   lspKindFunction,
+			Detail: doc.sig,
+		}
+		if withSort {
+			item.SortText = "5_" + name
+		}
+		items = append(items, item)
 	}
 	for kw := range keywords {
-		items = append(items, LSPCompletionItem{
-			Label:    kw,
-			Kind:     lspKindKeyword,
-			Detail:   "keyword",
-			SortText: "6_" + kw,
-		})
+		item := LSPCompletionItem{
+			Label:  kw,
+			Kind:   lspKindKeyword,
+			Detail: "keyword",
+		}
+		if withSort {
+			item.SortText = "6_" + kw
+		}
+		items = append(items, item)
 	}
 	return items
 }

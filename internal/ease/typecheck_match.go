@@ -103,24 +103,15 @@ func (v *typeValidator) validateAndBindMatchPattern(pat MatchPattern, scope *typ
 					"Capture atomic fields first (text, number, or union), then construct the record with 'with' after '->'.",
 				)
 			}
-			if variants, ok := v.resolvedUnions[seg.CastType]; ok {
-				hasScalar := false
-				for _, vr := range variants {
-					if vr.kind == variantStringLit || vr.kind == variantNumberLit || vr.kind == variantNumberRange || vr.kind == variantTextPattern || (vr.kind == variantBaseType && (vr.baseType == "text" || vr.baseType == "number")) {
-						hasScalar = true
-						break
-					}
-				}
-				if !hasScalar {
-					return newError(
-						"TypeError",
-						tLine,
-						tCol,
-						v.source,
-						fmt.Sprintf("Union %q contains only record variants and cannot match text captures", seg.CastType),
-						"Match captures can only cast to 'text', 'number', or unions with text/number variants.",
-					)
-				}
+			if variants, ok := v.resolvedUnions[seg.CastType]; ok && !unionHasScalarVariant(variants, true) {
+				return newError(
+					"TypeError",
+					tLine,
+					tCol,
+					v.source,
+					fmt.Sprintf("Union %q contains only record variants and cannot match text captures", seg.CastType),
+					"Match captures can only cast to 'text', 'number', or unions with text/number variants.",
+				)
 			}
 		}
 
@@ -335,21 +326,7 @@ func (v *typeValidator) unifyScalarTypeStates(states []varTypeState) varTypeStat
 		return varTypeState{unionName: first.unionName}
 	}
 	if sameBase {
-		var mergedKnown []resolvedUnionVariant
-		allHaveFinite := true
-		for _, st := range states {
-			fv := v.finiteVariantsOf(st)
-			if len(fv) == 0 {
-				allHaveFinite = false
-				break
-			}
-			mergedKnown = mergeVariantSlices(mergedKnown, fv)
-		}
-		out := varTypeState{exactNonRecord: true, exactBaseType: first.exactBaseType}
-		if allHaveFinite && len(mergedKnown) > 0 {
-			out.knownVariants = mergedKnown
-		}
-		return out
+		return v.unifyFiniteBaseType(states, first.exactBaseType)
 	}
 	if sameMap {
 		return varTypeState{containerKind: "map", mapKeyType: first.mapKeyType, listElemType: first.listElemType}
@@ -358,26 +335,42 @@ func (v *typeValidator) unifyScalarTypeStates(states []varTypeState) varTypeStat
 		return varTypeState{containerKind: first.effectiveContainerKind(), listElemType: first.listElemType}
 	}
 	if commonConcrete == "text" || commonConcrete == "number" {
-		var mergedKnown []resolvedUnionVariant
-		allHaveFinite := true
-		for _, st := range states {
-			fv := v.finiteVariantsOf(st)
-			if len(fv) == 0 {
-				allHaveFinite = false
-				break
-			}
-			mergedKnown = mergeVariantSlices(mergedKnown, fv)
-		}
-		out := varTypeState{exactNonRecord: true, exactBaseType: commonConcrete}
-		if allHaveFinite && len(mergedKnown) > 0 {
-			out.knownVariants = mergedKnown
-		}
-		return out
+		return v.unifyFiniteBaseType(states, commonConcrete)
 	}
 	if allNonRec {
 		return varTypeState{exactNonRecord: true}
 	}
 	return varTypeState{}
+}
+
+func unionHasScalarVariant(variants []resolvedUnionVariant, strictBase bool) bool {
+	for _, vr := range variants {
+		if vr.kind == variantStringLit || vr.kind == variantNumberLit || vr.kind == variantNumberRange || vr.kind == variantTextPattern {
+			return true
+		}
+		if vr.kind == variantBaseType && (!strictBase || vr.baseType == "text" || vr.baseType == "number") {
+			return true
+		}
+	}
+	return false
+}
+
+func (v *typeValidator) unifyFiniteBaseType(states []varTypeState, baseType string) varTypeState {
+	var mergedKnown []resolvedUnionVariant
+	allHaveFinite := true
+	for _, st := range states {
+		fv := v.finiteVariantsOf(st)
+		if len(fv) == 0 {
+			allHaveFinite = false
+			break
+		}
+		mergedKnown = mergeVariantSlices(mergedKnown, fv)
+	}
+	out := varTypeState{exactNonRecord: true, exactBaseType: baseType}
+	if allHaveFinite && len(mergedKnown) > 0 {
+		out.knownVariants = mergedKnown
+	}
+	return out
 }
 
 func (v *typeValidator) inferMatchExprTypeState(ex *MatchExpr) varTypeState {

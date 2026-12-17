@@ -867,75 +867,59 @@ func (v *typeValidator) checkValueAgainstUnionVariants(valExpr Expr, valSt varTy
 	return nil
 }
 
-func (v *typeValidator) exprDependsOnUnspecializedParam(e Expr) bool {
-	if e == nil {
-		return false
-	}
-	switch ex := e.(type) {
-	case *IdentExpr:
-		for sc := v.scope; sc != nil; sc = sc.parent {
-			if st, ok := sc.vars[ex.Name]; ok {
-				return (st.isParam || st.fromParam) && (!hasConcreteTypeInfo(st) ||
-					st.listElemType == "any" ||
-					(st.listElemType != "" && st.containerKind == "") ||
-					(st.isGridCell && (st.gridCellElemType == "" || st.gridCellElemType == "any")) ||
-					(st.isMapEntry && (st.mapEntryKeyType == "" || st.mapEntryKeyType == "any" || st.mapEntryValType == "" || st.mapEntryValType == "any")))
-			}
-		}
-		return false
-	case *WithExpr:
-		return v.exprDependsOnUnspecializedParam(ex.Base)
-	case *UpdateExpr:
-		return v.exprDependsOnUnspecializedParam(ex.Target) || v.exprDependsOnUnspecializedParam(ex.Index) || v.exprDependsOnUnspecializedParam(ex.Index2) || v.exprDependsOnUnspecializedParam(ex.Val)
-	case *WhereExpr:
-		return v.exprDependsOnUnspecializedParam(ex.Target)
-	case *ProjectExpr:
-		return v.exprDependsOnUnspecializedParam(ex.Source) || v.exprDependsOnUnspecializedParam(ex.Body)
-	case *QuantifierExpr:
-		return v.exprDependsOnUnspecializedParam(ex.Source) || v.exprDependsOnUnspecializedParam(ex.Cond)
-	case *SortByExpr:
-		return v.exprDependsOnUnspecializedParam(ex.Target)
-	case *FieldExpr:
-		return v.exprDependsOnUnspecializedParam(ex.Target)
-	case *LookupExpr:
-		return v.exprDependsOnUnspecializedParam(ex.Target) || v.exprDependsOnUnspecializedParam(ex.Index) || v.exprDependsOnUnspecializedParam(ex.Index2) || v.exprDependsOnUnspecializedParam(ex.Fallback)
-	case *BinaryExpr:
-		return v.exprDependsOnUnspecializedParam(ex.Left) || v.exprDependsOnUnspecializedParam(ex.Right)
-	case *UnaryExpr:
-		return v.exprDependsOnUnspecializedParam(ex.Right)
-	case *CallExpr:
-		if slices.ContainsFunc(ex.Args, v.exprDependsOnUnspecializedParam) {
-			return true
-		}
-	case *SwarmLoopExpr:
-		return v.exprDependsOnUnspecializedParam(ex.Iterable)
-	case *MatchExpr:
-		return v.exprDependsOnUnspecializedParam(ex.Target)
-	case *CastExpr:
-		if v.exprDependsOnUnspecializedParam(ex.GridXExpr) || v.exprDependsOnUnspecializedParam(ex.GridYExpr) {
-			return true
-		}
-		if ex.TypeName == "json" || ex.TypeName == "csv" || ex.TypeName == "bytes" || ex.MapKeyType != "" {
-			return false
-		}
-		return v.exprDependsOnUnspecializedParam(ex.Target)
-	case *GridExpr:
-		if v.exprDependsOnUnspecializedParam(ex.XExpr) || v.exprDependsOnUnspecializedParam(ex.YExpr) || v.exprDependsOnUnspecializedParam(ex.FillExpr) {
-			return true
-		}
-		for _, row := range ex.Rows {
-			if slices.ContainsFunc(row, v.exprDependsOnUnspecializedParam) {
-				return true
-			}
-		}
-	case *MapExpr:
-		for _, ent := range ex.Entries {
-			if v.exprDependsOnUnspecializedParam(ent.Key) || v.exprDependsOnUnspecializedParam(ent.Value) {
-				return true
-			}
+func (v *typeValidator) isUnspecializedIdent(name string) bool {
+	for sc := v.scope; sc != nil; sc = sc.parent {
+		if st, ok := sc.vars[name]; ok {
+			return (st.isParam || st.fromParam) && (!hasConcreteTypeInfo(st) ||
+				st.listElemType == "any" ||
+				(st.listElemType != "" && st.containerKind == "") ||
+				(st.isGridCell && (st.gridCellElemType == "" || st.gridCellElemType == "any")) ||
+				(st.isMapEntry && (st.mapEntryKeyType == "" || st.mapEntryKeyType == "any" || st.mapEntryValType == "" || st.mapEntryValType == "any")))
 		}
 	}
 	return false
+}
+
+func (v *typeValidator) exprDependsOnUnspecializedParam(e Expr) bool {
+	found := false
+	checkSub := func(subs ...Expr) (bool, bool) {
+		if slices.ContainsFunc(subs, v.exprDependsOnUnspecializedParam) {
+			found = true
+			return false, false
+		}
+		return false, true
+	}
+	walkExprCtrl(e, nil, func(node Expr) (bool, bool) {
+		switch ex := node.(type) {
+		case *IdentExpr:
+			if v.isUnspecializedIdent(ex.Name) {
+				found = true
+				return false, false
+			}
+			return false, true
+		case *WithExpr:
+			return checkSub(ex.Base)
+		case *UpdateExpr:
+			return checkSub(ex.Target, ex.Index, ex.Index2, ex.Val)
+		case *WhereExpr:
+			return checkSub(ex.Target)
+		case *SortByExpr:
+			return checkSub(ex.Target)
+		case *SwarmLoopExpr:
+			return checkSub(ex.Iterable)
+		case *MatchExpr:
+			return checkSub(ex.Target)
+		case *CastExpr:
+			if ex.TypeName == "json" || ex.TypeName == "csv" || ex.TypeName == "bytes" || ex.MapKeyType != "" {
+				return false, !v.exprDependsOnUnspecializedParam(ex.GridXExpr) && !v.exprDependsOnUnspecializedParam(ex.GridYExpr)
+			}
+			return checkSub(ex.GridXExpr, ex.GridYExpr, ex.Target)
+		case *ProjectExpr, *QuantifierExpr, *FieldExpr, *LookupExpr, *BinaryExpr, *UnaryExpr, *CallExpr, *GridExpr, *MapExpr:
+			return true, true
+		}
+		return false, true
+	})
+	return found
 }
 
 func (v *typeValidator) isNumericElemType(t string) bool {

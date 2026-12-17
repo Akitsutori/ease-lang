@@ -751,39 +751,26 @@ func (s *LSPServer) completionItemsForURIAt(uri string, pos LSPPosition) (items 
 
 func completionItemsFromProgram(prog *Program) []LSPCompletionItem {
 	items := make([]LSPCompletionItem, 0, len(keywords)+len(builtinDocs)+16)
-	for kw := range keywords {
-		items = append(items, LSPCompletionItem{
-			Label:  kw,
-			Kind:   14, // Keyword
-			Detail: "keyword",
-		})
-	}
-	for name, doc := range builtinDocs {
-		items = append(items, LSPCompletionItem{
-			Label:  name,
-			Kind:   3, // Function
-			Detail: doc.sig,
-		})
-	}
+	items = appendBuiltinAndKeywordItems(items, false)
 	if prog != nil {
 		for _, d := range prog.Defs {
 			items = append(items, LSPCompletionItem{
 				Label:  d.Name,
-				Kind:   22, // Struct
+				Kind:   lspKindStruct,
 				Detail: "def " + d.Name,
 			})
 		}
 		for _, u := range prog.Unions {
 			items = append(items, LSPCompletionItem{
 				Label:  u.Name,
-				Kind:   13, // Enum
+				Kind:   lspKindEnum,
 				Detail: "union " + u.Name,
 			})
 		}
 		for _, fn := range prog.Functions {
 			items = append(items, LSPCompletionItem{
 				Label:  fn.Name,
-				Kind:   3, // Function
+				Kind:   lspKindFunction,
 				Detail: "to " + fn.Name + " " + strings.Join(fn.Params, " "),
 			})
 		}

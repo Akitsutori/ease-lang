@@ -80,24 +80,15 @@ func (v *typeValidator) checkCastFallback(ex *CastExpr) error {
 		)
 	}
 	uVariants, isUnion := v.resolvedUnions[ex.TypeName]
-	if isUnion {
-		hasScalar := false
-		for _, vr := range uVariants {
-			if vr.kind == variantStringLit || vr.kind == variantNumberLit || vr.kind == variantBaseType || vr.kind == variantNumberRange || vr.kind == variantTextPattern {
-				hasScalar = true
-				break
-			}
-		}
-		if !hasScalar {
-			return newError(
-				"TypeError",
-				ex.TypeLine,
-				ex.TypeCol,
-				v.source,
-				fmt.Sprintf("'or' fallback cannot be used with record-only union %q", ex.TypeName),
-				"Unions containing only 'def' records must remain strict; 'or' fallbacks support number, text, or scalar unions.",
-			)
-		}
+	if isUnion && !unionHasScalarVariant(uVariants, false) {
+		return newError(
+			"TypeError",
+			ex.TypeLine,
+			ex.TypeCol,
+			v.source,
+			fmt.Sprintf("'or' fallback cannot be used with record-only union %q", ex.TypeName),
+			"Unions containing only 'def' records must remain strict; 'or' fallbacks support number, text, or scalar unions.",
+		)
 	}
 
 	targetSt := v.inferExprTypeState(ex.Target)

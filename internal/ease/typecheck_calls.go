@@ -779,31 +779,27 @@ func (v *typeValidator) checkReturnContainerUnionElem(fn *FuncDecl, valExpr Expr
 	return false, nil
 }
 
+func (v *typeValidator) checkReturnUnknownConforms(fn *FuncDecl, valExpr Expr, valSt varTypeState, numOK bool, numHint, unverifMsg, unverifHint string, line, col int) error {
+	if valSt.isNumericOrVector && !numOK {
+		return newError("TypeError", line, col, v.source, fmt.Sprintf("Function '%s' declares return type '%s', got number", fn.Name, fn.ReturnType), numHint)
+	}
+	if valSt.isNumericOrVector && numOK {
+		return nil
+	}
+	if v.exprDependsOnUnspecializedParam(valExpr) {
+		return nil
+	}
+	return newError("TypeError", line, col, v.source, unverifMsg, unverifHint)
+}
+
 func (v *typeValidator) checkReturnScalarConforms(fn *FuncDecl, valExpr Expr, valSt varTypeState, line, col int) error {
 	if !hasConcreteTypeInfo(valSt) {
-		if valSt.isNumericOrVector {
-			if fn.ReturnType == "number" {
-				return nil
-			}
-			return newError(
-				"TypeError",
-				line,
-				col,
-				v.source,
-				fmt.Sprintf("Function '%s' declares return type '%s', got number", fn.Name, fn.ReturnType),
-				fmt.Sprintf("Return a %s value from '%s'.", fn.ReturnType, fn.Name),
-			)
-		}
-		if v.exprDependsOnUnspecializedParam(valExpr) {
-			return nil
-		}
-		return newError(
-			"TypeError",
-			line,
-			col,
-			v.source,
+		return v.checkReturnUnknownConforms(
+			fn, valExpr, valSt, fn.ReturnType == "number",
+			fmt.Sprintf("Return a %s value from '%s'.", fn.ReturnType, fn.Name),
 			fmt.Sprintf("Cannot verify return value matches declared type '%s' in function '%s'", fn.ReturnType, fn.Name),
 			fmt.Sprintf("Add an explicit 'as %s' cast or return a statically typed %s.", fn.ReturnType, fn.ReturnType),
+			line, col,
 		)
 	}
 	gotKind := v.staticTypeKind(valSt, false)
@@ -825,26 +821,12 @@ func (v *typeValidator) checkReturnScalarConforms(fn *FuncDecl, valExpr Expr, va
 
 func (v *typeValidator) checkReturnRecordConforms(fn *FuncDecl, valExpr Expr, valSt varTypeState, line, col int) error {
 	if !hasConcreteTypeInfo(valSt) {
-		if valSt.isNumericOrVector {
-			return newError(
-				"TypeError",
-				line,
-				col,
-				v.source,
-				fmt.Sprintf("Function '%s' declares return type '%s', got number", fn.Name, fn.ReturnType),
-				fmt.Sprintf("Return a '%s' record from '%s'.", fn.ReturnType, fn.Name),
-			)
-		}
-		if v.exprDependsOnUnspecializedParam(valExpr) {
-			return nil
-		}
-		return newError(
-			"TypeError",
-			line,
-			col,
-			v.source,
+		return v.checkReturnUnknownConforms(
+			fn, valExpr, valSt, false,
+			fmt.Sprintf("Return a '%s' record from '%s'.", fn.ReturnType, fn.Name),
 			fmt.Sprintf("Cannot verify return value matches declared record type '%s' in function '%s'", fn.ReturnType, fn.Name),
 			fmt.Sprintf("Add an explicit 'as %s' cast or return a '%s' record.", fn.ReturnType, fn.ReturnType),
+			line, col,
 		)
 	}
 	if valSt.exactRecord == fn.ReturnType {
@@ -865,35 +847,21 @@ func (v *typeValidator) checkReturnUnionConforms(fn *FuncDecl, valExpr Expr, val
 		return nil
 	}
 	if !hasConcreteTypeInfo(valSt) {
+		hasNum := false
 		if valSt.isNumericOrVector {
-			hasNum := false
 			for _, vr := range variants {
 				if vr.kind == variantNumberLit || vr.kind == variantNumberRange || (vr.kind == variantBaseType && vr.baseType == "number") {
 					hasNum = true
 					break
 				}
 			}
-			if !hasNum {
-				return newError(
-					"TypeError",
-					line,
-					col,
-					v.source,
-					fmt.Sprintf("Function '%s' declares return type '%s', got number", fn.Name, fn.ReturnType),
-					fmt.Sprintf("Return a valid '%s' variant.", fn.ReturnType),
-				)
-			}
 		}
-		if v.exprDependsOnUnspecializedParam(valExpr) {
-			return nil
-		}
-		return newError(
-			"TypeError",
-			line,
-			col,
-			v.source,
+		return v.checkReturnUnknownConforms(
+			fn, valExpr, valSt, hasNum,
+			fmt.Sprintf("Return a valid '%s' variant.", fn.ReturnType),
 			fmt.Sprintf("Cannot verify return value matches declared union '%s' in function '%s'", fn.ReturnType, fn.Name),
 			fmt.Sprintf("Add an explicit 'as %s' cast or return a valid '%s' variant.", fn.ReturnType, fn.ReturnType),
+			line, col,
 		)
 	}
 	if err := v.checkValueAgainstUnionVariants(valExpr, valSt, variants, fn.ReturnType, line, col); err != nil {
@@ -902,46 +870,49 @@ func (v *typeValidator) checkReturnUnionConforms(fn *FuncDecl, valExpr Expr, val
 	return v.checkNonLiteralMatchesUnion(valExpr, valSt, variants, fn.ReturnType, line, col)
 }
 
+func parseParameterizedType(name string) (kind, arg1, arg2 string, ok bool) {
+	if !strings.HasSuffix(name, ">") {
+		return "", "", "", false
+	}
+	for _, k := range []string{"map", "map_entry"} {
+		prefix := k + "<"
+		if strings.HasPrefix(name, prefix) {
+			if a1, a2, splitOK := splitMapTypeArgs(name[len(prefix) : len(name)-1]); splitOK {
+				return k, a1, a2, true
+			}
+		}
+	}
+	for _, k := range []string{"sequence", "set", "bag", "inbox", "grid", "grid_cell"} {
+		prefix := k + "<"
+		if strings.HasPrefix(name, prefix) {
+			return k, name[len(prefix) : len(name)-1], "", true
+		}
+	}
+	return "", "", "", false
+}
+
+func mapNestedTypeName(name string, leafFn func(string) string) string {
+	if name == "" {
+		return name
+	}
+	if kind, arg1, arg2, ok := parseParameterizedType(name); ok {
+		if arg2 != "" {
+			return kind + "<" + mapNestedTypeName(arg1, leafFn) + "," + mapNestedTypeName(arg2, leafFn) + ">"
+		}
+		return kind + "<" + mapNestedTypeName(arg1, leafFn) + ">"
+	}
+	return leafFn(name)
+}
+
 func stripNestedTypePrefix(name, prefix string) string {
 	if name == "" || prefix == "" {
 		return name
 	}
-	if strings.HasPrefix(name, "map<") && strings.HasSuffix(name, ">") {
-		if k, val, ok := splitMapTypeArgs(name[4 : len(name)-1]); ok {
-			return "map<" + stripNestedTypePrefix(k, prefix) + "," + stripNestedTypePrefix(val, prefix) + ">"
-		}
-	}
-	if strings.HasPrefix(name, "map_entry<") && strings.HasSuffix(name, ">") {
-		if k, val, ok := splitMapTypeArgs(name[10 : len(name)-1]); ok {
-			return "map_entry<" + stripNestedTypePrefix(k, prefix) + "," + stripNestedTypePrefix(val, prefix) + ">"
-		}
-	}
-	for _, k := range []string{"sequence<", "set<", "bag<", "inbox<", "grid<", "grid_cell<"} {
-		if strings.HasPrefix(name, k) && strings.HasSuffix(name, ">") {
-			return k + stripNestedTypePrefix(name[len(k):len(name)-1], prefix) + ">"
-		}
-	}
-	return strings.TrimPrefix(name, prefix)
+	return mapNestedTypeName(name, func(leaf string) string {
+		return strings.TrimPrefix(leaf, prefix)
+	})
 }
 
 func qualifyNestedTypeName(name string, qualify func(string) string) string {
-	if name == "" {
-		return name
-	}
-	if strings.HasPrefix(name, "map<") && strings.HasSuffix(name, ">") {
-		if k, val, ok := splitMapTypeArgs(name[4 : len(name)-1]); ok {
-			return "map<" + qualifyNestedTypeName(k, qualify) + "," + qualifyNestedTypeName(val, qualify) + ">"
-		}
-	}
-	if strings.HasPrefix(name, "map_entry<") && strings.HasSuffix(name, ">") {
-		if k, val, ok := splitMapTypeArgs(name[10 : len(name)-1]); ok {
-			return "map_entry<" + qualifyNestedTypeName(k, qualify) + "," + qualifyNestedTypeName(val, qualify) + ">"
-		}
-	}
-	for _, k := range []string{"sequence<", "set<", "bag<", "inbox<", "grid<", "grid_cell<"} {
-		if strings.HasPrefix(name, k) && strings.HasSuffix(name, ">") {
-			return k + qualifyNestedTypeName(name[len(k):len(name)-1], qualify) + ">"
-		}
-	}
-	return qualify(name)
+	return mapNestedTypeName(name, qualify)
 }

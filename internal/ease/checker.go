@@ -418,113 +418,46 @@ func buildVarsDetail(ev *Evaluator, exprs []Expr, suffix string, env *Env) strin
 		parts = append(parts, fmt.Sprintf("%s = %s", label, formatDetailValue(val)))
 	}
 
-	var walk func(e Expr)
-	walk = func(e Expr) {
-		if e == nil {
-			return
-		}
+	var visit func(e Expr) (descend, cont bool)
+	visit = func(e Expr) (bool, bool) {
 		switch ex := e.(type) {
 		case *IdentExpr:
 			if ev.global != nil {
 				if _, isFunc := ev.global.LookupFunc(ex.Name); isFunc {
-					return
+					return false, true
 				}
 			}
 			if _, isBuiltin := builtinArities[ex.Name]; isBuiltin {
-				return
+				return false, true
 			}
 			if val, ok := env.Lookup(ex.Name); ok {
 				if rv, isRec := val.(*RecordValue); isRec && rv.IsPrototype {
-					return
+					return false, true
 				}
 				if _, isUnion := val.(*UnionValue); isUnion {
-					return
+					return false, true
 				}
 				addVar(ex.Name, val)
 			}
+			return false, true
 		case *FieldExpr:
 			if path, ok := fieldExprPath(ex); ok {
 				if val, err := ev.EvalExpr(ex, env); err == nil {
 					addVar(path, val)
-					return
+					return false, true
 				}
-			}
-			walk(ex.Target)
-		case *LookupExpr:
-			walk(ex.Target)
-			walk(ex.Index)
-			walk(ex.Fallback)
-		case *UnaryExpr:
-			walk(ex.Right)
-		case *BinaryExpr:
-			walk(ex.Left)
-			walk(ex.Right)
-		case *CallExpr:
-			for _, arg := range ex.Args {
-				walk(arg)
-			}
-		case *WithExpr:
-			walk(ex.Base)
-			for _, u := range ex.Updates {
-				walk(u.Value)
 			}
 		case *WhereExpr:
-			walk(ex.Target)
-		case *ProjectExpr:
-			walk(ex.Source)
-			walk(ex.Body)
-		case *QuantifierExpr:
-			walk(ex.Source)
-			walk(ex.Cond)
-		case *UpdateExpr:
-			walk(ex.Target)
-			walk(ex.Where)
-			walk(ex.Index)
-			walk(ex.Val)
-			for _, upd := range ex.Updates {
-				walk(upd.Value)
-			}
-		case *SortByExpr:
-			walk(ex.Target)
-			for _, k := range ex.Keys {
-				walk(k)
-			}
-		case *CastExpr:
-			walk(ex.Target)
-			walk(ex.GridXExpr)
-			walk(ex.GridYExpr)
-			walk(ex.Fallback)
-		case *TypeCheckExpr:
-			walk(ex.Target)
-		case *SequenceExpr:
-			for _, el := range ex.Elements {
-				walk(el)
-			}
-		case *MapExpr:
-			for _, ent := range ex.Entries {
-				walk(ent.Key)
-				walk(ent.Value)
-			}
-		case *GridExpr:
-			walk(ex.XExpr)
-			walk(ex.YExpr)
-			walk(ex.FillExpr)
-			for _, row := range ex.Rows {
-				for _, cell := range row {
-					walk(cell)
-				}
-			}
-		case *InterpStringExpr:
-			for _, p := range ex.Parts {
-				if p.IsExpr {
-					walk(p.Expr)
-				}
-			}
+			walkExprCtrl(ex.Target, nil, visit)
+			return false, true
+		case *SwarmLoopExpr, *TypedSequenceExpr, *MatchExpr:
+			return false, true
 		}
+		return true, true
 	}
 
 	for _, e := range exprs {
-		walk(e)
+		walkExprCtrl(e, nil, visit)
 	}
 
 	if itVal, hasIt := env.Lookup("it"); hasIt && !seen["it"] {

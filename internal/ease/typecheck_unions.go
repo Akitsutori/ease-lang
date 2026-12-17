@@ -606,11 +606,7 @@ func (v *typeValidator) fieldDirectRecordDeps(f DefField) []string {
 		}
 	}
 
-	var walkExpr func(Expr)
-	walkExpr = func(e Expr) {
-		if e == nil {
-			return
-		}
+	visit := func(e Expr) (bool, bool) {
 		switch ex := e.(type) {
 		case *IdentExpr:
 			if _, isUnion := v.resolvedUnions[ex.Name]; isUnion {
@@ -618,49 +614,25 @@ func (v *typeValidator) fieldDirectRecordDeps(f DefField) []string {
 			} else {
 				addDep(ex.Name)
 			}
-		case *WithExpr:
-			walkExpr(ex.Base)
-			for _, u := range ex.Updates {
-				walkExpr(u.Value)
-			}
-		case *LookupExpr:
-			walkExpr(ex.Target)
-			walkExpr(ex.Index)
-			walkExpr(ex.Fallback)
-		case *SequenceExpr:
-			for _, el := range ex.Elements {
-				walkExpr(el)
-			}
+			return false, true
 		case *TypedSequenceExpr:
 			// An empty `sequence of <def>` has zero element instances and safely breaks cycles;
 			// only `sequence of <def> with ... end` with explicit rows embeds record defaults.
 			if len(ex.Rows) > 0 {
 				addDep(ex.ElemType)
-				for _, row := range ex.Rows {
-					for _, u := range row {
-						walkExpr(u.Value)
-					}
-				}
+				return true, true
 			}
-		case *MapExpr:
-			// An empty `map of <Val> by <Key>` has zero entries and safely breaks cycles;
-			// only populated `Entries` embed direct dependencies.
-			for _, ent := range ex.Entries {
-				walkExpr(ent.Key)
-				walkExpr(ent.Value)
-			}
-		case *UnaryExpr:
-			walkExpr(ex.Right)
-		case *BinaryExpr:
-			walkExpr(ex.Left)
-			walkExpr(ex.Right)
+			return false, true
+		case *WithExpr, *LookupExpr, *SequenceExpr, *MapExpr, *UnaryExpr, *BinaryExpr:
+			return true, true
 		}
+		return false, true
 	}
 
 	for _, opt := range f.Allowed {
-		walkExpr(opt)
+		walkExprCtrl(opt, nil, visit)
 	}
-	walkExpr(f.Default)
+	walkExprCtrl(f.Default, nil, visit)
 	return deps
 }
 

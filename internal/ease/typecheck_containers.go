@@ -585,28 +585,34 @@ func (v *typeValidator) checkPositionalSequenceUpdate(ex *UpdateExpr, targetSt v
 	return nil
 }
 
-func (v *typeValidator) checkBulkRecordUpdate(ex *UpdateExpr, targetSt varTypeState) error {
-	if err := v.checkBulkUpdateTargetKind(ex, targetSt); err != nil {
-		return err
-	}
-	updateScope := v.pushScope()
+func (v *typeValidator) withIterableScope(unordered bool, itSt varTypeState, fn func(*typeScope) error) error {
+	sc := v.pushScope()
 	prevUnordered := v.unorderedIterDepth
-	if targetSt.isSetOrBag() {
+	if unordered {
 		v.unorderedIterDepth++
 	} else {
 		v.unorderedIterDepth = 0
 	}
-	if targetSt.listElemType != "" {
-		updateScope.vars["it"] = v.typeStateFromName(targetSt.listElemType)
-	} else {
-		updateScope.vars["it"] = varTypeState{}
-	}
+	sc.vars["it"] = itSt
 	v.loopDepth++
-	updErr := v.checkBulkUpdateBody(ex, targetSt, updateScope)
+	err := fn(sc)
 	v.loopDepth--
 	v.unorderedIterDepth = prevUnordered
 	v.popScope()
-	return updErr
+	return err
+}
+
+func (v *typeValidator) checkBulkRecordUpdate(ex *UpdateExpr, targetSt varTypeState) error {
+	if err := v.checkBulkUpdateTargetKind(ex, targetSt); err != nil {
+		return err
+	}
+	var itSt varTypeState
+	if targetSt.listElemType != "" {
+		itSt = v.typeStateFromName(targetSt.listElemType)
+	}
+	return v.withIterableScope(targetSt.isSetOrBag(), itSt, func(updateScope *typeScope) error {
+		return v.checkBulkUpdateBody(ex, targetSt, updateScope)
+	})
 }
 
 func (v *typeValidator) checkBulkUpdateTargetKind(ex *UpdateExpr, targetSt varTypeState) error {
@@ -682,26 +688,14 @@ func (v *typeValidator) checkSortByExpr(ex *SortByExpr) error {
 	if err := v.checkSortTargetKind(ex, targetSt); err != nil {
 		return err
 	}
-	sortScope := v.pushScope()
-	prevUnordered := v.unorderedIterDepth
-	if targetSt.isSetOrBag() || targetSt.isMap() {
-		v.unorderedIterDepth++
-	} else {
-		v.unorderedIterDepth = 0
-	}
-	sortScope.vars["it"] = v.inferIterableElemState(ex.Target)
-	v.loopDepth++
-	var sortErr error
-	for _, k := range ex.Keys {
-		if err := v.checkSortKeyExpr(k); err != nil {
-			sortErr = err
-			break
+	return v.withIterableScope(targetSt.isSetOrBag() || targetSt.isMap(), v.inferIterableElemState(ex.Target), func(_ *typeScope) error {
+		for _, k := range ex.Keys {
+			if err := v.checkSortKeyExpr(k); err != nil {
+				return err
+			}
 		}
-	}
-	v.loopDepth--
-	v.unorderedIterDepth = prevUnordered
-	v.popScope()
-	return sortErr
+		return nil
+	})
 }
 
 func (v *typeValidator) checkSortTargetKind(ex *SortByExpr, targetSt varTypeState) error {
@@ -803,7 +797,7 @@ func (v *typeValidator) checkWhereExpr(ex *WhereExpr) error {
 		return err
 	}
 	targetSt := v.inferExprTypeState(ex.Target)
-	if targetSt.exactRecord != "" || targetSt.exactNonRecord || targetSt.unionName != "" {
+	if targetSt.exactRecord != "" || targetSt.exactNonRecord || targetSt.unionName != "" || targetSt.inboxElemType != "" {
 		return newError(
 			"TypeError",
 			ex.Line,
@@ -813,31 +807,18 @@ func (v *typeValidator) checkWhereExpr(ex *WhereExpr) error {
 			"'where' filters a list, e.g.: orders where it.amount > 50.",
 		)
 	}
-	whereScope := v.pushScope()
-	prevUnordered := v.unorderedIterDepth
-	if targetSt.isUnorderedContainer() {
-		v.unorderedIterDepth++
-	} else {
-		v.unorderedIterDepth = 0
-	}
-	whereScope.vars["it"] = v.inferIterableElemState(ex.Target)
-	v.loopDepth++
-	var condErr error
-	for _, cond := range ex.Conditions {
-		if err := v.checkExpr(cond); err != nil {
-			condErr = err
-			break
+	return v.withIterableScope(targetSt.isUnorderedContainer(), v.inferIterableElemState(ex.Target), func(whereScope *typeScope) error {
+		for _, cond := range ex.Conditions {
+			if err := v.checkExpr(cond); err != nil {
+				return err
+			}
+			if err := v.checkMustBeCondition(cond, "where"); err != nil {
+				return err
+			}
+			v.applyCondNarrowing(whereScope, cond, true)
 		}
-		if err := v.checkMustBeCondition(cond, "where"); err != nil {
-			condErr = err
-			break
-		}
-		v.applyCondNarrowing(whereScope, cond, true)
-	}
-	v.loopDepth--
-	v.unorderedIterDepth = prevUnordered
-	v.popScope()
-	return condErr
+		return nil
+	})
 }
 
 func (v *typeValidator) checkProjectExpr(ex *ProjectExpr) error {
@@ -855,25 +836,12 @@ func (v *typeValidator) checkProjectExpr(ex *ProjectExpr) error {
 			"List projection '<list> -> <expr>' requires a list on the left.",
 		)
 	}
-	projScope := v.pushScope()
-	prevUnordered := v.unorderedIterDepth
-	if sourceSt.isUnorderedContainer() {
-		v.unorderedIterDepth++
-	} else {
-		v.unorderedIterDepth = 0
-	}
-	projScope.vars["it"] = v.inferIterableElemState(ex.Source)
-	v.loopDepth++
-	var bodyErr error
-	if err := v.checkValueExpr(ex.Body); err != nil {
-		bodyErr = err
-	} else if err := v.checkNotBareMapEntry(ex.Body); err != nil {
-		bodyErr = err
-	}
-	v.loopDepth--
-	v.unorderedIterDepth = prevUnordered
-	v.popScope()
-	return bodyErr
+	return v.withIterableScope(sourceSt.isUnorderedContainer(), v.inferIterableElemState(ex.Source), func(_ *typeScope) error {
+		if err := v.checkValueExpr(ex.Body); err != nil {
+			return err
+		}
+		return v.checkNotBareMapEntry(ex.Body)
+	})
 }
 
 func (v *typeValidator) checkQuantifierExpr(ex *QuantifierExpr) error {
@@ -891,25 +859,12 @@ func (v *typeValidator) checkQuantifierExpr(ex *QuantifierExpr) error {
 			fmt.Sprintf("'%s <list> where <cond>' requires a list.", ex.Kind),
 		)
 	}
-	qScope := v.pushScope()
-	prevUnordered := v.unorderedIterDepth
-	if sourceSt.isUnorderedContainer() {
-		v.unorderedIterDepth++
-	} else {
-		v.unorderedIterDepth = 0
-	}
-	qScope.vars["it"] = v.inferIterableElemState(ex.Source)
-	v.loopDepth++
-	var condErr error
-	if err := v.checkExpr(ex.Cond); err != nil {
-		condErr = err
-	} else if err := v.checkMustBeCondition(ex.Cond, ex.Kind); err != nil {
-		condErr = err
-	}
-	v.loopDepth--
-	v.unorderedIterDepth = prevUnordered
-	v.popScope()
-	return condErr
+	return v.withIterableScope(sourceSt.isUnorderedContainer(), v.inferIterableElemState(ex.Source), func(_ *typeScope) error {
+		if err := v.checkExpr(ex.Cond); err != nil {
+			return err
+		}
+		return v.checkMustBeCondition(ex.Cond, ex.Kind)
+	})
 }
 
 func (v *typeValidator) inferContainerElemType(st varTypeState, baseFirst bool) string {
