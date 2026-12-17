@@ -17,10 +17,7 @@ func (wc *wasmCompiler) emitLoadCall(c *wasmCodeBuf, pathExpr Expr, isBytes bool
 	c.call(wc.rt.fnAlloc)
 	c.localSet(statusPtr)
 
-	c.localGet(pathL)
-	emitUnpackPtr(c)
-	c.localGet(pathL)
-	emitUnpackLen(c)
+	emitPushTextPtrLen(c, pathL)
 	if isBytes {
 		c.i32Const(1)
 	} else {
@@ -31,6 +28,16 @@ func (wc *wasmCompiler) emitLoadCall(c *wasmCodeBuf, pathExpr Expr, isBytes bool
 	resL := wc.allocLocal(wasmI64)
 	c.localSet(resL)
 
+	emitPanicFromStatus := func() {
+		_ = wc.emitUnpackText(c, func() error {
+			c.localGet(statusPtr)
+			c.memOp(opI64Load, 3, 8)
+			return nil
+		})
+		c.call(wc.rt.impPanic)
+		c.op(opUnreachable)
+	}
+
 	statusL := wc.allocLocal(wasmI32)
 	c.localGet(statusPtr)
 	c.memOp(opI32Load, 2, 0)
@@ -38,15 +45,7 @@ func (wc *wasmCompiler) emitLoadCall(c *wasmCodeBuf, pathExpr Expr, isBytes bool
 	c.i32Const(2)
 	c.op(opI32Eq)
 	c.ifOp(wasmBlockVoid)
-	errTxt := wc.allocLocal(wasmI64)
-	c.localGet(statusPtr)
-	c.memOp(opI64Load, 3, 8)
-	c.localTee(errTxt)
-	emitUnpackPtr(c)
-	c.localGet(errTxt)
-	emitUnpackLen(c)
-	c.call(wc.rt.impPanic)
-	c.op(opUnreachable)
+	emitPanicFromStatus()
 	c.op(opEnd)
 
 	resWasm := wasmI64
@@ -65,20 +64,8 @@ func (wc *wasmCompiler) emitLoadCall(c *wasmCodeBuf, pathExpr Expr, isBytes bool
 			return err
 		}
 	} else {
-		errTxt2 := wc.allocLocal(wasmI64)
-		c.localGet(statusPtr)
-		c.memOp(opI64Load, 3, 8)
-		c.localTee(errTxt2)
-		emitUnpackPtr(c)
-		c.localGet(errTxt2)
-		emitUnpackLen(c)
-		c.call(wc.rt.impPanic)
-		c.op(opUnreachable)
-		if isBytes {
-			c.i32Const(0)
-		} else {
-			c.i64Const(0)
-		}
+		emitPanicFromStatus()
+		emitZeroPlaceholder(c, resWasm)
 	}
 	c.op(opElse)
 	c.localGet(resL)
@@ -90,16 +77,11 @@ func (wc *wasmCompiler) emitLoadCall(c *wasmCodeBuf, pathExpr Expr, isBytes bool
 }
 
 func (wc *wasmCompiler) emitSaveCall(c *wasmCodeBuf, pathExpr, dataExpr Expr, isBytes bool) error {
-	pathL := wc.allocLocal(wasmI64)
-	if err := wc.emitExpr(c, pathExpr, wasmTypeInfo{kind: wkText}); err != nil {
+	if err := wc.emitUnpackText(c, func() error {
+		return wc.emitExpr(c, pathExpr, wasmTypeInfo{kind: wkText})
+	}); err != nil {
 		return err
 	}
-	c.localSet(pathL)
-
-	c.localGet(pathL)
-	emitUnpackPtr(c)
-	c.localGet(pathL)
-	emitUnpackLen(c)
 	if isBytes {
 		if err := wc.emitExpr(c, dataExpr, wasmTypeInfo{kind: wkList, name: "number", elemKind: wkNum}); err != nil {
 			return err
@@ -181,14 +163,11 @@ func (wc *wasmCompiler) emitScreenModuleCall(c *wasmCodeBuf, ex *CallExpr) (bool
 			}
 		}
 		if len(ex.Args) >= 2 {
-			bgTmp := wc.allocLocal(wasmI64)
-			if err := wc.emitExpr(c, ex.Args[1], wasmTypeInfo{kind: wkText}); err != nil {
+			if err := wc.emitUnpackText(c, func() error {
+				return wc.emitExpr(c, ex.Args[1], wasmTypeInfo{kind: wkText})
+			}); err != nil {
 				return true, err
 			}
-			c.localTee(bgTmp)
-			emitUnpackPtr(c)
-			c.localGet(bgTmp)
-			emitUnpackLen(c)
 			c.call(wc.rt.impClearScreen)
 		}
 		return true, nil
@@ -249,11 +228,7 @@ func (wc *wasmCompiler) emitScreenDrawArg(c *wasmCodeBuf, arg Expr) error {
 	c.localGet(nLocal)
 	c.op(opI32GeS)
 	c.brIf()
-	c.localGet(dataLocal)
-	c.localGet(iLocal)
-	c.i32Const(8)
-	c.op(opI32Mul)
-	c.op(opI32Add)
+	emitSlotAddr(c, dataLocal, iLocal)
 	c.memOp(opI32Load, 2, 0)
 	c.localSet(elLocal)
 	wc.emitDrawShapeItem(c, elLocal, wasmTypeInfo{kind: dt.elemKind, name: dt.name})
@@ -277,14 +252,11 @@ func (wc *wasmCompiler) emitSystemModuleCall(c *wasmCodeBuf, ex *CallExpr) (bool
 			}
 			c.call(wc.rt.impSysExitCode)
 		} else {
-			msgL := wc.allocLocal(wasmI64)
-			if err := wc.emitExpr(c, ex.Args[0], wasmTypeInfo{kind: wkText}); err != nil {
+			if err := wc.emitUnpackText(c, func() error {
+				return wc.emitExpr(c, ex.Args[0], wasmTypeInfo{kind: wkText})
+			}); err != nil {
 				return true, err
 			}
-			c.localTee(msgL)
-			emitUnpackPtr(c)
-			c.localGet(msgL)
-			emitUnpackLen(c)
 			c.call(wc.rt.impSysExitMsg)
 		}
 		c.op(opUnreachable)
@@ -304,14 +276,11 @@ func (wc *wasmCompiler) emitSystemModuleCall(c *wasmCodeBuf, ex *CallExpr) (bool
 		c.call(wc.rt.impSysRun)
 		return true, nil
 	case "remove":
-		pL := wc.allocLocal(wasmI64)
-		if err := wc.emitExpr(c, ex.Args[0], wasmTypeInfo{kind: wkText}); err != nil {
+		if err := wc.emitUnpackText(c, func() error {
+			return wc.emitExpr(c, ex.Args[0], wasmTypeInfo{kind: wkText})
+		}); err != nil {
 			return true, err
 		}
-		c.localTee(pL)
-		emitUnpackPtr(c)
-		c.localGet(pL)
-		emitUnpackLen(c)
 		c.call(wc.rt.impSysRemove)
 		return true, nil
 	case "now":
@@ -352,11 +321,7 @@ func (wc *wasmCompiler) emitRandomModuleCall(c *wasmCodeBuf, ex *CallExpr) (bool
 		c.call(wc.rt.impRandomInt)
 		c.op(opF64ConvertI64S)
 		c.call(wc.rt.fnListGet)
-		if lt.elemKind == wkNum {
-			c.op(opF64ReinterpretI64)
-		} else if lt.elemKind != wkText {
-			c.op(opI32WrapI64)
-		}
+		emitUnboxI64(c, wasmTypeInfo{kind: lt.elemKind, name: lt.name})
 		return true, nil
 	case "shuffle":
 		lt := wc.inferExprTypeWithEnv(ex.Args[0], wc.curEnvTypes(), "")
@@ -391,13 +356,11 @@ func (wc *wasmCompiler) emitSynthModuleCall(c *wasmCodeBuf, ex *CallExpr) (bool,
 		c.localGet(melTmp)
 		c.memOp(opF64Load, 3, lay.byName["bpm"].offset)
 		// wave ptr (i32), wave len (i32)
-		waveTmp := wc.allocLocal(wasmI64)
-		c.localGet(melTmp)
-		c.memOp(opI64Load, 3, lay.byName["wave"].offset)
-		c.localTee(waveTmp)
-		emitUnpackPtr(c)
-		c.localGet(waveTmp)
-		emitUnpackLen(c)
+		_ = wc.emitUnpackText(c, func() error {
+			c.localGet(melTmp)
+			c.memOp(opI64Load, 3, lay.byName["wave"].offset)
+			return nil
+		})
 		// volume (f64)
 		c.localGet(melTmp)
 		c.memOp(opF64Load, 3, lay.byName["volume"].offset)
@@ -419,14 +382,11 @@ func (wc *wasmCompiler) emitBuiltinCall(c *wasmCodeBuf, ex *CallExpr) (bool, err
 	case "trim", "upper", "lower", "slice", "split", "join", "replace":
 		return true, wc.emitTextBuiltinCall(c, ex)
 	case "ask":
-		pL := wc.allocLocal(wasmI64)
-		if err := wc.emitExpr(c, ex.Args[0], wasmTypeInfo{kind: wkText}); err != nil {
+		if err := wc.emitUnpackText(c, func() error {
+			return wc.emitExpr(c, ex.Args[0], wasmTypeInfo{kind: wkText})
+		}); err != nil {
 			return true, err
 		}
-		c.localTee(pL)
-		emitUnpackPtr(c)
-		c.localGet(pL)
-		emitUnpackLen(c)
 		c.call(wc.rt.impAsk)
 		return true, nil
 	case "load":
@@ -857,14 +817,13 @@ func (wc *wasmCompiler) emitAppendCall(c *wasmCodeBuf, ex *CallExpr) error {
 			}
 			c.localSet(recTmp)
 			uTmp := wc.allocLocal(wasmI32)
-			c.i32Const(16)
-			c.call(wc.rt.fnAlloc)
-			c.localTee(uTmp)
-			c.i32Const(tag)
-			c.memOp(opI32Store, 2, 0)
-			c.localGet(uTmp)
-			c.localGet(recTmp)
-			c.memOp(opI32Store, 2, 8)
+			if err := wc.emitBoxUnion(c, uTmp, tag, func() error {
+				c.localGet(recTmp)
+				c.op(opI64ExtendI32U)
+				return nil
+			}); err != nil {
+				return err
+			}
 			c.localGet(uTmp)
 			c.op(opI64ExtendI32U)
 			c.call(wc.rt.fnListPush)

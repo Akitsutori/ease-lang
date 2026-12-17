@@ -54,103 +54,69 @@ func (wc *wasmCompiler) ensureVar(name string, wt wasmTypeInfo) wasmVarSlot {
 	return s
 }
 
-func (wc *wasmCompiler) pushLoopItVars(elemType wasmTypeInfo) (wasmVarSlot, wasmVarSlot, func()) {
+type scopedVarSpec struct {
+	name       string
+	typ        wasmTypeInfo
+	forceFresh bool
+}
+
+func (wc *wasmCompiler) pushScopedVars(specs []scopedVarSpec) ([]wasmVarSlot, func()) {
 	scopeMap := wc.globals
 	if wc.curFn != nil {
 		scopeMap = wc.locals
 	}
-	prevIt, hadIt := scopeMap["it"]
-	prevIdx, hadIdx := scopeMap["it.index"]
-	if hadIt {
-		delete(scopeMap, "it")
+	type savedVar struct {
+		name string
+		prev wasmVarSlot
+		had  bool
 	}
-	if hadIdx {
-		delete(scopeMap, "it.index")
-	}
-	itSlot := wc.ensureVar("it", elemType)
-	idxSlot := wc.ensureVar("it.index", wasmTypeInfo{kind: wkNum})
-	return itSlot, idxSlot, func() {
-		if hadIt {
-			scopeMap["it"] = prevIt
-		} else {
-			delete(scopeMap, "it")
+	saved := make([]savedVar, len(specs))
+	slots := make([]wasmVarSlot, len(specs))
+	for i, sp := range specs {
+		prev, had := scopeMap[sp.name]
+		saved[i] = savedVar{name: sp.name, prev: prev, had: had}
+		if had && (sp.forceFresh || prev.typ != sp.typ) {
+			delete(scopeMap, sp.name)
 		}
-		if hadIdx {
-			scopeMap["it.index"] = prevIdx
-		} else {
-			delete(scopeMap, "it.index")
+		slots[i] = wc.ensureVar(sp.name, sp.typ)
+	}
+	return slots, func() {
+		for _, sv := range saved {
+			if sv.had {
+				scopeMap[sv.name] = sv.prev
+			} else {
+				delete(scopeMap, sv.name)
+			}
 		}
 	}
+}
+
+func (wc *wasmCompiler) pushLoopItVars(elemType wasmTypeInfo) (wasmVarSlot, wasmVarSlot, func()) {
+	slots, restore := wc.pushScopedVars([]scopedVarSpec{
+		{name: "it", typ: elemType, forceFresh: true},
+		{name: "it.index", typ: wasmTypeInfo{kind: wkNum}, forceFresh: true},
+	})
+	return slots[0], slots[1], restore
 }
 
 func (wc *wasmCompiler) pushLoopGridItVars(elemType wasmTypeInfo) (xSlot, ySlot, valSlot, idxSlot wasmVarSlot, restore func()) {
-	scopeMap := wc.globals
-	if wc.curFn != nil {
-		scopeMap = wc.locals
-	}
-	saveKey := func(k string) (wasmVarSlot, bool) {
-		v, ok := scopeMap[k]
-		return v, ok
-	}
-	prevX, hadX := saveKey("it.x")
-	prevY, hadY := saveKey("it.y")
-	prevV, hadV := saveKey("it.value")
-	prevI, hadI := saveKey("it.index")
-	if hadV && prevV.typ != elemType {
-		delete(scopeMap, "it.value")
-	}
-	xSlot = wc.ensureVar("it.x", wasmTypeInfo{kind: wkNum})
-	ySlot = wc.ensureVar("it.y", wasmTypeInfo{kind: wkNum})
-	valSlot = wc.ensureVar("it.value", elemType)
-	idxSlot = wc.ensureVar("it.index", wasmTypeInfo{kind: wkNum})
-	restoreKey := func(k string, prev wasmVarSlot, had bool) {
-		if had {
-			scopeMap[k] = prev
-		} else {
-			delete(scopeMap, k)
-		}
-	}
-	return xSlot, ySlot, valSlot, idxSlot, func() {
-		restoreKey("it.x", prevX, hadX)
-		restoreKey("it.y", prevY, hadY)
-		restoreKey("it.value", prevV, hadV)
-		restoreKey("it.index", prevI, hadI)
-	}
+	numT := wasmTypeInfo{kind: wkNum}
+	slots, r := wc.pushScopedVars([]scopedVarSpec{
+		{name: "it.x", typ: numT},
+		{name: "it.y", typ: numT},
+		{name: "it.value", typ: elemType},
+		{name: "it.index", typ: numT},
+	})
+	return slots[0], slots[1], slots[2], slots[3], r
 }
 
 func (wc *wasmCompiler) pushLoopMapItVars(keyType, valType wasmTypeInfo) (keySlot, valSlot, idxSlot wasmVarSlot, restore func()) {
-	scopeMap := wc.globals
-	if wc.curFn != nil {
-		scopeMap = wc.locals
-	}
-	saveKey := func(k string) (wasmVarSlot, bool) {
-		v, ok := scopeMap[k]
-		return v, ok
-	}
-	prevK, hadK := saveKey("it.key")
-	prevV, hadV := saveKey("it.value")
-	prevI, hadI := saveKey("it.index")
-	if hadK && prevK.typ != keyType {
-		delete(scopeMap, "it.key")
-	}
-	if hadV && prevV.typ != valType {
-		delete(scopeMap, "it.value")
-	}
-	keySlot = wc.ensureVar("it.key", keyType)
-	valSlot = wc.ensureVar("it.value", valType)
-	idxSlot = wc.ensureVar("it.index", wasmTypeInfo{kind: wkNum})
-	restoreKey := func(k string, prev wasmVarSlot, had bool) {
-		if had {
-			scopeMap[k] = prev
-		} else {
-			delete(scopeMap, k)
-		}
-	}
-	return keySlot, valSlot, idxSlot, func() {
-		restoreKey("it.key", prevK, hadK)
-		restoreKey("it.value", prevV, hadV)
-		restoreKey("it.index", prevI, hadI)
-	}
+	slots, r := wc.pushScopedVars([]scopedVarSpec{
+		{name: "it.key", typ: keyType},
+		{name: "it.value", typ: valType},
+		{name: "it.index", typ: wasmTypeInfo{kind: wkNum}},
+	})
+	return slots[0], slots[1], slots[2], r
 }
 
 func setElemMode(k wasmValKind) int32 {
@@ -325,25 +291,32 @@ func (wc *wasmCompiler) emitStmts(c *wasmCodeBuf, stmts []Stmt) error {
 	return nil
 }
 
+func (wc *wasmCompiler) emitAssignVar(c *wasmCodeBuf, name string, valExpr Expr, label string) error {
+	wt := wc.inferExprTypeWithEnv(valExpr, wc.curEnvTypes(), "")
+	if wt.kind == wkVoid {
+		wt = wasmTypeInfo{kind: wkNum}
+	}
+	slot := wc.ensureVar(name, wt)
+	before := len(c.b)
+	if err := wc.emitExpr(c, valExpr, wt); err != nil {
+		return err
+	}
+	if len(c.b) == before {
+		return fmt.Errorf("wasm: %s %q emitted 0 bytes for %T", label, name, valExpr)
+	}
+	wc.emitSetVar(c, slot)
+	return nil
+}
+
 func (wc *wasmCompiler) emitTopLevelConsts(c *wasmCodeBuf) error {
 	for _, cs := range wc.sortedConsts {
 		if wc.emittedConsts[cs.Name] {
 			continue
 		}
 		wc.emittedConsts[cs.Name] = true
-		wt := wc.inferExprTypeWithEnv(cs.Value, wc.curEnvTypes(), "")
-		if wt.kind == wkVoid {
-			wt = wasmTypeInfo{kind: wkNum}
-		}
-		slot := wc.ensureVar(cs.Name, wt)
-		before := len(c.b)
-		if err := wc.emitExpr(c, cs.Value, wt); err != nil {
+		if err := wc.emitAssignVar(c, cs.Name, cs.Value, "ConstDeclStmt"); err != nil {
 			return err
 		}
-		if len(c.b) == before {
-			return fmt.Errorf("wasm: ConstDeclStmt %q emitted 0 bytes for %T", cs.Name, cs.Value)
-		}
-		wc.emitSetVar(c, slot)
 	}
 	return nil
 }
@@ -355,54 +328,25 @@ func (wc *wasmCompiler) emitStmt(c *wasmCodeBuf, st Stmt) error {
 			return nil
 		}
 		wc.emittedConsts[s.Name] = true
-		wt := wc.inferExprTypeWithEnv(s.Value, wc.curEnvTypes(), "")
-		if wt.kind == wkVoid {
-			wt = wasmTypeInfo{kind: wkNum}
-		}
-		slot := wc.ensureVar(s.Name, wt)
-		before := len(c.b)
-		if err := wc.emitExpr(c, s.Value, wt); err != nil {
-			return err
-		}
-		if len(c.b) == before {
-			return fmt.Errorf("wasm: AssignStmt %q emitted 0 bytes for %T", s.Name, s.Value)
-		}
-		wc.emitSetVar(c, slot)
-		return nil
+		return wc.emitAssignVar(c, s.Name, s.Value, "AssignStmt")
 
 	case *AssignStmt:
-		wt := wc.inferExprTypeWithEnv(s.Value, wc.curEnvTypes(), "")
-		if wt.kind == wkVoid {
-			wt = wasmTypeInfo{kind: wkNum}
-		}
-		slot := wc.ensureVar(s.Name, wt)
-		before := len(c.b)
-		if err := wc.emitExpr(c, s.Value, wt); err != nil {
-			return err
-		}
-		if len(c.b) == before {
-			return fmt.Errorf("wasm: AssignStmt %q emitted 0 bytes for %T", s.Name, s.Value)
-		}
-		wc.emitSetVar(c, slot)
-		return nil
+		return wc.emitAssignVar(c, s.Name, s.Value, "AssignStmt")
 
 	case *SayStmt:
 		vt := wc.inferExprTypeWithEnv(s.Value, wc.curEnvTypes(), "")
-		if vt.kind == wkNum {
-			if err := wc.emitExpr(c, s.Value, vt); err != nil {
-				return err
+		if err := wc.emitUnpackText(c, func() error {
+			if vt.kind == wkNum {
+				if err := wc.emitExpr(c, s.Value, vt); err != nil {
+					return err
+				}
+				c.call(wc.rt.fnF64ToText)
+				return nil
 			}
-			c.call(wc.rt.fnF64ToText)
-		} else {
-			if err := wc.emitExpr(c, s.Value, wasmTypeInfo{kind: wkText}); err != nil {
-				return err
-			}
+			return wc.emitExpr(c, s.Value, wasmTypeInfo{kind: wkText})
+		}); err != nil {
+			return err
 		}
-		tmp := wc.allocLocal(wasmI64)
-		c.localTee(tmp)
-		emitUnpackPtr(c)
-		c.localGet(tmp)
-		emitUnpackLen(c)
 		c.call(wc.rt.impLog)
 		return nil
 
@@ -595,9 +539,107 @@ func (wc *wasmCompiler) emitStepBlock(c *wasmCodeBuf, s *StepBlock) error {
 	return nil
 }
 
+func (wc *wasmCompiler) emitForEachSeq(c *wasmCodeBuf, listLocal uint32, body func(iLocal, nLocal, dataLocal uint32) error) error {
+	nLocal := wc.allocLocal(wasmI32)
+	dataLocal := wc.allocLocal(wasmI32)
+	iLocal := wc.allocLocal(wasmI32)
+	c.localGet(listLocal)
+	c.memOp(opI32Load, 2, 4)
+	c.localSet(nLocal)
+	c.localGet(listLocal)
+	c.memOp(opI32Load, 2, 0)
+	c.localSet(dataLocal)
+	c.i32Const(0)
+	c.localSet(iLocal)
+
+	c.block()
+	c.loop()
+	c.localGet(iLocal)
+	c.localGet(nLocal)
+	c.op(opI32GeS)
+	c.brIf()
+
+	if err := body(iLocal, nLocal, dataLocal); err != nil {
+		return err
+	}
+
+	c.localGet(iLocal)
+	c.i32Const(1)
+	c.op(opI32Add)
+	c.localSet(iLocal)
+	c.br(0)
+	c.op(opEnd)
+	c.op(opEnd)
+	return nil
+}
+
+func (wc *wasmCompiler) emitForEachGrid(c *wasmCodeBuf, gridLocal uint32, body func(iLocal, totalLocal, dataLocal, xLocal, yLocal, wLocal, hLocal uint32) error) error {
+	wL := wc.allocLocal(wasmI32)
+	hL := wc.allocLocal(wasmI32)
+	dataL := wc.allocLocal(wasmI32)
+	totalL := wc.allocLocal(wasmI32)
+	iL := wc.allocLocal(wasmI32)
+	xL := wc.allocLocal(wasmI32)
+	yL := wc.allocLocal(wasmI32)
+	c.localGet(gridLocal)
+	c.memOp(opI32Load, 2, 4)
+	c.localSet(wL)
+	c.localGet(gridLocal)
+	c.memOp(opI32Load, 2, 8)
+	c.localSet(hL)
+	c.localGet(gridLocal)
+	c.memOp(opI32Load, 2, 0)
+	c.localSet(dataL)
+	c.localGet(wL)
+	c.localGet(hL)
+	c.op(opI32Mul)
+	c.localSet(totalL)
+	c.i32Const(0)
+	c.localSet(iL)
+	c.i32Const(1)
+	c.localSet(xL)
+	c.i32Const(1)
+	c.localSet(yL)
+
+	c.block()
+	c.loop()
+	c.localGet(iL)
+	c.localGet(totalL)
+	c.op(opI32GeS)
+	c.brIf()
+
+	if err := body(iL, totalL, dataL, xL, yL, wL, hL); err != nil {
+		return err
+	}
+
+	c.localGet(xL)
+	c.i32Const(1)
+	c.op(opI32Add)
+	c.localTee(xL)
+	c.localGet(wL)
+	c.op(opI32GtS)
+	c.ifOp(wasmBlockVoid)
+	c.i32Const(1)
+	c.localSet(xL)
+	c.localGet(yL)
+	c.i32Const(1)
+	c.op(opI32Add)
+	c.localSet(yL)
+	c.op(opEnd)
+
+	c.localGet(iL)
+	c.i32Const(1)
+	c.op(opI32Add)
+	c.localSet(iL)
+	c.br(0)
+	c.op(opEnd)
+	c.op(opEnd)
+	return nil
+}
+
 func (wc *wasmCompiler) emitLoopStmt(c *wasmCodeBuf, s *LoopStmt) error {
-	idxSlot := wc.ensureVar("it.index", wasmTypeInfo{kind: wkNum})
 	if s.Iterable == nil {
+		idxSlot := wc.ensureVar("it.index", wasmTypeInfo{kind: wkNum})
 		// Infinite loop with `-> end`
 		cnt := wc.allocLocal(wasmF64)
 		c.f64Const(1)
@@ -674,24 +716,9 @@ func (wc *wasmCompiler) emitLoopStmt(c *wasmCodeBuf, s *LoopStmt) error {
 		c.op(opF64ConvertI32S)
 		wc.emitSetVar(c, loopIdxSlot)
 
-		loadI64At := func(dataL uint32, typ wasmTypeInfo) {
-			c.localGet(dataL)
-			c.localGet(iL)
-			c.i32Const(8)
-			c.op(opI32Mul)
-			c.op(opI32Add)
-			switch typ.wasmStorageType() {
-			case wasmF64:
-				c.memOp(opF64Load, 3, 0)
-			case wasmI64:
-				c.memOp(opI64Load, 3, 0)
-			default:
-				c.memOp(opI32Load, 2, 0)
-			}
-		}
-		loadI64At(keysDataL, kType)
+		emitSlotLoad(c, keysDataL, iL, kType)
 		wc.emitSetVar(c, keySlot)
-		loadI64At(valsDataL, vType)
+		emitSlotLoad(c, valsDataL, iL, vType)
 		wc.emitSetVar(c, valSlot)
 
 		wc.loopDepth++
@@ -717,23 +744,7 @@ func (wc *wasmCompiler) emitLoopStmt(c *wasmCodeBuf, s *LoopStmt) error {
 		if err := wc.emitExpr(c, s.Iterable, lt); err != nil {
 			return err
 		}
-		c.localTee(gridL)
-		c.memOp(opI32Load, 2, 4)
-		wL := wc.allocLocal(wasmI32)
-		c.localSet(wL)
-		c.localGet(gridL)
-		c.memOp(opI32Load, 2, 8)
-		hL := wc.allocLocal(wasmI32)
-		c.localSet(hL)
-		dataL := wc.allocLocal(wasmI32)
-		c.localGet(gridL)
-		c.memOp(opI32Load, 2, 0)
-		c.localSet(dataL)
-		totalL := wc.allocLocal(wasmI32)
-		c.localGet(wL)
-		c.localGet(hL)
-		c.op(opI32Mul)
-		c.localSet(totalL)
+		c.localSet(gridL)
 
 		elemType := wasmTypeInfo{kind: lt.elemKind, name: lt.name}
 		if elemType.kind == wkVoid {
@@ -742,51 +753,56 @@ func (wc *wasmCompiler) emitLoopStmt(c *wasmCodeBuf, s *LoopStmt) error {
 		xSlot, ySlot, valSlot, loopIdxSlot, restoreIt := wc.pushLoopGridItVars(elemType)
 		defer restoreIt()
 
-		iL := wc.allocLocal(wasmI32)
-		xL := wc.allocLocal(wasmI32)
-		yL := wc.allocLocal(wasmI32)
-		c.i32Const(0)
-		c.localSet(iL)
-		c.i32Const(1)
-		c.localSet(xL)
-		c.i32Const(1)
-		c.localSet(yL)
+		return wc.emitForEachGrid(c, gridL, func(iL, _, dataL, xL, yL, _, _ uint32) error {
+			c.localGet(iL)
+			c.i32Const(1)
+			c.op(opI32Add)
+			c.op(opF64ConvertI32S)
+			wc.emitSetVar(c, loopIdxSlot)
 
-		c.block()
-		c.loop()
-		c.localGet(iL)
-		c.localGet(totalL)
-		c.op(opI32GeS)
-		c.brIf()
+			c.localGet(xL)
+			c.op(opF64ConvertI32S)
+			wc.emitSetVar(c, xSlot)
 
-		c.localGet(iL)
+			c.localGet(yL)
+			c.op(opF64ConvertI32S)
+			wc.emitSetVar(c, ySlot)
+
+			emitSlotLoad(c, dataL, iL, elemType)
+			wc.emitSetVar(c, valSlot)
+
+			wc.loopDepth++
+			prevBD := wc.breakDepth
+			wc.breakDepth = 0
+			if err := wc.emitStmts(c, s.Body); err != nil {
+				return err
+			}
+			wc.breakDepth = prevBD
+			wc.loopDepth--
+			return nil
+		})
+	}
+
+	listLocal := wc.allocLocal(wasmI32)
+	if err := wc.emitExpr(c, s.Iterable, lt); err != nil {
+		return err
+	}
+	wc.emitSortSetIfNeeded(c, lt)
+	c.localSet(listLocal)
+
+	elemType := wc.listElemWasmType(lt)
+	itSlot, loopIdxSlot, restoreIt := wc.pushLoopItVars(elemType)
+	defer restoreIt()
+
+	return wc.emitForEachSeq(c, listLocal, func(iLocal, _, dataLocal uint32) error {
+		c.localGet(iLocal)
 		c.i32Const(1)
 		c.op(opI32Add)
 		c.op(opF64ConvertI32S)
 		wc.emitSetVar(c, loopIdxSlot)
 
-		c.localGet(xL)
-		c.op(opF64ConvertI32S)
-		wc.emitSetVar(c, xSlot)
-
-		c.localGet(yL)
-		c.op(opF64ConvertI32S)
-		wc.emitSetVar(c, ySlot)
-
-		c.localGet(dataL)
-		c.localGet(iL)
-		c.i32Const(8)
-		c.op(opI32Mul)
-		c.op(opI32Add)
-		switch elemType.wasmStorageType() {
-		case wasmF64:
-			c.memOp(opF64Load, 3, 0)
-		case wasmI64:
-			c.memOp(opI64Load, 3, 0)
-		default:
-			c.memOp(opI32Load, 2, 0)
-		}
-		wc.emitSetVar(c, valSlot)
+		emitSlotLoad(c, dataLocal, iLocal, elemType)
+		wc.emitSetVar(c, itSlot)
 
 		wc.loopDepth++
 		prevBD := wc.breakDepth
@@ -796,101 +812,8 @@ func (wc *wasmCompiler) emitLoopStmt(c *wasmCodeBuf, s *LoopStmt) error {
 		}
 		wc.breakDepth = prevBD
 		wc.loopDepth--
-
-		c.localGet(xL)
-		c.i32Const(1)
-		c.op(opI32Add)
-		c.localTee(xL)
-		c.localGet(wL)
-		c.op(opI32GtS)
-		c.ifOp(wasmBlockVoid)
-		c.i32Const(1)
-		c.localSet(xL)
-		c.localGet(yL)
-		c.i32Const(1)
-		c.op(opI32Add)
-		c.localSet(yL)
-		c.op(opEnd)
-
-		c.localGet(iL)
-		c.i32Const(1)
-		c.op(opI32Add)
-		c.localSet(iL)
-		c.br(0)
-		c.op(opEnd)
-		c.op(opEnd)
 		return nil
-	}
-
-	listLocal := wc.allocLocal(wasmI32)
-	if err := wc.emitExpr(c, s.Iterable, lt); err != nil {
-		return err
-	}
-	wc.emitSortSetIfNeeded(c, lt)
-	c.localTee(listLocal)
-	c.memOp(opI32Load, 2, 4)
-	nLocal := wc.allocLocal(wasmI32)
-	c.localSet(nLocal)
-	dataLocal := wc.allocLocal(wasmI32)
-	c.localGet(listLocal)
-	c.memOp(opI32Load, 2, 0)
-	c.localSet(dataLocal)
-
-	elemType := wc.listElemWasmType(lt)
-	itSlot, loopIdxSlot, restoreIt := wc.pushLoopItVars(elemType)
-	defer restoreIt()
-	_ = idxSlot
-	idxSlot = loopIdxSlot
-
-	iLocal := wc.allocLocal(wasmI32)
-	c.i32Const(0)
-	c.localSet(iLocal)
-
-	c.block()
-	c.loop()
-	c.localGet(iLocal)
-	c.localGet(nLocal)
-	c.op(opI32GeS)
-	c.brIf()
-
-	c.localGet(iLocal)
-	c.i32Const(1)
-	c.op(opI32Add)
-	c.op(opF64ConvertI32S)
-	wc.emitSetVar(c, idxSlot)
-
-	c.localGet(dataLocal)
-	c.localGet(iLocal)
-	c.i32Const(8)
-	c.op(opI32Mul)
-	c.op(opI32Add)
-	switch elemType.wasmStorageType() {
-	case wasmF64:
-		c.memOp(opF64Load, 3, 0)
-	case wasmI64:
-		c.memOp(opI64Load, 3, 0)
-	default:
-		c.memOp(opI32Load, 2, 0)
-	}
-	wc.emitSetVar(c, itSlot)
-
-	wc.loopDepth++
-	prevBD := wc.breakDepth
-	wc.breakDepth = 0
-	if err := wc.emitStmts(c, s.Body); err != nil {
-		return err
-	}
-	wc.breakDepth = prevBD
-	wc.loopDepth--
-
-	c.localGet(iLocal)
-	c.i32Const(1)
-	c.op(opI32Add)
-	c.localSet(iLocal)
-	c.br(0)
-	c.op(opEnd)
-	c.op(opEnd)
-	return nil
+	})
 }
 
 func (wc *wasmCompiler) curEnvTypes() map[string]wasmTypeInfo {
@@ -932,26 +855,10 @@ func (wc *wasmCompiler) emitSwarmLoopExpr(c *wasmCodeBuf, ex *SwarmLoopExpr) err
 		}
 		c.localTee(srcGrid)
 		c.memOp(opI32Load, 2, 4)
-		wL := wc.allocLocal(wasmI32)
-		c.localSet(wL)
 		c.localGet(srcGrid)
 		c.memOp(opI32Load, 2, 8)
-		hL := wc.allocLocal(wasmI32)
-		c.localSet(hL)
-		srcData := wc.allocLocal(wasmI32)
-		c.localGet(srcGrid)
-		c.memOp(opI32Load, 2, 0)
-		c.localSet(srcData)
-		totalL := wc.allocLocal(wasmI32)
-		c.localGet(wL)
-		c.localGet(hL)
-		c.op(opI32Mul)
-		c.localSet(totalL)
-
-		outGrid := wc.allocLocal(wasmI32)
-		c.localGet(wL)
-		c.localGet(hL)
 		c.call(wc.rt.fnGridAlloc)
+		outGrid := wc.allocLocal(wasmI32)
 		c.localTee(outGrid)
 		c.memOp(opI32Load, 2, 0)
 		outData := wc.allocLocal(wasmI32)
@@ -964,16 +871,6 @@ func (wc *wasmCompiler) emitSwarmLoopExpr(c *wasmCodeBuf, ex *SwarmLoopExpr) err
 		xSlot, ySlot, valSlot, idxSlot, restoreIt := wc.pushLoopGridItVars(srcElem)
 		defer restoreIt()
 
-		iL := wc.allocLocal(wasmI32)
-		xL := wc.allocLocal(wasmI32)
-		yL := wc.allocLocal(wasmI32)
-		c.i32Const(0)
-		c.localSet(iL)
-		c.i32Const(1)
-		c.localSet(xL)
-		c.i32Const(1)
-		c.localSet(yL)
-
 		wc.loopDepth++
 		prevBD := wc.breakDepth
 		wc.breakDepth = 0
@@ -982,72 +879,31 @@ func (wc *wasmCompiler) emitSwarmLoopExpr(c *wasmCodeBuf, ex *SwarmLoopExpr) err
 			wc.loopDepth--
 		}()
 
-		c.block()
-		c.loop()
-		c.localGet(iL)
-		c.localGet(totalL)
-		c.op(opI32GeS)
-		c.brIf()
+		if err := wc.emitForEachGrid(c, srcGrid, func(iL, _, srcData, xL, yL, _, _ uint32) error {
+			c.localGet(iL)
+			c.i32Const(1)
+			c.op(opI32Add)
+			c.op(opF64ConvertI32S)
+			wc.emitSetVar(c, idxSlot)
+			c.localGet(xL)
+			c.op(opF64ConvertI32S)
+			wc.emitSetVar(c, xSlot)
+			c.localGet(yL)
+			c.op(opF64ConvertI32S)
+			wc.emitSetVar(c, ySlot)
 
-		c.localGet(iL)
-		c.i32Const(1)
-		c.op(opI32Add)
-		c.op(opF64ConvertI32S)
-		wc.emitSetVar(c, idxSlot)
-		c.localGet(xL)
-		c.op(opF64ConvertI32S)
-		wc.emitSetVar(c, xSlot)
-		c.localGet(yL)
-		c.op(opF64ConvertI32S)
-		wc.emitSetVar(c, ySlot)
+			emitSlotLoad(c, srcData, iL, srcElem)
+			wc.emitSetVar(c, valSlot)
 
-		c.localGet(srcData)
-		c.localGet(iL)
-		c.i32Const(8)
-		c.op(opI32Mul)
-		c.op(opI32Add)
-		switch srcElem.wasmStorageType() {
-		case wasmF64:
-			c.memOp(opF64Load, 3, 0)
-		case wasmI64:
-			c.memOp(opI64Load, 3, 0)
-		default:
-			c.memOp(opI32Load, 2, 0)
-		}
-		wc.emitSetVar(c, valSlot)
-
-		c.localGet(outData)
-		c.localGet(iL)
-		c.i32Const(8)
-		c.op(opI32Mul)
-		c.op(opI32Add)
-		if err := wc.emitExprAsI64(c, ex.Body, retT); err != nil {
+			emitSlotAddr(c, outData, iL)
+			if err := wc.emitExprAsI64(c, ex.Body, retT); err != nil {
+				return err
+			}
+			c.memOp(opI64Store, 3, 0)
+			return nil
+		}); err != nil {
 			return err
 		}
-		c.memOp(opI64Store, 3, 0)
-
-		c.localGet(xL)
-		c.i32Const(1)
-		c.op(opI32Add)
-		c.localTee(xL)
-		c.localGet(wL)
-		c.op(opI32GtS)
-		c.ifOp(wasmBlockVoid)
-		c.i32Const(1)
-		c.localSet(xL)
-		c.localGet(yL)
-		c.i32Const(1)
-		c.op(opI32Add)
-		c.localSet(yL)
-		c.op(opEnd)
-
-		c.localGet(iL)
-		c.i32Const(1)
-		c.op(opI32Add)
-		c.localSet(iL)
-		c.br(0)
-		c.op(opEnd)
-		c.op(opEnd)
 
 		c.localGet(outGrid)
 		return nil
@@ -1061,16 +917,8 @@ func (wc *wasmCompiler) emitSwarmLoopExpr(c *wasmCodeBuf, ex *SwarmLoopExpr) err
 	wc.emitSortSetIfNeeded(c, lt)
 	c.localTee(srcList)
 	c.memOp(opI32Load, 2, 4)
-	nLocal := wc.allocLocal(wasmI32)
-	c.localSet(nLocal)
-	srcData := wc.allocLocal(wasmI32)
-	c.localGet(srcList)
-	c.memOp(opI32Load, 2, 0)
-	c.localSet(srcData)
-
-	outList := wc.allocLocal(wasmI32)
-	c.localGet(nLocal)
 	c.call(wc.rt.fnListNew)
+	outList := wc.allocLocal(wasmI32)
 	c.localSet(outList)
 
 	elemType := wasmTypeInfo{kind: lt.elemKind, name: lt.name}
@@ -1080,10 +928,6 @@ func (wc *wasmCompiler) emitSwarmLoopExpr(c *wasmCodeBuf, ex *SwarmLoopExpr) err
 	itSlot, idxSlot, restoreIt := wc.pushLoopItVars(elemType)
 	defer restoreIt()
 
-	iL := wc.allocLocal(wasmI32)
-	c.i32Const(0)
-	c.localSet(iL)
-
 	wc.loopDepth++
 	prevBD := wc.breakDepth
 	wc.breakDepth = 0
@@ -1092,48 +936,26 @@ func (wc *wasmCompiler) emitSwarmLoopExpr(c *wasmCodeBuf, ex *SwarmLoopExpr) err
 		wc.loopDepth--
 	}()
 
-	c.block()
-	c.loop()
-	c.localGet(iL)
-	c.localGet(nLocal)
-	c.op(opI32GeS)
-	c.brIf()
+	if err := wc.emitForEachSeq(c, srcList, func(iL, _, srcData uint32) error {
+		c.localGet(iL)
+		c.i32Const(1)
+		c.op(opI32Add)
+		c.op(opF64ConvertI32S)
+		wc.emitSetVar(c, idxSlot)
 
-	c.localGet(iL)
-	c.i32Const(1)
-	c.op(opI32Add)
-	c.op(opF64ConvertI32S)
-	wc.emitSetVar(c, idxSlot)
+		emitSlotLoad(c, srcData, iL, elemType)
+		wc.emitSetVar(c, itSlot)
 
-	c.localGet(srcData)
-	c.localGet(iL)
-	c.i32Const(8)
-	c.op(opI32Mul)
-	c.op(opI32Add)
-	switch elemType.wasmStorageType() {
-	case wasmF64:
-		c.memOp(opF64Load, 3, 0)
-	case wasmI64:
-		c.memOp(opI64Load, 3, 0)
-	default:
-		c.memOp(opI32Load, 2, 0)
-	}
-	wc.emitSetVar(c, itSlot)
-
-	c.localGet(outList)
-	if err := wc.emitExprAsI64(c, ex.Body, retT); err != nil {
+		c.localGet(outList)
+		if err := wc.emitExprAsI64(c, ex.Body, retT); err != nil {
+			return err
+		}
+		c.call(wc.rt.fnListPush)
+		c.localSet(outList)
+		return nil
+	}); err != nil {
 		return err
 	}
-	c.call(wc.rt.fnListPush)
-	c.localSet(outList)
-
-	c.localGet(iL)
-	c.i32Const(1)
-	c.op(opI32Add)
-	c.localSet(iL)
-	c.br(0)
-	c.op(opEnd)
-	c.op(opEnd)
 
 	c.localGet(outList)
 	return nil

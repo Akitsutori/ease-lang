@@ -99,12 +99,6 @@ func (wc *wasmCompiler) emitInterpStringExpr(c *wasmCodeBuf, ex *InterpStringExp
 }
 
 func (wc *wasmCompiler) emitIdentExpr(c *wasmCodeBuf, ex *IdentExpr, targetType wasmTypeInfo) error {
-	if ex.Name == "it.index" {
-		if s, ok := wc.resolveVar("it.index"); ok {
-			wc.emitGetVar(c, s)
-			return nil
-		}
-	}
 	if s, ok := wc.resolveVar(ex.Name); ok {
 		wc.emitGetVar(c, s)
 		return nil
@@ -369,13 +363,17 @@ func (wc *wasmCompiler) emitExprAsI64(c *wasmCodeBuf, e Expr, wt wasmTypeInfo) e
 	return nil
 }
 
-func emitUnboxI64(c *wasmCodeBuf, typ wasmTypeInfo) {
-	switch typ.wasmStorageType() {
+func emitUnboxI64Kind(c *wasmCodeBuf, wasmTyp byte) {
+	switch wasmTyp {
 	case wasmF64:
 		c.op(opF64ReinterpretI64)
 	case wasmI32:
 		c.op(opI32WrapI64)
 	}
+}
+
+func emitUnboxI64(c *wasmCodeBuf, typ wasmTypeInfo) {
+	emitUnboxI64Kind(c, typ.wasmStorageType())
 }
 
 func emitBoxToI64(c *wasmCodeBuf, typ wasmTypeInfo) {
@@ -385,6 +383,50 @@ func emitBoxToI64(c *wasmCodeBuf, typ wasmTypeInfo) {
 	case wasmI32:
 		c.op(opI64ExtendI32U)
 	}
+}
+
+func emitSlotAddr(c *wasmCodeBuf, dataLocal, idxLocal uint32) {
+	c.localGet(dataLocal)
+	c.localGet(idxLocal)
+	c.i32Const(8)
+	c.op(opI32Mul)
+	c.op(opI32Add)
+}
+
+func emitSlotLoad(c *wasmCodeBuf, dataLocal, idxLocal uint32, typ wasmTypeInfo) {
+	emitSlotAddr(c, dataLocal, idxLocal)
+	emitTypedMemLoad(c, typ, 0)
+}
+
+func emitPushTextPtrLen(c *wasmCodeBuf, txtLocal uint32) {
+	c.localGet(txtLocal)
+	emitUnpackPtr(c)
+	c.localGet(txtLocal)
+	emitUnpackLen(c)
+}
+
+func (wc *wasmCompiler) emitUnpackText(c *wasmCodeBuf, emitTxt func() error) error {
+	txtL := wc.allocLocal(wasmI64)
+	if err := emitTxt(); err != nil {
+		return err
+	}
+	c.localSet(txtL)
+	emitPushTextPtrLen(c, txtL)
+	return nil
+}
+
+func (wc *wasmCompiler) emitBoxUnion(c *wasmCodeBuf, boxPtr uint32, tag int32, emitPayloadI64 func() error) error {
+	c.i32Const(16)
+	c.call(wc.rt.fnAlloc)
+	c.localTee(boxPtr)
+	c.i32Const(tag)
+	c.memOp(opI32Store, 2, 0)
+	c.localGet(boxPtr)
+	if err := emitPayloadI64(); err != nil {
+		return err
+	}
+	c.memOp(opI64Store, 3, 8)
+	return nil
 }
 
 func emitTypedMemLoad(c *wasmCodeBuf, typ wasmTypeInfo, offset uint32) {
@@ -510,31 +552,29 @@ func (wc *wasmCompiler) emitDefaultValue(c *wasmCodeBuf, t wasmTypeInfo) error {
 func (wc *wasmCompiler) emitDefaultUnionBox(c *wasmCodeBuf, ul *wasmUnionLayout) error {
 	v0 := ul.variants[0]
 	boxPtr := wc.allocLocal(wasmI32)
-	c.i32Const(16)
-	c.call(wc.rt.fnAlloc)
-	c.localTee(boxPtr)
-	c.i32Const(v0.tag)
-	c.memOp(opI32Store, 2, 0)
-	c.localGet(boxPtr)
-	switch v0.kind {
-	case wkText:
-		c.i64Const(int64(wc.mod.internString(v0.lit)))
-	case wkNum:
-		c.f64Const(v0.num)
-		c.op(opI64ReinterpretF64)
-	case wkRec:
-		if subLay := wc.records[v0.name]; subLay != nil {
-			if err := wc.emitDefaultRecord(c, subLay); err != nil {
-				return err
+	if err := wc.emitBoxUnion(c, boxPtr, v0.tag, func() error {
+		switch v0.kind {
+		case wkText:
+			c.i64Const(int64(wc.mod.internString(v0.lit)))
+		case wkNum:
+			c.f64Const(v0.num)
+			c.op(opI64ReinterpretF64)
+		case wkRec:
+			if subLay := wc.records[v0.name]; subLay != nil {
+				if err := wc.emitDefaultRecord(c, subLay); err != nil {
+					return err
+				}
+				c.op(opI64ExtendI32U)
+			} else {
+				c.i64Const(0)
 			}
-			c.op(opI64ExtendI32U)
-		} else {
+		default:
 			c.i64Const(0)
 		}
-	default:
-		c.i64Const(0)
+		return nil
+	}); err != nil {
+		return err
 	}
-	c.memOp(opI64Store, 3, 8)
 	c.localGet(boxPtr)
 	return nil
 }

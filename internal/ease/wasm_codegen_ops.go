@@ -330,28 +330,34 @@ func (wc *wasmCompiler) emitVectorBinaryExpr(c *wasmCodeBuf, ex *BinaryExpr, lt,
 
 	c.localGet(outList)
 	if leftIsList {
-		c.localGet(leftDataL)
-		c.localGet(iLocal)
-		c.i32Const(8)
-		c.op(opI32Mul)
-		c.op(opI32Add)
-		c.memOp(opI64Load, 3, 0)
-		c.op(opF64ReinterpretI64)
+		emitSlotLoad(c, leftDataL, iLocal, wasmTypeInfo{kind: wkNum})
 	} else {
 		c.localGet(leftNumL)
 	}
 	if rightIsList {
-		c.localGet(rightDataL)
-		c.localGet(iLocal)
-		c.i32Const(8)
-		c.op(opI32Mul)
-		c.op(opI32Add)
-		c.memOp(opI64Load, 3, 0)
-		c.op(opF64ReinterpretI64)
+		emitSlotLoad(c, rightDataL, iLocal, wasmTypeInfo{kind: wkNum})
 	} else {
 		c.localGet(rightNumL)
 	}
-	switch ex.Op {
+	wc.emitBinaryF64Op(c, ex.Op)
+	c.op(opI64ReinterpretF64)
+	c.call(wc.rt.fnListPush)
+	c.localSet(outList)
+
+	c.localGet(iLocal)
+	c.i32Const(1)
+	c.op(opI32Add)
+	c.localSet(iLocal)
+	c.br(0)
+	c.op(opEnd)
+	c.op(opEnd)
+
+	c.localGet(outList)
+	return nil
+}
+
+func (wc *wasmCompiler) emitBinaryF64Op(c *wasmCodeBuf, op string) {
+	switch op {
 	case "+":
 		c.op(opF64Add)
 	case "-":
@@ -374,20 +380,6 @@ func (wc *wasmCompiler) emitVectorBinaryExpr(c *wasmCodeBuf, ex *BinaryExpr, lt,
 		c.op(opF64Mul)
 		c.op(opF64Sub)
 	}
-	c.op(opI64ReinterpretF64)
-	c.call(wc.rt.fnListPush)
-	c.localSet(outList)
-
-	c.localGet(iLocal)
-	c.i32Const(1)
-	c.op(opI32Add)
-	c.localSet(iLocal)
-	c.br(0)
-	c.op(opEnd)
-	c.op(opEnd)
-
-	c.localGet(outList)
-	return nil
 }
 
 func (wc *wasmCompiler) emitGridBinaryExpr(c *wasmCodeBuf, ex *BinaryExpr, lt, rt wasmTypeInfo) error {
@@ -490,55 +482,19 @@ func (wc *wasmCompiler) emitGridBinaryExpr(c *wasmCodeBuf, ex *BinaryExpr, lt, r
 	c.op(opI32GeS)
 	c.brIf()
 
-	c.localGet(outData)
-	c.localGet(iLocal)
-	c.i32Const(8)
-	c.op(opI32Mul)
-	c.op(opI32Add)
+	emitSlotAddr(c, outData, iLocal)
 
 	if leftIsGrid {
-		c.localGet(leftDataL)
-		c.localGet(iLocal)
-		c.i32Const(8)
-		c.op(opI32Mul)
-		c.op(opI32Add)
-		c.memOp(opF64Load, 3, 0)
+		emitSlotLoad(c, leftDataL, iLocal, wasmTypeInfo{kind: wkNum})
 	} else {
 		c.localGet(leftNumL)
 	}
 	if rightIsGrid {
-		c.localGet(rightDataL)
-		c.localGet(iLocal)
-		c.i32Const(8)
-		c.op(opI32Mul)
-		c.op(opI32Add)
-		c.memOp(opF64Load, 3, 0)
+		emitSlotLoad(c, rightDataL, iLocal, wasmTypeInfo{kind: wkNum})
 	} else {
 		c.localGet(rightNumL)
 	}
-	switch ex.Op {
-	case "+":
-		c.op(opF64Add)
-	case "-":
-		c.op(opF64Sub)
-	case "*":
-		c.op(opF64Mul)
-	case "/":
-		c.op(opF64Div)
-	case "%":
-		bTmp := wc.allocLocal(wasmF64)
-		aTmp := wc.allocLocal(wasmF64)
-		c.localSet(bTmp)
-		c.localSet(aTmp)
-		c.localGet(aTmp)
-		c.localGet(aTmp)
-		c.localGet(bTmp)
-		c.op(opF64Div)
-		c.op(opF64Trunc)
-		c.localGet(bTmp)
-		c.op(opF64Mul)
-		c.op(opF64Sub)
-	}
+	wc.emitBinaryF64Op(c, ex.Op)
 	c.op(opI64ReinterpretF64)
 	c.memOp(opI64Store, 3, 0)
 
@@ -653,12 +609,7 @@ func (wc *wasmCompiler) emitLookupExpr(c *wasmCodeBuf, ex *LookupExpr, targetTyp
 			c.localGet(xL)
 			c.localGet(yL)
 			c.call(wc.rt.fnGridGet)
-			switch resWasmType {
-			case wasmF64:
-				c.op(opF64ReinterpretI64)
-			case wasmI32:
-				c.op(opI32WrapI64)
-			}
+			emitUnboxI64Kind(c, resWasmType)
 			c.op(opEnd)
 			return nil
 		}
@@ -666,12 +617,7 @@ func (wc *wasmCompiler) emitLookupExpr(c *wasmCodeBuf, ex *LookupExpr, targetTyp
 		c.localGet(xL)
 		c.localGet(yL)
 		c.call(wc.rt.fnGridGet)
-		switch resWasmType {
-		case wasmF64:
-			c.op(opF64ReinterpretI64)
-		case wasmI32:
-			c.op(opI32WrapI64)
-		}
+		emitUnboxI64Kind(c, resWasmType)
 		return nil
 	}
 	if lt.kind == wkText {
@@ -766,10 +712,11 @@ func (wc *wasmCompiler) emitLookupExpr(c *wasmCodeBuf, ex *LookupExpr, targetTyp
 		c.call(wc.rt.fnMapFindIdx)
 		c.localSet(idxLocal)
 
-		resWasmType := targetType.wasmStorageType()
-		if resWasmType == 0 {
-			resWasmType = wasmTypeInfo{kind: lt.elemKind, name: lt.name}.wasmStorageType()
+		resType := targetType
+		if resType.wasmStorageType() == 0 {
+			resType = wasmTypeInfo{kind: lt.elemKind, name: lt.name}
 		}
+		resWasmType := resType.wasmStorageType()
 		c.localGet(idxLocal)
 		c.i32Const(0)
 		c.op(opI32LtS)
@@ -786,14 +733,7 @@ func (wc *wasmCompiler) emitLookupExpr(c *wasmCodeBuf, ex *LookupExpr, targetTyp
 			c.i32Const(8)
 			c.op(opI32Mul)
 			c.op(opI32Add)
-			switch resWasmType {
-			case wasmF64:
-				c.memOp(opF64Load, 3, 0)
-			case wasmI64:
-				c.memOp(opI64Load, 3, 0)
-			default:
-				c.memOp(opI32Load, 2, 0)
-			}
+			emitTypedMemLoad(c, resType, 0)
 			c.op(opEnd)
 			return nil
 		}
@@ -807,14 +747,7 @@ func (wc *wasmCompiler) emitLookupExpr(c *wasmCodeBuf, ex *LookupExpr, targetTyp
 		c.i32Const(8)
 		c.op(opI32Mul)
 		c.op(opI32Add)
-		switch resWasmType {
-		case wasmF64:
-			c.memOp(opF64Load, 3, 0)
-		case wasmI64:
-			c.memOp(opI64Load, 3, 0)
-		default:
-			c.memOp(opI32Load, 2, 0)
-		}
+		emitTypedMemLoad(c, resType, 0)
 		return nil
 	}
 
@@ -852,10 +785,11 @@ func (wc *wasmCompiler) emitLookupExpr(c *wasmCodeBuf, ex *LookupExpr, targetTyp
 		c.op(opEnd)
 	}
 
-	resWasmType := targetType.wasmStorageType()
-	if resWasmType == 0 {
-		resWasmType = wasmTypeInfo{kind: lt.elemKind, name: lt.name}.wasmStorageType()
+	resType := targetType
+	if resType.wasmStorageType() == 0 {
+		resType = wasmTypeInfo{kind: lt.elemKind, name: lt.name}
 	}
+	resWasmType := resType.wasmStorageType()
 	if hasFallback {
 		c.localGet(lenLocal)
 		c.i32Const(0)
@@ -877,23 +811,13 @@ func (wc *wasmCompiler) emitLookupExpr(c *wasmCodeBuf, ex *LookupExpr, targetTyp
 		c.localGet(seqLocal)
 		c.localGet(idxLocal)
 		c.call(wc.rt.fnListGet)
-		switch resWasmType {
-		case wasmF64:
-			c.op(opF64ReinterpretI64)
-		case wasmI32:
-			c.op(opI32WrapI64)
-		}
+		emitUnboxI64(c, resType)
 		c.op(opEnd)
 		return nil
 	}
 	c.localGet(seqLocal)
 	c.localGet(idxLocal)
 	c.call(wc.rt.fnListGet)
-	switch resWasmType {
-	case wasmF64:
-		c.op(opF64ReinterpretI64)
-	case wasmI32:
-		c.op(opI32WrapI64)
-	}
+	emitUnboxI64(c, resType)
 	return nil
 }

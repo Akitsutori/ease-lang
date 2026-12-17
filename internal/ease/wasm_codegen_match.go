@@ -141,44 +141,17 @@ func (wc *wasmCompiler) encodeMatchPattern(pat MatchPattern) (uint32, []matchCap
 }
 
 func (wc *wasmCompiler) bindMatchSlots(c *wasmCodeBuf, outValsPtr uint32, slots []matchCaptureSlot) func() {
-	scopeMap := wc.globals
-	if wc.curFn != nil {
-		scopeMap = wc.locals
+	specs := make([]scopedVarSpec, len(slots))
+	for i, sl := range slots {
+		specs[i] = scopedVarSpec{name: sl.name, typ: sl.typ}
 	}
-	type savedVar struct {
-		name string
-		prev wasmVarSlot
-		had  bool
-	}
-	saved := make([]savedVar, 0, len(slots))
-	for _, sl := range slots {
-		prev, had := scopeMap[sl.name]
-		saved = append(saved, savedVar{name: sl.name, prev: prev, had: had})
-		if had && prev.typ != sl.typ {
-			delete(scopeMap, sl.name)
-		}
-		varSlot := wc.ensureVar(sl.name, sl.typ)
+	varSlots, restore := wc.pushScopedVars(specs)
+	for i, sl := range slots {
 		c.localGet(outValsPtr)
-		off := uint32(sl.slot * 8)
-		switch sl.typ.wasmStorageType() {
-		case wasmF64:
-			c.memOp(opF64Load, 3, off)
-		case wasmI64:
-			c.memOp(opI64Load, 3, off)
-		default:
-			c.memOp(opI32Load, 2, off)
-		}
-		wc.emitSetVar(c, varSlot)
+		emitTypedMemLoad(c, sl.typ, uint32(sl.slot*8))
+		wc.emitSetVar(c, varSlots[i])
 	}
-	return func() {
-		for _, sv := range saved {
-			if sv.had {
-				scopeMap[sv.name] = sv.prev
-			} else {
-				delete(scopeMap, sv.name)
-			}
-		}
-	}
+	return restore
 }
 
 func (wc *wasmCompiler) emitMatchExpr(c *wasmCodeBuf, ex *MatchExpr, targetType wasmTypeInfo) error {
@@ -215,76 +188,57 @@ func (wc *wasmCompiler) emitMatchExpr(c *wasmCodeBuf, ex *MatchExpr, targetType 
 		itSlot, idxSlot, restoreIt := wc.pushLoopItVars(wasmTypeInfo{kind: wkText})
 		defer restoreIt()
 
-		iL := wc.allocLocal(wasmI32)
 		itemL := wc.allocLocal(wasmI64)
-		c.i32Const(0)
-		c.localSet(iL)
+		if err := wc.emitForEachSeq(c, srcList, func(iL, _ uint32, srcData uint32) error {
+			c.localGet(iL)
+			c.i32Const(1)
+			c.op(opI32Add)
+			c.op(opF64ConvertI32S)
+			wc.emitSetVar(c, idxSlot)
 
-		c.block()
-		c.loop()
-		c.localGet(iL)
-		c.localGet(nLocal)
-		c.op(opI32GeS)
-		c.brIf()
+			emitSlotAddr(c, srcData, iL)
+			c.memOp(opI64Load, 3, 0)
+			c.localTee(itemL)
+			wc.emitSetVar(c, itSlot)
 
-		c.localGet(iL)
-		c.i32Const(1)
-		c.op(opI32Add)
-		c.op(opF64ConvertI32S)
-		wc.emitSetVar(c, idxSlot)
+			c.block()
+			for _, arm := range ex.Arms {
+				descPtr, slots := wc.encodeMatchPattern(arm.Pattern)
+				outValsPtr := wc.allocLocal(wasmI32)
+				c.i32Const(int32(max(8, len(slots)*8)))
+				c.call(wc.rt.fnAlloc)
+				c.localSet(outValsPtr)
 
-		c.localGet(srcData)
-		c.localGet(iL)
-		c.i32Const(8)
-		c.op(opI32Mul)
-		c.op(opI32Add)
-		c.memOp(opI64Load, 3, 0)
-		c.localTee(itemL)
-		wc.emitSetVar(c, itSlot)
-
-		c.block()
-		for _, arm := range ex.Arms {
-			descPtr, slots := wc.encodeMatchPattern(arm.Pattern)
-			outValsPtr := wc.allocLocal(wasmI32)
-			c.i32Const(int32(max(8, len(slots)*8)))
-			c.call(wc.rt.fnAlloc)
-			c.localSet(outValsPtr)
-
-			c.localGet(itemL)
-			c.i32Const(int32(descPtr))
-			c.localGet(outValsPtr)
-			c.call(wc.rt.fnMatchPattern)
-			c.ifOp(wasmBlockVoid)
-			restore := wc.bindMatchSlots(c, outValsPtr, slots)
-			c.localGet(outList)
-			err := wc.emitExprAsI64(c, arm.Value, elemRet)
-			restore()
-			if err != nil {
-				return err
+				c.localGet(itemL)
+				c.i32Const(int32(descPtr))
+				c.localGet(outValsPtr)
+				c.call(wc.rt.fnMatchPattern)
+				c.ifOp(wasmBlockVoid)
+				restore := wc.bindMatchSlots(c, outValsPtr, slots)
+				c.localGet(outList)
+				err := wc.emitExprAsI64(c, arm.Value, elemRet)
+				restore()
+				if err != nil {
+					return err
+				}
+				c.call(wc.rt.fnListPush)
+				c.localSet(outList)
+				c.br(1)
+				c.op(opEnd)
 			}
-			c.call(wc.rt.fnListPush)
-			c.localSet(outList)
-			c.br(1)
+			if ex.ElseValue != nil {
+				c.localGet(outList)
+				if err := wc.emitExprAsI64(c, ex.ElseValue, elemRet); err != nil {
+					return err
+				}
+				c.call(wc.rt.fnListPush)
+				c.localSet(outList)
+			}
 			c.op(opEnd)
+			return nil
+		}); err != nil {
+			return err
 		}
-		if ex.ElseValue != nil {
-			c.localGet(outList)
-			if err := wc.emitExprAsI64(c, ex.ElseValue, elemRet); err != nil {
-				return err
-			}
-			c.call(wc.rt.fnListPush)
-			c.localSet(outList)
-		}
-		c.op(opEnd)
-
-		c.localGet(iL)
-		c.i32Const(1)
-		c.op(opI32Add)
-		c.localSet(iL)
-		c.br(0)
-		c.op(opEnd)
-		c.op(opEnd)
-
 		c.localGet(outList)
 		return nil
 	}

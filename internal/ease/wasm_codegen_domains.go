@@ -394,18 +394,28 @@ func (wc *wasmCompiler) emitBoxUnionValue(c *wasmCodeBuf, typeName string, valTy
 		return fmt.Errorf("wasm: value of type %q is not a member of union %q", valType.name, typeName)
 	}
 	boxPtr := wc.allocLocal(wasmI32)
-	c.i32Const(16)
-	c.call(wc.rt.fnAlloc)
-	c.localTee(boxPtr)
-	c.i32Const(tag)
-	c.memOp(opI32Store, 2, 0)
-	c.localGet(boxPtr)
-	if err := emitVal(); err != nil {
+	if err := wc.emitBoxUnion(c, boxPtr, tag, func() error {
+		if err := emitVal(); err != nil {
+			return err
+		}
+		emitBoxToI64(c, valType)
+		return nil
+	}); err != nil {
 		return err
 	}
-	emitBoxToI64(c, valType)
-	c.memOp(opI64Store, 3, 8)
 	c.localGet(boxPtr)
+	return nil
+}
+
+func (wc *wasmCompiler) emitFallbackOrPanic(c *wasmCodeBuf, fb Expr, typ wasmTypeInfo, panicMsg string, emitFb func() error) error {
+	if fb != nil {
+		if emitFb != nil {
+			return emitFb()
+		}
+		return wc.emitExpr(c, fb, typ)
+	}
+	wc.rt.emitPanicConst(c, panicMsg)
+	emitZeroPlaceholder(c, typ.wasmStorageType())
 	return nil
 }
 
@@ -433,13 +443,8 @@ func (wc *wasmCompiler) emitCastTarget(c *wasmCodeBuf, ex *CastExpr, srcVt, targ
 		c.memOp(opI32Load, 2, 0)
 		c.op(opI32Eqz)
 		c.ifOp(wasmF64)
-		if ex.Fallback != nil {
-			if err := wc.emitExpr(c, ex.Fallback, wasmTypeInfo{kind: wkNum}); err != nil {
-				return err
-			}
-		} else {
-			wc.rt.emitPanicConst(c, "Cannot convert text to number")
-			c.f64Const(0)
+		if err := wc.emitFallbackOrPanic(c, ex.Fallback, wasmTypeInfo{kind: wkNum}, "Cannot convert text to number", nil); err != nil {
+			return err
 		}
 		c.op(opElse)
 		c.localGet(resTmp)
@@ -492,13 +497,8 @@ func (wc *wasmCompiler) emitCastToNumUnion(c *wasmCodeBuf, ex *CastExpr, srcVt w
 	c.op(opEnd)
 	c.op(opI32Eqz)
 	c.ifOp(wasmF64)
-	if ex.Fallback != nil {
-		if err := wc.emitExpr(c, ex.Fallback, wasmTypeInfo{kind: wkNum}); err != nil {
-			return err
-		}
-	} else {
-		wc.rt.emitPanicConst(c, fmt.Sprintf("Value is not valid for %s", ex.TypeName))
-		c.f64Const(0)
+	if err := wc.emitFallbackOrPanic(c, ex.Fallback, wasmTypeInfo{kind: wkNum}, fmt.Sprintf("Value is not valid for %s", ex.TypeName), nil); err != nil {
+		return err
 	}
 	c.op(opElse)
 	c.localGet(resTmp)
@@ -518,13 +518,8 @@ func (wc *wasmCompiler) emitCastToTextUnion(c *wasmCodeBuf, ex *CastExpr, srcVt 
 	wc.emitCheckUnionValue(c, resTmp, wasmTypeInfo{kind: wkText}, ex.TypeName)
 	c.op(opI32Eqz)
 	c.ifOp(wasmI64)
-	if ex.Fallback != nil {
-		if err := wc.emitExpr(c, ex.Fallback, wasmTypeInfo{kind: wkText}); err != nil {
-			return err
-		}
-	} else {
-		wc.rt.emitPanicConst(c, fmt.Sprintf("Value is not valid for %s", ex.TypeName))
-		c.i64Const(0)
+	if err := wc.emitFallbackOrPanic(c, ex.Fallback, wasmTypeInfo{kind: wkText}, fmt.Sprintf("Value is not valid for %s", ex.TypeName), nil); err != nil {
+		return err
 	}
 	c.op(opElse)
 	c.localGet(resTmp)
@@ -542,17 +537,13 @@ func (wc *wasmCompiler) emitMatchUnionVariants(c *wasmCodeBuf, valLocal uint32, 
 		c.ifOp(wasmBlockVoid)
 		wc.emitCheckVariants(c, valLocal, wasmTypeInfo{kind: valKind}, []wasmUnionVariant{vr})
 		c.ifOp(wasmBlockVoid)
-		c.i32Const(16)
-		c.call(wc.rt.fnAlloc)
-		c.localTee(outBoxL)
-		c.i32Const(vr.tag)
-		c.memOp(opI32Store, 2, 0)
-		c.localGet(outBoxL)
-		c.localGet(valLocal)
-		if valKind == wkNum {
-			c.op(opI64ReinterpretF64)
-		}
-		c.memOp(opI64Store, 3, 8)
+		_ = wc.emitBoxUnion(c, outBoxL, vr.tag, func() error {
+			c.localGet(valLocal)
+			if valKind == wkNum {
+				c.op(opI64ReinterpretF64)
+			}
+			return nil
+		})
 		c.i32Const(1)
 		c.localSet(matchedL)
 		c.op(opEnd)
@@ -608,13 +599,10 @@ func (wc *wasmCompiler) emitCastToTaggedUnion(c *wasmCodeBuf, ex *CastExpr, srcV
 	c.localGet(matchedL)
 	c.op(opI32Eqz)
 	c.ifOp(wasmI32)
-	if ex.Fallback != nil {
-		if err := wc.emitValueForField(c, ex.Fallback, targetCastType); err != nil {
-			return err
-		}
-	} else {
-		wc.rt.emitPanicConst(c, fmt.Sprintf("Value is not valid for %s", ex.TypeName))
-		c.i32Const(0)
+	if err := wc.emitFallbackOrPanic(c, ex.Fallback, targetCastType, fmt.Sprintf("Value is not valid for %s", ex.TypeName), func() error {
+		return wc.emitValueForField(c, ex.Fallback, targetCastType)
+	}); err != nil {
+		return err
 	}
 	c.op(opElse)
 	c.localGet(outBoxL)
@@ -1276,22 +1264,15 @@ func (wc *wasmCompiler) emitValueForField(c *wasmCodeBuf, valExpr Expr, targetTy
 		}
 		if found {
 			boxPtr := wc.allocLocal(wasmI32)
-			c.i32Const(16)
-			c.call(wc.rt.fnAlloc)
-			c.localTee(boxPtr)
-			c.i32Const(tag)
-			c.memOp(opI32Store, 2, 0)
-			c.localGet(boxPtr)
-			if err := wc.emitExpr(c, valExpr, vt); err != nil {
+			if err := wc.emitBoxUnion(c, boxPtr, tag, func() error {
+				if err := wc.emitExpr(c, valExpr, vt); err != nil {
+					return err
+				}
+				emitBoxToI64(c, vt)
+				return nil
+			}); err != nil {
 				return err
 			}
-			switch vt.wasmStorageType() {
-			case wasmF64:
-				c.op(opI64ReinterpretF64)
-			case wasmI32:
-				c.op(opI64ExtendI32U)
-			}
-			c.memOp(opI64Store, 3, 8)
 			c.localGet(boxPtr)
 			return nil
 		}
