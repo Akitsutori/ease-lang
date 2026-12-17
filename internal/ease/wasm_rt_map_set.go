@@ -180,49 +180,10 @@ func (rt *wasmRuntime) emitMapOps() {
 		c.call(rt.fnListNew)
 		c.localSet(8)
 
-		c.i32Const(0)
-		c.localSet(9)
-		c.block()
-		c.loop()
-		c.localGet(9)
-		c.localGet(6)
-		c.op(opI32GeS)
-		c.brIf()
-
-		c.localGet(9)
-		c.localGet(3)
-		c.op(opI32Ne)
-		c.ifOp(wasmBlockVoid)
-		c.localGet(7)
-		c.localGet(4)
-		c.memOp(opI32Load, 2, 0)
-		c.localGet(9)
-		c.i32Const(8)
-		c.op(opI32Mul)
-		c.op(opI32Add)
-		c.memOp(opI64Load, 3, 0)
-		c.call(rt.fnListPush)
-		c.localSet(7)
-
-		c.localGet(8)
-		c.localGet(5)
-		c.memOp(opI32Load, 2, 0)
-		c.localGet(9)
-		c.i32Const(8)
-		c.op(opI32Mul)
-		c.op(opI32Add)
-		c.memOp(opI64Load, 3, 0)
-		c.call(rt.fnListPush)
-		c.localSet(8)
-		c.op(opEnd)
-
-		c.localGet(9)
-		c.i32Const(1)
-		c.op(opI32Add)
-		c.localSet(9)
-		c.br(0)
-		c.op(opEnd)
-		c.op(opEnd)
+		rt.emitListCopyExceptIdx(&c, 6, 3, 9, []listCopyPair{
+			{srcListLocal: 4, dstListLocal: 7},
+			{srcListLocal: 5, dstListLocal: 8},
+		})
 
 		c.i32Const(8)
 		c.call(rt.fnAlloc)
@@ -292,6 +253,72 @@ func (rt *wasmRuntime) emitMapOps() {
 	}
 }
 
+type listCopyPair struct {
+	srcListLocal uint32
+	srcDataLocal uint32 // if != 0, use directly; otherwise load from srcListLocal@0
+	dstListLocal uint32
+}
+
+func (rt *wasmRuntime) emitListCopyExceptIdx(c *wasmCodeBuf, lenLocal, skipIdxLocal, loopLocal uint32, pairs []listCopyPair) {
+	c.i32Const(0)
+	c.localSet(loopLocal)
+	c.block()
+	c.loop()
+	c.localGet(loopLocal)
+	c.localGet(lenLocal)
+	c.op(opI32GeS)
+	c.brIf()
+
+	c.localGet(loopLocal)
+	c.localGet(skipIdxLocal)
+	c.op(opI32Ne)
+	c.ifOp(wasmBlockVoid)
+	for _, p := range pairs {
+		c.localGet(p.dstListLocal)
+		if p.srcDataLocal != 0 {
+			c.localGet(p.srcDataLocal)
+		} else {
+			c.localGet(p.srcListLocal)
+			c.memOp(opI32Load, 2, 0)
+		}
+		c.localGet(loopLocal)
+		c.i32Const(8)
+		c.op(opI32Mul)
+		c.op(opI32Add)
+		c.memOp(opI64Load, 3, 0)
+		c.call(rt.fnListPush)
+		c.localSet(p.dstListLocal)
+	}
+	c.op(opEnd)
+
+	c.localGet(loopLocal)
+	c.i32Const(1)
+	c.op(opI32Add)
+	c.localSet(loopLocal)
+	c.br(0)
+	c.op(opEnd)
+	c.op(opEnd)
+}
+
+func emitPtrEqNullGuard(c *wasmCodeBuf, aLocal, bLocal uint32) {
+	c.localGet(aLocal)
+	c.localGet(bLocal)
+	c.op(opI32Eq)
+	c.ifOp(wasmBlockVoid)
+	c.i32Const(1)
+	c.op(opReturn)
+	c.op(opEnd)
+	c.localGet(aLocal)
+	c.op(opI32Eqz)
+	c.localGet(bLocal)
+	c.op(opI32Eqz)
+	c.op(opI32Or)
+	c.ifOp(wasmBlockVoid)
+	c.i32Const(0)
+	c.op(opReturn)
+	c.op(opEnd)
+}
+
 func (rt *wasmRuntime) emitSetOps() {
 	// 0. fnRecEq(aI64: i64, bI64: i64, descPtr: i32) -> i32
 	// desc: [numFields: i32 @0, kind0: i32 @4, ...] where kind: 0=f64, 1=text, 2=i32
@@ -304,22 +331,7 @@ func (rt *wasmRuntime) emitSetOps() {
 		c.localGet(1)
 		c.op(opI32WrapI64)
 		c.localSet(4)
-		c.localGet(3)
-		c.localGet(4)
-		c.op(opI32Eq)
-		c.ifOp(wasmBlockVoid)
-		c.i32Const(1)
-		c.op(opReturn)
-		c.op(opEnd)
-		c.localGet(3)
-		c.op(opI32Eqz)
-		c.localGet(4)
-		c.op(opI32Eqz)
-		c.op(opI32Or)
-		c.ifOp(wasmBlockVoid)
-		c.i32Const(0)
-		c.op(opReturn)
-		c.op(opEnd)
+		emitPtrEqNullGuard(&c, 3, 4)
 
 		c.localGet(2)
 		c.memOp(opI32Load, 2, 0)
@@ -535,37 +547,9 @@ func (rt *wasmRuntime) emitSetOps() {
 		c.call(rt.fnListNew)
 		c.localSet(7)
 
-		c.i32Const(0)
-		c.localSet(8)
-		c.block()
-		c.loop()
-		c.localGet(8)
-		c.localGet(5)
-		c.op(opI32GeS)
-		c.brIf()
-
-		c.localGet(8)
-		c.localGet(4)
-		c.op(opI32Ne)
-		c.ifOp(wasmBlockVoid)
-		c.localGet(7)
-		c.localGet(6)
-		c.localGet(8)
-		c.i32Const(8)
-		c.op(opI32Mul)
-		c.op(opI32Add)
-		c.memOp(opI64Load, 3, 0)
-		c.call(rt.fnListPush)
-		c.localSet(7)
-		c.op(opEnd)
-
-		c.localGet(8)
-		c.i32Const(1)
-		c.op(opI32Add)
-		c.localSet(8)
-		c.br(0)
-		c.op(opEnd)
-		c.op(opEnd)
+		rt.emitListCopyExceptIdx(&c, 5, 4, 8, []listCopyPair{
+			{srcDataLocal: 6, dstListLocal: 7},
+		})
 
 		c.localGet(7)
 		rt.mod.setFuncBody(rt.fnSetExclude, []byte{wasmI32, wasmI32, wasmI32, wasmI32, wasmI32}, c.b)

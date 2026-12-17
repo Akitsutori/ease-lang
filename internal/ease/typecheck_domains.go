@@ -286,6 +286,20 @@ func (v *typeValidator) evalStaticBoundValueSeen(e Expr, modPrefix string, seen 
 				}
 			}
 		}
+	case *BinaryExpr:
+		l, _, lok := v.evalStaticBoundValueSeen(ex.Left, modPrefix, seen)
+		r, _, rok := v.evalStaticBoundValueSeen(ex.Right, modPrefix, seen)
+		if !lok || !rok {
+			return 0, "", false
+		}
+		switch ex.Op {
+		case "+":
+			return l + r, "", true
+		case "-":
+			return l - r, "", true
+		case "*":
+			return l * r, "", true
+		}
 	}
 	return 0, "", false
 }

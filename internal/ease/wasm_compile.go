@@ -1592,101 +1592,7 @@ func (wc *wasmCompiler) emitPresentSceneHelper() {
 	c.op(opI32Add)
 	c.localSet(10) // pos
 
-	emitStoreF64Field := func(recName, fieldName string) {
-		rf := wc.records[recName].byName[fieldName]
-		c.localGet(10)
-		c.localGet(13)
-		c.memOp(opF64Load, 3, rf.offset)
-		c.memOp(opF64Store, 3, 0)
-		c.localGet(10)
-		c.i32Const(8)
-		c.op(opI32Add)
-		c.localSet(10)
-	}
-	emitStoreStyle := func(recName string) {
-		rf := wc.records[recName].byName["style"]
-		solidStr := wc.mod.internString("solid")
-		c.localGet(10)
-		c.localGet(13)
-		c.memOp(opI64Load, 3, rf.offset)
-		c.i64Const(int64(solidStr))
-		c.call(wc.rt.fnStrEq)
-		c.memOp(opI32Store8, 0, 0)
-		c.localGet(10)
-		c.i32Const(1)
-		c.op(opI32Add)
-		c.localSet(10)
-	}
-	emitStoreTextField := func(recName, fieldName string) {
-		rf := wc.records[recName].byName[fieldName]
-		// ptr
-		c.localGet(10)
-		c.localGet(13)
-		c.memOp(opI64Load, 3, rf.offset)
-		emitUnpackPtr(&c)
-		c.memOp(opI32Store, 2, 0)
-		// len
-		c.localGet(10)
-		c.localGet(13)
-		c.memOp(opI64Load, 3, rf.offset)
-		emitUnpackLen(&c)
-		c.memOp(opI32Store, 2, 4)
-		c.localGet(10)
-		c.i32Const(8)
-		c.op(opI32Add)
-		c.localSet(10)
-	}
-	emitShapeSerialize := func(opcode byte, recName string) {
-		c.localGet(10)
-		c.i32Const(int32(opcode))
-		c.memOp(opI32Store8, 0, 0)
-		c.localGet(10)
-		c.i32Const(1)
-		c.op(opI32Add)
-		c.localSet(10)
-		switch opcode {
-		case 1: // circle
-			emitStoreF64Field(recName, "x")
-			emitStoreF64Field(recName, "y")
-			emitStoreF64Field(recName, "size")
-			emitStoreF64Field(recName, "stroke")
-			emitStoreStyle(recName)
-			emitStoreTextField(recName, "color")
-		case 2: // box
-			emitStoreF64Field(recName, "x")
-			emitStoreF64Field(recName, "y")
-			emitStoreF64Field(recName, "width")
-			emitStoreF64Field(recName, "height")
-			emitStoreF64Field(recName, "stroke")
-			emitStoreStyle(recName)
-			emitStoreTextField(recName, "color")
-		case 3: // line
-			emitStoreF64Field(recName, "x1")
-			emitStoreF64Field(recName, "y1")
-			emitStoreF64Field(recName, "x2")
-			emitStoreF64Field(recName, "y2")
-			emitStoreF64Field(recName, "width")
-			emitStoreTextField(recName, "color")
-		case 4: // triangle
-			emitStoreF64Field(recName, "x1")
-			emitStoreF64Field(recName, "y1")
-			emitStoreF64Field(recName, "x2")
-			emitStoreF64Field(recName, "y2")
-			emitStoreF64Field(recName, "x3")
-			emitStoreF64Field(recName, "y3")
-			emitStoreF64Field(recName, "stroke")
-			emitStoreStyle(recName)
-			emitStoreTextField(recName, "color")
-		case 5: // label
-			emitStoreF64Field(recName, "x")
-			emitStoreF64Field(recName, "y")
-			emitStoreF64Field(recName, "size")
-			emitStoreTextField(recName, "content")
-			emitStoreTextField(recName, "color")
-		}
-	}
-
-	emitListLoop := func(listLocal uint32, opcode byte, recName string) {
+	emitListLoop := func(listLocal uint32, spec shapeWireSpec) {
 		c.localGet(listLocal)
 		c.ifOp(wasmBlockVoid)
 		c.localGet(listLocal)
@@ -1710,7 +1616,7 @@ func (wc *wasmCompiler) emitPresentSceneHelper() {
 		c.op(opI32Add)
 		c.memOp(opI32Load, 2, 0)
 		c.localSet(13)
-		emitShapeSerialize(opcode, recName)
+		wc.emitSerializeShape(&c, 10, 13, spec)
 		c.localGet(11)
 		c.i32Const(1)
 		c.op(opI32Add)
@@ -1721,10 +1627,10 @@ func (wc *wasmCompiler) emitPresentSceneHelper() {
 		c.op(opEnd)
 	}
 
-	emitListLoop(2, 1, "screen.circle")
-	emitListLoop(3, 2, "screen.box")
-	emitListLoop(4, 3, "screen.line")
-	emitListLoop(5, 4, "screen.triangle")
+	emitListLoop(2, screenShapeWireSpecs[0])
+	emitListLoop(3, screenShapeWireSpecs[1])
+	emitListLoop(4, screenShapeWireSpecs[2])
+	emitListLoop(5, screenShapeWireSpecs[3])
 
 	// shapes: list<screen.shape> (tagged union [tag: i32 @0, payload: i32 @8])
 	c.localGet(7)
@@ -1756,14 +1662,9 @@ func (wc *wasmCompiler) emitPresentSceneHelper() {
 	c.memOp(opI32Load, 2, 8)
 	c.localSet(13) // payload record ptr
 
-	for idx, recName := range []string{"screen.circle", "screen.box", "screen.line", "screen.triangle", "screen.label"} {
-		c.localGet(15)
-		c.i32Const(int32(idx + 1))
-		c.op(opI32Eq)
-		c.ifOp(wasmBlockVoid)
-		emitShapeSerialize(byte(idx+1), recName)
-		c.op(opEnd)
-	}
+	wc.emitDispatchShapeUnion(&c, 15, func(spec shapeWireSpec) {
+		wc.emitSerializeShape(&c, 10, 13, spec)
+	})
 
 	c.localGet(11)
 	c.i32Const(1)
@@ -1775,7 +1676,7 @@ func (wc *wasmCompiler) emitPresentSceneHelper() {
 	c.op(opEnd)
 
 	// Render sc.labels AFTER sc.shapes so HUD and overlay text always appear on top.
-	emitListLoop(6, 5, "screen.label")
+	emitListLoop(6, screenShapeWireSpecs[4])
 
 	// Call env.present_scene(buf, pos - buf)
 	c.localGet(9)

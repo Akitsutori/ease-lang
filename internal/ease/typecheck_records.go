@@ -40,39 +40,33 @@ func (v *typeValidator) checkGridFieldAccess(ex *FieldExpr) error {
 }
 
 func (v *typeValidator) checkRecordMapOrGridFieldUpdate(recName, fieldName string, def Expr, valSt varTypeState, line, col int) error {
+	var want string
 	switch defEx := def.(type) {
 	case *MapExpr:
-		if !valSt.isMap() || valSt.mapKeyType != defEx.KeyType || valSt.listElemType != defEx.ValType {
-			got := v.staticConcreteType(valSt)
-			if got == "" {
-				got = "incompatible value"
-			}
-			return newError(
-				"TypeError",
-				line,
-				col,
-				v.source,
-				fmt.Sprintf("Field '%s.%s' expected map of %s by %s, got %s", recName, fieldName, defEx.ValType, defEx.KeyType, got),
-				fmt.Sprintf("Assign a 'map of %s by %s' to field %q.", defEx.ValType, defEx.KeyType, fieldName),
-			)
+		if valSt.isMap() && valSt.mapKeyType == defEx.KeyType && valSt.listElemType == defEx.ValType {
+			return nil
 		}
+		want = fmt.Sprintf("map of %s by %s", defEx.ValType, defEx.KeyType)
 	case *GridExpr:
-		if !valSt.isGrid() || (defEx.ElemType != "" && valSt.listElemType != "" && valSt.listElemType != "any" && valSt.listElemType != defEx.ElemType) {
-			got := v.staticConcreteType(valSt)
-			if got == "" {
-				got = "incompatible value"
-			}
-			return newError(
-				"TypeError",
-				line,
-				col,
-				v.source,
-				fmt.Sprintf("Field '%s.%s' expected grid of %s, got %s", recName, fieldName, defEx.ElemType, got),
-				fmt.Sprintf("Assign a 'grid of %s' to field %q.", defEx.ElemType, fieldName),
-			)
+		if valSt.isGrid() && (defEx.ElemType == "" || valSt.listElemType == "" || valSt.listElemType == "any" || valSt.listElemType == defEx.ElemType) {
+			return nil
 		}
+		want = fmt.Sprintf("grid of %s", defEx.ElemType)
+	default:
+		return nil
 	}
-	return nil
+	got := v.staticConcreteType(valSt)
+	if got == "" {
+		got = "incompatible value"
+	}
+	return newError(
+		"TypeError",
+		line,
+		col,
+		v.source,
+		fmt.Sprintf("Field '%s.%s' expected %s, got %s", recName, fieldName, want, got),
+		fmt.Sprintf("Assign a '%s' to field %q.", want, fieldName),
+	)
 }
 
 func (v *typeValidator) checkFieldAccessOnState(st varTypeState, varName string, ex *FieldExpr) error {
@@ -599,38 +593,53 @@ func (v *typeValidator) exprHasNoDefault(e Expr) bool {
 	case *NumberConstraintExpr, *TextPatternExpr:
 		return true
 	case *IdentExpr:
-		if ex.Name == "number" || ex.Name == "text" {
-			return true
-		}
-		if v.defs[ex.Name] != nil {
-			return v.hasRequiredFields(ex.Name)
-		}
-		if variants, ok := v.resolvedUnions[ex.Name]; ok && len(variants) > 0 {
-			return v.unionVariantHasNoDefault(variants[0])
-		}
+		noDef, _ := v.typeNameNoDefaultReason(ex.Name, false)
+		return noDef
 	case *FieldExpr:
 		if id, ok := ex.Target.(*IdentExpr); ok {
-			qual := id.Name + "." + ex.Field
-			if v.defs[qual] != nil {
-				return v.hasRequiredFields(qual)
-			}
-			if variants, ok := v.resolvedUnions[qual]; ok && len(variants) > 0 {
-				return v.unionVariantHasNoDefault(variants[0])
-			}
+			noDef, _ := v.typeNameNoDefaultReason(id.Name+"."+ex.Field, false)
+			return noDef
 		}
 	}
 	return false
 }
 
-func (v *typeValidator) unionVariantHasNoDefault(vr resolvedUnionVariant) bool {
-	switch vr.kind {
-	case variantBaseType, variantNumberRange, variantTextPattern:
-		return true
-	case variantRecord:
-		return v.hasRequiredFields(vr.recordName)
-	default:
-		return false
+func (v *typeValidator) typeNameNoDefaultReason(name string, allowBaseTypes bool) (bool, string) {
+	if name == "number" || name == "text" {
+		if allowBaseTypes {
+			return false, ""
+		}
+		return true, "base type has no default"
 	}
+	if v.defs[name] != nil {
+		if v.hasRequiredFields(name) {
+			return true, "record has required fields"
+		}
+		return false, ""
+	}
+	if variants, ok := v.resolvedUnions[name]; ok && len(variants) > 0 {
+		switch variants[0].kind {
+		case variantNumberRange:
+			return true, "constrained number domain has no default"
+		case variantTextPattern:
+			return true, "text pattern domain has no default"
+		case variantBaseType:
+			if allowBaseTypes {
+				return false, ""
+			}
+			return true, "base type has no default"
+		case variantRecord:
+			if v.hasRequiredFields(variants[0].recordName) {
+				return true, fmt.Sprintf("first variant %q has required fields", variants[0].recordName)
+			}
+			return false, ""
+		}
+		return false, ""
+	}
+	if allowBaseTypes {
+		return true, "type has no default value"
+	}
+	return false, ""
 }
 
 func (v *typeValidator) hasRequiredFields(recName string) bool {

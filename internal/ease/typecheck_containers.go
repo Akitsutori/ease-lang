@@ -91,12 +91,9 @@ func (v *typeValidator) checkGridExpr(ex *GridExpr) error {
 		if err := v.checkNotBareMapEntry(ex.FillExpr); err != nil {
 			return err
 		}
-		if err := v.checkNotRequiredRecordPrototype(ex.FillExpr); err != nil {
-			return err
-		}
 		return v.checkTypedElementValue(ex.ElemType, ex.FillExpr, "fill", "grid")
 	}
-	ok, reason := v.isGridElemTypeDefaultable(ex.ElemType, make(map[string]bool))
+	ok, reason := v.isGridElemTypeDefaultable(ex.ElemType)
 	if !ok {
 		return newError(
 			"TypeError",
@@ -117,7 +114,7 @@ func (v *typeValidator) checkGridDimensionExpr(dimExpr Expr, axis string) error 
 	if err := v.checkTypedElementValue("number", dimExpr, "set "+axis+" dimension of", "grid"); err != nil {
 		return err
 	}
-	if val, isInt, known := v.evalStaticIntDim(dimExpr, make(map[string]bool)); known {
+	if val, isInt, known := v.evalStaticIntDim(dimExpr); known {
 		if !isInt || val < 1 {
 			line, col := dimExpr.Pos()
 			return newError(
@@ -134,7 +131,7 @@ func (v *typeValidator) checkGridDimensionExpr(dimExpr Expr, axis string) error 
 }
 
 func (v *typeValidator) checkGridLiteralDims(ex *GridExpr) error {
-	if xVal, isInt, known := v.evalStaticIntDim(ex.XExpr, make(map[string]bool)); known && isInt && len(ex.Rows[0]) != xVal {
+	if xVal, isInt, known := v.evalStaticIntDim(ex.XExpr); known && isInt && len(ex.Rows[0]) != xVal {
 		return newError(
 			"TypeError",
 			ex.Line,
@@ -144,7 +141,7 @@ func (v *typeValidator) checkGridLiteralDims(ex *GridExpr) error {
 			fmt.Sprintf("Match the column count (%d) or update the header dimension.", len(ex.Rows[0])),
 		)
 	}
-	if yVal, isInt, known := v.evalStaticIntDim(ex.YExpr, make(map[string]bool)); known && isInt && len(ex.Rows) != yVal {
+	if yVal, isInt, known := v.evalStaticIntDim(ex.YExpr); known && isInt && len(ex.Rows) != yVal {
 		return newError(
 			"TypeError",
 			ex.Line,
@@ -157,62 +154,8 @@ func (v *typeValidator) checkGridLiteralDims(ex *GridExpr) error {
 	return nil
 }
 
-func (v *typeValidator) evalStaticDimFloat(e Expr, seen map[string]bool) (float64, bool) {
-	if e == nil {
-		return 0, false
-	}
-	switch ex := e.(type) {
-	case *NumberExpr:
-		return ex.Value, true
-	case *UnaryExpr:
-		if ex.Op == "-" {
-			if val, ok := v.evalStaticDimFloat(ex.Right, seen); ok {
-				return -val, true
-			}
-		}
-	case *IdentExpr:
-		if seen[ex.Name] {
-			return 0, false
-		}
-		if ce, ok := v.constExprs[ex.Name]; ok {
-			seen[ex.Name] = true
-			defer delete(seen, ex.Name)
-			return v.evalStaticDimFloat(ce, seen)
-		}
-	case *FieldExpr:
-		if id, ok := ex.Target.(*IdentExpr); ok {
-			if mod, isMod := v.modules[id.Name]; isMod {
-				if ce, isConst := mod.consts[ex.Field]; isConst {
-					qual := id.Name + "." + ex.Field
-					if seen[qual] {
-						return 0, false
-					}
-					seen[qual] = true
-					defer delete(seen, qual)
-					return v.evalStaticDimFloat(ce, seen)
-				}
-			}
-		}
-	case *BinaryExpr:
-		l, lok := v.evalStaticDimFloat(ex.Left, seen)
-		r, rok := v.evalStaticDimFloat(ex.Right, seen)
-		if !lok || !rok {
-			return 0, false
-		}
-		switch ex.Op {
-		case "+":
-			return l + r, true
-		case "-":
-			return l - r, true
-		case "*":
-			return l * r, true
-		}
-	}
-	return 0, false
-}
-
-func (v *typeValidator) evalStaticIntDim(e Expr, seen map[string]bool) (int, bool, bool) {
-	f, ok := v.evalStaticDimFloat(e, seen)
+func (v *typeValidator) evalStaticIntDim(e Expr) (int, bool, bool) {
+	f, _, ok := v.evalStaticBoundValue(e, "")
 	if !ok {
 		return 0, false, false
 	}
@@ -222,47 +165,17 @@ func (v *typeValidator) evalStaticIntDim(e Expr, seen map[string]bool) (int, boo
 	return int(f), true, true
 }
 
-func (v *typeValidator) isGridElemTypeDefaultable(elemType string, visited map[string]bool) (bool, string) {
-	if elemType == "number" || elemType == "text" {
-		return true, ""
-	}
+func (v *typeValidator) isGridElemTypeDefaultable(elemType string) (bool, string) {
 	if strings.HasPrefix(elemType, "grid<") && strings.HasSuffix(elemType, ">") {
 		return false, "nested grid has no default dimensions"
 	}
-	if strings.HasPrefix(elemType, "sequence<") ||
-		strings.HasPrefix(elemType, "set<") ||
-		strings.HasPrefix(elemType, "bag<") ||
-		strings.HasPrefix(elemType, "map<") {
-		return true, ""
-	}
-	if visited[elemType] {
-		return false, "recursive type"
-	}
-	visited[elemType] = true
-	defer delete(visited, elemType)
-	if v.defs[elemType] != nil {
-		if v.hasRequiredFields(elemType) {
-			return false, "record has required fields"
-		}
-		return true, ""
-	}
-	if variants, ok := v.resolvedUnions[elemType]; ok && len(variants) > 0 {
-		v0 := variants[0]
-		switch v0.kind {
-		case variantNumberLit, variantStringLit, variantBaseType:
+	for _, p := range []string{"sequence<", "set<", "bag<", "map<"} {
+		if strings.HasPrefix(elemType, p) && strings.HasSuffix(elemType, ">") {
 			return true, ""
-		case variantRecord:
-			if v.hasRequiredFields(v0.recordName) {
-				return false, fmt.Sprintf("first variant %q has required fields", v0.recordName)
-			}
-			return true, ""
-		case variantNumberRange:
-			return false, "constrained number domain has no default"
-		case variantTextPattern:
-			return false, "text pattern domain has no default"
 		}
 	}
-	return false, "type has no default value"
+	noDef, reason := v.typeNameNoDefaultReason(elemType, true)
+	return !noDef, reason
 }
 
 func (v *typeValidator) checkGridRow(elemType string, row []Expr) error {

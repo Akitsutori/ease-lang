@@ -476,29 +476,9 @@ func (p *Parser) parseCastTargetType() (typeName, mapValType, mapKeyType string,
 				"Use '<seq> as grid <x> <y>' (e.g. 'xs as grid 4 3').",
 			)
 		}
-		prevWhere, prevWith, prevAs, prevCall := p.disallowWhere, p.disallowWith, p.disallowAs, p.inCallArg
-		p.disallowWhere, p.disallowWith, p.disallowAs, p.inCallArg = true, true, true, true
-		gx, xErr := p.parseUnary()
-		if xErr != nil {
-			p.disallowWhere, p.disallowWith, p.disallowAs, p.inCallArg = prevWhere, prevWith, prevAs, prevCall
-			return "", "", "", nil, nil, 0, 0, xErr
-		}
-		if p.isCallArgBoundary() || p.check(TOK_MINUS) || p.check(TOK_OR) {
-			p.disallowWhere, p.disallowWith, p.disallowAs, p.inCallArg = prevWhere, prevWith, prevAs, prevCall
-			tok := p.current()
-			return "", "", "", nil, nil, 0, 0, newError(
-				"SyntaxError",
-				tok.Line,
-				tok.Col,
-				p.source,
-				"'as grid' requires both '<x>' and '<y>' dimensions",
-				"Use '<seq> as grid <x> <y>' (e.g. 'xs as grid 4 3').",
-			)
-		}
-		gy, yErr := p.parseUnary()
-		p.disallowWhere, p.disallowWith, p.disallowAs, p.inCallArg = prevWhere, prevWith, prevAs, prevCall
-		if yErr != nil {
-			return "", "", "", nil, nil, 0, 0, yErr
+		gx, gy, dimErr := p.parseDimPair(false, "'as grid' requires both '<x>' and '<y>' dimensions", "Use '<seq> as grid <x> <y>' (e.g. 'xs as grid 4 3').")
+		if dimErr != nil {
+			return "", "", "", nil, nil, 0, 0, dimErr
 		}
 		return "grid", "", "", gx, gy, gTok.Line, gTok.Col, nil
 	}
@@ -1405,28 +1385,12 @@ func (p *Parser) parseLookupExpr() (Expr, error) {
 				"Write: get <target> <pos_or_key> [or <fallback>]",
 			)
 		}
-		p.disallowWhere = true
-		p.disallowWith = true
-		p.disallowAs = true
-		p.inCallArg = true
-		idxExpr, err = p.parseUnary()
-		p.disallowWhere = prevWhere
-		p.disallowWith = prevWith
-		p.disallowAs = prevAs
-		p.inCallArg = prevInCallArg
+		idxExpr, err = p.parseUnaryArg()
 		if err != nil {
 			return nil, err
 		}
 		if !p.isCallArgBoundary() && !p.check(TOK_MINUS) && !p.check(TOK_OR) {
-			p.disallowWhere = true
-			p.disallowWith = true
-			p.disallowAs = true
-			p.inCallArg = true
-			idx2Expr, err = p.parseUnary()
-			p.disallowWhere = prevWhere
-			p.disallowWith = prevWith
-			p.disallowAs = prevAs
-			p.inCallArg = prevInCallArg
+			idx2Expr, err = p.parseUnaryArg()
 			if err != nil {
 				return nil, err
 			}
@@ -1741,6 +1705,34 @@ func isMapBlockEntryStart(tokens []Token, idx int) bool {
 	return false
 }
 
+func (p *Parser) parseUnaryArg() (Expr, error) {
+	prevWhere, prevWith, prevAs, prevCall := p.disallowWhere, p.disallowWith, p.disallowAs, p.inCallArg
+	p.disallowWhere, p.disallowWith, p.disallowAs, p.inCallArg = true, true, true, true
+	expr, err := p.parseUnary()
+	p.disallowWhere, p.disallowWith, p.disallowAs, p.inCallArg = prevWhere, prevWith, prevAs, prevCall
+	return expr, err
+}
+
+func (p *Parser) parseDimPair(stopOnOf bool, missingSecondMsg, hint string) (Expr, Expr, error) {
+	xExpr, err := p.parseUnaryArg()
+	if err != nil {
+		return nil, nil, err
+	}
+	if (stopOnOf && p.check(TOK_OF)) || p.isCallArgBoundary() || p.check(TOK_MINUS) || (!stopOnOf && p.check(TOK_OR)) {
+		tok := p.current()
+		return nil, nil, newError("SyntaxError", tok.Line, tok.Col, p.source, missingSecondMsg, hint)
+	}
+	yExpr, err := p.parseUnaryArg()
+	if err != nil {
+		return nil, nil, err
+	}
+	return xExpr, yExpr, nil
+}
+
+func (p *Parser) isSingleLineBlockDisallowed(tok Token) bool {
+	return p.hasArrowBeforeOnLine(tok) || p.inCallArg || p.inSingleLineWith
+}
+
 func (p *Parser) hasArrowBeforeOnLine(tok Token) bool {
 	for k := p.pos - 1; k >= 0; k-- {
 		t := p.tokens[k]
@@ -1810,7 +1802,7 @@ func (p *Parser) parseMapExpr() (Expr, error) {
 	}
 
 	// Reject deprecated populated map literal without `with` (while keeping empty maps in match arms, def fields, call args, and single-line `with`).
-	if !p.hasArrowBeforeOnLine(mapTok) && !p.inCallArg && !p.inSingleLineWith &&
+	if !p.isSingleLineBlockDisallowed(mapTok) &&
 		p.check(TOK_NEWLINE) && isMapBlockEntryStart(p.tokens, p.pos) {
 		tok := p.tokens[p.pos]
 		for idx := p.pos; idx < len(p.tokens) && p.tokens[idx].Type == TOK_NEWLINE; idx++ {
@@ -2058,27 +2050,7 @@ func (p *Parser) parseGridExpr() (Expr, error) {
 		)
 	}
 
-	prevWhere, prevWith, prevAs, prevCall := p.disallowWhere, p.disallowWith, p.disallowAs, p.inCallArg
-	p.disallowWhere, p.disallowWith, p.disallowAs, p.inCallArg = true, true, true, true
-	xExpr, err := p.parseUnary()
-	if err != nil {
-		p.disallowWhere, p.disallowWith, p.disallowAs, p.inCallArg = prevWhere, prevWith, prevAs, prevCall
-		return nil, err
-	}
-	if p.check(TOK_OF) || p.isCallArgBoundary() || p.check(TOK_MINUS) {
-		p.disallowWhere, p.disallowWith, p.disallowAs, p.inCallArg = prevWhere, prevWith, prevAs, prevCall
-		tok := p.current()
-		return nil, newError(
-			"SyntaxError",
-			tok.Line,
-			tok.Col,
-			p.source,
-			"'grid' requires both '<x>' and '<y>' dimensions before 'of <Type>'",
-			"Write: grid 10 20 of number",
-		)
-	}
-	yExpr, err := p.parseUnary()
-	p.disallowWhere, p.disallowWith, p.disallowAs, p.inCallArg = prevWhere, prevWith, prevAs, prevCall
+	xExpr, yExpr, err := p.parseDimPair(true, "'grid' requires both '<x>' and '<y>' dimensions before 'of <Type>'", "Write: grid 10 20 of number")
 	if err != nil {
 		return nil, err
 	}
@@ -2118,6 +2090,7 @@ func (p *Parser) parseGridExpr() (Expr, error) {
 		return p.parseGridRowsLiteral(gridTok, xExpr, yExpr, elemType, elemLine, elemCol)
 	}
 
+	prevWhere, prevWith := p.disallowWhere, p.disallowWith
 	p.disallowWhere, p.disallowWith = true, true
 	fillExpr, err := p.parseUnary()
 	p.disallowWhere, p.disallowWith = prevWhere, prevWith
@@ -2136,7 +2109,7 @@ func (p *Parser) parseGridExpr() (Expr, error) {
 }
 
 func (p *Parser) parseGridRowsLiteral(gridTok Token, xExpr, yExpr Expr, elemType string, elemLine, elemCol int) (Expr, error) {
-	if p.hasArrowBeforeOnLine(gridTok) || p.inCallArg || p.inSingleLineWith {
+	if p.isSingleLineBlockDisallowed(gridTok) {
 		tok := p.current()
 		return nil, newError(
 			"SyntaxError",

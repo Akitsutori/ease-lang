@@ -226,29 +226,10 @@ func (rt *wasmRuntime) emitListSet() {
 	rt.emitPanicConst(&c, "List index out of bounds")
 	c.op(opEnd)
 
-	c.localGet(4)
-	c.call(rt.fnListNew)
-	c.localTee(5)
-	c.memOp(opI32Load, 2, 0)
-	c.localSet(6)
-
-	c.localGet(6)
-	c.localGet(0)
-	c.memOp(opI32Load, 2, 0)
-	c.localGet(4)
-	c.i32Const(8)
-	c.op(opI32Mul)
-	c.call(rt.fnMemcpy)
-
-	c.localGet(5)
-	c.localGet(4)
-	c.memOp(opI32Store, 2, 4)
-
-	c.localGet(6)
-	c.i32Const(8)
-	c.op(opI32Sub)
-	c.localGet(4)
-	c.memOp(opI32Store, 2, 0)
+	rt.emitListCloneFromData(&c, 4, 5, 6, false, func() {
+		c.localGet(0)
+		c.memOp(opI32Load, 2, 0)
+	})
 
 	c.localGet(6)
 	c.localGet(3)
@@ -343,17 +324,54 @@ func (rt *wasmRuntime) emitListRange() {
 	rt.mod.setFuncBody(rt.fnListRange, []byte{wasmI32, wasmI32, wasmI32, wasmI32, wasmI32, wasmI32}, c.b)
 }
 
-func (rt *wasmRuntime) emitListSumAvg(isAvg bool, fnIdx uint32) {
-	// param 0: listPtr(i32) -> f64; locals: 1=len, 2=data, 3=i, 4=acc(f64)
+func (rt *wasmRuntime) emitListCloneFromData(c *wasmCodeBuf, lenLocal, outListLocal, outDataLocal uint32, minCap4 bool, emitSrcData func()) {
+	c.localGet(lenLocal)
+	if minCap4 {
+		c.i32Const(4)
+		c.localGet(lenLocal)
+		c.i32Const(4)
+		c.op(opI32LtS)
+		c.op(opSelect)
+	}
+	c.call(rt.fnListNew)
+	c.localTee(outListLocal)
+	c.memOp(opI32Load, 2, 0)
+	c.localTee(outDataLocal)
+	emitSrcData()
+	c.localGet(lenLocal)
+	c.i32Const(8)
+	c.op(opI32Mul)
+	c.call(rt.fnMemcpy)
+	c.localGet(outListLocal)
+	c.localGet(lenLocal)
+	c.memOp(opI32Store, 2, 4)
+	c.localGet(outDataLocal)
+	c.i32Const(8)
+	c.op(opI32Sub)
+	c.localGet(lenLocal)
+	c.memOp(opI32Store, 2, 0)
+}
+
+func (rt *wasmRuntime) emitContainerSumAvg(fnIdx uint32, isGrid, isAvg bool) {
+	// param 0: containerPtr(i32) -> f64; locals: 1=len, 2=data, 3=i, 4=acc(f64)
 	var c wasmCodeBuf
 	c.localGet(0)
 	c.memOp(opI32Load, 2, 4)
+	if isGrid {
+		c.localGet(0)
+		c.memOp(opI32Load, 2, 8)
+		c.op(opI32Mul)
+	}
 	c.localSet(1)
 	if isAvg {
 		c.localGet(1)
 		c.op(opI32Eqz)
 		c.ifOp(wasmBlockVoid)
-		rt.emitPanicConst(&c, "avg requires a non-empty list")
+		if isGrid {
+			rt.emitPanicConst(&c, "avg requires a non-empty grid")
+		} else {
+			rt.emitPanicConst(&c, "avg requires a non-empty list")
+		}
 		c.op(opEnd)
 	}
 	c.localGet(0)
@@ -370,11 +388,7 @@ func (rt *wasmRuntime) emitListSumAvg(isAvg bool, fnIdx uint32) {
 	c.op(opI32GeS)
 	c.brIf()
 	c.localGet(4)
-	c.localGet(2)
-	c.localGet(3)
-	c.i32Const(8)
-	c.op(opI32Mul)
-	c.op(opI32Add)
+	emitGridCellAddr(&c, 2, 3)
 	c.memOp(opF64Load, 3, 0)
 	c.op(opF64Add)
 	c.localSet(4)
@@ -396,7 +410,7 @@ func (rt *wasmRuntime) emitListSumAvg(isAvg bool, fnIdx uint32) {
 
 func (rt *wasmRuntime) emitListSlice() {
 	// params: 0=listPtr(i32), 1=start(f64), 2=end(f64) -> i32
-	// locals: 3=len, 4=s0, 5=e0, 6=cnt, 7=out
+	// locals: 3=len, 4=s0, 5=e0, 6=cnt, 7=out, 8=outData
 	var c wasmCodeBuf
 	c.localGet(0)
 	c.memOp(opI32Load, 2, 4)
@@ -432,32 +446,17 @@ func (rt *wasmRuntime) emitListSlice() {
 	c.localGet(5)
 	c.localGet(4)
 	c.op(opI32Sub)
-	c.localTee(6)
-	c.call(rt.fnListNew)
-	c.localSet(7)
+	c.localSet(6)
+	rt.emitListCloneFromData(&c, 6, 7, 8, false, func() {
+		c.localGet(0)
+		c.memOp(opI32Load, 2, 0)
+		c.localGet(4)
+		c.i32Const(8)
+		c.op(opI32Mul)
+		c.op(opI32Add)
+	})
 	c.localGet(7)
-	c.memOp(opI32Load, 2, 0)
-	c.localGet(0)
-	c.memOp(opI32Load, 2, 0)
-	c.localGet(4)
-	c.i32Const(8)
-	c.op(opI32Mul)
-	c.op(opI32Add)
-	c.localGet(6)
-	c.i32Const(8)
-	c.op(opI32Mul)
-	c.call(rt.fnMemcpy)
-	c.localGet(7)
-	c.localGet(6)
-	c.memOp(opI32Store, 2, 4)
-	c.localGet(7)
-	c.memOp(opI32Load, 2, 0)
-	c.i32Const(8)
-	c.op(opI32Sub)
-	c.localGet(6)
-	c.memOp(opI32Store, 2, 0)
-	c.localGet(7)
-	rt.mod.setFuncBody(rt.fnListSlice, []byte{wasmI32, wasmI32, wasmI32, wasmI32, wasmI32}, c.b)
+	rt.mod.setFuncBody(rt.fnListSlice, []byte{wasmI32, wasmI32, wasmI32, wasmI32, wasmI32, wasmI32}, c.b)
 }
 
 func (rt *wasmRuntime) emitListSort(isNum bool, fnIdx uint32) {
@@ -466,26 +465,11 @@ func (rt *wasmRuntime) emitListSort(isNum bool, fnIdx uint32) {
 	var c wasmCodeBuf
 	c.localGet(0)
 	c.memOp(opI32Load, 2, 4)
-	c.localTee(1)
-	c.call(rt.fnListNew)
-	c.localTee(2)
-	c.memOp(opI32Load, 2, 0)
-	c.localSet(3)
-	c.localGet(3)
-	c.localGet(0)
-	c.memOp(opI32Load, 2, 0)
-	c.localGet(1)
-	c.i32Const(8)
-	c.op(opI32Mul)
-	c.call(rt.fnMemcpy)
-	c.localGet(2)
-	c.localGet(1)
-	c.memOp(opI32Store, 2, 4)
-	c.localGet(3)
-	c.i32Const(8)
-	c.op(opI32Sub)
-	c.localGet(1)
-	c.memOp(opI32Store, 2, 0)
+	c.localSet(1)
+	rt.emitListCloneFromData(&c, 1, 2, 3, false, func() {
+		c.localGet(0)
+		c.memOp(opI32Load, 2, 0)
+	})
 
 	c.i32Const(1)
 	c.localSet(4)
@@ -571,19 +555,26 @@ func (rt *wasmRuntime) emitListSort(isNum bool, fnIdx uint32) {
 	rt.mod.setFuncBody(fnIdx, []byte{wasmI32, wasmI32, wasmI32, wasmI32, wasmI32, wasmI64, wasmI64}, c.b)
 }
 
-func (rt *wasmRuntime) emitListContainsNum() {
-	// params: 0=listPtr(i32), 1=needle(f64) -> i32 (0 or 1)
+func (rt *wasmRuntime) emitLinearContains(fnIdx uint32, isGrid, isText bool) {
+	// params: 0=containerPtr(i32), 1=needle(f64|i64) -> i32 (0 or 1)
 	// locals: 2=i(i32), 3=n(i32), 4=data(i32)
 	var c wasmCodeBuf
-	c.localGet(0)
-	c.op(opI32Eqz)
-	c.ifOp(wasmBlockVoid)
-	c.i32Const(0)
-	c.op(opReturn)
-	c.op(opEnd)
+	if !isGrid {
+		c.localGet(0)
+		c.op(opI32Eqz)
+		c.ifOp(wasmBlockVoid)
+		c.i32Const(0)
+		c.op(opReturn)
+		c.op(opEnd)
+	}
 
 	c.localGet(0)
 	c.memOp(opI32Load, 2, 4)
+	if isGrid {
+		c.localGet(0)
+		c.memOp(opI32Load, 2, 8)
+		c.op(opI32Mul)
+	}
 	c.localSet(3)
 	c.localGet(0)
 	c.memOp(opI32Load, 2, 0)
@@ -597,14 +588,16 @@ func (rt *wasmRuntime) emitListContainsNum() {
 	c.localGet(3)
 	c.op(opI32GeS)
 	c.brIf()
-	c.localGet(4)
-	c.localGet(2)
-	c.i32Const(8)
-	c.op(opI32Mul)
-	c.op(opI32Add)
-	c.memOp(opF64Load, 3, 0)
-	c.localGet(1)
-	c.op(opF64Eq)
+	emitGridCellAddr(&c, 4, 2)
+	if isText {
+		c.memOp(opI64Load, 3, 0)
+		c.localGet(1)
+		c.call(rt.fnStrEq)
+	} else {
+		c.memOp(opF64Load, 3, 0)
+		c.localGet(1)
+		c.op(opF64Eq)
+	}
 	c.ifOp(wasmBlockVoid)
 	c.i32Const(1)
 	c.op(opReturn)
@@ -618,55 +611,5 @@ func (rt *wasmRuntime) emitListContainsNum() {
 	c.op(opEnd)
 
 	c.i32Const(0)
-	rt.mod.setFuncBody(rt.fnListContainsNum, []byte{wasmI32, wasmI32, wasmI32}, c.b)
-}
-
-func (rt *wasmRuntime) emitListContainsText() {
-	// params: 0=listPtr(i32), 1=needle(i64) -> i32 (0 or 1)
-	// locals: 2=i(i32), 3=n(i32), 4=data(i32)
-	var c wasmCodeBuf
-	c.localGet(0)
-	c.op(opI32Eqz)
-	c.ifOp(wasmBlockVoid)
-	c.i32Const(0)
-	c.op(opReturn)
-	c.op(opEnd)
-
-	c.localGet(0)
-	c.memOp(opI32Load, 2, 4)
-	c.localSet(3)
-	c.localGet(0)
-	c.memOp(opI32Load, 2, 0)
-	c.localSet(4)
-	c.i32Const(0)
-	c.localSet(2)
-
-	c.block()
-	c.loop()
-	c.localGet(2)
-	c.localGet(3)
-	c.op(opI32GeS)
-	c.brIf()
-	c.localGet(4)
-	c.localGet(2)
-	c.i32Const(8)
-	c.op(opI32Mul)
-	c.op(opI32Add)
-	c.memOp(opI64Load, 3, 0)
-	c.localGet(1)
-	c.call(rt.fnStrEq)
-	c.ifOp(wasmBlockVoid)
-	c.i32Const(1)
-	c.op(opReturn)
-	c.op(opEnd)
-	c.localGet(2)
-	c.i32Const(1)
-	c.op(opI32Add)
-	c.localSet(2)
-	c.br(0)
-	c.op(opEnd)
-	c.op(opEnd)
-
-	c.i32Const(0)
-	rt.mod.setFuncBody(rt.fnListContainsText, []byte{wasmI32, wasmI32, wasmI32}, c.b)
+	rt.mod.setFuncBody(fnIdx, []byte{wasmI32, wasmI32, wasmI32}, c.b)
 }

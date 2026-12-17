@@ -633,6 +633,87 @@ func (wc *wasmCompiler) emitOpenScreenFromExpr(c *wasmCodeBuf, scrExpr Expr) err
 	return nil
 }
 
+type shapeWireField struct {
+	name string
+	kind byte // 0 = f64, 1 = style, 2 = text
+}
+
+type shapeWireSpec struct {
+	opcode  byte
+	recName string
+	fields  []shapeWireField
+}
+
+var screenShapeWireSpecs = []shapeWireSpec{
+	{1, "screen.circle", []shapeWireField{{"x", 0}, {"y", 0}, {"size", 0}, {"stroke", 0}, {"style", 1}, {"color", 2}}},
+	{2, "screen.box", []shapeWireField{{"x", 0}, {"y", 0}, {"width", 0}, {"height", 0}, {"stroke", 0}, {"style", 1}, {"color", 2}}},
+	{3, "screen.line", []shapeWireField{{"x1", 0}, {"y1", 0}, {"x2", 0}, {"y2", 0}, {"width", 0}, {"color", 2}}},
+	{4, "screen.triangle", []shapeWireField{{"x1", 0}, {"y1", 0}, {"x2", 0}, {"y2", 0}, {"x3", 0}, {"y3", 0}, {"stroke", 0}, {"style", 1}, {"color", 2}}},
+	{5, "screen.label", []shapeWireField{{"x", 0}, {"y", 0}, {"size", 0}, {"content", 2}, {"color", 2}}},
+}
+
+func emitAdvancePos(c *wasmCodeBuf, posLocal uint32, delta int32) {
+	c.localGet(posLocal)
+	c.i32Const(delta)
+	c.op(opI32Add)
+	c.localSet(posLocal)
+}
+
+func (wc *wasmCompiler) emitSerializeShape(c *wasmCodeBuf, posLocal, recLocal uint32, spec shapeWireSpec) {
+	lay := wc.records[spec.recName]
+	if lay == nil {
+		return
+	}
+	c.localGet(posLocal)
+	c.i32Const(int32(spec.opcode))
+	c.memOp(opI32Store8, 0, 0)
+	emitAdvancePos(c, posLocal, 1)
+
+	for _, f := range spec.fields {
+		rf := lay.byName[f.name]
+		switch f.kind {
+		case 0: // f64
+			c.localGet(posLocal)
+			c.localGet(recLocal)
+			c.memOp(opF64Load, 3, rf.offset)
+			c.memOp(opF64Store, 3, 0)
+			emitAdvancePos(c, posLocal, 8)
+		case 1: // style
+			solidStr := wc.mod.internString("solid")
+			c.localGet(posLocal)
+			c.localGet(recLocal)
+			c.memOp(opI64Load, 3, rf.offset)
+			c.i64Const(int64(solidStr))
+			c.call(wc.rt.fnStrEq)
+			c.memOp(opI32Store8, 0, 0)
+			emitAdvancePos(c, posLocal, 1)
+		case 2: // text (ptr@0, len@4)
+			c.localGet(posLocal)
+			c.localGet(recLocal)
+			c.memOp(opI64Load, 3, rf.offset)
+			emitUnpackPtr(c)
+			c.memOp(opI32Store, 2, 0)
+			c.localGet(posLocal)
+			c.localGet(recLocal)
+			c.memOp(opI64Load, 3, rf.offset)
+			emitUnpackLen(c)
+			c.memOp(opI32Store, 2, 4)
+			emitAdvancePos(c, posLocal, 8)
+		}
+	}
+}
+
+func (wc *wasmCompiler) emitDispatchShapeUnion(c *wasmCodeBuf, tagLocal uint32, onMatch func(shapeWireSpec)) {
+	for _, spec := range screenShapeWireSpecs {
+		c.localGet(tagLocal)
+		c.i32Const(int32(spec.opcode))
+		c.op(opI32Eq)
+		c.ifOp(wasmBlockVoid)
+		onMatch(spec)
+		c.op(opEnd)
+	}
+}
+
 func (wc *wasmCompiler) emitDrawShapeItem(c *wasmCodeBuf, itemLocal uint32, itemType wasmTypeInfo) {
 	buf := wc.allocLocal(wasmI32)
 	pos := wc.allocLocal(wasmI32)
@@ -640,102 +721,13 @@ func (wc *wasmCompiler) emitDrawShapeItem(c *wasmCodeBuf, itemLocal uint32, item
 	c.call(wc.rt.fnAlloc)
 	c.localSet(buf)
 
-	emitRecordOp := func(recLocal uint32, opcode byte, recName string) {
-		lay := wc.records[recName]
-		if lay == nil {
+	emitRecordOp := func(recLocal uint32, spec shapeWireSpec) {
+		if wc.records[spec.recName] == nil {
 			return
 		}
 		c.localGet(buf)
-		c.i32Const(int32(opcode))
-		c.memOp(opI32Store8, 0, 0)
-		c.localGet(buf)
-		c.i32Const(1)
-		c.op(opI32Add)
 		c.localSet(pos)
-
-		storeF64 := func(field string) {
-			rf := lay.byName[field]
-			c.localGet(pos)
-			c.localGet(recLocal)
-			c.memOp(opF64Load, 3, rf.offset)
-			c.memOp(opF64Store, 3, 0)
-			c.localGet(pos)
-			c.i32Const(8)
-			c.op(opI32Add)
-			c.localSet(pos)
-		}
-		storeStyle := func() {
-			rf := lay.byName["style"]
-			solidStr := wc.mod.internString("solid")
-			c.localGet(pos)
-			c.localGet(recLocal)
-			c.memOp(opI64Load, 3, rf.offset)
-			c.i64Const(int64(solidStr))
-			c.call(wc.rt.fnStrEq)
-			c.memOp(opI32Store8, 0, 0)
-			c.localGet(pos)
-			c.i32Const(1)
-			c.op(opI32Add)
-			c.localSet(pos)
-		}
-		storeText := func(field string) {
-			rf := lay.byName[field]
-			c.localGet(pos)
-			c.localGet(recLocal)
-			c.memOp(opI64Load, 3, rf.offset)
-			emitUnpackPtr(c)
-			c.memOp(opI32Store, 2, 0)
-			c.localGet(pos)
-			c.localGet(recLocal)
-			c.memOp(opI64Load, 3, rf.offset)
-			emitUnpackLen(c)
-			c.memOp(opI32Store, 2, 4)
-			c.localGet(pos)
-			c.i32Const(8)
-			c.op(opI32Add)
-			c.localSet(pos)
-		}
-
-		switch opcode {
-		case 1:
-			storeF64("x")
-			storeF64("y")
-			storeF64("size")
-			storeF64("stroke")
-			storeStyle()
-			storeText("color")
-		case 2:
-			storeF64("x")
-			storeF64("y")
-			storeF64("width")
-			storeF64("height")
-			storeF64("stroke")
-			storeStyle()
-			storeText("color")
-		case 3:
-			storeF64("x1")
-			storeF64("y1")
-			storeF64("x2")
-			storeF64("y2")
-			storeF64("width")
-			storeText("color")
-		case 4:
-			storeF64("x1")
-			storeF64("y1")
-			storeF64("x2")
-			storeF64("y2")
-			storeF64("x3")
-			storeF64("y3")
-			storeF64("stroke")
-			storeStyle()
-			storeText("color")
-		case 5:
-			storeF64("x")
-			storeF64("y")
-			storeF64("size")
-			storeText("content")
-			storeText("color")
-		}
+		wc.emitSerializeShape(c, pos, recLocal, spec)
 		c.localGet(buf)
 		c.localGet(pos)
 		c.localGet(buf)
@@ -752,27 +744,16 @@ func (wc *wasmCompiler) emitDrawShapeItem(c *wasmCodeBuf, itemLocal uint32, item
 		c.localGet(itemLocal)
 		c.memOp(opI32Load, 2, 8)
 		c.localSet(payL)
-		for idx, recName := range []string{"screen.circle", "screen.box", "screen.line", "screen.triangle", "screen.label"} {
-			c.localGet(tagL)
-			c.i32Const(int32(idx + 1))
-			c.op(opI32Eq)
-			c.ifOp(wasmBlockVoid)
-			emitRecordOp(payL, byte(idx+1), recName)
-			c.op(opEnd)
-		}
+		wc.emitDispatchShapeUnion(c, tagL, func(spec shapeWireSpec) {
+			emitRecordOp(payL, spec)
+		})
 		return
 	}
 
-	switch itemType.name {
-	case "screen.circle":
-		emitRecordOp(itemLocal, 1, "screen.circle")
-	case "screen.box":
-		emitRecordOp(itemLocal, 2, "screen.box")
-	case "screen.line":
-		emitRecordOp(itemLocal, 3, "screen.line")
-	case "screen.triangle":
-		emitRecordOp(itemLocal, 4, "screen.triangle")
-	case "screen.label":
-		emitRecordOp(itemLocal, 5, "screen.label")
+	for _, spec := range screenShapeWireSpecs {
+		if itemType.name == spec.recName {
+			emitRecordOp(itemLocal, spec)
+			return
+		}
 	}
 }
