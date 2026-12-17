@@ -33,7 +33,7 @@ test "<name>" ... end
 step "<title>" ... end
 say <expr>
 ```
-`to` declares functions; value functions MUST declare `returns <Type>` (omit for void; call `to start ... end` via `start`, never `to main`).
+`to` declares functions (call `to start ... end` via `start`, never `to main`).
 `def` declares top-level constants, records, constrained domains, and unions. Use `number`/`text` directly (no bare type aliases).
 
 Runbooks (`step`): files with `step "<title>" ... end` allow only `import`/`def`/`to`/`test`/`step` at top level; `step` exports SSA bindings, allows flat `expect` (no `is error`/nested), and fails fast (exit 1).
@@ -42,22 +42,9 @@ Blocks
 
 Every block closes with `end` on its own line.
 
-Record (`def`): fields typed `number`, `text`, `def` domains, required records, or unions starting with one are required (no inline `number >= 1` in fields — define a `def` type first; construct via `<Rec> with ...`, commas between fields or at line ends except before `end`).
-```ease
-def Ticket
-  id = TicketId
-  name = "Guest"
-  prio = Priority
-end
-```
+Record (`def`): fields typed `number`, `text`, `def` domains, required records, or unions starting with one are required (no inline `number >= 1` in fields — define a `def` type first; construct via `<Rec> with ...`, commas between fields or at line ends except before `end`; see `def Ticket` below).
 
 Function (`to`): value fns MUST specify `returns <Type>` (e.g. `returns grid of number`) and end with `-> <expr>` outside `if ... end`; 1-line: `to f x returns T -> expr` (no `end`, max 1 `->`). Procedures omit `returns`.
-```ease
-to scale_grid g k returns grid of number
-  res = loop over g -> it.value * k
-  -> res
-end
-```
 
 Branch (`if`/`else`): use sequential `if ... end` or `else` + indented `if ... end` (NEVER `else if`, NEVER inline `if` inside `->`; extract helper `to` function).
 
@@ -87,14 +74,9 @@ valid = match lines
 end
 ```
 
-Empty vs multi-line blocks: empty `map of <V> by <K>` has NO `end`. Multi-line `map of <V> by <K> with`, `grid`, `with`, `sequence of <Rec> with` end with `end` and bind `<var> = ...` (not inside `->` or `fn (...)`):
+Empty vs multi-line blocks: empty `map of <V> by <K>` has NO `end`. Multi-line `map of <V> by <K> with` (`scores` below), `grid`, `with`, `sequence of <Rec> with` (`tickets` below) end with `end` and bind `<var> = ...` (not inside `->` or `fn (...)`):
 ```ease
 empty_m = map of number by text
-
-scores = map of number by text with
-  "Ada" -> 10
-  "Bob" -> 25
-end
 
 g = grid of number
   1 2
@@ -105,11 +87,6 @@ sc = screen.scene with
   background = bg
   boxes = sequence box
 end
-
-tickets = sequence of Ticket with
-  id = 1, name = "Bram", prio = "low"
-  id = 2, name = "Aria", prio = "urgent"
-end
 ```
 
 Scoping
@@ -118,7 +95,6 @@ Params are read-only inside `to` (copy `cur = x` before reassigning). Block loca
 ```ease
 import "./palette.ease" as palette
 
-# NO: x = 1 at top level is SyntaxError
 def LIMIT = 10
 
 to sum_above nums returns number
@@ -225,12 +201,12 @@ Containers (immutable writes: `<var> = <op> <x> ...`):
 `map`: `map of <V> by <K>` (empty) or `map of <V> by <K> with ... end`. Read `get m k [or fb]`, `contains`, `size`, `keys m` -> `set`, `m as bag/set` (`sum (m as bag)`). Write `insert m k v` (new ONLY), `update m k v` (existing ONLY; guard `contains`), `exclude`, `merge`, `sort m by -it.value` -> `.key`/`.value`. Loop `it.key`, `it.value`: `loop over m -> ...` yields unordered `bag` (`sort` it before `join`; `keys` takes `map` only; no `it.index`, `first m`, `m as sequence`, bare `sort m`).
 `grid`: `grid width w height h of 0` (dynamic) or `grid of <T> ... end` (static). Read `get g x y [or fb]`, `.width`, `.height`, `size`, `count`, `sum`, `avg`. Write `update g x y v`, `loop over`/`swarm over` -> `grid`, `filter` -> `sequence` of cells. Loop `it.x`, `it.y`, `it.value`; SIMD `+ - * / %`. No `json`/`csv`/`sort`/`with`.
 
-Reserved (FORBIDDEN as var/param/to): `fields, size, count, map, get, first, last, range, slice, sort, filter, sum, avg, type, min, max, abs, floor, round, ask, append, concat, include, exclude, merge, insert, update, keys, split, join, trim, upper, lower, replace, contains, load, save, put, close, of, returns, it, for, in, grid`.
+Reserved (FORBIDDEN as var/param/to): all Built-ins below plus `map, get, first, last, filter, put, close, of, returns, it, for, in, grid`.
 (`def` fields: no `index`; `first`/`last`/`get`/`size`/`map`/`grid` ok.)
 
 Built-ins & Modules
 
-Built-ins: `say`, `ask`, `type`, `fields`, `abs`, `floor`, `round`, `min`, `max`, `size`, `count`, `range` (`low..high`), `append`, `concat`, `include`, `exclude`, `merge`, `insert`, `update`, `keys`, `slice`, `split`, `join`, `trim`, `upper`, `lower`, `replace`, `contains`, `sum`, `avg`, `sort`, `load`, `save`.
+Built-ins: `say`, `ask "<prompt>"`, `type x`, `fields rec`, `abs`, `floor`, `round`, `min`, `max`, `size`, `count`, `range` (`low..high`), `append`, `concat`, `include`, `exclude`, `merge`, `insert`, `update`, `keys`, `slice`, `split s sep`, `join`, `trim`, `upper`, `lower`, `replace`, `contains`, `sum`, `avg`, `sort`, `load`, `save`.
 
 Modules (`<mod>:<fn>`, `<mod>.<Type>`; records use `with`):
 `random`: `roll low high`, `pick seq`, `shuffle seq`.

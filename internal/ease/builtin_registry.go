@@ -36,7 +36,7 @@ var builtinRegistry = map[string]builtinSpec{
 	"exclude":  {Arity: 2, Sig: "exclude <set_or_bag> <item>", Desc: "Return a new `set` or `bag` with `<item>` removed (all copies in `set`, one copy in `bag`).", Capability: CapPure},
 	"merge":    {Arity: 2, Sig: "merge <set_or_bag_a> <set_or_bag_b>", Desc: "Return the union of two sets or the multiset sum of two bags.", Capability: CapPure},
 	"insert":   {Arity: 3, Sig: "insert <map> <key> <val>", Desc: "Return a new `map` with `<key>` inserted (fails if `<key>` already exists).", Capability: CapPure},
-	"keys":     {Arity: 1, Sig: "keys <map>", Desc: "Return the keys of a `map` as a sorted `list`.", Capability: CapPure},
+	"keys":     {Arity: 1, Sig: "keys <map>", Desc: "Return the keys of a `map` as a `set`.", Capability: CapPure},
 	"slice":    {Arity: 3, Sig: "slice <list_or_text> <start> <end>", Desc: "Return a 1-based inclusive sub-slice (clamped to `1..len`).", Capability: CapPure},
 	"split":    {Arity: 2, Sig: "split <text> <sep>", Desc: "Split `text` by separator `sep` into a `list<text>`.", Capability: CapPure},
 	"join":     {Arity: 2, Sig: "join <text_list> <sep>", Desc: "Join a `list<text>` with separator `sep` into `text`.", Capability: CapPure},
