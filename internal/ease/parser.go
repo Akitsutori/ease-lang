@@ -16,23 +16,27 @@ type openBlock struct {
 	lastIfLine int
 }
 
+type parserFlags struct {
+	disallowTopIs    bool
+	stopChainedIs    bool
+	disallowAs       bool
+	disallowWhere    bool
+	disallowWith     bool
+	inCallArg        bool
+	inSingleLineWith bool
+}
+
 // Parser converts Ease tokens into an AST Program using recursive descent.
 type Parser struct {
-	tokens                  []Token
-	source                  string
-	sourcePath              string
-	pos                     int
-	depth                   int
-	disallowTopIs           bool
-	stopChainedIs           bool
-	disallowAs              bool
-	disallowWhere           bool
-	disallowWith            bool
+	tokens     []Token
+	source     string
+	sourcePath string
+	pos        int
+	depth      int
+	parserFlags
 	arrowLine               int
-	inCallArg               bool
 	inTestBlock             bool
 	inStepBlock             bool
-	inSingleLineWith        bool
 	allowTopLevelStatements bool
 	blockStack              []openBlock
 	funcArities             map[string]int
@@ -40,6 +44,59 @@ type Parser struct {
 	stdModuleOrigNames      map[string]string
 	fileImports             map[string]*Program
 	fileImportSrcs          map[string]string
+}
+
+func (p *Parser) pushFlags(next parserFlags) func() {
+	prev := p.parserFlags
+	p.parserFlags = next
+	return func() { p.parserFlags = prev }
+}
+
+func (p *Parser) withFlags(mutate func(*parserFlags)) func() {
+	prev := p.parserFlags
+	mutate(&p.parserFlags)
+	return func() { p.parserFlags = prev }
+}
+
+func (p *Parser) parseBlockBody(startTok Token, missingMsg, missingHint string, parseItem func() (Stmt, error)) ([]Stmt, error) {
+	var body []Stmt
+	for !p.check(TOK_END) {
+		if p.check(TOK_EOF) {
+			return nil, newError("SyntaxError", startTok.Line, startTok.Col, p.source, missingMsg, p.eofBlockHint(missingHint))
+		}
+		s, err := parseItem()
+		if err != nil {
+			return nil, err
+		}
+		body = append(body, s)
+		p.skipNewlines()
+	}
+	return body, nil
+}
+
+func checkRemovedKeywordStmt(tok Token, inArrow bool, source string) error {
+	if tok.Type != TOK_IDENT {
+		return nil
+	}
+	switch tok.Lexeme {
+	case "fail":
+		return newError("SyntaxError", tok.Line, tok.Col, source, "'fail' has been removed from Ease", "'fail' was removed; return an explicit error union/record with '-> ...' instead.")
+	case "decode_json":
+		return newError("TypeError", tok.Line, tok.Col, source, "'decode_json' was removed from Ease", "Use '<text> as json' or 'load <path> as json' instead.")
+	case "encode_json":
+		return newError("TypeError", tok.Line, tok.Col, source, "'encode_json' was removed from Ease", "Use '<value> as json' or 'save <path> <value> as json' instead.")
+	case "return":
+		hint := "Write '-> <value>' in a value-returning function, or '-> end' in a void 'to' procedure."
+		if inArrow {
+			hint = "Put the return expression directly after '->', or write '-> end' in a void 'to' procedure."
+		}
+		return newError("SyntaxError", tok.Line, tok.Col, source, "Ease has no 'return' keyword: use '-> <value>' to return a value, or '-> end' to exit a void procedure early", hint)
+	case "check":
+		if !inArrow {
+			return newError("SyntaxError", tok.Line, tok.Col, source, "'check' was replaced: use 'if' for conditions/guards, or 'expect' for assertions inside 'test' blocks", "Replace 'check <cond> -> ...' / 'check <cond> ... end' with 'if', or use 'expect ...' inside 'test ... end'.")
+		}
+	}
+	return nil
 }
 
 func (p *Parser) enterArrowLine(arrowTok Token) (int, error) {
@@ -403,55 +460,8 @@ func (p *Parser) parseStmt() (Stmt, error) {
 		)
 	default:
 		if tok.Type == TOK_IDENT && p.peekNext().Type != TOK_ASSIGN {
-			if tok.Lexeme == "fail" {
-				return nil, newError(
-					"SyntaxError",
-					tok.Line,
-					tok.Col,
-					p.source,
-					"'fail' has been removed from Ease",
-					"'fail' was removed; return an explicit error union/record with '-> ...' instead.",
-				)
-			}
-			if tok.Lexeme == "decode_json" {
-				return nil, newError(
-					"TypeError",
-					tok.Line,
-					tok.Col,
-					p.source,
-					"'decode_json' was removed from Ease",
-					"Use '<text> as json' or 'load <path> as json' instead.",
-				)
-			}
-			if tok.Lexeme == "encode_json" {
-				return nil, newError(
-					"TypeError",
-					tok.Line,
-					tok.Col,
-					p.source,
-					"'encode_json' was removed from Ease",
-					"Use '<value> as json' or 'save <path> <value> as json' instead.",
-				)
-			}
-			if tok.Lexeme == "check" {
-				return nil, newError(
-					"SyntaxError",
-					tok.Line,
-					tok.Col,
-					p.source,
-					"'check' was replaced: use 'if' for conditions/guards, or 'expect' for assertions inside 'test' blocks",
-					"Replace 'check <cond> -> ...' / 'check <cond> ... end' with 'if', or use 'expect ...' inside 'test ... end'.",
-				)
-			}
-			if tok.Lexeme == "return" {
-				return nil, newError(
-					"SyntaxError",
-					tok.Line,
-					tok.Col,
-					p.source,
-					"Ease has no 'return' keyword: use '-> <value>' to return a value, or '-> end' to exit a void procedure early",
-					"Write '-> <value>' in a value-returning function, or '-> end' in a void 'to' procedure.",
-				)
+			if err := checkRemovedKeywordStmt(tok, false, p.source); err != nil {
+				return nil, err
 			}
 			if tok.Lexeme == "for" {
 				return nil, newError(
@@ -618,24 +628,9 @@ func (p *Parser) parseLoopStmt() (Stmt, error) {
 	p.pushBlock(blockKind, "", loopTok.Line)
 	defer p.popBlock()
 
-	var body []Stmt
-	for !p.check(TOK_END) {
-		if p.check(TOK_EOF) {
-			return nil, newError(
-				"SyntaxError",
-				loopTok.Line,
-				loopTok.Col,
-				p.source,
-				fmt.Sprintf("'%s' is missing 'end'", blockKind),
-				p.eofBlockHint(fmt.Sprintf("Close every '%s' block with 'end'.", blockKind)),
-			)
-		}
-		s, err := p.parseStmt()
-		if err != nil {
-			return nil, err
-		}
-		body = append(body, s)
-		p.skipNewlines()
+	body, err := p.parseBlockBody(loopTok, fmt.Sprintf("'%s' is missing 'end'", blockKind), fmt.Sprintf("Close every '%s' block with 'end'.", blockKind), p.parseStmt)
+	if err != nil {
+		return nil, err
 	}
 	p.advance() // consume `end`
 	if err := p.expectStmtEnd(fmt.Sprintf("'%s' block", blockKind)); err != nil {
@@ -845,24 +840,9 @@ func (p *Parser) parseTakeStmt() (Stmt, error) {
 	p.pushBlock("take", "", takeTok.Line)
 	defer p.popBlock()
 
-	var body []Stmt
-	for !p.check(TOK_END) {
-		if p.check(TOK_EOF) {
-			return nil, newError(
-				"SyntaxError",
-				takeTok.Line,
-				takeTok.Col,
-				p.source,
-				"'take' block is missing 'end'",
-				p.eofBlockHint("Close every 'take' block with 'end'."),
-			)
-		}
-		s, err := p.parseStmt()
-		if err != nil {
-			return nil, err
-		}
-		body = append(body, s)
-		p.skipNewlines()
+	body, err := p.parseBlockBody(takeTok, "'take' block is missing 'end'", "Close every 'take' block with 'end'.", p.parseStmt)
+	if err != nil {
+		return nil, err
 	}
 	p.advance() // consume `end`
 	if err := p.expectStmtEnd("'take' block"); err != nil {
@@ -1104,47 +1084,7 @@ func (p *Parser) validateArrowExprStart() error {
 			"Return a value expression directly (e.g. '-> x + 1'), or omit '->' on the 'if <cond>' header to run assignments inside a multi-line 'if <cond> ... end' block.",
 		)
 	}
-	if tok.Type == TOK_IDENT && tok.Lexeme == "fail" {
-		return newError(
-			"SyntaxError",
-			tok.Line,
-			tok.Col,
-			p.source,
-			"'fail' has been removed from Ease",
-			"'fail' was removed; return an explicit error union/record with '-> ...' instead.",
-		)
-	}
-	if tok.Type == TOK_IDENT && tok.Lexeme == "decode_json" {
-		return newError(
-			"TypeError",
-			tok.Line,
-			tok.Col,
-			p.source,
-			"'decode_json' was removed from Ease",
-			"Use '<text> as json' or 'load <path> as json' instead.",
-		)
-	}
-	if tok.Type == TOK_IDENT && tok.Lexeme == "encode_json" {
-		return newError(
-			"TypeError",
-			tok.Line,
-			tok.Col,
-			p.source,
-			"'encode_json' was removed from Ease",
-			"Use '<value> as json' or 'save <path> <value> as json' instead.",
-		)
-	}
-	if tok.Type == TOK_IDENT && tok.Lexeme == "return" {
-		return newError(
-			"SyntaxError",
-			tok.Line,
-			tok.Col,
-			p.source,
-			"Ease has no 'return' keyword: use '-> <value>' to return a value, or '-> end' to exit a void procedure early",
-			"Put the return expression directly after '->', or write '-> end' in a void 'to' procedure.",
-		)
-	}
-	return nil
+	return checkRemovedKeywordStmt(tok, true, p.source)
 }
 
 func (p *Parser) parseArrowReturnValueOnly(arrowTok Token) (*ReturnStmt, error) {

@@ -594,24 +594,9 @@ func (p *Parser) parseFuncDecl() (*FuncDecl, error) {
 	p.pushBlock("to", nameTok.Lexeme, toTok.Line)
 	defer p.popBlock()
 
-	var body []Stmt
-	for !p.check(TOK_END) {
-		if p.check(TOK_EOF) {
-			return nil, newError(
-				"SyntaxError",
-				toTok.Line,
-				toTok.Col,
-				p.source,
-				fmt.Sprintf("Function 'to %s' is missing a closing 'end'", nameTok.Lexeme),
-				p.eofBlockHint("Every 'to ...' block must end with 'end' on its own line."),
-			)
-		}
-		stmt, err := p.parseStmt()
-		if err != nil {
-			return nil, err
-		}
-		body = append(body, stmt)
-		p.skipNewlines()
+	body, err := p.parseBlockBody(toTok, fmt.Sprintf("Function 'to %s' is missing a closing 'end'", nameTok.Lexeme), "Every 'to ...' block must end with 'end' on its own line.", p.parseStmt)
+	if err != nil {
+		return nil, err
 	}
 
 	if !p.match(TOK_END) {
@@ -1286,24 +1271,9 @@ func (p *Parser) parseTopTestBlock() (*CheckBlock, error) {
 	p.pushBlock("test", title, tTok.Line)
 	defer p.popBlock()
 
-	var body []Stmt
-	for !p.check(TOK_END) {
-		if p.check(TOK_EOF) {
-			return nil, newError(
-				"SyntaxError",
-				tTok.Line,
-				tTok.Col,
-				p.source,
-				"'test' block is missing 'end'",
-				p.eofBlockHint("Close every 'test' block with 'end'."),
-			)
-		}
-		item, err := p.parseTestItem()
-		if err != nil {
-			return nil, err
-		}
-		body = append(body, item)
-		p.skipNewlines()
+	body, err := p.parseBlockBody(tTok, "'test' block is missing 'end'", "Close every 'test' block with 'end'.", p.parseTestItem)
+	if err != nil {
+		return nil, err
 	}
 	p.advance() // consume `end`
 
@@ -1350,30 +1320,14 @@ func (p *Parser) parseStepBlock() (*StepBlock, error) {
 	p.pushBlock("step", title, sTok.Line)
 	defer p.popBlock()
 
-	var body []Stmt
-	for !p.check(TOK_END) {
-		if p.check(TOK_EOF) {
-			return nil, newError(
-				"SyntaxError",
-				sTok.Line,
-				sTok.Col,
-				p.source,
-				"'step' block is missing 'end'",
-				p.eofBlockHint("Close every 'step' block with 'end'."),
-			)
-		}
-		var item Stmt
-		var err error
+	body, err := p.parseBlockBody(sTok, "'step' block is missing 'end'", "Close every 'step' block with 'end'.", func() (Stmt, error) {
 		if p.check(TOK_EXPECT) {
-			item, err = p.parseExpectStmt()
-		} else {
-			item, err = p.parseStmt()
+			return p.parseExpectStmt()
 		}
-		if err != nil {
-			return nil, err
-		}
-		body = append(body, item)
-		p.skipNewlines()
+		return p.parseStmt()
+	})
+	if err != nil {
+		return nil, err
 	}
 	p.advance() // consume `end`
 	if err := p.expectStmtEnd("'step' block"); err != nil {

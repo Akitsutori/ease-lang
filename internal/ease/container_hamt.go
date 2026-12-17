@@ -436,6 +436,35 @@ func (s *SetValue) Exclude(item Value) (*SetValue, bool) {
 	}, true
 }
 
+func hamtEquals(aNil, bNil bool, aCount, bCount int, aHash, bHash uint64, aRoot, bRoot *hamtNode, valEq func(a, b any) bool) bool {
+	if aNil || bNil {
+		return aCount == 0 && bCount == 0
+	}
+	if aRoot == bRoot {
+		return true
+	}
+	if aCount != bCount || aHash != bHash {
+		return false
+	}
+	eq := true
+	hamtForEach(aRoot, func(h uint64, key Value, val any) bool {
+		ov, ok := hamtGet(bRoot, 0, h, key)
+		if !ok || (valEq != nil && !valEq(val, ov)) {
+			eq = false
+			return false
+		}
+		return true
+	})
+	return eq
+}
+
+func hamtMergeOrder(aCount, bCount int, aHash, bHash uint64, aRoot, bRoot *hamtNode) (int, uint64, *hamtNode, *hamtNode) {
+	if bCount > aCount {
+		return bCount, bHash, bRoot, aRoot
+	}
+	return aCount, aHash, aRoot, bRoot
+}
+
 func (s *SetValue) Merge(other *SetValue, elemType string) *SetValue {
 	if s == nil || s.count == 0 {
 		if other == nil {
@@ -452,13 +481,9 @@ func (s *SetValue) Merge(other *SetValue, elemType string) *SetValue {
 		}
 		return &SetValue{ElemType: elemType, count: s.count, hashSum: s.hashSum, root: s.root}
 	}
-	// Iterate smaller set into larger set for speed.
-	base, add := s, other
-	if other.count > s.count {
-		base, add = other, s
-	}
-	res := &SetValue{ElemType: elemType, count: base.count, hashSum: base.hashSum, root: base.root}
-	hamtForEach(add.root, func(_ uint64, key Value, _ any) bool {
+	baseCount, baseHash, baseRoot, addRoot := hamtMergeOrder(s.count, other.count, s.hashSum, other.hashSum, s.root, other.root)
+	res := &SetValue{ElemType: elemType, count: baseCount, hashSum: baseHash, root: baseRoot}
+	hamtForEach(addRoot, func(_ uint64, key Value, _ any) bool {
 		res = res.Include(key)
 		return true
 	})
@@ -499,24 +524,21 @@ func (s *SetValue) Equals(other *SetValue) bool {
 	if s == other {
 		return true
 	}
-	if s == nil || other == nil {
-		return s.Len() == 0 && other.Len() == 0
+	return hamtEquals(s == nil, other == nil, s.Len(), other.Len(), s.hashSumOrZero(), other.hashSumOrZero(), s.rootOrNil(), other.rootOrNil(), nil)
+}
+
+func (s *SetValue) hashSumOrZero() uint64 {
+	if s == nil {
+		return 0
 	}
-	if s.root == other.root {
-		return true
+	return s.hashSum
+}
+
+func (s *SetValue) rootOrNil() *hamtNode {
+	if s == nil {
+		return nil
 	}
-	if s.count != other.count || s.hashSum != other.hashSum {
-		return false
-	}
-	eq := true
-	hamtForEach(s.root, func(h uint64, key Value, _ any) bool {
-		if _, ok := hamtGet(other.root, 0, h, key); !ok {
-			eq = false
-			return false
-		}
-		return true
-	})
-	return eq
+	return s.root
 }
 
 // ============================================================================
@@ -640,12 +662,9 @@ func (b *BagValue) Merge(other *BagValue, elemType string) *BagValue {
 		}
 		return &BagValue{ElemType: elemType, count: b.count, hashSum: b.hashSum, root: b.root}
 	}
-	base, add := b, other
-	if other.count > b.count {
-		base, add = other, b
-	}
-	res := &BagValue{ElemType: elemType, count: base.count, hashSum: base.hashSum, root: base.root}
-	hamtForEach(add.root, func(_ uint64, key Value, val any) bool {
+	baseCount, baseHash, baseRoot, addRoot := hamtMergeOrder(b.count, other.count, b.hashSum, other.hashSum, b.root, other.root)
+	res := &BagValue{ElemType: elemType, count: baseCount, hashSum: baseHash, root: baseRoot}
+	hamtForEach(addRoot, func(_ uint64, key Value, val any) bool {
 		res = res.IncludeN(key, val.(int))
 		return true
 	})
@@ -704,22 +723,9 @@ func (b *BagValue) Equals(other *BagValue) bool {
 	if b == nil || other == nil {
 		return b.Len() == 0 && other.Len() == 0
 	}
-	if b.root == other.root {
-		return true
-	}
-	if b.count != other.count || b.hashSum != other.hashSum {
-		return false
-	}
-	eq := true
-	hamtForEach(b.root, func(h uint64, key Value, val any) bool {
-		ov, ok := hamtGet(other.root, 0, h, key)
-		if !ok || ov.(int) != val.(int) {
-			eq = false
-			return false
-		}
-		return true
+	return hamtEquals(false, false, b.count, other.count, b.hashSum, other.hashSum, b.root, other.root, func(a, bv any) bool {
+		return a.(int) == bv.(int)
 	})
-	return eq
 }
 
 // ============================================================================
@@ -836,21 +842,18 @@ func (m *MapValue) Merge(other *MapValue) (*MapValue, Value, bool) {
 	if other == nil || other.count == 0 {
 		return m, nil, true
 	}
-	base, add := m, other
-	if other.count > m.count {
-		base, add = other, m
-	}
+	baseCount, baseHash, baseRoot, addRoot := hamtMergeOrder(m.count, other.count, m.hashSum, other.hashSum, m.root, other.root)
 	res := &MapValue{
 		KeyType:        m.KeyType,
 		ValType:        m.ValType,
 		ValIsBoolUnion: m.ValIsBoolUnion || other.ValIsBoolUnion,
-		count:          base.count,
-		hashSum:        base.hashSum,
-		root:           base.root,
+		count:          baseCount,
+		hashSum:        baseHash,
+		root:           baseRoot,
 	}
 	var collidingKey Value
 	ok := true
-	hamtForEach(add.root, func(_ uint64, key Value, val any) bool {
+	hamtForEach(addRoot, func(_ uint64, key Value, val any) bool {
 		next, inserted := res.Insert(key, val)
 		if !inserted {
 			collidingKey = key
@@ -920,20 +923,5 @@ func (m *MapValue) Equals(other *MapValue) bool {
 	if m == nil || other == nil {
 		return m.Len() == 0 && other.Len() == 0
 	}
-	if m.root == other.root {
-		return true
-	}
-	if m.count != other.count || m.hashSum != other.hashSum {
-		return false
-	}
-	eq := true
-	hamtForEach(m.root, func(h uint64, key Value, val any) bool {
-		ov, ok := hamtGet(other.root, 0, h, key)
-		if !ok || !ValuesEqual(val, ov) {
-			eq = false
-			return false
-		}
-		return true
-	})
-	return eq
+	return hamtEquals(false, false, m.count, other.count, m.hashSum, other.hashSum, m.root, other.root, ValuesEqual)
 }

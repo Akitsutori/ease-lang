@@ -1,6 +1,7 @@
 package ease
 
 import (
+	"cmp"
 	"encoding/binary"
 	"hash/fnv"
 	"math"
@@ -145,88 +146,29 @@ func CompareValues(a, b Value) int {
 				return c
 			}
 		}
-		if len(va.Order) < len(vb.Order) {
-			return -1
-		}
-		if len(va.Order) > len(vb.Order) {
-			return 1
-		}
-		return 0
+		return cmp.Compare(len(va.Order), len(vb.Order))
 	case *SequenceValue:
 		vb := b.(*SequenceValue)
-		n := min(va.Len(), vb.Len())
-		for i := range n {
-			if c := CompareValues(va.At(i), vb.At(i)); c != 0 {
-				return c
-			}
-		}
-		if va.Len() < vb.Len() {
-			return -1
-		}
-		if va.Len() > vb.Len() {
-			return 1
-		}
-		return 0
+		return compareSlices(va.ToSlice(), vb.ToSlice(), CompareValues)
 	case *SetValue:
 		vb := b.(*SetValue)
-		sa := va.ToSortedSlice()
-		sb := vb.ToSortedSlice()
-		n := min(len(sa), len(sb))
-		for i := range n {
-			if c := CompareValues(sa[i], sb[i]); c != 0 {
-				return c
-			}
-		}
-		if len(sa) < len(sb) {
-			return -1
-		}
-		if len(sa) > len(sb) {
-			return 1
-		}
-		return 0
+		return compareSlices(va.ToSortedSlice(), vb.ToSortedSlice(), CompareValues)
 	case *BagValue:
 		vb := b.(*BagValue)
-		ea := va.ToSortedEntries()
-		eb := vb.ToSortedEntries()
-		n := min(len(ea), len(eb))
-		for i := range n {
-			if c := CompareValues(ea[i].Value, eb[i].Value); c != 0 {
+		return compareSlices(va.ToSortedEntries(), vb.ToSortedEntries(), func(x, y BagEntry) int {
+			if c := CompareValues(x.Value, y.Value); c != 0 {
 				return c
 			}
-			if ea[i].Count < eb[i].Count {
-				return -1
-			}
-			if ea[i].Count > eb[i].Count {
-				return 1
-			}
-		}
-		if len(ea) < len(eb) {
-			return -1
-		}
-		if len(ea) > len(eb) {
-			return 1
-		}
-		return 0
+			return cmp.Compare(x.Count, y.Count)
+		})
 	case *MapValue:
 		vb := b.(*MapValue)
-		ea := va.ToSortedEntries()
-		eb := vb.ToSortedEntries()
-		n := min(len(ea), len(eb))
-		for i := range n {
-			if c := CompareValues(ea[i].Key, eb[i].Key); c != 0 {
+		return compareSlices(va.ToSortedEntries(), vb.ToSortedEntries(), func(x, y MapEntry) int {
+			if c := CompareValues(x.Key, y.Key); c != 0 {
 				return c
 			}
-			if c := CompareValues(ea[i].Value, eb[i].Value); c != 0 {
-				return c
-			}
-		}
-		if len(ea) < len(eb) {
-			return -1
-		}
-		if len(ea) > len(eb) {
-			return 1
-		}
-		return 0
+			return CompareValues(x.Value, y.Value)
+		})
 	case *GridValue:
 		vb := b.(*GridValue)
 		if va.Width != vb.Width {
@@ -254,6 +196,16 @@ func CompareValues(a, b Value) int {
 	default:
 		return 0
 	}
+}
+
+func compareSlices[T any](a, b []T, elemCmp func(T, T) int) int {
+	n := min(len(a), len(b))
+	for i := range n {
+		if c := elemCmp(a[i], b[i]); c != 0 {
+			return c
+		}
+	}
+	return cmp.Compare(len(a), len(b))
 }
 
 // firstNonHashableMapValue returns the first (key-sorted) map value that is not

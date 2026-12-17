@@ -2,6 +2,7 @@ package ease
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 )
 
@@ -104,36 +105,32 @@ func (p *Parser) parseExpr() (Expr, error) {
 	return p.parseOr()
 }
 
-func (p *Parser) parseOr() (Expr, error) {
-	left, err := p.parseAnd()
+func (p *Parser) parseBinaryLeft(next func() (Expr, error), posFromLeft bool, types ...TokenType) (Expr, error) {
+	left, err := next()
 	if err != nil {
 		return nil, err
 	}
-	for p.match(TOK_OR) {
-		line, col := left.Pos()
-		right, err := p.parseAnd()
+	for slices.ContainsFunc(types, p.check) {
+		opTok := p.advance()
+		line, col := opTok.Line, opTok.Col
+		if posFromLeft {
+			line, col = left.Pos()
+		}
+		right, err := next()
 		if err != nil {
 			return nil, err
 		}
-		left = &BinaryExpr{Line: line, Col: col, Left: left, Op: "or", Right: right}
+		left = &BinaryExpr{Line: line, Col: col, Left: left, Op: opTok.Lexeme, Right: right}
 	}
 	return left, nil
 }
 
+func (p *Parser) parseOr() (Expr, error) {
+	return p.parseBinaryLeft(p.parseAnd, true, TOK_OR)
+}
+
 func (p *Parser) parseAnd() (Expr, error) {
-	left, err := p.parseNot()
-	if err != nil {
-		return nil, err
-	}
-	for p.match(TOK_AND) {
-		line, col := left.Pos()
-		right, err := p.parseNot()
-		if err != nil {
-			return nil, err
-		}
-		left = &BinaryExpr{Line: line, Col: col, Left: left, Op: "and", Right: right}
-	}
-	return left, nil
+	return p.parseBinaryLeft(p.parseNot, true, TOK_AND)
 }
 
 func (p *Parser) parseNot() (Expr, error) {
@@ -207,35 +204,11 @@ func (p *Parser) parseComparison() (Expr, error) {
 }
 
 func (p *Parser) parseTerm() (Expr, error) {
-	left, err := p.parseFactor()
-	if err != nil {
-		return nil, err
-	}
-	for p.check(TOK_PLUS) || p.check(TOK_MINUS) {
-		opTok := p.advance()
-		right, err := p.parseFactor()
-		if err != nil {
-			return nil, err
-		}
-		left = &BinaryExpr{Line: opTok.Line, Col: opTok.Col, Left: left, Op: opTok.Lexeme, Right: right}
-	}
-	return left, nil
+	return p.parseBinaryLeft(p.parseFactor, false, TOK_PLUS, TOK_MINUS)
 }
 
 func (p *Parser) parseFactor() (Expr, error) {
-	left, err := p.parseUnary()
-	if err != nil {
-		return nil, err
-	}
-	for p.check(TOK_STAR) || p.check(TOK_SLASH) || p.check(TOK_MOD) {
-		opTok := p.advance()
-		right, err := p.parseUnary()
-		if err != nil {
-			return nil, err
-		}
-		left = &BinaryExpr{Line: opTok.Line, Col: opTok.Col, Left: left, Op: opTok.Lexeme, Right: right}
-	}
-	return left, nil
+	return p.parseBinaryLeft(p.parseUnary, false, TOK_STAR, TOK_SLASH, TOK_MOD)
 }
 
 func (p *Parser) parseUnary() (Expr, error) {
@@ -365,55 +338,39 @@ func (p *Parser) parseWithUpdateEntry(updates []WithFieldUpdate) ([]WithFieldUpd
 	return append(updates, upd), nil
 }
 
-func (p *Parser) parseWithPostfix(expr Expr) (Expr, error) {
+func (p *Parser) parseWithUpdates(ctxName, entryEndLabel string, eofLine, eofCol int, parseEntry func([]WithFieldUpdate) ([]WithFieldUpdate, error)) ([]WithFieldUpdate, error) {
 	var updates []WithFieldUpdate
-	line, col := expr.Pos()
 	if p.match(TOK_NEWLINE) {
 		p.skipNewlines()
 		for !p.check(TOK_END) {
 			if p.check(TOK_EOF) {
-				return nil, newError(
-					"SyntaxError",
-					line,
-					col,
-					p.source,
-					"Multiline 'with' block is missing 'end'",
-					"Close every multiline 'with' block with 'end'.",
-				)
+				return nil, newError("SyntaxError", eofLine, eofCol, p.source, fmt.Sprintf("Multiline '%s' block is missing 'end'", ctxName), fmt.Sprintf("Close every multiline '%s' block with 'end'.", ctxName))
 			}
 			var err error
-			updates, err = p.parseWithUpdateEntry(updates)
+			updates, err = parseEntry(updates)
 			if err != nil {
 				return nil, err
 			}
 			hadComma := p.match(TOK_COMMA)
-			if err := p.expectStmtEnd("'with' entry"); err != nil {
+			if err := p.expectStmtEnd(entryEndLabel); err != nil {
 				return nil, err
 			}
 			p.skipNewlines()
 			if hadComma && p.check(TOK_END) {
 				tok := p.current()
-				return nil, newError(
-					"SyntaxError",
-					tok.Line,
-					tok.Col,
-					p.source,
-					"Trailing comma before 'end' in multiline 'with' block",
-					"Omit the comma on the last field line before 'end'.",
-				)
+				return nil, newError("SyntaxError", tok.Line, tok.Col, p.source, fmt.Sprintf("Trailing comma before 'end' in multiline '%s' block", ctxName), "Omit the comma on the last field line before 'end'.")
 			}
 		}
 		p.advance() // consume `end`
-		return &WithExpr{Line: line, Col: col, Base: expr, Updates: updates}, nil
+		return updates, nil
 	}
 
-	prevSingleWith := p.inSingleLineWith
-	p.inSingleLineWith = true
-	defer func() { p.inSingleLineWith = prevSingleWith }()
+	restore := p.withFlags(func(f *parserFlags) { f.inSingleLineWith = true })
 	for {
 		var err error
-		updates, err = p.parseWithUpdateEntry(updates)
+		updates, err = parseEntry(updates)
 		if err != nil {
+			restore()
 			return nil, err
 		}
 		if !p.match(TOK_COMMA) {
@@ -421,8 +378,17 @@ func (p *Parser) parseWithPostfix(expr Expr) (Expr, error) {
 		}
 		p.skipNewlines()
 	}
-	p.inSingleLineWith = prevSingleWith
+	restore()
 	if err := p.checkMissingWithComma(); err != nil {
+		return nil, err
+	}
+	return updates, nil
+}
+
+func (p *Parser) parseWithPostfix(expr Expr) (Expr, error) {
+	line, col := expr.Pos()
+	updates, err := p.parseWithUpdates("with", "'with' entry", line, col, p.parseWithUpdateEntry)
+	if err != nil {
 		return nil, err
 	}
 	return &WithExpr{Line: line, Col: col, Base: expr, Updates: updates}, nil
@@ -718,16 +684,13 @@ func (p *Parser) parseFilterExpr() (Expr, error) {
 	defer p.exitDepth()
 
 	fltTok := p.advance() // consume `filter`
-	prevWhere := p.disallowWhere
-	prevWith := p.disallowWith
-	prevAs := p.disallowAs
-	p.disallowWhere = true
-	p.disallowWith = true
-	p.disallowAs = true
+	restoreTarget := p.withFlags(func(f *parserFlags) {
+		f.disallowWhere = true
+		f.disallowWith = true
+		f.disallowAs = true
+	})
 	target, err := p.parsePostfix()
-	p.disallowWhere = prevWhere
-	p.disallowWith = prevWith
-	p.disallowAs = prevAs
+	restoreTarget()
 	if err != nil {
 		return nil, err
 	}
@@ -745,8 +708,7 @@ func (p *Parser) parseFilterExpr() (Expr, error) {
 	}
 
 	prevDisallowTopIs := p.disallowTopIs
-	prevStopChainedIs := p.stopChainedIs
-	p.disallowTopIs = false
+	defer p.withFlags(func(f *parserFlags) { f.disallowTopIs = false })()
 
 	var conditions []Expr
 	isBlock := false
@@ -756,8 +718,6 @@ func (p *Parser) parseFilterExpr() (Expr, error) {
 		p.skipNewlines()
 		for !p.check(TOK_END) {
 			if p.check(TOK_EOF) {
-				p.disallowTopIs = prevDisallowTopIs
-				p.stopChainedIs = prevStopChainedIs
 				return nil, newError(
 					"SyntaxError",
 					fltTok.Line,
@@ -769,22 +729,16 @@ func (p *Parser) parseFilterExpr() (Expr, error) {
 			}
 			cond, err := p.parseExpr()
 			if err != nil {
-				p.disallowTopIs = prevDisallowTopIs
-				p.stopChainedIs = prevStopChainedIs
 				return nil, err
 			}
 			conditions = append(conditions, cond)
 			if err := p.expectStmtEnd("'where' condition"); err != nil {
-				p.disallowTopIs = prevDisallowTopIs
-				p.stopChainedIs = prevStopChainedIs
 				return nil, err
 			}
 			p.skipNewlines()
 		}
 		p.advance() // consume `end`
 		if len(conditions) == 0 {
-			p.disallowTopIs = prevDisallowTopIs
-			p.stopChainedIs = prevStopChainedIs
 			return nil, newError(
 				"SyntaxError",
 				fltTok.Line,
@@ -798,15 +752,11 @@ func (p *Parser) parseFilterExpr() (Expr, error) {
 		p.stopChainedIs = prevDisallowTopIs
 		cond, err := p.parseExpr()
 		if err != nil {
-			p.disallowTopIs = prevDisallowTopIs
-			p.stopChainedIs = prevStopChainedIs
 			return nil, err
 		}
 		conditions = []Expr{cond}
 	}
 
-	p.disallowTopIs = prevDisallowTopIs
-	p.stopChainedIs = prevStopChainedIs
 	return &WhereExpr{Line: fltTok.Line, Col: fltTok.Col, Target: target, Conditions: conditions, IsBlock: isBlock}, nil
 }
 
@@ -828,19 +778,7 @@ func (p *Parser) parseUpdateExpr() (Expr, error) {
 		)
 	}
 
-	prevWhere := p.disallowWhere
-	prevWith := p.disallowWith
-	prevAs := p.disallowAs
-	prevInCallArg := p.inCallArg
-	p.disallowWhere = true
-	p.disallowWith = true
-	p.disallowAs = true
-	p.inCallArg = true
-	target, err := p.parseUnary()
-	p.disallowWhere = prevWhere
-	p.disallowWith = prevWith
-	p.disallowAs = prevAs
-	p.inCallArg = prevInCallArg
+	target, err := p.parseUnaryArg()
 	if err != nil {
 		return nil, err
 	}
@@ -858,15 +796,7 @@ func (p *Parser) parseUpdateExpr() (Expr, error) {
 				"Write: update <sequence> <pos> <val>  or  update <records> [where <cond>] with <field> = <val>",
 			)
 		}
-		p.disallowWhere = true
-		p.disallowWith = true
-		p.disallowAs = true
-		p.inCallArg = true
-		posExpr, posErr := p.parseUnary()
-		p.disallowWhere = prevWhere
-		p.disallowWith = prevWith
-		p.disallowAs = prevAs
-		p.inCallArg = prevInCallArg
+		posExpr, posErr := p.parseUnaryArg()
 		if posErr != nil {
 			return nil, posErr
 		}
@@ -884,28 +814,20 @@ func (p *Parser) parseUpdateExpr() (Expr, error) {
 		var idx2Expr Expr
 		savedPos := p.pos
 		if !p.isCallArgBoundary() && !p.check(TOK_MINUS) {
-			p.disallowWhere = true
-			p.disallowWith = true
-			p.disallowAs = true
-			p.inCallArg = true
-			arg2, err2 := p.parseUnary()
-			p.disallowWhere = prevWhere
-			p.disallowWith = prevWith
-			p.disallowAs = prevAs
-			p.inCallArg = prevInCallArg
+			arg2, err2 := p.parseUnaryArg()
 			if err2 == nil && !p.isCallArgBoundary() && !p.check(TOK_MINUS) {
 				idx2Expr = arg2
 			} else {
 				p.pos = savedPos
 			}
 		}
-		p.disallowWhere = true
-		p.disallowWith = true
-		p.inCallArg = false
+		restoreVal := p.withFlags(func(f *parserFlags) {
+			f.disallowWhere = true
+			f.disallowWith = true
+			f.inCallArg = false
+		})
 		valExpr, valErr := p.parseTerm()
-		p.disallowWhere = prevWhere
-		p.disallowWith = prevWith
-		p.inCallArg = prevInCallArg
+		restoreVal()
 		if valErr != nil {
 			return nil, valErr
 		}
@@ -931,16 +853,13 @@ func (p *Parser) parseUpdateExpr() (Expr, error) {
 				"Write: update <list> where <cond> with <field> = <val>",
 			)
 		}
-		prevW := p.disallowWith
-		prevTopIs := p.disallowTopIs
-		prevStopIs := p.stopChainedIs
-		p.disallowWith = true
-		p.disallowTopIs = false
-		p.stopChainedIs = false
+		restoreWhere := p.withFlags(func(f *parserFlags) {
+			f.disallowWith = true
+			f.disallowTopIs = false
+			f.stopChainedIs = false
+		})
 		whereCond, err = p.parseExpr()
-		p.disallowWith = prevW
-		p.disallowTopIs = prevTopIs
-		p.stopChainedIs = prevStopIs
+		restoreWhere()
 		if err != nil {
 			return nil, err
 		}
@@ -958,11 +877,10 @@ func (p *Parser) parseUpdateExpr() (Expr, error) {
 		)
 	}
 
-	var updates []WithFieldUpdate
-	parseFieldInto := func() error {
+	updates, err := p.parseWithUpdates("update ... with", "'update' field", updTok.Line, updTok.Col, func(upds []WithFieldUpdate) ([]WithFieldUpdate, error) {
 		if p.check(TOK_DOT) {
 			dotTok := p.current()
-			return newError(
+			return nil, newError(
 				"SyntaxError",
 				dotTok.Line,
 				dotTok.Col,
@@ -971,68 +889,16 @@ func (p *Parser) parseUpdateExpr() (Expr, error) {
 				"Write: update <list> with <field> = <val>",
 			)
 		}
-		prevW := p.disallowWith
-		p.disallowWith = false
-		upd, err := p.parseWithFieldUpdate()
-		p.disallowWith = prevW
-		if err != nil {
-			return err
+		restoreField := p.withFlags(func(f *parserFlags) { f.disallowWith = false })
+		upd, fieldErr := p.parseWithFieldUpdate()
+		restoreField()
+		if fieldErr != nil {
+			return nil, fieldErr
 		}
-		updates = append(updates, upd)
-		return nil
-	}
-
-	if p.match(TOK_NEWLINE) {
-		p.skipNewlines()
-		for !p.check(TOK_END) {
-			if p.check(TOK_EOF) {
-				return nil, newError(
-					"SyntaxError",
-					updTok.Line,
-					updTok.Col,
-					p.source,
-					"Multiline 'update ... with' block is missing 'end'",
-					"Close every multiline 'update ... with' block with 'end'.",
-				)
-			}
-			if err := parseFieldInto(); err != nil {
-				return nil, err
-			}
-			hadComma := p.match(TOK_COMMA)
-			if err := p.expectStmtEnd("'update' field"); err != nil {
-				return nil, err
-			}
-			p.skipNewlines()
-			if hadComma && p.check(TOK_END) {
-				tok := p.current()
-				return nil, newError(
-					"SyntaxError",
-					tok.Line,
-					tok.Col,
-					p.source,
-					"Trailing comma before 'end' in multiline 'update ... with' block",
-					"Omit the comma on the last field line before 'end'.",
-				)
-			}
-		}
-		p.advance() // consume `end`
-	} else {
-		prevSingleWith := p.inSingleLineWith
-		p.inSingleLineWith = true
-		for {
-			if err := parseFieldInto(); err != nil {
-				p.inSingleLineWith = prevSingleWith
-				return nil, err
-			}
-			if !p.match(TOK_COMMA) {
-				break
-			}
-			p.skipNewlines()
-		}
-		p.inSingleLineWith = prevSingleWith
-		if err := p.checkMissingWithComma(); err != nil {
-			return nil, err
-		}
+		return append(upds, upd), nil
+	})
+	if err != nil {
+		return nil, err
 	}
 
 	if len(updates) == 0 {
@@ -1706,11 +1572,13 @@ func isMapBlockEntryStart(tokens []Token, idx int) bool {
 }
 
 func (p *Parser) parseUnaryArg() (Expr, error) {
-	prevWhere, prevWith, prevAs, prevCall := p.disallowWhere, p.disallowWith, p.disallowAs, p.inCallArg
-	p.disallowWhere, p.disallowWith, p.disallowAs, p.inCallArg = true, true, true, true
-	expr, err := p.parseUnary()
-	p.disallowWhere, p.disallowWith, p.disallowAs, p.inCallArg = prevWhere, prevWith, prevAs, prevCall
-	return expr, err
+	defer p.withFlags(func(f *parserFlags) {
+		f.disallowWhere = true
+		f.disallowWith = true
+		f.disallowAs = true
+		f.inCallArg = true
+	})()
+	return p.parseUnary()
 }
 
 func (p *Parser) parseDimPair(stopOnOf bool, missingSecondMsg, hint string) (Expr, Expr, error) {
@@ -1827,12 +1695,6 @@ func (p *Parser) parseMapEntries(out *MapExpr, mapTok Token, valType, keyType st
 	p.pushBlock("map", "", mapTok.Line)
 	defer p.popBlock()
 
-	prevDisallowAs := p.disallowAs
-	prevDisallowWhere := p.disallowWhere
-	prevDisallowWith := p.disallowWith
-	prevInCallArg := p.inCallArg
-	prevInSingleLineWith := p.inSingleLineWith
-
 	for !p.check(TOK_END) {
 		if p.check(TOK_EOF) {
 			return newError(
@@ -1844,17 +1706,15 @@ func (p *Parser) parseMapEntries(out *MapExpr, mapTok Token, valType, keyType st
 				p.eofBlockHint("Close every multi-line map literal with 'end'."),
 			)
 		}
-		p.disallowAs = false
-		p.disallowWhere = true
-		p.disallowWith = false
-		p.inCallArg = false
-		p.inSingleLineWith = false
+		restoreKey := p.withFlags(func(f *parserFlags) {
+			f.disallowAs = false
+			f.disallowWhere = true
+			f.disallowWith = false
+			f.inCallArg = false
+			f.inSingleLineWith = false
+		})
 		keyExpr, err := p.parseExpr()
-		p.disallowAs = prevDisallowAs
-		p.disallowWhere = prevDisallowWhere
-		p.disallowWith = prevDisallowWith
-		p.inCallArg = prevInCallArg
-		p.inSingleLineWith = prevInSingleLineWith
+		restoreKey()
 		if err != nil {
 			return err
 		}
@@ -1886,17 +1746,15 @@ func (p *Parser) parseMapEntries(out *MapExpr, mapTok Token, valType, keyType st
 				"Write: key -> value",
 			)
 		}
-		p.disallowAs = false
-		p.disallowWhere = false
-		p.disallowWith = false
-		p.inCallArg = false
-		p.inSingleLineWith = false
+		restoreVal := p.withFlags(func(f *parserFlags) {
+			f.disallowAs = false
+			f.disallowWhere = false
+			f.disallowWith = false
+			f.inCallArg = false
+			f.inSingleLineWith = false
+		})
 		valExpr, err := p.parseExpr()
-		p.disallowAs = prevDisallowAs
-		p.disallowWhere = prevDisallowWhere
-		p.disallowWith = prevDisallowWith
-		p.inCallArg = prevInCallArg
-		p.inSingleLineWith = prevInSingleLineWith
+		restoreVal()
 		p.arrowLine = prevArrowLine
 		if err != nil {
 			return err
@@ -1922,14 +1780,10 @@ func (p *Parser) parseCallArgs(callee string, arity int) ([]Expr, error) {
 	if arity == 0 {
 		return args, nil
 	}
-	prevDisallowAs := p.disallowAs
-	prevInCallArg := p.inCallArg
-	p.disallowAs = true
-	p.inCallArg = true
-	defer func() {
-		p.disallowAs = prevDisallowAs
-		p.inCallArg = prevInCallArg
-	}()
+	defer p.withFlags(func(f *parserFlags) {
+		f.disallowAs = true
+		f.inCallArg = true
+	})()
 
 	for i := range arity {
 		if p.isCallArgBoundary() {
@@ -2123,11 +1977,13 @@ func (p *Parser) parseGridRowsLiteral(gridTok Token, xExpr, yExpr Expr, elemType
 	p.pushBlock("grid", "", gridTok.Line)
 	defer p.popBlock()
 
-	prevWhere, prevWith, prevAs, prevCall, prevSingleWith := p.disallowWhere, p.disallowWith, p.disallowAs, p.inCallArg, p.inSingleLineWith
-	p.disallowWhere, p.disallowWith, p.disallowAs, p.inCallArg, p.inSingleLineWith = false, false, false, false, false
-	defer func() {
-		p.disallowWhere, p.disallowWith, p.disallowAs, p.inCallArg, p.inSingleLineWith = prevWhere, prevWith, prevAs, prevCall, prevSingleWith
-	}()
+	defer p.withFlags(func(f *parserFlags) {
+		f.disallowWhere = false
+		f.disallowWith = false
+		f.disallowAs = false
+		f.inCallArg = false
+		f.inSingleLineWith = false
+	})()
 
 	var rows [][]Expr
 	p.skipNewlines()

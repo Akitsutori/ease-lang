@@ -747,78 +747,61 @@ func (ev *Evaluator) evalNumericScalarOp(op string, ln, rn float64, line, col in
 	}
 }
 
-func (ev *Evaluator) evalGridArithmetic(op string, left, right Value, line, col int) (Value, error) {
-	lg, leftIsGrid := left.(*GridValue)
-	rg, rightIsGrid := right.(*GridValue)
-	if leftIsGrid && !isNumericListForEnv(lg.Cells, ev.global) {
-		return nil, newError(
-			"TypeError",
-			line,
-			col,
-			ev.source,
-			fmt.Sprintf("Operator %q requires numeric grids, got grid of %s", op, lg.ElemType),
-			"Grid arithmetic only supports grids of numbers.",
-		)
-	}
-	if rightIsGrid && !isNumericListForEnv(rg.Cells, ev.global) {
-		return nil, newError(
-			"TypeError",
-			line,
-			col,
-			ev.source,
-			fmt.Sprintf("Operator %q requires numeric grids, got grid of %s", op, rg.ElemType),
-			"Grid arithmetic only supports grids of numbers.",
-		)
-	}
-	if leftIsGrid && rightIsGrid {
-		if lg.Width != rg.Width || lg.Height != rg.Height {
-			return nil, newError(
-				"RuntimeError",
-				line,
-				col,
-				ev.source,
-				fmt.Sprintf("Grid dimension mismatch for operator %q: left is %dx%d, right is %dx%d", op, lg.Width, lg.Height, rg.Width, rg.Height),
-				"Both grids in element-wise arithmetic must have identical width and height.",
-			)
-		}
-		out := make([]Value, lg.Len())
-		for i := 0; i < lg.Len(); i++ {
-			res, err := ev.evalNumericScalarOp(op, lg.Cells.At(i).(float64), rg.Cells.At(i).(float64), line, col)
-			if err != nil {
-				return nil, err
-			}
-			out[i] = res
-		}
-		return &GridValue{ElemType: "number", Width: lg.Width, Height: lg.Height, Cells: NewSequence("number", out...)}, nil
-	}
-	if leftIsGrid {
-		rn, ok := right.(float64)
-		if !ok {
-			return nil, newError("TypeError", line, col, ev.source, fmt.Sprintf("Operator %q requires a number or numeric grid, got %s", op, TypeName(right)), "Grid arithmetic only supports grid-with-grid or grid-with-number.")
-		}
-		out := make([]Value, lg.Len())
-		for i := 0; i < lg.Len(); i++ {
-			res, err := ev.evalNumericScalarOp(op, lg.Cells.At(i).(float64), rn, line, col)
-			if err != nil {
-				return nil, err
-			}
-			out[i] = res
-		}
-		return &GridValue{ElemType: "number", Width: lg.Width, Height: lg.Height, Cells: NewSequence("number", out...)}, nil
-	}
-	ln, ok := left.(float64)
-	if !ok {
-		return nil, newError("TypeError", line, col, ev.source, fmt.Sprintf("Operator %q requires a number or numeric grid, got %s", op, TypeName(left)), "Grid arithmetic only supports grid-with-grid or grid-with-number.")
-	}
-	out := make([]Value, rg.Len())
-	for i := 0; i < rg.Len(); i++ {
-		res, err := ev.evalNumericScalarOp(op, ln, rg.Cells.At(i).(float64), line, col)
+func (ev *Evaluator) applyNumericBroadcast(op string, n int, leftAt, rightAt func(int) float64, line, col int) ([]Value, error) {
+	out := make([]Value, n)
+	for i := range n {
+		res, err := ev.evalNumericScalarOp(op, leftAt(i), rightAt(i), line, col)
 		if err != nil {
 			return nil, err
 		}
 		out[i] = res
 	}
-	return &GridValue{ElemType: "number", Width: rg.Width, Height: rg.Height, Cells: NewSequence("number", out...)}, nil
+	return out, nil
+}
+
+func (ev *Evaluator) evalGridArithmetic(op string, left, right Value, line, col int) (Value, error) {
+	lg, leftIsGrid := left.(*GridValue)
+	rg, rightIsGrid := right.(*GridValue)
+	for _, g := range []*GridValue{lg, rg} {
+		if g != nil && !isNumericListForEnv(g.Cells, ev.global) {
+			return nil, newError("TypeError", line, col, ev.source, fmt.Sprintf("Operator %q requires numeric grids, got grid of %s", op, g.ElemType), "Grid arithmetic only supports grids of numbers.")
+		}
+	}
+	if leftIsGrid && rightIsGrid {
+		if lg.Width != rg.Width || lg.Height != rg.Height {
+			return nil, newError("RuntimeError", line, col, ev.source, fmt.Sprintf("Grid dimension mismatch for operator %q: left is %dx%d, right is %dx%d", op, lg.Width, lg.Height, rg.Width, rg.Height), "Both grids in element-wise arithmetic must have identical width and height.")
+		}
+		out, err := ev.applyNumericBroadcast(op, lg.Len(), func(i int) float64 { return lg.Cells.At(i).(float64) }, func(i int) float64 { return rg.Cells.At(i).(float64) }, line, col)
+		if err != nil {
+			return nil, err
+		}
+		return &GridValue{ElemType: "number", Width: lg.Width, Height: lg.Height, Cells: NewSequence("number", out...)}, nil
+	}
+	grid, scalarVal, gridOnLeft := lg, right, true
+	if !leftIsGrid {
+		grid, scalarVal, gridOnLeft = rg, left, false
+	}
+	scalar, ok := scalarVal.(float64)
+	if !ok {
+		return nil, newError("TypeError", line, col, ev.source, fmt.Sprintf("Operator %q requires a number or numeric grid, got %s", op, TypeName(scalarVal)), "Grid arithmetic only supports grid-with-grid or grid-with-number.")
+	}
+	leftAt := func(i int) float64 { return grid.Cells.At(i).(float64) }
+	rightAt := func(int) float64 { return scalar }
+	if !gridOnLeft {
+		leftAt, rightAt = rightAt, leftAt
+	}
+	out, err := ev.applyNumericBroadcast(op, grid.Len(), leftAt, rightAt, line, col)
+	if err != nil {
+		return nil, err
+	}
+	return &GridValue{ElemType: "number", Width: grid.Width, Height: grid.Height, Cells: NewSequence("number", out...)}, nil
+}
+
+func (ev *Evaluator) nonNumericSeqErr(op string, seq *SequenceValue, left, right Value, line, col int) error {
+	if op == "+" {
+		return newError("TypeError", line, col, ev.source, fmt.Sprintf("Cannot use '+' on %s", describeListOrType(seq)), "Use 'concat xs ys' to combine sequences; '+' on sequences performs element-wise numeric addition.")
+	}
+	return newError("TypeError", line, col, ev.source, fmt.Sprintf("Operator %q requires numbers or numeric sequences, got %s and %s", op, describeListOrType(left), describeListOrType(right)), "Vector arithmetic only supports numeric sequences.")
 }
 
 func (ev *Evaluator) evalVectorArithmetic(op string, left, right Value, line, col int) (Value, error) {
@@ -826,129 +809,46 @@ func (ev *Evaluator) evalVectorArithmetic(op string, left, right Value, line, co
 	rb, rightIsList := right.(*SequenceValue)
 
 	if leftIsList && !isNumericListForEnv(la, ev.global) {
-		if op == "+" {
-			return nil, newError(
-				"TypeError",
-				line,
-				col,
-				ev.source,
-				fmt.Sprintf("Cannot use '+' on %s", describeListOrType(la)),
-				"Use 'concat xs ys' to combine sequences; '+' on sequences performs element-wise numeric addition.",
-			)
-		}
-		return nil, newError(
-			"TypeError",
-			line,
-			col,
-			ev.source,
-			fmt.Sprintf("Operator %q requires numbers or numeric sequences, got %s and %s", op, describeListOrType(left), describeListOrType(right)),
-			"Vector arithmetic only supports numeric sequences.",
-		)
+		return nil, ev.nonNumericSeqErr(op, la, left, right, line, col)
 	}
 	if rightIsList && !isNumericListForEnv(rb, ev.global) {
-		if op == "+" {
-			return nil, newError(
-				"TypeError",
-				line,
-				col,
-				ev.source,
-				fmt.Sprintf("Cannot use '+' on %s", describeListOrType(rb)),
-				"Use 'concat xs ys' to combine sequences; '+' on sequences performs element-wise numeric addition.",
-			)
-		}
-		return nil, newError(
-			"TypeError",
-			line,
-			col,
-			ev.source,
-			fmt.Sprintf("Operator %q requires numbers or numeric sequences, got %s and %s", op, describeListOrType(left), describeListOrType(right)),
-			"Vector arithmetic only supports numeric sequences.",
-		)
+		return nil, ev.nonNumericSeqErr(op, rb, left, right, line, col)
 	}
 
 	if leftIsList && rightIsList {
 		if la.Len() != rb.Len() {
-			return nil, newError(
-				"RuntimeError",
-				line,
-				col,
-				ev.source,
-				fmt.Sprintf("Sequence length mismatch for operator %q: left has %d element(s), right has %d element(s)", op, la.Len(), rb.Len()),
-				"Both sequences in element-wise arithmetic must have the same length.",
-			)
+			return nil, newError("RuntimeError", line, col, ev.source, fmt.Sprintf("Sequence length mismatch for operator %q: left has %d element(s), right has %d element(s)", op, la.Len(), rb.Len()), "Both sequences in element-wise arithmetic must have the same length.")
 		}
-		out := make([]Value, la.Len())
-		for i := 0; i < la.Len(); i++ {
-			res, err := ev.evalNumericScalarOp(op, la.At(i).(float64), rb.At(i).(float64), line, col)
-			if err != nil {
-				return nil, err
-			}
-			out[i] = res
-		}
-		return NewSequence("number", out...), nil
-	}
-
-	if leftIsList {
-		scalar, ok := right.(float64)
-		if !ok {
-			if op == "+" {
-				return nil, newError(
-					"TypeError",
-					line,
-					col,
-					ev.source,
-					fmt.Sprintf("Cannot use '+' on %s and %s", describeListOrType(left), TypeName(right)),
-					"Use 'append xs item' to add elements or pass a number for broadcasting.",
-				)
-			}
-			return nil, newError(
-				"TypeError",
-				line,
-				col,
-				ev.source,
-				fmt.Sprintf("Operator %q requires numbers or numeric sequences, got %s and %s", op, describeListOrType(left), TypeName(right)),
-				"Broadcast arithmetic requires a numeric scalar.",
-			)
-		}
-		out := make([]Value, la.Len())
-		for i := 0; i < la.Len(); i++ {
-			res, err := ev.evalNumericScalarOp(op, la.At(i).(float64), scalar, line, col)
-			if err != nil {
-				return nil, err
-			}
-			out[i] = res
-		}
-		return NewSequence("number", out...), nil
-	}
-
-	scalar, ok := left.(float64)
-	if !ok {
-		if op == "+" {
-			return nil, newError(
-				"TypeError",
-				line,
-				col,
-				ev.source,
-				fmt.Sprintf("Cannot use '+' on %s and %s", TypeName(left), describeListOrType(right)),
-				"Use 'append xs item' to add elements or pass a number for broadcasting.",
-			)
-		}
-		return nil, newError(
-			"TypeError",
-			line,
-			col,
-			ev.source,
-			fmt.Sprintf("Operator %q requires numbers or numeric sequences, got %s and %s", op, TypeName(left), describeListOrType(right)),
-			"Broadcast arithmetic requires a numeric scalar.",
-		)
-	}
-	out := make([]Value, rb.Len())
-	for i := 0; i < rb.Len(); i++ {
-		res, err := ev.evalNumericScalarOp(op, scalar, rb.At(i).(float64), line, col)
+		out, err := ev.applyNumericBroadcast(op, la.Len(), func(i int) float64 { return la.At(i).(float64) }, func(i int) float64 { return rb.At(i).(float64) }, line, col)
 		if err != nil {
 			return nil, err
 		}
-		out[i] = res
+		return NewSequence("number", out...), nil
+	}
+
+	seq, scalarVal, seqOnLeft := la, right, true
+	if !leftIsList {
+		seq, scalarVal, seqOnLeft = rb, left, false
+	}
+	scalar, ok := scalarVal.(float64)
+	if !ok {
+		lDesc, rDesc := describeListOrType(left), TypeName(right)
+		if !seqOnLeft {
+			lDesc, rDesc = TypeName(left), describeListOrType(right)
+		}
+		if op == "+" {
+			return nil, newError("TypeError", line, col, ev.source, fmt.Sprintf("Cannot use '+' on %s and %s", lDesc, rDesc), "Use 'append xs item' to add elements or pass a number for broadcasting.")
+		}
+		return nil, newError("TypeError", line, col, ev.source, fmt.Sprintf("Operator %q requires numbers or numeric sequences, got %s and %s", op, lDesc, rDesc), "Broadcast arithmetic requires a numeric scalar.")
+	}
+	leftAt := func(i int) float64 { return seq.At(i).(float64) }
+	rightAt := func(int) float64 { return scalar }
+	if !seqOnLeft {
+		leftAt, rightAt = rightAt, leftAt
+	}
+	out, err := ev.applyNumericBroadcast(op, seq.Len(), leftAt, rightAt, line, col)
+	if err != nil {
+		return nil, err
 	}
 	return NewSequence("number", out...), nil
 }

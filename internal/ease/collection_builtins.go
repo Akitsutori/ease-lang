@@ -125,53 +125,38 @@ func (ev *Evaluator) builtinAppend(args []Value, line, col int) (Value, error) {
 	return seqVal.AppendWithType(args[1], elemType), nil
 }
 
+func (ev *Evaluator) includeUnordered(kind, elemType string, item Value, apply func(string) Value, line, col int) (Value, error) {
+	if elemType != "" {
+		if !matchesListElemType(item, elemType, ev.global) {
+			return nil, newError("TypeError", line, col, ev.source, fmt.Sprintf("Cannot include %s into %s of %s", structuredTypeName(item), kind, elemType), fmt.Sprintf("This %s only accepts elements of type %q.", kind, elemType))
+		}
+	} else {
+		elemType = structuredTypeName(item)
+	}
+	return apply(elemType), nil
+}
+
 func (ev *Evaluator) builtinInclude(args []Value, line, col int) (Value, error) {
 	if len(args) != 2 {
 		return nil, newError("RuntimeError", line, col, ev.source, "include takes 2 arguments", "")
 	}
 	switch c := args[0].(type) {
 	case *SetValue:
-		elemType := c.ElemType
-		if elemType != "" {
-			if !matchesListElemType(args[1], elemType, ev.global) {
-				return nil, newError(
-					"TypeError",
-					line,
-					col,
-					ev.source,
-					fmt.Sprintf("Cannot include %s into set of %s", structuredTypeName(args[1]), elemType),
-					fmt.Sprintf("This set only accepts elements of type %q.", elemType),
-				)
+		return ev.includeUnordered("set", c.ElemType, args[1], func(et string) Value {
+			res := c.Include(args[1])
+			if res.ElemType == "" && et != "" {
+				res = &SetValue{ElemType: et, count: res.count, hashSum: res.hashSum, root: res.root}
 			}
-		} else {
-			elemType = structuredTypeName(args[1])
-		}
-		res := c.Include(args[1])
-		if res.ElemType == "" && elemType != "" {
-			res = &SetValue{ElemType: elemType, count: res.count, hashSum: res.hashSum, root: res.root}
-		}
-		return res, nil
+			return res
+		}, line, col)
 	case *BagValue:
-		elemType := c.ElemType
-		if elemType != "" {
-			if !matchesListElemType(args[1], elemType, ev.global) {
-				return nil, newError(
-					"TypeError",
-					line,
-					col,
-					ev.source,
-					fmt.Sprintf("Cannot include %s into bag of %s", structuredTypeName(args[1]), elemType),
-					fmt.Sprintf("This bag only accepts elements of type %q.", elemType),
-				)
+		return ev.includeUnordered("bag", c.ElemType, args[1], func(et string) Value {
+			res := c.Include(args[1])
+			if res.ElemType == "" && et != "" {
+				res = &BagValue{ElemType: et, count: res.count, hashSum: res.hashSum, root: res.root}
 			}
-		} else {
-			elemType = structuredTypeName(args[1])
-		}
-		res := c.Include(args[1])
-		if res.ElemType == "" && elemType != "" {
-			res = &BagValue{ElemType: elemType, count: res.count, hashSum: res.hashSum, root: res.root}
-		}
-		return res, nil
+			return res
+		}, line, col)
 	default:
 		return nil, newError(
 			"TypeError",
@@ -184,6 +169,13 @@ func (ev *Evaluator) builtinInclude(args []Value, line, col int) (Value, error) 
 	}
 }
 
+func (ev *Evaluator) excludeUnordered(kind string, item Value, res Value, removed bool, line, col int) (Value, error) {
+	if !removed {
+		return nil, newError("RuntimeError", line, col, ev.source, fmt.Sprintf("Cannot 'exclude' %s from %s: element is not present", FormatValue(item), kind), "Check 'if contains <c> <val>' first, or use '<c> where it is not <val>' to filter safely.")
+	}
+	return res, nil
+}
+
 func (ev *Evaluator) builtinExclude(args []Value, line, col int) (Value, error) {
 	if len(args) != 2 {
 		return nil, newError("RuntimeError", line, col, ev.source, "exclude takes 2 arguments", "")
@@ -191,30 +183,10 @@ func (ev *Evaluator) builtinExclude(args []Value, line, col int) (Value, error) 
 	switch c := args[0].(type) {
 	case *SetValue:
 		res, removed := c.Exclude(args[1])
-		if !removed {
-			return nil, newError(
-				"RuntimeError",
-				line,
-				col,
-				ev.source,
-				fmt.Sprintf("Cannot 'exclude' %s from set: element is not present", FormatValue(args[1])),
-				"Check 'if contains <c> <val>' first, or use '<c> where it is not <val>' to filter safely.",
-			)
-		}
-		return res, nil
+		return ev.excludeUnordered("set", args[1], res, removed, line, col)
 	case *BagValue:
 		res, removed := c.Exclude(args[1])
-		if !removed {
-			return nil, newError(
-				"RuntimeError",
-				line,
-				col,
-				ev.source,
-				fmt.Sprintf("Cannot 'exclude' %s from bag: element is not present", FormatValue(args[1])),
-				"Check 'if contains <c> <val>' first, or use '<c> where it is not <val>' to filter safely.",
-			)
-		}
-		return res, nil
+		return ev.excludeUnordered("bag", args[1], res, removed, line, col)
 	case *MapValue:
 		if !matchesListElemType(args[1], c.KeyType, ev.global) {
 			return nil, newError("TypeError", line, col, ev.source, fmt.Sprintf("Map key expected %s, got %s", c.KeyType, TypeName(args[1])), fmt.Sprintf("Use a key of type %s.", c.KeyType))
@@ -291,6 +263,17 @@ func (ev *Evaluator) builtinKeys(args []Value, line, col int) (Value, error) {
 	return mv.Keys(), nil
 }
 
+func (ev *Evaluator) mergeUnordered(kind, et0, et1 string, doMerge func(string) Value, line, col int) (Value, error) {
+	if et0 != "" && et1 != "" && et0 != et1 {
+		return nil, newError("TypeError", line, col, ev.source, fmt.Sprintf("Cannot merge %s of %s with %s of %s", kind, et0, kind, et1), fmt.Sprintf("Both %ss in 'merge' must have compatible element types.", kind))
+	}
+	elemType := et0
+	if elemType == "" {
+		elemType = et1
+	}
+	return doMerge(elemType), nil
+}
+
 func (ev *Evaluator) builtinMerge(args []Value, line, col int) (Value, error) {
 	if len(args) != 2 {
 		return nil, newError("RuntimeError", line, col, ev.source, "merge takes 2 arguments", "")
@@ -301,27 +284,13 @@ func (ev *Evaluator) builtinMerge(args []Value, line, col int) (Value, error) {
 		if !ok {
 			return nil, newError("TypeError", line, col, ev.source, fmt.Sprintf("Cannot merge set with %s", TypeName(args[1])), "Both arguments to 'merge' must be sets.")
 		}
-		if c0.ElemType != "" && c1.ElemType != "" && c0.ElemType != c1.ElemType {
-			return nil, newError("TypeError", line, col, ev.source, fmt.Sprintf("Cannot merge set of %s with set of %s", c0.ElemType, c1.ElemType), "Both sets in 'merge' must have compatible element types.")
-		}
-		elemType := c0.ElemType
-		if elemType == "" {
-			elemType = c1.ElemType
-		}
-		return c0.Merge(c1, elemType), nil
+		return ev.mergeUnordered("set", c0.ElemType, c1.ElemType, func(et string) Value { return c0.Merge(c1, et) }, line, col)
 	case *BagValue:
 		c1, ok := args[1].(*BagValue)
 		if !ok {
 			return nil, newError("TypeError", line, col, ev.source, fmt.Sprintf("Cannot merge bag with %s", TypeName(args[1])), "Both arguments to 'merge' must be bags.")
 		}
-		if c0.ElemType != "" && c1.ElemType != "" && c0.ElemType != c1.ElemType {
-			return nil, newError("TypeError", line, col, ev.source, fmt.Sprintf("Cannot merge bag of %s with bag of %s", c0.ElemType, c1.ElemType), "Both bags in 'merge' must have compatible element types.")
-		}
-		elemType := c0.ElemType
-		if elemType == "" {
-			elemType = c1.ElemType
-		}
-		return c0.Merge(c1, elemType), nil
+		return ev.mergeUnordered("bag", c0.ElemType, c1.ElemType, func(et string) Value { return c0.Merge(c1, et) }, line, col)
 	case *MapValue:
 		c1, ok := args[1].(*MapValue)
 		if !ok {
@@ -517,56 +486,56 @@ func (ev *Evaluator) sumNumericContainer(arg Value, op string, needNonEmpty bool
 	}
 }
 
-func (ev *Evaluator) sumNumericSet(c *SetValue, op string, needNonEmpty bool, line, col int) (float64, int, error) {
-	if c.ElemType != "" && !isNumericElemType(c.ElemType, ev.global) {
-		hint := fmt.Sprintf("Pass a numeric set to '%s'.", op)
+func (ev *Evaluator) sumNumericUnordered(kind, elemType string, length int, forEach func(func(Value, int) bool), op string, needNonEmpty bool, line, col int) (float64, int, error) {
+	if elemType != "" && !isNumericElemType(elemType, ev.global) {
+		hint := fmt.Sprintf("Pass a numeric %s to '%s'.", kind, op)
 		if op == "avg" {
-			hint = "Pass a non-empty numeric set to 'avg'."
+			hint = fmt.Sprintf("Pass a non-empty numeric %s to 'avg'.", kind)
 		}
-		return 0, 0, newError("TypeError", line, col, ev.source, fmt.Sprintf("%s requires a set of numbers, got set of %s", op, c.ElemType), hint)
+		return 0, 0, newError("TypeError", line, col, ev.source, fmt.Sprintf("%s requires a %s of numbers, got %s of %s", op, kind, kind, elemType), hint)
 	}
-	if needNonEmpty && c.Len() == 0 {
-		return 0, 0, newError("RuntimeError", line, col, ev.source, "Cannot compute average of an empty set", "Check 'count xs > 0' before calling 'avg'.")
+	if needNonEmpty && length == 0 {
+		return 0, 0, newError("RuntimeError", line, col, ev.source, fmt.Sprintf("Cannot compute average of an empty %s", kind), "Check 'count xs > 0' before calling 'avg'.")
 	}
 	total := 0.0
-	for _, el := range c.ToSortedSlice() {
+	var elemErr error
+	forEach(func(el Value, mult int) bool {
 		n, ok := el.(float64)
 		if !ok {
 			hint := ""
 			if op == "sum" {
-				hint = "Pass a numeric set to 'sum'."
+				hint = fmt.Sprintf("Pass a numeric %s to 'sum'.", kind)
 			}
-			return 0, 0, newError("TypeError", line, col, ev.source, fmt.Sprintf("%s requires a set of numbers, got %s", op, TypeName(el)), hint)
+			elemErr = newError("TypeError", line, col, ev.source, fmt.Sprintf("%s requires a %s of numbers, got %s", op, kind, TypeName(el)), hint)
+			return false
 		}
-		total += n
+		total += n * float64(mult)
+		return true
+	})
+	if elemErr != nil {
+		return 0, 0, elemErr
 	}
-	return total, c.Len(), nil
+	return total, length, nil
+}
+
+func (ev *Evaluator) sumNumericSet(c *SetValue, op string, needNonEmpty bool, line, col int) (float64, int, error) {
+	return ev.sumNumericUnordered("set", c.ElemType, c.Len(), func(fn func(Value, int) bool) {
+		for _, el := range c.ToSortedSlice() {
+			if !fn(el, 1) {
+				return
+			}
+		}
+	}, op, needNonEmpty, line, col)
 }
 
 func (ev *Evaluator) sumNumericBag(c *BagValue, op string, needNonEmpty bool, line, col int) (float64, int, error) {
-	if c.ElemType != "" && !isNumericElemType(c.ElemType, ev.global) {
-		hint := fmt.Sprintf("Pass a numeric bag to '%s'.", op)
-		if op == "avg" {
-			hint = "Pass a non-empty numeric bag to 'avg'."
-		}
-		return 0, 0, newError("TypeError", line, col, ev.source, fmt.Sprintf("%s requires a bag of numbers, got bag of %s", op, c.ElemType), hint)
-	}
-	if needNonEmpty && c.Len() == 0 {
-		return 0, 0, newError("RuntimeError", line, col, ev.source, "Cannot compute average of an empty bag", "Check 'count xs > 0' before calling 'avg'.")
-	}
-	total := 0.0
-	for _, ent := range c.ToSortedEntries() {
-		n, ok := ent.Value.(float64)
-		if !ok {
-			hint := ""
-			if op == "sum" {
-				hint = "Pass a numeric bag to 'sum'."
+	return ev.sumNumericUnordered("bag", c.ElemType, c.Len(), func(fn func(Value, int) bool) {
+		for _, ent := range c.ToSortedEntries() {
+			if !fn(ent.Value, ent.Count) {
+				return
 			}
-			return 0, 0, newError("TypeError", line, col, ev.source, fmt.Sprintf("%s requires a bag of numbers, got %s", op, TypeName(ent.Value)), hint)
 		}
-		total += n * float64(ent.Count)
-	}
-	return total, c.Len(), nil
+	}, op, needNonEmpty, line, col)
 }
 
 func (ev *Evaluator) builtinSort(args []Value, line, col int) (Value, error) {
