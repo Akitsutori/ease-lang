@@ -1,0 +1,5 @@
+# expect: TypeError: Internal built-in "text_detect" cannot be called directly
+to start
+    say text_detect (sequence 65)
+end
+start

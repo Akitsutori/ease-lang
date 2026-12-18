@@ -1,0 +1,2 @@
+# expect: SyntaxError: Expected module alias after 'as'
+import random as text

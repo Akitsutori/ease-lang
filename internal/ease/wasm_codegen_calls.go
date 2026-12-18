@@ -108,6 +108,8 @@ func (wc *wasmCompiler) emitCallExpr(c *wasmCodeBuf, ex *CallExpr) error {
 		handled, err = wc.emitSystemModuleCall(c, ex)
 	case "random":
 		handled, err = wc.emitRandomModuleCall(c, ex)
+	case "text":
+		handled, err = wc.emitTextModuleCall(c, ex)
 	case "synth":
 		handled, err = wc.emitSynthModuleCall(c, ex)
 	case "":
@@ -293,6 +295,17 @@ func (wc *wasmCompiler) emitSystemModuleCall(c *wasmCodeBuf, ex *CallExpr) (bool
 	return false, nil
 }
 
+func (wc *wasmCompiler) emitTextModuleCall(c *wasmCodeBuf, ex *CallExpr) (bool, error) {
+	if ex.Callee != "detect" || len(ex.Args) < 1 {
+		return false, nil
+	}
+	if err := wc.emitExpr(c, ex.Args[0], wasmTypeInfo{kind: wkList, elemKind: wkNum}); err != nil {
+		return true, err
+	}
+	c.call(wc.rt.fnTextDetect)
+	return true, nil
+}
+
 func (wc *wasmCompiler) emitRandomModuleCall(c *wasmCodeBuf, ex *CallExpr) (bool, error) {
 	switch ex.Callee {
 	case "roll":
@@ -381,6 +394,12 @@ func (wc *wasmCompiler) emitBuiltinCall(c *wasmCodeBuf, ex *CallExpr) (bool, err
 		return true, wc.emitMathBuiltinCall(c, ex)
 	case "trim", "upper", "lower", "slice", "split", "join", "replace":
 		return true, wc.emitTextBuiltinCall(c, ex)
+	case "text_detect":
+		if err := wc.emitExpr(c, ex.Args[0], wasmTypeInfo{kind: wkList, elemKind: wkNum}); err != nil {
+			return true, err
+		}
+		c.call(wc.rt.fnTextDetect)
+		return true, nil
 	case "ask":
 		if err := wc.emitUnpackText(c, func() error {
 			return wc.emitExpr(c, ex.Args[0], wasmTypeInfo{kind: wkText})

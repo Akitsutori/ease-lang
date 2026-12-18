@@ -210,6 +210,7 @@ Built-ins: `say`, `ask "<prompt>"`, `type x`, `fields rec`, `abs`, `floor`, `rou
 
 Modules (`<mod>:<fn>`, `<mod>.<Type>`; records use `with`):
 `random`: `roll low high`, `pick seq`, `shuffle seq`.
+`text`: `encoding_kind` (`"utf-8" | "utf-16le" | "utf-16be" | "unknown"`), `detect bytes` -> `encoding_kind`.
 `network`: `http_request` (`method`, `path`, `body`, `headers`), `http_response` (`status`, `headers`, `body`, `error`), `network` (`url`, `timeout`, `encoding`: `"utf-8"`/`"auto"`/IANA, `headers`; lowercase keys), `request client req` -> `http_response`, `serve_http port inbox` -> port, `fetch client path`, `send client path body`, `reply_text req status body`, `reply_json req status bound_map`, `serve_tcp port inbox`, `tcp_send conn data`.
 `screen`: `screen.screen` (`width`, `height`, `title`, `fps`), `screen.box` (`x`, `y`, `width`, `height`, `color`), `screen.circle` (`x`, `y`, `size`, `color`), `screen.line` (`x1`, `y1`, `x2`, `y2`, `color`), `screen.triangle` (`x1`, `y1`, `x2`, `y2`, `x3`, `y3`, `color`), `screen.label` (`content`, `x`, `y`, `size`, `color`), `screen.shape`, `screen.scene` (`background`, `boxes`, `circles`, `lines`, `triangles`, `labels`, `shapes`), `screen.event`, `screen.frame_state` (`status`), `screen:draw win item_or_seq`, `screen:clear win color`, `screen:show win`.
 `screen:open` is void; close via `close events` (no `screen:close`); `st.status` is `"open"` or `"closed"`.

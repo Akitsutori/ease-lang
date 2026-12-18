@@ -72,7 +72,7 @@ func (p *Parser) collectImportSignature(i int, activeStack []string) error {
 		return nil
 	}
 	tok := p.tokens[i]
-	if p.tokens[i+1].Type == TOK_IDENT {
+	if p.tokens[i+1].Type == TOK_IDENT || p.tokens[i+1].Type == TOK_TEXT {
 		return p.collectStdImport(i, tok, activeStack)
 	}
 	if p.tokens[i+1].Type == TOK_STRING && i+3 < len(p.tokens) && p.tokens[i+2].Type == TOK_AS && p.tokens[i+3].Type == TOK_IDENT {
@@ -232,6 +232,10 @@ func (p *Parser) isExpectBlockStart(startIdx int) bool {
 	return false
 }
 
+func (p *Parser) checkStdModuleName() bool {
+	return p.check(TOK_IDENT) || p.check(TOK_TEXT)
+}
+
 func (p *Parser) parseProgram() (*Program, error) {
 	prog := &Program{}
 	p.skipNewlines()
@@ -268,7 +272,7 @@ func (p *Parser) parseProgram() (*Program, error) {
 				})
 				continue
 			}
-			if !p.check(TOK_IDENT) {
+			if !p.checkStdModuleName() {
 				tok := p.current()
 				return nil, newError(
 					"SyntaxError",
@@ -817,7 +821,7 @@ func (p *Parser) parseDefInterpOrPattern() (Expr, bool, error) {
 		}
 
 		var typeRef Expr
-		if subParser.check(TOK_IDENT) {
+		if subParser.check(TOK_IDENT) || (subParser.check(TOK_TEXT) && subParser.peekNext().Type == TOK_DOT) {
 			idTok := subParser.advance()
 			typeRef = &IdentExpr{Line: idTok.Line, Col: idTok.Col, Name: idTok.Lexeme}
 			if subParser.match(TOK_DOT) && subParser.check(TOK_IDENT) {
@@ -1473,7 +1477,7 @@ func (p *Parser) parseExpectStmt() (Stmt, error) {
 	if p.match(TOK_IS) {
 		negated := p.match(TOK_NOT)
 		isBareContainerType := (p.check(TOK_SEQUENCE_KW) || p.check(TOK_SET_KW) || p.check(TOK_BAG_KW) || p.check(TOK_MAP_KW) || p.check(TOK_GRID_KW)) && p.isTypeAssertionEnd(p.peekNext().Type)
-		if p.check(TOK_TEXT) || p.check(TOK_NUMBER_KW) || isBareContainerType {
+		if (p.check(TOK_TEXT) && p.peekNext().Type != TOK_DOT) || p.check(TOK_NUMBER_KW) || isBareContainerType {
 			typeTok := p.advance()
 			if err := p.expectStmtEnd("'is' type assertion"); err != nil {
 				return nil, err

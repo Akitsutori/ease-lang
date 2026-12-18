@@ -58,6 +58,8 @@ type wasmRuntime struct {
 	fnStrSplit           uint32
 	fnStrJoin            uint32
 	fnStrReplace         uint32
+	fnBytesValidUtf8     uint32
+	fnTextDetect         uint32
 	fnListNew            uint32
 	fnListPush           uint32
 	fnListGet            uint32
@@ -165,6 +167,8 @@ func newWasmRuntime(mod *wasmModule, allowHostCLI bool) *wasmRuntime {
 	rt.fnStrSplit = mod.reserveFunc([]byte{wasmI64, wasmI64}, []byte{wasmI32})
 	rt.fnStrJoin = mod.reserveFunc([]byte{wasmI32, wasmI64}, []byte{wasmI64})
 	rt.fnStrReplace = mod.reserveFunc([]byte{wasmI64, wasmI64, wasmI64}, []byte{wasmI64})
+	rt.fnBytesValidUtf8 = mod.reserveFunc([]byte{wasmI32, wasmI32}, []byte{wasmI32})
+	rt.fnTextDetect = mod.reserveFunc([]byte{wasmI32}, []byte{wasmI64})
 	rt.fnListNew = mod.reserveFunc([]byte{wasmI32}, []byte{wasmI32})
 	rt.fnListPush = mod.reserveFunc([]byte{wasmI32, wasmI64}, []byte{wasmI32})
 	rt.fnListGet = mod.reserveFunc([]byte{wasmI32, wasmF64}, []byte{wasmI64})
@@ -270,6 +274,8 @@ func (rt *wasmRuntime) emitAllBodies() {
 	rt.emitStrSplit()
 	rt.emitStrJoin()
 	rt.emitStrReplace()
+	rt.emitBytesValidUtf8()
+	rt.emitTextDetect()
 	rt.emitListNew()
 	rt.emitListPush()
 	rt.emitListGet()

@@ -1,0 +1,65 @@
+# wasm-parity
+# Conformance 14: std/text encoding detection (Go evaluator = Node WASM = wasm-exe)
+
+import text
+import text as txt
+
+to classify raw returns text.encoding_kind
+    -> txt:detect raw
+end
+
+to start
+    empty_b = sequence of number
+    say text:detect empty_b
+    say text:detect (sequence 0, 127)
+    say text:detect (sequence 239, 187, 191, 195, 164)
+    say text:detect (sequence 239, 187, 191, 255)
+    say text:detect (sequence 255, 254, 65, 0)
+    say text:detect (sequence 254, 255, 0, 65)
+    say text:detect (sequence 255, 254, 0, 0)
+    say text:detect (sequence 244, 143, 191, 191)
+    say text:detect (sequence 244, 144, 128, 128)
+    say text:detect (sequence 192, 175)
+    say text:detect (sequence 237, 160, 128)
+    say classify (sequence 228)
+end
+
+start
+
+test "text:detect conformance"
+    empty_b = sequence of number
+    expect text:detect empty_b is "utf-8"
+    expect text:detect (sequence 0) is "utf-8"
+    expect text:detect (sequence 127) is "utf-8"
+    expect text:detect (sequence 128) is "unknown"
+    expect text:detect (sequence 254) is "unknown"
+    expect text:detect (sequence 255) is "unknown"
+
+    # BOMs & UTF-32LE exclusion
+    expect text:detect (sequence 239, 187, 191) is "utf-8"
+    expect text:detect (sequence 255, 254) is "utf-16le"
+    expect text:detect (sequence 254, 255) is "utf-16be"
+    expect text:detect (sequence 255, 254, 0, 0) is "unknown"
+    expect text:detect (sequence 239, 187, 191, 255) is "unknown"
+
+    # UTF-8 codepoint boundaries (U+0080, U+07FF, U+0800, U+FFFF, U+10000, U+10FFFF vs U+110000)
+    expect text:detect (sequence 194, 128) is "utf-8"
+    expect text:detect (sequence 223, 191) is "utf-8"
+    expect text:detect (sequence 224, 160, 128) is "utf-8"
+    expect text:detect (sequence 239, 191, 191) is "utf-8"
+    expect text:detect (sequence 240, 144, 128, 128) is "utf-8"
+    expect text:detect (sequence 244, 143, 191, 191) is "utf-8"
+    expect text:detect (sequence 244, 144, 128, 128) is "unknown"
+
+    # Markus Kuhn invalid classes (overlongs, surrogates, truncated)
+    expect text:detect (sequence 192, 175) is "unknown"
+    expect text:detect (sequence 224, 128, 175) is "unknown"
+    expect text:detect (sequence 237, 160, 128) is "unknown"
+    expect text:detect (sequence 237, 191, 191) is "unknown"
+    expect text:detect (sequence 240, 144, 128) is "unknown"
+
+    # Union type & alias
+    enc = classify (sequence 255, 254, 65, 0)
+    expect enc is text.encoding_kind
+    expect enc is "utf-16le"
+end

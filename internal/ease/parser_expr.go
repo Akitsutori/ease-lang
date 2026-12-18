@@ -175,7 +175,7 @@ func (p *Parser) parseComparison() (Expr, error) {
 			opTok := p.advance()
 			negated := p.match(TOK_NOT)
 			isBareContainerType := (p.check(TOK_SEQUENCE_KW) || p.check(TOK_SET_KW) || p.check(TOK_BAG_KW) || p.check(TOK_MAP_KW) || p.check(TOK_GRID_KW)) && p.isTypeAssertionEnd(p.peekNext().Type)
-			if p.check(TOK_TEXT) || p.check(TOK_NUMBER_KW) || isBareContainerType {
+			if (p.check(TOK_TEXT) && p.peekNext().Type != TOK_DOT) || p.check(TOK_NUMBER_KW) || isBareContainerType {
 				typeTok := p.advance()
 				left = &TypeCheckExpr{
 					Line: opTok.Line, Col: opTok.Col,
@@ -920,6 +920,21 @@ func (p *Parser) parseUpdateExpr() (Expr, error) {
 	}, nil
 }
 
+func (p *Parser) parseTextModulePrimary(tok Token) (Expr, error) {
+	if p.peekNext().Type == TOK_COLON || p.peekNext().Type == TOK_DOT {
+		p.advance()
+		return &IdentExpr{Line: tok.Line, Col: tok.Col, Name: tok.Lexeme}, nil
+	}
+	return nil, newError(
+		"SyntaxError",
+		tok.Line,
+		tok.Col,
+		p.source,
+		fmt.Sprintf("Unexpected %q in expression", tok.Lexeme),
+		"Use 'text' as a type annotation (e.g. 'returns text' or 'as text') or import module 'text' for 'text:detect'.",
+	)
+}
+
 func (p *Parser) parsePrimary() (Expr, error) {
 	tok := p.current()
 	switch tok.Type {
@@ -936,6 +951,8 @@ func (p *Parser) parsePrimary() (Expr, error) {
 	case TOK_INTERP_STRING:
 		p.advance()
 		return p.parseInterpString(tok)
+	case TOK_TEXT:
+		return p.parseTextModulePrimary(tok)
 	case TOK_IDENT:
 		if tok.Lexeme == "decode_json" {
 			return nil, newError(
@@ -1431,7 +1448,7 @@ func (p *Parser) parseTypeTarget(errMsg, hint string) (string, int, int, error) 
 	}
 	typeTok := p.advance()
 	name := typeTok.Lexeme
-	if typeTok.Type == TOK_IDENT && p.match(TOK_DOT) {
+	if (typeTok.Type == TOK_IDENT || typeTok.Type == TOK_TEXT) && p.match(TOK_DOT) {
 		if !p.check(TOK_IDENT) {
 			cur := p.current()
 			return "", 0, 0, newError(

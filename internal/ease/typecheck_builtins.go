@@ -125,6 +125,54 @@ func (v *typeValidator) checkModuleCall(ex *CallExpr) error {
 	if mod.origName == "screen" {
 		return v.checkScreenModuleCall(ex)
 	}
+	if mod.origName == "text" {
+		return v.checkTextModuleCall(ex)
+	}
+	return nil
+}
+
+func (v *typeValidator) checkTextModuleCall(ex *CallExpr) error {
+	if ex.Callee != "detect" || len(ex.Args) < 1 {
+		return nil
+	}
+	st := v.inferExprTypeState(ex.Args[0])
+	if st.containerKind != "" && st.containerKind != "sequence" {
+		return newError(
+			"TypeError",
+			ex.Line,
+			ex.Col,
+			v.source,
+			fmt.Sprintf("text:detect requires a sequence of numbers (0..255), got %s", st.containerKind),
+			"Example: text:detect (load \"./file.bin\" as bytes)",
+		)
+	}
+	if st.exactRecord != "" || st.exactBaseType != "" || st.unionName != "" {
+		got := st.exactRecord
+		if got == "" {
+			got = st.exactBaseType
+		}
+		if got == "" {
+			got = st.unionName
+		}
+		return newError(
+			"TypeError",
+			ex.Line,
+			ex.Col,
+			v.source,
+			fmt.Sprintf("text:detect requires a sequence of numbers (0..255), got %s", got),
+			"Example: text:detect (load \"./file.bin\" as bytes)",
+		)
+	}
+	if st.listElemType != "" && st.listElemType != "number" {
+		return newError(
+			"TypeError",
+			ex.Line,
+			ex.Col,
+			v.source,
+			fmt.Sprintf("text:detect requires a sequence of numbers (0..255), got sequence of %s", st.listElemType),
+			"Pass a sequence of integer bytes in 0..255.",
+		)
+	}
 	return nil
 }
 
@@ -776,6 +824,10 @@ func (v *typeValidator) inferModuleCallTypeState(ex *CallExpr) varTypeState {
 				return v.inferExprTypeState(ex.Args[0])
 			}
 		}
+	case "text":
+		if ex.Callee == "detect" {
+			return varTypeState{unionName: ex.Module + ".encoding_kind"}
+		}
 	case "":
 		return v.inferUserFuncCallState(ex.Module, mod.funcs[ex.Callee], ex.Args)
 	}
@@ -803,6 +855,8 @@ func (v *typeValidator) inferBuiltinCallTypeState(ex *CallExpr) varTypeState {
 		return varTypeState{exactRecord: "process_report"}
 	case "sys_now", "upper", "lower", "join", "trim", "replace", "load":
 		return varTypeState{exactNonRecord: true, exactBaseType: "text"}
+	case "text_detect":
+		return varTypeState{unionName: "encoding_kind"}
 	case "sys_clock", "size", "count", "floor", "round", "abs", "min", "max", "sum", "avg", "rand_roll":
 		return varTypeState{exactNonRecord: true, exactBaseType: "number"}
 	case "screen_present", "screen_show":

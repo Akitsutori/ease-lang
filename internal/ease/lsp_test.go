@@ -1411,6 +1411,30 @@ func TestHermeticTestBlockLSPCompletions(t *testing.T) {
 	}
 }
 
+func TestTextModuleLSPCompletions(t *testing.T) {
+	hasLabel := func(items []LSPCompletionItem, label string) bool {
+		for _, it := range items {
+			if it.Label == label {
+				return true
+			}
+		}
+		return false
+	}
+
+	uri := "file:///text_mod.ease"
+	colonSrc := "import text\n\nto start\n  raw = sequence 65\n  enc = text:\nend\n"
+	colonItems := CompletionItemsForURIAt(uri, colonSrc, LSPPosition{Line: 4, Character: 13})
+	if !hasLabel(colonItems, "detect") {
+		t.Fatalf("expected 'detect' after 'text:', got %+v", colonItems)
+	}
+
+	dotSrc := "import text\n\nto f enc returns text.encoding_kind\n  -> enc\nend\n"
+	dotItems := CompletionItemsForURIAt(uri, dotSrc, LSPPosition{Line: 2, Character: 22})
+	if !hasLabel(dotItems, "encoding_kind") {
+		t.Fatalf("expected 'encoding_kind' after 'text.', got %+v", dotItems)
+	}
+}
+
 func TestSystem5BLSPCompletions(t *testing.T) {
 	hasLabel := func(items []LSPCompletionItem, label string) bool {
 		for _, it := range items {

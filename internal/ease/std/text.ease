@@ -1,0 +1,8 @@
+# Standard library module: text
+# Deterministic byte-level encoding detection and text helpers.
+
+def encoding_kind = "utf-8" | "utf-16le" | "utf-16be" | "unknown"
+
+to detect raw returns encoding_kind
+    -> text_detect raw
+end

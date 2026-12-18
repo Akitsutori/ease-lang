@@ -1,0 +1,7 @@
+# expect: TypeError: text:detect requires a sequence of numbers
+import text
+
+to start
+    say text:detect "abc"
+end
+start

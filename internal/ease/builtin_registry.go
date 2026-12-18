@@ -84,6 +84,7 @@ var builtinRegistry = map[string]builtinSpec{
 	"sys_run":        {Arity: 1, InternalHint: "system:run", Capability: CapSysExec},
 	"sys_now":        {Arity: 0, InternalHint: "system:now", Capability: CapPure},
 	"sys_clock":      {Arity: 0, InternalHint: "system:clock", Capability: CapPure},
+	"text_detect":    {Arity: 1, InternalHint: "text:detect", Capability: CapPure},
 }
 
 func internalBuiltinHint(name string) (string, bool) {
