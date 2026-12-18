@@ -1,0 +1,9 @@
+# expect: TypeError: text:extract pattern can match empty text ""
+import text
+
+def Opt = "" | "a"
+
+to start
+    say text:extract "a" "{Opt: 1}"
+end
+start

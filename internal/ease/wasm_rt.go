@@ -67,6 +67,12 @@ type wasmRuntime struct {
 	fnDecodeUTF16        uint32
 	fnDecodeSingleByte   uint32
 	fnTextDecodeRecover  uint32
+	fnIndexOfFrom        uint32
+	fnUtf8RuneStep       uint32
+	fnTextExtractLit     uint32
+	fnTextExtractPat     uint32
+	matchPrefixGlob      uint32
+	matchEndGlob         uint32
 	fnListNew            uint32
 	fnListPush           uint32
 	fnListGet            uint32
@@ -183,6 +189,12 @@ func newWasmRuntime(mod *wasmModule, allowHostCLI bool) *wasmRuntime {
 	rt.fnDecodeUTF16 = mod.reserveFunc([]byte{wasmI32, wasmI32, wasmI32, wasmI32, wasmI64, wasmI32}, []byte{wasmI32})
 	rt.fnDecodeSingleByte = mod.reserveFunc([]byte{wasmI32, wasmI32, wasmI32, wasmI32, wasmI32, wasmI64, wasmI32}, []byte{wasmI32})
 	rt.fnTextDecodeRecover = mod.reserveFunc([]byte{wasmI32, wasmI64, wasmI32, wasmI64}, []byte{wasmI64})
+	rt.fnIndexOfFrom = mod.reserveFunc([]byte{wasmI32, wasmI32, wasmI32, wasmI32, wasmI32}, []byte{wasmI32})
+	rt.fnUtf8RuneStep = mod.reserveFunc([]byte{wasmI32, wasmI32, wasmI32}, []byte{wasmI32})
+	rt.fnTextExtractLit = mod.reserveFunc([]byte{wasmI64, wasmI64}, []byte{wasmI32})
+	rt.fnTextExtractPat = mod.reserveFunc([]byte{wasmI64, wasmI32}, []byte{wasmI32})
+	rt.matchPrefixGlob = mod.addGlobal(wasmI32, opI32Const)
+	rt.matchEndGlob = mod.addGlobal(wasmI32, opI32Const)
 	rt.fnListNew = mod.reserveFunc([]byte{wasmI32}, []byte{wasmI32})
 	rt.fnListPush = mod.reserveFunc([]byte{wasmI32, wasmI64}, []byte{wasmI32})
 	rt.fnListGet = mod.reserveFunc([]byte{wasmI32, wasmF64}, []byte{wasmI64})
@@ -297,6 +309,10 @@ func (rt *wasmRuntime) emitAllBodies() {
 	rt.emitDecodeUTF16()
 	rt.emitDecodeSingleByte()
 	rt.emitTextDecodeRecover()
+	rt.emitIndexOfFrom()
+	rt.emitUtf8RuneStep()
+	rt.emitTextExtractLit()
+	rt.emitTextExtractPat()
 	rt.emitListNew()
 	rt.emitListPush()
 	rt.emitListGet()

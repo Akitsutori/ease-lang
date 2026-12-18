@@ -1,0 +1,11 @@
+# expect: TypeError: text:extract slot "User" must be a text def-pattern or text union
+import text
+
+def User
+    name = ""
+end
+
+to start
+    say text:extract "a" "{User}"
+end
+start

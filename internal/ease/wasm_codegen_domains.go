@@ -736,6 +736,10 @@ func (wc *wasmCompiler) encodeNumBounds(bounds []resolvedBound) uint32 {
 }
 
 func (wc *wasmCompiler) encodeDomainPattern(pat *resolvedTextPattern) uint32 {
+	return wc.encodeDomainPatternWithOrder(pat, false)
+}
+
+func (wc *wasmCompiler) encodeDomainPatternWithOrder(pat *resolvedTextPattern, preserveOrder bool) uint32 {
 	if pat == nil {
 		buf := make([]byte, 4)
 		return wc.mod.allocStaticBytes(buf)
@@ -754,15 +758,16 @@ func (wc *wasmCompiler) encodeDomainPattern(pat *resolvedTextPattern) uint32 {
 			binary.LittleEndian.PutUint32(buf[off:off+4], 1)
 			rep := max(seg.repeat, 1)
 			binary.LittleEndian.PutUint32(buf[off+4:off+8], uint32(rep))
-			// Sort string literal alternatives longest-first so prefix alternatives don't shadow longer matches.
 			vars := make([]resolvedUnionVariant, len(seg.subVariants))
 			copy(vars, seg.subVariants)
-			sort.SliceStable(vars, func(a, b int) bool {
-				if vars[a].kind == variantStringLit && vars[b].kind == variantStringLit {
-					return len(vars[a].strVal) > len(vars[b].strVal)
-				}
-				return vars[a].kind < vars[b].kind
-			})
+			if !preserveOrder {
+				sort.SliceStable(vars, func(a, b int) bool {
+					if vars[a].kind == variantStringLit && vars[b].kind == variantStringLit {
+						return len(vars[a].strVal) > len(vars[b].strVal)
+					}
+					return vars[a].kind < vars[b].kind
+				})
+			}
 			altBuf := make([]byte, len(vars)*12)
 			for ai, sv := range vars {
 				aOff := ai * 12
@@ -773,7 +778,7 @@ func (wc *wasmCompiler) encodeDomainPattern(pat *resolvedTextPattern) uint32 {
 					binary.LittleEndian.PutUint32(altBuf[aOff+8:aOff+12], uint32(packed))
 				} else if sv.kind == variantTextPattern && sv.textPattern != nil {
 					binary.LittleEndian.PutUint32(altBuf[aOff:aOff+4], 1)
-					subPtr := wc.encodeDomainPattern(sv.textPattern)
+					subPtr := wc.encodeDomainPatternWithOrder(sv.textPattern, preserveOrder)
 					binary.LittleEndian.PutUint32(altBuf[aOff+4:aOff+8], subPtr)
 				}
 			}

@@ -1,0 +1,10 @@
+# expect: TypeError: Cannot mix runtime interpolation with def-pattern types in text:extract
+import text
+
+def Digit = "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9"
+
+to start
+    p = "a"
+    say text:extract "a0" "{p}{Digit}"
+end
+start

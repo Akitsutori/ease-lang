@@ -87,6 +87,7 @@ var builtinRegistry = map[string]builtinSpec{
 	"text_detect":    {Arity: 1, InternalHint: "text:detect", Capability: CapPure},
 	"text_decode":    {Arity: 2, InternalHint: "text:decode", Capability: CapPure},
 	"text_recover":   {Arity: 3, InternalHint: "text:recover", Capability: CapPure},
+	"text_extract":   {Arity: 2, InternalHint: "text:extract", Capability: CapPure},
 }
 
 func internalBuiltinHint(name string) (string, bool) {

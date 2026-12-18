@@ -14,3 +14,7 @@ end
 to recover raw encoding marker returns text
     -> text_recover raw encoding marker
 end
+
+to extract source pattern returns sequence of text
+    -> text_extract source pattern
+end

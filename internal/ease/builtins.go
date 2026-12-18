@@ -173,6 +173,8 @@ func (ev *Evaluator) callBuiltin(name string, args []Value, line, col int) (Valu
 		v, err = ev.execTextDecode(args, line, col)
 	case "text_recover":
 		v, err = ev.execTextRecover(args, line, col)
+	case "text_extract":
+		v, err = ev.execTextExtract(args, line, col)
 	case "synth_play":
 		v, err = ev.execSynthPlay(args, line, col)
 	case "synth_stop":

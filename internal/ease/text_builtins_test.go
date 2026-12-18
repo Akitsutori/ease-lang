@@ -3,8 +3,11 @@ package ease
 import (
 	"bytes"
 	"math"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"golang.org/x/text/encoding/charmap"
@@ -426,6 +429,209 @@ func FuzzTextDecodeRecover(f *testing.F) {
 			if !utf8.ValidString(rec) {
 				t.Fatalf("recover(%s) produced invalid UTF-8: %x", enc, rec)
 			}
+		}
+	})
+}
+
+func TestTextExtractBVAAndBLNS(t *testing.T) {
+	src := `
+import text
+import text as txt
+
+to find_years_order_independent s returns sequence of text
+	-> text:extract s "{FullYear}"
+end
+
+def Digit    = "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9"
+def Decade   = "0" | "1" | "2" | "3"
+def FullYear = "20{Decade: 1}{Digit: 1}"
+def P1       = "A" | "AB"
+def P2       = "AB" | "A"
+
+test "text:extract BVA, order-independence, tie-breaking, and BLNS"
+	# BVA: empty, 1-rune, start/end, adjacent, no word boundaries, >len, non-overlapping, 0 hits, multi-byte
+	expect text:extract "" "abc{Digit: 1}efg" is sequence of text
+	expect text:extract "x" "abc{Digit: 1}efg" is sequence of text
+	expect text:extract "abc3efg" "abc{Digit: 1}efg" is sequence "abc3efg"
+	expect text:extract "abc3efgabc7efg" "abc{Digit: 1}efg" is sequence "abc3efg", "abc7efg"
+	expect text:extract "x abc3efg y abc7efg z abc3efgh w abcXefg" "abc{Digit: 1}efg" is sequence "abc3efg", "abc7efg", "abc3efg"
+	expect text:extract "aaaa" "aa" is sequence "aa", "aa"
+	expect text:extract "äöü abc3efg 🚀 abc7efg" "abc{Digit: 1}efg" is sequence "abc3efg", "abc7efg"
+	expect txt:extract "2019-2026" "{FullYear}" is sequence "2019", "2026"
+	expect find_years_order_independent "x2019y2026z" is sequence "2019", "2026"
+	freq = (text:extract "2019 2026 2019" "{FullYear}") as bag
+	expect count freq "2019" is 2
+
+	# Ambiguous union tie-breaking (declaration order)
+	expect text:extract "AB" "{P1}" is sequence "A"
+	expect text:extract "AB" "{P2}" is sequence "AB"
+	expect text:extract "ABC" "{P1}C" is sequence "ABC"
+
+	# Interpolation vs raw string vs text variable
+	n = 7
+	expect text:extract 'abc7efg abc{n}efg' "abc{n}efg" is sequence "abc7efg"
+	expect text:extract 'abc7efg abc{n}efg' 'abc{n}efg' is sequence 'abc{n}efg'
+	pat = "aa"
+	expect text:extract "aaaa" pat is sequence "aa", "aa"
+
+	# BLNS: smart quotes, zero-width space, bidi, combining marks, emoji ZWJ, ANSI, near-matches
+	expect text:extract "“2026”" "\"{FullYear}\"" is sequence of text
+	expect text:extract "abc` + "\u200B" + `3efg" "abc{Digit: 1}efg" is sequence of text
+	expect text:extract "abc3ef abcXefg" "abc{Digit: 1}efg" is sequence of text
+	expect text:extract "👩🏽‍🚀 2026 ` + "\x1b" + `[31m 2019" "{FullYear}" is sequence "2026", "2019"
+end
+`
+	runEaseTestSource(t, src)
+}
+
+func TestTextExtractQualifiedModulePattern(t *testing.T) {
+	dir := t.TempDir()
+	modPath := filepath.Join(dir, "cal.ease")
+	modSrc := `def Digit = "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9"
+def Decade = "0" | "1" | "2" | "3"
+def FullYear = "20{Decade: 1}{Digit: 1}"
+`
+	if err := os.WriteFile(modPath, []byte(modSrc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mainPath := filepath.Join(dir, "main.ease")
+	mainSrc := `import text
+import "./cal.ease" as cal
+
+to start
+	hits = text:extract "log 2019 and 2026!" "{cal.FullYear}"
+	say join hits ","
+end
+start
+`
+	var out bytes.Buffer
+	if _, err := EvalProgramFromFile(mainSrc, mainPath, &out); err != nil {
+		t.Fatalf("EvalProgramFromFile failed: %v", err)
+	}
+	if strings.TrimSpace(out.String()) != "2019,2026" {
+		t.Fatalf("got %q, want %q", out.String(), "2019,2026")
+	}
+}
+
+func TestTextExtractNegativeAndRuntimeErrors(t *testing.T) {
+	staticErrs := []struct {
+		name string
+		src  string
+		want string
+	}{
+		{"bare_type", "import text\ndef D = \"0\" | \"1\"\nto start\n  say text:extract \"0\" D\nend\nstart\n", "TypeError"},
+		{"mixed_repeat", "import text\ndef D = \"0\" | \"1\"\nto start\n  p = \"a\"\n  say text:extract \"a0\" \"{p}{D: 1}\"\nend\nstart\n", "TypeError"},
+		{"mixed_slot", "import text\ndef D = \"0\" | \"1\"\nto start\n  p = \"a\"\n  say text:extract \"a0\" \"{p}{D}\"\nend\nstart\n", "TypeError"},
+		{"capture_as", "import text\ndef D = \"0\" | \"1\"\nto start\n  say text:extract \"0\" \"{x as D}\"\nend\nstart\n", "TypeError"},
+		{"capture_dots", "import text\nto start\n  say text:extract \"0\" \"{...}\"\nend\nstart\n", "SyntaxError"},
+		{"record_in_slot", "import text\ndef User\n  name = \"\"\nend\nto start\n  say text:extract \"a\" \"{User}\"\nend\nstart\n", "TypeError"},
+		{"number_in_slot", "import text\ndef Age = number >= 0\nto start\n  say text:extract \"1\" \"{Age}\"\nend\nstart\n", "TypeError"},
+		{"zero_width_pattern", "import text\ndef Opt = \"\" | \"a\"\nto start\n  say text:extract \"a\" \"{Opt: 1}\"\nend\nstart\n", "TypeError"},
+		{"bad_source_type", "import text\nto start\n  say text:extract 123 \"a\"\nend\nstart\n", "TypeError"},
+		{"internal_call", "to start\n  say text_extract \"a\" \"a\"\nend\nstart\n", "TypeError"},
+	}
+	for _, tc := range staticErrs {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := RunChecks(tc.src)
+			if err == nil {
+				t.Fatalf("expected %s, got nil", tc.want)
+			}
+			if !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("expected %s, got %v", tc.want, err)
+			}
+		})
+	}
+
+	// Empty literal, empty variable, & undefined interpolation variable -> RuntimeError
+	for _, src := range []string{
+		"import text\nto start\n  say text:extract \"abc\" \"\"\nend\nstart\n",
+		"import text\nto start\n  e = \"\"\n  say text:extract \"abc\" e\nend\nstart\n",
+		"import text\nto start\n  say text:extract \"0\" \"abc{n}efg\"\nend\nstart\n",
+	} {
+		var out bytes.Buffer
+		_, err := EvalProgram(src, &out)
+		if err == nil || !strings.Contains(err.Error(), "RuntimeError") {
+			t.Fatalf("expected RuntimeError for empty pattern, got %v", err)
+		}
+	}
+}
+
+func TestTextExtractAntiDoS(t *testing.T) {
+	pat := &resolvedTextPattern{
+		segs: []resolvedTextPatternSeg{
+			{isLiteral: true, literal: "abc"},
+			{isLiteral: false, repeat: 1, subVariants: []resolvedUnionVariant{{kind: variantStringLit, strVal: "3"}, {kind: variantStringLit, strVal: "7"}}},
+			{isLiteral: true, literal: "efg"},
+		},
+	}
+	// 20,000 near-matches without closing 'g' -> O(n), must finish well under 200ms
+	pathological := strings.Repeat("abc3ef", 20000)
+	start := time.Now()
+	seq, err := extractTextByPattern(pathological, pat, 1, 1, "")
+	elapsed := time.Since(start)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if seq.Len() != 0 {
+		t.Fatalf("expected 0 hits, got %d", seq.Len())
+	}
+	if elapsed > 200*time.Millisecond {
+		t.Fatalf("anti-DoS check too slow: %v", elapsed)
+	}
+}
+
+func FuzzTextExtract(f *testing.F) {
+	for _, s := range []string{
+		"",
+		"abc3efg",
+		"x abc3efg y abc7efg z abc3efgh w abcXefg",
+		"aaaa",
+		"äöü abc3efg 🚀 abc7efg",
+		strings.Repeat("abc3ef", 50),
+	} {
+		f.Add(s)
+	}
+	digits := make([]resolvedUnionVariant, 10)
+	for i := range 10 {
+		digits[i] = resolvedUnionVariant{kind: variantStringLit, strVal: string(rune('0' + i))}
+	}
+	pat := &resolvedTextPattern{
+		segs: []resolvedTextPatternSeg{
+			{isLiteral: true, literal: "abc"},
+			{isLiteral: false, repeat: 1, subVariants: digits},
+			{isLiteral: true, literal: "efg"},
+		},
+	}
+	f.Fuzz(func(t *testing.T, s string) {
+		seq, err := extractTextByPattern(s, pat, 1, 1, "")
+		if err != nil {
+			return
+		}
+		cursor := 0
+		for i := 0; i < seq.Len(); i++ {
+			hit := seq.At(i).(string)
+			if !matchTextPattern(hit, pat) {
+				t.Fatalf("hit %q does not satisfy pattern", hit)
+			}
+			idx := strings.Index(s[cursor:], hit)
+			if idx < 0 {
+				t.Fatalf("hit %q not found in remaining source at %d", hit, cursor)
+			}
+			cursor += idx + len(hit)
+		}
+
+		litSeq, litErr := extractTextByLiteral(s, "aa", 1, 1, "")
+		if litErr != nil {
+			return
+		}
+		cursor = 0
+		for i := 0; i < litSeq.Len(); i++ {
+			hit := litSeq.At(i).(string)
+			idx := strings.Index(s[cursor:], hit)
+			if idx < 0 {
+				t.Fatalf("literal hit %q not found at %d", hit, cursor)
+			}
+			cursor += idx + len(hit)
 		}
 	})
 }

@@ -483,3 +483,103 @@ func (ev *Evaluator) execTextRecover(args []Value, line, col int) (Value, error)
 	}
 	return decodePortableBytes(raw, encName, "text:recover", false, marker, line, col, ev.source)
 }
+
+func matchTextPatternPrefix(s string, pos int, pat *resolvedTextPattern) (int, bool) {
+	if pat == nil {
+		return 0, false
+	}
+	endPos := -1
+	matched := matchPatternThenContinue(s, pos, pat.segs, func(nextPos int) bool {
+		endPos = nextPos
+		return true
+	})
+	if !matched {
+		return 0, false
+	}
+	return endPos, true
+}
+
+func extractTextByPattern(src string, pat *resolvedTextPattern, line, col int, easeSrc string) (*SequenceValue, error) {
+	var hits []Value
+	for pos := 0; pos < len(src); {
+		if endPos, ok := matchTextPatternPrefix(src, pos, pat); ok {
+			if endPos <= pos {
+				return nil, newError(
+					"RuntimeError",
+					line,
+					col,
+					easeSrc,
+					"text:extract pattern matched empty text \"\"",
+					"Ensure every branch of the def pattern matches at least 1 character.",
+				)
+			}
+			if len(hits) >= maxListSize {
+				return nil, newError(
+					"RuntimeError",
+					line,
+					col,
+					easeSrc,
+					fmt.Sprintf("text:extract result exceeds sequence limit (%d elements)", maxListSize),
+					fmt.Sprintf("Keep extract results within %d elements.", maxListSize),
+				)
+			}
+			hits = append(hits, src[pos:endPos])
+			pos = endPos
+			continue
+		}
+		_, w := utf8.DecodeRuneInString(src[pos:])
+		if w <= 0 {
+			w = 1
+		}
+		pos += w
+	}
+	return NewSequence("text", hits...), nil
+}
+
+func extractTextByLiteral(src, needle string, line, col int, easeSrc string) (*SequenceValue, error) {
+	if needle == "" {
+		return nil, newError(
+			"RuntimeError",
+			line,
+			col,
+			easeSrc,
+			"text:extract pattern cannot be empty \"\"",
+			"Provide a non-empty search text or def-pattern.",
+		)
+	}
+	var hits []Value
+	for pos := 0; pos < len(src); {
+		idx := strings.Index(src[pos:], needle)
+		if idx < 0 {
+			break
+		}
+		if len(hits) >= maxListSize {
+			return nil, newError(
+				"RuntimeError",
+				line,
+				col,
+				easeSrc,
+				fmt.Sprintf("text:extract result exceeds sequence limit (%d elements)", maxListSize),
+				fmt.Sprintf("Keep extract results within %d elements.", maxListSize),
+			)
+		}
+		hits = append(hits, needle)
+		pos += idx + len(needle)
+	}
+	return NewSequence("text", hits...), nil
+}
+
+func (ev *Evaluator) execTextExtract(args []Value, line, col int) (Value, error) {
+	src, isSrcStr := args[0].(string)
+	if !isSrcStr {
+		return nil, newError("TypeError", line, col, ev.source, fmt.Sprintf("text:extract source must be text, got %s", TypeName(args[0])), "Pass a text value as the first argument to text:extract.")
+	}
+	if tp, isTP := args[1].(*TextPatternValue); isTP && tp != nil {
+		return extractTextByPattern(src, tp.Pattern, line, col, ev.source)
+	}
+	needle, isNeedleStr := args[1].(string)
+	if !isNeedleStr {
+		return nil, newError("TypeError", line, col, ev.source, fmt.Sprintf("text:extract pattern must be text, got %s", TypeName(args[1])), "Example: text:extract prose \"abc{Digit: 1}efg\" or text:extract prose \"needle\"")
+	}
+	return extractTextByLiteral(src, needle, line, col, ev.source)
+}

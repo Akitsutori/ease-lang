@@ -362,7 +362,7 @@ func isWasmBuiltinHandledStdFunc(modName, fnName string) bool {
 	case "system":
 		return fnName == "exit" || fnName == "run" || fnName == "remove" || fnName == "now" || fnName == "clock"
 	case "text":
-		return fnName == "detect" || fnName == "decode" || fnName == "recover"
+		return fnName == "detect" || fnName == "decode" || fnName == "recover" || fnName == "extract"
 	case "screen":
 		return fnName == "open" || fnName == "present" || fnName == "clear" || fnName == "draw" || fnName == "show"
 	case "random":
@@ -1192,6 +1192,19 @@ func (wc *wasmCompiler) walkScopedCastExpr(ex *CastExpr, env map[string]wasmType
 		wc.walkScopedExpr(ex.Fallback, env, onExpr)
 }
 
+func (wc *wasmCompiler) guessTextModuleParamType(e Expr, param string) bool {
+	ce, ok := e.(*CallExpr)
+	if !ok || wc.resolveStdModuleName(ce.Module) != "text" || ce.Callee != "extract" {
+		return false
+	}
+	for _, arg := range ce.Args {
+		if id, isId := arg.(*IdentExpr); isId && id.Name == param {
+			return true
+		}
+	}
+	return false
+}
+
 func (wc *wasmCompiler) guessParamType(fn *FuncDecl, param string) wasmTypeInfo {
 	// Check call sites across program (including caller local variable types and loop/match scopes) first.
 	var guessed wasmTypeInfo
@@ -1244,6 +1257,9 @@ func (wc *wasmCompiler) guessParamType(fn *FuncDecl, param string) wasmTypeInfo 
 				guessed = wasmTypeInfo{kind: wkText}
 				return
 			}
+		}
+		if wc.guessTextModuleParamType(e, param) {
+			guessed = wasmTypeInfo{kind: wkText}
 		}
 		if ce, ok := e.(*CallExpr); ok && ce.Module == "" {
 			switch ce.Callee {

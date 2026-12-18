@@ -338,8 +338,11 @@ func (wc *wasmCompiler) inferModuleCallTypeWithEnv(ex *CallExpr, env map[string]
 			}
 		}
 	case "text":
-		if ex.Callee == "detect" || ex.Callee == "decode" || ex.Callee == "recover" {
+		switch ex.Callee {
+		case "detect", "decode", "recover":
 			return wasmTypeInfo{kind: wkText}
+		case "extract":
+			return wasmTypeInfo{kind: wkList, name: "text", elemKind: wkText}
 		}
 	}
 	return wasmTypeInfo{kind: wkNum}
@@ -383,7 +386,7 @@ func (wc *wasmCompiler) inferBuiltinCallTypeWithEnv(ex *CallExpr, env map[string
 			return wc.inferExprTypeWithEnv(ex.Args[0], env, modPrefix)
 		}
 		return wasmTypeInfo{kind: wkText}
-	case "split":
+	case "split", "text_extract":
 		return wasmTypeInfo{kind: wkList, name: "text", elemKind: wkText}
 	case "range":
 		return wasmTypeInfo{kind: wkList, name: "number", elemKind: wkNum}

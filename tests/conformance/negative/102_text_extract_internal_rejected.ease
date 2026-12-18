@@ -1,0 +1,5 @@
+# expect: TypeError: Internal built-in "text_extract" cannot be called directly
+to start
+    say text_extract "abc" "a"
+end
+start

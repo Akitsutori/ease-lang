@@ -348,6 +348,28 @@ func (wc *wasmCompiler) emitTextModuleCall(c *wasmCodeBuf, ex *CallExpr) (bool, 
 		}
 		c.call(wc.rt.fnTextDecodeRecover)
 		return true, nil
+	case "extract":
+		if len(ex.Args) < 2 {
+			return false, nil
+		}
+		if err := wc.emitExpr(c, ex.Args[0], wasmTypeInfo{kind: wkText}); err != nil {
+			return true, err
+		}
+		if tp, isPat := ex.Args[1].(*TextPatternExpr); isPat {
+			modPrefix := ""
+			if wc.curFn != nil {
+				modPrefix = wc.curFn.modAlias
+			}
+			pat := wc.resolveWasmTextPattern(tp, "text:extract", modPrefix)
+			c.i32Const(int32(wc.encodeDomainPatternWithOrder(pat, true)))
+			c.call(wc.rt.fnTextExtractPat)
+			return true, nil
+		}
+		if err := wc.emitExpr(c, ex.Args[1], wasmTypeInfo{kind: wkText}); err != nil {
+			return true, err
+		}
+		c.call(wc.rt.fnTextExtractLit)
+		return true, nil
 	}
 	return false, nil
 }
@@ -469,6 +491,15 @@ func (wc *wasmCompiler) emitBuiltinCall(c *wasmCodeBuf, ex *CallExpr) (bool, err
 			return true, err
 		}
 		c.call(wc.rt.fnTextDecodeRecover)
+		return true, nil
+	case "text_extract":
+		if err := wc.emitExpr(c, ex.Args[0], wasmTypeInfo{kind: wkText}); err != nil {
+			return true, err
+		}
+		if err := wc.emitExpr(c, ex.Args[1], wasmTypeInfo{kind: wkText}); err != nil {
+			return true, err
+		}
+		c.call(wc.rt.fnTextExtractLit)
 		return true, nil
 	case "ask":
 		if err := wc.emitUnpackText(c, func() error {

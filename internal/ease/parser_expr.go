@@ -541,7 +541,13 @@ func (p *Parser) parseModuleCallPostfix(id *IdentExpr) (Expr, error) {
 			fmt.Sprintf("Check the 'to' functions exported by module %q.", id.Name),
 		)
 	}
-	args, err := p.parseCallArgs(fmt.Sprintf("%s:%s", id.Name, fnTok.Lexeme), arity)
+	var args []Expr
+	var err error
+	if p.stdModuleOrigNames[id.Name] == "text" && fnTok.Lexeme == "extract" && arity == 2 {
+		args, err = p.parseTextExtractArgs(fmt.Sprintf("%s:%s", id.Name, fnTok.Lexeme))
+	} else {
+		args, err = p.parseCallArgs(fmt.Sprintf("%s:%s", id.Name, fnTok.Lexeme), arity)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -1790,6 +1796,41 @@ func (p *Parser) parseMapEntries(out *MapExpr, mapTok Token, valType, keyType st
 	}
 	p.advance() // consume `end`
 	return nil
+}
+
+func (p *Parser) parseTextExtractArgs(callee string) ([]Expr, error) {
+	defer p.withFlags(func(f *parserFlags) {
+		f.disallowAs = true
+		f.inCallArg = true
+	})()
+	args := make([]Expr, 0, 2)
+	for i := range 2 {
+		if p.isCallArgBoundary() {
+			cur := p.current()
+			return nil, newError(
+				"SyntaxError",
+				cur.Line,
+				cur.Col,
+				p.source,
+				fmt.Sprintf("Function '%s' expects 2 argument(s), got %d", callee, i),
+				fmt.Sprintf("Provide 2 argument(s) for '%s', or wrap compound arguments in (...).", callee),
+			)
+		}
+		if i == 1 && p.check(TOK_INTERP_STRING) {
+			arg, _, err := p.parseDefInterpOrPattern()
+			if err != nil {
+				return nil, err
+			}
+			args = append(args, arg)
+			continue
+		}
+		arg, err := p.parseUnary()
+		if err != nil {
+			return nil, err
+		}
+		args = append(args, arg)
+	}
+	return args, nil
 }
 
 func (p *Parser) parseCallArgs(callee string, arity int) ([]Expr, error) {

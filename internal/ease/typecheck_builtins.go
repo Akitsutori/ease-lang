@@ -187,6 +187,184 @@ func (v *typeValidator) checkTextArg(fnName, paramName string, arg Expr, line, c
 	return nil
 }
 
+func textPatternCanMatchEmpty(pat *resolvedTextPattern) bool {
+	if pat == nil {
+		return false
+	}
+	for _, seg := range pat.segs {
+		if seg.isLiteral {
+			if seg.literal != "" {
+				return false
+			}
+			continue
+		}
+		if seg.repeat > 0 && !unionVariantsCanMatchEmpty(seg.subVariants) {
+			return false
+		}
+	}
+	return true
+}
+
+func unionVariantsCanMatchEmpty(variants []resolvedUnionVariant) bool {
+	for _, vr := range variants {
+		switch vr.kind {
+		case variantStringLit:
+			if vr.strVal == "" {
+				return true
+			}
+		case variantTextPattern:
+			if textPatternCanMatchEmpty(vr.textPattern) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (v *typeValidator) lookupDefOrUnionName(ex Expr) (label string, isKnown bool, isNonText bool) {
+	switch t := ex.(type) {
+	case *IdentExpr:
+		if v.defs[t.Name] != nil {
+			return t.Name, true, true
+		}
+		if u := v.unions[t.Name]; u != nil {
+			return t.Name, true, v.isNonTextUnion(u)
+		}
+	case *FieldExpr:
+		if id, ok := t.Target.(*IdentExpr); ok {
+			if mod, isMod := v.modules[id.Name]; isMod {
+				if mod.defs[t.Field] != nil {
+					return id.Name + "." + t.Field, true, true
+				}
+				if u := mod.unions[t.Field]; u != nil {
+					return id.Name + "." + t.Field, true, v.isNonTextUnion(u)
+				}
+			}
+		}
+	}
+	return "", false, false
+}
+
+func (v *typeValidator) isNonTextUnion(u *UnionDecl) bool {
+	if u == nil || len(u.Variants) == 0 {
+		return false
+	}
+	for _, vr := range u.Variants {
+		switch vr.(type) {
+		case *NumberConstraintExpr, *NumberExpr:
+			return true
+		}
+	}
+	return false
+}
+
+func (v *typeValidator) validateExtractTextPattern(patExpr *TextPatternExpr, line, col int) error {
+	variants, err := v.expandUnionVariantExpr(patExpr, &UnionDecl{Name: "text:extract"}, "", make(map[string]bool))
+	if err != nil {
+		return err
+	}
+	if unionVariantsCanMatchEmpty(variants) {
+		return newError(
+			"TypeError",
+			line,
+			col,
+			v.source,
+			"text:extract pattern can match empty text \"\"",
+			"Ensure every branch of the def pattern matches at least 1 character.",
+		)
+	}
+	return nil
+}
+
+func (v *typeValidator) normalizeExtractArg(ex *CallExpr) error {
+	arg := ex.Args[1]
+	if patExpr, isPat := arg.(*TextPatternExpr); isPat {
+		return v.validateExtractTextPattern(patExpr, ex.Line, ex.Col)
+	}
+	if name, isKnown, _ := v.lookupDefOrUnionName(arg); isKnown {
+		return newError(
+			"TypeError",
+			ex.Line,
+			ex.Col,
+			v.source,
+			fmt.Sprintf("text:extract pattern must be text, got type %q", name),
+			fmt.Sprintf("Wrap the type in a pattern string: text:extract ... \"{%s}\"", name),
+		)
+	}
+	interp, isInterp := arg.(*InterpStringExpr)
+	if !isInterp {
+		return v.checkTextArg("extract", "pattern", arg, ex.Line, ex.Col)
+	}
+	return v.classifyExtractInterp(ex, interp)
+}
+
+func (v *typeValidator) classifyExtractInterp(ex *CallExpr, interp *InterpStringExpr) error {
+	hasDefSlot := false
+	hasRuntime := false
+	segs := make([]TextPatternSegment, 0, len(interp.Parts))
+	var rawB strings.Builder
+
+	for _, part := range interp.Parts {
+		if !part.IsExpr {
+			rawB.WriteString(part.Text)
+			if part.Text != "" {
+				segs = append(segs, TextPatternSegment{Line: interp.Line, Col: interp.Col, IsExpr: false, Literal: part.Text})
+			}
+			continue
+		}
+		if _, isCast := part.Expr.(*CastExpr); isCast {
+			return newError(
+				"TypeError",
+				interp.Line,
+				interp.Col,
+				v.source,
+				"Captures like '{d as Digit}' are not allowed in text:extract",
+				"Use text:extract with '{Digit}' or '{Digit: 1}', then bind captures in 'match'.",
+			)
+		}
+		name, isKnown, isNonText := v.lookupDefOrUnionName(part.Expr)
+		if isKnown {
+			if isNonText {
+				return newError(
+					"TypeError",
+					interp.Line,
+					interp.Col,
+					v.source,
+					fmt.Sprintf("text:extract slot %q must be a text def-pattern or text union, not %s", name, name),
+					"Use a text pattern or closed text union in text:extract.",
+				)
+			}
+			hasDefSlot = true
+			rawB.WriteByte('{')
+			rawB.WriteString(name)
+			rawB.WriteByte('}')
+			segs = append(segs, TextPatternSegment{Line: interp.Line, Col: interp.Col, IsExpr: true, TypeRef: part.Expr, Repeat: 1})
+			continue
+		}
+		hasRuntime = true
+	}
+
+	if hasDefSlot && hasRuntime {
+		return newError(
+			"TypeError",
+			interp.Line,
+			interp.Col,
+			v.source,
+			"Cannot mix runtime interpolation with def-pattern types in text:extract",
+			"Use either only def-pattern slots (e.g. \"abc{Digit: 1}efg\") or only runtime text interpolation.",
+		)
+	}
+	if !hasDefSlot {
+		return nil
+	}
+	patExpr := &TextPatternExpr{Line: interp.Line, Col: interp.Col, Raw: rawB.String(), Segments: segs}
+	if err := v.validateExtractTextPattern(patExpr, ex.Line, ex.Col); err != nil {
+		return err
+	}
+	ex.Args[1] = patExpr
+	return nil
+}
+
 func (v *typeValidator) checkTextModuleCall(ex *CallExpr) error {
 	if len(ex.Args) < 1 {
 		return nil
@@ -212,6 +390,13 @@ func (v *typeValidator) checkTextModuleCall(ex *CallExpr) error {
 		}
 		if len(ex.Args) >= 3 {
 			return v.checkTextArg("recover", "marker", ex.Args[2], ex.Line, ex.Col)
+		}
+	case "extract":
+		if err := v.checkTextArg("extract", "source", ex.Args[0], ex.Line, ex.Col); err != nil {
+			return err
+		}
+		if len(ex.Args) >= 2 {
+			return v.normalizeExtractArg(ex)
 		}
 	}
 	return nil
@@ -871,6 +1056,8 @@ func (v *typeValidator) inferModuleCallTypeState(ex *CallExpr) varTypeState {
 			return varTypeState{unionName: ex.Module + ".encoding_kind"}
 		case "decode", "recover":
 			return varTypeState{exactNonRecord: true, exactBaseType: "text"}
+		case "extract":
+			return varTypeState{containerKind: "sequence", listElemType: "text"}
 		}
 	case "":
 		return v.inferUserFuncCallState(ex.Module, mod.funcs[ex.Callee], ex.Args)
@@ -891,7 +1078,7 @@ func (v *typeValidator) inferUserFuncCallState(modName string, fn *FuncDecl, arg
 
 func (v *typeValidator) inferBuiltinCallTypeState(ex *CallExpr) varTypeState {
 	switch ex.Callee {
-	case "sys_args", "split":
+	case "sys_args", "split", "text_extract":
 		return varTypeState{listElemType: "text"}
 	case "sys_env":
 		return varTypeState{containerKind: "map", mapKeyType: "text", listElemType: "text"}

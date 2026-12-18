@@ -1,8 +1,17 @@
-# Ease by Example: Load -> Detect -> Decode / Recover (`std/text`)
-# Goal: Inspect raw bytes, decode strictly by explicit dictionary, or recover
-# damaged sequences with an explicit marker — zero silent guessing.
+# Ease by Example: Load -> Decode -> Extract -> Transform (LDET)
+# Goal: Inspect raw bytes, decode strictly by explicit dictionary, extract
+# matching spans linearly, and transform them into typed records via `match`.
 
 import text
+
+def Decade   = "0" | "1" | "2" | "3"
+def Digit    = "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9"
+def FullYear = "20{Decade: 1}{Digit: 1}"
+
+def ReleaseEntry
+    year  = FullYear
+    title = ""
+end
 
 to describe_encoding raw returns text
     enc = text:detect raw
@@ -41,6 +50,11 @@ to start
     with_bad_header = sequence 255, 254, 79, 75
     payload = slice with_bad_header 3 (size with_bad_header)
     say "sliced: {text:decode payload "utf-8"}"
+
+    # 6. Extract + Transform (E -> T): extract "[YYYY] <title>" spans, then parse via match
+    log = "[2019] Launch; port [8080] ignored; [2026] EASE"
+    hits = text:extract log "[{FullYear}] "
+    say "extracted years: {hits}"
 end
 
 start
@@ -73,4 +87,22 @@ test "text L -> D cheat sheet"
 
     enc = text:detect (sequence 228)
     expect enc is text.encoding_kind
+
+    # Extract + Transform (LDET finale)
+    log = "[2019] Launch, [8080] Port, [2026] EASE"
+    year_tags = text:extract log "[{FullYear}]"
+    expect year_tags is sequence "[2019]", "[2026]"
+
+    # Vectorized match transforms extracted strings into typed records
+    parsed = match year_tags
+        "[{y as FullYear}]" -> ReleaseEntry with year = y, title = "release"
+        else -> ReleaseEntry with year = "2000", title = "skip"
+    end
+    expect size parsed is 2
+    expect (first parsed).year is "2019"
+    expect (last parsed).year is "2026"
+
+    # Strict codepoint matching: smart quotes do NOT match ASCII quotes
+    smart = "see “2026” and \"2026\""
+    expect text:extract smart "\"{FullYear}\"" is sequence "\"2026\""
 end

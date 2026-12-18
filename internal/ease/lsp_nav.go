@@ -21,7 +21,7 @@ var stdModuleDocs = map[string]string{
 	"random":  "Standard `random` module: goroutine-safe randomness (`random:roll`, `random:pick`, `random:shuffle`).",
 	"synth":   "Standard `synth` module: retro chiptune waveform synthesizer (`synth.melody`, `synth.wave_kind`, `synth:play`).",
 	"system":  "Standard `system` module: CLI arguments (`system.arguments`), environment (`system.environment`), subprocesses (`system:run`, `system.command`), file removal (`system:remove`), and termination (`system:exit`).",
-	"text":    "Standard `text` module: deterministic byte-level encoding detection (`text.encoding_kind`, `text:detect`), strict decoding (`text:decode`), and explicit recovery (`text:recover`).",
+	"text":    "Standard `text` module: deterministic byte-level encoding detection (`text.encoding_kind`, `text:detect`), strict decoding (`text:decode`), explicit recovery (`text:recover`), and linear extraction (`text:extract`).",
 }
 
 func splitLinesNormalized(src string) []string {
@@ -1006,6 +1006,9 @@ func lspInferModuleCallType(ex *CallExpr, sc *lspScopeInfo) string {
 		}
 		if ex.Callee == "decode" || ex.Callee == "recover" {
 			return "text"
+		}
+		if ex.Callee == "extract" {
+			return "sequence<text>"
 		}
 	}
 	if imp.ModuleProg == nil {

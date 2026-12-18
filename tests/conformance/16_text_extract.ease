@@ -1,0 +1,50 @@
+# wasm-parity
+# Conformance 16: std/text extract & full LDET pipeline (Go = Node WASM = wasm-exe)
+
+import text
+import text as txt
+
+to find_years_late s returns sequence of text
+    -> text:extract s "{FullYear}"
+end
+
+def Digit    = "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9"
+def Decade   = "0" | "1" | "2" | "3"
+def AbcDigit = "abc{Digit: 1}efg"
+def FullYear = "20{Decade: 1}{Digit: 1}"
+def P1       = "A" | "AB"
+def P2       = "AB" | "A"
+
+to start
+    # Full LDET: bytes -> decode (windows-1252) -> extract -> match & as bag
+    raw = sequence 91, 50, 48, 49, 57, 93, 32, 228, 32, 91, 50, 48, 50, 54, 93, 32, 91, 50, 48, 49, 57, 93
+    decoded = text:decode raw "windows-1252"
+    tags = txt:extract decoded "[{FullYear}]"
+    years = match tags
+        "[{y as FullYear}]" -> y
+        else -> "2000"
+    end
+    say "{join years ","}|{count years "2019"}"
+    say join (text:extract "x abc3efg y abc7efg z abc3efgh w abcXefg" "abc{Digit: 1}efg") ","
+    say join (text:extract "AB" "{P1}") ","
+    say join (text:extract "AB" "{P2}") ","
+    say join (text:extract "ABC" "{P1}C") ","
+end
+
+start
+
+test "text:extract conformance"
+    expect text:extract "" "abc{Digit: 1}efg" is sequence of text
+    expect text:extract "x abc3efg y abc7efg z abc3efgh w abcXefg" "abc{Digit: 1}efg" is sequence "abc3efg", "abc7efg", "abc3efg"
+    expect text:extract "abc3efgabc7efg" "abc{Digit: 1}efg" is sequence "abc3efg", "abc7efg"
+    expect text:extract "äöü abc3efg 🚀 abc7efg" "abc{Digit: 1}efg" is sequence "abc3efg", "abc7efg"
+    expect text:extract "aaaa" "aa" is sequence "aa", "aa"
+    expect find_years_late "a2019b2026c" is sequence "2019", "2026"
+    expect text:extract "AB" "{P1}" is sequence "A"
+    expect text:extract "AB" "{P2}" is sequence "AB"
+    expect text:extract "ABC" "{P1}C" is sequence "ABC"
+
+    n = 7
+    expect text:extract 'abc7efg abc{n}efg' "abc{n}efg" is sequence "abc7efg"
+    expect text:extract 'abc7efg abc{n}efg' 'abc{n}efg' is sequence 'abc{n}efg'
+end

@@ -523,6 +523,24 @@ func (ev *Evaluator) evalFieldExpr(e *FieldExpr, env *Env) (Value, error) {
 }
 
 func (ev *Evaluator) evalCallExpr(e *CallExpr, env *Env) (Value, error) {
+	if e.Module != "" && e.Callee == "extract" && len(e.Args) == 2 {
+		if patExpr, isPat := e.Args[1].(*TextPatternExpr); isPat {
+			srcVal, err := ev.EvalExpr(e.Args[0], env)
+			if err != nil {
+				return nil, err
+			}
+			src, isStr := srcVal.(string)
+			if !isStr {
+				return nil, newError("TypeError", e.Line, e.Col, ev.source, fmt.Sprintf("text:extract source must be text, got %s", TypeName(srcVal)), "Pass a text value as the first argument to text:extract.")
+			}
+			tpVal, err := ev.evalTextPatternExpr(patExpr, env)
+			if err != nil {
+				return nil, err
+			}
+			tp, _ := tpVal.(*TextPatternValue)
+			return extractTextByPattern(src, tp.Pattern, e.Line, e.Col, ev.source)
+		}
+	}
 	args := make([]Value, len(e.Args))
 	for i, a := range e.Args {
 		v, err := ev.EvalExpr(a, env)
