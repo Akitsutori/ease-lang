@@ -4,13 +4,13 @@ import network
 # `network:serve_http` pushes each incoming HTTP request into `requests`;
 # `spawn` handles each request concurrently and `close requests` shuts down the listener.
 
-def server_status
+def ServerStatus
     service = "ease-http"
     status  = "healthy"
     layer   = 7
 end
 
-def http_reply
+def HttpReply
     kind   = "text"
     status = 200
     body   = ""
@@ -18,13 +18,13 @@ end
 
 to handle_http req
     res = match "{req.method} {req.path}"
-        "GET /"             -> http_reply with body = "Welcome to Ease HTTP!"
-        "GET /health"       -> http_reply with kind = "json"
-        "GET /hello/{name}" -> http_reply with body = "Hello, {name}!"
-        else                -> http_reply with status = 404, body = "Not Found"
+        "GET /"             -> HttpReply with body = "Welcome to Ease HTTP!"
+        "GET /health"       -> HttpReply with kind = "json"
+        "GET /hello/{name}" -> HttpReply with body = "Hello, {name}!"
+        else                -> HttpReply with status = 404, body = "Not Found"
     end
     if res.kind is "json"
-        network:reply_json req res.status (server_status)
+        network:reply_json req res.status (ServerStatus)
     else
         network:reply_text req res.status res.body
     end
@@ -47,7 +47,7 @@ test "concurrent HTTP routes respond cleanly via inbox on ephemeral port"
     replies = swarm over routes -> network:fetch client it
 
     expect first replies is "Welcome to Ease HTTP!"
-    expect get replies 2 is (server_status as json)
+    expect get replies 2 is (ServerStatus as json)
     expect get replies 3 is "Hello, Ada!"
     expect get replies 4 is ""
 

@@ -6,9 +6,9 @@
 #   3. Internes Bauen:     <def> with ... (Default-Werte aus def werden hier genutzt)
 #   4. Atomare Textform:   as text & "{expr}" nur für text und number
 
-def ticket = "vip" | "standard" | "none"
+def Ticket = "vip" | "standard" | "none"
 
-def api_user
+def ApiUser
     id   = 0
     name = "Gast"
     role = "member" | "admin"
@@ -21,11 +21,11 @@ end
 test "Explizites JSON-Parsing & striktes as (Ausgang A: gültige Daten)"
     raw_ok = "42" as number
     num_as_text = 123 as text
-    vip_ticket = "vip" as ticket
+    vip_ticket = "vip" as Ticket
 
     parsed_map = '{"id": 7, "name": "Aria", "role": "admin", "ignored": true}' as json
-    valid_user = parsed_map as api_user
-    default_user = api_user with id = 9, role = "member"
+    valid_user = parsed_map as ApiUser
+    default_user = ApiUser with id = 9, role = "member"
 
     expect raw_ok is number
     expect raw_ok + 8 is 50
@@ -40,7 +40,7 @@ test "Explizites JSON-Parsing & striktes as (Ausgang A: gültige Daten)"
     # Zweistufiger Weg: as json -> as api_user
     expect type parsed_map is "map"
     expect parsed_map.id is 7
-    expect valid_user is api_user
+    expect valid_user is ApiUser
     expect valid_user.id is 7
     expect valid_user.name is "Aria"
     expect valid_user.role is "admin"
@@ -48,26 +48,26 @@ test "Explizites JSON-Parsing & striktes as (Ausgang A: gültige Daten)"
     # Expliziter Roundtrip: as json -> as json -> as api_user
     json_out = valid_user as json
     parsed_out = json_out as json
-    roundtrip = parsed_out as api_user
-    expect roundtrip is api_user
+    roundtrip = parsed_out as ApiUser
+    expect roundtrip is ApiUser
     expect roundtrip.id is 7
     expect roundtrip.name is "Aria"
 end
 
 test "Striktes as, Pflichtfelder & atomare Textgrenze (Ausgang B: Fehlerabbruch)"
-    expect ("gold" as ticket or "none") is "none"
-    expect not ("gold" is ticket)
+    expect ("gold" as Ticket or "none") is "none"
+    expect not ("gold" is Ticket)
 
     # Fallbacks und Typpraedikate fuer ungueltige Eingaben
     expect ("42" as number or -1) is 42
     expect ("abc" as number or -1) is -1
     expect ("" as number or 0) is 0
-    expect not ("admin2" is api_user)
+    expect not ("admin2" is ApiUser)
 
     # Symmetrie: strukturierte Werte nicht in `as text` oder `{...}` Interpolation
     parsed_map = '{"id": 7, "name": "Aria", "role": "admin"}' as json
-    valid_user = parsed_map as api_user
-    expect valid_user is api_user
+    valid_user = parsed_map as ApiUser
+    expect valid_user is ApiUser
     expect valid_user.role is "admin"
     expect (sequence 1, 2) as text is sequence "1", "2"
 end

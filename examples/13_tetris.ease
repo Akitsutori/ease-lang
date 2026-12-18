@@ -3,12 +3,12 @@ import random
 import synth
 
 # Arcade Tetris in pure Ease — Grid-Algebra edition (native desktop & browser WASM).
-def pos_status = "valid" | "blocked"
-def hit_state = "hit" | "none"
-def game_status = "playing" | "paused" | "over"
-def audio_mode = "on" | "muted"
-def player_action = "none" | "left" | "right" | "rotate" | "soft_drop" | "drop" | "pause" | "mute" | "restart"
-def sound_event = "none" | "rotated" | "locked" | "line" | "tetris" | "over"
+def PosStatus = "valid" | "blocked"
+def HitState = "hit" | "none"
+def GameStatus = "playing" | "paused" | "over"
+def AudioMode = "on" | "muted"
+def PlayerAction = "none" | "left" | "right" | "rotate" | "soft_drop" | "drop" | "pause" | "mute" | "restart"
+def SoundEvent = "none" | "rotated" | "locked" | "line" | "tetris" | "over"
 
 def piece_colors = sequence "#06b6d4", "#eab308", "#a855f7", "#22c55e", "#ef4444", "#3b82f6", "#f97316"
 
@@ -54,7 +54,7 @@ def shape_L = grid 3 3 of number with
     0, 0, 0
 end
 
-def tetris_world
+def TetrisWorld
     well       = grid 10 20 of number
     shape      = grid 3 3 of number
     next_shape = grid 3 3 of number
@@ -65,9 +65,9 @@ def tetris_world
     level      = 1
     grav_cd    = 0
     move_cd    = 0
-    status     = game_status
-    audio      = audio_mode
-    last_event = sound_event
+    status     = GameStatus
+    audio      = AudioMode
+    last_event = SoundEvent
 end
 
 def korobeiniki_part_a = "E5/4 B4/8 C5/8 D5/4 C5/8 B4/8 A4/4 A4/8 C5/8 E5/4 D5/8 C5/8 B4/4 B4/8 C5/8 D5/4 E5/4 C5/4 A4/4 A4/2 REST/8 D5/4 F5/8 A5/4 G5/8 F5/8 E5/4 REST/8 C5/8 E5/4 D5/8 C5/8 B4/4 B4/8 C5/8 D5/4 E5/4 C5/4 A4/4 A4/2"
@@ -93,17 +93,17 @@ to spawn_px shape returns number
     -> floor ((10 - shape.x) / 2)
 end
 
-to key_hit held_keys prev k returns hit_state
+to key_hit held_keys prev k returns HitState
     if contains held_keys k and not (contains prev k) -> "hit"
     -> "none"
 end
 
-to toggle_status s returns game_status
+to toggle_status s returns GameStatus
     if s is "playing" -> "paused"
     -> "playing"
 end
 
-to toggle_audio a returns audio_mode
+to toggle_audio a returns AudioMode
     if a is "on" -> "muted"
     -> "on"
 end
@@ -119,7 +119,7 @@ to rotate_shape shape returns grid of number
     -> rot
 end
 
-to valid_pos well shape px py returns pos_status
+to valid_pos well shape px py returns PosStatus
     layer = project_piece well shape px py
     if sum layer < sum shape -> "blocked"
     if any (well * layer) where it.value > 0 -> "blocked"
@@ -147,10 +147,10 @@ to clear_full_lines well returns grid of number
     -> out
 end
 
-to init_world audio returns tetris_world
+to init_world audio returns TetrisWorld
     s1 = pick_shape
     s2 = pick_shape
-    -> tetris_world with
+    -> TetrisWorld with
         well = grid 10 20 of number
         shape = s1
         next_shape = s2
@@ -162,7 +162,7 @@ to init_world audio returns tetris_world
     end
 end
 
-to read_action held_keys prev_keys move_cd tick returns player_action
+to read_action held_keys prev_keys move_cd tick returns PlayerAction
     if key_hit held_keys prev_keys "r" is "hit" -> "restart"
     if key_hit held_keys prev_keys "m" is "hit" -> "mute"
     if key_hit held_keys prev_keys "p" is "hit" -> "pause"
@@ -174,18 +174,18 @@ to read_action held_keys prev_keys move_cd tick returns player_action
     -> "none"
 end
 
-to tick_move_cd held_keys w returns tetris_world
+to tick_move_cd held_keys w returns TetrisWorld
     if not (contains held_keys "left" or contains held_keys "a" or contains held_keys "right" or contains held_keys "d") -> w with move_cd = 0
     if w.move_cd > 0 -> w with move_cd = w.move_cd - 1
     -> w
 end
 
-to shift_piece w dx returns tetris_world
+to shift_piece w dx returns TetrisWorld
     if valid_pos w.well w.shape (w.px + dx) w.py is "blocked" -> w with move_cd = 7
     -> w with px = w.px + dx, move_cd = 7
 end
 
-to rotate_piece w returns tetris_world
+to rotate_piece w returns TetrisWorld
     if w.shape.x is 2 -> w
     rot = rotate_shape w.shape
     kx = sequence 0, -1, 1, -2, 2, 0
@@ -205,13 +205,13 @@ to rotate_piece w returns tetris_world
     -> w
 end
 
-to lock_and_spawn w drop_py bonus returns tetris_world
+to lock_and_spawn w drop_py bonus returns TetrisWorld
     merged = w.well + (project_piece w.well w.shape w.px drop_py)
     after = clear_full_lines merged
     cleared = round (((count after 0) - (count merged 0)) / 10)
     nl = w.lines + cleared
     pts = bonus + ((get (sequence 0, 100, 300, 500, 800) (cleared + 1)) * w.level)
-    evt = (get (sequence "locked", "line", "line", "line", "tetris") (cleared + 1)) as sound_event
+    evt = (get (sequence "locked", "line", "line", "line", "tetris") (cleared + 1)) as SoundEvent
     nxt = w.next_shape
     npx = spawn_px nxt
     lvl = 1 + (floor (nl / 10))
@@ -242,13 +242,13 @@ to lock_and_spawn w drop_py bonus returns tetris_world
     end
 end
 
-to hard_drop w returns tetris_world
+to hard_drop w returns TetrisWorld
     drop_py = ghost_py w
     bonus = (drop_py - w.py) * 2
     -> lock_and_spawn w drop_py bonus
 end
 
-to step_fall w soft_pts returns tetris_world
+to step_fall w soft_pts returns TetrisWorld
     if valid_pos w.well w.shape w.px (w.py + 1) is "valid"
         -> w with
             py = w.py + 1
@@ -259,7 +259,7 @@ to step_fall w soft_pts returns tetris_world
     -> lock_and_spawn w w.py 0
 end
 
-to handle_action w action returns tetris_world
+to handle_action w action returns TetrisWorld
     if action is "restart" -> init_world w.audio
     if action is "mute" -> w with audio = toggle_audio w.audio
     if action is "pause" and w.status is not "over" -> w with status = toggle_status w.status
@@ -272,7 +272,7 @@ to handle_action w action returns tetris_world
     -> w
 end
 
-to step_gravity w returns tetris_world
+to step_gravity w returns TetrisWorld
     if w.status is not "playing" or w.last_event is "locked" or w.last_event is "line" or w.last_event is "tetris" -> w
     if (w.grav_cd + 1) < (max 6 (48 - ((w.level - 1) * 4))) -> w with grav_cd = w.grav_cd + 1
     -> step_fall w 0
@@ -363,7 +363,7 @@ end
 
 to run_tetris
     win = screen.screen with width = 520, height = 660, title = "Ease Tetris", fps = 60
-    w = init_world ("on" as audio_mode)
+    w = init_world ("on" as AudioMode)
     prev_keys = sequence of text
     synth:play korobeiniki_bgm
     loop
@@ -384,7 +384,7 @@ end
 
 test "tetris grid algebra: matrix rotation, wall-kick, hadamard collision and line clear"
     r1 = rotate_shape shape_T
-    w0 = tetris_world with
+    w0 = TetrisWorld with
         well = grid 10 20 of number
         shape = r1
         next_shape = shape_T

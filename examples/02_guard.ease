@@ -1,4 +1,4 @@
-def ticket = "vip" | "standard" | "none"
+def Ticket = "vip" | "standard" | "none"
 
 to check_access age pass returns text
     if age < 18       -> "Abgelehnt: zu jung"

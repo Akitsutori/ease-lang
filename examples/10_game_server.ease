@@ -5,38 +5,38 @@ import network
 #   ease serve examples/10_game_server.ease --watch --debug
 # Then edit `to step_world state ev` (or `chat_prefix`) and save: live state inside `run_world` stays intact.
 
-def event_kind = "move" | "chat" | "status"
-def reply_target = "none" | network.http_request
+def EventKind = "move" | "chat" | "status"
+def ReplyTarget = "none" | network.http_request
 
-def room_event
-    kind    = event_kind
+def RoomEvent
+    kind    = EventKind
     player  = "guest"
     x       = 0
     y       = 0
     body    = ""
-    reply   = reply_target
+    reply   = ReplyTarget
 end
 
-def player_pos
+def PlayerPos
     x = 0
     y = 0
 end
 
-def world_state
+def WorldState
     moves       = 0
     messages    = 0
-    players     = map of player_pos by text
+    players     = map of PlayerPos by text
     last_player = ""
     last_chat   = ""
 end
 
-to set_player_pos players name px py returns map of player_pos by text
-    pos = player_pos with x = px, y = py
+to set_player_pos players name px py returns map of PlayerPos by text
+    pos = PlayerPos with x = px, y = py
     if contains players name -> update players name pos
     -> insert players name pos
 end
 
-to step_world state ev returns world_state
+to step_world state ev returns WorldState
     if ev.kind is "status" -> state
     if ev.kind is "move" -> state with
         moves = state.moves + 1
@@ -50,8 +50,8 @@ to step_world state ev returns world_state
     end
 end
 
-to run_world world returns world_state
-    state = world_state
+to run_world world returns WorldState
+    state = WorldState
     take world
         state = step_world state it
         reply_target_val = it.reply
@@ -69,10 +69,10 @@ to route_http req world
         else          -> "not_found"
     end
     if action is "status"
-        put world (room_event with kind = "status", reply = req)
+        put world (RoomEvent with kind = "status", reply = req)
     else
         if action is "chat"
-            put world (room_event with kind = "chat", player = "http", body = req.body, reply = req)
+            put world (RoomEvent with kind = "chat", player = "http", body = req.body, reply = req)
         else
             network:reply_text req 404 "Not Found"
         end
@@ -85,7 +85,7 @@ to accept_http http_reqs world
     end
 end
 
-def tcp_action
+def TcpAction
     kind = "quit" | "move" | "chat" | "err"
     x    = 0
     y    = 0
@@ -96,19 +96,19 @@ to handle_tcp_client client world
     network:tcp_send client "WELCOME TO ROOM 1\n"
     take client.lines
         act = match it
-            "QUIT"                         -> tcp_action with kind = "quit"
-            "MOVE {x as number} {y as number}" -> tcp_action with kind = "move", x = x, y = y
-            "CHAT {msg}"                   -> tcp_action with kind = "chat", body = msg
-            else                           -> tcp_action with kind = "err"
+            "QUIT"                         -> TcpAction with kind = "quit"
+            "MOVE {x as number} {y as number}" -> TcpAction with kind = "move", x = x, y = y
+            "CHAT {msg}"                   -> TcpAction with kind = "chat", body = msg
+            else                           -> TcpAction with kind = "err"
         end
         if act.kind is "quit"
             close client.lines
         else
             if act.kind is "move"
-                put world (room_event with kind = "move", player = client.remote, x = act.x, y = act.y, reply = "none")
+                put world (RoomEvent with kind = "move", player = client.remote, x = act.x, y = act.y, reply = "none")
             else
                 if act.kind is "chat"
-                    put world (room_event with kind = "chat", player = client.remote, body = act.body, reply = "none")
+                    put world (RoomEvent with kind = "chat", player = client.remote, body = act.body, reply = "none")
                 else
                     network:tcp_send client "ERR: use MOVE x y | CHAT msg | QUIT\n"
                 end
@@ -144,7 +144,7 @@ to start_game_server world http_reqs tcp_clients http_port tcp_port
 end
 
 test "game server handles parallel HTTP chat/status and TCP inbox cleanly"
-    world       = inbox of room_event
+    world       = inbox of RoomEvent
     http_reqs   = inbox of network.http_request
     tcp_clients = inbox of network.tcp_client
 
@@ -158,14 +158,14 @@ test "game server handles parallel HTTP chat/status and TCP inbox cleanly"
     spawn accept_tcp tcp_clients world
 
     # Simulate a TCP player move entering the central world inbox directly, plus HTTP requests.
-    put world (room_event with kind = "move", player = "ada", x = 14, y = 28, reply = "none")
+    put world (RoomEvent with kind = "move", player = "ada", x = 14, y = 28, reply = "none")
 
     api = network.network with url = "http://127.0.0.1:{http_port}"
     post_res = network:send api "/chat" "hello world"
     status_res = network:fetch api "/status"
 
     parsed_status = status_res as json
-    decoded = parsed_status as world_state
+    decoded = parsed_status as WorldState
     expect decoded.moves is 1
     expect decoded.messages is 1
     expect contains decoded.players "ada"
@@ -179,7 +179,7 @@ test "game server handles parallel HTTP chat/status and TCP inbox cleanly"
 end
 
 to start
-    world       = inbox of room_event
+    world       = inbox of RoomEvent
     http_reqs   = inbox of network.http_request
     tcp_clients = inbox of network.tcp_client
 

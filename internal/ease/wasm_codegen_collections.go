@@ -595,6 +595,8 @@ func (wc *wasmCompiler) emitProjectExpr(c *wasmCodeBuf, ex *ProjectExpr) error {
 			srcElem.kind = wkNum
 		}
 		opts.elemTypeOverride = &srcElem
+		bodyEnv["it"] = srcElem
+		bodyEnv["it.index"] = wasmTypeInfo{kind: wkNum}
 	}
 
 	var dstElem wasmTypeInfo

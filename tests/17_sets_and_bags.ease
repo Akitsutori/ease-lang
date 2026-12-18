@@ -1,6 +1,6 @@
 # Feature 17: Persistent Sets & Bags (`set`, `bag`, HAMT operations)
 
-def item
+def Item
   name = ""
   qty  = 1
 end
@@ -43,9 +43,9 @@ test "set merge and record elements"
   expect (contains merged 1)
   expect (contains merged 4)
 
-  p1 = item with name = "Key", qty = 1
-  p2 = item with name = "Key", qty = 1
-  p3 = item with name = "Map", qty = 2
+  p1 = Item with name = "Key", qty = 1
+  p2 = Item with name = "Key", qty = 1
+  p3 = Item with name = "Map", qty = 2
   inv = set p1, p2, p3
   expect size inv is 2
   expect (contains inv p2)

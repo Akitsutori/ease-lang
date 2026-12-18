@@ -12,17 +12,17 @@
 
 # 1. Constants, Closed Unions & Domain Records
 def tax_rate = 0.19
-def role = "admin" | "member" | "guest"
-def status = "OK" | "RETRY"
+def Role = "admin" | "member" | "guest"
+def Status = "OK" | "RETRY"
 
 def ErrorMessage
     code    = 500
     message = "Unknown error"
 end
 
-def outcome = status | ErrorMessage
+def Outcome = Status | ErrorMessage
 
-def account
+def Account
     name   = "Guest"
     role   = "guest" | "member" | "admin"
     state  = "active" | "inactive"
@@ -40,8 +40,8 @@ end
 
 # 3. Two-Form `if` Guards & Sequential Union Exhaustiveness / Rest-Narrowing
 to greet user returns text
-    if user is not account       -> "Invalid account"
-    if user.role is not role     -> "Unknown role"
+    if user is not Account       -> "Invalid account"
+    if user.role is not Role     -> "Unknown role"
     if user.state is "inactive"  -> "Account inactive"
     if user.role is "admin"      -> "Admin access for {user.name}"
     -> "Welcome, {user.name}!"
@@ -112,24 +112,24 @@ end
 # Built-in Unit Tests (`ease test examples/showcase.ease`)
 # ==============================================================================
 test "Records, Unions, Two-Form if & Rest-Narrowing"
-    ada = account with name = "Ada", role = "admin", state = "active", points = 10
-    bob = account with name = "Bob", role = "member", state = "inactive"
-    guest = account with role = "guest", state = "active"
+    ada = Account with name = "Ada", role = "admin", state = "active", points = 10
+    bob = Account with name = "Bob", role = "member", state = "inactive"
+    guest = Account with role = "guest", state = "active"
 
     expect greet ada is "Admin access for Ada"
     expect greet bob is "Account inactive"
     expect greet guest is "Welcome, Guest!"
 
-    err = (ErrorMessage with code = 503, message = "Unavailable") as outcome
-    ok_res = "OK" as outcome
+    err = (ErrorMessage with code = 503, message = "Unavailable") as Outcome
+    ok_res = "OK" as Outcome
     expect describe_outcome ok_res is "Processed successfully"
     expect describe_outcome "RETRY" is "Temporary retry requested"
     expect describe_outcome err is "Error 503: Unavailable"
     expect error_code_or_zero ok_res is 0
     expect error_code_or_zero err is 503
 
-    expect not ("root" is account)
-    expect not ("root" is outcome)
+    expect not ("root" is Account)
+    expect not ("root" is Outcome)
 end
 
 test "Pattern Matching, Sequences, where, contains & Loops"
@@ -149,7 +149,7 @@ test "Pattern Matching, Sequences, where, contains & Loops"
     expect sum_squares nums is 55
     expect first_over 3 nums is 4
 
-    roster = sequence of account with
+    roster = sequence of Account with
         name = "Ada", role = "admin", state = "active", points = 10
         name = "Bob", role = "member", state = "active", points = 25
     end
@@ -166,13 +166,13 @@ end
 
 test "JSON Boundaries, Fallbacks & Concurrency"
     raw_map = '{"name": "Ada", "role": "admin", "state": "active", "points": 42}' as json
-    decoded = raw_map as account
-    expect decoded is account
+    decoded = raw_map as Account
+    expect decoded is Account
     expect decoded.points is 42
 
     expect ("42" as number or 0) is 42
     expect ("nope" as number or 0) is 0
-    expect ("INVALID" as status or "OK") is "OK"
+    expect ("INVALID" as Status or "OK") is "OK"
     expect with_tax 100 is 119
 
     doubled = swarm over range 1 4 -> it * 2
@@ -216,7 +216,7 @@ end
 # Runnable Entrypoint (`ease examples/showcase.ease`)
 # ==============================================================================
 to start
-    ada = account with name = "Ada", role = "admin", state = "active", points = 50
+    ada = Account with name = "Ada", role = "admin", state = "active", points = 50
     announce "greet" (greet ada)
     announce "math" "sum_squares(1..5) = {sum_squares (range 1 5)}, with_tax(100) = {with_tax 100}"
 

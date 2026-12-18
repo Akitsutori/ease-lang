@@ -1,6 +1,6 @@
 # Feature 07: Homogene Sequenzen (sequence), get/update, Schleifen & if/else
 
-def particle
+def Particle
     x = 0
     vx = 10
     life = 100
@@ -44,7 +44,7 @@ test "Listen, Schleifen & Verzweigungen"
     expect empty_nums is sequence
     expect size empty_nums is 0
 
-    cloud = sequence of particle with
+    cloud = sequence of Particle with
         x = 0, vx = 5, life = 20, state = "active"
         x = 10, vx = 2, life = 5, state = "active"
     end

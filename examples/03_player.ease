@@ -1,18 +1,18 @@
-def player
+def Player
     name = "Gast"
     x = 0
     hp = 100
     state = "idle" | "running" | "KO"
 end
 
-to take_damage p amount returns player
+to take_damage p amount returns Player
     next_hp = p.hp - amount
     if next_hp <= 0 -> p with hp = 0, state = "KO"
     -> p with hp = next_hp
 end
 
 test "Unveränderliche Records & with-Kopien"
-    hero = player with name = "Aria", x = 10, state = "idle"
+    hero = Player with name = "Aria", x = 10, state = "idle"
     injured = take_damage hero 35
     defeated = take_damage injured 80
 

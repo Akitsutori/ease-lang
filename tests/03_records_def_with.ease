@@ -1,16 +1,16 @@
 # Feature 03: Datenstrukturen (def ... end), with-Kopien & Introspection
 
-def player
+def Player
     x = 360
     speed = 400
     role = "hero"
 end
 
 test "Records, with-Kopien & fields"
-    greg = player with x = 10
+    greg = Player with x = 10
     moved = greg with x = 20
 
-    boss = player with
+    boss = Player with
         x = 500
         speed = 150
         role = "boss"
@@ -22,8 +22,8 @@ test "Records, with-Kopien & fields"
     expect greg.x is 10
     expect boss.x is 500
     expect boss.role is "boss"
-    expect greg is player
+    expect greg is Player
     expect greg is not moved
-    expect type greg is "player"
+    expect type greg is "Player"
     expect fields greg is sequence "x", "speed", "role"
 end

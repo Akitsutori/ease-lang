@@ -17,14 +17,14 @@
 
 # --- Schritt 1: Echter Ding-Zustand statt anonymem Boolean oder "yes"/"no"-Flag ---
 
-def shipment
+def Shipment
     state = "ready" | "held"
 end
 
 # Statt `to can_ship amount` (-> klingt falsch!) zwingt `to` zu einer klaren Handlung:
-to prepare_shipment amount returns shipment
-    if amount >= 50 -> shipment with state = "ready"
-    -> shipment with state = "held"
+to prepare_shipment amount returns Shipment
+    if amount >= 50 -> Shipment with state = "ready"
+    -> Shipment with state = "held"
 end
 
 test "Rollenverteilung def (Substantiv) / to (Infinitiv) / (Imperativ)"
@@ -35,23 +35,23 @@ test "Rollenverteilung def (Substantiv) / to (Infinitiv) / (Imperativ)"
     expect s2.state is "held"
 
     # Anders als freier Text prüft `def shipment` den Wertebereich strikt:
-    expect not ("maybe" is shipment)
-    expect not ("true" is shipment)
+    expect not ("maybe" is Shipment)
+    expect not ("true" is Shipment)
 end
 
 # --- Schritt 2: Von Ja/Nein nahtlos zu sprechenden Fachzuständen ---
 # Sobald eine Entscheidung mehr als zwei Gründe hat, bricht `bool` zusammen.
 # In Ease erweitert man einfach den Wertebereich ohne Schnittstellenbruch:
 
-def shipping_plan
+def ShippingPlan
     status = "ship" | "below_minimum" | "manual_review"
     reason = "ok"
 end
 
-to plan_shipment amount risk_level returns shipping_plan
-    if risk_level is "high" -> shipping_plan with status = "manual_review", reason = "high risk"
-    if amount < 50          -> shipping_plan with status = "below_minimum", reason = "minimum 50"
-    -> shipping_plan with status = "ship", reason = "ready"
+to plan_shipment amount risk_level returns ShippingPlan
+    if risk_level is "high" -> ShippingPlan with status = "manual_review", reason = "high risk"
+    if amount < 50          -> ShippingPlan with status = "below_minimum", reason = "minimum 50"
+    -> ShippingPlan with status = "ship", reason = "ready"
 end
 
 test "Ohne Booleans: sprechende Zustände statt kryptischer Flags"
@@ -66,5 +66,5 @@ test "Ohne Booleans: sprechende Zustände statt kryptischer Flags"
     p3 = plan_shipment 120 "high"
     expect p3.status is "manual_review"
     expect p3.reason is "high risk"
-    expect not ("cancelled" is shipping_plan)
+    expect not ("cancelled" is ShippingPlan)
 end

@@ -1,7 +1,7 @@
 # wasm-parity
 # Conformance 04: check forms (single-line, block, else), logical ops, contains, scoping
 
-def tier_flag = "vip" | "std"
+def TierFlag = "vip" | "std"
 
 to grade score vip returns text
     if score >= 90 and vip is "vip" -> "gold"

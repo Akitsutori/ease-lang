@@ -1,6 +1,6 @@
 import network
 
-def ping_reply
+def PingReply
     pong    = "ok"
     service = "ease-tcp"
 end
@@ -12,7 +12,7 @@ to handle_http req
         else      -> "missing"
     end
     if route is "health"
-        network:reply_json req 200 (ping_reply)
+        network:reply_json req 200 (PingReply)
     else
         if route is "hello"
             network:reply_text req 200 "Hello Ease"
@@ -38,7 +38,7 @@ test "concurrent HTTP server via inbox handles multiple routes"
     paths = sequence "/health", "/hello", "/missing"
     responses = swarm over paths -> network:fetch api it
 
-    expect first responses is (ping_reply as json)
+    expect first responses is (PingReply as json)
     expect get responses 2 is "Hello Ease"
     expect get responses 3 is ""
 

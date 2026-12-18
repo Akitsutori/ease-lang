@@ -1,18 +1,18 @@
-def particle_state = "active" | "dead"
+def ParticleState = "active" | "dead"
 
-def particle
+def Particle
     x = 0
     vx = 10
     life = 100
-    state = particle_state
+    state = ParticleState
 end
 
-to next_particle_state next_life returns particle_state
+to next_particle_state next_life returns ParticleState
     if next_life <= 0 -> "dead"
     -> "active"
 end
 
-to update_particles items dt returns sequence of particle
+to update_particles items dt returns sequence of Particle
     -> update items where it.state is "active" with
         x     = it.x + it.vx * dt
         life  = max 0 (it.life - 10 * dt)
@@ -21,7 +21,7 @@ to update_particles items dt returns sequence of particle
 end
 
 test
-    cloud = sequence of particle with
+    cloud = sequence of Particle with
         x = 0, vx = 5, life = 20, state = "active"
         x = 10, vx = 2, life = 5, state = "active"
     end

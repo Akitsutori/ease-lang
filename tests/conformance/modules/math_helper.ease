@@ -1,6 +1,6 @@
 def scale_factor = 3
 
-def pair
+def Pair
     left = 0
     right = 0
 end

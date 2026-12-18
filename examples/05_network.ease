@@ -4,13 +4,13 @@
 
 import network
 
-def api_user
+def ApiUser
     id   = 0
     name = "Gast"
     role = "member" | "admin"
 end
 
-def event
+def Event
     kind = "click" | "key" | "unknown"
     x    = 0
     y    = 0
@@ -64,7 +64,7 @@ test "import network, fetch/send interface & form vs. content"
     expect validate_age parse_age "200" is "Alter ist unrealistisch"
     expect validate_age parse_age "25" is 25
 
-    events = sequence of event with
+    events = sequence of Event with
         kind = "click", x = 120, y = 240
         kind = "key", key = "Enter"
         kind = "unknown"
@@ -75,16 +75,16 @@ test "import network, fetch/send interface & form vs. content"
 
     # Expliziter zweistufiger Weg: JSON-Parsing -> strikte Strukturprüfung (Pflichtfelder)
     raw_map = '{"id": 42, "name": "Gast", "role": "admin", "ignored": 1}' as json
-    u = raw_map as api_user
-    expect u is api_user
+    u = raw_map as ApiUser
+    expect u is ApiUser
     expect u.id is 42
     expect u.name is "Gast"
     expect u.role is "admin"
 
     raw_json = u as json
     parsed_roundtrip = raw_json as json
-    roundtrip = parsed_roundtrip as api_user
-    expect roundtrip is api_user
-    expect not ("hacker" is api_user)
+    roundtrip = parsed_roundtrip as ApiUser
+    expect roundtrip is ApiUser
+    expect not ("hacker" is ApiUser)
     expect ("" as number or -1) is -1
 end

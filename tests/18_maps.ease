@@ -1,6 +1,6 @@
 # Feature 18: Persistent Typed Maps (`map of <Val> by <Key>`)
 
-def player_stats
+def PlayerStats
   hp    = 100
   level = 1
 end
@@ -84,8 +84,8 @@ test "map error conditions and pipelines"
 end
 
 test "nested maps and JSON map bridge"
-  roster = map of player_stats by text with
-    "ada" -> player_stats with hp = 120, level = 3
+  roster = map of PlayerStats by text with
+    "ada" -> PlayerStats with hp = 120, level = 3
   end
   expect (get roster "ada").hp is 120
 

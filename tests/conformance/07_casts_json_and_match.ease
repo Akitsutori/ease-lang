@@ -1,19 +1,19 @@
 # Conformance 07: as casts, or fallbacks, two-step JSON, match statements & expressions
 
-def log_level = "INFO" | "WARN" | "ERROR"
+def LogLevel = "INFO" | "WARN" | "ERROR"
 def Cents     = number >= 0
 def Mix       = Cents | "free"
 
-def log_entry
-    level = log_level
+def LogEntry
+    level = LogLevel
     code = 0
     msg = ""
 end
 
-to parse_log line returns log_entry
+to parse_log line returns LogEntry
     entry = match line
-        "{lvl as log_level} [{code as number}] {msg}" -> log_entry with level = lvl, code = code, msg = msg
-        else -> log_entry with level = "ERROR", code = 0, msg = "bad"
+        "{lvl as LogLevel} [{code as number}] {msg}" -> LogEntry with level = lvl, code = code, msg = msg
+        else -> LogEntry with level = "ERROR", code = 0, msg = "bad"
     end
     -> entry
 end
@@ -30,17 +30,17 @@ end
 
 test "casts, fallback or, json two-step, and match forms"
     entries = match (sequence "INFO [200] up", "skip me", "WARN [503] slow")
-        "{lvl as log_level} [{code as number}] {msg}" -> log_entry with level = lvl, code = code, msg = msg
-        else -> log_entry with level = "ERROR", code = 0, msg = "skip"
+        "{lvl as LogLevel} [{code as number}] {msg}" -> LogEntry with level = lvl, code = code, msg = msg
+        else -> LogEntry with level = "ERROR", code = 0, msg = "skip"
     end
 
     port = "not_num" as number or 8080
-    parsed_lvl = "BAD" as log_level or "WARN"
+    parsed_lvl = "BAD" as LogLevel or "WARN"
     json_map = '{"level": "INFO", "code": 201, "msg": "created"}' as json
-    json_entry = json_map as log_entry
+    json_entry = json_map as LogEntry
 
-    expect parse_log "INFO [42] ok" is (log_entry with level = "INFO", code = 42, msg = "ok")
-    expect parse_log "broken" is (log_entry with level = "ERROR", code = 0, msg = "bad")
+    expect parse_log "INFO [42] ok" is (LogEntry with level = "INFO", code = 42, msg = "ok")
+    expect parse_log "broken" is (LogEntry with level = "ERROR", code = 0, msg = "bad")
     expect classify_code "PIN:1234:rest" is "pin:1234"
     expect classify_code 'RAW:\{ok\}' is "literal"
     expect classify_code "7=7" is "eq:7"
@@ -61,7 +61,7 @@ test "casts, fallback or, json two-step, and match forms"
     end
     expect m3 is 893704
     m4 = match "[INFO] 42 ok"
-        "[{... as log_level}] {... as number} {msg}" -> msg
+        "[{... as LogLevel}] {... as number} {msg}" -> msg
         else -> "no"
     end
     expect m4 is "ok"
@@ -84,13 +84,13 @@ end
 
 to start
     entries = match (sequence "INFO [200] up", "skip me", "WARN [503] slow")
-        "{lvl as log_level} [{code as number}] {msg}" -> log_entry with level = lvl, code = code, msg = msg
-        else -> log_entry with level = "ERROR", code = 0, msg = "skip"
+        "{lvl as LogLevel} [{code as number}] {msg}" -> LogEntry with level = lvl, code = code, msg = msg
+        else -> LogEntry with level = "ERROR", code = 0, msg = "skip"
     end
     port = "not_num" as number or 8080
-    parsed_lvl = "BAD" as log_level or "WARN"
+    parsed_lvl = "BAD" as LogLevel or "WARN"
     json_map = '{"level": "INFO", "code": 201, "msg": "created"}' as json
-    json_entry = json_map as log_entry
+    json_entry = json_map as LogEntry
     say "{port}|{parsed_lvl}|{size entries}|{json_entry.code}"
 end
 

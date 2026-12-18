@@ -1,7 +1,7 @@
 # wasm-parity
 # Conformance 05: lists, typed record lists, 1-based indexing, with .idx, vectors, loop forms
 
-def item
+def Item
     id = 0
     val = 0
 end
@@ -28,17 +28,17 @@ test "lists, 1-based indexing, vectors, and loops"
     vec = (range 1 3) + 10
     sliced = slice vec 2 3
     appended = append (sequence 1, 2) 3
-    wrap_rec = (item with id = 10,
+    wrap_rec = (Item with id = 10,
         val = 20)
 
-    items = sequence of item with
+    items = sequence of Item with
         id = 1,
             val = 5
         id = 2, val = 8
     end
     sorted_items = sort items by it.val,
         -it.id
-    empty_items = sequence of item
+    empty_items = sequence of Item
 
     sum_idx = 0
     loop over items
@@ -74,9 +74,9 @@ to start
     bumped = update nums 1 99
     dyn_bumped = update bumped idx ((get bumped idx) + 5)
     vec = (range 1 3) + 10
-    wrap_rec = (item with id = 10,
+    wrap_rec = (Item with id = 10,
         val = 20)
-    items = sequence of item with
+    items = sequence of Item with
         id = 1,
             val = 5
         id = 2, val = 8

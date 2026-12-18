@@ -4,15 +4,15 @@ import random
 # Two clinicians pull patients concurrently from `waiting`, roll consultation durations,
 # pick an available treatment room, and push completed charts into `treated`.
 
-def urgency = "routine" | "urgent"
+def Urgency = "routine" | "urgent"
 
-def patient
+def Patient
     id      = 0
     name    = ""
-    symptom = urgency
+    symptom = Urgency
 end
 
-def treatment_record
+def TreatmentRecord
     patient_id = 0
     doctor     = ""
     room       = ""
@@ -30,7 +30,7 @@ to clinician_worker doc_name waiting treated done rooms
 
         duration = random:roll min_mins max_mins
         chosen_room = random:pick rooms
-        chart = treatment_record with
+        chart = TreatmentRecord with
             patient_id = it.id
             doctor     = doc_name
             room       = chosen_room
@@ -50,10 +50,10 @@ to close_when_done done treated worker_count
     close treated
 end
 
-to simulate_clinic arrivals returns sequence of treatment_record
+to simulate_clinic arrivals returns sequence of TreatmentRecord
     rooms = set "Room A", "Room B", "Exam 3"
-    waiting = inbox of patient
-    treated = inbox of treatment_record
+    waiting = inbox of Patient
+    treated = inbox of TreatmentRecord
     done = inbox of number
 
     spawn clinician_worker "Dr. Chen" waiting treated done rooms
@@ -66,7 +66,7 @@ to simulate_clinic arrivals returns sequence of treatment_record
     end
     close waiting
 
-    records = sequence of treatment_record
+    records = sequence of TreatmentRecord
     take treated
         records = append records it
     end
@@ -75,7 +75,7 @@ to simulate_clinic arrivals returns sequence of treatment_record
 end
 
 test "all clinic arrivals finish consultation with valid rooms and durations"
-    arrivals = sequence of patient with
+    arrivals = sequence of Patient with
         id = 1, name = "Aria",  symptom = "routine"
         id = 2, name = "Noah",  symptom = "urgent"
         id = 3, name = "Elena", symptom = "routine"
@@ -95,7 +95,7 @@ test "all clinic arrivals finish consultation with valid rooms and durations"
 end
 
 to start
-    patients = sequence of patient with
+    patients = sequence of Patient with
         id = 101, name = "Aria",  symptom = "routine"
         id = 102, name = "Noah",  symptom = "urgent"
         id = 103, name = "Elena", symptom = "routine"

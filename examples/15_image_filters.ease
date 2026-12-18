@@ -16,12 +16,12 @@ import screen
 #   SPACE = Animation pausieren / fortsetzen | ESC = Beenden
 # ==============================================================================
 
-def filter_mode = "original" | "contrast" | "invert" | "blur" | "edges"
-def run_state   = "running" | "paused"
+def FilterMode = "original" | "contrast" | "invert" | "blur" | "edges"
+def RunState   = "running" | "paused"
 
-def studio_state
-    mode  = filter_mode
-    flow  = run_state
+def StudioState
+    mode  = FilterMode
+    flow  = RunState
     phase = 0
 end
 
@@ -97,12 +97,12 @@ to mode_title mode returns text
     -> "1: ORIGINAL SIGNAL"
 end
 
-to toggle_flow f returns run_state
+to toggle_flow f returns RunState
     if f is "running" -> "paused"
     -> "running"
 end
 
-to step_input st held prev returns studio_state
+to step_input st held prev returns StudioState
     next = st
     if contains held "1" -> next with mode = "original"
     if contains held "2" -> next with mode = "contrast"
@@ -144,7 +144,7 @@ end
 
 to run_studio
     win = screen.screen with width = 600, height = 505, title = "Ease 2D SIMD & Image Filter Lab", fps = 30
-    st = studio_state with mode = "original", flow = "running", phase = 0
+    st = StudioState with mode = "original", flow = "running", phase = 0
     prev_keys = sequence of text
 
     loop
@@ -171,25 +171,25 @@ test "SIMD image filters, convolution kernels, and edge detection"
     end
 
     # 1. SIMD Invertierung: (255 - g) dreht 0 -> 255 und 180 -> 75
-    inv = apply_filter sample ("invert" as filter_mode)
+    inv = apply_filter sample ("invert" as FilterMode)
     expect get inv 1 1 is 255
     expect get inv 2 2 is 75
-    expect (apply_filter inv ("invert" as filter_mode)) is sample
+    expect (apply_filter inv ("invert" as FilterMode)) is sample
 
     # 2. SIMD Kontrast mit Clamping bei 255
-    bright = apply_filter sample ("contrast" as filter_mode)
+    bright = apply_filter sample ("contrast" as FilterMode)
     expect get bright 1 1 is 28
     expect get bright 2 2 is 255
 
     # 3. 3x3 Box-Blur verteilt den 180er-Peak gleichmäßig (180 / 9 = 20 im Zentrum!)
-    blurred = apply_filter sample ("blur" as filter_mode)
+    blurred = apply_filter sample ("blur" as FilterMode)
     expect get blurred 2 2 is 20
     expect get blurred 1 1 is 20
 
     # 4. Laplace-Kantendetektor: homogene Fläche -> 0, harter Peak -> 255
     flat = grid 4 4 of number with 120
-    expect sum (apply_filter flat ("edges" as filter_mode)) is 0
-    edges = apply_filter sample ("edges" as filter_mode)
+    expect sum (apply_filter flat ("edges" as FilterMode)) is 0
+    edges = apply_filter sample ("edges" as FilterMode)
     expect get edges 2 2 is 255
 
     # 5. Prozeduraler Generator liefert exakt img_w x img_h

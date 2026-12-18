@@ -3,7 +3,7 @@
 import "./modules/math_helper.ease" as mh
 
 test "file imports and text/reflection builtins"
-    p = mh.pair with left = 4, right = 6
+    p = mh.Pair with left = 4, right = 6
     raw = "  alpha, beta, alpha  "
     trimmed = trim raw
     parts = split trimmed ", "
@@ -22,7 +22,7 @@ test "file imports and text/reflection builtins"
     expect joined is "alpha-beta-alpha"
     expect uppered is "ALPHA-BETA-ALPHA"
     expect lowered is "alpha-beta-alpha"
-    expect p_type is "pair"
+    expect p_type is "Pair"
     expect size p_fields is 2
     expect (load "./nonexistent_conformance_5b.txt" or "fallback") is "fallback"
     expect (load "./nonexistent_conformance_5b.txt" as text or "fallback") is "fallback"
@@ -30,7 +30,7 @@ test "file imports and text/reflection builtins"
 end
 
 to start
-    p = mh.pair with left = 4, right = 6
+    p = mh.Pair with left = 4, right = 6
     raw = "  alpha, beta, alpha  "
     trimmed = trim raw
     parts = split trimmed ", "

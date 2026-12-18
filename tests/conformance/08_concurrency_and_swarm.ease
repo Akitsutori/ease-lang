@@ -1,6 +1,6 @@
 # Conformance 08: swarm over (single-line projection + to helper), inbox, spawn, take, put, close, stop/return
 
-def work_item
+def WorkItem
     val = 0
 end
 
@@ -26,16 +26,16 @@ test "swarm loop inline/block and inbox/spawn/take/stop"
 
     block_swarm = swarm over range 1 4 -> map_swarm_item it
 
-    jobs = inbox of work_item
-    results = inbox of work_item
+    jobs = inbox of WorkItem
+    results = inbox of WorkItem
     spawn worker jobs results
-    put jobs (work_item with val = 2)
-    put jobs (work_item with val = 3)
-    put jobs (work_item with val = 0)
-    put jobs (work_item with val = 99)
+    put jobs (WorkItem with val = 2)
+    put jobs (WorkItem with val = 3)
+    put jobs (WorkItem with val = 0)
+    put jobs (WorkItem with val = 99)
     close jobs
 
-    collected = sequence of work_item
+    collected = sequence of WorkItem
     take results
         collected = append collected it
     end
@@ -51,16 +51,16 @@ to start
     inline_swarm = swarm over range 1 4 -> it * 3
     block_swarm = swarm over range 1 4 -> map_swarm_item it
 
-    jobs = inbox of work_item
-    results = inbox of work_item
+    jobs = inbox of WorkItem
+    results = inbox of WorkItem
     spawn worker jobs results
-    put jobs (work_item with val = 2)
-    put jobs (work_item with val = 3)
-    put jobs (work_item with val = 0)
-    put jobs (work_item with val = 99)
+    put jobs (WorkItem with val = 2)
+    put jobs (WorkItem with val = 3)
+    put jobs (WorkItem with val = 0)
+    put jobs (WorkItem with val = 99)
     close jobs
 
-    collected = sequence of work_item
+    collected = sequence of WorkItem
     take results
         collected = append collected it
     end

@@ -7,13 +7,13 @@ import screen
 #   ease build examples/14_game_of_life.ease --target wasm -o dist_life
 # ==============================================================================
 
-def run_state   = "running" | "paused"
-def preset_name = "Gosper Glider Gun" | "R-Pentomino Chaos" | "Pulsar" | "Blank Sandbox"
+def RunState   = "running" | "paused"
+def PresetName = "Gosper Glider Gun" | "R-Pentomino Chaos" | "Pulsar" | "Blank Sandbox"
 
-def life_world
+def LifeWorld
     cells  = grid 40 26 of number
-    flow   = run_state
-    preset = preset_name
+    flow   = RunState
+    preset = PresetName
     gen    = 0
 end
 
@@ -106,18 +106,18 @@ to build_pulsar w h cx cy returns grid of number
     -> board
 end
 
-to load_preset kind returns life_world
+to load_preset kind returns LifeWorld
     blank = grid board_w board_h of number
     if kind is "Gosper Glider Gun"
-        -> life_world with cells = build_glider_gun board_w board_h, flow = "running", preset = kind, gen = 0
+        -> LifeWorld with cells = build_glider_gun board_w board_h, flow = "running", preset = kind, gen = 0
     end
     if kind is "R-Pentomino Chaos"
-        -> life_world with cells = stamp_grid blank r_pentomino 18 11, flow = "running", preset = kind, gen = 0
+        -> LifeWorld with cells = stamp_grid blank r_pentomino 18 11, flow = "running", preset = kind, gen = 0
     end
     if kind is "Pulsar"
-        -> life_world with cells = build_pulsar board_w board_h 20 13, flow = "running", preset = kind, gen = 0
+        -> LifeWorld with cells = build_pulsar board_w board_h 20 13, flow = "running", preset = kind, gen = 0
     end
-    -> life_world with cells = blank, flow = "paused", preset = kind, gen = 0
+    -> LifeWorld with cells = blank, flow = "paused", preset = kind, gen = 0
 end
 
 # 4. Conway-Kern: 8 Nachbarn per `or 0` + parallele `swarm over`-Projektion
@@ -137,7 +137,7 @@ to step_generation g returns grid of number
 end
 
 # 5. Interaktion & Darstellung
-to toggle_flow f returns run_state
+to toggle_flow f returns RunState
     if f is "running" -> "paused"
     -> "running"
 end
@@ -147,7 +147,7 @@ to toggle_cell v returns number
     -> 1
 end
 
-to handle_cursor_draw w mx my held prev returns life_world
+to handle_cursor_draw w mx my held prev returns LifeWorld
     if not (contains held "x") or contains prev "x" -> w
     gx = (floor ((mx - board_x) / cell_px)) + 1
     gy = (floor ((my - board_y) / cell_px)) + 1
@@ -157,11 +157,11 @@ to handle_cursor_draw w mx my held prev returns life_world
 end
 
 
-to handle_keys w held prev returns life_world
-    if contains held "1" and not (contains prev "1") -> load_preset ("Gosper Glider Gun" as preset_name)
-    if contains held "2" and not (contains prev "2") -> load_preset ("R-Pentomino Chaos" as preset_name)
-    if contains held "3" and not (contains prev "3") -> load_preset ("Pulsar" as preset_name)
-    if contains held "4" and not (contains prev "4") -> load_preset ("Blank Sandbox" as preset_name)
+to handle_keys w held prev returns LifeWorld
+    if contains held "1" and not (contains prev "1") -> load_preset ("Gosper Glider Gun" as PresetName)
+    if contains held "2" and not (contains prev "2") -> load_preset ("R-Pentomino Chaos" as PresetName)
+    if contains held "3" and not (contains prev "3") -> load_preset ("Pulsar" as PresetName)
+    if contains held "4" and not (contains prev "4") -> load_preset ("Blank Sandbox" as PresetName)
 
     next = w
     if contains held "space" and not (contains prev "space")
@@ -204,14 +204,14 @@ to draw_life win w
     end)
 end
 
-to step_simulation w frame_num returns life_world
+to step_simulation w frame_num returns LifeWorld
     if w.flow is not "running" or (frame_num % 3) is not 0 -> w
     -> w with cells = step_generation w.cells, gen = w.gen + 1
 end
 
 to run_life
     win = screen.screen with width = 680, height = 540, title = "Ease Game of Life", fps = 30
-    world = load_preset ("Gosper Glider Gun" as preset_name)
+    world = load_preset ("Gosper Glider Gun" as PresetName)
     prev_keys = sequence of text
 
     loop

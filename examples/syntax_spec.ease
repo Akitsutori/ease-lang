@@ -25,21 +25,21 @@ to mock_fetch client path returns text
 end
 
 # 3. Records (`def`), `with`-Kopien & Union-Types
-def ticket = "vip" | "standard" | "none"
+def Ticket = "vip" | "standard" | "none"
 
-def player
+def Player
     name  = "Guest"
     hp    = 100
     state = "idle" | "running" | "KO"
 end
 
-def api_user
+def ApiUser
     id   = 0
     name = "Gast"
     role = "guest" | "admin"
 end
 
-def hero = player with name = "Aria", hp = 80, state = "idle"
+def hero = Player with name = "Aria", hp = 80, state = "idle"
 def ko   = hero with hp = 0, state = "KO"
 
 # 4. Guards & Verzweigung (`if` / `else`)
@@ -69,7 +69,7 @@ test "Happy Paths gemäß README"
 
     expect hero.hp is 80
     expect ko.state is "KO"
-    expect "vip" is ticket
+    expect "vip" is Ticket
 
     expect classify 5 is "positive"
     expect classify 0 is "zero"
@@ -77,9 +77,9 @@ test "Happy Paths gemäß README"
 
     expect "42" as number is 42
     expect 42 as text is "42"
-    expect "vip" as ticket is "vip"
+    expect "vip" as Ticket is "vip"
     user_map = '{"id": 7, "name": "Gast", "role": "admin"}' as json
-    expect user_map as api_user is api_user
+    expect user_map as ApiUser is ApiUser
     expect '{"id": 7, "msg": "hi\n{raw}"}' as json is not text
 
     scores = sequence 10, 25, 40
@@ -94,11 +94,11 @@ end
 # IDIOMATISCHE GRENZFALL- & FALLBACK-CHECKS
 # ============================================================================
 test "Domain-Prädikate, Cast-Fallbacks & Lookup-Grenzen"
-    expect not ("pending" is ticket)
-    expect not (123 is ticket)
+    expect not ("pending" is Ticket)
+    expect not (123 is Ticket)
     expect ("abc" as number or -1) is -1
     expect ("" as number or 0) is 0
-    expect ("pending" as ticket or "none") is "none"
+    expect ("pending" as Ticket or "none") is "none"
     xs = sequence 10, 20
     expect get xs 99 or -1 is -1
 end

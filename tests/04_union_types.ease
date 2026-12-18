@@ -3,25 +3,25 @@
 # Anonyme Wahrheitswerte verbergen am Aufrufort, WAS und WARUM entschieden wurde.
 # Mit benannten Union-Werten trägt jedes Ergebnis seine Fachbedeutung direkt im Wert.
 
-def ticket = "vip" | "standard" | "none"
-def door_state = "open" | "locked"
+def Ticket = "vip" | "standard" | "none"
+def DoorState = "open" | "locked"
 
 def ErrorMessage
     code    = 500
     message = "Unknown error"
 end
 
-def status = "OK" | "FEHLER"
-def outcome = status | ErrorMessage
-def id_or_name = number | text
+def Status = "OK" | "FEHLER"
+def Outcome = Status | ErrorMessage
+def IdOrName = number | text
 
-def entry_gate
+def EntryGate
     door = "open" | "locked"
 end
 
 to evaluate_entry pass door returns text
-    if pass is not ticket     -> "Ungültiger Ticket-Typ"
-    if door is not door_state -> "Unbekannter Türzustand"
+    if pass is not Ticket     -> "Ungültiger Ticket-Typ"
+    if door is not DoorState -> "Unbekannter Türzustand"
     if door is "locked"       -> "Tür ist verschlossen"
     if pass is "none"         -> "Kein Einlass ohne Ticket"
     if pass is "vip"          -> "VIP-Lounge geöffnet"
@@ -40,15 +40,15 @@ to log_only_success res returns text
 end
 
 test "Union Types & Werteraum-Prüfung"
-    expect "vip" is ticket
-    expect "gold" is not ticket
-    expect "open" is door_state
-    expect "OK" is outcome
-    expect 42 is id_or_name
-    expect "Ada" is id_or_name
+    expect "vip" is Ticket
+    expect "gold" is not Ticket
+    expect "open" is DoorState
+    expect "OK" is Outcome
+    expect 42 is IdOrName
+    expect "Ada" is IdOrName
 
     err = ErrorMessage with code = 503, message = "Service unavailable"
-    expect err is outcome
+    expect err is Outcome
     expect process_response "OK" is "Erfolgreich verarbeitet"
     expect process_response "FEHLER" is "Unbekannter Fehler"
     expect process_response err is "Fehler 503: Service unavailable"
@@ -57,7 +57,7 @@ test "Union Types & Werteraum-Prüfung"
     expect log_only_success err is "Irgendetwas anderes ist passiert"
 
     parsed_json = '{"code": 404, "message": "Not Found"}' as json
-    parsed = parsed_json as outcome
+    parsed = parsed_json as Outcome
     expect parsed is ErrorMessage
     expect process_response parsed is "Fehler 404: Not Found"
 
@@ -67,6 +67,6 @@ test "Union Types & Werteraum-Prüfung"
     expect evaluate_entry "vip" "locked" is "Tür ist verschlossen"
     expect evaluate_entry "gold" "open" is "Ungültiger Ticket-Typ"
     expect evaluate_entry "vip" "broken" is "Unbekannter Türzustand"
-    expect not ("true" is entry_gate)
-    expect not ("ajar" is outcome)
+    expect not ("true" is EntryGate)
+    expect not ("ajar" is Outcome)
 end
