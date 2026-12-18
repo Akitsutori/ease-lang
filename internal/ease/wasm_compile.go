@@ -357,6 +357,22 @@ func (wc *wasmCompiler) compile() error {
 	return nil
 }
 
+func isWasmBuiltinHandledStdFunc(modName, fnName string) bool {
+	switch modName {
+	case "system":
+		return fnName == "exit" || fnName == "run" || fnName == "remove" || fnName == "now" || fnName == "clock"
+	case "text":
+		return fnName == "detect" || fnName == "decode" || fnName == "recover"
+	case "screen":
+		return fnName == "open" || fnName == "present" || fnName == "clear" || fnName == "draw" || fnName == "show"
+	case "random":
+		return fnName == "roll" || fnName == "pick" || fnName == "shuffle"
+	case "synth":
+		return fnName == "play" || fnName == "stop"
+	}
+	return false
+}
+
 func (wc *wasmCompiler) collectDecls() {
 	for _, st := range wc.prog.Body {
 		if cs, ok := st.(*ConstDeclStmt); ok {
@@ -393,13 +409,8 @@ func (wc *wasmCompiler) collectDecls() {
 				wc.registerDef(alias+"."+d.Name, d)
 			}
 			for _, fn := range imp.ModuleProg.Functions {
-				if !imp.IsFileImport {
-					if imp.Name == "system" && (fn.Name == "exit" || fn.Name == "run" || fn.Name == "remove" || fn.Name == "now" || fn.Name == "clock") {
-						continue
-					}
-					if fn.Name == "open" || fn.Name == "present" || fn.Name == "clear" || fn.Name == "draw" || fn.Name == "show" || fn.Name == "roll" || fn.Name == "pick" || fn.Name == "shuffle" || fn.Name == "play" || fn.Name == "stop" {
-						continue
-					}
+				if !imp.IsFileImport && isWasmBuiltinHandledStdFunc(imp.Name, fn.Name) {
+					continue
 				}
 				key := alias + ":" + fn.Name
 				wc.funcs[key] = &wasmFuncInfo{key: key, modAlias: alias, decl: fn}

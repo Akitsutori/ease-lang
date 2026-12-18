@@ -1424,8 +1424,8 @@ func TestTextModuleLSPCompletions(t *testing.T) {
 	uri := "file:///text_mod.ease"
 	colonSrc := "import text\n\nto start\n  raw = sequence 65\n  enc = text:\nend\n"
 	colonItems := CompletionItemsForURIAt(uri, colonSrc, LSPPosition{Line: 4, Character: 13})
-	if !hasLabel(colonItems, "detect") {
-		t.Fatalf("expected 'detect' after 'text:', got %+v", colonItems)
+	if !hasLabel(colonItems, "detect") || !hasLabel(colonItems, "decode") || !hasLabel(colonItems, "recover") {
+		t.Fatalf("expected 'detect', 'decode', and 'recover' after 'text:', got %+v", colonItems)
 	}
 
 	dotSrc := "import text\n\nto f enc returns text.encoding_kind\n  -> enc\nend\n"

@@ -98,10 +98,22 @@ func (wc *wasmCompiler) emitSaveCall(c *wasmCodeBuf, pathExpr, dataExpr Expr, is
 	return nil
 }
 
+func (wc *wasmCompiler) resolveStdModuleName(modAlias string) string {
+	if modAlias == "" || wc.prog == nil {
+		return modAlias
+	}
+	for _, imp := range wc.prog.Imports {
+		if !imp.IsFileImport && (imp.Alias == modAlias || imp.Name == modAlias) {
+			return imp.Name
+		}
+	}
+	return modAlias
+}
+
 func (wc *wasmCompiler) emitCallExpr(c *wasmCodeBuf, ex *CallExpr) error {
 	var handled bool
 	var err error
-	switch ex.Module {
+	switch wc.resolveStdModuleName(ex.Module) {
 	case "screen":
 		handled, err = wc.emitScreenModuleCall(c, ex)
 	case "system":
@@ -296,14 +308,48 @@ func (wc *wasmCompiler) emitSystemModuleCall(c *wasmCodeBuf, ex *CallExpr) (bool
 }
 
 func (wc *wasmCompiler) emitTextModuleCall(c *wasmCodeBuf, ex *CallExpr) (bool, error) {
-	if ex.Callee != "detect" || len(ex.Args) < 1 {
-		return false, nil
+	switch ex.Callee {
+	case "detect":
+		if len(ex.Args) < 1 {
+			return false, nil
+		}
+		if err := wc.emitExpr(c, ex.Args[0], wasmTypeInfo{kind: wkList, elemKind: wkNum}); err != nil {
+			return true, err
+		}
+		c.call(wc.rt.fnTextDetect)
+		return true, nil
+	case "decode":
+		if len(ex.Args) < 2 {
+			return false, nil
+		}
+		if err := wc.emitExpr(c, ex.Args[0], wasmTypeInfo{kind: wkList, elemKind: wkNum}); err != nil {
+			return true, err
+		}
+		if err := wc.emitExpr(c, ex.Args[1], wasmTypeInfo{kind: wkText}); err != nil {
+			return true, err
+		}
+		c.i32Const(1)
+		c.i64Const(0)
+		c.call(wc.rt.fnTextDecodeRecover)
+		return true, nil
+	case "recover":
+		if len(ex.Args) < 3 {
+			return false, nil
+		}
+		if err := wc.emitExpr(c, ex.Args[0], wasmTypeInfo{kind: wkList, elemKind: wkNum}); err != nil {
+			return true, err
+		}
+		if err := wc.emitExpr(c, ex.Args[1], wasmTypeInfo{kind: wkText}); err != nil {
+			return true, err
+		}
+		c.i32Const(0)
+		if err := wc.emitExpr(c, ex.Args[2], wasmTypeInfo{kind: wkText}); err != nil {
+			return true, err
+		}
+		c.call(wc.rt.fnTextDecodeRecover)
+		return true, nil
 	}
-	if err := wc.emitExpr(c, ex.Args[0], wasmTypeInfo{kind: wkList, elemKind: wkNum}); err != nil {
-		return true, err
-	}
-	c.call(wc.rt.fnTextDetect)
-	return true, nil
+	return false, nil
 }
 
 func (wc *wasmCompiler) emitRandomModuleCall(c *wasmCodeBuf, ex *CallExpr) (bool, error) {
@@ -399,6 +445,30 @@ func (wc *wasmCompiler) emitBuiltinCall(c *wasmCodeBuf, ex *CallExpr) (bool, err
 			return true, err
 		}
 		c.call(wc.rt.fnTextDetect)
+		return true, nil
+	case "text_decode":
+		if err := wc.emitExpr(c, ex.Args[0], wasmTypeInfo{kind: wkList, elemKind: wkNum}); err != nil {
+			return true, err
+		}
+		if err := wc.emitExpr(c, ex.Args[1], wasmTypeInfo{kind: wkText}); err != nil {
+			return true, err
+		}
+		c.i32Const(1)
+		c.i64Const(0)
+		c.call(wc.rt.fnTextDecodeRecover)
+		return true, nil
+	case "text_recover":
+		if err := wc.emitExpr(c, ex.Args[0], wasmTypeInfo{kind: wkList, elemKind: wkNum}); err != nil {
+			return true, err
+		}
+		if err := wc.emitExpr(c, ex.Args[1], wasmTypeInfo{kind: wkText}); err != nil {
+			return true, err
+		}
+		c.i32Const(0)
+		if err := wc.emitExpr(c, ex.Args[2], wasmTypeInfo{kind: wkText}); err != nil {
+			return true, err
+		}
+		c.call(wc.rt.fnTextDecodeRecover)
 		return true, nil
 	case "ask":
 		if err := wc.emitUnpackText(c, func() error {

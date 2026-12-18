@@ -169,6 +169,10 @@ func (ev *Evaluator) callBuiltin(name string, args []Value, line, col int) (Valu
 		v, err = ev.execRandShuffle(args, line, col)
 	case "text_detect":
 		v, err = ev.execTextDetect(args, line, col)
+	case "text_decode":
+		v, err = ev.execTextDecode(args, line, col)
+	case "text_recover":
+		v, err = ev.execTextRecover(args, line, col)
 	case "synth_play":
 		v, err = ev.execSynthPlay(args, line, col)
 	case "synth_stop":

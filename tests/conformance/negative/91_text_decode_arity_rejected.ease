@@ -1,0 +1,7 @@
+# expect: SyntaxError:
+import text
+
+to start
+    say text:decode (sequence 65)
+end
+start

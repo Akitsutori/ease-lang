@@ -1,0 +1,5 @@
+# expect: TypeError: Internal built-in "text_decode" cannot be called directly
+to start
+    say text_decode (sequence 65) "utf-8"
+end
+start

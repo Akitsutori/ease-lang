@@ -300,7 +300,7 @@ func (wc *wasmCompiler) inferModuleCallTypeWithEnv(ex *CallExpr, env map[string]
 	if fi := wc.funcs[ex.Module+":"+ex.Callee]; fi != nil {
 		return fi.retType
 	}
-	switch ex.Module {
+	switch wc.resolveStdModuleName(ex.Module) {
 	case "screen":
 		switch ex.Callee {
 		case "open", "clear", "draw":
@@ -337,13 +337,17 @@ func (wc *wasmCompiler) inferModuleCallTypeWithEnv(ex *CallExpr, env map[string]
 				return wc.inferExprTypeWithEnv(ex.Args[0], env, modPrefix)
 			}
 		}
+	case "text":
+		if ex.Callee == "detect" || ex.Callee == "decode" || ex.Callee == "recover" {
+			return wasmTypeInfo{kind: wkText}
+		}
 	}
 	return wasmTypeInfo{kind: wkNum}
 }
 
 func (wc *wasmCompiler) inferBuiltinCallTypeWithEnv(ex *CallExpr, env map[string]wasmTypeInfo, modPrefix string) wasmTypeInfo {
 	switch ex.Callee {
-	case "ask":
+	case "ask", "text_detect", "text_decode", "text_recover":
 		return wasmTypeInfo{kind: wkText}
 	case "load":
 		if len(ex.Args) >= 2 {

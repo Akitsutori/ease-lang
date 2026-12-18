@@ -1,0 +1,46 @@
+# wasm-parity
+# Conformance 15: std/text decode and recover (Go evaluator = Node WASM = wasm-exe)
+
+import text
+import text as txt
+
+to start
+    say text:decode (sequence 239, 187, 191, 195, 164) "utf-8"
+    say txt:decode (sequence 255, 254, 65, 0, 61, 216, 0, 222) "utf-16le"
+    say text:decode (sequence 254, 255, 0, 65, 216, 61, 222, 0) "utf-16be"
+    say text:decode (sequence 128, 32, 228) "windows-1252"
+    say text:decode (sequence 239, 240, 232, 226, 229, 242) "windows-1251"
+    say text:decode (sequence 240, 210, 201, 215, 197, 212) "koi8-r"
+    say text:recover (sequence 65, 192, 175, 66) "utf-8" "X"
+    say text:recover (sequence 65, 129, 66) "windows-1252" "[?]"
+    say text:recover (sequence 255, 254, 65) "utf-16le" "!"
+end
+
+start
+
+test "text:decode and text:recover conformance"
+    empty_b = sequence of number
+    expect text:decode empty_b "utf-8" is ""
+    expect text:recover empty_b "utf-16le" "X" is ""
+
+    # BOM stripping & codepoint fidelity (NFD preserved without silent NFC rewrite)
+    expect text:decode (sequence 239, 187, 191, 72, 105) "utf-8" is "Hi"
+    expect text:decode (sequence 255, 254, 65, 0) "utf-16le" is "A"
+    expect text:decode (sequence 254, 255, 0, 65) "utf-16be" is "A"
+    expect size (text:decode (sequence 101, 204, 129) "utf-8") is 2
+
+    # Single-byte dictionaries & aliases
+    expect text:decode (sequence 164, 228) "latin1" is "¤ä"
+    expect text:decode (sequence 164, 228) "latin9" is "€ä"
+    expect text:decode (sequence 128, 228) "cp1252" is "€ä"
+    expect text:decode (sequence 239, 240, 232, 226, 229, 242) "cp1251" is "привет"
+    expect text:decode (sequence 240, 210, 201, 215, 197, 212) "koi8r" is "Привет"
+
+    # Recovery with "", "X", "", "[?]"
+    expect text:recover (sequence 65, 240, 144, 66) "utf-8" "X" is "AXB"
+    expect text:recover (sequence 65, 255, 66) "utf-8" "" is "AB"
+    expect text:recover (sequence 65, 129, 141, 66) "windows-1252" "" is "AB"
+    expect text:recover (sequence 65, 152, 66) "windows-1251" "[?]" is "A[?]B"
+    expect text:recover (sequence 65, 128, 66) "us-ascii" "?" is "A?B"
+    expect text:recover (sequence 255, 254, 65) "utf-16le" "?" is "?"
+end

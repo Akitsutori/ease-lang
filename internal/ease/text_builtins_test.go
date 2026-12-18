@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"unicode/utf8"
+
+	"golang.org/x/text/encoding/charmap"
 )
 
 func TestTextDetectBVAAndMarkusKuhn(t *testing.T) {
@@ -217,6 +219,213 @@ func FuzzTextDetect(f *testing.F) {
 			// valid fallback
 		default:
 			t.Fatalf("unexpected encoding_kind %q", got)
+		}
+	})
+}
+
+func TestTextDecodeTablesMatchXText(t *testing.T) {
+	checks := []struct {
+		name string
+		tbl  *[128]rune
+		cm   *charmap.Charmap
+	}{
+		{"windows-1252", &win1252High, charmap.Windows1252},
+		{"windows-1251", &win1251High, charmap.Windows1251},
+		{"iso-8859-15", &iso8859_15High, charmap.ISO8859_15},
+		{"koi8-r", &koi8rHigh, charmap.KOI8R},
+	}
+	for _, ch := range checks {
+		dec := ch.cm.NewDecoder()
+		for b := 0x80; b <= 0xFF; b++ {
+			out, err := dec.Bytes([]byte{byte(b)})
+			if err != nil {
+				t.Fatalf("%s byte 0x%02X decode err: %v", ch.name, b, err)
+			}
+			r, _ := utf8.DecodeRune(out)
+			want := r
+			if r == utf8.RuneError {
+				want = 0
+			}
+			if got := ch.tbl[b-0x80]; got != want {
+				t.Fatalf("%s[0x%02X] = %U, want %U", ch.name, b, got, want)
+			}
+		}
+	}
+}
+
+func TestTextDecodeAndRecoverBVAAndMarkusKuhn(t *testing.T) {
+	// 1. Valid decoding across all 9 portable encodings + BOM stripping
+	okCases := []struct {
+		name string
+		raw  []byte
+		enc  string
+		want string
+	}{
+		{"empty_utf8", []byte{}, "utf-8", ""},
+		{"empty_utf16le", []byte{}, "utf-16le", ""},
+		{"bom_only_utf8", []byte{0xEF, 0xBB, 0xBF}, "utf-8", ""},
+		{"bom_only_utf16le", []byte{0xFF, 0xFE}, "utf-16le", ""},
+		{"bom_only_utf16be", []byte{0xFE, 0xFF}, "utf-16be", ""},
+		{"ascii_00_7f", []byte{0x00, 0x41, 0x7F}, "us-ascii", "\x00A\x7F"},
+		{"utf8_nfd_preserved", []byte{0x65, 0xCC, 0x81}, "utf-8", "e\u0301"},
+		{"utf16le_supplementary", []byte{0xFF, 0xFE, 0x3D, 0xD8, 0x00, 0xDE}, "utf-16le", "😀"},
+		{"utf16be_supplementary", []byte{0xFE, 0xFF, 0xD8, 0x3D, 0xDE, 0x00}, "utf-16be", "😀"},
+		{"iso8859_1_a4", []byte{0xA4, 0xE4}, "latin1", "¤ä"},
+		{"iso8859_15_a4", []byte{0xA4, 0xE4}, "latin9", "€ä"},
+		{"win1252_euro", []byte{0x80, 0x20, 0xE4}, "cp1252", "€ ä"},
+		{"win1251_privet", []byte{0xEF, 0xF0, 0xE8, 0xE2, 0xE5, 0xF2}, "cp1251", "привет"},
+		{"koi8r_privet", []byte{0xF0, 0xD2, 0xC9, 0xD7, 0xC5, 0xD4}, "koi8r", "Привет"},
+	}
+	for _, tc := range okCases {
+		t.Run("ok_"+tc.name, func(t *testing.T) {
+			got, err := decodePortableBytes(tc.raw, tc.enc, "text:decode", true, "", 1, 1, "")
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if got != tc.want {
+				t.Fatalf("got %q, want %q", got, tc.want)
+			}
+		})
+	}
+
+	// 2. Pedagogical RuntimeError diagnostics on invalid sequences
+	errCases := []struct {
+		name       string
+		raw        []byte
+		enc        string
+		wantSubstr []string
+		recoverX   string
+	}{
+		{
+			name:       "utf8_overlong_C0_AF",
+			raw:        []byte{0x41, 0xC0, 0xAF, 0x42},
+			enc:        "utf-8",
+			wantSubstr: []string{`"utf-8"`, "byte 2", "[C0]", "Hint:", "text:recover"},
+			recoverX:   "AXXB",
+		},
+		{
+			name:       "utf8_surrogate_ED_A0_80",
+			raw:        []byte{0xED, 0xA0, 0x80, 0x21},
+			enc:        "utf-8",
+			wantSubstr: []string{`"utf-8"`, "byte 1", "[ED]", "Hint:"},
+			recoverX:   "XXX!",
+		},
+		{
+			name:       "utf8_truncated_4byte",
+			raw:        []byte{0x41, 0xF0, 0x90, 0x42},
+			enc:        "utf-8",
+			wantSubstr: []string{`"utf-8"`, "byte 2", "[F0 90]"},
+			recoverX:   "AXB",
+		},
+		{
+			name:       "ascii_0x80",
+			raw:        []byte{0x41, 0x80, 0x42},
+			enc:        "us-ascii",
+			wantSubstr: []string{`"us-ascii"`, "byte 2", "[80]"},
+			recoverX:   "AXB",
+		},
+		{
+			name:       "utf16le_odd_trailing_after_bom",
+			raw:        []byte{0xFF, 0xFE, 0x41},
+			enc:        "utf-16le",
+			wantSubstr: []string{`"utf-16le"`, "byte 3", "[41]"},
+			recoverX:   "X",
+		},
+		{
+			name:       "utf16le_unpaired_high_surrogate",
+			raw:        []byte{0x00, 0xD8, 0x41, 0x00},
+			enc:        "utf-16le",
+			wantSubstr: []string{`"utf-16le"`, "byte 1", "[00 D8]"},
+			recoverX:   "XA",
+		},
+		{
+			name:       "utf16be_unpaired_low_surrogate",
+			raw:        []byte{0xDC, 0x00, 0x00, 0x41},
+			enc:        "utf-16be",
+			wantSubstr: []string{`"utf-16be"`, "byte 1", "[DC 00]"},
+			recoverX:   "XA",
+		},
+		{
+			name:       "win1252_gap_0x81",
+			raw:        []byte{0x41, 0x81, 0x8D, 0x8F, 0x90, 0x9D, 0x42},
+			enc:        "windows-1252",
+			wantSubstr: []string{`"windows-1252"`, "byte 2", "[81]"},
+			recoverX:   "AXXXXXB",
+		},
+		{
+			name:       "win1251_gap_0x98",
+			raw:        []byte{0x41, 0x98, 0x42},
+			enc:        "windows-1251",
+			wantSubstr: []string{`"windows-1251"`, "byte 2", "[98]"},
+			recoverX:   "AXB",
+		},
+	}
+	for _, tc := range errCases {
+		t.Run("err_"+tc.name, func(t *testing.T) {
+			_, err := decodePortableBytes(tc.raw, tc.enc, "text:decode", true, "", 1, 1, "")
+			if err == nil {
+				t.Fatalf("expected RuntimeError, got nil")
+			}
+			for _, sub := range tc.wantSubstr {
+				if !strings.Contains(err.Error(), sub) {
+					t.Fatalf("expected %q in error %q", sub, err.Error())
+				}
+			}
+			rec, recErr := decodePortableBytes(tc.raw, tc.enc, "text:recover", false, "X", 1, 1, "")
+			if recErr != nil {
+				t.Fatalf("unexpected recover error: %v", recErr)
+			}
+			if rec != tc.recoverX {
+				t.Fatalf("recover = %q, want %q", rec, tc.recoverX)
+			}
+		})
+	}
+
+	// 3. Unsupported encoding fails for both decode and recover
+	if _, err := decodePortableBytes([]byte{65}, "ebcdic", "text:decode", true, "", 1, 1, ""); err == nil || !strings.Contains(err.Error(), "unsupported encoding") {
+		t.Fatalf("expected unsupported encoding error for decode, got %v", err)
+	}
+	if _, err := decodePortableBytes([]byte{65}, "ebcdic", "text:recover", false, "X", 1, 1, ""); err == nil || !strings.Contains(err.Error(), "unsupported encoding") {
+		t.Fatalf("expected unsupported encoding error for recover, got %v", err)
+	}
+}
+
+func FuzzTextDecodeRecover(f *testing.F) {
+	seeds := [][]byte{
+		{},
+		{0x41},
+		{0xEF, 0xBB, 0xBF, 0xC3, 0xA4},
+		{0xFF, 0xFE, 0x41, 0x00},
+		{0xFF, 0xFE, 0x41},
+		{0xFE, 0xFF, 0xD8, 0x3D, 0xDE, 0x00},
+		{0x81, 0x98, 0xC0, 0xAF, 0xED, 0xA0, 0x80},
+	}
+	for _, s := range seeds {
+		f.Add(s)
+	}
+	encs := []string{"utf-8", "us-ascii", "utf-16le", "utf-16be", "iso-8859-1", "iso-8859-15", "windows-1252", "windows-1251", "koi8-r"}
+	f.Fuzz(func(t *testing.T, raw []byte) {
+		if detectBytesEncoding(raw) == "utf-8" {
+			dec, err := decodePortableBytes(raw, "utf-8", "text:decode", true, "", 1, 1, "")
+			if err != nil {
+				t.Fatalf("decode failed for valid utf-8 %x: %v", raw, err)
+			}
+			rec, recErr := decodePortableBytes(raw, "utf-8", "text:recover", false, "X", 1, 1, "")
+			if recErr != nil {
+				t.Fatalf("recover failed for valid utf-8 %x: %v", raw, recErr)
+			}
+			if dec != rec {
+				t.Fatalf("decode != recover for valid utf-8 %x: %q vs %q", raw, dec, rec)
+			}
+		}
+		for _, enc := range encs {
+			rec, err := decodePortableBytes(raw, enc, "text:recover", false, "?", 1, 1, "")
+			if err != nil {
+				t.Fatalf("recover(%s) failed: %v", enc, err)
+			}
+			if !utf8.ValidString(rec) {
+				t.Fatalf("recover(%s) produced invalid UTF-8: %x", enc, rec)
+			}
 		}
 	})
 }

@@ -131,19 +131,16 @@ func (v *typeValidator) checkModuleCall(ex *CallExpr) error {
 	return nil
 }
 
-func (v *typeValidator) checkTextModuleCall(ex *CallExpr) error {
-	if ex.Callee != "detect" || len(ex.Args) < 1 {
-		return nil
-	}
-	st := v.inferExprTypeState(ex.Args[0])
+func (v *typeValidator) checkByteSeqArg(fnName string, arg Expr, line, col int) error {
+	st := v.inferExprTypeState(arg)
 	if st.containerKind != "" && st.containerKind != "sequence" {
 		return newError(
 			"TypeError",
-			ex.Line,
-			ex.Col,
+			line,
+			col,
 			v.source,
-			fmt.Sprintf("text:detect requires a sequence of numbers (0..255), got %s", st.containerKind),
-			"Example: text:detect (load \"./file.bin\" as bytes)",
+			fmt.Sprintf("text:%s requires a sequence of numbers (0..255), got %s", fnName, st.containerKind),
+			fmt.Sprintf("Example: text:%s (load \"./file.bin\" as bytes)", fnName),
 		)
 	}
 	if st.exactRecord != "" || st.exactBaseType != "" || st.unionName != "" {
@@ -156,22 +153,66 @@ func (v *typeValidator) checkTextModuleCall(ex *CallExpr) error {
 		}
 		return newError(
 			"TypeError",
-			ex.Line,
-			ex.Col,
+			line,
+			col,
 			v.source,
-			fmt.Sprintf("text:detect requires a sequence of numbers (0..255), got %s", got),
-			"Example: text:detect (load \"./file.bin\" as bytes)",
+			fmt.Sprintf("text:%s requires a sequence of numbers (0..255), got %s", fnName, got),
+			fmt.Sprintf("Example: text:%s (load \"./file.bin\" as bytes)", fnName),
 		)
 	}
 	if st.listElemType != "" && st.listElemType != "number" {
 		return newError(
 			"TypeError",
-			ex.Line,
-			ex.Col,
+			line,
+			col,
 			v.source,
-			fmt.Sprintf("text:detect requires a sequence of numbers (0..255), got sequence of %s", st.listElemType),
+			fmt.Sprintf("text:%s requires a sequence of numbers (0..255), got sequence of %s", fnName, st.listElemType),
 			"Pass a sequence of integer bytes in 0..255.",
 		)
+	}
+	return nil
+}
+
+func (v *typeValidator) checkTextArg(fnName, paramName string, arg Expr, line, col int) error {
+	st := v.inferExprTypeState(arg)
+	if st.containerKind != "" {
+		return newError("TypeError", line, col, v.source, fmt.Sprintf("text:%s %s must be text, got %s", fnName, paramName, st.containerKind), "Pass a text value.")
+	}
+	if st.exactRecord != "" {
+		return newError("TypeError", line, col, v.source, fmt.Sprintf("text:%s %s must be text, got %s", fnName, paramName, st.exactRecord), "Pass a text value.")
+	}
+	if st.exactBaseType != "" && st.exactBaseType != "text" {
+		return newError("TypeError", line, col, v.source, fmt.Sprintf("text:%s %s must be text, got %s", fnName, paramName, st.exactBaseType), "Pass a text value.")
+	}
+	return nil
+}
+
+func (v *typeValidator) checkTextModuleCall(ex *CallExpr) error {
+	if len(ex.Args) < 1 {
+		return nil
+	}
+	switch ex.Callee {
+	case "detect":
+		return v.checkByteSeqArg("detect", ex.Args[0], ex.Line, ex.Col)
+	case "decode":
+		if err := v.checkByteSeqArg("decode", ex.Args[0], ex.Line, ex.Col); err != nil {
+			return err
+		}
+		if len(ex.Args) >= 2 {
+			return v.checkTextArg("decode", "encoding", ex.Args[1], ex.Line, ex.Col)
+		}
+	case "recover":
+		if err := v.checkByteSeqArg("recover", ex.Args[0], ex.Line, ex.Col); err != nil {
+			return err
+		}
+		if len(ex.Args) >= 2 {
+			if err := v.checkTextArg("recover", "encoding", ex.Args[1], ex.Line, ex.Col); err != nil {
+				return err
+			}
+		}
+		if len(ex.Args) >= 3 {
+			return v.checkTextArg("recover", "marker", ex.Args[2], ex.Line, ex.Col)
+		}
 	}
 	return nil
 }
@@ -825,8 +866,11 @@ func (v *typeValidator) inferModuleCallTypeState(ex *CallExpr) varTypeState {
 			}
 		}
 	case "text":
-		if ex.Callee == "detect" {
+		switch ex.Callee {
+		case "detect":
 			return varTypeState{unionName: ex.Module + ".encoding_kind"}
+		case "decode", "recover":
+			return varTypeState{exactNonRecord: true, exactBaseType: "text"}
 		}
 	case "":
 		return v.inferUserFuncCallState(ex.Module, mod.funcs[ex.Callee], ex.Args)
@@ -853,7 +897,7 @@ func (v *typeValidator) inferBuiltinCallTypeState(ex *CallExpr) varTypeState {
 		return varTypeState{containerKind: "map", mapKeyType: "text", listElemType: "text"}
 	case "sys_run":
 		return varTypeState{exactRecord: "process_report"}
-	case "sys_now", "upper", "lower", "join", "trim", "replace", "load":
+	case "sys_now", "upper", "lower", "join", "trim", "replace", "load", "text_decode", "text_recover":
 		return varTypeState{exactNonRecord: true, exactBaseType: "text"}
 	case "text_detect":
 		return varTypeState{unionName: "encoding_kind"}

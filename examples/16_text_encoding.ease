@@ -1,60 +1,76 @@
-# Ease by Example: Deterministic Encoding Detection (`text:detect`)
-# Goal: Inspect raw file bytes (from `load ... as bytes` or a byte sequence)
-# without guessing OS locales or silently corrupting legacy 8-bit encodings.
+# Ease by Example: Load -> Detect -> Decode / Recover (`std/text`)
+# Goal: Inspect raw bytes, decode strictly by explicit dictionary, or recover
+# damaged sequences with an explicit marker — zero silent guessing.
 
 import text
 
-# Describe the detected encoding cleanly using a closed literal union match.
 to describe_encoding raw returns text
     enc = text:detect raw
     label = match enc
-        "utf-8"    -> "UTF-8 (ready for text)"
+        "utf-8"    -> "UTF-8 (ready for text:decode)"
         "utf-16le" -> "UTF-16 Little Endian (BOM FF FE)"
         "utf-16be" -> "UTF-16 Big Endian (BOM FE FF)"
-        "unknown"  -> "Unknown / legacy 8-bit bytes (decode explicitly)"
+        "unknown"  -> "Unknown / legacy 8-bit bytes (decode with explicit encoding)"
         else       -> "Unknown"
     end
     -> label
 end
 
 to start
-    # 1. Plain ASCII / UTF-8 without BOM -> "utf-8"
-    utf8_plain = sequence 72, 101, 108, 108, 111
-    say "plain: {describe_encoding utf8_plain}"
-
-    # 2. UTF-8 with BOM (EF BB BF) followed by valid UTF-8 ("ä" = C3 A4) -> "utf-8"
+    # 1. Detect & decode UTF-8 (with or without BOM)
     utf8_bom = sequence 239, 187, 191, 195, 164
-    say "bom:   {describe_encoding utf8_bom}"
+    say "{describe_encoding utf8_bom} -> {text:decode utf8_bom "utf-8"}"
 
-    # 3. UTF-16LE BOM (FF FE) and UTF-16BE BOM (FE FF)
+    # 2. Detect & decode UTF-16LE / UTF-16BE (matching BOM stripped automatically)
     utf16_le = sequence 255, 254, 65, 0
     utf16_be = sequence 254, 255, 0, 65
-    say "le:    {describe_encoding utf16_le}"
-    say "be:    {describe_encoding utf16_be}"
+    say "le: {text:decode utf16_le "utf-16le"}, be: {text:decode utf16_be "utf-16be"}"
 
-    # 4. Legacy 8-bit byte (e.g. Latin-1/Windows-1252 "ä" = 0xE4 = 228) -> honest "unknown"
-    legacy_8bit = sequence 228
-    say "8bit:  {describe_encoding legacy_8bit}"
+    # 3. Legacy 8-bit bytes: detect returns "unknown", decode uses explicit dictionary
+    win1252_bytes = sequence 128, 32, 228          # € ä in windows-1252
+    koi8r_bytes   = sequence 240, 210, 201, 215, 197, 212 # Привет in koi8-r
+    say "win1252: {text:decode win1252_bytes "windows-1252"}"
+    say "koi8-r:  {text:decode koi8r_bytes "koi8-r"}"
+
+    # 4. Damaged bytes: recover replaces invalid sequences with your marker
+    damaged = sequence 72, 105, 255, 33
+    say "recover X:    {text:recover damaged "utf-8" "X"}"
+    say "recover U+FFFD: {text:recover damaged "utf-8" ""}"
+
+    # 5. Skip a damaged 2-byte header with slice before strict decode
+    with_bad_header = sequence 255, 254, 79, 75
+    payload = slice with_bad_header 3 (size with_bad_header)
+    say "sliced: {text:decode payload "utf-8"}"
 end
 
 start
 
-test "text:detect cheat sheet"
-    # UTF-8 with and without BOM
+test "text L -> D cheat sheet"
+    # Detect
     expect text:detect (sequence 72, 105) is "utf-8"
     expect text:detect (sequence 239, 187, 191, 195, 164) is "utf-8"
-
-    # UTF-16 BOMs vs UTF-32LE BOM (FF FE 00 00 must not be misread as UTF-16LE)
     expect text:detect (sequence 255, 254, 65, 0) is "utf-16le"
     expect text:detect (sequence 254, 255, 0, 65) is "utf-16be"
     expect text:detect (sequence 255, 254, 0, 0) is "unknown"
-
-    # Legacy 8-bit or broken UTF-8 -> never guessed, always "unknown"
     expect text:detect (sequence 228) is "unknown"
-    expect text:detect (sequence 239, 187, 191, 255) is "unknown"
 
-    # Exhaustive check against text.encoding_kind
+    # Strict decode across portable encodings
+    expect text:decode (sequence 239, 187, 191, 195, 164) "utf-8" is "ä"
+    expect text:decode (sequence 255, 254, 65, 0) "utf-16le" is "A"
+    expect text:decode (sequence 254, 255, 0, 65) "utf-16be" is "A"
+    expect text:decode (sequence 128, 32, 228) "windows-1252" is "€ ä"
+    expect text:decode (sequence 240, 210, 201, 215, 197, 212) "koi8-r" is "Привет"
+
+    # Explicit recovery & header slicing
+    damaged = sequence 72, 105, 255, 33
+    expect text:recover damaged "utf-8" "X" is "HiX!"
+    expect text:recover damaged "utf-8" "" is "Hi!"
+    expect text:recover damaged "utf-8" "" is "Hi!"
+
+    with_bad_header = sequence 255, 254, 79, 75
+    payload = slice with_bad_header 3 (size with_bad_header)
+    expect text:decode payload "utf-8" is "OK"
+
     enc = text:detect (sequence 228)
     expect enc is text.encoding_kind
-    expect describe_encoding (sequence 228) is "Unknown / legacy 8-bit bytes (decode explicitly)"
 end

@@ -1,0 +1,7 @@
+# expect: TypeError: text:decode encoding must be text
+import text
+
+to start
+    say text:decode (sequence 65) 123
+end
+start

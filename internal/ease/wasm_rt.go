@@ -59,7 +59,14 @@ type wasmRuntime struct {
 	fnStrJoin            uint32
 	fnStrReplace         uint32
 	fnBytesValidUtf8     uint32
+	fnExtractBytes       uint32
 	fnTextDetect         uint32
+	fnResolveEncoding    uint32
+	fnAppendRune         uint32
+	fnDecodeUTF8         uint32
+	fnDecodeUTF16        uint32
+	fnDecodeSingleByte   uint32
+	fnTextDecodeRecover  uint32
 	fnListNew            uint32
 	fnListPush           uint32
 	fnListGet            uint32
@@ -168,7 +175,14 @@ func newWasmRuntime(mod *wasmModule, allowHostCLI bool) *wasmRuntime {
 	rt.fnStrJoin = mod.reserveFunc([]byte{wasmI32, wasmI64}, []byte{wasmI64})
 	rt.fnStrReplace = mod.reserveFunc([]byte{wasmI64, wasmI64, wasmI64}, []byte{wasmI64})
 	rt.fnBytesValidUtf8 = mod.reserveFunc([]byte{wasmI32, wasmI32}, []byte{wasmI32})
+	rt.fnExtractBytes = mod.reserveFunc([]byte{wasmI32}, []byte{wasmI64})
 	rt.fnTextDetect = mod.reserveFunc([]byte{wasmI32}, []byte{wasmI64})
+	rt.fnResolveEncoding = mod.reserveFunc([]byte{wasmI64}, []byte{wasmI32})
+	rt.fnAppendRune = mod.reserveFunc([]byte{wasmI32, wasmI32, wasmI32}, []byte{wasmI32})
+	rt.fnDecodeUTF8 = mod.reserveFunc([]byte{wasmI32, wasmI32, wasmI32, wasmI64, wasmI32}, []byte{wasmI32})
+	rt.fnDecodeUTF16 = mod.reserveFunc([]byte{wasmI32, wasmI32, wasmI32, wasmI32, wasmI64, wasmI32}, []byte{wasmI32})
+	rt.fnDecodeSingleByte = mod.reserveFunc([]byte{wasmI32, wasmI32, wasmI32, wasmI32, wasmI32, wasmI64, wasmI32}, []byte{wasmI32})
+	rt.fnTextDecodeRecover = mod.reserveFunc([]byte{wasmI32, wasmI64, wasmI32, wasmI64}, []byte{wasmI64})
 	rt.fnListNew = mod.reserveFunc([]byte{wasmI32}, []byte{wasmI32})
 	rt.fnListPush = mod.reserveFunc([]byte{wasmI32, wasmI64}, []byte{wasmI32})
 	rt.fnListGet = mod.reserveFunc([]byte{wasmI32, wasmF64}, []byte{wasmI64})
@@ -275,7 +289,14 @@ func (rt *wasmRuntime) emitAllBodies() {
 	rt.emitStrJoin()
 	rt.emitStrReplace()
 	rt.emitBytesValidUtf8()
+	rt.emitExtractBytes()
 	rt.emitTextDetect()
+	rt.emitResolveEncoding()
+	rt.emitAppendRune()
+	rt.emitDecodeUTF8()
+	rt.emitDecodeUTF16()
+	rt.emitDecodeSingleByte()
+	rt.emitTextDecodeRecover()
 	rt.emitListNew()
 	rt.emitListPush()
 	rt.emitListGet()

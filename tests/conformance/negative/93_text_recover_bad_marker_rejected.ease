@@ -1,0 +1,7 @@
+# expect: TypeError: text:recover marker must be text
+import text
+
+to start
+    say text:recover (sequence 65) "utf-8" 99
+end
+start
