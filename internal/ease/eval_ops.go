@@ -503,13 +503,17 @@ func (ev *Evaluator) cloneRecordWithUpdates(rec *RecordValue, updates []WithFiel
 			if len(updates) > 0 {
 				line, col = updates[0].Line, updates[0].Col
 			}
+			hint := fmt.Sprintf("Set all required fields in '%s with %s = ...'.", rec.TypeName, missing[0])
+			if opts := rec.Allowed[missing[0]]; len(opts) > 0 {
+				hint = fmt.Sprintf("Set '%s' explicitly in '%s with ..., %s = <value>' (allowed: %s).", missing[0], rec.TypeName, missing[0], formatUnionOptionsHint(opts))
+			}
 			return nil, newError(
 				"TypeError",
 				line,
 				col,
 				ev.source,
 				fmt.Sprintf("%s is missing required field(s): %s", rec.TypeName, strings.Join(missing, ", ")),
-				fmt.Sprintf("Set all required fields in '%s with %s = ...'.", rec.TypeName, missing[0]),
+				hint,
 			)
 		}
 	}

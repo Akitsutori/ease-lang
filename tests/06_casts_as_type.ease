@@ -25,7 +25,7 @@ test "Explizites JSON-Parsing & striktes as (Ausgang A: gültige Daten)"
 
     parsed_map = '{"id": 7, "name": "Aria", "role": "admin", "ignored": true}' as json
     valid_user = parsed_map as api_user
-    default_user = api_user with id = 9
+    default_user = api_user with id = 9, role = "member"
 
     expect raw_ok is number
     expect raw_ok + 8 is 50

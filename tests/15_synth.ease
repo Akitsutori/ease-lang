@@ -1,7 +1,7 @@
 import synth
 
 test "synth.melody defaults and empty melody"
-    m = synth.melody
+    m = synth.melody with wave = "triangle", repeat = "once"
     expect m.bpm is 120
     expect m.wave is "triangle"
     expect size m.notes is 0
@@ -11,16 +11,18 @@ end
 
 test "melody playback with rests, sharps, flats, and all waveforms"
     mel = synth.melody with
-        notes = split "E4/8 G4/8 C5/4 REST/8 B4/8 C5/2" " "
-        bpm   = 160
-        wave  = "square"
+        notes  = split "E4/8 G4/8 C5/4 REST/8 B4/8 C5/2" " "
+        bpm    = 160
+        wave   = "square"
+        repeat = "once"
     end
     synth:play mel
 
     chrom = synth.melody with
-        notes = split "C#4/8 Bb3/8 F#5/4 Db4/4 REST/4 A4/4" " "
-        bpm   = 140
-        wave  = "sine"
+        notes  = split "C#4/8 Bb3/8 F#5/4 Db4/4 REST/4 A4/4" " "
+        bpm    = 140
+        wave   = "sine"
+        repeat = "once"
     end
     synth:play chrom
 
@@ -36,8 +38,8 @@ test "wave_kind domain predicate"
 end
 
 test "concurrent voices via spawn synth:play"
-    lead = synth.melody with notes = split "C5/4 E5/4 G5/2" " ", bpm = 160, wave = "square"
-    bass = synth.melody with notes = split "C3/2 G2/2" " ", bpm = 160, wave = "triangle"
+    lead = synth.melody with notes = split "C5/4 E5/4 G5/2" " ", bpm = 160, wave = "square", repeat = "once"
+    bass = synth.melody with notes = split "C3/2 G2/2" " ", bpm = 160, wave = "triangle", repeat = "once"
 
     spawn synth:play lead
     spawn synth:play bass

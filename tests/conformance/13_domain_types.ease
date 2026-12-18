@@ -73,7 +73,7 @@ end
 to start
     unpaid_inv = Invoice with
         id     = 1042
-        total  = Money with cents = 4900
+        total  = Money with cents = 4900, currency = "EUR"
         status = "unpaid"
     end
 
@@ -141,7 +141,7 @@ end
 start
 
 test "domain types conformance"
-    u = Invoice with id = 1042, total = (Money with cents = 4900), status = "unpaid"
+    u = Invoice with id = 1042, total = (Money with cents = 4900, currency = "EUR"), status = "unpaid"
     p = u with status = (Settled with method = (Card with last4 = "0042"))
     expect invoice_summary u is "Invoice #1042 (4900 EUR): unpaid"
     expect invoice_summary p is "Invoice #1042 (4900 EUR): paid via card ****-0042"

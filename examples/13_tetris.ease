@@ -72,11 +72,11 @@ end
 
 def korobeiniki_part_a = "E5/4 B4/8 C5/8 D5/4 C5/8 B4/8 A4/4 A4/8 C5/8 E5/4 D5/8 C5/8 B4/4 B4/8 C5/8 D5/4 E5/4 C5/4 A4/4 A4/2 REST/8 D5/4 F5/8 A5/4 G5/8 F5/8 E5/4 REST/8 C5/8 E5/4 D5/8 C5/8 B4/4 B4/8 C5/8 D5/4 E5/4 C5/4 A4/4 A4/2"
 def korobeiniki_bgm = synth.melody with notes = split "{korobeiniki_part_a} {korobeiniki_part_a} E4/2 C4/2 D4/2 B3/2 C4/2 A3/2 G#3/2 B3/4 REST/4 E4/2 C4/2 D4/2 B3/2 C4/4 E4/4 A4/2 G#4/2 REST/2" " ", bpm = 148, wave = "square", volume = 18, repeat = "forever"
-def sfx_rot = synth.melody with notes = (sequence "E5/32"), bpm = 240, wave = "triangle", volume = 45
-def sfx_lock = synth.melody with notes = (sequence "G3/32"), bpm = 240, wave = "triangle", volume = 60
-def sfx_line = synth.melody with notes = (sequence "C5/16", "E5/16", "G5/16"), bpm = 200, wave = "triangle", volume = 65
-def sfx_tet = synth.melody with notes = (sequence "C5/16", "E5/16", "G5/16", "C6/8"), bpm = 200, wave = "triangle", volume = 70
-def sfx_over = synth.melody with notes = (sequence "G4/8", "E4/8", "C4/4"), bpm = 160, wave = "triangle", volume = 65
+def sfx_rot = synth.melody with notes = (sequence "E5/32"), bpm = 240, wave = "triangle", volume = 45, repeat = "once"
+def sfx_lock = synth.melody with notes = (sequence "G3/32"), bpm = 240, wave = "triangle", volume = 60, repeat = "once"
+def sfx_line = synth.melody with notes = (sequence "C5/16", "E5/16", "G5/16"), bpm = 200, wave = "triangle", volume = 65, repeat = "once"
+def sfx_tet = synth.melody with notes = (sequence "C5/16", "E5/16", "G5/16", "C6/8"), bpm = 200, wave = "triangle", volume = 70, repeat = "once"
+def sfx_over = synth.melody with notes = (sequence "G4/8", "E4/8", "C4/4"), bpm = 160, wave = "triangle", volume = 65, repeat = "once"
 
 to pick_shape returns grid of number
     n = random:roll 1 7
@@ -156,7 +156,9 @@ to init_world audio returns tetris_world
         next_shape = s2
         px = spawn_px s1
         py = 0
+        status = "playing"
         audio = audio
+        last_event = "none"
     end
 end
 
@@ -303,16 +305,17 @@ to cell_rect col row color inset returns screen.box
         width = 28 - (inset * 2)
         height = 28 - (inset * 2)
         color = color
+        style = "solid"
     end
 end
 
 to draw_game win w
     screen:clear win "#0f172a"
     screen:draw win (sequence of screen.box with
-        x = 24, y = 52, width = 280, height = 560, color = "#020617"
-        x = 332, y = 52, width = 164, height = 132, color = "#1e293b"
+        x = 24, y = 52, width = 280, height = 560, color = "#020617", style = "solid"
+        x = 332, y = 52, width = 164, height = 132, color = "#1e293b", style = "solid"
         x = 332, y = 52, width = 164, height = 132, color = "#334155", style = "outline", stroke = 2
-        x = 332, y = 200, width = 164, height = 176, color = "#1e293b"
+        x = 332, y = 200, width = 164, height = 176, color = "#1e293b", style = "solid"
         x = 332, y = 200, width = 164, height = 176, color = "#334155", style = "outline", stroke = 2
         x = 22, y = 50, width = 284, height = 564, color = "#334155", style = "outline", stroke = 2
     end)
@@ -334,6 +337,7 @@ to draw_game win w
         width = 20
         height = 20
         color = get piece_colors it.value
+        style = "solid"
     end)
     screen:draw win (sequence of screen.label with
         x = 24, y = 16, content = "EASE TETRIS   60 FPS", size = 22, color = "#06b6d4"
@@ -351,7 +355,7 @@ to draw_game win w
             clr = "#ef4444"
             msg = "GAME OVER - Press R"
         end
-        screen:draw win (screen.box with x = 36, y = 260, width = 256, height = 84, color = "#020617")
+        screen:draw win (screen.box with x = 36, y = 260, width = 256, height = 84, color = "#020617", style = "solid")
         screen:draw win (screen.box with x = 36, y = 260, width = 256, height = 84, color = clr, style = "outline", stroke = 3)
         screen:draw win (screen.label with x = 56, y = 290, content = msg, size = 18, color = clr)
     end
@@ -386,6 +390,9 @@ test "tetris grid algebra: matrix rotation, wall-kick, hadamard collision and li
         next_shape = shape_T
         px = -1
         py = 2
+        status = "playing"
+        audio = "on"
+        last_event = "none"
     end
     expect valid_pos w0.well shape_T -1 2 is "blocked"
     w1 = handle_action w0 "rotate"

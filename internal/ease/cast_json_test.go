@@ -150,7 +150,7 @@ test "Record <-> JSON via 'as json' and strict 'as'"
     expect decoded.role is "admin"
 
     # Defaults remain exclusively for 'with' construction
-    with_defaults = api_user with id = 9
+    with_defaults = api_user with id = 9, role = "member"
     expect with_defaults.name is "Gast"
     expect with_defaults.role is "member"
 end
@@ -463,8 +463,8 @@ end
 
 test "Rule 4: batch-with on record lists"
     cloud = sequence of particle with
-        x = 0, vx = 5, life = 20
-        x = 10, vx = 2, life = 5
+        x = 0, vx = 5, life = 20, state = "active"
+        x = 10, vx = 2, life = 5, state = "active"
     end
     moved = update cloud with x = it.x + it.vx
     expect size moved is 2
@@ -473,8 +473,8 @@ test "Rule 4: batch-with on record lists"
     expect (get moved 2).x is 12
     expect (first cloud).x is 0
 
-    p1 = particle with x = 1, vx = 3
-    p2 = particle with x = 4, vx = 6
+    p1 = particle with x = 1, vx = 3, state = "active"
+    p2 = particle with x = 4, vx = 6, state = "active"
     moved2 = update (sequence p1, p2) with x = it.x + it.vx
     expect (first moved2).x is 4
     expect (get moved2 2).x is 10

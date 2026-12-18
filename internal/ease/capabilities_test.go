@@ -101,7 +101,7 @@ start
 		},
 		{
 			name:   "media synth:play",
-			src:    "import synth\nto start\n    m = synth.melody with notes = sequence \"A4/4\"\n    synth:play m\nend\nstart\n",
+			src:    "import synth\nto start\n    m = synth.melody with notes = (sequence \"A4/4\"), wave = \"triangle\", repeat = \"once\"\n    synth:play m\nend\nstart\n",
 			policy: StrictSandboxPolicy(),
 			want:   "capability media denied",
 		},

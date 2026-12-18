@@ -481,20 +481,11 @@ func (wc *wasmCompiler) emitDefaultRecord(c *wasmCodeBuf, lay *wasmRecordLayout)
 			continue
 		}
 		if rf.typ.kind == wkUnion {
-			if ul := wc.unions[rf.typ.name]; ul != nil && len(ul.variants) > 0 {
-				if err := wc.emitDefaultUnionBox(c, ul); err != nil {
-					return err
-				}
-				c.memOp(opI32Store, 2, rf.offset)
-				continue
-			}
+			c.i32Const(0)
+			c.memOp(opI32Store, 2, rf.offset)
+			continue
 		}
-		var valExpr Expr
-		if len(rf.def.Allowed) > 0 {
-			valExpr = rf.def.Allowed[0]
-		} else {
-			valExpr = rf.def.Default
-		}
+		valExpr := rf.def.Default
 		vt := wc.inferExprTypeWithEnv(valExpr, wc.curEnvTypes(), "")
 		if err := wc.emitExpr(c, valExpr, rf.typ); err != nil {
 			return err
@@ -511,28 +502,14 @@ func (wc *wasmCompiler) emitDefaultRecord(c *wasmCodeBuf, lay *wasmRecordLayout)
 func (wc *wasmCompiler) emitDefaultValue(c *wasmCodeBuf, t wasmTypeInfo) error {
 	switch t.kind {
 	case wkNum:
-		if ul := wc.unions[t.name]; ul != nil && len(ul.variants) > 0 && !ul.variants[0].isBase {
-			c.f64Const(ul.variants[0].num)
-			return nil
-		}
 		c.f64Const(0)
 		return nil
 	case wkText:
-		if ul := wc.unions[t.name]; ul != nil && len(ul.variants) > 0 && !ul.variants[0].isBase {
-			c.i64Const(int64(wc.mod.internString(ul.variants[0].lit)))
-			return nil
-		}
 		c.i64Const(int64(wc.mod.internString("")))
 		return nil
 	case wkRec:
 		if lay := wc.records[t.name]; lay != nil {
 			return wc.emitDefaultRecord(c, lay)
-		}
-		c.i32Const(0)
-		return nil
-	case wkUnion:
-		if ul := wc.unions[t.name]; ul != nil && len(ul.variants) > 0 {
-			return wc.emitDefaultUnionBox(c, ul)
 		}
 		c.i32Const(0)
 		return nil
@@ -547,34 +524,4 @@ func (wc *wasmCompiler) emitDefaultValue(c *wasmCodeBuf, t wasmTypeInfo) error {
 		c.i32Const(0)
 		return nil
 	}
-}
-
-func (wc *wasmCompiler) emitDefaultUnionBox(c *wasmCodeBuf, ul *wasmUnionLayout) error {
-	v0 := ul.variants[0]
-	boxPtr := wc.allocLocal(wasmI32)
-	if err := wc.emitBoxUnion(c, boxPtr, v0.tag, func() error {
-		switch v0.kind {
-		case wkText:
-			c.i64Const(int64(wc.mod.internString(v0.lit)))
-		case wkNum:
-			c.f64Const(v0.num)
-			c.op(opI64ReinterpretF64)
-		case wkRec:
-			if subLay := wc.records[v0.name]; subLay != nil {
-				if err := wc.emitDefaultRecord(c, subLay); err != nil {
-					return err
-				}
-				c.op(opI64ExtendI32U)
-			} else {
-				c.i64Const(0)
-			}
-		default:
-			c.i64Const(0)
-		}
-		return nil
-	}); err != nil {
-		return err
-	}
-	c.localGet(boxPtr)
-	return nil
 }

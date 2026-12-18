@@ -1,0 +1,11 @@
+# expect: TypeError: Money is missing required field(s): currency
+def Currency = "EUR" | "USD"
+
+def Money
+    cents    = 0
+    currency = Currency
+end
+
+to run_case
+    m = Money with cents = 4900
+end

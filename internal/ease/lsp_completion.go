@@ -858,19 +858,14 @@ func isLSPFieldRequired(f DefField, modSc, sc *lspScopeInfo) bool {
 			}
 			if targetSc != nil {
 				if u := targetSc.unions[ex.Name]; u != nil && len(u.Variants) > 0 {
-					switch v0 := u.Variants[0].(type) {
-					case *NumberConstraintExpr, *TextPatternExpr:
-						return true
-					case *IdentExpr:
-						return v0.Name == "number" || v0.Name == "text"
-					}
+					return true
 				}
 			}
 		}
 		return false
 	}
 	if len(f.Allowed) > 0 {
-		return checkExprReq(f.Allowed[0])
+		return true
 	}
 	return checkExprReq(f.Default)
 }

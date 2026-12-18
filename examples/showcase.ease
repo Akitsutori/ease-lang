@@ -112,9 +112,9 @@ end
 # Built-in Unit Tests (`ease test examples/showcase.ease`)
 # ==============================================================================
 test "Records, Unions, Two-Form if & Rest-Narrowing"
-    ada = account with name = "Ada", role = "admin", points = 10
+    ada = account with name = "Ada", role = "admin", state = "active", points = 10
     bob = account with name = "Bob", role = "member", state = "inactive"
-    guest = account with state = "active"
+    guest = account with role = "guest", state = "active"
 
     expect greet ada is "Admin access for Ada"
     expect greet bob is "Account inactive"
@@ -150,8 +150,8 @@ test "Pattern Matching, Sequences, where, contains & Loops"
     expect first_over 3 nums is 4
 
     roster = sequence of account with
-        name = "Ada", role = "admin", points = 10
-        name = "Bob", role = "member", points = 25
+        name = "Ada", role = "admin", state = "active", points = 10
+        name = "Bob", role = "member", state = "active", points = 25
     end
     boosted = update roster with points = it.points + 5
     expect (first boosted).points is 15
@@ -216,7 +216,7 @@ end
 # Runnable Entrypoint (`ease examples/showcase.ease`)
 # ==============================================================================
 to start
-    ada = account with name = "Ada", role = "admin", points = 50
+    ada = account with name = "Ada", role = "admin", state = "active", points = 50
     announce "greet" (greet ada)
     announce "math" "sum_squares(1..5) = {sum_squares (range 1 5)}, with_tax(100) = {with_tax 100}"
 

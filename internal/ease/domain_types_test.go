@@ -97,7 +97,7 @@ to add_cents a b returns Cents
 end
 
 test "Constrained number domain types"
-	m = Money with cents = 250
+	m = Money with cents = 250, currency = "EUR"
 	expect m.cents is 250
 	expect m.currency is "EUR"
 	expect m.cents is Cents
@@ -313,7 +313,7 @@ def Invoice
 end
 
 test "Required fields and cloning"
-	m1 = Money with cents = 100
+	m1 = Money with cents = 100, currency = "EUR"
 	m2 = m1 with currency = "USD"
 	expect m2.cents is 100
 	expect m2.currency is "USD"
@@ -326,7 +326,7 @@ test "Required fields and cloning"
 	expect size empty_seq is 0
 
 	rows = sequence of Money with
-		cents = 10
+		cents = 10, currency = "EUR"
 		cents = 20, currency = "USD"
 	end
 	expect size rows is 2

@@ -321,7 +321,7 @@ func generateParityProgram(seed []byte) (src string, scenario int) {
 	b.WriteString("to dyn_r1 x returns R1\n    -> x - 5\nend\n")
 	b.WriteString("to dyn_mix x flag returns Mix\n    if flag is 1 -> \"free\"\n    -> x - 3\nend\n")
 	b.WriteString("to dyn_seq x returns sequence of R1\n    xs = sequence (x - 2), (x + 1)\n    -> xs\nend\n")
-	fmt.Fprintf(&b, "to make_box_or_none s flag returns BoxOrNone\n    if flag is 1\n        -> Item with val = %s, code = s\n    end\n    -> \"none\"\nend\n\n", r1.validNum)
+	fmt.Fprintf(&b, "to make_box_or_none s flag returns BoxOrNone\n    if flag is 1\n        -> Item with val = %s, code = s, tag = %q\n    end\n    -> \"none\"\nend\n\n", r1.validNum, la.s1)
 
 	b.WriteString("to run_parity\n")
 	var sb strings.Builder
@@ -370,7 +370,7 @@ func generateParityProgram(seed []byte) (src string, scenario int) {
 		s1 := pickStr()
 		fmt.Fprintf(&b, "n1 = hide_num (%s)\n", n1)
 		fmt.Fprintf(&b, "s1 = hide_txt %q\n", s1)
-		fmt.Fprintf(&b, "it1 = Item with val = (n1 as R1 or %s), code = (s1 as Inner or %q)\n", r1.validNum, validInner)
+		fmt.Fprintf(&b, "it1 = Item with val = (n1 as R1 or %s), code = (s1 as Inner or %q), tag = %q\n", r1.validNum, validInner, la.s1)
 		b.WriteString("say \"{it1.val}:{it1.code}:{it1.tag}\"\n")
 		delta := []string{"0", "1", "-20"}[c.intn(3)]
 		fmt.Fprintf(&b, "it2 = it1 with val = (n1 + %s)\n", delta)
@@ -460,8 +460,8 @@ func generateParityProgram(seed []byte) (src string, scenario int) {
 		case 2:
 			// Record key (Item)
 			b.WriteString("mp = map of R1 by Item\n")
-			fmt.Fprintf(&b, "k1 = Item with val = %s, code = %q\n", r1.validNum, validInner)
-			fmt.Fprintf(&b, "k2 = Item with val = %s, code = %q\n", r1.validNum, strings.Repeat(la.s1, rep)+"B")
+			fmt.Fprintf(&b, "k1 = Item with val = %s, code = %q, tag = %q\n", r1.validNum, validInner, la.s1)
+			fmt.Fprintf(&b, "k2 = Item with val = %s, code = %q, tag = %q\n", r1.validNum, strings.Repeat(la.s1, rep)+"B", la.s1)
 			b.WriteString("mp = insert mp k1 v1\n")
 			b.WriteString("mp = insert mp k2 v2\n")
 			b.WriteString("ranked = sort mp by -it.value\n")

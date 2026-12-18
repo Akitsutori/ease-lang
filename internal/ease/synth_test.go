@@ -91,11 +91,12 @@ func TestParseMelodyRecordAndDurations(t *testing.T) {
 	src := `import synth
 step "melody"
     mel = synth.melody with
-        notes = split "E4/8 G4/8 C5/4 REST/8 B4/8 C5/2" " "
-        bpm   = 160
-        wave  = "square"
+        notes  = split "E4/8 G4/8 C5/4 REST/8 B4/8 C5/2" " "
+        bpm    = 160
+        wave   = "square"
+        repeat = "once"
     end
-    empty = synth.melody
+    empty = synth.melody with wave = "triangle", repeat = "once"
 end
 `
 	prog, err := ParseProgram(src)
@@ -214,7 +215,7 @@ func TestRenderMelodyPCMWaveformsAndAntiClickEnvelope(t *testing.T) {
 func TestSynthHeadlessEvalChecksAndVoidRules(t *testing.T) {
 	src := `import synth
 
-def mel = synth.melody with notes = (split "E4/8 G4/8 C5/4 REST/8 B4/8 C5/2" " "), bpm = 160, wave = "square"
+def mel = synth.melody with notes = (split "E4/8 G4/8 C5/4 REST/8 B4/8 C5/2" " "), bpm = 160, wave = "square", repeat = "once"
 
 to start
     synth:play mel
@@ -225,7 +226,7 @@ start
 say "done"
 
 test "headless synth checks"
-    synth:play (synth.melody)
+    synth:play (synth.melody with wave = "triangle", repeat = "once")
     synth:play mel
 end
 `
@@ -241,7 +242,7 @@ end
 		t.Fatalf("expected output 'done\\n', got %q", out.String())
 	}
 
-	nilResSrc := "import synth\ndef mel = synth.melody with bpm = 160, notes = sequence \"E4/8\"\nsynth:play mel\n"
+	nilResSrc := "import synth\ndef mel = synth.melody with bpm = 160, wave = \"triangle\", repeat = \"once\", notes = (sequence \"E4/8\")\nsynth:play mel\n"
 	nilRes, err := EvalProgramHeadlessWithTrace(nilResSrc, strings.NewReader(""), &bytes.Buffer{}, nil)
 	if err != nil {
 		t.Fatalf("headless standalone synth:play failed: %v", err)
@@ -255,12 +256,12 @@ end
 		name string
 		mel  string
 	}{
-		{"invalid pitch", `synth.melody with notes = sequence "H99/4"`},
-		{"zero duration", `synth.melody with notes = sequence "C4/0"`},
-		{"missing duration", `synth.melody with notes = sequence "C4"`},
-		{"empty note token", `synth.melody with notes = sequence ""`},
-		{"zero bpm", `synth.melody with bpm = 0, notes = sequence "E4/4"`},
-		{"negative bpm", `synth.melody with bpm = -60, notes = sequence "E4/4"`},
+		{"invalid pitch", `synth.melody with notes = (sequence "H99/4"), wave = "triangle", repeat = "once"`},
+		{"zero duration", `synth.melody with notes = (sequence "C4/0"), wave = "triangle", repeat = "once"`},
+		{"missing duration", `synth.melody with notes = (sequence "C4"), wave = "triangle", repeat = "once"`},
+		{"empty note token", `synth.melody with notes = (sequence ""), wave = "triangle", repeat = "once"`},
+		{"zero bpm", `synth.melody with bpm = 0, notes = (sequence "E4/4"), wave = "triangle", repeat = "once"`},
+		{"negative bpm", `synth.melody with bpm = -60, notes = (sequence "E4/4"), wave = "triangle", repeat = "once"`},
 	} {
 		errSrc := "import synth\nsynth:play (" + tc.mel + ")\n"
 		if _, playErr := EvalProgramHeadlessWithTrace(errSrc, strings.NewReader(""), &bytes.Buffer{}, nil); playErr == nil {
@@ -278,11 +279,11 @@ end
 
 	// Standalone call inside a helper returning nil, plus compile-time rejection of value usage.
 	voidCases := []string{
-		"import synth\nto start\n  m = synth.melody with notes = sequence \"C4/4\"\n  x = synth:play m\nend\n",
-		"import synth\nto start\n  m = synth.melody with notes = sequence \"C4/4\"\n  say synth:play m\nend\n",
-		"import synth\nto start\n  m = synth.melody with notes = sequence \"C4/4\"\n  say (synth:play m)\nend\n",
-		"import synth\nto start\n  m = synth.melody with notes = sequence \"C4/4\"\n  xs = sequence (synth:play m)\nend\n",
-		"import synth\nto start\n  m = synth.melody with notes = sequence \"C4/4\"\n  y = (synth:play m) + 1\nend\n",
+		"import synth\nto start\n  m = synth.melody with notes = (sequence \"C4/4\"), wave = \"triangle\", repeat = \"once\"\n  x = synth:play m\nend\n",
+		"import synth\nto start\n  m = synth.melody with notes = (sequence \"C4/4\"), wave = \"triangle\", repeat = \"once\"\n  say synth:play m\nend\n",
+		"import synth\nto start\n  m = synth.melody with notes = (sequence \"C4/4\"), wave = \"triangle\", repeat = \"once\"\n  say (synth:play m)\nend\n",
+		"import synth\nto start\n  m = synth.melody with notes = (sequence \"C4/4\"), wave = \"triangle\", repeat = \"once\"\n  xs = sequence (synth:play m)\nend\n",
+		"import synth\nto start\n  m = synth.melody with notes = (sequence \"C4/4\"), wave = \"triangle\", repeat = \"once\"\n  y = (synth:play m) + 1\nend\n",
 	}
 	for _, bad := range voidCases {
 		if _, err := ParseProgram(bad); err == nil || !strings.Contains(err.Error(), "does not return a value") {
@@ -293,7 +294,7 @@ end
 	// Calling synth:play as final statement in a user `to` procedure is allowed cleanly.
 	procSrc := `import synth
 to chime
-    m = synth.melody with notes = sequence "C5/8", "E5/8"
+    m = synth.melody with notes = (sequence "C5/8", "E5/8"), wave = "triangle", repeat = "once"
     synth:play m
 end
 chime
@@ -353,7 +354,7 @@ func TestSynthSyncPlaybackAndAbortCancellation(t *testing.T) {
 	}()
 
 	src := `import synth
-def m = synth.melody with bpm = 120, wave = "sine", notes = sequence "A4/8"
+def m = synth.melody with bpm = 120, wave = "sine", repeat = "once", notes = sequence "A4/8"
 synth:play m
 `
 	prog, err := ParseProgram(src)
@@ -438,9 +439,9 @@ synth:play m
 func TestSynthVolumeRepeatAndStop(t *testing.T) {
 	// 1. Validation of volume (0..100) and repeat ("once" | "forever")
 	for _, badSrc := range []string{
-		"import synth\nm = synth.melody with\n  notes = list \"A4/4\"\n  volume = -1\nend\nsynth:play m\n",
-		"import synth\nm = synth.melody with\n  notes = list \"A4/4\"\n  volume = 101\nend\nsynth:play m\n",
-		"import synth\nm = synth.melody with\n  notes = list \"A4/4\"\n  repeat = \"twice\"\nend\nsynth:play m\n",
+		"import synth\nm = synth.melody with\n  notes = list \"A4/4\"\n  wave = \"triangle\"\n  repeat = \"once\"\n  volume = -1\nend\nsynth:play m\n",
+		"import synth\nm = synth.melody with\n  notes = list \"A4/4\"\n  wave = \"triangle\"\n  repeat = \"once\"\n  volume = 101\nend\nsynth:play m\n",
+		"import synth\nm = synth.melody with\n  notes = list \"A4/4\"\n  wave = \"triangle\"\n  repeat = \"twice\"\nend\nsynth:play m\n",
 	} {
 		var out bytes.Buffer
 		_, err := ParseProgram(badSrc)

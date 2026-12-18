@@ -105,10 +105,10 @@ to handle_tcp_client client world
             close client.lines
         else
             if act.kind is "move"
-                put world (room_event with kind = "move", player = client.remote, x = act.x, y = act.y)
+                put world (room_event with kind = "move", player = client.remote, x = act.x, y = act.y, reply = "none")
             else
                 if act.kind is "chat"
-                    put world (room_event with kind = "chat", player = client.remote, body = act.body)
+                    put world (room_event with kind = "chat", player = client.remote, body = act.body, reply = "none")
                 else
                     network:tcp_send client "ERR: use MOVE x y | CHAT msg | QUIT\n"
                 end
@@ -158,7 +158,7 @@ test "game server handles parallel HTTP chat/status and TCP inbox cleanly"
     spawn accept_tcp tcp_clients world
 
     # Simulate a TCP player move entering the central world inbox directly, plus HTTP requests.
-    put world (room_event with kind = "move", player = "ada", x = 14, y = 28)
+    put world (room_event with kind = "move", player = "ada", x = 14, y = 28, reply = "none")
 
     api = network.network with url = "http://127.0.0.1:{http_port}"
     post_res = network:send api "/chat" "hello world"

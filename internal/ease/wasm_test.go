@@ -765,8 +765,8 @@ end
 to start
     win = screen.screen with width = 320, height = 240, title = "Immediate", fps = 60
     boxes = sequence of screen.box with
-        x = 10, y = 10, width = 20, height = 20, color = "#06b6d4"
-        x = 40, y = 10, width = 20, height = 20, color = "#eab308"
+        x = 10, y = 10, width = 20, height = 20, color = "#06b6d4", style = "solid"
+        x = 40, y = 10, width = 20, height = 20, color = "#eab308", style = "solid"
     end
 
     loop

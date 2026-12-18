@@ -1202,7 +1202,7 @@ end
 to start
   g_num = grid 2 2 of number
   g_txt = grid 2 2 of text
-  g_rec = grid 2 2 of Tile
+  g_rec = grid 2 2 of Tile with (Tile with kind = "floor")
   expect_x = g_num.x + g_txt.y + (get g_rec 1 1).hp
   xs = sequence 10, 20, 30, 40
   g_from = xs as grid 2 2

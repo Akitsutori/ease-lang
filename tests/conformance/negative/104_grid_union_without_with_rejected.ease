@@ -1,0 +1,6 @@
+# expect: TypeError: has no default value and requires 'with <val>' in 'grid'
+def CellKind = "empty" | "wall"
+
+to run_case
+    g = grid 4 4 of CellKind
+end

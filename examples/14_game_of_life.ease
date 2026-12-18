@@ -24,7 +24,7 @@ def cell_px   = 16
 def board_x   = 20
 def board_y   = 86
 
-def hud_panel = screen.box with x = 20, y = 14, width = 640, height = 58, color = "#0f172a"
+def hud_panel = screen.box with x = 20, y = 14, width = 640, height = 58, color = "#0f172a", style = "solid"
 def hud_frame = screen.box with x = 20, y = 14, width = 640, height = 58, color = "#22c55e", style = "outline", stroke = 2
 def sim_frame = screen.box with x = 18, y = 84, width = 644, height = 420, color = "#334155", style = "outline", stroke = 2
 
@@ -189,6 +189,7 @@ to draw_life win w
         width  = cell_px - 1
         height = cell_px - 1
         color  = cell_shade w.cells it.x it.y
+        style  = "solid"
     end
 
     screen:clear win "#020617"

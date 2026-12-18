@@ -276,7 +276,7 @@ end
 to run_pacman
     win = screen.screen with width = 600, height = 500, title = "Pac-Man (Ease WASM)", fps = 60
     maze = build_maze
-    st = game_state with pellets = count_pellets maze
+    st = game_state with pellets = count_pellets maze, status = "playing"
 
     loop
         sc = build_pacman_scene maze st
@@ -301,7 +301,7 @@ to run_pacman
         # Restart on R or Space when game ended
         if (st.status is "won" or st.status is "lost") and (frame.key is "r" or frame.key is "space")
             maze = build_maze
-            st = game_state with pellets = count_pellets maze
+            st = game_state with pellets = count_pellets maze, status = "playing"
         end
 
         st = st with tick = st.tick + 1
@@ -386,7 +386,7 @@ test "pacman maze and scene build deterministically"
     expect tile_kind maze 0 0 is "wall"
     expect tile_kind maze 8 9 is "open"
     expect count_pellets maze > 60
-    st = game_state with pellets = count_pellets maze
+    st = game_state with pellets = count_pellets maze, status = "playing"
     sc = build_pacman_scene maze st
     expect size sc.labels is 4
 end

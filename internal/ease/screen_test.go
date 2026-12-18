@@ -220,7 +220,7 @@ func TestScreenImmediateClearDrawShowHeadless(t *testing.T) {
 to start
     win = screen.screen with width = 320, height = 240, fps = 60
     boxes = sequence of screen.box with
-        x = 10, y = 20, width = 30, height = 30, color = "#06b6d4"
+        x = 10, y = 20, width = 30, height = 30, color = "#06b6d4", style = "solid"
     end
 
     frames = 0

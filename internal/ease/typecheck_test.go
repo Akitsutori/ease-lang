@@ -1725,10 +1725,10 @@ end
 
 	// 5. Internal stdlib primitives cannot be called directly from user code.
 	for _, privSrc := range []string{
-		"import network\nto start\n  req = network.http_request with url = \"http://127.0.0.1:1\"\n  r = http_call req\n  say r\nend\n",
+		"import network\nto start\n  req = network.http_request with method = \"GET\", url = \"http://127.0.0.1:1\"\n  r = http_call req\n  say r\nend\n",
 		"to start\n  x = rand_roll 1 6\n  say x\nend\n",
 		"import screen\nto start\n  ev = inbox of screen.event\n  screen_open screen.screen ev\nend\n",
-		"import synth\nto start\n  synth_play synth.melody\nend\n",
+		"import synth\nto start\n  synth_play (synth.melody with wave = \"triangle\", repeat = \"once\")\nend\n",
 	} {
 		if _, err := ParseProgram(privSrc); err == nil || !strings.Contains(err.Error(), "cannot be called directly") {
 			t.Fatalf("expected internal built-in TypeError for %q, got: %v", privSrc, err)
@@ -1988,7 +1988,7 @@ end
 
 test "as json, in-memory as csv, and void save"
     # 1. Default def prototype serializes via 'as json' (matching net_reply_json)
-    proto_json = user as json
+    proto_json = (user with ok = "true") as json
     parsed_proto = proto_json as json
     expect parsed_proto.name is "Gast"
 
@@ -2770,7 +2770,7 @@ start
 		},
 		{
 			name:    "module sol.Config unknown field typo",
-			src:     "import \"./mod.ease\" as sol\nto start\n    cfg = sol.Config with typo = 1\n    say cfg.port\nend\n",
+			src:     "import \"./mod.ease\" as sol\nto start\n    cfg = sol.Config with mode = \"dev\", typo = 1\n    say cfg.port\nend\n",
 			wantSub: `sol.Config has no field "typo"`,
 		},
 		{
@@ -3179,8 +3179,8 @@ test "sort by multi-key, stability, union declaration order, and CSV map"
 
     # 3. Stability on full tie (preserves original relative order)
     ties = sequence of patient with
-        name = "First", priority = "urgent", age = 50
-        name = "Second", priority = "urgent", age = 50
+        name = "First", priority = "urgent", hat = "orange", age = 50
+        name = "Second", priority = "urgent", hat = "orange", age = 50
     end
     stable = sort ties by it.priority
     expect (first stable).name is "First"
@@ -3262,7 +3262,7 @@ end
 		},
 		{
 			name:     "screen:draw cannot be assigned as a value",
-			src:      "import screen\nw = screen.screen with fps = 60\nx = screen:draw w (screen.box)\n",
+			src:      "import screen\nw = screen.screen with fps = 60\nx = screen:draw w (screen.box with style = \"solid\")\n",
 			wantSubs: []string{"TypeError", "screen:draw"},
 		},
 		{
@@ -3349,7 +3349,7 @@ start
 import screen
 
 to make_box returns screen.box
-    -> screen.box with x = 1, y = 2, width = 10, height = 10
+    -> screen.box with x = 1, y = 2, width = 10, height = 10, style = "solid"
 end
 to start
     bx = make_box
@@ -3512,7 +3512,7 @@ end
 
 to start
     st = "closed" as status_kind
-    j = set_status job st
+    j = set_status (job with status = "open", named = "open") st
     say read_a
     say j.status
 end
@@ -3674,7 +3674,7 @@ def block
 end
 
 to make_box b returns screen.box
-    -> screen.box with x = b.col, y = b.row, width = 10, height = 10
+    -> screen.box with x = b.col, y = b.row, width = 10, height = 10, style = "solid"
 end
 to first_x xs returns number
     if size (loop over xs -> it.col) > 0 -> (first xs).col
@@ -3693,6 +3693,7 @@ to start
         y = it.row
         width = 10
         height = 10
+        style = "solid"
     end
     helper_boxes = loop over bs -> make_box it
     empty_boxes = loop over (sequence of block) -> make_box it
@@ -4784,20 +4785,16 @@ func TestGridRedesignTypeAndCastCases(t *testing.T) {
 		{
 			name: "defaultable_types_without_with",
 			src: `def Tile
-    kind = "floor" | "wall"
+    hp = 1
 end
 def Cell = "dead" | "alive"
-def MixedBase = number | text
-def ValOrTile = Tile | number
 to start
     g1 = grid 2 2 of number
     g2 = grid 2 2 of text
     g3 = grid 2 2 of Tile
-    g4 = grid 2 2 of Cell
-    g5 = grid 2 2 of MixedBase
-    g6 = grid 2 2 of ValOrTile
+    g4 = grid 2 2 of Cell with "dead"
     g7 = grid 2 2 of sequence of number
-    say "{g1.x}:{g2.y}:{size g3}:{size g4}:{size g5}:{size g6}:{size g7}"
+    say "{g1.x}:{g2.y}:{size g3}:{size g4}:{size g7}"
 end
 start
 `,
@@ -4842,6 +4839,7 @@ start
 		{"constrained_num_no_with", "def Port = number >= 1 and <= 65535\nto start\n  g = grid 2 2 of Port\nend\nstart\n", "requires 'with <val>'"},
 		{"text_pattern_no_with", "def Digit = \"0\" | \"1\" | \"2\" | \"3\" | \"4\" | \"5\" | \"6\" | \"7\" | \"8\" | \"9\"\ndef Id = \"BX-{Digit: 4}\"\nto start\n  g = grid 2 2 of Id\nend\nstart\n", "requires 'with <val>'"},
 		{"required_record_no_with", "def Money\n  cents = number\nend\nto start\n  g = grid 2 2 of Money\nend\nstart\n", "requires 'with <val>'"},
+		{"union_no_with", "def Cell = \"dead\" | \"alive\"\nto start\n  g = grid 2 2 of Cell\nend\nstart\n", "requires 'with <val>'"},
 		{"union_first_variant_non_defaultable", "def Port = number >= 1 and <= 65535\ndef MaybePort = Port | \"none\"\nto start\n  g = grid 2 2 of MaybePort\nend\nstart\n", "requires 'with <val>'"},
 		{"nested_grid_no_with", "to start\n  g = grid 2 2 of grid of number\nend\nstart\n", "requires 'with <val>'"},
 		{"static_literal_col_mismatch", "to start\n  g = grid 2 2 of number with\n    1, 2, 3\n    4, 5, 6\n  end\nend\nstart\n", "declares x = 2"},

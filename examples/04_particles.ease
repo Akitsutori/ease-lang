@@ -22,8 +22,8 @@ end
 
 test
     cloud = sequence of particle with
-        x = 0, vx = 5, life = 20
-        x = 10, vx = 2, life = 5
+        x = 0, vx = 5, life = 20, state = "active"
+        x = 10, vx = 2, life = 5, state = "active"
     end
 
     stepped = update_particles cloud 1

@@ -580,7 +580,7 @@ func (v *typeValidator) computeRequiredRecordFields(prog *Program) {
 
 func (v *typeValidator) fieldExprHasNoDefault(f DefField) bool {
 	if len(f.Allowed) > 0 {
-		return v.exprHasNoDefault(f.Allowed[0])
+		return true
 	}
 	return v.exprHasNoDefault(f.Default)
 }
@@ -618,23 +618,7 @@ func (v *typeValidator) typeNameNoDefaultReason(name string, allowBaseTypes bool
 		return false, ""
 	}
 	if variants, ok := v.resolvedUnions[name]; ok && len(variants) > 0 {
-		switch variants[0].kind {
-		case variantNumberRange:
-			return true, "constrained number domain has no default"
-		case variantTextPattern:
-			return true, "text pattern domain has no default"
-		case variantBaseType:
-			if allowBaseTypes {
-				return false, ""
-			}
-			return true, "base type has no default"
-		case variantRecord:
-			if v.hasRequiredFields(variants[0].recordName) {
-				return true, fmt.Sprintf("first variant %q has required fields", variants[0].recordName)
-			}
-			return false, ""
-		}
-		return false, ""
+		return true, "union type has no implicit default"
 	}
 	if allowBaseTypes {
 		return true, "type has no default value"
@@ -702,16 +686,33 @@ func (v *typeValidator) checkRecordRequiredFieldsSet(recName string, updates []W
 		}
 	}
 	if len(missing) > 0 {
+		hint := fmt.Sprintf("Set all required fields in '%s with %s = ...'.", recName, missing[0])
+		if variants, _, ok := v.fieldUnionVariants(recName, missing[0]); ok && len(variants) > 0 {
+			hint = fmt.Sprintf("Set '%s' explicitly in '%s with ..., %s = <value>' (allowed: %s).", missing[0], recName, missing[0], formatUnionVariantsHint(variants))
+		}
 		return newError(
 			"TypeError",
 			line,
 			col,
 			v.source,
 			fmt.Sprintf("%s is missing required field(s): %s", recName, strings.Join(missing, ", ")),
-			fmt.Sprintf("Set all required fields in '%s with %s = ...'.", recName, missing[0]),
+			hint,
 		)
 	}
 	return nil
+}
+
+func formatUnionVariantsHint(variants []resolvedUnionVariant) string {
+	const maxShown = 4
+	limit := min(len(variants), maxShown)
+	parts := make([]string, limit)
+	for i := range limit {
+		parts[i] = variants[i].display()
+	}
+	if len(variants) > maxShown {
+		parts = append(parts, "...")
+	}
+	return strings.Join(parts, " | ")
 }
 
 func (v *typeValidator) checkNotRequiredRecordPrototype(e Expr) error {

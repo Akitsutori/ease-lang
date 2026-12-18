@@ -45,8 +45,8 @@ test "Listen, Schleifen & Verzweigungen"
     expect size empty_nums is 0
 
     cloud = sequence of particle with
-        x = 0, vx = 5, life = 20
-        x = 10, vx = 2, life = 5
+        x = 0, vx = 5, life = 20, state = "active"
+        x = 10, vx = 2, life = 5, state = "active"
     end
     expect size cloud is 2
     expect (first cloud).vx is 5

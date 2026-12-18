@@ -79,13 +79,13 @@ to start
     # 9. Record default grid field, default-filled record/boxed-union grids & structural equality
     rm = Room
     rm2 = rm with cells = update rm.cells 3 2 42
-    tiles = grid 2 2 of Tile
-    tiles_b = grid 2 2 of Tile
+    tiles = grid 2 2 of Tile with (Tile with kind = "floor")
+    tiles_b = grid 2 2 of Tile with (Tile with kind = "floor")
     tiles2 = update tiles 2 1 (Tile with kind = "wall", cost = 9)
     t1 = get tiles2 1 1
     t2 = get tiles2 2 1
-    u1 = grid 2 2 of BoxedVal
-    u2 = grid 2 2 of BoxedVal
+    u1 = grid 2 2 of BoxedVal with (Tile with kind = "floor")
+    u2 = grid 2 2 of BoxedVal with (Tile with kind = "floor")
     eq_check = "no"
     if g_b is (grid 3 2 of number with 10) and g_a is grid and g_a is not g_b and tiles is tiles_b and tiles is not tiles2 and u1 is u2
         eq_check = "yes"

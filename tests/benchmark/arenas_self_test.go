@@ -406,10 +406,10 @@ to roll_and_pick sides items returns RollResult
 end
 
 to build_preview_scene title_text returns screen.scene
-    bx = screen.box with x = 10, y = 10, width = 40, height = 20, color = pal.theme.accent
-    cr = screen.circle with x = 80, y = 40, size = 12, color = pal.theme.accent
+    bx = screen.box with x = 10, y = 10, width = 40, height = 20, color = pal.theme.accent, style = "solid"
+    cr = screen.circle with x = 80, y = 40, size = 12, color = pal.theme.accent, style = "solid"
     ln = screen.line with x1 = 0, y1 = 0, x2 = 100, y2 = 100, width = 2, color = pal.theme.accent
-    tr = screen.triangle with x1 = 120, y1 = 20, x2 = 140, y2 = 60, x3 = 100, y3 = 60, color = pal.theme.accent
+    tr = screen.triangle with x1 = 120, y1 = 20, x2 = 140, y2 = 60, x3 = 100, y3 = 60, color = pal.theme.accent, style = "solid"
     lb = screen.label with x = 10, y = 150, content = title_text, size = 16, color = "#FFFFFF"
     -> screen.scene with background = pal.theme.bg, boxes = (sequence bx), circles = (sequence cr), lines = (sequence ln), triangles = (sequence tr), labels = (sequence lb)
 end
@@ -426,7 +426,7 @@ end
 
 to play_chime tempo returns number
     notes = sequence pal.theme.note_c4, pal.theme.note_e4, pal.theme.note_g4
-    mel = synth.melody with notes = notes, bpm = tempo
+    mel = synth.melody with notes = notes, bpm = tempo, wave = "triangle", repeat = "once"
     synth:play mel
     synth:stop
     -> size notes

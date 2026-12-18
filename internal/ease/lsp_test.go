@@ -294,9 +294,10 @@ func TestLSPDiagnoseStdSynthModule(t *testing.T) {
 
 to start
     mel = synth.melody with
-        notes = split "E4/8 G4/8 C5/4 REST/8 B4/8 C5/2" " "
-        bpm   = 160
-        wave  = "square"
+        notes  = split "E4/8 G4/8 C5/4 REST/8 B4/8 C5/2" " "
+        bpm    = 160
+        wave   = "square"
+        repeat = "once"
     end
 
     synth:play mel
@@ -320,7 +321,7 @@ end
 
 	voidAssignSrc := `import synth
 to start
-    m = synth.melody with notes = sequence "C4/4"
+    m = synth.melody with notes = (sequence "C4/4"), wave = "triangle", repeat = "once"
     x = synth:play m
     say x
 end

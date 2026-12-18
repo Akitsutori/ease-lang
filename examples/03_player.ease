@@ -12,7 +12,7 @@ to take_damage p amount returns player
 end
 
 test "Unveränderliche Records & with-Kopien"
-    hero = player with name = "Aria", x = 10
+    hero = player with name = "Aria", x = 10, state = "idle"
     injured = take_damage hero 35
     defeated = take_damage injured 80
 

@@ -238,6 +238,16 @@ func formatUnionOptions(opts []Value) []string {
 	return out
 }
 
+func formatUnionOptionsHint(opts []Value) string {
+	const maxShown = 4
+	limit := min(len(opts), maxShown)
+	parts := formatUnionOptions(opts[:limit])
+	if len(opts) > maxShown {
+		parts = append(parts, "...")
+	}
+	return strings.Join(parts, " | ")
+}
+
 // TypeName returns the human-readable Ease type name of `v`.
 func TypeName(v Value) string {
 	switch val := v.(type) {

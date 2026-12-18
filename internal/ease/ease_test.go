@@ -398,7 +398,7 @@ to take_damage p amount returns player
 end
 
 test
-    hero = player with name = "Aria", x = 10
+    hero = player with name = "Aria", x = 10, state = "idle"
     injured = take_damage hero 35
     defeated = take_damage injured 80
 
@@ -505,8 +505,8 @@ test
     empty_cloud  = sequence of particle
     stepped = update_particles sequence of particle 1
     cloud = sequence of particle with
-        x = 0, vx = 5, life = 20
-        x = 10, vx = 2, life = 5
+        x = 0, vx = 5, life = 20, state = "active"
+        x = 10, vx = 2, life = 5, state = "active"
     end
     scores = sequence 10, 25, 40
     names  = sequence "Aria", "Ben", "Cid"
@@ -606,7 +606,7 @@ to run_window returns text
     end
 
     pos_x = 400
-    state = screen.frame_state
+    state = screen.frame_state with status = "open"
 
     loop over range 1 10
         if state.status is "closed" -> "Fenster geschlossen:{pos_x}"
@@ -615,10 +615,10 @@ to run_window returns text
         current = screen.scene with
             background = "slate"
             circles = sequence of screen.circle with
-                x = pos_x, y = 300, size = 35, color = "amber"
+                x = pos_x, y = 300, size = 35, color = "amber", style = "solid"
             end
             boxes = sequence of screen.box with
-                x = 120, y = 500, width = 560, height = 24, color = "emerald"
+                x = 120, y = 500, width = 560, height = 24, color = "emerald", style = "solid"
             end
         end
 
@@ -1357,7 +1357,7 @@ import network
 step "s"
   n = network.network with url = %q, timeout = 0.03
   body = network:fetch n "/slow"
-  req = network.http_request with url = %q, timeout = 0.03
+  req = network.http_request with method = "GET", url = %q, timeout = 0.03
 end
 `, srv.URL, srv.URL+"/slow")
 	timeoutProg, err := ParseProgram(timeoutSrc)

@@ -415,7 +415,8 @@ func (ev *Evaluator) registerDefDecl(def *DefDecl) error {
 				opts = append(opts, optVals...)
 			}
 			allowed[f.Name] = opts
-			fields[f.Name] = defaultValueForUnionOption(opts[0])
+			fields[f.Name] = nil
+			required[f.Name] = true
 			continue
 		}
 		if id, isId := f.Default.(*IdentExpr); isId && (id.Name == "number" || id.Name == "text") {
@@ -433,11 +434,8 @@ func (ev *Evaluator) registerDefDecl(def *DefDecl) error {
 			opts := make([]Value, len(uVal.Values))
 			copy(opts, uVal.Values)
 			allowed[f.Name] = opts
-			if len(opts) > 0 {
-				fields[f.Name] = defaultValueForUnionOption(opts[0])
-			} else {
-				fields[f.Name] = nil
-			}
+			fields[f.Name] = nil
+			required[f.Name] = true
 			continue
 		}
 		if _, isNR := val.(*NumberRangeValue); isNR {
@@ -636,17 +634,7 @@ func (ev *Evaluator) defaultValueForTypeName(typeName string, env *Env, line, co
 		}
 		return instantiateRecordValue(tv), nil
 	case *UnionValue:
-		if len(tv.Values) == 0 {
-			return nil, newError("TypeError", line, col, ev.source, fmt.Sprintf("Union %q has no default value", typeName), fmt.Sprintf("Provide an explicit fill value: 'grid <x> <y> of %s with <val>'.", typeName))
-		}
-		if rec, isRec := tv.Values[0].(*RecordValue); isRec && len(rec.Required) > 0 {
-			return nil, newError("TypeError", line, col, ev.source, fmt.Sprintf("Union %q has required fields on its first variant and cannot be default-filled in 'grid'", typeName), fmt.Sprintf("Provide an explicit fill value: 'grid <x> <y> of %s with <val>'.", typeName))
-		}
-		defVal := defaultValueForUnionOption(tv.Values[0])
-		if defVal == nil {
-			return nil, newError("TypeError", line, col, ev.source, fmt.Sprintf("Type %q has no default value and requires 'with <val>' in 'grid'", typeName), fmt.Sprintf("Provide an explicit fill value: 'grid <x> <y> of %s with <val>'.", typeName))
-		}
-		return defVal, nil
+		return nil, newError("TypeError", line, col, ev.source, fmt.Sprintf("Union %q has no default value and requires 'with <val>' in 'grid'", typeName), fmt.Sprintf("Provide an explicit fill value: 'grid <x> <y> of %s with <val>'.", typeName))
 	}
 	return nil, newError("TypeError", line, col, ev.source, fmt.Sprintf("Type %q has no default value and requires 'with <val>' in 'grid'", typeName), fmt.Sprintf("Provide an explicit fill value: 'grid <x> <y> of %s with <val>'.", typeName))
 }

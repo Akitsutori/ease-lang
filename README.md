@@ -86,7 +86,7 @@ def InvoiceState = "unpaid" | Settled | Declined
 def Invoice
     id     = InvoiceId
     total  = Money
-    status = InvoiceState  # defaults to "unpaid"
+    status = InvoiceState
 end
 ```
 
@@ -108,7 +108,7 @@ to invoice_summary inv returns text
 end
 
 to start
-    unpaid_inv = Invoice with id = 1042, total = (Money with cents = 4900)
+    unpaid_inv = Invoice with id = 1042, total = (Money with cents = 4900, currency = "EUR"), status = "unpaid"
     paid_inv   = unpaid_inv with status = (Settled with method = (Card with last4 = "0042"))
 
     say invoice_summary unpaid_inv
