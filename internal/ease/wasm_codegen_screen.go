@@ -5,7 +5,7 @@ func (wc *wasmCompiler) tryCompileScreenApp(initFn, stepFn uint32) (bool, error)
 	// Case B: `06_window.ease`-style: `loop ... screen:present ... end`
 	var hasScreen bool
 	walkAllExprs(wc.prog, func(e Expr) {
-		if ce, ok := e.(*CallExpr); ok && ce.Module == "screen" && (ce.Callee == "present" || ce.Callee == "open" || ce.Callee == "clear" || ce.Callee == "draw" || ce.Callee == "show") {
+		if ce, ok := e.(*CallExpr); ok && ce.Module == "screen" && (ce.Callee == "present" || ce.Callee == "open" || ce.Callee == "clear" || ce.Callee == "draw" || ce.Callee == "blit" || ce.Callee == "show") {
 			hasScreen = true
 		}
 	})
@@ -254,7 +254,7 @@ func (wc *wasmCompiler) emitSpawnTakeScreenApp(initFn, stepFn uint32, preOpenStm
 	sc.op(opEnd)
 
 	// Poll queued DOM events
-	evRecSlot := wc.ensureVar("it", wasmTypeInfo{kind: wkRec, name: "screen.event"})
+	evRecSlot := wc.ensureVar("it", wasmTypeInfo{kind: wkRec, name: "screen.Event"})
 	sc.block()
 	sc.loop()
 	sc.i32Const(int32(wasmEventBufAddr))
@@ -353,7 +353,7 @@ func (wc *wasmCompiler) emitStepStmt(c *wasmCodeBuf, st Stmt) error {
 }
 
 func (wc *wasmCompiler) emitBuildEventRecordFromBuf(c *wasmCodeBuf) {
-	lay := wc.records["screen.event"]
+	lay := wc.records["screen.Event"]
 	c.i32Const(int32(lay.size))
 	c.call(wc.rt.fnAlloc)
 	recTmp := wc.allocLocal(wasmI32)
@@ -419,7 +419,7 @@ func (wc *wasmCompiler) emitBuildEventRecordFromBuf(c *wasmCodeBuf) {
 
 func (wc *wasmCompiler) emitBuildFrameStateFromBuf(c *wasmCodeBuf) {
 	// Polls 1 event from env.poll_event(wasmEventBufAddr) and returns a `screen.frame_state` record ptr.
-	lay := wc.records["screen.frame_state"]
+	lay := wc.records["screen.FrameState"]
 	c.i32Const(int32(wasmEventBufAddr))
 	c.call(wc.rt.impPollEvent)
 	hasEv := wc.allocLocal(wasmI32)
@@ -578,17 +578,34 @@ func (wc *wasmCompiler) emitBuildFrameStateFromBuf(c *wasmCodeBuf) {
 	c.op(opEnd)
 	c.memOp(opF64Store, 3, lay.byName["mouse_y"].offset)
 
+	// wheel_x, wheel_y (default 0 on poll_event path)
+	if f, ok := lay.byName["wheel_x"]; ok {
+		c.localGet(recTmp)
+		c.f64Const(0)
+		c.memOp(opF64Store, 3, f.offset)
+	}
+	if f, ok := lay.byName["wheel_y"]; ok {
+		c.localGet(recTmp)
+		c.f64Const(0)
+		c.memOp(opF64Store, 3, f.offset)
+	}
+	if f, ok := lay.byName["mouse_down"]; ok {
+		c.localGet(recTmp)
+		c.f64Const(0)
+		c.memOp(opF64Store, 3, f.offset)
+	}
+
 	c.localGet(recTmp)
 }
 
 func (wc *wasmCompiler) emitOpenScreenFromExpr(c *wasmCodeBuf, scrExpr Expr) error {
-	scrT := wasmTypeInfo{kind: wkRec, name: "screen.screen"}
+	scrT := wasmTypeInfo{kind: wkRec, name: "screen.Screen"}
 	scrPtr := wc.allocLocal(wasmI32)
 	if err := wc.emitExpr(c, scrExpr, scrT); err != nil {
 		return err
 	}
 	c.localSet(scrPtr)
-	lay := wc.records["screen.screen"]
+	lay := wc.records["screen.Screen"]
 	// Parse win.fps (text like "60" or "unlimited") -> f64 (default 60.0 if <= 0 or non-numeric)
 	okPtr := wc.allocLocal(wasmI32)
 	fpsVal := wc.allocLocal(wasmF64)
@@ -635,7 +652,7 @@ func (wc *wasmCompiler) emitOpenScreenFromExpr(c *wasmCodeBuf, scrExpr Expr) err
 
 type shapeWireField struct {
 	name string
-	kind byte // 0 = f64, 1 = style, 2 = text
+	kind byte // 0 = f64, 1 = style, 2 = text, 3 = Point2D (nested x, y f64)
 }
 
 type shapeWireSpec struct {
@@ -645,11 +662,11 @@ type shapeWireSpec struct {
 }
 
 var screenShapeWireSpecs = []shapeWireSpec{
-	{1, "screen.circle", []shapeWireField{{"x", 0}, {"y", 0}, {"size", 0}, {"stroke", 0}, {"style", 1}, {"color", 2}}},
-	{2, "screen.box", []shapeWireField{{"x", 0}, {"y", 0}, {"width", 0}, {"height", 0}, {"stroke", 0}, {"style", 1}, {"color", 2}}},
-	{3, "screen.line", []shapeWireField{{"x1", 0}, {"y1", 0}, {"x2", 0}, {"y2", 0}, {"width", 0}, {"color", 2}}},
-	{4, "screen.triangle", []shapeWireField{{"x1", 0}, {"y1", 0}, {"x2", 0}, {"y2", 0}, {"x3", 0}, {"y3", 0}, {"stroke", 0}, {"style", 1}, {"color", 2}}},
-	{5, "screen.label", []shapeWireField{{"x", 0}, {"y", 0}, {"size", 0}, {"content", 2}, {"color", 2}}},
+	{1, "screen.Circle", []shapeWireField{{"x", 0}, {"y", 0}, {"size", 0}, {"stroke", 0}, {"style", 1}, {"color", 2}}},
+	{2, "screen.Box", []shapeWireField{{"x", 0}, {"y", 0}, {"width", 0}, {"height", 0}, {"stroke", 0}, {"style", 1}, {"color", 2}}},
+	{3, "screen.Line", []shapeWireField{{"start", 3}, {"finish", 3}, {"width", 0}, {"color", 2}}},
+	{4, "screen.Triangle", []shapeWireField{{"start", 3}, {"middle", 3}, {"finish", 3}, {"stroke", 0}, {"style", 1}, {"color", 2}}},
+	{5, "screen.Label", []shapeWireField{{"x", 0}, {"y", 0}, {"size", 0}, {"content", 2}, {"color", 2}}},
 }
 
 func emitAdvancePos(c *wasmCodeBuf, posLocal uint32, delta int32) {
@@ -699,6 +716,23 @@ func (wc *wasmCompiler) emitSerializeShape(c *wasmCodeBuf, posLocal, recLocal ui
 			emitUnpackLen(c)
 			c.memOp(opI32Store, 2, 4)
 			emitAdvancePos(c, posLocal, 8)
+		case 3: // nested Point2D (x: f64, y: f64) — zero extra locals so fnPresentScene indices stay intact
+			ptLay := wc.records["screen.Point2D"]
+			if ptLay != nil {
+				c.localGet(posLocal)
+				c.localGet(recLocal)
+				c.memOp(opI32Load, 2, rf.offset)
+				c.memOp(opF64Load, 3, ptLay.byName["x"].offset)
+				c.memOp(opF64Store, 3, 0)
+				emitAdvancePos(c, posLocal, 8)
+
+				c.localGet(posLocal)
+				c.localGet(recLocal)
+				c.memOp(opI32Load, 2, rf.offset)
+				c.memOp(opF64Load, 3, ptLay.byName["y"].offset)
+				c.memOp(opF64Store, 3, 0)
+				emitAdvancePos(c, posLocal, 8)
+			}
 		}
 	}
 }

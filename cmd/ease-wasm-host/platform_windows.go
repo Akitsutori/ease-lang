@@ -61,6 +61,8 @@ const (
 	wmSysKeyUp    = 0x0105
 	wmMouseMove   = 0x0200
 	wmLButtonDown = 0x0201
+	wmMouseWheel  = 0x020A
+	wmMouseHWheel = 0x020E
 
 	wsOverlapped  = 0x00000000
 	wsCaption     = 0x00C00000
@@ -392,6 +394,18 @@ func winWndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) (ret uintptr) 
 		h.lastMouseX = x
 		h.lastMouseY = y
 		h.events = append(h.events, screenEvent{kind: 4, x: x, y: y})
+		h.evMu.Unlock()
+		return 0
+	case wmMouseWheel:
+		delta := float64(int16((wParam >> 16) & 0xffff)) / 120.0
+		h.evMu.Lock()
+		h.events = append(h.events, screenEvent{kind: 5, x: 0, y: delta})
+		h.evMu.Unlock()
+		return 0
+	case wmMouseHWheel:
+		delta := float64(int16((wParam >> 16) & 0xffff)) / 120.0
+		h.evMu.Lock()
+		h.events = append(h.events, screenEvent{kind: 5, x: delta, y: 0})
 		h.evMu.Unlock()
 		return 0
 	}

@@ -89,7 +89,7 @@ func (wc *wasmCompiler) emitEqualityBinaryExpr(c *wasmCodeBuf, ex *BinaryExpr) e
 }
 
 func (wc *wasmCompiler) emitTypeEqualityCheck(c *wasmCodeBuf, ex *BinaryExpr) (bool, error) {
-	// In Ease, `x is MyRecord` / `x is not screen.frame_state` is parsed as BinaryExpr
+	// In Ease, `x is MyRecord` / `x is not screen.FrameState` is parsed as BinaryExpr
 	// where Right is a record/union type name rather than a runtime value.
 	typeName, isType := wc.exprAsTypeName(ex.Right)
 	if !isType {

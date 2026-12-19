@@ -7,6 +7,7 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"math"
 	"strconv"
 	"strings"
 	"sync"
@@ -17,6 +18,7 @@ import (
 	"github.com/hajimehoshi/ebiten/v2/text/v2"
 	"github.com/hajimehoshi/ebiten/v2/vector"
 	"golang.org/x/image/font/basicfont"
+	"golang.org/x/image/font/gofont/gomono"
 )
 
 //go:embed assets/logo_128.png
@@ -48,7 +50,39 @@ func loadWindowIcons() ([]image.Image, error) {
 // on the locked OS main thread when invoked from main.go.
 var MainThreadDispatch func(fn func())
 
-var defaultLabelFace text.Face = text.NewGoXFace(basicfont.Face7x13)
+var (
+	defaultLabelFace text.Face = text.NewGoXFace(basicfont.Face7x13)
+	labelFontOnce    sync.Once
+	labelFontSource  *text.GoTextFaceSource
+	labelFaceMu      sync.Mutex
+	labelFaceCache   = map[float64]text.Face{}
+)
+
+func getLabelFace(size float64) text.Face {
+	if size <= 0 {
+		size = 16
+	}
+	labelFontOnce.Do(func() {
+		src, err := text.NewGoTextFaceSource(bytes.NewReader(gomono.TTF))
+		if err == nil {
+			labelFontSource = src
+		}
+	})
+	if labelFontSource == nil {
+		return defaultLabelFace
+	}
+	labelFaceMu.Lock()
+	defer labelFaceMu.Unlock()
+	if f, ok := labelFaceCache[size]; ok {
+		return f
+	}
+	f := &text.GoTextFace{
+		Source: labelFontSource,
+		Size:   size,
+	}
+	labelFaceCache[size] = f
+	return f
+}
 
 type screenConfig struct {
 	width        int
@@ -56,6 +90,7 @@ type screenConfig struct {
 	title        string
 	fps          int
 	unlimitedFPS bool
+	cursorLocked bool
 }
 
 type screenCircle struct {
@@ -115,8 +150,15 @@ type screenShape struct {
 	label    screenLabel
 }
 
+type screenBlit struct {
+	Width  int
+	Height int
+	Pixels []byte
+}
+
 type screenScene struct {
 	Background string
+	Blit       *screenBlit
 	Circles    []screenCircle
 	Boxes      []screenBox
 	Lines      []screenLine
@@ -126,11 +168,14 @@ type screenScene struct {
 }
 
 type screenFrameState struct {
-	Status string
-	Key    string
-	Keys   []string
-	MouseX int
-	MouseY int
+	Status    string
+	Key       string
+	Keys      []string
+	MouseX    int
+	MouseY    int
+	WheelX    float64
+	WheelY    float64
+	MouseDown int
 }
 
 func newScreenEventRecord(kind, key string, x, y int) *RecordValue {
@@ -198,6 +243,11 @@ func parseScreenConfig(winRec *RecordValue) screenConfig {
 			cfg.fps = int(fv)
 		}
 	}
+	if cv, ok := winRec.Fields["cursor"].(string); ok {
+		if strings.EqualFold(strings.TrimSpace(cv), "locked") {
+			cfg.cursorLocked = true
+		}
+	}
 	return cfg
 }
 
@@ -211,9 +261,15 @@ type screenGame struct {
 	current   screenScene
 	mu        sync.Mutex
 	closed    bool
-	hasCursor bool
-	lastMX    int
-	lastMY    int
+	hasCursor    bool
+	cursorLocked bool
+	lastMX       int
+	lastMY       int
+	wheelX       float64
+	wheelY       float64
+	blitImg      *ebiten.Image
+	blitW        int
+	blitH        int
 }
 
 func (g *screenGame) emitEvent(kind, key string, x, y int) {
@@ -300,7 +356,23 @@ func (g *screenGame) Update() error {
 			case <-g.sceneCh:
 			default:
 			}
-			if g.events != nil {
+			if g.cursorLocked {
+		if ebiten.IsFocused() {
+			if ebiten.CursorMode() != ebiten.CursorModeCaptured {
+				ebiten.SetCursorMode(ebiten.CursorModeCaptured)
+			}
+		} else {
+			if ebiten.CursorMode() != ebiten.CursorModeVisible {
+				ebiten.SetCursorMode(ebiten.CursorModeVisible)
+			}
+		}
+	}
+
+	wx, wy := ebiten.Wheel()
+	g.wheelX += wx
+	g.wheelY += wy
+
+	if g.events != nil {
 				g.emitEvent("close", "", mx, my)
 				g.events.Close()
 			}
@@ -326,6 +398,22 @@ func (g *screenGame) Update() error {
 		return ebiten.Termination
 	default:
 	}
+
+	if g.cursorLocked {
+		if ebiten.IsFocused() {
+			if ebiten.CursorMode() != ebiten.CursorModeCaptured {
+				ebiten.SetCursorMode(ebiten.CursorModeCaptured)
+			}
+		} else {
+			if ebiten.CursorMode() != ebiten.CursorModeVisible {
+				ebiten.SetCursorMode(ebiten.CursorModeVisible)
+			}
+		}
+	}
+
+	wx, wy := ebiten.Wheel()
+	g.wheelX += wx
+	g.wheelY += wy
 
 	if g.events != nil {
 		mx, my := ebiten.CursorPosition()
@@ -365,13 +453,23 @@ func (g *screenGame) Update() error {
 			key = heldKeys[0]
 		}
 		mx, my := ebiten.CursorPosition()
+		curWX, curWY := g.wheelX, g.wheelY
+		g.wheelX = 0
+		g.wheelY = 0
+		md := 0
+		if ebiten.IsMouseButtonPressed(ebiten.MouseButtonLeft) {
+			md = 1
+		}
 		select {
 		case g.stateCh <- screenFrameState{
-			Status: "open",
-			Key:    key,
-			Keys:   heldKeys,
-			MouseX: mx,
-			MouseY: my,
+			Status:    "open",
+			Key:       key,
+			Keys:      heldKeys,
+			MouseX:    mx,
+			MouseY:    my,
+			WheelX:    curWX,
+			WheelY:    curWY,
+			MouseDown: md,
 		}:
 		case <-g.doneCh:
 			return ebiten.Termination
@@ -441,14 +539,19 @@ func drawLabel(img *ebiten.Image, lb screenLabel) {
 	if lb.Content == "" {
 		return
 	}
+	size := lb.Size
+	if size <= 0 {
+		size = 16
+	}
 	op := &text.DrawOptions{}
-	if lb.Size > 0 {
-		scale := lb.Size / 13.0
+	face := getLabelFace(size)
+	if face == defaultLabelFace {
+		scale := size / 13.0
 		op.GeoM.Scale(scale, scale)
 	}
 	op.GeoM.Translate(lb.X, lb.Y)
 	op.ColorScale.ScaleWithColor(parseColor(lb.Color))
-	text.Draw(img, lb.Content, defaultLabelFace, op)
+	text.Draw(img, lb.Content, face, op)
 }
 
 func (g *screenGame) Draw(img *ebiten.Image) {
@@ -456,7 +559,21 @@ func (g *screenGame) Draw(img *ebiten.Image) {
 	sc := g.current
 	g.mu.Unlock()
 
-	img.Fill(parseColor(sc.Background))
+	if sc.Blit != nil && sc.Blit.Width > 0 && sc.Blit.Height > 0 && len(sc.Blit.Pixels) == sc.Blit.Width*sc.Blit.Height*4 {
+		if g.blitImg == nil || g.blitW != sc.Blit.Width || g.blitH != sc.Blit.Height {
+			g.blitImg = ebiten.NewImage(sc.Blit.Width, sc.Blit.Height)
+			g.blitW = sc.Blit.Width
+			g.blitH = sc.Blit.Height
+		}
+		g.blitImg.WritePixels(sc.Blit.Pixels)
+		sw := float64(img.Bounds().Dx()) / float64(sc.Blit.Width)
+		sh := float64(img.Bounds().Dy()) / float64(sc.Blit.Height)
+		op := &ebiten.DrawImageOptions{}
+		op.GeoM.Scale(sw, sh)
+		img.DrawImage(g.blitImg, op)
+	} else {
+		img.Fill(parseColor(sc.Background))
+	}
 
 	for _, b := range sc.Boxes {
 		drawBox(img, b)
@@ -501,13 +618,14 @@ type screenSession struct {
 
 func startScreenSession(cfg screenConfig, events *InboxValue) *screenSession {
 	g := &screenGame{
-		width:   cfg.width,
-		height:  cfg.height,
-		sceneCh: make(chan screenScene, 1),
-		stateCh: make(chan screenFrameState, 1),
-		doneCh:  make(chan struct{}),
-		events:  events,
-		current: screenScene{Background: "black"},
+		width:        cfg.width,
+		height:       cfg.height,
+		cursorLocked: cfg.cursorLocked,
+		sceneCh:      make(chan screenScene, 1),
+		stateCh:      make(chan screenFrameState, 1),
+		doneCh:       make(chan struct{}),
+		events:       events,
+		current:      screenScene{Background: "black"},
 	}
 	sess := &screenSession{
 		game:   g,
@@ -534,6 +652,10 @@ func startScreenSession(cfg screenConfig, events *InboxValue) *screenSession {
 		} else {
 			ebiten.SetVsyncEnabled(true)
 			ebiten.SetTPS(cfg.fps)
+		}
+		if cfg.cursorLocked {
+			ebiten.SetCursorMode(ebiten.CursorModeCaptured)
+			defer ebiten.SetCursorMode(ebiten.CursorModeVisible)
 		}
 		_ = ebiten.RunGame(g)
 	}
@@ -696,19 +818,22 @@ func recordToBox(br *RecordValue) screenBox {
 	return b
 }
 
+func recordPoint2D(fields map[string]Value, key string) (float64, float64, bool) {
+	if pr, ok := fields[key].(*RecordValue); ok && pr != nil {
+		x, okX := pr.Fields["x"].(float64)
+		y, okY := pr.Fields["y"].(float64)
+		return x, y, okX || okY
+	}
+	return 0, 0, false
+}
+
 func recordToLine(lr *RecordValue) screenLine {
 	l := screenLine{X2: 100, Y2: 100, Width: 2, Color: "#ffffff"}
-	if v, ok := lr.Fields["x1"].(float64); ok {
-		l.X1 = v
+	if x, y, ok := recordPoint2D(lr.Fields, "start"); ok {
+		l.X1, l.Y1 = x, y
 	}
-	if v, ok := lr.Fields["y1"].(float64); ok {
-		l.Y1 = v
-	}
-	if v, ok := lr.Fields["x2"].(float64); ok {
-		l.X2 = v
-	}
-	if v, ok := lr.Fields["y2"].(float64); ok {
-		l.Y2 = v
+	if x, y, ok := recordPoint2D(lr.Fields, "finish"); ok {
+		l.X2, l.Y2 = x, y
 	}
 	if v, ok := lr.Fields["width"].(float64); ok && v > 0 {
 		l.Width = v
@@ -721,23 +846,14 @@ func recordToLine(lr *RecordValue) screenLine {
 
 func recordToTriangle(tr *RecordValue) screenTriangle {
 	t := screenTriangle{X2: 50, Y2: 100, X3: 100, Color: "#ffffff", Filled: isFilledField(tr.Fields), Stroke: 2}
-	if v, ok := tr.Fields["x1"].(float64); ok {
-		t.X1 = v
+	if x, y, ok := recordPoint2D(tr.Fields, "start"); ok {
+		t.X1, t.Y1 = x, y
 	}
-	if v, ok := tr.Fields["y1"].(float64); ok {
-		t.Y1 = v
+	if x, y, ok := recordPoint2D(tr.Fields, "middle"); ok {
+		t.X2, t.Y2 = x, y
 	}
-	if v, ok := tr.Fields["x2"].(float64); ok {
-		t.X2 = v
-	}
-	if v, ok := tr.Fields["y2"].(float64); ok {
-		t.Y2 = v
-	}
-	if v, ok := tr.Fields["x3"].(float64); ok {
-		t.X3 = v
-	}
-	if v, ok := tr.Fields["y3"].(float64); ok {
-		t.Y3 = v
+	if x, y, ok := recordPoint2D(tr.Fields, "finish"); ok {
+		t.X3, t.Y3 = x, y
 	}
 	if v, ok := tr.Fields["color"].(string); ok && v != "" {
 		t.Color = v
@@ -823,15 +939,15 @@ func recordToScreenScene(rec *RecordValue) screenScene {
 				return true
 			}
 			switch sr.TypeName {
-			case "circle":
+			case "Circle":
 				sc.Shapes = append(sc.Shapes, screenShape{kind: "circle", circle: recordToCircle(sr)})
-			case "box":
+			case "Box":
 				sc.Shapes = append(sc.Shapes, screenShape{kind: "box", box: recordToBox(sr)})
-			case "line":
+			case "Line":
 				sc.Shapes = append(sc.Shapes, screenShape{kind: "line", line: recordToLine(sr)})
-			case "triangle":
+			case "Triangle":
 				sc.Shapes = append(sc.Shapes, screenShape{kind: "triangle", triangle: recordToTriangle(sr)})
-			case "label":
+			case "Label":
 				sc.Shapes = append(sc.Shapes, screenShape{kind: "label", label: recordToLabel(sr)})
 			}
 			return true
@@ -950,15 +1066,15 @@ func appendRecordToScene(sc *screenScene, sr *RecordValue, line, col int, src st
 		return nil
 	}
 	switch sr.TypeName {
-	case "circle":
+	case "Circle":
 		sc.Shapes = append(sc.Shapes, screenShape{kind: "circle", circle: recordToCircle(sr)})
-	case "box":
+	case "Box":
 		sc.Shapes = append(sc.Shapes, screenShape{kind: "box", box: recordToBox(sr)})
-	case "line":
+	case "Line":
 		sc.Shapes = append(sc.Shapes, screenShape{kind: "line", line: recordToLine(sr)})
-	case "triangle":
+	case "Triangle":
 		sc.Shapes = append(sc.Shapes, screenShape{kind: "triangle", triangle: recordToTriangle(sr)})
-	case "label":
+	case "Label":
 		sc.Shapes = append(sc.Shapes, screenShape{kind: "label", label: recordToLabel(sr)})
 	default:
 		return newError(
@@ -979,15 +1095,18 @@ func frameStateToRecordValue(st screenFrameState) *RecordValue {
 		keyElems[i] = k
 	}
 	return &RecordValue{
-		TypeName: "frame_state",
+		TypeName: "FrameState",
 		Fields: map[string]Value{
-			"status":  st.Status,
-			"key":     st.Key,
-			"keys":    NewSequence("text", keyElems...),
-			"mouse_x": float64(st.MouseX),
-			"mouse_y": float64(st.MouseY),
+			"status":     st.Status,
+			"key":        st.Key,
+			"keys":       NewSequence("text", keyElems...),
+			"mouse_x":    float64(st.MouseX),
+			"mouse_y":    float64(st.MouseY),
+			"wheel_x":    st.WheelX,
+			"wheel_y":    st.WheelY,
+			"mouse_down": float64(st.MouseDown),
 		},
-		Order: []string{"status", "key", "keys", "mouse_x", "mouse_y"},
+		Order: []string{"status", "key", "keys", "mouse_x", "mouse_y", "wheel_x", "wheel_y", "mouse_down"},
 		Allowed: map[string][]Value{
 			"status": {"open", "closed"},
 		},
@@ -1060,6 +1179,48 @@ func (ev *Evaluator) execScreenDraw(args []Value, line, col int) error {
 	default:
 		ev.rt.screenMu.Unlock()
 		return newError("RuntimeError", line, col, ev.source, fmt.Sprintf("screen:draw requires a drawable record or list, got %s", TypeName(args[1])), "")
+	}
+	ev.rt.screenMu.Unlock()
+	return nil
+}
+
+func (ev *Evaluator) execScreenBlit(args []Value, line, col int) error {
+	winRec, ok := args[0].(*RecordValue)
+	if !ok {
+		return newError("RuntimeError", line, col, ev.source, "screen:blit requires a screen record as first argument", "")
+	}
+	gv, ok := args[1].(*GridValue)
+	if !ok || gv == nil {
+		return newError("RuntimeError", line, col, ev.source, "screen:blit requires a grid of packed RGB numbers as second argument", "")
+	}
+	if ev.headlessScreen {
+		return nil
+	}
+	w, h := gv.Width, gv.Height
+	pix := make([]byte, w*h*4)
+	i := 0
+	for y := 1; y <= h; y++ {
+		for x := 1; x <= w; x++ {
+			v, _ := gv.At(x, y)
+			rgb := 0
+			if fv, isNum := v.(float64); isNum && !math.IsNaN(fv) {
+				rgb = int(fv)
+			}
+			pix[i] = byte((rgb >> 16) & 0xff)
+			pix[i+1] = byte((rgb >> 8) & 0xff)
+			pix[i+2] = byte(rgb & 0xff)
+			pix[i+3] = 255
+			i += 4
+		}
+	}
+	ev.rt.screenMu.Lock()
+	if !ev.rt.hasPendingScene {
+		ev.rt.pendingScene = screenScene{Background: "#000000"}
+		ev.rt.hasPendingScene = true
+	}
+	ev.rt.pendingScene.Blit = &screenBlit{Width: w, Height: h, Pixels: pix}
+	if ev.rt.activeScreen == nil {
+		ev.rt.activeScreen = startScreenSession(parseScreenConfig(winRec), ev.rt.screenEvents)
 	}
 	ev.rt.screenMu.Unlock()
 	return nil

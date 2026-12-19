@@ -1,0 +1,238 @@
+import screen
+import system
+
+# DAVIS Lite: Virtualized 50,000 x 100,000 (5 Billion Cell) Data Grid in Pure Ease
+# Uses Virtual Scrolling / On-Demand Computation — only the 18x33 = 594 visible cells
+# are evaluated and drawn per frame (near-zero RAM, instant startup).
+# Controls:
+#   Mouse Wheel          : Smooth vertical / horizontal scrolling
+#   Arrow keys / W A S   : Kinetic smooth scrolling
+#   M                    : Multiply scale by 2 (live virtual transform across all 5B cells)
+#   D                    : Divide scale by 2 (live virtual transform across all 5B cells)
+#   R                    : Reset scale and jump back to (1, 1)
+#   Mouse hover          : Highlight cell & inspect coordinate/value in HUD
+#   Esc                  : Quit
+
+def GRID_W = 100000
+def GRID_H = 50000
+
+def WIN_W = 1920
+def WIN_H = 1080
+
+def HEADER_H = 78
+def FOOTER_H = 50
+def ROW_HDR_W = 92
+def COL_HDR_H = 28
+
+def CELL_W = 101
+def CELL_H = 28
+def VIS_COLS = 18
+def VIS_ROWS = 33
+
+def ViewState
+    target_x   = 0
+    target_y   = 0
+    cam_x      = 0
+    cam_y      = 0
+    scale      = 1
+    transforms = 0
+    tick       = 0
+    hover_c    = 0
+    hover_r    = 0
+    fps        = 0
+    fps_frames = 0
+    fps_t0     = 0
+end
+
+to clamp v lo hi returns number
+    if v < lo -> lo
+    if v > hi -> hi
+    -> v
+end
+
+# Lazy on-demand cell formula with optional sparse edit overlay lookup.
+to cell_value col row scale edits returns number
+    key = "{col}:{row}"
+    if contains edits key
+        -> (get edits key or 0) * scale
+    end
+    base = ((col * 3 + row * 7) % 997) + 1
+    -> base * scale
+end
+
+to apply_input st key wheel_x wheel_y returns ViewState
+    step_x = 4
+    step_y = 6
+    max_x = GRID_W - VIS_COLS
+    max_y = GRID_H - VIS_ROWS
+
+    tx = st.target_x
+    ty = st.target_y
+
+    # Mouse wheel scrolling (wheel_y > 0 scrolls up in Ebiten/Windows -> subtract from ty)
+    if wheel_y is not 0
+        ty = clamp (ty - wheel_y * 4) 0 max_y
+    end
+    if wheel_x is not 0
+        tx = clamp (tx + wheel_x * 4) 0 max_x
+    end
+
+    if key is "right"
+        tx = clamp (tx + step_x) 0 max_x
+    end
+    if key is "left" or key is "a"
+        tx = clamp (tx - step_x) 0 max_x
+    end
+    if key is "down" or key is "s"
+        ty = clamp (ty + step_y) 0 max_y
+    end
+    if key is "up" or key is "w"
+        ty = clamp (ty - step_y) 0 max_y
+    end
+    if key is "r"
+        tx = 0
+        ty = 0
+    end
+    -> st with target_x = tx, target_y = ty
+end
+
+to step_camera st mx my now_ms returns ViewState
+    nx = st.cam_x + (st.target_x - st.cam_x) * 0.25
+    ny = st.cam_y + (st.target_y - st.cam_y) * 0.25
+    grid_x0 = ROW_HDR_W
+    grid_y0 = HEADER_H + COL_HDR_H
+    hc = 0
+    hr = 0
+    if mx >= grid_x0 and my >= grid_y0 and my < (grid_y0 + VIS_ROWS * CELL_H)
+        c_idx = (floor ((mx - grid_x0) / CELL_W)) + 1
+        r_idx = (floor ((my - grid_y0) / CELL_H)) + 1
+        if c_idx >= 1 and c_idx <= VIS_COLS and r_idx >= 1 and r_idx <= VIS_ROWS
+            hc = (floor nx) + c_idx
+            hr = (floor ny) + r_idx
+        end
+    end
+
+    frames = st.fps_frames + 1
+    cur_fps = st.fps
+    t0 = st.fps_t0
+    elapsed = now_ms - t0
+    if elapsed >= 500
+        cur_fps = round (frames * 1000 / elapsed)
+        frames = 0
+        t0 = now_ms
+    end
+    -> st with cam_x = nx, cam_y = ny, tick = st.tick + 1, hover_c = hc, hover_r = hr, fps = cur_fps, fps_frames = frames, fps_t0 = t0
+end
+
+to build_scene edits st returns screen.Scene
+    boxes = sequence of screen.Box
+    labels = sequence of screen.Label
+
+    # Top telemetry bar
+    boxes = append boxes (screen.Box with x = 0, y = 0, width = WIN_W, height = HEADER_H, color = "#0f172a", style = "solid")
+    labels = append labels (screen.Label with content = "DAVIS LITE  |  {GRID_H} rows x {GRID_W} cols (5B virtual cells)  |  1920x1080  |  Virtual Scrolling", x = 18, y = 14, size = 19, color = "#38bdf8")
+    labels = append labels (screen.Label with content = "FPS: {st.fps}", x = WIN_W - 140, y = 14, size = 20, color = "#4ade80")
+
+    start_col = clamp ((floor st.cam_x) + 1) 1 (GRID_W - VIS_COLS + 1)
+    start_row = clamp ((floor st.cam_y) + 1) 1 (GRID_H - VIS_ROWS + 1)
+
+    inspect_text = "Hover any cell to inspect"
+    if st.hover_c >= 1 and st.hover_r >= 1
+        hv = cell_value st.hover_c st.hover_r st.scale edits
+        inspect_text = "Cell ({st.hover_c}, {st.hover_r}) = {hv}"
+    end
+    labels = append labels (screen.Label with content = "View: (C{start_col}, R{start_row})  |  Rendered: {VIS_ROWS * VIS_COLS} / 5,000,000,000  |  Scale: x{st.scale}  |  {inspect_text}", x = 18, y = 46, size = 14, color = "#e2e8f0")
+
+    # Column header strip
+    grid_y0 = HEADER_H + COL_HDR_H
+    boxes = append boxes (screen.Box with x = 0, y = HEADER_H, width = WIN_W, height = COL_HDR_H, color = "#1e293b", style = "solid")
+    labels = append labels (screen.Label with content = "ROW/COL", x = 10, y = HEADER_H + 7, size = 12, color = "#94a3b8")
+
+    loop over range 1 VIS_COLS
+        cx = ROW_HDR_W + (it - 1) * CELL_W
+        data_c = start_col + (it - 1)
+        boxes = append boxes (screen.Box with x = cx, y = HEADER_H, width = CELL_W - 1, height = COL_HDR_H - 1, color = "#334155", style = "solid")
+        labels = append labels (screen.Label with content = "C{data_c}", x = cx + 8, y = HEADER_H + 7, size = 12, color = "#cbd5e1")
+    end
+
+    # Visible spreadsheet cells (virtualized: only VIS_ROWS x VIS_COLS computed & drawn)
+    loop over range 1 VIS_ROWS
+        ry = grid_y0 + (it - 1) * CELL_H
+        data_r = start_row + (it - 1)
+        boxes = append boxes (screen.Box with x = 0, y = ry, width = ROW_HDR_W - 1, height = CELL_H - 1, color = "#1e293b", style = "solid")
+        labels = append labels (screen.Label with content = "R{data_r}", x = 8, y = ry + 7, size = 12, color = "#94a3b8")
+
+        row_bg = "#0f172a"
+        if (data_r % 2) is 0
+            row_bg = "#131c31"
+        end
+        loop over range 1 VIS_COLS
+            cx = ROW_HDR_W + (it - 1) * CELL_W
+            data_c = start_col + (it - 1)
+            val = cell_value data_c data_r st.scale edits
+
+            bg = row_bg
+            if data_c is st.hover_c and data_r is st.hover_r
+                bg = "#0369a1"
+            end
+            boxes = append boxes (screen.Box with x = cx, y = ry, width = CELL_W - 1, height = CELL_H - 1, color = bg, style = "solid")
+            labels = append labels (screen.Label with content = "{val}", x = cx + 8, y = ry + 7, size = 13, color = "#f8fafc")
+        end
+    end
+
+    # Footer controls bar
+    foot_y = WIN_H - FOOTER_H
+    boxes = append boxes (screen.Box with x = 0, y = foot_y, width = WIN_W, height = FOOTER_H, color = "#0f172a", style = "solid")
+    labels = append labels (screen.Label with content = "Mouse Wheel / Arrows / WAS: Virtual Scroll  |  M: Scale x2  |  D: Scale /2  |  R: Reset  |  Esc: Quit", x = 18, y = foot_y + 18, size = 13, color = "#94a3b8")
+
+    -> screen.Scene with
+        background = "#020617"
+        boxes      = boxes
+        labels     = labels
+    end
+end
+
+to run_davis
+    win = screen.Screen with width = WIN_W, height = WIN_H, title = "DAVIS Lite 1080p — Virtual 50k x 100k", fps = "unlimited"
+    edits = map of number by text
+    t0 = system:clock
+    st = ViewState with target_x = 0, target_y = 0, cam_x = 0, cam_y = 0, scale = 1, transforms = 0, tick = 0, hover_c = 0, hover_r = 0, fps = 0, fps_frames = 0, fps_t0 = t0
+
+    loop
+        sc = build_scene edits st
+        frame = screen:present win sc
+        if frame.status is "closed" -> stop
+        if frame.key is "escape" -> stop
+
+        st = apply_input st frame.key frame.wheel_x frame.wheel_y
+
+        if frame.key is "m"
+            st = st with scale = st.scale * 2, transforms = st.transforms + 1
+        end
+        if frame.key is "d"
+            st = st with scale = st.scale / 2, transforms = st.transforms + 1
+        end
+        if frame.key is "r"
+            st = st with scale = 1, transforms = st.transforms + 1
+        end
+
+        now_ms = system:clock
+        st = step_camera st frame.mouse_x frame.mouse_y now_ms
+    end
+end
+
+test "davis lite virtual scrolling and wheel"
+    edits = map of number by text
+    expect cell_value 1 1 1 edits is 11
+    expect cell_value 100000 50000 2 edits > 0
+    st = ViewState with target_x = 0, target_y = 0, cam_x = 0, cam_y = 0, scale = 1, transforms = 0, tick = 0, hover_c = 0, hover_r = 0, fps = 0, fps_frames = 0, fps_t0 = 1000
+    st_scrolled = apply_input st "" 2 -3
+    expect st_scrolled.target_x is 8
+    expect st_scrolled.target_y is 12
+    st2 = step_camera st_scrolled 120 140 1500
+    expect st2.cam_x > 0
+    expect st2.cam_y > 0
+    expect st2.fps is 2
+end
+
+run_davis

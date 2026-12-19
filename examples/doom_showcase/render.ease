@@ -1,0 +1,371 @@
+import screen
+import "./math.ease" as m
+import "./world.ease" as w
+
+def WIN_W  = 1280
+def WIN_H  = 720
+def HUD_Y  = 642
+
+def RAYS   = 120
+def RAY_W  = 11
+
+to pack_rgb r g b returns number
+    cr = m:clamp (floor r) 0 255
+    cg = m:clamp (floor g) 0 255
+    cb = m:clamp (floor b) 0 255
+    -> cr * 65536 + cg * 256 + cb
+end
+
+# Tiny 1x32 vertical atmosphere gradient blitted across the whole viewport via GPU scaling!
+# Only 32 pixels computed per frame (instant!) — shifts smoothly with vertical mouse pitch & muzzle flash.
+to build_sky_floor_blit st returns grid of number
+    fb = grid 1 32 of number with 395796
+    horizon = m:clamp (round (16 + st.pitch * 0.08)) 4 28
+    loop over range 1 32
+        y = it
+        col = 395796
+        if y <= horizon
+            depth = (horizon - y) / horizon
+            col = pack_rgb (6 + depth * 12) (10 + depth * 16) (20 + depth * 28)
+        else
+            depth = (y - horizon) / (32 - horizon)
+            fr = 14 + depth * 36
+            fg = 18 + depth * 40
+            fb_c = 28 + depth * 52
+            if st.flash > 0
+                fr = fr + depth * 55
+                fg = fg + depth * 32
+            end
+            col = pack_rgb fr fg fb_c
+        end
+        fb = update fb 1 y col
+    end
+    -> fb
+end
+
+# Procedural wall shading + vertical texture stripes + side shading + muzzle flash + Noir fog
+to wall_color mat side dist wall_x flash returns text
+    stripe = floor (wall_x * 6)
+    seam = 0
+    if stripe is 0 or stripe is 3
+        seam = 1
+    end
+
+    if mat is 1
+        if flash > 0 and dist < 5 -> "#a8987e"
+        if dist > 11 -> "#0f172a"
+        if dist > 7
+            if seam is 1 -> "#1e293b"
+            if side is 1 -> "#334155"
+            -> "#475569"
+        end
+        if seam is 1 -> "#334155"
+        if side is 1 -> "#475569"
+        -> "#64748b"
+    end
+    if mat is 2
+        if flash > 0 and dist < 5 -> "#f97316"
+        if dist > 11 -> "#2a070d"
+        if dist > 7
+            if seam is 1 -> "#3f0c14"
+            if side is 1 -> "#5c111d"
+            -> "#7f1d1d"
+        end
+        if seam is 1 -> "#5c111d"
+        if side is 1 -> "#881337"
+        -> "#b91c1c"
+    end
+    if mat is 3
+        if dist > 11 -> "#082f49"
+        if stripe is 2
+            if dist > 7 -> "#0284c7"
+            -> "#38bdf8"
+        end
+        if seam is 1 -> "#0c4a6e"
+        if side is 1 -> "#075985"
+        -> "#0369a1"
+    end
+    if mat is 4
+        if dist > 11 -> "#451a03"
+        if stripe is 1 or stripe is 4 -> "#1c1917"
+        if dist > 7 -> "#92400e"
+        if side is 1 -> "#b45309"
+        -> "#f59e0b"
+    end
+    if mat is 5
+        if stripe is 0 or stripe is 5 -> "#0f172a"
+        if stripe is 2 or stripe is 3 -> "#22d3ee"
+        -> "#0284c7"
+    end
+    # Secret push-wall (6): concrete with subtle crack seam
+    if dist > 11 -> "#0f172a"
+    if stripe is 2 -> "#6b5a3c"
+    if side is 1 -> "#3f4c5e"
+    -> "#57657a"
+end
+
+to build_overlay world enemies pickups projs st returns screen.Scene
+    boxes = sequence of screen.Box
+    circles = sequence of screen.Circle
+    lines = sequence of screen.Line
+    labels = sequence of screen.Label
+
+    dir_x = m:cos_approx st.angle
+    dir_y = m:sin_approx st.angle
+    plane_x = (0 - dir_y) * 0.66
+    plane_y = dir_x * 0.66
+    inv_det = 1 / (plane_x * dir_y - dir_x * plane_y)
+    horizon = m:clamp (round (WIN_H * 0.5 + st.pitch * 1.45)) 80 (HUD_Y - 80)
+
+    # 120 fast DDA raycast wall columns (zero per-pixel grid copies!)
+    loop over range 0 (RAYS - 1)
+        cam_x = (2 * it / RAYS) - 1
+        rdx = dir_x + plane_x * cam_x
+        rdy = dir_y + plane_y * cam_x
+        hit = w:cast_ray world st.px st.py rdx rdy
+
+        wall_h = m:clamp (round (HUD_Y / hit.dist)) 2 1100
+        top_y = round (horizon - wall_h * 0.5)
+        col = wall_color hit.mat hit.side hit.dist hit.wall_x st.flash
+        sx = it * RAY_W
+        boxes = append boxes (screen.Box with x = sx, y = top_y, width = RAY_W, height = wall_h, color = col, style = "solid")
+    end
+
+    # Falling Noir rain streaks (fast GPU lines)
+    rt = floor (st.tick * 14)
+    loop over range 0 26
+        rx = (it * 53 + rt) % WIN_W
+        ry = (it * 89 + rt * 2) % HUD_Y
+        lines = append lines (screen.Line with start = (screen.Point2D with x = rx, y = ry), finish = (screen.Point2D with x = rx - 6, y = ry + 26), color = "#64748b")
+    end
+
+    # 3D Pickups
+    loop over pickups
+        p = it
+        if p.taken is 0
+            dx = p.x - st.px
+            dy = p.y - st.py
+            tx = inv_det * (dir_y * dx - dir_x * dy)
+            ty = inv_det * ((0 - plane_y) * dx + plane_x * dy)
+            if ty > 0.25 and ty < 22
+                scr_x = round ((WIN_W * 0.5) * (1 + tx / ty))
+                if scr_x > -80 and scr_x < (WIN_W + 80)
+                    s_len = m:sqrt_approx (dx * dx + dy * dy)
+                    s_hit = w:cast_ray world st.px st.py (dx / s_len) (dy / s_len)
+                    if ty < s_hit.dist + 0.15
+                        bob = round ((m:sin_approx (st.tick * 0.12)) * 6)
+                        sz = m:clamp (round (WIN_H / ty * 0.22)) 10 86
+                        py = round (horizon + WIN_H / ty * 0.22) + bob
+                        if p.kind is "medkit"
+                            boxes = append boxes (screen.Box with x = scr_x - round (sz * 0.6), y = py - round (sz * 0.45), width = round (sz * 1.2), height = round (sz * 0.9), color = "#f8fafc", style = "solid")
+                            boxes = append boxes (screen.Box with x = scr_x - round (sz * 0.15), y = py - round (sz * 0.3), width = m:clamp (round (sz * 0.3)) 2 20, height = round (sz * 0.6), color = "#ef4444", style = "solid")
+                            boxes = append boxes (screen.Box with x = scr_x - round (sz * 0.3), y = py - round (sz * 0.15), width = round (sz * 0.6), height = m:clamp (round (sz * 0.3)) 2 20, color = "#ef4444", style = "solid")
+                        end
+                        if p.kind is "ammo"
+                            boxes = append boxes (screen.Box with x = scr_x - round (sz * 0.6), y = py - round (sz * 0.4), width = round (sz * 1.2), height = round (sz * 0.8), color = "#3f6212", style = "solid")
+                            boxes = append boxes (screen.Box with x = scr_x - round (sz * 0.5), y = py - round (sz * 0.1), width = sz, height = m:clamp (round (sz * 0.22)) 2 14, color = "#facc15", style = "solid")
+                        end
+                        if p.kind is "keycard"
+                            circles = append circles (screen.Circle with x = scr_x, y = py, size = round (sz * 0.72), color = "#0891b2", style = "solid")
+                            boxes = append boxes (screen.Box with x = scr_x - round (sz * 0.45), y = py - round (sz * 0.3), width = round (sz * 0.9), height = round (sz * 0.6), color = "#22d3ee", style = "solid")
+                        end
+                        if p.kind is "relic"
+                            circles = append circles (screen.Circle with x = scr_x, y = py, size = round (sz * 0.85), color = "#ca8a04", style = "solid")
+                            circles = append circles (screen.Circle with x = scr_x, y = py, size = round (sz * 0.52), color = "#fde047", style = "solid")
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    # Multi-part Procedural Enemies (Imp, Cacodemon, Baron boss)
+    loop over enemies
+        e = it
+        if e.alive is 1
+            dx = e.x - st.px
+            dy = e.y - st.py
+            tx = inv_det * (dir_y * dx - dir_x * dy)
+            ty = inv_det * ((0 - plane_y) * dx + plane_x * dy)
+            if ty > 0.25 and ty < 24
+                scr_x = round ((WIN_W * 0.5) * (1 + tx / ty))
+                if scr_x > -160 and scr_x < (WIN_W + 160)
+                    s_len = m:sqrt_approx (dx * dx + dy * dy)
+                    s_hit = w:cast_ray world st.px st.py (dx / s_len) (dy / s_len)
+                    if ty < s_hit.dist + 0.18
+                        scale_h = 0.72
+                        if e.kind is "cacodemon"
+                            scale_h = 0.82
+                        end
+                        if e.kind is "baron"
+                            scale_h = 1.05
+                        end
+                        spr_h = m:clamp (round (WIN_H / ty * scale_h)) 16 460
+                        cy = round (horizon + spr_h * 0.08)
+                        r = round (spr_h * 0.30)
+                        sway = round ((m:sin_approx (st.tick * 0.10 + it.index)) * (r * 0.08))
+
+                        body_col = "#7c2d12"
+                        head_col = "#9a3412"
+                        eye_col  = "#facc15"
+                        horn_col = "#fef3c7"
+                        if e.kind is "cacodemon"
+                            body_col = "#991b1b"
+                            head_col = "#dc2626"
+                            eye_col  = "#4ade80"
+                            horn_col = "#e2e8f0"
+                        end
+                        if e.kind is "baron"
+                            body_col = "#4c0519"
+                            head_col = "#9f1239"
+                            eye_col  = "#4ade80"
+                            horn_col = "#fde68a"
+                        end
+                        if e.hit_glow > 0
+                            body_col = "#f8fafc"
+                            head_col = "#fde047"
+                        end
+
+                        if e.kind is "cacodemon"
+                            circles = append circles (screen.Circle with x = scr_x, y = cy - sway, size = round (r * 1.05), color = body_col, style = "solid")
+                            circles = append circles (screen.Circle with x = scr_x, y = cy - sway, size = round (r * 0.88), color = head_col, style = "solid")
+                            circles = append circles (screen.Circle with x = scr_x, y = cy - round (r * 0.18) - sway, size = m:clamp (round (r * 0.30)) 3 28, color = "#fef08a", style = "solid")
+                            circles = append circles (screen.Circle with x = scr_x, y = cy - round (r * 0.18) - sway, size = m:clamp (round (r * 0.15)) 2 16, color = eye_col, style = "solid")
+                            boxes = append boxes (screen.Box with x = scr_x - round (r * 0.45), y = cy + round (r * 0.28) - sway, width = round (r * 0.90), height = m:clamp (round (r * 0.28)) 3 24, color = "#020617", style = "solid")
+                        else
+                            boxes = append boxes (screen.Box with x = scr_x - round (r * 0.48), y = cy + round (r * 0.45), width = round (r * 0.32), height = round (r * 0.72), color = body_col, style = "solid")
+                            boxes = append boxes (screen.Box with x = scr_x + round (r * 0.16), y = cy + round (r * 0.45), width = round (r * 0.32), height = round (r * 0.72), color = body_col, style = "solid")
+                            boxes = append boxes (screen.Box with x = scr_x - round (r * 0.96), y = cy - round (r * 0.35) + sway, width = round (r * 0.34), height = round (r * 0.92), color = body_col, style = "solid")
+                            boxes = append boxes (screen.Box with x = scr_x + round (r * 0.62), y = cy - round (r * 0.35) - sway, width = round (r * 0.34), height = round (r * 0.92), color = body_col, style = "solid")
+                            boxes = append boxes (screen.Box with x = scr_x - round (r * 0.65), y = cy - round (r * 0.42), width = round (r * 1.30), height = round (r * 1.02), color = body_col, style = "solid")
+                            circles = append circles (screen.Circle with x = scr_x, y = cy - round (r * 0.70), size = round (r * 0.48), color = head_col, style = "solid")
+                            boxes = append boxes (screen.Box with x = scr_x - round (r * 0.50), y = cy - round (r * 1.32), width = m:clamp (round (r * 0.22)) 3 18, height = round (r * 0.46), color = horn_col, style = "solid")
+                            boxes = append boxes (screen.Box with x = scr_x + round (r * 0.28), y = cy - round (r * 1.32), width = m:clamp (round (r * 0.22)) 3 18, height = round (r * 0.46), color = horn_col, style = "solid")
+                            eye_r = m:clamp (round (r * 0.12)) 2 10
+                            circles = append circles (screen.Circle with x = scr_x - round (r * 0.20), y = cy - round (r * 0.74), size = eye_r, color = eye_col, style = "solid")
+                            circles = append circles (screen.Circle with x = scr_x + round (r * 0.20), y = cy - round (r * 0.74), size = eye_r, color = eye_col, style = "solid")
+                        end
+
+                        bar_w = m:clamp (round (r * 1.8)) 24 96
+                        bar_y = cy - round (r * 1.55)
+                        boxes = append boxes (screen.Box with x = scr_x - round (bar_w * 0.5), y = bar_y, width = bar_w, height = 5, color = "#0f172a", style = "solid")
+                        boxes = append boxes (screen.Box with x = scr_x - round (bar_w * 0.5), y = bar_y, width = round (bar_w * e.hp / e.max_hp), height = 5, color = "#ef4444", style = "solid")
+                    end
+                end
+            end
+        end
+    end
+
+    # Fireball projectiles
+    loop over projs
+        if it.active is 1
+            dx = it.x - st.px
+            dy = it.y - st.py
+            tx = inv_det * (dir_y * dx - dir_x * dy)
+            ty = inv_det * ((0 - plane_y) * dx + plane_x * dy)
+            if ty > 0.2 and ty < 22
+                scr_x = round ((WIN_W * 0.5) * (1 + tx / ty))
+                pr_r = m:clamp (round (WIN_H / ty * 0.14)) 4 38
+                circles = append circles (screen.Circle with x = scr_x, y = horizon, size = pr_r, color = "#f97316", style = "solid")
+                circles = append circles (screen.Circle with x = scr_x, y = horizon, size = round (pr_r * 0.55), color = "#fef08a", style = "solid")
+            end
+        end
+    end
+
+    # Crosshair
+    cx = round (WIN_W * 0.5)
+    cy = round (WIN_H * 0.5)
+    boxes = append boxes (screen.Box with x = cx - 10, y = cy - 1, width = 7, height = 2, color = "#4ade80", style = "solid")
+    boxes = append boxes (screen.Box with x = cx + 3,  y = cy - 1, width = 7, height = 2, color = "#4ade80", style = "solid")
+    boxes = append boxes (screen.Box with x = cx - 1,  y = cy - 10, width = 2, height = 7, color = "#4ade80", style = "solid")
+    boxes = append boxes (screen.Box with x = cx - 1,  y = cy + 3, width = 2, height = 7, color = "#4ade80", style = "solid")
+
+    # Plasma shotgun viewmodel (bob + recoil + muzzle flash)
+    bob_x = round ((m:sin_approx st.walk_phase) * 9)
+    bob_y = round (abs (m:cos_approx st.walk_phase) * 8)
+    wx = round (WIN_W * 0.5) - 52 + bob_x
+    wy = HUD_Y - 126 + bob_y + round (st.recoil * 22)
+
+    if st.flash > 0
+        circles = append circles (screen.Circle with x = wx + 52, y = wy + 6, size = 48, color = "#f97316", style = "solid")
+        circles = append circles (screen.Circle with x = wx + 52, y = wy + 6, size = 30, color = "#fde047", style = "solid")
+        circles = append circles (screen.Circle with x = wx + 52, y = wy + 6, size = 15, color = "#ffffff", style = "solid")
+    end
+    boxes = append boxes (screen.Box with x = wx, y = wy + 44, width = 104, height = 108, color = "#1e293b", style = "solid")
+    boxes = append boxes (screen.Box with x = wx + 18, y = wy + 6, width = 26, height = 84, color = "#475569", style = "solid")
+    boxes = append boxes (screen.Box with x = wx + 60, y = wy + 6, width = 26, height = 84, color = "#475569", style = "solid")
+    boxes = append boxes (screen.Box with x = wx + 46, y = wy + 22, width = 12, height = 50, color = "#0ea5e9", style = "solid")
+    boxes = append boxes (screen.Box with x = wx + 12, y = wy + 78, width = 80, height = 16, color = "#78350f", style = "solid")
+
+    # Minimap
+    mm_x = 16
+    mm_y = 16
+    mm_s = 8
+    boxes = append boxes (screen.Box with x = mm_x - 3, y = mm_y - 3, width = w.MAP_W * mm_s + 6, height = w.MAP_H * mm_s + 6, color = "#020617", style = "solid")
+    loop over range 1 w.MAP_H
+        my = it
+        loop over range 1 w.MAP_W
+            mx = it
+            c = get world mx my or 0
+            if c > 0
+                mc = "#475569"
+                if c is 2
+                    mc = "#b91c1c"
+                end
+                if c is 3
+                    mc = "#0284c7"
+                end
+                if c is 4
+                    mc = "#d97706"
+                end
+                if c is 5
+                    mc = "#22d3ee"
+                end
+                boxes = append boxes (screen.Box with x = mm_x + (mx - 1) * mm_s, y = mm_y + (my - 1) * mm_s, width = mm_s, height = mm_s, color = mc, style = "solid")
+            end
+        end
+    end
+    loop over enemies
+        if it.alive is 1
+            circles = append circles (screen.Circle with x = mm_x + it.x * mm_s, y = mm_y + it.y * mm_s, size = 3, color = "#ef4444", style = "solid")
+        end
+    end
+    circles = append circles (screen.Circle with x = mm_x + st.px * mm_s, y = mm_y + st.py * mm_s, size = 3, color = "#4ade80", style = "solid")
+
+    if st.prompt is not ""
+        labels = append labels (screen.Label with content = st.prompt, x = round (WIN_W * 0.5) - 180, y = 24, size = 20, color = "#fde047")
+    end
+
+    # HUD bar
+    boxes = append boxes (screen.Box with x = 0, y = HUD_Y, width = WIN_W, height = WIN_H - HUD_Y, color = "#090d16", style = "solid")
+    boxes = append boxes (screen.Box with x = 0, y = HUD_Y, width = WIN_W, height = 2, color = "#334155", style = "solid")
+
+    left_cnt = w:enemies_alive enemies
+    key_txt = "NO"
+    if st.has_key is 1
+        key_txt = "YES"
+    end
+    labels = append labels (screen.Label with content = "HP {st.hp}", x = 28, y = HUD_Y + 14, size = 22, color = "#ef4444")
+    labels = append labels (screen.Label with content = "AMMO {st.ammo}", x = 180, y = HUD_Y + 14, size = 22, color = "#facc15")
+    labels = append labels (screen.Label with content = "KEY {key_txt}", x = 365, y = HUD_Y + 14, size = 22, color = "#22d3ee")
+    labels = append labels (screen.Label with content = "SEC {st.secrets_found}/1", x = 530, y = HUD_Y + 14, size = 22, color = "#fde047")
+    labels = append labels (screen.Label with content = "FOES {left_cnt}", x = 710, y = HUD_Y + 14, size = 22, color = "#f97316")
+    labels = append labels (screen.Label with content = "KILLS {st.kills}", x = 900, y = HUD_Y + 14, size = 22, color = "#38bdf8")
+    labels = append labels (screen.Label with content = "FPS {st.fps}", x = 1105, y = HUD_Y + 14, size = 22, color = "#4ade80")
+    labels = append labels (screen.Label with content = "WASD: Move  |  Mouse (Locked): Look Yaw+Pitch  |  Left Click / Space: Shoot  |  E: Door/Secret  |  N: Music  |  R: Restart  |  Esc: Quit", x = 28, y = HUD_Y + 48, size = 13, color = "#94a3b8")
+
+    if st.phase is "victory"
+        labels = append labels (screen.Label with content = "STAGE CLEAR! Secrets: {st.secrets_found}/1 — Press R to replay", x = 270, y = 260, size = 28, color = "#4ade80")
+    end
+    if st.phase is "dead"
+        labels = append labels (screen.Label with content = "YOU DIED — Press R to retry", x = 440, y = 260, size = 30, color = "#ef4444")
+    end
+
+    -> screen.Scene with
+        background = "#060913"
+        boxes      = boxes
+        circles    = circles
+        lines      = lines
+        labels     = labels
+    end
+end

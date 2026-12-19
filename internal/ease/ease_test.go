@@ -598,7 +598,7 @@ to move_x x key returns number
 end
 
 to run_window returns text
-    win = screen.screen with
+    win = screen.Screen with
         width  = 800
         height = 600
         title  = "Go with ease"
@@ -606,18 +606,18 @@ to run_window returns text
     end
 
     pos_x = 400
-    state = screen.frame_state with status = "open"
+    state = screen.FrameState with status = "open"
 
     loop over range 1 10
         if state.status is "closed" -> "Fenster geschlossen:{pos_x}"
 
         pos_x = move_x pos_x state.key
-        current = screen.scene with
+        current = screen.Scene with
             background = "slate"
-            circles = sequence of screen.circle with
+            circles = sequence of screen.Circle with
                 x = pos_x, y = 300, size = 35, color = "amber", style = "solid"
             end
-            boxes = sequence of screen.box with
+            boxes = sequence of screen.Box with
                 x = 120, y = 500, width = 560, height = 24, color = "emerald", style = "solid"
             end
         end

@@ -1,41 +1,41 @@
 import screen
 
-# Animated Haunted Hotel facade running at 60 TPS with an explicit `inbox of screen.event`.
+# Animated Haunted Hotel facade running at 60 TPS with an explicit `inbox of screen.Event`.
 # Demonstrates `fps = 60`, `screen:open`, `spawn` + endless `loop`, and all 2D shapes:
 # `triangle` (roof), `box` (facade & outlined/lit windows), `line` + `circle` (swinging lantern), and `label`.
 
-def moon_core          = screen.circle with x = 685, y = 110, size = 34, color = "cream", style = "solid"
-def moon_halo          = screen.circle with x = 685, y = 110, size = 46, color = "amber", style = "outline", stroke = 2
-def roof_fill          = screen.triangle with x1 = 190, y1 = 220, x2 = 400, y2 = 110, x3 = 610, y3 = 220, color = "indigo", style = "solid"
-def roof_trim          = screen.triangle with x1 = 190, y1 = 220, x2 = 400, y2 = 110, x3 = 610, y3 = 220, color = "silver", style = "outline", stroke = 3
-def facade_fill        = screen.box with x = 220, y = 220, width = 360, height = 270, color = "slate", style = "solid"
-def facade_trim        = screen.box with x = 220, y = 220, width = 360, height = 270, color = "silver", style = "outline", stroke = 3
-def left_window_glow   = screen.box with x = 260, y = 260, width = 70, height = 80, color = "amber", style = "solid"
-def right_window_glow  = screen.box with x = 470, y = 260, width = 70, height = 80, color = "gold", style = "solid"
-def left_window_frame  = screen.box with x = 260, y = 260, width = 70, height = 80, color = "black", style = "outline", stroke = 3
-def right_window_frame = screen.box with x = 470, y = 260, width = 70, height = 80, color = "black", style = "outline", stroke = 3
-def front_door         = screen.box with x = 355, y = 370, width = 90, height = 120, color = "#1f2937", style = "solid"
+def moon_core          = screen.Circle with x = 685, y = 110, size = 34, color = "cream", style = "solid"
+def moon_halo          = screen.Circle with x = 685, y = 110, size = 46, color = "amber", style = "outline", stroke = 2
+def roof_fill          = screen.Triangle with start = (screen.Point2D with x = 190, y = 220), middle = (screen.Point2D with x = 400, y = 110), finish = (screen.Point2D with x = 610, y = 220), color = "indigo", style = "solid"
+def roof_trim          = screen.Triangle with start = (screen.Point2D with x = 190, y = 220), middle = (screen.Point2D with x = 400, y = 110), finish = (screen.Point2D with x = 610, y = 220), color = "silver", style = "outline", stroke = 3
+def facade_fill        = screen.Box with x = 220, y = 220, width = 360, height = 270, color = "slate", style = "solid"
+def facade_trim        = screen.Box with x = 220, y = 220, width = 360, height = 270, color = "silver", style = "outline", stroke = 3
+def left_window_glow   = screen.Box with x = 260, y = 260, width = 70, height = 80, color = "amber", style = "solid"
+def right_window_glow  = screen.Box with x = 470, y = 260, width = 70, height = 80, color = "gold", style = "solid"
+def left_window_frame  = screen.Box with x = 260, y = 260, width = 70, height = 80, color = "black", style = "outline", stroke = 3
+def right_window_frame = screen.Box with x = 470, y = 260, width = 70, height = 80, color = "black", style = "outline", stroke = 3
+def front_door         = screen.Box with x = 355, y = 370, width = 90, height = 120, color = "#1f2937", style = "solid"
 
 to lantern_sway tick returns number
     phase = (tick % 120) - 60
     -> (abs phase) - 30
 end
 
-to build_hotel_scene tick note_text returns screen.scene
+to build_hotel_scene tick note_text returns screen.Scene
     sway = lantern_sway tick
     lantern_x = 400 + sway
     lantern_y = 435
 
-    notes = sequence of screen.label with
+    notes = sequence of screen.Label with
         x = 215, y = 44, content = "THE MIDNIGHT INN (ESC OR X TO CLOSE)", size = 18, color = "cream"
         x = 230, y = 76, content = note_text, size = 15, color = "amber"
     end
 
-    lantern_cord = screen.line with x1 = 400, y1 = 370, x2 = lantern_x, y2 = lantern_y, width = 3, color = "silver"
-    lantern_bulb = screen.circle with x = lantern_x, y = lantern_y, size = 12, color = "orange", style = "solid"
-    lantern_halo = screen.circle with x = lantern_x, y = lantern_y, size = 18, color = "yellow", style = "outline", stroke = 2
+    lantern_cord = screen.Line with start = (screen.Point2D with x = 400, y = 370), finish = (screen.Point2D with x = lantern_x, y = lantern_y), width = 3, color = "silver"
+    lantern_bulb = screen.Circle with x = lantern_x, y = lantern_y, size = 12, color = "orange", style = "solid"
+    lantern_halo = screen.Circle with x = lantern_x, y = lantern_y, size = 18, color = "yellow", style = "outline", stroke = 2
 
-    shapes = sequence of screen.shape
+    shapes = sequence of screen.Shape
     shapes = append shapes moon_core
     shapes = append shapes moon_halo
     shapes = append shapes roof_fill
@@ -51,7 +51,7 @@ to build_hotel_scene tick note_text returns screen.scene
     shapes = append shapes lantern_bulb
     shapes = append shapes lantern_halo
 
-    -> screen.scene with
+    -> screen.Scene with
         background = "midnight"
         shapes     = shapes
         labels     = notes
@@ -79,8 +79,8 @@ to handle_hotel_events win events returns sequence of text
 end
 
 to run_haunted_hotel returns sequence of text
-    win = screen.screen with width = 800, height = 560, title = "Haunted Hotel", fps = 60
-    events = inbox of screen.event
+    win = screen.Screen with width = 800, height = 560, title = "Haunted Hotel", fps = 60
+    events = inbox of screen.Event
     screen:open win events
     spawn render_hotel win "Room 13 left a key at the desk."
     -> handle_hotel_events win events

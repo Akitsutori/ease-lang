@@ -1,0 +1,476 @@
+import screen
+import system
+import "./math.ease" as m
+import "./types.ease" as t
+import "./audio.ease" as sfx
+import "./world.ease" as w
+import "./render.ease" as r
+
+# DOOM SHOWCASE — Modular Idiomatic Ease Capability Showcase
+# Run:
+#   go run ./cmd/ease run examples/doom_showcase/main.ease
+# Test:
+#   go run ./cmd/ease test examples/doom_showcase/main.ease
+
+to fire_hitscan world enemies st returns sequence of t.Enemy
+    dir_x = m:cos_approx st.angle
+    dir_y = m:sin_approx st.angle
+    center_ray = w:cast_ray world st.px st.py dir_x dir_y
+    best_idx = 0
+    best_dist = center_ray.dist
+
+    loop over enemies
+        e = it
+        if e.alive is 1
+            dx = e.x - st.px
+            dy = e.y - st.py
+            proj = dx * dir_x + dy * dir_y
+            if proj > 0.2 and proj < best_dist
+                perp = abs (dx * (0 - dir_y) + dy * dir_x)
+                hit_r = 0.44
+                if e.kind is "baron"
+                    hit_r = 0.56
+                end
+                if perp < hit_r
+                    best_dist = proj
+                    best_idx = it.index
+                end
+            end
+        end
+    end
+
+    out = sequence of t.Enemy
+    loop over enemies
+        e = it
+        if it.index is best_idx and e.alive is 1
+            nhp = e.hp - 1
+            if nhp <= 0
+                e = e with hp = 0, alive = 0, hit_glow = 0
+                sfx:play_kill
+            else
+                e = e with hp = nhp, hit_glow = 5
+                sfx:play_hit
+            end
+        end
+        out = append out e
+    end
+    -> out
+end
+
+to step_enemies world enemies st returns sequence of t.Enemy
+    out = sequence of t.Enemy
+    loop over enemies
+        e = it
+        ng = e.hit_glow - 1
+        if ng < 0
+            ng = 0
+        end
+        ncd = e.atk_cd - 1
+        if ncd < 0
+            ncd = 0
+        end
+        e = e with hit_glow = ng, atk_cd = ncd
+
+        if e.alive is 1
+            vx = st.px - e.x
+            vy = st.py - e.y
+            d2 = vx * vx + vy * vy
+            if d2 > 1.2 and d2 < 95
+                d = m:sqrt_approx d2
+                spd = 0.024
+                if e.kind is "cacodemon"
+                    spd = 0.019
+                end
+                if e.kind is "baron"
+                    spd = 0.017
+                end
+                nx = e.x + (vx / d) * spd
+                ny = e.y + (vy / d) * spd
+                if (w:can_walk world nx e.y) is 1
+                    e = e with x = nx
+                end
+                if (w:can_walk world e.x ny) is 1
+                    e = e with y = ny
+                end
+            end
+        end
+        out = append out e
+    end
+    -> out
+end
+
+to spawn_enemy_fireballs world enemies projs st returns sequence of t.Projectile
+    out = projs
+    loop over enemies
+        e = it
+        if e.alive is 1 and e.atk_cd is 0
+            vx = st.px - e.x
+            vy = st.py - e.y
+            d2 = vx * vx + vy * vy
+            if d2 > 1.8 and d2 < 75
+                d = m:sqrt_approx d2
+                hit = w:cast_ray world e.x e.y (vx / d) (vy / d)
+                if hit.dist > d - 0.4
+                    pspd = 0.14
+                    dmg = 10
+                    if e.kind is "baron"
+                        pspd = 0.18
+                        dmg = 18
+                    end
+                    out = append out (t.Projectile with x = e.x, y = e.y, vx = (vx / d) * pspd, vy = (vy / d) * pspd, dmg = dmg, active = 1)
+                end
+            end
+        end
+    end
+    -> out
+end
+
+to reset_enemy_cooldowns enemies returns sequence of t.Enemy
+    out = sequence of t.Enemy
+    loop over enemies
+        e = it
+        if e.alive is 1 and e.atk_cd is 0
+            cd = 95
+            if e.kind is "cacodemon"
+                cd = 110
+            end
+            if e.kind is "baron"
+                cd = 75
+            end
+            e = e with atk_cd = cd
+        end
+        out = append out e
+    end
+    -> out
+end
+
+to step_projectiles world projs px py returns sequence of t.Projectile
+    out = sequence of t.Projectile
+    loop over projs
+        pr = it
+        if pr.active is 1
+            nx = pr.x + pr.vx
+            ny = pr.y + pr.vy
+            if (w:map_at world nx ny) > 0
+                pr = pr with active = 0
+            else
+                if (m:dist_sq nx ny px py) < 0.25
+                    pr = pr with active = 0
+                else
+                    pr = pr with x = nx, y = ny
+                end
+            end
+            out = append out pr
+        end
+    end
+    -> out
+end
+
+to proj_hit_damage projs px py returns number
+    dmg = 0
+    loop over projs
+        if it.active is 1
+            nx = it.x + it.vx
+            ny = it.y + it.vy
+            if (m:dist_sq nx ny px py) < 0.25
+                dmg = dmg + it.dmg
+            end
+        end
+    end
+    -> dmg
+end
+
+to run_doom
+    win = screen.Screen with width = r.WIN_W, height = r.WIN_H, title = "DOOM SHOWCASE — Noir 3D (Ease)", fps = 60, cursor = "locked"
+    world = w:build_map
+    enemies = w:init_enemies
+    pickups = w:init_pickups
+    projs = sequence of t.Projectile
+    st = w:new_state (system:clock)
+
+    loop
+        fb = r:build_sky_floor_blit st
+        ov = r:build_overlay world enemies pickups projs st
+        screen:clear win "#060913"
+        screen:blit win fb
+        screen:draw win ov.boxes
+        screen:draw win ov.circles
+        screen:draw win ov.lines
+        screen:draw win ov.labels
+        frame = screen:show win
+        if frame.status is "closed" -> stop
+        if frame.key is "escape" -> stop
+
+        if frame.key is "r"
+            world = w:build_map
+            enemies = w:init_enemies
+            pickups = w:init_pickups
+            projs = sequence of t.Projectile
+            st = w:new_state (system:clock)
+        else
+            n_angle = st.angle
+            n_pitch = st.pitch
+            n_px = st.px
+            n_py = st.py
+            n_walk = st.walk_phase
+            n_hp = st.hp
+            n_ammo = st.ammo
+            n_kills = st.kills
+            n_key = st.has_key
+            n_door = st.door_open
+            n_sec = st.secret_open
+            n_sec_cnt = st.secrets_found
+            n_flash = st.flash - 1
+            if n_flash < 0
+                n_flash = 0
+            end
+            n_hurt = st.hurt_flash - 1
+            if n_hurt < 0
+                n_hurt = 0
+            end
+            n_sflash = st.secret_flash - 1
+            if n_sflash < 0
+                n_sflash = 0
+            end
+            n_recoil = st.recoil * 0.72
+            n_cd = st.cooldown - 1
+            if n_cd < 0
+                n_cd = 0
+            end
+            n_music = st.music_on
+            n_phase = st.phase
+            prompt = ""
+
+            # Smooth Mouse Look (Yaw + Pitch!)
+            if st.last_mx >= 0
+                mdx = frame.mouse_x - st.last_mx
+                mdy = frame.mouse_y - st.last_my
+                n_angle = m:wrap_angle (n_angle + mdx * 0.0055)
+                n_pitch = m:clamp (n_pitch - mdy * 0.9) -140 140
+            end
+
+            if n_phase is "playing"
+                dx = m:cos_approx n_angle
+                dy = m:sin_approx n_angle
+                rx = 0 - dy
+                ry = dx
+                move_spd = 0.09
+
+                # WASD + Strafing (Q/E or A/D turn with Arrows)
+                loop over frame.keys
+                    k = it
+                    if k is "left"
+                        n_angle = m:wrap_angle (n_angle - 0.055)
+                    end
+                    if k is "right"
+                        n_angle = m:wrap_angle (n_angle + 0.055)
+                    end
+                    if k is "up" or k is "w"
+                        tx = n_px + dx * move_spd
+                        ty = n_py + dy * move_spd
+                        if (w:can_walk world tx n_py) is 1
+                            n_px = tx
+                        end
+                        if (w:can_walk world n_px ty) is 1
+                            n_py = ty
+                        end
+                        n_walk = n_walk + 0.24
+                    end
+                    if k is "down" or k is "s"
+                        tx = n_px - dx * move_spd
+                        ty = n_py - dy * move_spd
+                        if (w:can_walk world tx n_py) is 1
+                            n_px = tx
+                        end
+                        if (w:can_walk world n_px ty) is 1
+                            n_py = ty
+                        end
+                        n_walk = n_walk + 0.20
+                    end
+                    if k is "a"
+                        tx = n_px - rx * move_spd
+                        ty = n_py - ry * move_spd
+                        if (w:can_walk world tx n_py) is 1
+                            n_px = tx
+                        end
+                        if (w:can_walk world n_px ty) is 1
+                            n_py = ty
+                        end
+                        n_walk = n_walk + 0.20
+                    end
+                    if k is "d"
+                        tx = n_px + rx * move_spd
+                        ty = n_py + ry * move_spd
+                        if (w:can_walk world tx n_py) is 1
+                            n_px = tx
+                        end
+                        if (w:can_walk world n_px ty) is 1
+                            n_py = ty
+                        end
+                        n_walk = n_walk + 0.20
+                    end
+                end
+
+                # Shoot with Left Mouse Click OR Space!
+                wants_shoot = 0
+                if frame.key is "space" or frame.mouse_down is 1
+                    wants_shoot = 1
+                end
+                if wants_shoot is 1 and n_cd is 0 and n_ammo > 0
+                    sfx:play_shot
+                    before_alive = w:enemies_alive enemies
+                    enemies = fire_hitscan world enemies (st with px = n_px, py = n_py, angle = n_angle)
+                    after_alive = w:enemies_alive enemies
+                    if after_alive < before_alive
+                        n_kills = n_kills + (before_alive - after_alive)
+                    end
+                    n_ammo = n_ammo - 1
+                    n_flash = 3
+                    n_recoil = 1.0
+                    n_cd = 12
+                end
+
+                # Secret Push-Wall & Locked Tech Door Interaction
+                if n_sec is 0 and (m:dist_sq n_px n_py 5.5 2.5) < 3.6
+                    prompt = "[E] PUSH SUSPICIOUS WALL"
+                    if frame.key is "e"
+                        world = update world 6 3 0
+                        n_sec = 1
+                        n_sec_cnt = 1
+                        n_sflash = 18
+                        sfx:play_secret
+                    end
+                end
+                if n_door is 0 and (m:dist_sq n_px n_py 11.5 3.5) < 4.5
+                    if n_key is 1
+                        prompt = "[E] OPEN CYAN TECH DOOR"
+                        if frame.key is "e"
+                            world = update world 12 4 0
+                            n_door = 1
+                            sfx:play_door
+                        end
+                    else
+                        prompt = "LOCKED: FIND CYAN KEYCARD"
+                    end
+                end
+
+                # Collect Pickups
+                new_pickups = sequence of t.Pickup
+                loop over pickups
+                    p = it
+                    if p.taken is 0 and (m:dist_sq n_px n_py p.x p.y) < 0.72
+                        p = p with taken = 1
+                        if p.kind is "medkit"
+                            n_hp = m:clamp (n_hp + 35) 0 100
+                            sfx:play_pickup
+                        end
+                        if p.kind is "ammo"
+                            n_ammo = n_ammo + 12
+                            sfx:play_pickup
+                        end
+                        if p.kind is "keycard"
+                            n_key = 1
+                            prompt = "CYAN KEYCARD ACQUIRED!"
+                            sfx:play_pickup
+                        end
+                        if p.kind is "relic"
+                            n_hp = 100
+                            n_ammo = n_ammo + 20
+                            n_sflash = 20
+                            sfx:play_secret
+                        end
+                    end
+                    new_pickups = append new_pickups p
+                end
+                pickups = new_pickups
+
+                # Update enemies & projectiles
+                enemies = step_enemies world enemies (st with px = n_px, py = n_py)
+                projs = spawn_enemy_fireballs world enemies projs (st with px = n_px, py = n_py)
+                enemies = reset_enemy_cooldowns enemies
+                dmg = proj_hit_damage projs n_px n_py
+                if dmg > 0
+                    n_hp = m:clamp (n_hp - dmg) 0 100
+                    n_hurt = 10
+                    sfx:play_hurt
+                end
+                projs = step_projectiles world projs n_px n_py
+
+                if n_hp <= 0
+                    n_phase = "dead"
+                end
+                if (w:enemies_alive enemies) is 0
+                    n_phase = "victory"
+                end
+            end
+
+            if frame.key is "n"
+                if n_music is 0
+                    sfx:start_music
+                    n_music = 1
+                else
+                    sfx:stop_music
+                    n_music = 0
+                end
+            end
+
+            now_ms = system:clock
+            frames = st.fps_frames + 1
+            cur_fps = st.fps
+            ft0 = st.fps_t0
+            elapsed = now_ms - ft0
+            if elapsed >= 500
+                cur_fps = round (frames * 1000 / elapsed)
+                frames = 0
+                ft0 = now_ms
+            end
+
+            st = st with
+                px            = n_px
+                py            = n_py
+                angle         = n_angle
+                pitch         = n_pitch
+                hp            = n_hp
+                ammo          = n_ammo
+                kills         = n_kills
+                has_key       = n_key
+                door_open     = n_door
+                secret_open   = n_sec
+                secrets_found = n_sec_cnt
+                flash         = n_flash
+                hurt_flash    = n_hurt
+                secret_flash  = n_sflash
+                recoil        = n_recoil
+                cooldown      = n_cd
+                walk_phase    = n_walk
+                music_on      = n_music
+                last_mx       = frame.mouse_x
+                last_my       = frame.mouse_y
+                prompt        = prompt
+                phase         = n_phase
+                fps           = cur_fps
+                fps_frames    = frames
+                fps_t0        = ft0
+                tick          = st.tick + 1
+            end
+        end
+    end
+end
+
+test "doom showcase domain, raycaster, door and secret"
+    world = w:build_map
+    expect (get world 12 4 or 0) is 5
+    expect (get world 6 3 or 0) is 6
+    hit = w:cast_ray world 2.5 5.5 1 0
+    expect hit.dist > 1.0
+    expect hit.wall_x >= 0
+    expect hit.wall_x < 1
+    enemies = w:init_enemies
+    expect (w:enemies_alive enemies) is 5
+    pickups = w:init_pickups
+    expect (size pickups) is 7
+    expect abs (m:sin_approx 0) < 0.001
+    expect abs ((m:sqrt_approx 16) - 4) < 0.001
+end
+
+run_doom

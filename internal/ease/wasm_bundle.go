@@ -178,7 +178,7 @@ func CanCompileToWasmExe(prog *Program) (bool, string) {
 			}
 		}
 
-		// Pre-scan for the Wasm-supported `screen:open` + `inbox of screen.event` pattern
+		// Pre-scan for the Wasm-supported `screen:open` + `inbox of screen.Event` pattern
 		// and for user-record casts (e.g. `(raw as json) as DeployConfig`).
 		hasScreenOpen := false
 		hasScreenEventInbox := false
@@ -193,7 +193,7 @@ func CanCompileToWasmExe(prog *Program) (bool, string) {
 					hasScreenOpen = true
 				}
 			case *InboxExpr:
-				if ex.ElemType == "screen.event" {
+				if ex.ElemType == "screen.Event" {
 					hasScreenEventInbox = true
 				}
 			case *CastExpr:
@@ -235,7 +235,7 @@ func CanCompileToWasmExe(prog *Program) (bool, string) {
 			}
 			switch ex := e.(type) {
 			case *InboxExpr:
-				if ex.ElemType == "screen.event" && hasScreenEventLoop {
+				if ex.ElemType == "screen.Event" && hasScreenEventLoop {
 					return
 				}
 				reason = "uses 'inbox' concurrency"

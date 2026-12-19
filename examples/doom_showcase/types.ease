@@ -1,0 +1,72 @@
+# Idiomatic Ease Domain Modeling for DOOM Showcase
+
+def EnemyKind  = "imp" | "cacodemon" | "baron"
+def PickupKind = "medkit" | "ammo" | "keycard" | "relic"
+def GamePhase  = "playing" | "victory" | "dead"
+def WallMat    = "stone" | "brick" | "tech" | "hazard" | "door" | "secret"
+
+def Health = number >= 0
+def Ammo   = number >= 0
+
+def Enemy
+    kind     = EnemyKind
+    x        = 0
+    y        = 0
+    hp       = Health
+    max_hp   = 3
+    alive    = 1
+    atk_cd   = 0
+    hit_glow = 0
+end
+
+def Pickup
+    kind   = PickupKind
+    x      = 0
+    y      = 0
+    taken  = 0
+end
+
+def Projectile
+    x      = 0
+    y      = 0
+    vx     = 0
+    vy     = 0
+    dmg    = 10
+    active = 1
+end
+
+def RayHit
+    dist   = 30
+    mat    = 1
+    side   = 0
+    wall_x = 0
+end
+
+def GameState
+    px            = 2.5
+    py            = 2.5
+    angle         = 0.15
+    pitch         = 0
+    hp            = 100
+    ammo          = 30
+    kills         = 0
+    has_key       = 0
+    door_open     = 0
+    secret_open   = 0
+    secrets_found = 0
+    flash         = 0
+    hurt_flash    = 0
+    secret_flash  = 0
+    recoil        = 0
+    cooldown      = 0
+    walk_phase    = 0
+    music_on      = 0
+    last_mx       = -1
+    last_my       = -1
+    prompt        = ""
+    phase         = GamePhase
+    fps           = 0
+    fps_frames    = 0
+    fps_t0        = 0
+    tick          = 0
+end

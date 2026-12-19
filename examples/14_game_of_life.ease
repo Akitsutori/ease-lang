@@ -24,9 +24,9 @@ def cell_px   = 16
 def board_x   = 20
 def board_y   = 86
 
-def hud_panel = screen.box with x = 20, y = 14, width = 640, height = 58, color = "#0f172a", style = "solid"
-def hud_frame = screen.box with x = 20, y = 14, width = 640, height = 58, color = "#22c55e", style = "outline", stroke = 2
-def sim_frame = screen.box with x = 18, y = 84, width = 644, height = 420, color = "#334155", style = "outline", stroke = 2
+def hud_panel = screen.Box with x = 20, y = 14, width = 640, height = 58, color = "#0f172a", style = "solid"
+def hud_frame = screen.Box with x = 20, y = 14, width = 640, height = 58, color = "#22c55e", style = "outline", stroke = 2
+def sim_frame = screen.Box with x = 18, y = 84, width = 644, height = 420, color = "#334155", style = "outline", stroke = 2
 
 # 2. Visuelle Pattern-Grids (statt langer Koordinatenlisten)
 def block_2x2 = grid 2 2 of number with
@@ -183,7 +183,7 @@ end
 to draw_life win w
     alive_count = count w.cells 1
     live_cells  = filter w.cells where it.value is 1
-    boxes = loop over live_cells -> screen.box with
+    boxes = loop over live_cells -> screen.Box with
         x      = board_x + ((it.x - 1) * cell_px)
         y      = board_y + ((it.y - 1) * cell_px)
         width  = cell_px - 1
@@ -197,7 +197,7 @@ to draw_life win w
     screen:draw win hud_frame
     screen:draw win sim_frame
     screen:draw win boxes
-    screen:draw win (sequence of screen.label with
+    screen:draw win (sequence of screen.Label with
         x = 34, y = 24, content = "CONWAY'S GAME OF LIFE — {w.preset}", size = 16, color = "#4ade80"
         x = 34, y = 46, content = "GEN: {w.gen}   POPULATION: {alive_count}   STATE: [{w.flow}]", size = 13, color = "#cbd5e1"
         x = 20, y = 512, content = "[1] Gun  [2] R-Pentomino  [3] Pulsar  [4] Clear  [Click] Draw  [Space] Pause  [N] Step", size = 14, color = "#94a3b8"
@@ -210,7 +210,7 @@ to step_simulation w frame_num returns LifeWorld
 end
 
 to run_life
-    win = screen.screen with width = 680, height = 540, title = "Ease Game of Life", fps = 30
+    win = screen.Screen with width = 680, height = 540, title = "Ease Game of Life", fps = 30
     world = load_preset ("Gosper Glider Gun" as PresetName)
     prev_keys = sequence of text
 

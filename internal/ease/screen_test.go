@@ -57,18 +57,18 @@ func TestScreenSceneConversionAllShapesAndPainterOrder(t *testing.T) {
 	src := `import screen
 
 step "scene"
-    c = screen.circle with x = 10, y = 20, size = 15, color = "#ffaa00", style = "outline", stroke = 3
-    b = screen.box with x = 5, y = 6, width = 80, height = 40, color = "slate", style = "outline", stroke = 4
-    ln = screen.line with x1 = 1, y1 = 2, x2 = 30, y2 = 40, width = 5, color = "gold"
-    tr = screen.triangle with x1 = 10, y1 = 10, x2 = 20, y2 = 30, x3 = 30, y3 = 10, color = "crimson", style = "solid"
-    lb = screen.label with x = 12, y = 14, content = "Room 13", size = 18, color = "cream"
+    c = screen.Circle with x = 10, y = 20, size = 15, color = "#ffaa00", style = "outline", stroke = 3
+    b = screen.Box with x = 5, y = 6, width = 80, height = 40, color = "slate", style = "outline", stroke = 4
+    ln = screen.Line with start = (screen.Point2D with x = 1, y = 2), finish = (screen.Point2D with x = 30, y = 40), width = 5, color = "gold"
+    tr = screen.Triangle with start = (screen.Point2D with x = 10, y = 10), middle = (screen.Point2D with x = 20, y = 30), finish = (screen.Point2D with x = 30, y = 10), color = "crimson", style = "solid"
+    lb = screen.Label with x = 12, y = 14, content = "Room 13", size = 18, color = "cream"
 
-    mixed = sequence of screen.shape
+    mixed = sequence of screen.Shape
     mixed = append mixed c
     mixed = append mixed tr
     mixed = append mixed lb
 
-    sc = screen.scene with
+    sc = screen.Scene with
         background = "#0f172a"
         circles    = sequence c
         boxes      = sequence b
@@ -121,15 +121,15 @@ func TestScreenHeadlessEventsInboxAndEarlyClose(t *testing.T) {
 
 to render_loop win
     loop
-        sc = screen.scene with background = "midnight"
+        sc = screen.Scene with background = "midnight"
         st = screen:present win sc
         if st.status is "closed" -> stop
     end
 end
 
 to start
-    win = screen.screen with width = 640, height = 480, title = "Event Test", fps = 60
-    events = inbox of screen.event
+    win = screen.Screen with width = 640, height = 480, title = "Event Test", fps = 60
+    events = inbox of screen.Event
     screen:open win events
     spawn render_loop win
 
@@ -157,12 +157,12 @@ start
 	earlyCloseSrc := `import screen
 
 to start
-    win = screen.screen with fps = "unlimited"
-    events = inbox of screen.event
+    win = screen.Screen with fps = "unlimited"
+    events = inbox of screen.Event
     screen:open win events
     close events
 
-    st = screen:present win (screen.scene)
+    st = screen:present win (screen.Scene)
     say st.status
 end
 
@@ -195,11 +195,11 @@ func TestScreenFrameStateKeysSerialization(t *testing.T) {
 	src := `import screen
 
 to start
-    win = screen.screen with fps = "unlimited"
-    events = inbox of screen.event
+    win = screen.Screen with fps = "unlimited"
+    events = inbox of screen.Event
     screen:open win events
 
-    st = screen:present win (screen.scene)
+    st = screen:present win (screen.Scene)
     say "{st.status}:{st.key}:{size st.keys}:{first st.keys}"
 end
 
@@ -218,17 +218,17 @@ func TestScreenImmediateClearDrawShowHeadless(t *testing.T) {
 	src := `import screen
 
 to start
-    win = screen.screen with width = 320, height = 240, fps = 60
-    boxes = sequence of screen.box with
+    win = screen.Screen with width = 320, height = 240, fps = 60
+    boxes = sequence of screen.Box with
         x = 10, y = 20, width = 30, height = 30, color = "#06b6d4", style = "solid"
     end
 
     frames = 0
     loop
         screen:clear win "#0f172a"
-        screen:draw win (screen.line with x1 = 0, y1 = 0, x2 = 100, y2 = 100, color = "#1e293b")
+        screen:draw win (screen.Line with start = (screen.Point2D with x = 0, y = 0), finish = (screen.Point2D with x = 100, y = 100), color = "#1e293b")
         screen:draw win boxes
-        screen:draw win (screen.label with x = 5, y = 5, content = "OK", size = 14)
+        screen:draw win (screen.Label with x = 5, y = 5, content = "OK", size = 14)
         st = screen:show win
         frames = frames + 1
         if st.status is "closed" -> stop

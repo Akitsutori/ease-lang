@@ -696,8 +696,8 @@ func (ev *Evaluator) castToGrid(e *CastExpr, targetVal Value, env *Env, line, co
 	validDims := xOK && yOK &&
 		!math.IsNaN(xFloat) && !math.IsInf(xFloat, 0) && math.Trunc(xFloat) == xFloat &&
 		!math.IsNaN(yFloat) && !math.IsInf(yFloat, 0) && math.Trunc(yFloat) == yFloat &&
-		xFloat >= 1 && yFloat >= 1 && xFloat <= float64(maxListSize) && yFloat <= float64(maxListSize) &&
-		int64(xFloat) <= int64(maxListSize)/int64(yFloat)
+		xFloat >= 1 && yFloat >= 1 && xFloat <= float64(maxGridCells) && yFloat <= float64(maxGridCells) &&
+		int64(xFloat) <= int64(maxGridCells)/int64(yFloat)
 	if validDims {
 		x, y := int(xFloat), int(yFloat)
 		if seq.Len() == x*y {
@@ -716,7 +716,7 @@ func (ev *Evaluator) castToGrid(e *CastExpr, targetVal Value, env *Env, line, co
 		return fbGrid, nil
 	}
 	if !validDims {
-		return nil, newError("RuntimeError", line, col, ev.source, fmt.Sprintf("Invalid grid dimensions (%s, %s) for 'as grid'", FormatValue(xVal), FormatValue(yVal)), "Grid dimensions must be integers >= 1 with x * y <= 1000000.")
+		return nil, newError("RuntimeError", line, col, ev.source, fmt.Sprintf("Invalid grid dimensions (%s, %s) for 'as grid'", FormatValue(xVal), FormatValue(yVal)), fmt.Sprintf("Grid dimensions must be integers >= 1 with x * y <= %d.", maxGridCells))
 	}
 	return nil, newError("RuntimeError", line, col, ev.source, fmt.Sprintf("Cannot convert sequence of size %d to %dx%d grid (expected %d elements)", seq.Len(), int(xFloat), int(yFloat), int(xFloat)*int(yFloat)), "Ensure 'size seq == x * y' or provide an 'or <fallback>' grid.")
 }

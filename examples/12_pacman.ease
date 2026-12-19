@@ -150,7 +150,7 @@ to step_ghost maze g target_pos fright returns Ghost
     end
 end
 
-to add_ghost_shapes shapes g fright tick returns sequence of screen.shape
+to add_ghost_shapes shapes g fright tick returns sequence of screen.Shape
     cx = ((g.pos.x - 1) * 40) + 20
     cy = 60 + ((g.pos.y - 1) * 40) + 20
     col = g.color
@@ -161,59 +161,59 @@ to add_ghost_shapes shapes g fright tick returns sequence of screen.shape
         end
     end
     # Ghost head + body + eyes
-    out = append shapes (screen.circle with x = cx, y = cy - 2, size = 14, color = col, style = "solid")
-    out = append out (screen.box with x = cx - 14, y = cy - 2, width = 28, height = 14, color = col, style = "solid")
-    out = append out (screen.circle with x = cx - 5, y = cy - 4, size = 4, color = "white", style = "solid")
-    out = append out (screen.circle with x = cx + 5, y = cy - 4, size = 4, color = "white", style = "solid")
-    out = append out (screen.circle with x = cx - 4, y = cy - 4, size = 2, color = "midnight", style = "solid")
-    out = append out (screen.circle with x = cx + 6, y = cy - 4, size = 2, color = "midnight", style = "solid")
+    out = append shapes (screen.Circle with x = cx, y = cy - 2, size = 14, color = col, style = "solid")
+    out = append out (screen.Box with x = cx - 14, y = cy - 2, width = 28, height = 14, color = col, style = "solid")
+    out = append out (screen.Circle with x = cx - 5, y = cy - 4, size = 4, color = "white", style = "solid")
+    out = append out (screen.Circle with x = cx + 5, y = cy - 4, size = 4, color = "white", style = "solid")
+    out = append out (screen.Circle with x = cx - 4, y = cy - 4, size = 2, color = "midnight", style = "solid")
+    out = append out (screen.Circle with x = cx + 6, y = cy - 4, size = 2, color = "midnight", style = "solid")
     -> out
 end
 
-to build_pacman_scene maze st returns screen.scene
-    shapes = sequence of screen.shape
-    labels = sequence of screen.label
+to build_pacman_scene maze st returns screen.Scene
+    shapes = sequence of screen.Shape
+    labels = sequence of screen.Label
 
     # Top HUD bar
-    shapes = append shapes (screen.box with x = 0, y = 0, width = 600, height = 60, color = "#020617", style = "solid")
-    shapes = append shapes (screen.line with x1 = 0, y1 = 60, x2 = 600, y2 = 60, width = 2, color = "indigo")
+    shapes = append shapes (screen.Box with x = 0, y = 0, width = 600, height = 60, color = "#020617", style = "solid")
+    shapes = append shapes (screen.Line with start = (screen.Point2D with x = 0, y = 60), finish = (screen.Point2D with x = 600, y = 60), width = 2, color = "indigo")
 
     # Maze walls & pellets
     loop over maze
         tx = (it.x - 1) * 40
         ty = 60 + ((it.y - 1) * 40)
         if it.value is 1
-            shapes = append shapes (screen.box with x = tx + 2, y = ty + 2, width = 36, height = 36, color = "#1d4ed8", style = "solid")
-            shapes = append shapes (screen.box with x = tx + 4, y = ty + 4, width = 32, height = 32, color = "#60a5fa", style = "outline", stroke = 2)
+            shapes = append shapes (screen.Box with x = tx + 2, y = ty + 2, width = 36, height = 36, color = "#1d4ed8", style = "solid")
+            shapes = append shapes (screen.Box with x = tx + 4, y = ty + 4, width = 32, height = 32, color = "#60a5fa", style = "outline", stroke = 2)
         end
         if it.value is 2
-            shapes = append shapes (screen.circle with x = tx + 20, y = ty + 20, size = 4, color = "cream", style = "solid")
+            shapes = append shapes (screen.Circle with x = tx + 20, y = ty + 20, size = 4, color = "cream", style = "solid")
         end
         if it.value is 3
             p_size = 9
             if (st.tick % 20) < 10
                 p_size = 7
             end
-            shapes = append shapes (screen.circle with x = tx + 20, y = ty + 20, size = p_size, color = "amber", style = "solid")
+            shapes = append shapes (screen.Circle with x = tx + 20, y = ty + 20, size = p_size, color = "amber", style = "solid")
         end
     end
 
     # Pac-Man body + animated mouth
     pcx = ((st.pacman.pos.x - 1) * 40) + 20
     pcy = 60 + ((st.pacman.pos.y - 1) * 40) + 20
-    shapes = append shapes (screen.circle with x = pcx, y = pcy, size = 15, color = "yellow", style = "solid")
+    shapes = append shapes (screen.Circle with x = pcx, y = pcy, size = 15, color = "yellow", style = "solid")
     if (st.tick % 12) < 6
         if st.pacman.dir.dx is 1
-            shapes = append shapes (screen.triangle with x1 = pcx, y1 = pcy, x2 = pcx + 17, y2 = pcy - 10, x3 = pcx + 17, y3 = pcy + 10, color = "midnight", style = "solid")
+            shapes = append shapes (screen.Triangle with start = (screen.Point2D with x = pcx, y = pcy), middle = (screen.Point2D with x = pcx + 17, y = pcy - 10), finish = (screen.Point2D with x = pcx + 17, y = pcy + 10), color = "midnight", style = "solid")
         end
         if st.pacman.dir.dx is -1
-            shapes = append shapes (screen.triangle with x1 = pcx, y1 = pcy, x2 = pcx - 17, y2 = pcy - 10, x3 = pcx - 17, y3 = pcy + 10, color = "midnight", style = "solid")
+            shapes = append shapes (screen.Triangle with start = (screen.Point2D with x = pcx, y = pcy), middle = (screen.Point2D with x = pcx - 17, y = pcy - 10), finish = (screen.Point2D with x = pcx - 17, y = pcy + 10), color = "midnight", style = "solid")
         end
         if st.pacman.dir.dy is -1
-            shapes = append shapes (screen.triangle with x1 = pcx, y1 = pcy, x2 = pcx - 10, y2 = pcy - 17, x3 = pcx + 10, y3 = pcy - 17, color = "midnight", style = "solid")
+            shapes = append shapes (screen.Triangle with start = (screen.Point2D with x = pcx, y = pcy), middle = (screen.Point2D with x = pcx - 10, y = pcy - 17), finish = (screen.Point2D with x = pcx + 10, y = pcy - 17), color = "midnight", style = "solid")
         end
         if st.pacman.dir.dy is 1
-            shapes = append shapes (screen.triangle with x1 = pcx, y1 = pcy, x2 = pcx - 10, y2 = pcy + 17, x3 = pcx + 10, y3 = pcy + 17, color = "midnight", style = "solid")
+            shapes = append shapes (screen.Triangle with start = (screen.Point2D with x = pcx, y = pcy), middle = (screen.Point2D with x = pcx - 10, y = pcy + 17), finish = (screen.Point2D with x = pcx + 10, y = pcy + 17), color = "midnight", style = "solid")
         end
     end
 
@@ -223,26 +223,26 @@ to build_pacman_scene maze st returns screen.scene
     end
 
     # HUD Labels
-    labels = append labels (screen.label with x = 16, y = 18, content = "PAC-MAN", size = 20, color = "yellow")
-    labels = append labels (screen.label with x = 150, y = 20, content = "SCORE: {st.score}", size = 18, color = "white")
-    labels = append labels (screen.label with x = 340, y = 20, content = "LIVES: {st.lives}", size = 18, color = "emerald")
-    labels = append labels (screen.label with x = 470, y = 22, content = "LEFT: {st.pellets}", size = 15, color = "silver")
+    labels = append labels (screen.Label with x = 16, y = 18, content = "PAC-MAN", size = 20, color = "yellow")
+    labels = append labels (screen.Label with x = 150, y = 20, content = "SCORE: {st.score}", size = 18, color = "white")
+    labels = append labels (screen.Label with x = 340, y = 20, content = "LIVES: {st.lives}", size = 18, color = "emerald")
+    labels = append labels (screen.Label with x = 470, y = 22, content = "LEFT: {st.pellets}", size = 15, color = "silver")
 
     if st.status is "won"
-        shapes = append shapes (screen.box with x = 140, y = 220, width = 320, height = 100, color = "#020617", style = "solid")
-        shapes = append shapes (screen.box with x = 140, y = 220, width = 320, height = 100, color = "emerald", style = "outline", stroke = 3)
-        labels = append labels (screen.label with x = 230, y = 242, content = "YOU WIN!", size = 26, color = "emerald")
-        labels = append labels (screen.label with x = 185, y = 282, content = "Press R or SPACE to play again", size = 15, color = "cream")
+        shapes = append shapes (screen.Box with x = 140, y = 220, width = 320, height = 100, color = "#020617", style = "solid")
+        shapes = append shapes (screen.Box with x = 140, y = 220, width = 320, height = 100, color = "emerald", style = "outline", stroke = 3)
+        labels = append labels (screen.Label with x = 230, y = 242, content = "YOU WIN!", size = 26, color = "emerald")
+        labels = append labels (screen.Label with x = 185, y = 282, content = "Press R or SPACE to play again", size = 15, color = "cream")
     end
 
     if st.status is "lost"
-        shapes = append shapes (screen.box with x = 140, y = 220, width = 320, height = 100, color = "#020617", style = "solid")
-        shapes = append shapes (screen.box with x = 140, y = 220, width = 320, height = 100, color = "crimson", style = "outline", stroke = 3)
-        labels = append labels (screen.label with x = 215, y = 242, content = "GAME OVER", size = 26, color = "crimson")
-        labels = append labels (screen.label with x = 185, y = 282, content = "Press R or SPACE to restart", size = 15, color = "cream")
+        shapes = append shapes (screen.Box with x = 140, y = 220, width = 320, height = 100, color = "#020617", style = "solid")
+        shapes = append shapes (screen.Box with x = 140, y = 220, width = 320, height = 100, color = "crimson", style = "outline", stroke = 3)
+        labels = append labels (screen.Label with x = 215, y = 242, content = "GAME OVER", size = 26, color = "crimson")
+        labels = append labels (screen.Label with x = 185, y = 282, content = "Press R or SPACE to restart", size = 15, color = "cream")
     end
 
-    -> screen.scene with
+    -> screen.Scene with
         background = "midnight"
         shapes     = shapes
         labels     = labels
@@ -292,7 +292,7 @@ to resolve_ghost_collisions st returns GameState
 end
 
 to run_pacman
-    win = screen.screen with width = 600, height = 500, title = "Pac-Man (Ease WASM)", fps = 60
+    win = screen.Screen with width = 600, height = 500, title = "Pac-Man (Ease WASM)", fps = 60
     maze = build_maze
     st = new_game_state maze
 

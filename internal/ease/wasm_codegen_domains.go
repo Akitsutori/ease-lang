@@ -177,7 +177,7 @@ func (wc *wasmCompiler) emitCastToGrid(c *wasmCodeBuf, ex *CastExpr) error {
 	}
 	c.localSet(yfL)
 
-	// Validate dims without trapping (NaN-safe: >= 1.0 && <= 1000000.0 && integer)
+	// Validate dims without trapping (NaN-safe: >= 1.0 && <= maxGridCells && integer)
 	okL := wc.allocLocal(wasmI32)
 	emitF64IsValidGridDim(c, xfL)
 	emitF64IsValidGridDim(c, yfL)
@@ -198,9 +198,9 @@ func (wc *wasmCompiler) emitCastToGrid(c *wasmCodeBuf, ex *CastExpr) error {
 	c.localGet(seqL)
 	c.memOp(opI32Load, 2, 4)
 	c.localSet(seqLenL)
-	// Overflow-safe: (xiL <= 1000000 / yiL) && (xiL * yiL == seqLenL)
+	// Overflow-safe: (xiL <= maxGridCells / yiL) && (xiL * yiL == seqLenL)
 	c.localGet(xiL)
-	c.i32Const(1000000)
+	c.i32Const(maxGridCells)
 	c.localGet(yiL)
 	c.op(opI32DivS)
 	c.op(opI32LeS)

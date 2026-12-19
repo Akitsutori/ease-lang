@@ -1526,7 +1526,7 @@ func TestLSPSingleLineToAndIfHeaders(t *testing.T) {
 }
 
 func TestLSPScreenPresentDotCompletion(t *testing.T) {
-	src := "import screen\n\nstep \"s\"\n    win = screen.screen\n    sc = screen.scene\n    st = screen:present win sc\n    say st.\nend\n"
+	src := "import screen\n\nstep \"s\"\n    win = screen.Screen\n    sc = screen.Scene\n    st = screen:present win sc\n    say st.\nend\n"
 	items := CompletionItemsForURIAt("file:///screen_present.ease", src, LSPPosition{Line: 6, Character: 11})
 	labels := completionLabels(items)
 	for _, field := range []string{"status", "key", "keys", "mouse_x", "mouse_y"} {

@@ -1,9 +1,11 @@
 package ease
 
+import "fmt"
+
 func (rt *wasmRuntime) emitGridAlloc() {
 	// params: 0=w(i32), 1=h(i32) -> i32 (grid header ptr)
 	// Grid header: [dataPtr: i32 @0, width: i32 @4, height: i32 @8] = 12 bytes, 16-byte aligned alloc
-	// locals: 2=hdr, 3=data
+	// locals: 2=hdr, 3=data, 4=byteLen, 5=prev, 6=cur
 	var c wasmCodeBuf
 	c.localGet(0)
 	c.i32Const(1)
@@ -13,27 +15,78 @@ func (rt *wasmRuntime) emitGridAlloc() {
 	c.op(opI32LtS)
 	c.op(opI32Or)
 	c.ifOp(wasmBlockVoid)
-	rt.emitPanicConst(&c, "Grid dimensions must be >= 1 and total cells <= 1000000")
+	rt.emitPanicConst(&c, fmt.Sprintf("Grid dimensions must be >= 1 and total cells <= %d", maxGridCells))
 	c.op(opEnd)
 	c.localGet(0)
-	c.i32Const(1000000)
+	c.i32Const(maxGridCells)
 	c.localGet(1)
 	c.op(opI32DivS)
 	c.op(opI32GtS)
 	c.ifOp(wasmBlockVoid)
-	rt.emitPanicConst(&c, "Grid dimensions must be >= 1 and total cells <= 1000000")
+	rt.emitPanicConst(&c, fmt.Sprintf("Grid dimensions must be >= 1 and total cells <= %d", maxGridCells))
 	c.op(opEnd)
 
 	c.i32Const(16)
 	c.call(rt.fnAlloc)
 	c.localSet(2)
+
 	c.localGet(0)
 	c.localGet(1)
 	c.op(opI32Mul)
 	c.i32Const(8)
 	c.op(opI32Mul)
+	c.localSet(4)
+
+	// Try to reuse an exact-size freed grid data buffer from gridFreeHeadGlobal.
+	c.i32Const(0)
+	c.localSet(3)
+	c.i32Const(0)
+	c.localSet(5)
+	c.globalGet(rt.gridFreeHeadGlobal)
+	c.localSet(6)
+	c.block()
+	c.loop()
+	c.localGet(6)
+	c.op(opI32Eqz)
+	c.brIf()
+	c.localGet(6)
+	c.memOp(opI32Load, 2, 4)
+	c.localGet(4)
+	c.op(opI32Eq)
+	c.ifOp(wasmBlockVoid)
+	// Unlink cur from free list and reuse it.
+	c.localGet(5)
+	c.op(opI32Eqz)
+	c.ifOp(wasmBlockVoid)
+	c.localGet(6)
+	c.memOp(opI32Load, 2, 0)
+	c.globalSet(rt.gridFreeHeadGlobal)
+	c.op(opElse)
+	c.localGet(5)
+	c.localGet(6)
+	c.memOp(opI32Load, 2, 0)
+	c.memOp(opI32Store, 2, 0)
+	c.op(opEnd)
+	c.localGet(6)
+	c.localSet(3)
+	c.br(2)
+	c.op(opEnd)
+	c.localGet(6)
+	c.localSet(5)
+	c.localGet(6)
+	c.memOp(opI32Load, 2, 0)
+	c.localSet(6)
+	c.br(0)
+	c.op(opEnd)
+	c.op(opEnd)
+
+	c.localGet(3)
+	c.op(opI32Eqz)
+	c.ifOp(wasmBlockVoid)
+	c.localGet(4)
 	c.call(rt.fnAlloc)
 	c.localSet(3)
+	c.op(opEnd)
 
 	c.localGet(2)
 	c.localGet(3)
@@ -45,7 +98,58 @@ func (rt *wasmRuntime) emitGridAlloc() {
 	c.localGet(1)
 	c.memOp(opI32Store, 2, 8)
 	c.localGet(2)
-	rt.mod.setFuncBody(rt.fnGridAlloc, []byte{wasmI32, wasmI32}, c.b)
+	rt.mod.setFuncBody(rt.fnGridAlloc, []byte{wasmI32, wasmI32, wasmI32, wasmI32, wasmI32}, c.b)
+}
+
+func (rt *wasmRuntime) emitGridFree() {
+	// param 0: gridPtr (i32) -> ()
+	// Returns the grid's data buffer to gridFreeHeadGlobal and clears header@0 to prevent double-free.
+	// locals: 1=dataPtr, 2=byteLen
+	var c wasmCodeBuf
+	c.localGet(0)
+	c.op(opI32Eqz)
+	c.ifOp(wasmBlockVoid)
+	c.op(opReturn)
+	c.op(opEnd)
+
+	c.localGet(0)
+	c.memOp(opI32Load, 2, 0)
+	c.localTee(1)
+	c.op(opI32Eqz)
+	c.ifOp(wasmBlockVoid)
+	c.op(opReturn)
+	c.op(opEnd)
+
+	c.localGet(0)
+	c.memOp(opI32Load, 2, 4)
+	c.localGet(0)
+	c.memOp(opI32Load, 2, 8)
+	c.op(opI32Mul)
+	c.i32Const(8)
+	c.op(opI32Mul)
+	c.localTee(2)
+	c.i32Const(8)
+	c.op(opI32LtS)
+	c.ifOp(wasmBlockVoid)
+	c.op(opReturn)
+	c.op(opEnd)
+
+	// Push dataPtr onto free list: [next @0, byteLen @4]
+	c.localGet(1)
+	c.globalGet(rt.gridFreeHeadGlobal)
+	c.memOp(opI32Store, 2, 0)
+	c.localGet(1)
+	c.localGet(2)
+	c.memOp(opI32Store, 2, 4)
+	c.localGet(1)
+	c.globalSet(rt.gridFreeHeadGlobal)
+
+	// Clear grid header dataPtr so a double-free is a safe no-op.
+	c.localGet(0)
+	c.i32Const(0)
+	c.memOp(opI32Store, 2, 0)
+
+	rt.mod.setFuncBody(rt.fnGridFree, []byte{wasmI32, wasmI32}, c.b)
 }
 
 func (rt *wasmRuntime) emitGridNew() {
@@ -422,7 +526,7 @@ func emitF64IsValidGridDim(c *wasmCodeBuf, fL uint32) {
 	c.f64Const(1.0)
 	c.op(opF64Ge)
 	c.localGet(fL)
-	c.f64Const(1000000.0)
+	c.f64Const(float64(maxGridCells))
 	c.op(opF64Le)
 	c.op(opI32And)
 	c.localGet(fL)

@@ -7,8 +7,9 @@ type wasmRuntime struct {
 	mod *wasmModule
 
 	// Globals
-	heapPtrGlobal   uint32
-	frameMarkGlobal uint32
+	heapPtrGlobal      uint32
+	frameMarkGlobal    uint32
+	gridFreeHeadGlobal uint32
 
 	// Host imports (env.*)
 	impLog          uint32
@@ -87,6 +88,7 @@ type wasmRuntime struct {
 	fnListContainsNum    uint32
 	fnListContainsText   uint32
 	fnGridAlloc          uint32
+	fnGridFree           uint32
 	fnGridNew            uint32
 	fnGridGet            uint32
 	fnGridSet            uint32
@@ -103,6 +105,9 @@ type wasmRuntime struct {
 	fnGridToList         uint32
 	fnUnionEq            uint32
 	fnMapNew             uint32
+	fnMapHash            uint32
+	fnMapHtAlloc         uint32
+	fnMapHtRebuild       uint32
 	fnMapFindIdx         uint32
 	fnMapInsert          uint32
 	fnMapUpdate          uint32
@@ -161,6 +166,7 @@ func newWasmRuntime(mod *wasmModule, allowHostCLI bool) *wasmRuntime {
 	// Globals (heapPtr initialized after static data is finalized).
 	rt.heapPtrGlobal = mod.addGlobal(wasmI32, opI32Const)
 	rt.frameMarkGlobal = mod.addGlobal(wasmI32, opI32Const)
+	rt.gridFreeHeadGlobal = mod.addGlobal(wasmI32, opI32Const)
 
 	// Reserve all runtime functions so they can call each other freely.
 	rt.fnAlloc = mod.reserveFunc([]byte{wasmI32}, []byte{wasmI32})
@@ -209,6 +215,7 @@ func newWasmRuntime(mod *wasmModule, allowHostCLI bool) *wasmRuntime {
 	rt.fnListContainsNum = mod.reserveFunc([]byte{wasmI32, wasmF64}, []byte{wasmI32})
 	rt.fnListContainsText = mod.reserveFunc([]byte{wasmI32, wasmI64}, []byte{wasmI32})
 	rt.fnGridAlloc = mod.reserveFunc([]byte{wasmI32, wasmI32}, []byte{wasmI32})
+	rt.fnGridFree = mod.reserveFunc([]byte{wasmI32}, nil)
 	rt.fnGridNew = mod.reserveFunc([]byte{wasmF64, wasmF64, wasmI64}, []byte{wasmI32})
 	rt.fnGridGet = mod.reserveFunc([]byte{wasmI32, wasmF64, wasmF64}, []byte{wasmI64})
 	rt.fnGridSet = mod.reserveFunc([]byte{wasmI32, wasmF64, wasmF64, wasmI64}, []byte{wasmI32})
@@ -225,6 +232,9 @@ func newWasmRuntime(mod *wasmModule, allowHostCLI bool) *wasmRuntime {
 	rt.fnGridToList = mod.reserveFunc([]byte{wasmI32}, []byte{wasmI32})
 	rt.fnUnionEq = mod.reserveFunc([]byte{wasmI32, wasmI32, wasmI32}, []byte{wasmI32})
 	rt.fnMapNew = mod.reserveFunc(nil, []byte{wasmI32})
+	rt.fnMapHash = mod.reserveFunc([]byte{wasmI64, wasmI32}, []byte{wasmI32})
+	rt.fnMapHtAlloc = mod.reserveFunc([]byte{wasmI32}, []byte{wasmI32})
+	rt.fnMapHtRebuild = mod.reserveFunc([]byte{wasmI32, wasmI32, wasmI32}, []byte{wasmI32})
 	rt.fnMapFindIdx = mod.reserveFunc([]byte{wasmI32, wasmI64, wasmI32}, []byte{wasmI32})
 	rt.fnMapInsert = mod.reserveFunc([]byte{wasmI32, wasmI64, wasmI64, wasmI32}, []byte{wasmI32})
 	rt.fnMapUpdate = mod.reserveFunc([]byte{wasmI32, wasmI64, wasmI64, wasmI32}, []byte{wasmI32})
@@ -327,6 +337,7 @@ func (rt *wasmRuntime) emitAllBodies() {
 	rt.emitLinearContains(rt.fnListContainsNum, false, false)
 	rt.emitLinearContains(rt.fnListContainsText, false, true)
 	rt.emitGridAlloc()
+	rt.emitGridFree()
 	rt.emitGridNew()
 	rt.emitGridGet()
 	rt.emitGridSet()
@@ -385,12 +396,38 @@ func (rt *wasmRuntime) emitAlloc() {
 	c.i32Const(16)
 	c.op(opI32ShrU)
 	c.localSet(5)
+
+	// Grow geometrically (try adding curPages) to avoid O(N) memory.grow calls in V8/wazero.
+	// If doubling fails (e.g. hits host max pages), fall back to the exact pagesNeeded.
+	c.localGet(4)
+	c.i32Const(16)
+	c.op(opI32ShrU)
+	c.localGet(5)
+	c.op(opI32GtU)
+	c.ifOp(wasmBlockVoid)
+	c.localGet(4)
+	c.i32Const(16)
+	c.op(opI32ShrU)
+	c.op(opMemoryGrow, 0)
+	c.i32Const(-1)
+	c.op(opI32Ne)
+	c.ifOp(wasmBlockVoid)
+	c.i32Const(0)
+	c.localSet(5)
+	c.op(opEnd)
+	c.op(opEnd)
+
+	c.localGet(5)
+	c.i32Const(0)
+	c.op(opI32GtU)
+	c.ifOp(wasmBlockVoid)
 	c.localGet(5)
 	c.op(opMemoryGrow, 0)
 	c.i32Const(-1)
 	c.op(opI32Eq)
 	c.ifOp(wasmBlockVoid)
 	rt.emitPanicConst(&c, "Out of WASM linear memory")
+	c.op(opEnd)
 	c.op(opEnd)
 	c.op(opEnd)
 
@@ -401,30 +438,13 @@ func (rt *wasmRuntime) emitAlloc() {
 }
 
 func (rt *wasmRuntime) emitMemcpy() {
-	// params: 0=dst, 1=src, 2=len; local 3=i
+	// params: 0=dst, 1=src, 2=len
+	// Uses WASM bulk-memory memory.copy (0xFC 0x0A 0x00 0x00), which handles
+	// overlapping ranges safely and lowers to native memmove in V8 and wazero.
 	var c wasmCodeBuf
-	c.i32Const(0)
-	c.localSet(3)
-	c.block()
-	c.loop()
-	c.localGet(3)
-	c.localGet(2)
-	c.op(opI32GeU)
-	c.brIf()
 	c.localGet(0)
-	c.localGet(3)
-	c.op(opI32Add)
 	c.localGet(1)
-	c.localGet(3)
-	c.op(opI32Add)
-	c.memOp(opI32Load8U, 0, 0)
-	c.memOp(opI32Store8, 0, 0)
-	c.localGet(3)
-	c.i32Const(1)
-	c.op(opI32Add)
-	c.localSet(3)
-	c.br(0)
-	c.op(opEnd)
-	c.op(opEnd)
-	rt.mod.setFuncBody(rt.fnMemcpy, []byte{wasmI32}, c.b)
+	c.localGet(2)
+	c.b = append(c.b, 0xFC, 0x0A, 0x00, 0x00)
+	rt.mod.setFuncBody(rt.fnMemcpy, nil, c.b)
 }

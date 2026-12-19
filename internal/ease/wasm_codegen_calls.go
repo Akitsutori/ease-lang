@@ -163,7 +163,7 @@ func (wc *wasmCompiler) emitScreenModuleCall(c *wasmCodeBuf, ex *CallExpr) (bool
 			}
 		}
 		if len(ex.Args) >= 2 {
-			if err := wc.emitExpr(c, ex.Args[1], wasmTypeInfo{kind: wkRec, name: "screen.scene"}); err != nil {
+			if err := wc.emitExpr(c, ex.Args[1], wasmTypeInfo{kind: wkRec, name: "screen.Scene"}); err != nil {
 				return true, err
 			}
 			c.call(wc.rt.fnPresentScene)
@@ -184,6 +184,8 @@ func (wc *wasmCompiler) emitScreenModuleCall(c *wasmCodeBuf, ex *CallExpr) (bool
 			}
 			c.call(wc.rt.impClearScreen)
 		}
+		return true, nil
+	case "blit":
 		return true, nil
 	case "draw":
 		if len(ex.Args) >= 1 {
@@ -921,9 +923,9 @@ func (wc *wasmCompiler) emitAppendCall(c *wasmCodeBuf, ex *CallExpr) error {
 		return err
 	}
 	argT := wc.inferExprTypeWithEnv(ex.Args[1], wc.curEnvTypes(), "")
-	// Handle union element wrapping when appending a concrete shape record into sequence<screen.shape>
-	if lt.name == "screen.shape" && argT.kind == wkRec {
-		if ul := wc.unions["screen.shape"]; ul != nil {
+	// Handle union element wrapping when appending a concrete shape record into sequence<screen.Shape>
+	if lt.name == "screen.Shape" && argT.kind == wkRec {
+		if ul := wc.unions["screen.Shape"]; ul != nil {
 			var tag int32 = 1
 			for _, vr := range ul.variants {
 				if vr.name == argT.name || strings.HasSuffix(argT.name, "."+vr.name) {

@@ -407,7 +407,7 @@ func TestGridValueRuntimeStructure(t *testing.T) {
 	if _, err := NewGridFill("number", 3, 0, 0.0); err == nil {
 		t.Fatal("expected error for height 0")
 	}
-	if _, err := NewGridFill("number", maxListSize, 2, 0.0); err == nil {
+	if _, err := NewGridFill("number", maxGridCells, 2, 0.0); err == nil {
 		t.Fatal("expected overflow-safe size error")
 	}
 

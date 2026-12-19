@@ -1,64 +1,76 @@
 # std/screen.ease
+# Naming conventions:
+#   - Blueprints (def): PascalCase; cohesive field groups are typed records (e.g. Point2D, Point3D)
+#   - Functions (to):   lowercase 1-word verbs
 
-def fps_mode = number > 0 | "unlimited"
+def FpsMode      = number > 0 | "unlimited"
+def CursorMode   = "normal" | "locked"
+def EventKind    = "close" | "key" | "click" | "move" | "wheel"
+def DrawStyle    = "solid" | "outline"
+def WindowStatus = "open" | "closed"
 
-def screen
+def Point2D
+    x = 0
+    y = 0
+end
+
+def Point3D
+    x = 0
+    y = 0
+    z = 0
+end
+
+def Screen
     width  = 800
     height = 600
     title  = "Ease Window"
-    fps    = fps_mode
+    fps    = FpsMode
+    cursor = "normal"
 end
 
-def event_kind = "close" | "key" | "click" | "move"
-
-def event
-    kind = event_kind
+def Event
+    kind = EventKind
     key  = ""
     x    = 0
     y    = 0
 end
 
-def circle
+def Circle
     x      = 0
     y      = 0
     size   = 20
     color  = "red"
-    style  = "solid" | "outline"
+    style  = DrawStyle
     stroke = 2
 end
 
-def box
+def Box
     x      = 0
     y      = 0
     width  = 40
     height = 40
     color  = "blue"
-    style  = "solid" | "outline"
+    style  = DrawStyle
     stroke = 2
 end
 
-def line
-    x1    = 0
-    y1    = 0
-    x2    = 100
-    y2    = 100
-    width = 2
-    color = "#ffffff"
-end
-
-def triangle
-    x1     = 0
-    y1     = 0
-    x2     = 50
-    y2     = 100
-    x3     = 100
-    y3     = 0
+def Line
+    start  = Point2D
+    finish = Point2D
+    width  = 2
     color  = "#ffffff"
-    style  = "solid" | "outline"
+end
+
+def Triangle
+    start  = Point2D
+    middle = Point2D
+    finish = Point2D
+    color  = "#ffffff"
+    style  = DrawStyle
     stroke = 2
 end
 
-def label
+def Label
     x       = 0
     y       = 0
     content = ""
@@ -66,36 +78,66 @@ def label
     color   = "#ffffff"
 end
 
-def shape = circle | box | line | triangle | label
-def drawable = circle | box | line | triangle | label
+def Shape    = Circle | Box | Line | Triangle | Label
+def Drawable = Circle | Box | Line | Triangle | Label
 
-def scene
+def Scene
     background = "black"
-    circles    = sequence of circle
-    boxes      = sequence of box
-    lines      = sequence of line
-    triangles  = sequence of triangle
-    labels     = sequence of label
-    shapes     = sequence of shape
+    circles    = sequence of Circle
+    boxes      = sequence of Box
+    lines      = sequence of Line
+    triangles  = sequence of Triangle
+    labels     = sequence of Label
+    shapes     = sequence of Shape
 end
 
-def frame_state
-    status  = "open" | "closed"
-    key     = ""
-    keys    = sequence of text
-    mouse_x = 0
-    mouse_y = 0
+def FrameState
+    status     = WindowStatus
+    key        = ""
+    keys       = sequence of text
+    mouse_x    = 0
+    mouse_y    = 0
+    wheel_x    = 0
+    wheel_y    = 0
+    mouse_down = 0
 end
 
-# Opens the window session bound to a user-owned `events = inbox of screen.event`.
+# Generic 3D primitives (pure data blueprints, no game-specific logic)
+def Camera3D
+    position = Point3D
+    yaw      = 0
+    pitch    = 0
+    roll     = 0
+    fov      = 70
+end
+
+def Triangle3D
+    start  = Point3D
+    middle = Point3D
+    finish = Point3D
+    color  = "#ffffff"
+end
+
+def Light3D
+    position  = Point3D
+    color     = "#ffffff"
+    intensity = 1
+end
+
+def Mesh3D
+    triangles = sequence of Triangle3D
+    lights    = sequence of Light3D
+end
+
+# Opens the window session bound to a user-owned `events = inbox of screen.Event`.
 # Closing `events` from Ease closes the window cleanly on the next tick.
 to open target events
     screen_open target events
 end
 
-# Presents a scene to the window, renders 1 frame,
-# and returns a typed `screen.frame_state`.
-to present target current_scene returns frame_state
+# Presents a Scene to the window, renders 1 frame,
+# and returns a typed `screen.FrameState`.
+to present target current_scene returns FrameState
     -> screen_present target current_scene
 end
 
@@ -104,13 +146,19 @@ to clear target bg_color
     screen_clear target bg_color
 end
 
-# Draws a single drawable (`box`, `circle`, `line`, `triangle`, `label`, `shape`, `drawable`)
+# Draws a single drawable (`Box`, `Circle`, `Line`, `Triangle`, `Label`, `Shape`, `Drawable`)
 # or a list of drawables onto the current frame buffer in Painter's Order.
 to draw target item_or_list
     screen_draw target item_or_list
 end
 
-# Flushes the current frame buffer to the window and returns a typed `screen.frame_state`.
-to show target returns frame_state
+# Uploads a grid of packed RGB colors (r * 65536 + g * 256 + b) as the frame's
+# background pixel buffer, scaled to fill the window before drawing 2D overlays.
+to blit target pixels
+    screen_blit target pixels
+end
+
+# Flushes the current frame buffer to the window and returns a typed `screen.FrameState`.
+to show target returns FrameState
     -> screen_show target
 end

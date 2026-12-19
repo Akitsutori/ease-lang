@@ -1727,7 +1727,7 @@ end
 	for _, privSrc := range []string{
 		"import network\nto start\n  req = network.http_request with method = \"GET\", url = \"http://127.0.0.1:1\"\n  r = http_call req\n  say r\nend\n",
 		"to start\n  x = rand_roll 1 6\n  say x\nend\n",
-		"import screen\nto start\n  ev = inbox of screen.event\n  screen_open screen.screen ev\nend\n",
+		"import screen\nto start\n  ev = inbox of screen.Event\n  screen_open screen.Screen ev\nend\n",
 		"import synth\nto start\n  synth_play (synth.melody with wave = \"triangle\", repeat = \"once\")\nend\n",
 	} {
 		if _, err := ParseProgram(privSrc); err == nil || !strings.Contains(err.Error(), "cannot be called directly") {
@@ -1941,7 +1941,7 @@ end
 		},
 		{
 			name:    "screen:open is void",
-			src:     "import screen\nw = screen.screen with fps = 60\nev = inbox of screen.event\nx = screen:open w ev\n",
+			src:     "import screen\nw = screen.Screen with fps = 60\nev = inbox of screen.Event\nx = screen:open w ev\n",
 			wantSub: "'screen:open' does not return a value",
 		},
 		{
@@ -2717,9 +2717,9 @@ import screen
 import "./mod.ease" as sol
 
 to start
-  lbl = screen.label with x = 10, y = 20, content = "SCORE", size = 18, color = "white"
+  lbl = screen.Label with x = 10, y = 20, content = "SCORE", size = 18, color = "white"
   lbl2 = lbl with content = "SCORE: 10"
-  labels = sequence of screen.label with
+  labels = sequence of screen.Label with
       x = 0, y = 0, content = "HUD"
   end
   labels2 = update labels with content = "HUD2"
@@ -2739,34 +2739,34 @@ start
 		wantSub string
 	}{
 		{
-			name:    "screen.label unknown field text",
-			src:     "import screen\nto start\n    lbl = screen.label with text = \"SCORE\"\n    say lbl.content\nend\n",
-			wantSub: `screen.label has no field "text"`,
+			name:    "screen.Label unknown field text",
+			src:     "import screen\nto start\n    lbl = screen.Label with text = \"SCORE\"\n    say lbl.content\nend\n",
+			wantSub: `screen.Label has no field "text"`,
 		},
 		{
-			name:    "variable of screen.label unknown field text",
-			src:     "import screen\nto start\n    lbl = screen.label with content = \"A\"\n    lbl2 = lbl with text = \"B\"\n    say lbl2.content\nend\n",
-			wantSub: `screen.label has no field "text"`,
+			name:    "variable of screen.Label unknown field text",
+			src:     "import screen\nto start\n    lbl = screen.Label with content = \"A\"\n    lbl2 = lbl with text = \"B\"\n    say lbl2.content\nend\n",
+			wantSub: `screen.Label has no field "text"`,
 		},
 		{
-			name:    "list as screen.label with unknown field text",
-			src:     "import screen\nto start\n    xs = sequence of screen.label with\n        text = \"SCORE\"\n    end\n    say size xs\nend\n",
-			wantSub: `screen.label has no field "text"`,
+			name:    "list as screen.Label with unknown field text",
+			src:     "import screen\nto start\n    xs = sequence of screen.Label with\n        text = \"SCORE\"\n    end\n    say size xs\nend\n",
+			wantSub: `screen.Label has no field "text"`,
 		},
 		{
-			name:    "update on list of screen.label unknown field text",
-			src:     "import screen\nto start\n    xs = sequence of screen.label\n    ys = update xs with text = \"SCORE\"\n    say size ys\nend\n",
-			wantSub: `screen.label has no field "text"`,
+			name:    "update on list of screen.Label unknown field text",
+			src:     "import screen\nto start\n    xs = sequence of screen.Label\n    ys = update xs with text = \"SCORE\"\n    say size ys\nend\n",
+			wantSub: `screen.Label has no field "text"`,
 		},
 		{
-			name:    "bare with on list of screen.label rejected",
-			src:     "import screen\nto start\n    xs = sequence of screen.label\n    ys = xs with content = \"SCORE\"\n    say size ys\nend\n",
+			name:    "bare with on list of screen.Label rejected",
+			src:     "import screen\nto start\n    xs = sequence of screen.Label\n    ys = xs with content = \"SCORE\"\n    say size ys\nend\n",
 			wantSub: `Cannot use 'with' on sequence`,
 		},
 		{
-			name:    "screen.label wrong field value type",
-			src:     "import screen\nto start\n    lbl = screen.label with size = \"big\"\n    say lbl.content\nend\n",
-			wantSub: `Field 'screen.label.size' expected number, got text`,
+			name:    "screen.Label wrong field value type",
+			src:     "import screen\nto start\n    lbl = screen.Label with size = \"big\"\n    say lbl.content\nend\n",
+			wantSub: `Field 'screen.Label.size' expected number, got text`,
 		},
 		{
 			name:    "module sol.Config unknown field typo",
@@ -2968,7 +2968,7 @@ end
 		},
 		{
 			name:     "item6 missing comma in single-line record with",
-			src:      "import screen\nwin = screen.screen with title = \"A\" width = 800\n",
+			src:      "import screen\nwin = screen.Screen with title = \"A\" width = 800\n",
 			wantSubs: []string{"SyntaxError", "Missing ',' before 'width =' in single-line 'with'"},
 		},
 		{
@@ -3257,17 +3257,17 @@ end
 		},
 		{
 			name:     "screen:clear cannot be assigned as a value",
-			src:      "import screen\nw = screen.screen with fps = 60\nx = screen:clear w \"black\"\n",
+			src:      "import screen\nw = screen.Screen with fps = 60\nx = screen:clear w \"black\"\n",
 			wantSubs: []string{"TypeError", "screen:clear"},
 		},
 		{
 			name:     "screen:draw cannot be assigned as a value",
-			src:      "import screen\nw = screen.screen with fps = 60\nx = screen:draw w (screen.box with style = \"solid\")\n",
+			src:      "import screen\nw = screen.Screen with fps = 60\nx = screen:draw w (screen.Box with style = \"solid\")\n",
 			wantSubs: []string{"TypeError", "screen:draw"},
 		},
 		{
 			name:     "screen:draw rejects non-drawable primitive",
-			src:      "import screen\nw = screen.screen with fps = 60\nscreen:draw w 42\n",
+			src:      "import screen\nw = screen.Screen with fps = 60\nscreen:draw w 42\n",
 			wantSubs: []string{"TypeError", "screen:draw"},
 		},
 	}
@@ -3348,8 +3348,8 @@ start
 			src: `
 import screen
 
-to make_box returns screen.box
-    -> screen.box with x = 1, y = 2, width = 10, height = 10, style = "solid"
+to make_box returns screen.Box
+    -> screen.Box with x = 1, y = 2, width = 10, height = 10, style = "solid"
 end
 to start
     bx = make_box
@@ -3673,8 +3673,8 @@ def block
     row = 1
 end
 
-to make_box b returns screen.box
-    -> screen.box with x = b.col, y = b.row, width = 10, height = 10, style = "solid"
+to make_box b returns screen.Box
+    -> screen.Box with x = b.col, y = b.row, width = 10, height = 10, style = "solid"
 end
 to first_x xs returns number
     if size (loop over xs -> it.col) > 0 -> (first xs).col
@@ -3688,7 +3688,7 @@ to start
     cols = loop over bs -> it.col
     doubled = loop over range 1 5 -> it * 2
     swarmed = swarm over range 1 4 -> it * 3
-    filtered_boxes = loop over (filter bs where it.row >= 1) -> screen.box with
+    filtered_boxes = loop over (filter bs where it.row >= 1) -> screen.Box with
         x = it.col
         y = it.row
         width = 10

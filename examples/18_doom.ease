@@ -1,0 +1,699 @@
+import screen
+import synth
+import system
+
+# DOOM LITE — Pure Ease Capability Test
+# Features:
+#   - Real DDA 3D raycaster with perpendicular distance (zero fisheye)
+#   - Procedural wall materials (stone, brick, tech panel, hazard pillar) + side shading & distance fog
+#   - Procedural animated Imps (distance-culled, eye/horn sprites, simple chase AI)
+#   - Procedural shotgun/plasma weapon with walk bob, recoil & muzzle flash
+#   - Procedural sounds via synth (non-blocking SFX + toggleable E1M1-inspired bassline)
+#   - Live top-left minimap + crosshair + HP / Ammo / Kills / FPS HUD
+# Controls:
+#   W / Up      : Move forward
+#   S / Down    : Move backward
+#   A / Left    : Turn left
+#   D / Right   : Turn right
+#   Space       : Fire weapon (hitscan!)
+#   N           : Toggle background music
+#   R           : Restart level
+#   Esc         : Quit
+
+def WIN_W = 800
+def WIN_H = 520
+def VIEW_H = 448
+def HUD_Y = 448
+def RAYS = 80
+def RAY_W = 10
+
+def MAP_W = 16
+def MAP_H = 12
+
+def PI = 3.141592653589793
+def HALF_PI = 1.5707963267948966
+def TWO_PI = 6.283185307179586
+
+# --- Procedural Audio ---
+def shoot_sfx = synth.melody with
+    notes  = split "G3/32 C3/32 G2/16" " "
+    bpm    = 220
+    wave   = "square"
+    volume = 45
+    repeat = "once"
+end
+
+def hit_sfx = synth.melody with
+    notes  = split "E4/32 A3/16" " "
+    bpm    = 200
+    wave   = "triangle"
+    volume = 55
+    repeat = "once"
+end
+
+def kill_sfx = synth.melody with
+    notes  = split "C4/16 G3/16 D3/16 A2/8" " "
+    bpm    = 180
+    wave   = "square"
+    volume = 55
+    repeat = "once"
+end
+
+def music_loop = synth.melody with
+    notes  = split "E2/8 E2/8 E3/8 E2/8 E2/8 D3/8 E2/8 E2/8 C3/8 E2/8 E2/8 B2/8 E2/8 A2/8 B2/8 G2/8" " "
+    bpm    = 190
+    wave   = "square"
+    volume = 22
+    repeat = "forever"
+end
+
+# --- Pure-Ease Trig / Math (zero external math libs needed) ---
+to wrap_angle a returns number
+    cur = a
+    loop
+        if cur <= PI -> stop
+        cur = cur - TWO_PI
+    end
+    loop
+        if cur >= (0 - PI) -> stop
+        cur = cur + TWO_PI
+    end
+    -> cur
+end
+
+to sin_approx a returns number
+    x = wrap_angle a
+    x2 = x * x
+    t1 = x
+    t2 = t1 * x2 / 6
+    t3 = t2 * x2 / 20
+    t4 = t3 * x2 / 42
+    t5 = t4 * x2 / 72
+    -> t1 - t2 + t3 - t4 + t5
+end
+
+to cos_approx a returns number
+    -> sin_approx (a + HALF_PI)
+end
+
+to sqrt_approx v returns number
+    if v <= 0 -> 0
+    r = v
+    if r < 1
+        r = 1
+    end
+    loop over range 1 8
+        r = (r + v / r) * 0.5
+    end
+    -> r
+end
+
+to clamp v lo hi returns number
+    if v < lo -> lo
+    if v > hi -> hi
+    -> v
+end
+
+# --- Types ---
+def Enemy
+    x     = 0
+    y     = 0
+    hp    = 2
+    alive = 1
+end
+
+def RayHit
+    dist = 20
+    mat  = 1
+    side = 0
+end
+
+def GameState
+    px         = 2.5
+    py         = 2.5
+    angle      = 0.2
+    hp         = 100
+    ammo       = 24
+    kills      = 0
+    flash      = 0
+    recoil     = 0
+    cooldown   = 0
+    walk_phase = 0
+    music_on   = 0
+    hurt_flash = 0
+    fps        = 0
+    fps_frames = 0
+    fps_t0     = 0
+    tick       = 0
+end
+
+to build_map returns grid of number
+    m = grid 16 12 of number with
+        1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1
+        1, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 3, 0, 1
+        1, 0, 0, 0, 0, 0, 0, 0, 0, 4, 0, 0, 0, 0, 0, 1
+        1, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 1
+        1, 0, 0, 2, 0, 0, 3, 0, 0, 0, 0, 0, 2, 0, 0, 1
+        1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 1
+        1, 0, 0, 0, 4, 0, 0, 0, 2, 0, 0, 0, 0, 4, 0, 1
+        1, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 1
+        1, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1
+        1, 0, 0, 0, 0, 0, 0, 4, 0, 0, 0, 3, 0, 0, 0, 1
+        1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1
+        1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1
+    end
+    -> m
+end
+
+to init_enemies returns sequence of Enemy
+    -> sequence of Enemy with
+        x = 8.5,  y = 2.5,  hp = 2, alive = 1
+        x = 11.5, y = 4.5,  hp = 2, alive = 1
+        x = 7.5,  y = 8.5,  hp = 2, alive = 1
+        x = 13.5, y = 9.5,  hp = 3, alive = 1
+    end
+end
+
+to new_state t0 returns GameState
+    -> GameState with
+        px         = 2.5
+        py         = 2.5
+        angle      = 0.25
+        hp         = 100
+        ammo       = 24
+        kills      = 0
+        flash      = 0
+        recoil     = 0
+        cooldown   = 0
+        walk_phase = 0
+        music_on   = 0
+        hurt_flash = 0
+        fps        = 0
+        fps_frames = 0
+        fps_t0     = t0
+        tick       = 0
+    end
+end
+
+to map_at world x y returns number
+    ix = (floor x) + 1
+    iy = (floor y) + 1
+    if ix < 1 or ix > MAP_W or iy < 1 or iy > MAP_H -> 1
+    -> get world ix iy or 1
+end
+
+to can_walk world x y returns number
+    r = 0.22
+    if (map_at world (x - r) (y - r)) > 0 -> 0
+    if (map_at world (x + r) (y - r)) > 0 -> 0
+    if (map_at world (x - r) (y + r)) > 0 -> 0
+    if (map_at world (x + r) (y + r)) > 0 -> 0
+    -> 1
+end
+
+# --- DDA Raycaster ---
+to cast_ray world ox oy dir_x dir_y returns RayHit
+    map_x = floor ox
+    map_y = floor oy
+
+    dx = abs dir_x
+    dy = abs dir_y
+    ddx = 1000000
+    ddy = 1000000
+    if dx > 0.00001
+        ddx = 1 / dx
+    end
+    if dy > 0.00001
+        ddy = 1 / dy
+    end
+
+    step_x = 1
+    side_dist_x = (map_x + 1 - ox) * ddx
+    if dir_x < 0
+        step_x = -1
+        side_dist_x = (ox - map_x) * ddx
+    end
+
+    step_y = 1
+    side_dist_y = (map_y + 1 - oy) * ddy
+    if dir_y < 0
+        step_y = -1
+        side_dist_y = (oy - map_y) * ddy
+    end
+
+    hit = 0
+    side = 0
+    mat = 1
+    steps = 0
+    loop
+        if hit > 0 or steps >= 40 -> stop
+        if side_dist_x < side_dist_y
+            side_dist_x = side_dist_x + ddx
+            map_x = map_x + step_x
+            side = 0
+        else
+            side_dist_y = side_dist_y + ddy
+            map_y = map_y + step_y
+            side = 1
+        end
+        gx = map_x + 1
+        gy = map_y + 1
+        if gx < 1 or gx > MAP_W or gy < 1 or gy > MAP_H
+            hit = 1
+            mat = 1
+        else
+            cell = get world gx gy or 1
+            if cell > 0
+                hit = 1
+                mat = cell
+            end
+        end
+        steps = steps + 1
+    end
+
+    dist = side_dist_y - ddy
+    if side is 0
+        dist = side_dist_x - ddx
+    end
+    if dist < 0.05
+        dist = 0.05
+    end
+    -> RayHit with dist = dist, mat = mat, side = side
+end
+
+# --- Procedural Wall Shading (material x side x distance fog) ---
+to wall_color mat side dist returns text
+    # Stone (1)
+    if mat is 1
+        if dist > 10 -> "#1e293b"
+        if dist > 6
+            if side is 1 -> "#334155"
+            -> "#475569"
+        end
+        if side is 1 -> "#475569"
+        -> "#64748b"
+    end
+    # Crimson Brick (2)
+    if mat is 2
+        if dist > 10 -> "#3b0a12"
+        if dist > 6
+            if side is 1 -> "#5c111d"
+            -> "#7f1d1d"
+        end
+        if side is 1 -> "#881337"
+        -> "#b91c1c"
+    end
+    # Tech Panel (3)
+    if mat is 3
+        if dist > 10 -> "#082f49"
+        if dist > 6
+            if side is 1 -> "#0c4a6e"
+            -> "#0369a1"
+        end
+        if side is 1 -> "#0284c7"
+        -> "#0ea5e9"
+    end
+    # Hazard Amber Pillar (4)
+    if dist > 10 -> "#451a03"
+    if dist > 6
+        if side is 1 -> "#78350f"
+        -> "#b45309"
+    end
+    if side is 1 -> "#b45309"
+    -> "#d97706"
+end
+
+# --- Enemy AI ---
+to step_enemies world enemies st returns sequence of Enemy
+    out = sequence of Enemy
+    loop over enemies
+        e = it
+        if e.alive is 1
+            vx = st.px - e.x
+            vy = st.py - e.y
+            d2 = vx * vx + vy * vy
+            if d2 > 0.85 and d2 < 45
+                d = sqrt_approx d2
+                spd = 0.025
+                nx = e.x + (vx / d) * spd
+                ny = e.y + (vy / d) * spd
+                if (can_walk world nx e.y) is 1
+                    e = e with x = nx
+                end
+                if (can_walk world e.x ny) is 1
+                    e = e with y = ny
+                end
+            end
+        end
+        out = append out e
+    end
+    -> out
+end
+
+to enemies_alive enemies returns number
+    n = 0
+    loop over enemies
+        if it.alive is 1
+            n = n + 1
+        end
+    end
+    -> n
+end
+
+# --- Hitscan shooting check ---
+to fire_shot world enemies st returns sequence of Enemy
+    dir_x = cos_approx st.angle
+    dir_y = sin_approx st.angle
+    center_ray = cast_ray world st.px st.py dir_x dir_y
+    best_idx = 0
+    best_dist = center_ray.dist
+
+    loop over enemies
+        e = it
+        if e.alive is 1
+            dx = e.x - st.px
+            dy = e.y - st.py
+            proj = dx * dir_x + dy * dir_y
+            if proj > 0.2 and proj < best_dist
+                perp = abs (dx * (0 - dir_y) + dy * dir_x)
+                if perp < 0.42
+                    best_dist = proj
+                    best_idx = it.index
+                end
+            end
+        end
+    end
+
+    out = sequence of Enemy
+    loop over enemies
+        e = it
+        if it.index is best_idx and e.alive is 1
+            nhp = e.hp - 1
+            if nhp <= 0
+                e = e with hp = 0, alive = 0
+                spawn synth:play kill_sfx
+            else
+                e = e with hp = nhp
+                spawn synth:play hit_sfx
+            end
+        end
+        out = append out e
+    end
+    -> out
+end
+
+# --- Scene Builder ---
+to build_scene world enemies st returns screen.Scene
+    boxes = sequence of screen.Box
+    circles = sequence of screen.Circle
+    labels = sequence of screen.Label
+
+    # Sky / Ceiling and Floor (procedural depth bands)
+    boxes = append boxes (screen.Box with x = 0, y = 0, width = WIN_W, height = 224, color = "#0b1120", style = "solid")
+    boxes = append boxes (screen.Box with x = 0, y = 140, width = WIN_W, height = 84, color = "#111827", style = "solid")
+    boxes = append boxes (screen.Box with x = 0, y = 224, width = WIN_W, height = 70, color = "#1c1917", style = "solid")
+    boxes = append boxes (screen.Box with x = 0, y = 294, width = WIN_W, height = 70, color = "#292524", style = "solid")
+    boxes = append boxes (screen.Box with x = 0, y = 364, width = WIN_W, height = 84, color = "#3f3a36", style = "solid")
+
+    dir_x = cos_approx st.angle
+    dir_y = sin_approx st.angle
+    plane_x = (0 - dir_y) * 0.66
+    plane_y = dir_x * 0.66
+
+    # Cast 80 vertical rays across viewport
+    loop over range 0 (RAYS - 1)
+        cam_x = (2 * it / RAYS) - 1
+        rdx = dir_x + plane_x * cam_x
+        rdy = dir_y + plane_y * cam_x
+        hit = cast_ray world st.px st.py rdx rdy
+
+        wall_h = clamp (round (VIEW_H / hit.dist)) 2 VIEW_H
+        top_y = round ((VIEW_H - wall_h) * 0.5)
+        col = wall_color hit.mat hit.side hit.dist
+        sx = it * RAY_W
+        boxes = append boxes (screen.Box with x = sx, y = top_y, width = RAY_W, height = wall_h, color = col, style = "solid")
+    end
+
+    # Billboard procedural Imps (depth-checked against center ray per sprite)
+    loop over enemies
+        e = it
+        if e.alive is 1
+            dx = e.x - st.px
+            dy = e.y - st.py
+            inv_det = 1 / (plane_x * dir_y - dir_x * plane_y)
+            tx = inv_det * (dir_y * dx - dir_x * dy)
+            ty = inv_det * ((0 - plane_y) * dx + plane_x * dy)
+            if ty > 0.25 and ty < 20
+                scr_x = round ((WIN_W * 0.5) * (1 + tx / ty))
+                spr_h = clamp (round (VIEW_H / ty * 0.72)) 10 340
+                if scr_x > -100 and scr_x < (WIN_W + 100)
+                    # Occlusion check against wall along sprite direction
+                    s_len = sqrt_approx (dx * dx + dy * dy)
+                    s_hit = cast_ray world st.px st.py (dx / s_len) (dy / s_len)
+                    if ty < s_hit.dist + 0.15
+                        body_y = round (VIEW_H * 0.5 + spr_h * 0.10)
+                        body_r = round (spr_h * 0.34)
+                        eye_y = round (body_y - body_r * 0.32)
+                        eye_off = round (body_r * 0.36)
+                        eye_r = clamp (round (body_r * 0.18)) 2 14
+                        # Imp body + glowing eyes + horns
+                        circles = append circles (screen.Circle with x = scr_x, y = body_y, size = body_r, color = "#7c2d12", style = "solid")
+                        circles = append circles (screen.Circle with x = scr_x, y = round (body_y - body_r * 0.22), size = round (body_r * 0.68), color = "#9a3412", style = "solid")
+                        circles = append circles (screen.Circle with x = scr_x - eye_off, y = eye_y, size = eye_r, color = "#facc15", style = "solid")
+                        circles = append circles (screen.Circle with x = scr_x + eye_off, y = eye_y, size = eye_r, color = "#facc15", style = "solid")
+                        # Tiny HP bar above imp
+                        bar_w = clamp (round (body_r * 1.4)) 16 60
+                        bar_y = round (body_y - body_r - 12)
+                        boxes = append boxes (screen.Box with x = round (scr_x - bar_w * 0.5), y = bar_y, width = bar_w, height = 4, color = "#1f2937", style = "solid")
+                        boxes = append boxes (screen.Box with x = round (scr_x - bar_w * 0.5), y = bar_y, width = round (bar_w * e.hp / 3), height = 4, color = "#ef4444", style = "solid")
+                    end
+                end
+            end
+        end
+    end
+
+    # Crosshair
+    cx = 400
+    cy = 224
+    boxes = append boxes (screen.Box with x = cx - 9, y = cy - 1, width = 6, height = 2, color = "#4ade80", style = "solid")
+    boxes = append boxes (screen.Box with x = cx + 3, y = cy - 1, width = 6, height = 2, color = "#4ade80", style = "solid")
+    boxes = append boxes (screen.Box with x = cx - 1, y = cy - 9, width = 2, height = 6, color = "#4ade80", style = "solid")
+    boxes = append boxes (screen.Box with x = cx - 1, y = cy + 3, width = 2, height = 6, color = "#4ade80", style = "solid")
+
+    # Procedural Weapon (bob + recoil + muzzle flash)
+    bob_x = round ((sin_approx st.walk_phase) * 8)
+    bob_y = round (abs (cos_approx st.walk_phase) * 7)
+    wx = 356 + bob_x
+    wy = 330 + bob_y + round (st.recoil * 18)
+
+    if st.flash > 0
+        circles = append circles (screen.Circle with x = wx + 44, y = wy + 6, size = 38, color = "#fde047", style = "solid")
+        circles = append circles (screen.Circle with x = wx + 44, y = wy + 6, size = 22, color = "#ffffff", style = "solid")
+    end
+    boxes = append boxes (screen.Box with x = wx, y = wy + 40, width = 88, height = 96, color = "#334155", style = "solid")
+    boxes = append boxes (screen.Box with x = wx + 18, y = wy + 8, width = 22, height = 70, color = "#475569", style = "solid")
+    boxes = append boxes (screen.Box with x = wx + 48, y = wy + 8, width = 22, height = 70, color = "#475569", style = "solid")
+    boxes = append boxes (screen.Box with x = wx + 22, y = wy, width = 14, height = 14, color = "#0f172a", style = "solid")
+    boxes = append boxes (screen.Box with x = wx + 52, y = wy, width = 14, height = 14, color = "#0f172a", style = "solid")
+    boxes = append boxes (screen.Box with x = wx + 14, y = wy + 72, width = 60, height = 14, color = "#78350f", style = "solid")
+
+    # Top-left Minimap
+    mm_x = 12
+    mm_y = 12
+    mm_s = 7
+    boxes = append boxes (screen.Box with x = mm_x - 2, y = mm_y - 2, width = MAP_W * mm_s + 4, height = MAP_H * mm_s + 4, color = "#020617", style = "solid")
+    loop over range 1 MAP_H
+        my = it
+        loop over range 1 MAP_W
+            mx = it
+            c = get world mx my or 0
+            if c > 0
+                mc = "#475569"
+                if c is 2
+                    mc = "#b91c1c"
+                end
+                if c is 3
+                    mc = "#0284c7"
+                end
+                if c is 4
+                    mc = "#d97706"
+                end
+                boxes = append boxes (screen.Box with x = mm_x + (mx - 1) * mm_s, y = mm_y + (my - 1) * mm_s, width = mm_s, height = mm_s, color = mc, style = "solid")
+            end
+        end
+    end
+    loop over enemies
+        if it.alive is 1
+            circles = append circles (screen.Circle with x = mm_x + it.x * mm_s, y = mm_y + it.y * mm_s, size = 3, color = "#ef4444", style = "solid")
+        end
+    end
+    circles = append circles (screen.Circle with x = mm_x + st.px * mm_s, y = mm_y + st.py * mm_s, size = 3, color = "#4ade80", style = "solid")
+
+    # Bottom HUD bar
+    boxes = append boxes (screen.Box with x = 0, y = HUD_Y, width = WIN_W, height = WIN_H - HUD_Y, color = "#0f172a", style = "solid")
+    boxes = append boxes (screen.Box with x = 0, y = HUD_Y, width = WIN_W, height = 2, color = "#334155", style = "solid")
+
+    left_cnt = enemies_alive enemies
+    labels = append labels (screen.Label with content = "HP: {st.hp}", x = 24, y = HUD_Y + 14, size = 22, color = "#ef4444")
+    labels = append labels (screen.Label with content = "AMMO: {st.ammo}", x = 160, y = HUD_Y + 14, size = 22, color = "#facc15")
+    labels = append labels (screen.Label with content = "KILLS: {st.kills}", x = 335, y = HUD_Y + 14, size = 22, color = "#38bdf8")
+    labels = append labels (screen.Label with content = "IMPS: {left_cnt}", x = 510, y = HUD_Y + 14, size = 22, color = "#f97316")
+    labels = append labels (screen.Label with content = "FPS: {st.fps}", x = 675, y = HUD_Y + 14, size = 22, color = "#4ade80")
+    labels = append labels (screen.Label with content = "WASD/Arrows: Move & Turn  |  Space: Shoot  |  N: Music  |  R: Restart  |  Esc: Quit", x = 24, y = HUD_Y + 46, size = 13, color = "#94a3b8")
+
+    if left_cnt is 0
+        labels = append labels (screen.Label with content = "STAGE CLEAR! Press R to restart", x = 195, y = 180, size = 26, color = "#4ade80")
+    end
+
+    -> screen.Scene with
+        background = "#020617"
+        boxes      = boxes
+        circles    = circles
+        labels     = labels
+    end
+end
+
+to run_doom
+    win = screen.Screen with width = WIN_W, height = WIN_H, title = "DOOM LITE (Ease Raycaster + Synth)", fps = 60
+    world = build_map
+    enemies = init_enemies
+    t0 = system:clock
+    st = new_state t0
+
+    loop
+        sc = build_scene world enemies st
+        frame = screen:present win sc
+        if frame.status is "closed" -> stop
+        if frame.key is "escape" -> stop
+
+        turn_spd = 0.055
+        move_spd = 0.085
+        dx = cos_approx st.angle
+        dy = sin_approx st.angle
+
+        n_angle = st.angle
+        n_px = st.px
+        n_py = st.py
+        n_walk = st.walk_phase
+
+        # Multi-key input via frame.keys (smooth simultaneous walk + turn!)
+        loop over frame.keys
+            k = it
+            if k is "left" or k is "a"
+                n_angle = wrap_angle (n_angle - turn_spd)
+            end
+            if k is "right" or k is "d"
+                n_angle = wrap_angle (n_angle + turn_spd)
+            end
+            if k is "up" or k is "w"
+                tx = n_px + dx * move_spd
+                ty = n_py + dy * move_spd
+                if (can_walk world tx n_py) is 1
+                    n_px = tx
+                end
+                if (can_walk world n_px ty) is 1
+                    n_py = ty
+                end
+                n_walk = n_walk + 0.24
+            end
+            if k is "down" or k is "s"
+                tx = n_px - dx * move_spd
+                ty = n_py - dy * move_spd
+                if (can_walk world tx n_py) is 1
+                    n_px = tx
+                end
+                if (can_walk world n_px ty) is 1
+                    n_py = ty
+                end
+                n_walk = n_walk + 0.20
+            end
+        end
+
+        n_ammo = st.ammo
+        n_flash = st.flash - 1
+        if n_flash < 0
+            n_flash = 0
+        end
+        n_recoil = st.recoil * 0.72
+        n_cd = st.cooldown - 1
+        if n_cd < 0
+            n_cd = 0
+        end
+        n_kills = st.kills
+        n_music = st.music_on
+
+        if frame.key is "space" and n_cd is 0 and n_ammo > 0
+            spawn synth:play shoot_sfx
+            before_alive = enemies_alive enemies
+            enemies = fire_shot world enemies (st with px = n_px, py = n_py, angle = n_angle)
+            after_alive = enemies_alive enemies
+            if after_alive < before_alive
+                n_kills = n_kills + (before_alive - after_alive)
+            end
+            n_ammo = n_ammo - 1
+            n_flash = 3
+            n_recoil = 1.0
+            n_cd = 12
+        end
+
+        if frame.key is "n"
+            if n_music is 0
+                spawn synth:play music_loop
+                n_music = 1
+            else
+                synth:stop
+                n_music = 0
+            end
+        end
+
+        if frame.key is "r"
+            enemies = init_enemies
+            st = new_state (system:clock)
+        else
+            now_ms = system:clock
+            frames = st.fps_frames + 1
+            cur_fps = st.fps
+            ft0 = st.fps_t0
+            elapsed = now_ms - ft0
+            if elapsed >= 500
+                cur_fps = round (frames * 1000 / elapsed)
+                frames = 0
+                ft0 = now_ms
+            end
+
+            st = st with
+                px         = n_px
+                py         = n_py
+                angle      = n_angle
+                walk_phase = n_walk
+                ammo       = n_ammo
+                flash      = n_flash
+                recoil     = n_recoil
+                cooldown   = n_cd
+                kills      = n_kills
+                music_on   = n_music
+                fps        = cur_fps
+                fps_frames = frames
+                fps_t0     = ft0
+                tick       = st.tick + 1
+            end
+            enemies = step_enemies world enemies st
+        end
+    end
+end
+
+test "doom trig raycaster and collision"
+    expect abs (sin_approx 0) < 0.001
+    expect abs ((cos_approx 0) - 1) < 0.001
+    expect abs ((sqrt_approx 9) - 3) < 0.001
+    world = build_map
+    expect (can_walk world 2.5 2.5) is 1
+    expect (can_walk world 1.0 1.0) is 0
+    hit = cast_ray world 2.5 2.5 1 0
+    expect hit.dist > 0.5
+    expect hit.mat >= 1
+    enemies = init_enemies
+    expect enemies_alive enemies is 4
+end
+
+run_doom

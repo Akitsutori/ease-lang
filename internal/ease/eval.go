@@ -29,6 +29,7 @@ func (e *lookupMissError) Unwrap() error { return e.err }
 const (
 	maxCallDepth     = 256
 	maxListSize      = 1_000_000
+	maxGridCells     = 50_000_000
 	maxHTTPBodyBytes = 10 * 1024 * 1024
 )
 

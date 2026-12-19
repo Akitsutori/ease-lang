@@ -681,7 +681,7 @@ func TestWasmSynthPlayStopAndScreenFrameStateKeys(t *testing.T) {
 		}
 	}
 
-	// 2. Compile and run synth:play (forever) + spawn synth:play (sfx) + synth:stop + screen.frame_state.keys
+	// 2. Compile and run synth:play (forever) + spawn synth:play (sfx) + synth:stop + screen.FrameState.keys
 	src := `import screen
 import synth
 
@@ -702,11 +702,11 @@ to start
         repeat = "once"
     end
 
-    win = screen.screen with width = 320, height = 240, title = "Tetris", fps = 60
+    win = screen.Screen with width = 320, height = 240, title = "Tetris", fps = 60
     synth:play bgm
 
     loop
-        sc = screen.scene with background = "#0f172a"
+        sc = screen.Scene with background = "#0f172a"
         st = screen:present win sc
         if st.status is "closed" -> stop
         spawn synth:play sfx
@@ -757,14 +757,14 @@ func TestWasmImmediateScreenClearDrawShowInHelpers(t *testing.T) {
 	src := `import screen
 
 to draw_helper win items
-    screen:draw win (screen.line with x1 = 0, y1 = 0, x2 = 50, y2 = 50, color = "#334155")
+    screen:draw win (screen.Line with start = (screen.Point2D with x = 0, y = 0), finish = (screen.Point2D with x = 50, y = 50), color = "#334155")
     screen:draw win items
-    screen:draw win (screen.label with x = 10, y = 10, content = "HI", size = 14)
+    screen:draw win (screen.Label with x = 10, y = 10, content = "HI", size = 14)
 end
 
 to start
-    win = screen.screen with width = 320, height = 240, title = "Immediate", fps = 60
-    boxes = sequence of screen.box with
+    win = screen.Screen with width = 320, height = 240, title = "Immediate", fps = 60
+    boxes = sequence of screen.Box with
         x = 10, y = 10, width = 20, height = 20, color = "#06b6d4", style = "solid"
         x = 40, y = 10, width = 20, height = 20, color = "#eab308", style = "solid"
     end

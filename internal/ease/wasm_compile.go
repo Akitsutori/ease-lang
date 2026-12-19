@@ -114,9 +114,10 @@ type wasmCompiler struct {
 	modules       map[string]*Program
 	loopDepth     int
 	breakDepth    int
-	curFn         *wasmFuncInfo
-	locals        map[string]wasmVarSlot
-	localTypes    []byte
+	curFn            *wasmFuncInfo
+	locals           map[string]wasmVarSlot
+	localTypes       []byte
+	reclaimableGrids map[string]bool
 
 	// Browser screen-loop state machine
 	hasScreenLoop    bool
@@ -364,7 +365,7 @@ func isWasmBuiltinHandledStdFunc(modName, fnName string) bool {
 	case "text":
 		return fnName == "detect" || fnName == "decode" || fnName == "recover" || fnName == "extract"
 	case "screen":
-		return fnName == "open" || fnName == "present" || fnName == "clear" || fnName == "draw" || fnName == "show"
+		return fnName == "open" || fnName == "present" || fnName == "clear" || fnName == "draw" || fnName == "blit" || fnName == "show"
 	case "random":
 		return fnName == "roll" || fnName == "pick" || fnName == "shuffle"
 	case "synth":
@@ -507,9 +508,13 @@ func (wc *wasmCompiler) registerDef(name string, d *DefDecl) {
 					qualU := name[:dot+1] + id.Name
 					if wc.unions[qualU] != nil {
 						ft = wasmTypeInfo{kind: wkText}
+					} else if wc.records[qualU] != nil {
+						ft = wasmTypeInfo{kind: wkRec, name: qualU}
 					}
 				} else if wc.unions[id.Name] != nil {
 					ft = wasmTypeInfo{kind: wkText}
+				} else if wc.records[id.Name] != nil {
+					ft = wasmTypeInfo{kind: wkRec, name: id.Name}
 				}
 			}
 		}
@@ -1542,9 +1547,9 @@ func (wc *wasmCompiler) unionWasmType(name string) wasmTypeInfo {
 }
 
 func (wc *wasmCompiler) emitPresentSceneHelper() {
-	// Serializes `screen.scene` (param 0: i32 ptr) into binary Display-List format,
+	// Serializes `screen.Scene` (param 0: i32 ptr) into binary Display-List format,
 	// preserving heapPtr via frameMarkGlobal around env.present_scene!
-	sceneLay := wc.records["screen.scene"]
+	sceneLay := wc.records["screen.Scene"]
 	if sceneLay == nil {
 		wc.mod.setFuncBody(wc.rt.fnPresentScene, nil, nil)
 		return
@@ -1659,7 +1664,7 @@ func (wc *wasmCompiler) emitPresentSceneHelper() {
 	emitListLoop(4, screenShapeWireSpecs[2])
 	emitListLoop(5, screenShapeWireSpecs[3])
 
-	// shapes: list<screen.shape> (tagged union [tag: i32 @0, payload: i32 @8])
+	// shapes: list<screen.Shape> (tagged union [tag: i32 @0, payload: i32 @8])
 	c.localGet(7)
 	c.ifOp(wasmBlockVoid)
 	c.localGet(7)

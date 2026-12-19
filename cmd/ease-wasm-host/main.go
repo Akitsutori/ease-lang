@@ -19,7 +19,7 @@ import (
 const (
 	wasmExeMagic       = "EASE_WASM_V1"
 	maxFileSize        = 50 * 1024 * 1024
-	maxWasmMemoryPages = 4096 // 256 MiB linear memory limit
+	maxWasmMemoryPages = 32768 // 2 GiB linear memory limit
 )
 
 type screenEvent struct {
@@ -322,7 +322,7 @@ func buildWasmMap(ctx context.Context, mod api.Module, keys, vals []uint64) uint
 	kList := buildWasmList(ctx, mod, keys)
 	vList := buildWasmList(ctx, mod, vals)
 	allocFn := mod.ExportedFunction("ease_alloc")
-	res, err := allocFn.Call(ctx, 8)
+	res, err := allocFn.Call(ctx, 16)
 	if err != nil || len(res) == 0 {
 		panicRuntimeError("wasm map allocation failed")
 	}
@@ -330,6 +330,8 @@ func buildWasmMap(ctx context.Context, mod api.Module, keys, vals []uint64) uint
 	mem := mod.Memory()
 	mem.WriteUint32Le(mapPtr, kList)
 	mem.WriteUint32Le(mapPtr+4, vList)
+	mem.WriteUint32Le(mapPtr+8, 0)  // htPtr (lazily built on insert)
+	mem.WriteUint32Le(mapPtr+12, 0) // htCap
 	return mapPtr
 }
 

@@ -3,8 +3,15 @@ package main
 import (
 	"encoding/binary"
 	"errors"
+	"image"
 	"math"
 	"strings"
+	"sync"
+
+	"golang.org/x/image/font"
+	"golang.org/x/image/font/gofont/gomono"
+	"golang.org/x/image/font/opentype"
+	"golang.org/x/image/math/fixed"
 )
 
 type rgba struct {
@@ -405,10 +412,95 @@ func (c *Canvas) StrokeTriangle(x1, y1, x2, y2, x3, y3, stroke float64, col rgba
 	c.DrawLine(x3, y3, x1, y1, stroke, col)
 }
 
+var (
+	canvasFontOnce  sync.Once
+	canvasFont      *opentype.Font
+	canvasFaceMu    sync.Mutex
+	canvasFaceCache = map[int]font.Face{}
+)
+
+func getCanvasFontFace(size float64) font.Face {
+	canvasFontOnce.Do(func() {
+		f, err := opentype.Parse(gomono.TTF)
+		if err == nil {
+			canvasFont = f
+		}
+	})
+	if canvasFont == nil {
+		return nil
+	}
+	key := int(math.Round(size * 2))
+	if key < 2 {
+		key = 2
+	}
+	canvasFaceMu.Lock()
+	defer canvasFaceMu.Unlock()
+	if f, ok := canvasFaceCache[key]; ok {
+		return f
+	}
+	face, err := opentype.NewFace(canvasFont, &opentype.FaceOptions{
+		Size:    float64(key) / 2.0,
+		DPI:     72,
+		Hinting: font.HintingFull,
+	})
+	if err != nil {
+		return nil
+	}
+	canvasFaceCache[key] = face
+	return face
+}
+
 func (c *Canvas) DrawLabel(x, y, size float64, text string, col rgba) {
 	if size <= 0 || text == "" || col.A == 0 {
 		return
 	}
+	if face := getCanvasFontFace(size); face != nil {
+		metrics := face.Metrics()
+		baselineY := y + float64(metrics.Ascent)/64.0
+		dot := fixed.Point26_6{
+			X: fixed.I(int(math.Round(x))),
+			Y: fixed.I(int(math.Round(baselineY))),
+		}
+		prevR := rune(-1)
+		for _, r := range text {
+			if prevR >= 0 {
+				dot.X += face.Kern(prevR, r)
+			}
+			dr, mask, maskp, adv, ok := face.Glyph(dot, r)
+			if ok && mask != nil {
+				for py := dr.Min.Y; py < dr.Max.Y; py++ {
+					if py < 0 || py >= c.Height {
+						continue
+					}
+					my := maskp.Y + (py - dr.Min.Y)
+					for px := dr.Min.X; px < dr.Max.X; px++ {
+						if px < 0 || px >= c.Width {
+							continue
+						}
+						mx := maskp.X + (px - dr.Min.X)
+						var a uint32
+						switch m := mask.(type) {
+						case *image.Alpha:
+							a = uint32(m.AlphaAt(mx, my).A)
+						default:
+							_, _, _, ma := mask.At(mx, my).RGBA()
+							a = ma >> 8
+						}
+						if a == 0 {
+							continue
+						}
+						outA := uint8((uint32(col.A)*a + 127) / 255)
+						c.blendPixel(px, py, rgba{R: col.R, G: col.G, B: col.B, A: outA})
+					}
+				}
+			}
+			dot.X += adv
+			prevR = r
+		}
+		c.dirty = true
+		return
+	}
+	// Fallback bitmap renderer if opentype font fails to parse.
 	scale := size / fontCellH
 	advance := size * (fontCellW / fontCellH)
 	topY := y + fontPadTop*scale

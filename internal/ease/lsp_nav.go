@@ -17,7 +17,7 @@ var builtinDocs = buildBuiltinDocs()
 
 var stdModuleDocs = map[string]string{
 	"network": "Standard `network` module: HTTP client (`network:request`, `network:fetch`, `network:send`) and `inbox`-driven HTTP/TCP servers (`network:serve_http`, `network:reply_text`, `network:reply_json`, `network:serve_tcp`, `network:tcp_send`).",
-	"screen":  "Standard `screen` module: 2D window & event loop (`screen.screen`, `screen.scene`, `screen:open`, `screen:present`).",
+	"screen":  "Standard `screen` module: 2D window & event loop (`screen.Screen`, `screen.Scene`, `screen:open`, `screen:present`).",
 	"random":  "Standard `random` module: goroutine-safe randomness (`random:roll`, `random:pick`, `random:shuffle`).",
 	"synth":   "Standard `synth` module: retro chiptune waveform synthesizer (`synth.melody`, `synth.wave_kind`, `synth:play`).",
 	"system":  "Standard `system` module: CLI arguments (`system.arguments`), environment (`system.environment`), subprocesses (`system:run`, `system.command`), file removal (`system:remove`), and termination (`system:exit`).",
@@ -987,7 +987,7 @@ func lspInferModuleCallType(ex *CallExpr, sc *lspScopeInfo) string {
 		return ""
 	}
 	if imp.Name == "screen" && (ex.Callee == "show" || ex.Callee == "present") {
-		return ex.Module + ".frame_state"
+		return ex.Module + ".FrameState"
 	}
 	if imp.Name == "system" && ex.Callee == "run" {
 		return ex.Module + ".process_report"

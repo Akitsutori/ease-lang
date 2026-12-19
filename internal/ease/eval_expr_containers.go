@@ -111,8 +111,8 @@ func (ev *Evaluator) evalGridDim(dimExpr Expr, axis string, line, col int, env *
 	if err != nil {
 		return 0, err
 	}
-	if dim < 1 || dim > maxListSize {
-		return 0, newError("RuntimeError", line, col, ev.source, fmt.Sprintf("Grid %s dimension %d must be >= 1 and <= %d", axis, dim, maxListSize), "Grid dimensions must be >= 1 and total cells <= 1000000.")
+	if dim < 1 || dim > maxGridCells {
+		return 0, newError("RuntimeError", line, col, ev.source, fmt.Sprintf("Grid %s dimension %d must be >= 1 and <= %d", axis, dim, maxGridCells), fmt.Sprintf("Grid dimensions must be >= 1 and total cells <= %d.", maxGridCells))
 	}
 	return dim, nil
 }
@@ -127,7 +127,7 @@ func (ev *Evaluator) evalGridExpr(e *GridExpr, env *Env) (Value, error) {
 		return nil, err
 	}
 	if dimErr := gridDimsError(xDim, yDim); dimErr != nil {
-		return nil, newError("RuntimeError", e.Line, e.Col, ev.source, dimErr.Error(), "Grid dimensions must be >= 1 and total cells <= 1000000.")
+		return nil, newError("RuntimeError", e.Line, e.Col, ev.source, dimErr.Error(), fmt.Sprintf("Grid dimensions must be >= 1 and total cells <= %d.", maxGridCells))
 	}
 	if len(e.Rows) > 0 {
 		if len(e.Rows) != yDim || len(e.Rows[0]) != xDim {
@@ -177,7 +177,7 @@ func (ev *Evaluator) evalGridExpr(e *GridExpr, env *Env) (Value, error) {
 	}
 	gv, err := NewGridFill(e.ElemType, xDim, yDim, fillVal)
 	if err != nil {
-		return nil, newError("RuntimeError", e.Line, e.Col, ev.source, err.Error(), "Grid dimensions must be >= 1 and total cells <= 1000000.")
+		return nil, newError("RuntimeError", e.Line, e.Col, ev.source, err.Error(), fmt.Sprintf("Grid dimensions must be >= 1 and total cells <= %d.", maxGridCells))
 	}
 	return gv, nil
 }

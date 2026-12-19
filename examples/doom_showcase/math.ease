@@ -1,0 +1,57 @@
+# Pure-Ease math primitives (no external math stdlib required)
+
+def PI      = 3.141592653589793
+def HALF_PI = 1.5707963267948966
+def TWO_PI  = 6.283185307179586
+
+to clamp v lo hi returns number
+    if v < lo -> lo
+    if v > hi -> hi
+    -> v
+end
+
+to wrap_angle a returns number
+    cur = a
+    loop
+        if cur <= PI -> stop
+        cur = cur - TWO_PI
+    end
+    loop
+        if cur >= (0 - PI) -> stop
+        cur = cur + TWO_PI
+    end
+    -> cur
+end
+
+to sin_approx a returns number
+    x = wrap_angle a
+    x2 = x * x
+    t1 = x
+    t2 = t1 * x2 / 6
+    t3 = t2 * x2 / 20
+    t4 = t3 * x2 / 42
+    t5 = t4 * x2 / 72
+    -> t1 - t2 + t3 - t4 + t5
+end
+
+to cos_approx a returns number
+    -> sin_approx (a + HALF_PI)
+end
+
+to sqrt_approx v returns number
+    if v <= 0 -> 0
+    r = v
+    if r < 1
+        r = 1
+    end
+    loop over range 1 8
+        r = (r + v / r) * 0.5
+    end
+    -> r
+end
+
+to dist_sq ax ay bx by returns number
+    dx = bx - ax
+    dy = by - ay
+    -> dx * dx + dy * dy
+end

@@ -121,9 +121,12 @@ func (wc *wasmCompiler) emitIdentExpr(c *wasmCodeBuf, ex *IdentExpr, targetType 
 		c.call(fi.fnIdx)
 		return nil
 	}
-	if targetType.kind == wkNum {
+	switch targetType.wasmStorageType() {
+	case wasmF64:
 		c.f64Const(0)
-	} else {
+	case wasmI32:
+		c.i32Const(0)
+	default:
 		c.i64Const(0)
 	}
 	return nil

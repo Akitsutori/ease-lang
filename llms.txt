@@ -83,7 +83,7 @@ g = grid 2 2 of number with
   3, 4
 end
 
-sc = screen.scene with
+sc = screen.Scene with
   background = bg
   boxes = sequence box
 end
@@ -159,7 +159,7 @@ nxt = loop over g -> next_cell g it
 Single-line `with` & scalars (WITH commas, NO `end`; wrap only after `,`). ALL record constructions — including module records (`screen.*`, `system.command`) — require `with` fields (NEVER `<Rec> a b`). Parenthesize `sequence ...` in `with`:
 ```ease
 cmd = system.command with program = prog, args = args_list
-sc = screen.scene with background = bg, boxes = (sequence box), circles = (sequence circle)
+sc = screen.Scene with background = bg, boxes = (sequence box), circles = (sequence circle)
 r2 = existing with a = 1
 xs2 = update recs [where <cond>] with f = v
 ```
@@ -212,11 +212,11 @@ Modules (`<mod>:<fn>`, `<mod>.<Type>`; records use `with`):
 `random`: `roll low high`, `pick seq`, `shuffle seq`.
 `text`: `encoding_kind` (`"utf-8"|"utf-16le"|"utf-16be"|"unknown"`), `detect bytes`, `decode bytes enc`, `recover bytes enc marker`, `extract src pat`.
 `network`: `http_request` (`method`, `path`, `body`, `headers`), `http_response` (`status`, `headers`, `body`, `error`), `network` (`url`, `timeout`, `encoding`: `"utf-8"`/`"auto"`/IANA, `headers`; lowercase keys), `request client req` -> `http_response`, `serve_http port inbox` -> port, `fetch client path`, `send client path body`, `reply_text req status body`, `reply_json req status bound_map`, `serve_tcp port inbox`, `tcp_send conn data`.
-`screen`: `screen.screen` (`width`, `height`, `title`, `fps`), `screen.box` (`x`, `y`, `width`, `height`, `color`), `screen.circle` (`x`, `y`, `size`, `color`), `screen.line` (`x1`, `y1`, `x2`, `y2`, `color`), `screen.triangle` (`x1`, `y1`, `x2`, `y2`, `x3`, `y3`, `color`), `screen.label` (`content`, `x`, `y`, `size`, `color`), `screen.shape`, `screen.scene` (`background`, `boxes`, `circles`, `lines`, `triangles`, `labels`, `shapes`), `screen.event`, `screen.frame_state` (`status`), `screen:draw win item_or_seq`, `screen:clear win color`, `screen:show win`.
+`screen`: `screen.Screen` (`width`, `height`, `title`, `fps`), `screen.Box` (`x`, `y`, `width`, `height`, `color`), `screen.Circle` (`x`, `y`, `size`, `color`), `screen.Line` (`x1`, `y1`, `x2`, `y2`, `color`), `screen.Triangle` (`x1`, `y1`, `x2`, `y2`, `x3`, `y3`, `color`), `screen.Label` (`content`, `x`, `y`, `size`, `color`), `screen.Shape`, `screen.Scene` (`background`, `boxes`, `circles`, `lines`, `triangles`, `labels`, `shapes`), `screen.Event`, `screen.FrameState` (`status`), `screen:draw win item_or_seq`, `screen:clear win color`, `screen:show win`.
 `screen:open` is void; close via `close events` (no `screen:close`); `st.status` is `"open"` or `"closed"`.
 ```ease
-win = screen.screen with width = 320, height = 200, title = title_text, fps = 60
-events = inbox of screen.event
+win = screen.Screen with width = 320, height = 200, title = title_text, fps = 60
+events = inbox of screen.Event
 screen:open win events
 st = screen:present win scene
 close events

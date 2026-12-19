@@ -429,7 +429,7 @@ func (v *typeValidator) checkScreenDrawCall(ex *CallExpr) error {
 			base = base[dot+1:]
 		}
 		switch base {
-		case "box", "circle", "line", "triangle", "label", "shape", "drawable":
+		case "Box", "Circle", "Line", "Triangle", "Label", "Shape", "Drawable":
 			return true
 		}
 		return false
@@ -442,7 +442,7 @@ func (v *typeValidator) checkScreenDrawCall(ex *CallExpr) error {
 			ex.Col,
 			v.source,
 			fmt.Sprintf("screen:draw requires a screen drawable or list of drawables, got %s", dSt.exactBaseType),
-			"Draw a screen.box, circle, line, triangle, label, or a list of them.",
+			"Draw a screen.Box, circle, line, triangle, label, or a list of them.",
 		)
 	}
 	if dSt.exactRecord != "" && !isDrawableName(dSt.exactRecord) {
@@ -452,7 +452,7 @@ func (v *typeValidator) checkScreenDrawCall(ex *CallExpr) error {
 			ex.Col,
 			v.source,
 			fmt.Sprintf("screen:draw cannot draw record %q", dSt.exactRecord),
-			"Draw a screen.box, circle, line, triangle, or label.",
+			"Draw a screen.Box, circle, line, triangle, or label.",
 		)
 	}
 	if dSt.listElemType != "" && !isDrawableName(dSt.listElemType) {
@@ -462,7 +462,7 @@ func (v *typeValidator) checkScreenDrawCall(ex *CallExpr) error {
 			ex.Col,
 			v.source,
 			fmt.Sprintf("screen:draw requires a list of drawables, got list of %s", dSt.listElemType),
-			"Pass a list of screen.box, circle, line, triangle, label, or screen.drawable.",
+			"Pass a list of screen.Box, circle, line, triangle, label, or screen.Drawable.",
 		)
 	}
 	return nil
@@ -1031,7 +1031,7 @@ func (v *typeValidator) inferModuleCallTypeState(ex *CallExpr) varTypeState {
 		}
 	case "screen":
 		if ex.Callee == "show" || ex.Callee == "present" {
-			return varTypeState{exactRecord: ex.Module + ".frame_state"}
+			return varTypeState{exactRecord: ex.Module + ".FrameState"}
 		}
 	case "network":
 		if ex.Callee == "request" {
@@ -1091,7 +1091,7 @@ func (v *typeValidator) inferBuiltinCallTypeState(ex *CallExpr) varTypeState {
 	case "sys_clock", "size", "count", "floor", "round", "abs", "min", "max", "sum", "avg", "rand_roll":
 		return varTypeState{exactNonRecord: true, exactBaseType: "number"}
 	case "screen_present", "screen_show":
-		return varTypeState{exactRecord: "frame_state"}
+		return varTypeState{exactRecord: "FrameState"}
 	case "http_call":
 		return varTypeState{exactRecord: "http_response"}
 	case "range":

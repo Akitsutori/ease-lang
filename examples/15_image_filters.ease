@@ -33,9 +33,9 @@ def canvas_x  = 48
 def canvas_y  = 96
 
 def gray_ramp = sequence "#020617", "#0f172a", "#1e293b", "#334155", "#475569", "#64748b", "#94a3b8", "#cbd5e1", "#e2e8f0", "#f8fafc"
-def hud_panel = screen.box with x = 24, y = 16, width = 552, height = 64, color = "#1e293b", style = "solid"
-def hud_frame = screen.box with x = 24, y = 16, width = 552, height = 64, color = "#38bdf8", style = "outline", stroke = 2
-def img_frame = screen.box with x = 46, y = 94, width = 508, height = 364, color = "#475569", style = "outline", stroke = 2
+def hud_panel = screen.Box with x = 24, y = 16, width = 552, height = 64, color = "#1e293b", style = "solid"
+def hud_frame = screen.Box with x = 24, y = 16, width = 552, height = 64, color = "#38bdf8", style = "outline", stroke = 2
+def img_frame = screen.Box with x = 46, y = 94, width = 508, height = 364, color = "#475569", style = "outline", stroke = 2
 
 to clamp_byte v returns number
     -> min 255 (max 0 (round v))
@@ -121,7 +121,7 @@ to draw_studio win img st
 
     # Nur sichtbare Pixel in Zeichen-Boxen projizieren:
     cells = filter img where it.value >= 0
-    tiles = loop over cells -> screen.box with
+    tiles = loop over cells -> screen.Box with
         x      = canvas_x + ((it.x - 1) * tile_size)
         y      = canvas_y + ((it.y - 1) * tile_size)
         width  = tile_size - 1
@@ -135,7 +135,7 @@ to draw_studio win img st
     screen:draw win hud_frame
     screen:draw win img_frame
     screen:draw win tiles
-    screen:draw win (sequence of screen.label with
+    screen:draw win (sequence of screen.Label with
         x = 40, y = 26, content = mode_title st.mode, size = 17, color = "#38bdf8"
         x = 40, y = 52, content = "AVG LUM: {mean_lum}   HIGHLIGHTS (>=200): {bright_px}   [{st.flow}]", size = 14, color = "#cbd5e1"
         x = 24, y = 472, content = "Keys: [1] Orig  [2] Contrast  [3] Invert  [4] Blur  [5] Edges  [Space] Pause  [Esc] Quit", size = 12, color = "#94a3b8"
@@ -143,7 +143,7 @@ to draw_studio win img st
 end
 
 to run_studio
-    win = screen.screen with width = 600, height = 505, title = "Ease 2D SIMD & Image Filter Lab", fps = 30
+    win = screen.Screen with width = 600, height = 505, title = "Ease 2D SIMD & Image Filter Lab", fps = 30
     st = StudioState with mode = "original", flow = "running", phase = 0
     prev_keys = sequence of text
 

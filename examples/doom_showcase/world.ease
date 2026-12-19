@@ -1,0 +1,188 @@
+import "./math.ease" as m
+import "./types.ease" as t
+
+# 20 x 16 Level Layout:
+#   0 = open floor
+#   1 = stone wall
+#   2 = crimson brick wall
+#   3 = tech panel wall
+#   4 = hazard amber pillar
+#   5 = locked cyan tech door (requires keycard!)
+#   6 = secret push-wall (press E nearby to reveal hidden Relic chamber!)
+
+def MAP_W = 20
+def MAP_H = 16
+
+to build_map returns grid of number
+    g = grid 20 16 of number with
+        1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1
+        1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 1
+        1, 0, 0, 0, 0, 6, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 1
+        1, 0, 0, 0, 0, 1, 0, 0, 4, 0, 0, 5, 0, 0, 2, 2, 0, 0, 0, 1
+        1, 1, 1, 0, 1, 1, 0, 0, 0, 0, 0, 3, 0, 0, 2, 0, 0, 0, 0, 1
+        1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 4, 0, 1
+        1, 0, 0, 2, 0, 0, 0, 2, 0, 0, 0, 3, 3, 3, 0, 0, 0, 0, 0, 1
+        1, 0, 0, 2, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1
+        1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 0, 0, 0, 0, 2, 0, 0, 0, 1
+        1, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 1
+        1, 0, 4, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 1
+        1, 0, 0, 0, 0, 0, 0, 0, 2, 2, 0, 0, 0, 3, 0, 0, 0, 4, 0, 1
+        1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1
+        1, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0, 1
+        1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1
+        1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1
+    end
+    -> g
+end
+
+to init_enemies returns sequence of t.Enemy
+    -> sequence of t.Enemy with
+        kind = "imp",       x = 9.5,  y = 5.5,  hp = 2, max_hp = 2, alive = 1, atk_cd = 60, hit_glow = 0
+        kind = "imp",       x = 6.5,  y = 12.5, hp = 2, max_hp = 2, alive = 1, atk_cd = 90, hit_glow = 0
+        kind = "cacodemon", x = 15.5, y = 10.5, hp = 4, max_hp = 4, alive = 1, atk_cd = 75, hit_glow = 0
+        kind = "imp",       x = 16.5, y = 6.5,  hp = 2, max_hp = 2, alive = 1, atk_cd = 80, hit_glow = 0
+        kind = "baron",     x = 17.5, y = 2.5,  hp = 7, max_hp = 7, alive = 1, atk_cd = 55, hit_glow = 0
+    end
+end
+
+to init_pickups returns sequence of t.Pickup
+    -> sequence of t.Pickup with
+        kind = "relic",   x = 2.5,  y = 2.0,  taken = 0
+        kind = "medkit",  x = 3.5,  y = 2.5,  taken = 0
+        kind = "ammo",    x = 1.8,  y = 1.8,  taken = 0
+        kind = "keycard", x = 17.5, y = 13.5, taken = 0
+        kind = "medkit",  x = 10.5, y = 13.5, taken = 0
+        kind = "ammo",    x = 6.5,  y = 7.5,  taken = 0
+        kind = "ammo",    x = 14.5, y = 5.5,  taken = 0
+    end
+end
+
+to new_state t0 returns t.GameState
+    -> t.GameState with
+        px            = 2.5
+        py            = 5.5
+        angle         = 0.0
+        pitch         = 0
+        hp            = 100
+        ammo          = 30
+        kills         = 0
+        has_key       = 0
+        door_open     = 0
+        secret_open   = 0
+        secrets_found = 0
+        flash         = 0
+        hurt_flash    = 0
+        secret_flash  = 0
+        recoil        = 0
+        cooldown      = 0
+        walk_phase    = 0
+        music_on      = 0
+        last_mx       = -1
+        last_my       = -1
+        prompt        = ""
+        phase         = "playing"
+        fps           = 0
+        fps_frames    = 0
+        fps_t0        = t0
+        tick          = 0
+    end
+end
+
+to map_at world x y returns number
+    ix = (floor x) + 1
+    iy = (floor y) + 1
+    if ix < 1 or ix > MAP_W or iy < 1 or iy > MAP_H -> 1
+    -> get world ix iy or 1
+end
+
+to can_walk world x y returns number
+    r = 0.24
+    if (map_at world (x - r) (y - r)) > 0 -> 0
+    if (map_at world (x + r) (y - r)) > 0 -> 0
+    if (map_at world (x - r) (y + r)) > 0 -> 0
+    if (map_at world (x + r) (y + r)) > 0 -> 0
+    -> 1
+end
+
+to enemies_alive enemies returns number
+    n = 0
+    loop over enemies
+        if it.alive is 1
+            n = n + 1
+        end
+    end
+    -> n
+end
+
+# DDA Raycaster returning perpendicular distance, material, side, and fractional wall_x (0..1)
+to cast_ray world ox oy dir_x dir_y returns t.RayHit
+    map_x = floor ox
+    map_y = floor oy
+
+    dx = abs dir_x
+    dy = abs dir_y
+    ddx = 1000000
+    ddy = 1000000
+    if dx > 0.00001
+        ddx = 1 / dx
+    end
+    if dy > 0.00001
+        ddy = 1 / dy
+    end
+
+    step_x = 1
+    side_dist_x = (map_x + 1 - ox) * ddx
+    if dir_x < 0
+        step_x = -1
+        side_dist_x = (ox - map_x) * ddx
+    end
+
+    step_y = 1
+    side_dist_y = (map_y + 1 - oy) * ddy
+    if dir_y < 0
+        step_y = -1
+        side_dist_y = (oy - map_y) * ddy
+    end
+
+    hit = 0
+    side = 0
+    mat = 1
+    steps = 0
+    loop
+        if hit > 0 or steps >= 48 -> stop
+        if side_dist_x < side_dist_y
+            side_dist_x = side_dist_x + ddx
+            map_x = map_x + step_x
+            side = 0
+        else
+            side_dist_y = side_dist_y + ddy
+            map_y = map_y + step_y
+            side = 1
+        end
+        gx = map_x + 1
+        gy = map_y + 1
+        if gx < 1 or gx > MAP_W or gy < 1 or gy > MAP_H
+            hit = 1
+            mat = 1
+        else
+            cell = get world gx gy or 1
+            if cell > 0
+                hit = 1
+                mat = cell
+            end
+        end
+        steps = steps + 1
+    end
+
+    dist = side_dist_y - ddy
+    wall_x = ox + dist * dir_x
+    if side is 0
+        dist = side_dist_x - ddx
+        wall_x = oy + dist * dir_y
+    end
+    wall_x = wall_x - (floor wall_x)
+    if dist < 0.05
+        dist = 0.05
+    end
+    -> t.RayHit with dist = dist, mat = mat, side = side, wall_x = wall_x
+end

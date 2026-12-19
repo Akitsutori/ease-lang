@@ -26,8 +26,8 @@ func gridDimsError(w, h int) error {
 	if w < 1 || h < 1 {
 		return fmt.Errorf("grid width and height must be >= 1, got %dx%d", w, h)
 	}
-	if w > maxListSize/h {
-		return fmt.Errorf("grid of %dx%d exceeds the maximum of %d cells", w, h, maxListSize)
+	if w > maxGridCells/h {
+		return fmt.Errorf("grid of %dx%d exceeds the maximum of %d cells", w, h, maxGridCells)
 	}
 	return nil
 }

@@ -95,7 +95,7 @@ start
 		},
 		{
 			name:   "media screen:open",
-			src:    "import screen\nto start\n    ev = inbox of screen.event\n    w = screen.screen with width = 100, height = 100, fps = 60\n    screen:open w ev\nend\nstart\n",
+			src:    "import screen\nto start\n    ev = inbox of screen.Event\n    w = screen.Screen with width = 100, height = 100, fps = 60\n    screen:open w ev\nend\nstart\n",
 			policy: StrictSandboxPolicy(),
 			want:   "capability media denied",
 		},

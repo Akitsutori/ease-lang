@@ -202,17 +202,16 @@ func TestCanvasBinaryPresentAndDrawShape(t *testing.T) {
 
 	// Verify umlauts & em-dash rendered non-background pixels in label area.
 	bg := resolveColor("midnight")
-	cream := resolveColor("cream")
 	lit := 0
 	for y := 90; y < 105; y++ {
 		for x := 10; x < 70; x++ {
-			if c.pixelAt(x, y) == cream {
+			if c.pixelAt(x, y) != bg {
 				lit++
 			}
 		}
 	}
 	if lit < 15 {
-		t.Errorf("expected umlaut+em-dash label to light >=15 cream pixels, got %d (bg=%+v)", lit, bg)
+		t.Errorf("expected umlaut+em-dash label to light >=15 non-bg pixels, got %d (bg=%+v)", lit, bg)
 	}
 
 	// Verify DrawShape immediate-mode path too.
@@ -257,8 +256,8 @@ func TestCanvasResizeClampsAndHostAskLimits(t *testing.T) {
 		t.Fatalf("expected canvas pixels <= %d, got %d", maxCanvasPixels, c.Width*c.Height)
 	}
 
-	if maxWasmMemoryPages != 4096 {
-		t.Fatalf("expected maxWasmMemoryPages=4096, got %d", maxWasmMemoryPages)
+	if maxWasmMemoryPages != 32768 {
+		t.Fatalf("expected maxWasmMemoryPages=32768, got %d", maxWasmMemoryPages)
 	}
 
 	med := strings.Repeat("b", 9*1024) + "\n"

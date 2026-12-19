@@ -1,0 +1,203 @@
+import synth
+
+# Layered Polyphonic 8-Bit Audio Engine
+# Overlays multiple concurrent synth voices (square + triangle + sine)
+# via `spawn synth:play` for rich retro harmonics & non-blocking playback.
+
+# --- Shotgun / Plasma Blast (3 layered voices) ---
+def shot_sub = synth.melody with
+    notes  = split "A1/32 E1/16" " "
+    bpm    = 240
+    wave   = "square"
+    volume = 55
+    repeat = "once"
+end
+
+def shot_body = synth.melody with
+    notes  = split "D3/32 G2/32 C2/16" " "
+    bpm    = 240
+    wave   = "triangle"
+    volume = 48
+    repeat = "once"
+end
+
+def shot_zap = synth.melody with
+    notes  = split "E5/32 A4/32 D4/32" " "
+    bpm    = 280
+    wave   = "sine"
+    volume = 35
+    repeat = "once"
+end
+
+# --- Enemy Hit Crunch (2 layered voices) ---
+def hit_hi = synth.melody with
+    notes  = split "F4/32 C4/16" " "
+    bpm    = 220
+    wave   = "square"
+    volume = 40
+    repeat = "once"
+end
+
+def hit_lo = synth.melody with
+    notes  = split "B2/32 F2/16" " "
+    bpm    = 220
+    wave   = "triangle"
+    volume = 50
+    repeat = "once"
+end
+
+# --- Enemy Death / Explosion (3 layered descending voices) ---
+def kill_top = synth.melody with
+    notes  = split "E4/32 C4/32 G3/16 E3/8" " "
+    bpm    = 200
+    wave   = "square"
+    volume = 45
+    repeat = "once"
+end
+
+def kill_mid = synth.melody with
+    notes  = split "B3/32 G3/32 D3/16 A2/8" " "
+    bpm    = 200
+    wave   = "triangle"
+    volume = 50
+    repeat = "once"
+end
+
+def kill_sub = synth.melody with
+    notes  = split "E2/16 C2/16 A1/8" " "
+    bpm    = 190
+    wave   = "square"
+    volume = 40
+    repeat = "once"
+end
+
+# --- Pickup Shimmer (2 harmonized voices) ---
+def pickup_lead = synth.melody with
+    notes  = split "C5/32 E5/32 G5/32 C6/16" " "
+    bpm    = 210
+    wave   = "square"
+    volume = 32
+    repeat = "once"
+end
+
+def pickup_bell = synth.melody with
+    notes  = split "G5/32 B5/32 D6/32 G6/16" " "
+    bpm    = 210
+    wave   = "sine"
+    volume = 30
+    repeat = "once"
+end
+
+# --- Secret Discovery Fanfare (2 harmonized voices) ---
+def secret_lead = synth.melody with
+    notes  = split "G4/16 C5/16 E5/16 G5/8" " "
+    bpm    = 160
+    wave   = "square"
+    volume = 45
+    repeat = "once"
+end
+
+def secret_harm = synth.melody with
+    notes  = split "E4/16 G4/16 C5/16 E5/8" " "
+    bpm    = 160
+    wave   = "sine"
+    volume = 42
+    repeat = "once"
+end
+
+# --- Door Rumble ---
+def door_low = synth.melody with
+    notes  = split "C2/16 D2/16 E2/16 G2/8" " "
+    bpm    = 140
+    wave   = "triangle"
+    volume = 60
+    repeat = "once"
+end
+
+def door_click = synth.melody with
+    notes  = split "A4/32 REST/16 E5/16" " "
+    bpm    = 180
+    wave   = "square"
+    volume = 32
+    repeat = "once"
+end
+
+# --- Player Hurt Impact ---
+def hurt_sub = synth.melody with
+    notes  = split "F2/32 C2/16 G1/16" " "
+    bpm    = 200
+    wave   = "square"
+    volume = 55
+    repeat = "once"
+end
+
+def hurt_mid = synth.melody with
+    notes  = split "A3/32 D3/16" " "
+    bpm    = 200
+    wave   = "triangle"
+    volume = 40
+    repeat = "once"
+end
+
+# --- 2-Voice E1M1-Inspired Chiptune Loop ---
+def music_bass = synth.melody with
+    notes  = split "E2/8 E2/8 E3/8 E2/8 E2/8 D3/8 E2/8 E2/8 C3/8 E2/8 E2/8 B2/8 E2/8 A2/8 B2/8 G2/8" " "
+    bpm    = 200
+    wave   = "square"
+    volume = 18
+    repeat = "forever"
+end
+
+def music_harmony = synth.melody with
+    notes  = split "E3/4 REST/4 D3/4 REST/4 C3/4 REST/4 B2/4 A2/8 B2/8" " "
+    bpm    = 200
+    wave   = "triangle"
+    volume = 22
+    repeat = "forever"
+end
+
+to play_shot
+    spawn synth:play shot_sub
+    spawn synth:play shot_body
+    spawn synth:play shot_zap
+end
+
+to play_hit
+    spawn synth:play hit_hi
+    spawn synth:play hit_lo
+end
+
+to play_kill
+    spawn synth:play kill_top
+    spawn synth:play kill_mid
+    spawn synth:play kill_sub
+end
+
+to play_pickup
+    spawn synth:play pickup_lead
+    spawn synth:play pickup_bell
+end
+
+to play_secret
+    spawn synth:play secret_lead
+    spawn synth:play secret_harm
+end
+
+to play_door
+    spawn synth:play door_low
+    spawn synth:play door_click
+end
+
+to play_hurt
+    spawn synth:play hurt_sub
+    spawn synth:play hurt_mid
+end
+
+to start_music
+    spawn synth:play music_bass
+    spawn synth:play music_harmony
+end
+
+to stop_music
+    synth:stop
+end
