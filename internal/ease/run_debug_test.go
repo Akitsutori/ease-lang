@@ -3,6 +3,7 @@ package ease
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"net"
 	"strings"
 	"testing"
@@ -260,5 +261,41 @@ main
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatalf("program did not close after :input close")
+	}
+}
+
+func TestRunDebugServerEmitsFullEventSet(t *testing.T) {
+	srv, err := StartRunDebugServer("events_test.ease", 0, true)
+	if err != nil {
+		t.Fatalf("StartRunDebugServer: %v", err)
+	}
+	defer srv.Close()
+
+	ib := newInboxValue("screen.Event")
+	srv.inputQueue = []debugInputEvent{
+		{Keys: []string{"w"}, HasMouseDn: true, MouseDown: 1, MouseDX: 12, WheelY: -1, Remaining: 1},
+		{HasMouseDn: true, MouseDown: 0, Remaining: 1},
+		{Close: true, Remaining: 1},
+	}
+	srv.NextHeadlessFrameState(ib)
+	srv.NextHeadlessFrameState(ib)
+	srv.NextHeadlessFrameState(ib)
+
+	seen := map[string]bool{}
+	for {
+		val, ok, err := ib.Recv(context.Background())
+		if !ok || err != nil {
+			break
+		}
+		if rec, isRec := val.(*RecordValue); isRec {
+			if k, isStr := rec.Fields["kind"].(string); isStr {
+				seen[k] = true
+			}
+		}
+	}
+	for _, want := range []string{"key", "key_down", "key_up", "click", "mouse_down", "mouse_up", "move", "wheel", "close"} {
+		if !seen[want] {
+			t.Fatalf("missing event kind %q (got %v)", want, seen)
+		}
 	}
 }

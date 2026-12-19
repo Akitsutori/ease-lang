@@ -421,10 +421,35 @@ func (g *screenGame) Update() error {
 		for _, k := range inpututil.AppendJustPressedKeys(nil) {
 			if name := ebitenKeyName(k); name != "" {
 				g.emitEvent("key", name, mx, my)
+				g.emitEvent("key_down", name, mx, my)
 			}
 		}
-		if inpututil.IsMouseButtonJustPressed(ebiten.MouseButtonLeft) {
-			g.emitEvent("click", "left", mx, my)
+		for _, k := range inpututil.AppendJustReleasedKeys(nil) {
+			if name := ebitenKeyName(k); name != "" {
+				g.emitEvent("key_up", name, mx, my)
+			}
+		}
+		mouseButtons := []struct {
+			btn  ebiten.MouseButton
+			name string
+		}{
+			{ebiten.MouseButtonLeft, "left"},
+			{ebiten.MouseButtonRight, "right"},
+			{ebiten.MouseButtonMiddle, "middle"},
+		}
+		for _, mb := range mouseButtons {
+			if inpututil.IsMouseButtonJustPressed(mb.btn) {
+				if mb.btn == ebiten.MouseButtonLeft {
+					g.emitEvent("click", mb.name, mx, my)
+				}
+				g.emitEvent("mouse_down", mb.name, mx, my)
+			}
+			if inpututil.IsMouseButtonJustReleased(mb.btn) {
+				g.emitEvent("mouse_up", mb.name, mx, my)
+			}
+		}
+		if wx != 0 || wy != 0 {
+			g.emitEvent("wheel", "", int(math.Round(wx)), int(math.Round(wy)))
 		}
 		if g.hasCursor && (mx != g.lastMX || my != g.lastMY) {
 			g.emitEvent("move", "", mx, my)

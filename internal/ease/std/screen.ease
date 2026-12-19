@@ -5,7 +5,7 @@
 
 def FpsMode      = number > 0 | "unlimited"
 def CursorMode   = "normal" | "locked"
-def EventKind    = "close" | "key" | "click" | "move" | "wheel"
+def EventKind    = "close" | "key" | "key_down" | "key_up" | "click" | "mouse_down" | "mouse_up" | "move" | "wheel"
 def DrawStyle    = "solid" | "outline"
 def WindowStatus = "open" | "closed"
 

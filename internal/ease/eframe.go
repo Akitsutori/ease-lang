@@ -8,6 +8,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -274,37 +275,27 @@ func encodeRLE(tokens []string, pal map[string]string) string {
 		return ""
 	}
 	var b strings.Builder
-	cur := pal[tokens[0]]
-	run := 1
-	for i := 1; i < len(tokens); i++ {
-		id := pal[tokens[i]]
-		if id == cur {
-			run++
-			continue
-		}
+	emit := func(id string, run int) {
 		if b.Len() > 0 {
 			b.WriteByte(' ')
 		}
-		if run == 1 {
-			b.WriteString(cur)
-		} else {
-			b.WriteString(cur)
+		b.WriteString(id)
+		if run > 1 {
 			b.WriteByte('*')
 			b.WriteString(strconv.Itoa(run))
 		}
-		cur = id
-		run = 1
 	}
-	if b.Len() > 0 {
-		b.WriteByte(' ')
+	cur, run := pal[tokens[0]], 1
+	for _, tk := range tokens[1:] {
+		if id := pal[tk]; id == cur {
+			run++
+			continue
+		} else {
+			emit(cur, run)
+			cur, run = id, 1
+		}
 	}
-	if run == 1 {
-		b.WriteString(cur)
-	} else {
-		b.WriteString(cur)
-		b.WriteByte('*')
-		b.WriteString(strconv.Itoa(run))
-	}
+	emit(cur, run)
 	return b.String()
 }
 
@@ -329,6 +320,46 @@ func assignPalette(counts map[string]int) ([]string, map[string]string) {
 	return entries, pal
 }
 
+type indexedRow struct {
+	y      int
+	tokens []string
+}
+
+func writePaletteAndRows(out *strings.Builder, rows []indexedRow, collapseRepeats bool) {
+	if len(rows) == 0 {
+		return
+	}
+	counts := make(map[string]int)
+	for _, r := range rows {
+		for _, tk := range r.tokens {
+			counts[tk]++
+		}
+	}
+	entries, pal := assignPalette(counts)
+	out.WriteString("P ")
+	out.WriteString(strings.Join(entries, " "))
+	out.WriteByte('\n')
+
+	prevEnc, repeat := "", 0
+	flush := func() {
+		if repeat > 0 {
+			fmt.Fprintf(out, "\"=%d\n", repeat)
+			repeat = 0
+		}
+	}
+	for i, r := range rows {
+		enc := encodeRLE(r.tokens, pal)
+		if collapseRepeats && i > 0 && enc == prevEnc {
+			repeat++
+			continue
+		}
+		flush()
+		fmt.Fprintf(out, "y%d: %s\n", r.y, enc)
+		prevEnc = enc
+	}
+	flush()
+}
+
 func encodeEFrame(snap, prev *debugFrameSnapshot, opts eframeOptions) string {
 	if snap == nil {
 		return "EFRAME none\nEND"
@@ -349,9 +380,8 @@ func encodeEFrame(snap, prev *debugFrameSnapshot, opts eframeOptions) string {
 	bgPct, diffPct, zMin, zMax, nanCount, hasDepth := computeFrameMetrics(snap, prev)
 
 	if snap.Width <= 0 || snap.Height <= 0 {
-		fmt.Fprintf(&out, "EFRAME 0x0 frame=%d mode=%s (no pixel buffer)\n", snap.Frame, mode)
-		out.WriteString(formatSceneSummary(&snap.Scene))
-		out.WriteString("\nEND")
+		fmt.Fprintf(&out, "EFRAME 0x0 frame=%d mode=%s (no pixel buffer)\n%s\nEND",
+			snap.Frame, mode, formatSceneSummary(&snap.Scene))
 		return out.String()
 	}
 
@@ -371,79 +401,24 @@ func encodeEFrame(snap, prev *debugFrameSnapshot, opts eframeOptions) string {
 
 	if mode == "diff" && prev != nil && prev.Width == snap.Width && prev.Height == snap.Height {
 		pf := sampleSnapshot(prev, opts)
-		counts := make(map[string]int)
-		changedRows := make([]struct {
-			y   int
-			cur []string
-		}, 0)
+		var changed []indexedRow
 		for y := 0; y < sf.h; y++ {
 			curTok := buildRowTokens(sf, y, tokenMode)
-			prevTok := buildRowTokens(pf, y, tokenMode)
-			same := true
-			for x := 0; x < len(curTok); x++ {
-				if curTok[x] != prevTok[x] {
-					same = false
-					break
-				}
-			}
-			if same {
-				continue
-			}
-			for _, tk := range curTok {
-				counts[tk]++
-			}
-			changedRows = append(changedRows, struct {
-				y   int
-				cur []string
-			}{y: y, cur: curTok})
-		}
-		fmt.Fprintf(&out, "DIFF base=%d cur=%d changed_rows=%d/%d\n", prev.Frame, snap.Frame, len(changedRows), sf.h)
-		if len(changedRows) > 0 {
-			entries, pal := assignPalette(counts)
-			out.WriteString("P ")
-			out.WriteString(strings.Join(entries, " "))
-			out.WriteByte('\n')
-			for _, r := range changedRows {
-				fmt.Fprintf(&out, "y%d: %s\n", r.y, encodeRLE(r.cur, pal))
+			if !slices.Equal(curTok, buildRowTokens(pf, y, tokenMode)) {
+				changed = append(changed, indexedRow{y: y, tokens: curTok})
 			}
 		}
+		fmt.Fprintf(&out, "DIFF base=%d cur=%d changed_rows=%d/%d\n", prev.Frame, snap.Frame, len(changed), sf.h)
+		writePaletteAndRows(&out, changed, false)
 		out.WriteString("END")
 		return out.String()
 	}
 
-	counts := make(map[string]int)
-	rows := make([][]string, sf.h)
+	rows := make([]indexedRow, sf.h)
 	for y := 0; y < sf.h; y++ {
-		rt := buildRowTokens(sf, y, tokenMode)
-		rows[y] = rt
-		for _, tk := range rt {
-			counts[tk]++
-		}
+		rows[y] = indexedRow{y: y, tokens: buildRowTokens(sf, y, tokenMode)}
 	}
-	entries, pal := assignPalette(counts)
-	out.WriteString("P ")
-	out.WriteString(strings.Join(entries, " "))
-	out.WriteByte('\n')
-
-	prevEnc := ""
-	repeat := 0
-	flushRepeat := func() {
-		if repeat > 0 {
-			fmt.Fprintf(&out, "\"=%d\n", repeat)
-			repeat = 0
-		}
-	}
-	for y := 0; y < sf.h; y++ {
-		enc := encodeRLE(rows[y], pal)
-		if y > 0 && enc == prevEnc {
-			repeat++
-			continue
-		}
-		flushRepeat()
-		fmt.Fprintf(&out, "y%d: %s\n", y, enc)
-		prevEnc = enc
-	}
-	flushRepeat()
+	writePaletteAndRows(&out, rows, true)
 	out.WriteString("END")
 	return out.String()
 }

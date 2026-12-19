@@ -98,6 +98,7 @@ type RunDebugServer struct {
 	virtualMX    int
 	virtualMY    int
 	virtualMDn   int
+	lastKeys     map[string]bool
 	aborted      bool
 	programDone  bool
 }
@@ -213,11 +214,106 @@ func (s *RunDebugServer) RecordAndWaitFrame(sc screenScene) {
 	s.mu.Unlock()
 }
 
+func (s *RunDebugServer) applyQueuedInputLocked(st screenFrameState, events *InboxValue, overlay bool) screenFrameState {
+	prevMX, prevMY, prevMDn := s.virtualMX, s.virtualMY, s.virtualMDn
+	if len(s.inputQueue) > 0 {
+		ev := s.inputQueue[0]
+		if ev.Close {
+			st.Status = "closed"
+			s.inputQueue = s.inputQueue[1:]
+			if events != nil {
+				events.TryPut(newScreenEventRecord("close", "", prevMX, prevMY))
+				events.Close()
+			}
+			return st
+		}
+		if ev.Key != "" {
+			st.Key = ev.Key
+		}
+		if len(ev.Keys) > 0 {
+			if overlay {
+				st.Keys = append(st.Keys, ev.Keys...)
+			} else {
+				st.Keys = append([]string(nil), ev.Keys...)
+			}
+			if st.Key == "" {
+				st.Key = ev.Keys[0]
+			}
+		} else if ev.Key != "" {
+			if overlay {
+				st.Keys = append(st.Keys, ev.Key)
+			} else {
+				st.Keys = []string{ev.Key}
+			}
+		}
+		if ev.HasMouseX {
+			s.virtualMX = ev.MouseX
+		}
+		if ev.HasMouseY {
+			s.virtualMY = ev.MouseY
+		}
+		s.virtualMX += ev.MouseDX
+		s.virtualMY += ev.MouseDY
+		if ev.HasMouseDn {
+			s.virtualMDn = ev.MouseDown
+		}
+		if !overlay || ev.HasMouseX || ev.MouseDX != 0 {
+			st.MouseX = s.virtualMX
+		}
+		if !overlay || ev.HasMouseY || ev.MouseDY != 0 {
+			st.MouseY = s.virtualMY
+		}
+		if !overlay || ev.HasMouseDn {
+			st.MouseDown = s.virtualMDn
+		}
+		if !overlay || ev.WheelX != 0 {
+			st.WheelX = ev.WheelX
+		}
+		if !overlay || ev.WheelY != 0 {
+			st.WheelY = ev.WheelY
+		}
+		ev.Remaining--
+		if ev.Remaining <= 0 {
+			s.inputQueue = s.inputQueue[1:]
+		} else {
+			s.inputQueue[0] = ev
+		}
+	}
+	if events != nil {
+		curKeys := make(map[string]bool, len(st.Keys))
+		for _, k := range st.Keys {
+			curKeys[k] = true
+			if !s.lastKeys[k] {
+				events.TryPut(newScreenEventRecord("key", k, st.MouseX, st.MouseY))
+				events.TryPut(newScreenEventRecord("key_down", k, st.MouseX, st.MouseY))
+			}
+		}
+		for k := range s.lastKeys {
+			if !curKeys[k] {
+				events.TryPut(newScreenEventRecord("key_up", k, st.MouseX, st.MouseY))
+			}
+		}
+		s.lastKeys = curKeys
+		if st.MouseDown == 1 && prevMDn == 0 {
+			events.TryPut(newScreenEventRecord("click", "left", st.MouseX, st.MouseY))
+			events.TryPut(newScreenEventRecord("mouse_down", "left", st.MouseX, st.MouseY))
+		} else if st.MouseDown == 0 && prevMDn == 1 {
+			events.TryPut(newScreenEventRecord("mouse_up", "left", st.MouseX, st.MouseY))
+		}
+		if st.MouseX != prevMX || st.MouseY != prevMY {
+			events.TryPut(newScreenEventRecord("move", "", st.MouseX, st.MouseY))
+		}
+		if st.WheelX != 0 || st.WheelY != 0 {
+			events.TryPut(newScreenEventRecord("wheel", "", int(st.WheelX), int(st.WheelY)))
+		}
+	}
+	return st
+}
+
 // NextHeadlessFrameState builds the next synthetic FrameState from the input queue.
 func (s *RunDebugServer) NextHeadlessFrameState(events *InboxValue) screenFrameState {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-
 	if s.aborted {
 		return screenFrameState{Status: "closed", Keys: []string{}}
 	}
@@ -228,67 +324,7 @@ func (s *RunDebugServer) NextHeadlessFrameState(events *InboxValue) screenFrameS
 		MouseY:    s.virtualMY,
 		MouseDown: s.virtualMDn,
 	}
-	if len(s.inputQueue) == 0 {
-		return st
-	}
-	ev := s.inputQueue[0]
-	if ev.Close {
-		st.Status = "closed"
-		s.inputQueue = s.inputQueue[1:]
-		if events != nil {
-			events.TryPut(newScreenEventRecord("close", "", 0, 0))
-			events.Close()
-		}
-		return st
-	}
-	if ev.Key != "" {
-		st.Key = ev.Key
-	}
-	if len(ev.Keys) > 0 {
-		st.Keys = append([]string(nil), ev.Keys...)
-		if st.Key == "" {
-			st.Key = ev.Keys[0]
-		}
-	} else if ev.Key != "" {
-		st.Keys = []string{ev.Key}
-	}
-	if ev.HasMouseX {
-		s.virtualMX = ev.MouseX
-	}
-	if ev.HasMouseY {
-		s.virtualMY = ev.MouseY
-	}
-	if ev.MouseDX != 0 {
-		s.virtualMX += ev.MouseDX
-	}
-	if ev.MouseDY != 0 {
-		s.virtualMY += ev.MouseDY
-	}
-	if ev.HasMouseDn {
-		s.virtualMDn = ev.MouseDown
-	}
-	st.MouseX = s.virtualMX
-	st.MouseY = s.virtualMY
-	st.MouseDown = s.virtualMDn
-	st.WheelX = ev.WheelX
-	st.WheelY = ev.WheelY
-
-	if events != nil {
-		if st.Key != "" {
-			events.TryPut(newScreenEventRecord("key", st.Key, st.MouseX, st.MouseY))
-		}
-		if ev.HasMouseDn && ev.MouseDown == 1 {
-			events.TryPut(newScreenEventRecord("click", "left", st.MouseX, st.MouseY))
-		}
-	}
-
-	ev.Remaining--
-	if ev.Remaining <= 0 {
-		s.inputQueue = s.inputQueue[1:]
-	} else {
-		s.inputQueue[0] = ev
-	}
-	return st
+	return s.applyQueuedInputLocked(st, events, false)
 }
 
 // OverlayInput overlays queued synthetic input (if any) on top of a live window FrameState.
@@ -298,59 +334,7 @@ func (s *RunDebugServer) OverlayInput(st screenFrameState) screenFrameState {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if len(s.inputQueue) == 0 {
-		return st
-	}
-	ev := s.inputQueue[0]
-	if ev.Close {
-		st.Status = "closed"
-		s.inputQueue = s.inputQueue[1:]
-		return st
-	}
-	if ev.Key != "" {
-		st.Key = ev.Key
-	}
-	if len(ev.Keys) > 0 {
-		st.Keys = append(st.Keys, ev.Keys...)
-		if st.Key == "" {
-			st.Key = ev.Keys[0]
-		}
-	} else if ev.Key != "" {
-		st.Keys = append(st.Keys, ev.Key)
-	}
-	if ev.HasMouseX {
-		st.MouseX = ev.MouseX
-		s.virtualMX = ev.MouseX
-	}
-	if ev.HasMouseY {
-		st.MouseY = ev.MouseY
-		s.virtualMY = ev.MouseY
-	}
-	if ev.MouseDX != 0 {
-		s.virtualMX += ev.MouseDX
-		st.MouseX = s.virtualMX
-	}
-	if ev.MouseDY != 0 {
-		s.virtualMY += ev.MouseDY
-		st.MouseY = s.virtualMY
-	}
-	if ev.HasMouseDn {
-		st.MouseDown = ev.MouseDown
-		s.virtualMDn = ev.MouseDown
-	}
-	if ev.WheelX != 0 {
-		st.WheelX = ev.WheelX
-	}
-	if ev.WheelY != 0 {
-		st.WheelY = ev.WheelY
-	}
-	ev.Remaining--
-	if ev.Remaining <= 0 {
-		s.inputQueue = s.inputQueue[1:]
-	} else {
-		s.inputQueue[0] = ev
-	}
-	return st
+	return s.applyQueuedInputLocked(st, nil, true)
 }
 
 func (s *RunDebugServer) acceptLoop() {
