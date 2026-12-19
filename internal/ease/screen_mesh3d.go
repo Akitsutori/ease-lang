@@ -56,6 +56,30 @@ func readMeshVec3(rec *RecordValue, field string) meshVec3 {
 	return meshVec3{}
 }
 
+func clipTriNearPlane(a, b, c meshVec3, nearZ float64) []meshVec3 {
+	in := [3]meshVec3{a, b, c}
+	out := make([]meshVec3, 0, 4)
+	prev := in[2]
+	prevIn := prev.z >= nearZ
+	for _, cur := range in {
+		curIn := cur.z >= nearZ
+		if curIn != prevIn {
+			t := (nearZ - prev.z) / (cur.z - prev.z)
+			out = append(out, meshVec3{
+				x: prev.x + (cur.x-prev.x)*t,
+				y: prev.y + (cur.y-prev.y)*t,
+				z: nearZ,
+			})
+		}
+		if curIn {
+			out = append(out, cur)
+		}
+		prev = cur
+		prevIn = curIn
+	}
+	return out
+}
+
 func worldToCamera(p, camPos meshVec3, cy, sy, cp, sp, cr, sr float64) meshVec3 {
 	dx := p.x - camPos.x
 	dy := p.y - camPos.y
@@ -84,7 +108,7 @@ func (ev *Evaluator) execScreenRaster(args []Value, line, col int) error {
 	if !ok1 || !ok2 || !ok3 {
 		return newError("RuntimeError", line, col, ev.source, "screen:raster requires (Screen, Mesh3D, Camera3D) records", "")
 	}
-	if ev.headlessScreen {
+	if ev.headlessScreen && ev.rt.runDebug == nil {
 		return nil
 	}
 
@@ -159,24 +183,11 @@ func (ev *Evaluator) execScreenRaster(args []Value, line, col int) error {
 			ca := worldToCamera(a, camPos, cy, sy, cp, sp, cr, sr)
 			cb := worldToCamera(b, camPos, cy, sy, cp, sp, cr, sr)
 			cc := worldToCamera(c, camPos, cy, sy, cp, sp, cr, sr)
-			if ca.z <= nearZ || cb.z <= nearZ || cc.z <= nearZ {
+			if ca.z < nearZ && cb.z < nearZ && cc.z < nearZ {
 				return true
 			}
 
-			// Screen projection
-			ax := float64(fbW)*0.5 + (ca.x/ca.z)*focal
-			ay := float64(fbH)*0.5 - (ca.y/ca.z)*focal
-			bx := float64(fbW)*0.5 + (cb.x/cb.z)*focal
-			by := float64(fbH)*0.5 - (cb.y/cb.z)*focal
-			cx := float64(fbW)*0.5 + (cc.x/cc.z)*focal
-			cyS := float64(fbH)*0.5 - (cc.y/cc.z)*focal
-
-			area := (bx-ax)*(cyS-ay) - (by-ay)*(cx-ax)
-			if math.Abs(area) < 1e-4 {
-				return true
-			}
-
-			// Base albedo + flat normal lighting
+			// Base albedo + flat normal lighting (computed in world space before clipping)
 			baseR, baseG, baseB := 0.85, 0.85, 0.85
 			if cs, ok := tr.Fields["color"].(string); ok {
 				clr := parseColor(cs)
@@ -207,52 +218,75 @@ func (ev *Evaluator) execScreenRaster(args []Value, line, col int) error {
 				}
 			}
 
-			minX := max(0, int(math.Floor(math.Min(ax, math.Min(bx, cx)))))
-			maxX := min(fbW-1, int(math.Ceil(math.Max(ax, math.Max(bx, cx)))))
-			minY := max(0, int(math.Floor(math.Min(ay, math.Min(by, cyS)))))
-			maxY := min(fbH-1, int(math.Ceil(math.Max(ay, math.Max(by, cyS)))))
+			poly := clipTriNearPlane(ca, cb, cc, nearZ)
+			if len(poly) < 3 {
+				return true
+			}
 
-			invArea := 1.0 / area
-			invZa, invZb, invZc := 1.0/ca.z, 1.0/cb.z, 1.0/cc.z
+			const edgeEps = -1e-4
+			for ti := 1; ti+1 < len(poly); ti++ {
+				va, vb, vc := poly[0], poly[ti], poly[ti+1]
 
-			for py := minY; py <= maxY; py++ {
-				fy := float64(py) + 0.5
-				for px := minX; px <= maxX; px++ {
-					fx := float64(px) + 0.5
-					w0 := ((bx-fx)*(cyS-fy) - (by-fy)*(cx-fx)) * invArea
-					w1 := ((cx-fx)*(ay-fy) - (cyS-fy)*(ax-fx)) * invArea
-					w2 := 1.0 - w0 - w1
-					if w0 < 0 || w1 < 0 || w2 < 0 {
-						continue
+				// Screen projection
+				ax := float64(fbW)*0.5 + (va.x/va.z)*focal
+				ay := float64(fbH)*0.5 - (va.y/va.z)*focal
+				bx := float64(fbW)*0.5 + (vb.x/vb.z)*focal
+				by := float64(fbH)*0.5 - (vb.y/vb.z)*focal
+				cx := float64(fbW)*0.5 + (vc.x/vc.z)*focal
+				cyS := float64(fbH)*0.5 - (vc.y/vc.z)*focal
+
+				area := (bx-ax)*(cyS-ay) - (by-ay)*(cx-ax)
+				if math.Abs(area) < 1e-4 {
+					continue
+				}
+
+				minX := max(0, int(math.Floor(math.Min(ax, math.Min(bx, cx)))))
+				maxX := min(fbW-1, int(math.Ceil(math.Max(ax, math.Max(bx, cx)))))
+				minY := max(0, int(math.Floor(math.Min(ay, math.Min(by, cyS)))))
+				maxY := min(fbH-1, int(math.Ceil(math.Max(ay, math.Max(by, cyS)))))
+
+				invArea := 1.0 / area
+				invZa, invZb, invZc := 1.0/va.z, 1.0/vb.z, 1.0/vc.z
+
+				for py := minY; py <= maxY; py++ {
+					fy := float64(py) + 0.5
+					for px := minX; px <= maxX; px++ {
+						fx := float64(px) + 0.5
+						w0 := ((bx-fx)*(cyS-fy) - (by-fy)*(cx-fx)) * invArea
+						w1 := ((cx-fx)*(ay-fy) - (cyS-fy)*(ax-fx)) * invArea
+						w2 := 1.0 - w0 - w1
+						if w0 < edgeEps || w1 < edgeEps || w2 < edgeEps {
+							continue
+						}
+						invZ := w0*invZa + w1*invZb + w2*invZc
+						if invZ <= 0 {
+							continue
+						}
+						z := 1.0 / invZ
+						idx := py*fbW + px
+						if z >= zbuf[idx] {
+							continue
+						}
+						zbuf[idx] = z
+						fog := math.Exp(-z * 0.055)
+						rr := 0.04*(1-fog) + (baseR*litR)*fog
+						gg := 0.055*(1-fog) + (baseG*litG)*fog
+						bb := 0.095*(1-fog) + (baseB*litB)*fog
+						if rr > 1 {
+							rr = 1
+						}
+						if gg > 1 {
+							gg = 1
+						}
+						if bb > 1 {
+							bb = 1
+						}
+						pi := idx * 4
+						pix[pi] = byte(rr * 255)
+						pix[pi+1] = byte(gg * 255)
+						pix[pi+2] = byte(bb * 255)
+						pix[pi+3] = 255
 					}
-					invZ := w0*invZa + w1*invZb + w2*invZc
-					if invZ <= 0 {
-						continue
-					}
-					z := 1.0 / invZ
-					idx := py*fbW + px
-					if z >= zbuf[idx] {
-						continue
-					}
-					zbuf[idx] = z
-					fog := math.Exp(-z * 0.055)
-					rr := 0.04*(1-fog) + (baseR*litR)*fog
-					gg := 0.055*(1-fog) + (baseG*litG)*fog
-					bb := 0.095*(1-fog) + (baseB*litB)*fog
-					if rr > 1 {
-						rr = 1
-					}
-					if gg > 1 {
-						gg = 1
-					}
-					if bb > 1 {
-						bb = 1
-					}
-					pi := idx * 4
-					pix[pi] = byte(rr * 255)
-					pix[pi+1] = byte(gg * 255)
-					pix[pi+2] = byte(bb * 255)
-					pix[pi+3] = 255
 				}
 			}
 			return true
@@ -264,8 +298,8 @@ func (ev *Evaluator) execScreenRaster(args []Value, line, col int) error {
 		ev.rt.pendingScene = screenScene{Background: "#0a0e18"}
 		ev.rt.hasPendingScene = true
 	}
-	ev.rt.pendingScene.Blit = &screenBlit{Width: fbW, Height: fbH, Pixels: pix}
-	if ev.rt.activeScreen == nil {
+	ev.rt.pendingScene.Blit = &screenBlit{Width: fbW, Height: fbH, Pixels: pix, Depth: zbuf}
+	if !ev.headlessScreen && ev.rt.activeScreen == nil {
 		ev.rt.activeScreen = startScreenSession(parseScreenConfig(winRec), ev.rt.screenEvents)
 	}
 	ev.rt.screenMu.Unlock()

@@ -338,14 +338,11 @@ to build_lights st returns sequence of screen.Light3D
     lights = append lights (screen.Light3D with position = (pt -6 2.5 -1.0), color = "#f59e0b", intensity = 1.1)
     lights = append lights (screen.Light3D with position = (pt 6 4.5 8.5), color = "#22d3ee", intensity = 1.2)
     lights = append lights (screen.Light3D with position = (pt 0 3.0 -6.0), color = "#ef4444", intensity = 0.85)
-    if st.flash > 0
-        lights = append lights (screen.Light3D with position = (pt st.px st.py st.pz), color = "#fde047", intensity = 3.2)
-    end
     -> lights
 end
 
 to run_arena
-    win = screen.Screen with width = WIN_W, height = WIN_H, title = "ARENA 3D — Real Stairs, Multi-Floor, 720 Look (Ease)", fps = "unlimited", cursor = "locked"
+    win = screen.Screen with width = WIN_W, height = WIN_H, title = "ARENA 3D — Real Stairs, Multi-Floor, 720 Look (Ease)", fps = 60, cursor = "locked"
     static_tris = build_static_arena
     targets = init_targets
     st = new_state (system:clock)
@@ -366,13 +363,18 @@ to run_arena
         screen:clear win "#0a0e18"
         screen:raster win mesh cam
 
-        # Crisp 2D Crosshair & HUD overlay
+        # Crisp 2D Crosshair & HUD overlay (briefly pulses yellow on shot instead of strobing the whole 3D scene!)
         cx = round (WIN_W * 0.5)
         cy = round (WIN_H * 0.5)
-        screen:draw win (screen.Box with x = cx - 9, y = cy - 1, width = 6, height = 2, color = "#4ade80", style = "solid")
-        screen:draw win (screen.Box with x = cx + 3, y = cy - 1, width = 6, height = 2, color = "#4ade80", style = "solid")
-        screen:draw win (screen.Box with x = cx - 1, y = cy - 9, width = 2, height = 6, color = "#4ade80", style = "solid")
-        screen:draw win (screen.Box with x = cx - 1, y = cy + 3, width = 2, height = 6, color = "#4ade80", style = "solid")
+        xh_col = "#4ade80"
+        if st.flash > 0
+            xh_col = "#fde047"
+            screen:draw win (screen.Box with x = cx - 3, y = cy - 3, width = 6, height = 6, color = "#fde047", style = "solid")
+        end
+        screen:draw win (screen.Box with x = cx - 9, y = cy - 1, width = 6, height = 2, color = xh_col, style = "solid")
+        screen:draw win (screen.Box with x = cx + 3, y = cy - 1, width = 6, height = 2, color = xh_col, style = "solid")
+        screen:draw win (screen.Box with x = cx - 1, y = cy - 9, width = 2, height = 6, color = xh_col, style = "solid")
+        screen:draw win (screen.Box with x = cx - 1, y = cy + 3, width = 2, height = 6, color = xh_col, style = "solid")
 
         left = targets_alive targets
         screen:draw win (screen.Box with x = 0, y = 0, width = WIN_W, height = 44, color = "#090d16", style = "solid")
@@ -398,15 +400,15 @@ to run_arena
             if st.last_mx >= 0
                 mdx = frame.mouse_x - st.last_mx
                 mdy = frame.mouse_y - st.last_my
-                n_yaw = n_yaw + mdx * 0.0045
-                n_pitch = n_pitch - mdy * 0.0045
+                n_yaw = n_yaw + mdx * 0.0022
+                n_pitch = n_pitch - mdy * 0.0022
             end
 
             fwd_x = sin_approx n_yaw
             fwd_z = cos_approx n_yaw
             right_x = cos_approx n_yaw
             right_z = 0 - (sin_approx n_yaw)
-            spd = 0.16
+            spd = 0.075
 
             n_px = st.px
             n_pz = st.pz
@@ -478,7 +480,7 @@ to run_arena
                 if after < before
                     n_score = n_score + (before - after) * 100
                 end
-                n_flash = 4
+                n_flash = 3
                 n_cd = 10
             end
 

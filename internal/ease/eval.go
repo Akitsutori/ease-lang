@@ -654,6 +654,7 @@ type EvalOptions struct {
 	Args               []string
 	Env                []string
 	Debug              *DebugController
+	RunDebug           *RunDebugServer
 	Now                func() time.Time
 	Clock              func() float64
 	StepTTY            *bool
@@ -708,7 +709,15 @@ func evalProgramWithEvalOptions(source string, filePath string, opts EvalOptions
 	if err != nil {
 		return nil, err
 	}
-	ev := newEvaluatorWithPolicy(source, prog, opts.In, opts.Out, opts.Args, opts.Env, filePath, opts.Debug, opts.Policy)
+	debugCtrl := opts.Debug
+	if debugCtrl == nil && opts.RunDebug != nil {
+		debugCtrl = opts.RunDebug.Controller()
+	}
+	ev := newEvaluatorWithPolicy(source, prog, opts.In, opts.Out, opts.Args, opts.Env, filePath, debugCtrl, opts.Policy)
+	if opts.RunDebug != nil {
+		ev.rt.runDebug = opts.RunDebug
+		defer opts.RunDebug.MarkDone()
+	}
 	ev.nowFunc = opts.Now
 	ev.clockFunc = opts.Clock
 	ev.stepTTY = opts.StepTTY
@@ -724,10 +733,10 @@ func evalProgramWithEvalOptions(source string, filePath string, opts EvalOptions
 			ev.stepTotal++
 		}
 	}
-	if opts.Debug != nil {
-		opts.Debug.setProgramContext(prog, source, ev)
-		opts.Debug.PushFrame("<main>", filePath, 1, 1, ev.global)
-		defer opts.Debug.PopFrame()
+	if debugCtrl != nil {
+		debugCtrl.setProgramContext(prog, source, ev)
+		debugCtrl.PushFrame("<main>", filePath, 1, 1, ev.global)
+		defer debugCtrl.PopFrame()
 	}
 	defer ev.Close()
 	ev.SetHeadlessScreen(opts.Headless)

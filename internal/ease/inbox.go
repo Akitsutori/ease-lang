@@ -307,6 +307,7 @@ type runtimeLifecycle struct {
 	screenFrameCount int
 	pendingScene     screenScene
 	hasPendingScene  bool
+	runDebug         *RunDebugServer
 	bgmMu            sync.Mutex
 	bgmCancel        context.CancelFunc
 }

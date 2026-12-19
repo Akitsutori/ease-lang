@@ -154,6 +154,7 @@ type screenBlit struct {
 	Width  int
 	Height int
 	Pixels []byte
+	Depth  []float64
 }
 
 type screenScene struct {
@@ -1009,7 +1010,14 @@ func (ev *Evaluator) execScreenPresent(args []Value, line, col int) (Value, erro
 		ev.rt.screenFrameCount++
 		frame := ev.rt.screenFrameCount
 		events := ev.rt.screenEvents
+		dbg := ev.rt.runDebug
 		ev.rt.screenMu.Unlock()
+
+		if dbg != nil {
+			sc := recordToScreenScene(sceneRec)
+			dbg.RecordAndWaitFrame(sc)
+			return frameStateToRecordValue(dbg.NextHeadlessFrameState(events)), nil
+		}
 
 		if events == nil {
 			// Legacy headless simulation for scenes without an event inbox.
@@ -1052,9 +1060,15 @@ func (ev *Evaluator) execScreenPresent(args []Value, line, col int) (Value, erro
 		sess = startScreenSession(cfg, ev.rt.screenEvents)
 		ev.rt.activeScreen = sess
 	}
+	dbg := ev.rt.runDebug
 	ev.rt.screenMu.Unlock()
 
-	st := sess.present(recordToScreenScene(sceneRec))
+	sc := recordToScreenScene(sceneRec)
+	st := sess.present(sc)
+	if dbg != nil {
+		dbg.RecordAndWaitFrame(sc)
+		st = dbg.OverlayInput(st)
+	}
 	if st.Keys == nil {
 		st.Keys = []string{}
 	}
@@ -1193,7 +1207,7 @@ func (ev *Evaluator) execScreenBlit(args []Value, line, col int) error {
 	if !ok || gv == nil {
 		return newError("RuntimeError", line, col, ev.source, "screen:blit requires a grid of packed RGB numbers as second argument", "")
 	}
-	if ev.headlessScreen {
+	if ev.headlessScreen && ev.rt.runDebug == nil {
 		return nil
 	}
 	w, h := gv.Width, gv.Height
@@ -1219,7 +1233,7 @@ func (ev *Evaluator) execScreenBlit(args []Value, line, col int) error {
 		ev.rt.hasPendingScene = true
 	}
 	ev.rt.pendingScene.Blit = &screenBlit{Width: w, Height: h, Pixels: pix}
-	if ev.rt.activeScreen == nil {
+	if !ev.headlessScreen && ev.rt.activeScreen == nil {
 		ev.rt.activeScreen = startScreenSession(parseScreenConfig(winRec), ev.rt.screenEvents)
 	}
 	ev.rt.screenMu.Unlock()
@@ -1237,9 +1251,19 @@ func (ev *Evaluator) execScreenShow(args []Value, line, col int) (Value, error) 
 		ev.rt.screenFrameCount++
 		frame := ev.rt.screenFrameCount
 		events := ev.rt.screenEvents
+		sc := ev.rt.pendingScene
+		if !ev.rt.hasPendingScene {
+			sc = screenScene{Background: "#000000"}
+		}
+		dbg := ev.rt.runDebug
 		ev.rt.pendingScene = screenScene{Background: "#000000"}
 		ev.rt.hasPendingScene = false
 		ev.rt.screenMu.Unlock()
+
+		if dbg != nil {
+			dbg.RecordAndWaitFrame(sc)
+			return frameStateToRecordValue(dbg.NextHeadlessFrameState(events)), nil
+		}
 
 		if events != nil && (events.IsClosed() || ev.rt.isAborted()) {
 			return frameStateToRecordValue(screenFrameState{Status: "closed", Keys: []string{}}), nil
@@ -1274,11 +1298,16 @@ func (ev *Evaluator) execScreenShow(args []Value, line, col int) (Value, error) 
 	if !ev.rt.hasPendingScene {
 		sc = screenScene{Background: "#000000"}
 	}
+	dbg := ev.rt.runDebug
 	ev.rt.pendingScene = screenScene{Background: "#000000"}
 	ev.rt.hasPendingScene = false
 	ev.rt.screenMu.Unlock()
 
 	st := sess.present(sc)
+	if dbg != nil {
+		dbg.RecordAndWaitFrame(sc)
+		st = dbg.OverlayInput(st)
+	}
 	if st.Keys == nil {
 		st.Keys = []string{}
 	}

@@ -360,9 +360,14 @@ func cmdRunWithWriters(args []string, out, errOut io.Writer) int {
 	ciMode := false
 	traceMode := false
 	jsonMode := false
+	headlessMode := false
+	debugEnabled := false
+	debugPort := 7889
+	debugPortExplicit := false
 	var progArgs []string
 	afterDashDash := false
-	for _, a := range args {
+	for i := 0; i < len(args); i++ {
+		a := args[i]
 		if afterDashDash {
 			progArgs = append(progArgs, a)
 			continue
@@ -374,20 +379,50 @@ func cmdRunWithWriters(args []string, out, errOut io.Writer) int {
 		switch a {
 		case "--ci":
 			ciMode = true
+		case "--headless":
+			headlessMode = true
+		case "--debug", "-d":
+			debugEnabled = true
+		case "--debug-port":
+			if i+1 >= len(args) {
+				fmt.Fprintln(errOut, "Missing value after --debug-port")
+				return 2
+			}
+			i++
+			dp, err := strconv.Atoi(args[i])
+			if err != nil || dp < 0 || dp > 65535 {
+				fmt.Fprintf(errOut, "Invalid --debug-port value %q (must be 0..65535)\n", args[i])
+				return 2
+			}
+			debugEnabled = true
+			debugPort = dp
+			debugPortExplicit = true
 		case "--trace", "-v":
 			traceMode = true
 		case "--json":
 			jsonMode = true
 		default:
-			if file == "" && !strings.HasPrefix(a, "-") {
+			if after, ok := strings.CutPrefix(a, "--debug-port="); ok {
+				dp, err := strconv.Atoi(after)
+				if err != nil || dp < 0 || dp > 65535 {
+					fmt.Fprintf(errOut, "Invalid --debug-port value %q (must be 0..65535)\n", after)
+					return 2
+				}
+				debugEnabled = true
+				debugPort = dp
+				debugPortExplicit = true
+			} else if file == "" && !strings.HasPrefix(a, "-") {
 				file = a
 			} else if file != "" {
 				progArgs = append(progArgs, a)
 			}
 		}
 	}
+	if debugEnabled && !debugPortExplicit {
+		debugPort = 7889
+	}
 	if file == "" {
-		fmt.Fprintln(errOut, "Usage: ease run <file.ease> [--json] [--ci] [--trace] [-- args...]")
+		fmt.Fprintln(errOut, "Usage: ease run <file.ease> [--json] [--ci] [--headless] [--debug] [--debug-port <n>] [--trace] [-- args...]")
 		return 2
 	}
 
@@ -420,27 +455,56 @@ func cmdRunWithWriters(args []string, out, errOut io.Writer) int {
 	if traceMode {
 		traceOut = errOut
 	}
+	var runDbg *ease.RunDebugServer
+	if debugEnabled {
+		var dbgErr error
+		runDbg, dbgErr = ease.StartRunDebugServer(file, debugPort, headlessMode || ciMode)
+		if dbgErr != nil {
+			if jsonMode {
+				writeJSON(out, jsonErrorResponse{OK: false, File: file, Error: toJSONError(dbgErr)})
+			} else {
+				fmt.Fprintf(errOut, "Failed to start debug server: %v\n", dbgErr)
+			}
+			return 1
+		}
+		defer runDbg.Close()
+		if !jsonMode {
+			fmt.Fprintf(errOut, "debug socket: %s (loopback opt-in)\n", runDbg.Addr())
+			fmt.Fprintf(errOut, "debug auth:   :auth %s\n", runDbg.Token())
+		}
+	}
+
 	var stepResults []ease.StepOutcome
 	var errEval error
 	if ciMode {
+		inR := io.Reader(strings.NewReader(""))
+		if runDbg != nil {
+			inR = runDbg.StdinReader()
+		}
 		_, errEval = ease.EvalProgramWithOptions(string(src), file, ease.EvalOptions{
-			In:                 strings.NewReader(""),
+			In:                 inR,
 			Out:                out,
 			Trace:              traceOut,
 			Headless:           true,
 			Args:               nil,
+			RunDebug:           runDbg,
 			SuppressStepOutput: jsonMode,
 			StepResults:        &stepResults,
 			Policy:             policy,
 		})
 	} else {
+		inR := io.Reader(os.Stdin)
+		if runDbg != nil {
+			inR = runDbg.StdinReader()
+		}
 		_, errEval = ease.EvalProgramWithOptions(string(src), file, ease.EvalOptions{
-			In:                 os.Stdin,
+			In:                 inR,
 			Out:                out,
 			Trace:              traceOut,
-			Headless:           false,
+			Headless:           headlessMode,
 			Args:               progArgs,
 			Env:                os.Environ(),
+			RunDebug:           runDbg,
 			SuppressStepOutput: jsonMode,
 			StepResults:        &stepResults,
 			Policy:             policy,
@@ -1082,8 +1146,8 @@ func printUsage() {
 	fmt.Println("Ease Programming Language CLI")
 	fmt.Println("")
 	fmt.Println("Usage:")
-	fmt.Println("  ease run <file.ease> [--json] [--ci] [--trace] [--sandbox] [--allow-*]")
-	fmt.Println("                                                       Run an Ease program (with optional sandbox/capability flags)")
+	fmt.Println("  ease run <file.ease> [--json] [--ci] [--headless] [--debug] [--debug-port <n>] [--trace] [--sandbox] [--allow-*]")
+	fmt.Println("                                                       Run an Ease program (with optional debug/EFRAME/input port)")
 	fmt.Println("  ease serve <file.ease> [--port <n>] [--watch] [--debug] [--debug-port <n>] [--json]")
 	fmt.Println("                                                       Run a persistent service with hot-reload and opt-in loopback debug port")
 	fmt.Println("  ease check <file.ease> [--json]                      Parse and type-check without executing")
