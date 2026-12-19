@@ -158,6 +158,12 @@ to blit target pixels
     screen_blit target pixels
 end
 
+# Rasterizes a generic 3D triangle mesh with per-pixel Z-buffer, unrestricted
+# yaw/pitch/roll camera, point lighting, and distance fog into the frame buffer.
+to raster target mesh camera
+    screen_raster target mesh camera
+end
+
 # Flushes the current frame buffer to the window and returns a typed `screen.FrameState`.
 to show target returns FrameState
     -> screen_show target

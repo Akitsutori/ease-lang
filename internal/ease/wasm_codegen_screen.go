@@ -5,7 +5,7 @@ func (wc *wasmCompiler) tryCompileScreenApp(initFn, stepFn uint32) (bool, error)
 	// Case B: `06_window.ease`-style: `loop ... screen:present ... end`
 	var hasScreen bool
 	walkAllExprs(wc.prog, func(e Expr) {
-		if ce, ok := e.(*CallExpr); ok && ce.Module == "screen" && (ce.Callee == "present" || ce.Callee == "open" || ce.Callee == "clear" || ce.Callee == "draw" || ce.Callee == "blit" || ce.Callee == "show") {
+		if ce, ok := e.(*CallExpr); ok && ce.Module == "screen" && (ce.Callee == "present" || ce.Callee == "open" || ce.Callee == "clear" || ce.Callee == "draw" || ce.Callee == "blit" || ce.Callee == "raster" || ce.Callee == "show") {
 			hasScreen = true
 		}
 	})

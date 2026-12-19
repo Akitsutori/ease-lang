@@ -365,7 +365,7 @@ func isWasmBuiltinHandledStdFunc(modName, fnName string) bool {
 	case "text":
 		return fnName == "detect" || fnName == "decode" || fnName == "recover" || fnName == "extract"
 	case "screen":
-		return fnName == "open" || fnName == "present" || fnName == "clear" || fnName == "draw" || fnName == "blit" || fnName == "show"
+		return fnName == "open" || fnName == "present" || fnName == "clear" || fnName == "draw" || fnName == "blit" || fnName == "raster" || fnName == "show"
 	case "random":
 		return fnName == "roll" || fnName == "pick" || fnName == "shuffle"
 	case "synth":

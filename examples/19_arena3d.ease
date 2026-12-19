@@ -1,0 +1,530 @@
+import screen
+import synth
+import system
+
+# ARENA 3D — Multi-Floor 3D World with Real Stairs, Balcony, Bridge & Free 720° Camera
+# Built 100% in Ease on top of the generic `screen:raster` Z-buffered 3D primitive!
+# Controls:
+#   Mouse (locked)   : Free 3D look (Yaw + Pitch, unrestricted!)
+#   W A S D          : Move & strafe (automatically climbs the 3D stairs!)
+#   Q / E            : Lean / Roll tilt
+#   Space            : Jump
+#   Left Click / F   : Shoot 3D floating targets (with dynamic muzzle-flash Light3D + noise SFX!)
+#   R                : Reset arena & targets
+#   Esc              : Quit
+
+def WIN_W = 1280
+def WIN_H = 720
+
+def PI      = 3.141592653589793
+def HALF_PI = 1.5707963267948966
+def TWO_PI  = 6.283185307179586
+
+# --- Layered Audio (using the new "noise" waveform + exponential decay!) ---
+def shot_noise = synth.melody with
+    notes  = split "F4/16 C4/16" " "
+    bpm    = 260
+    wave   = "noise"
+    volume = 62
+    repeat = "once"
+end
+
+def shot_punch = synth.melody with
+    notes  = split "A1/32 E1/16" " "
+    bpm    = 240
+    wave   = "square"
+    volume = 50
+    repeat = "once"
+end
+
+def boom_noise = synth.melody with
+    notes  = split "D2/8 A1/4" " "
+    bpm    = 170
+    wave   = "noise"
+    volume = 72
+    repeat = "once"
+end
+
+def boom_tone = synth.melody with
+    notes  = split "C3/16 G2/16 D2/8" " "
+    bpm    = 190
+    wave   = "triangle"
+    volume = 48
+    repeat = "once"
+end
+
+to fire_sfx
+    spawn synth:play shot_noise
+    spawn synth:play shot_punch
+end
+
+to boom_sfx
+    spawn synth:play boom_noise
+    spawn synth:play boom_tone
+end
+
+# --- Pure-Ease Math ---
+to clamp v lo hi returns number
+    if v < lo -> lo
+    if v > hi -> hi
+    -> v
+end
+
+to wrap_angle a returns number
+    cur = a
+    loop
+        if cur <= PI -> stop
+        cur = cur - TWO_PI
+    end
+    loop
+        if cur >= (0 - PI) -> stop
+        cur = cur + TWO_PI
+    end
+    -> cur
+end
+
+to sin_approx a returns number
+    x = wrap_angle a
+    x2 = x * x
+    t1 = x
+    t2 = t1 * x2 / 6
+    t3 = t2 * x2 / 20
+    t4 = t3 * x2 / 42
+    t5 = t4 * x2 / 72
+    -> t1 - t2 + t3 - t4 + t5
+end
+
+to cos_approx a returns number
+    -> sin_approx (a + HALF_PI)
+end
+
+to sqrt_approx v returns number
+    if v <= 0 -> 0
+    r = v
+    if r < 1
+        r = 1
+    end
+    loop over range 1 8
+        r = (r + v / r) * 0.5
+    end
+    -> r
+end
+
+# --- Domain Blueprints (PascalCase) ---
+def Target3D
+    x     = 0
+    y     = 0
+    z     = 0
+    alive = 1
+    color = "#ef4444"
+end
+
+def ArenaState
+    px         = 0
+    py         = 1.65
+    pz         = -8
+    vy         = 0
+    grounded   = 1
+    yaw        = 0
+    pitch      = 0
+    roll       = 0
+    last_mx    = -1
+    last_my    = -1
+    flash      = 0
+    cooldown   = 0
+    score      = 0
+    fps        = 0
+    fps_frames = 0
+    fps_t0     = 0
+    tick       = 0
+end
+
+# --- Generic 3D Mesh Builders ---
+to pt x y z returns screen.Point3D
+    -> screen.Point3D with x = x, y = y, z = z
+end
+
+to add_quad tris a b c d color returns sequence of screen.Triangle3D
+    out = append tris (screen.Triangle3D with start = a, middle = b, finish = c, color = color)
+    out = append out (screen.Triangle3D with start = a, middle = c, finish = d, color = color)
+    -> out
+end
+
+to add_box tris cx cy cz sx sy sz color top_color returns sequence of screen.Triangle3D
+    hx = sx * 0.5
+    hy = sy * 0.5
+    hz = sz * 0.5
+    x0 = cx - hx
+    x1 = cx + hx
+    y0 = cy - hy
+    y1 = cy + hy
+    z0 = cz - hz
+    z1 = cz + hz
+
+    out = tris
+    # Top face
+    out = add_quad out (pt x0 y1 z0) (pt x1 y1 z0) (pt x1 y1 z1) (pt x0 y1 z1) top_color
+    # Bottom face
+    out = add_quad out (pt x0 y0 z1) (pt x1 y0 z1) (pt x1 y0 z0) (pt x0 y0 z0) color
+    # Front / Back
+    out = add_quad out (pt x0 y0 z0) (pt x1 y0 z0) (pt x1 y1 z0) (pt x0 y1 z0) color
+    out = add_quad out (pt x1 y0 z1) (pt x0 y0 z1) (pt x0 y1 z1) (pt x1 y1 z1) color
+    # Left / Right
+    out = add_quad out (pt x0 y0 z1) (pt x0 y0 z0) (pt x0 y1 z0) (pt x0 y1 z1) color
+    out = add_quad out (pt x1 y0 z0) (pt x1 y0 z1) (pt x1 y1 z1) (pt x1 y1 z0) color
+    -> out
+end
+
+# Builds the static multi-floor 3D arena (ground, real stairs, upper balcony, bridge, pillars, walls)
+to build_static_arena returns sequence of screen.Triangle3D
+    tris = sequence of screen.Triangle3D
+
+    # Ground floor (tiled 4x4 grid of slate/concrete slabs)
+    loop over range 0 3
+        gz = -12 + it * 6 + 3
+        zi = it
+        loop over range 0 3
+            gx = -12 + it * 6 + 3
+            col = "#334155"
+            if ((it + zi) % 2) is 0
+                col = "#1e293b"
+            end
+            tris = add_quad tris (pt (gx - 3) 0 (gz - 3)) (pt (gx + 3) 0 (gz - 3)) (pt (gx + 3) 0 (gz + 3)) (pt (gx - 3) 0 (gz + 3)) col
+        end
+    end
+
+    # Outer perimeter walls
+    tris = add_box tris 0 3 12.2 24.8 6 0.5 "#1e293b" "#334155"
+    tris = add_box tris 0 3 -12.2 24.8 6 0.5 "#1e293b" "#334155"
+    tris = add_box tris -12.2 3 0 0.5 6 24.8 "#263244" "#334155"
+    tris = add_box tris 12.2 3 0 0.5 6 24.8 "#263244" "#334155"
+
+    # Real 10-step 3D staircase rising from y=0 (z=-4) to y=3.0 (z=6)
+    loop over range 0 9
+        sy = (it + 1) * 0.30
+        sz = -3.5 + it * 1.0
+        step_col = "#475569"
+        top_col = "#64748b"
+        if it is 9
+            top_col = "#38bdf8"
+        end
+        tris = add_box tris -6 (sy * 0.5) sz 3.2 sy 1.0 step_col top_col
+    end
+
+    # Upper Balcony / Mezzanine Floor (y = 3.0) overlooking the arena!
+    tris = add_box tris -6 2.85 8.5 10.0 0.3 5.2 "#334155" "#475569"
+    tris = add_box tris 6 2.85 8.5 10.0 0.3 5.2 "#334155" "#475569"
+
+    # Neon-trimmed high bridge connecting left & right upper balconies
+    tris = add_box tris 0 2.85 8.5 2.4 0.3 2.8 "#0c4a6e" "#38bdf8"
+
+    # Safety railing strips on the balcony
+    tris = add_box tris 6 3.55 6.0 9.6 0.16 0.16 "#0284c7" "#38bdf8"
+    tris = add_box tris 0 3.55 7.2 2.4 0.16 0.16 "#0284c7" "#38bdf8"
+
+    # Tall architectural pillars with amber hazard crowns
+    tris = add_box tris -4 2.5 0 1.2 5.0 1.2 "#334155" "#f59e0b"
+    tris = add_box tris 4 2.5 0 1.2 5.0 1.2 "#334155" "#f59e0b"
+    tris = add_box tris 4 2.5 -6 1.2 5.0 1.2 "#334155" "#f59e0b"
+    tris = add_box tris -4 2.5 -6 1.2 5.0 1.2 "#334155" "#f59e0b"
+
+    # Accent neon wall strips
+    tris = add_box tris 0 4.8 11.9 18.0 0.3 0.2 "#0284c7" "#38bdf8"
+    tris = add_box tris 0 4.8 -11.9 18.0 0.3 0.2 "#b91c1c" "#ef4444"
+    -> tris
+end
+
+# Exact floor height under player (supports ground floor, real staircase, balcony & bridge!)
+to floor_height x z returns number
+    # Staircase footprint: x in [-7.6, -4.4], z in [-4.0, 6.0]
+    if x >= -7.6 and x <= -4.4 and z >= -4.0 and z <= 6.0
+        idx = floor (z + 4.0)
+        h = (idx + 1) * 0.30
+        -> clamp h 0 3.0
+    end
+    # Upper balcony & bridge: z in [5.9, 11.1], x in [-11.0, 11.0]
+    if z >= 5.9 and z <= 11.1 and x >= -11.0 and x <= 11.0
+        -> 3.0
+    end
+    -> 0
+end
+
+to init_targets returns sequence of Target3D
+    -> sequence of Target3D with
+        x = 0,  y = 1.8, z = 2.0, alive = 1, color = "#ef4444"
+        x = 6,  y = 1.8, z = -2.0, alive = 1, color = "#f97316"
+        x = -2, y = 4.6, z = 8.5, alive = 1, color = "#fde047"
+        x = 6,  y = 4.6, z = 8.5, alive = 1, color = "#22d3ee"
+        x = -6, y = 4.8, z = 9.0, alive = 1, color = "#a855f7"
+    end
+end
+
+to targets_alive targets returns number
+    n = 0
+    loop over targets
+        if it.alive is 1
+            n = n + 1
+        end
+    end
+    -> n
+end
+
+to new_state t0 returns ArenaState
+    -> ArenaState with
+        px         = 0
+        py         = 1.65
+        pz         = -8.5
+        vy         = 0
+        grounded   = 1
+        yaw        = 0
+        pitch      = 0
+        roll       = 0
+        last_mx    = -1
+        last_my    = -1
+        flash      = 0
+        cooldown   = 0
+        score      = 0
+        fps        = 0
+        fps_frames = 0
+        fps_t0     = t0
+        tick       = 0
+    end
+end
+
+# 3D ray-vs-target hitscan check (supports full Yaw + Pitch!)
+to shoot_targets targets st returns sequence of Target3D
+    cp = cos_approx st.pitch
+    dir_x = (sin_approx st.yaw) * cp
+    dir_y = sin_approx st.pitch
+    dir_z = (cos_approx st.yaw) * cp
+
+    best_idx = 0
+    best_dist = 40
+    loop over targets
+        tg = it
+        if tg.alive is 1
+            dx = tg.x - st.px
+            dy = tg.y - st.py
+            dz = tg.z - st.pz
+            proj = dx * dir_x + dy * dir_y + dz * dir_z
+            if proj > 0.3 and proj < best_dist
+                ex = dx - dir_x * proj
+                ey = dy - dir_y * proj
+                ez = dz - dir_z * proj
+                err2 = ex * ex + ey * ey + ez * ez
+                if err2 < 0.72
+                    best_dist = proj
+                    best_idx = it.index
+                end
+            end
+        end
+    end
+
+    out = sequence of Target3D
+    loop over targets
+        tg = it
+        if it.index is best_idx and tg.alive is 1
+            tg = tg with alive = 0
+            boom_sfx
+        end
+        out = append out tg
+    end
+    -> out
+end
+
+to build_lights st returns sequence of screen.Light3D
+    lights = sequence of screen.Light3D
+    lights = append lights (screen.Light3D with position = (pt 0 4.5 8.5), color = "#38bdf8", intensity = 1.6)
+    lights = append lights (screen.Light3D with position = (pt -6 2.5 -1.0), color = "#f59e0b", intensity = 1.1)
+    lights = append lights (screen.Light3D with position = (pt 6 4.5 8.5), color = "#22d3ee", intensity = 1.2)
+    lights = append lights (screen.Light3D with position = (pt 0 3.0 -6.0), color = "#ef4444", intensity = 0.85)
+    if st.flash > 0
+        lights = append lights (screen.Light3D with position = (pt st.px st.py st.pz), color = "#fde047", intensity = 3.2)
+    end
+    -> lights
+end
+
+to run_arena
+    win = screen.Screen with width = WIN_W, height = WIN_H, title = "ARENA 3D — Real Stairs, Multi-Floor, 720 Look (Ease)", fps = "unlimited", cursor = "locked"
+    static_tris = build_static_arena
+    targets = init_targets
+    st = new_state (system:clock)
+
+    loop
+        # Append animated floating 3D target cubes
+        tris = static_tris
+        bob = (sin_approx (st.tick * 0.08)) * 0.25
+        loop over targets
+            if it.alive is 1
+                tris = add_box tris it.x (it.y + bob) it.z 0.85 0.85 0.85 it.color "#ffffff"
+            end
+        end
+
+        mesh = screen.Mesh3D with triangles = tris, lights = (build_lights st)
+        cam = screen.Camera3D with position = (pt st.px st.py st.pz), yaw = st.yaw, pitch = st.pitch, roll = st.roll, fov = 72
+
+        screen:clear win "#0a0e18"
+        screen:raster win mesh cam
+
+        # Crisp 2D Crosshair & HUD overlay
+        cx = round (WIN_W * 0.5)
+        cy = round (WIN_H * 0.5)
+        screen:draw win (screen.Box with x = cx - 9, y = cy - 1, width = 6, height = 2, color = "#4ade80", style = "solid")
+        screen:draw win (screen.Box with x = cx + 3, y = cy - 1, width = 6, height = 2, color = "#4ade80", style = "solid")
+        screen:draw win (screen.Box with x = cx - 1, y = cy - 9, width = 2, height = 6, color = "#4ade80", style = "solid")
+        screen:draw win (screen.Box with x = cx - 1, y = cy + 3, width = 2, height = 6, color = "#4ade80", style = "solid")
+
+        left = targets_alive targets
+        screen:draw win (screen.Box with x = 0, y = 0, width = WIN_W, height = 44, color = "#090d16", style = "solid")
+        screen:draw win (screen.Label with x = 20, y = 12, content = "ARENA 3D  |  POS: ({round st.px}, {round st.py}, {round st.pz})  |  TARGETS: {left}/5  |  SCORE: {st.score}", size = 16, color = "#e2e8f0")
+        screen:draw win (screen.Label with x = WIN_W - 135, y = 12, content = "FPS: {st.fps}", size = 18, color = "#4ade80")
+        screen:draw win (screen.Label with x = 20, y = WIN_H - 28, content = "WASD: Move  |  Mouse (Locked): Free 720 Look  |  Q/E: Roll Lean  |  Space: Jump  |  Left Click / F: Shoot  |  R: Reset  |  Esc: Quit", size = 13, color = "#94a3b8")
+
+        if left is 0
+            screen:draw win (screen.Label with x = 440, y = 260, content = "ARENA CLEAR! Press R to replay", size = 28, color = "#4ade80")
+        end
+
+        frame = screen:show win
+        if frame.status is "closed" -> stop
+        if frame.key is "escape" -> stop
+
+        if frame.key is "r"
+            targets = init_targets
+            st = new_state (system:clock)
+        else
+            n_yaw = st.yaw
+            n_pitch = st.pitch
+            n_roll = st.roll
+            if st.last_mx >= 0
+                mdx = frame.mouse_x - st.last_mx
+                mdy = frame.mouse_y - st.last_my
+                n_yaw = n_yaw + mdx * 0.0045
+                n_pitch = n_pitch - mdy * 0.0045
+            end
+
+            fwd_x = sin_approx n_yaw
+            fwd_z = cos_approx n_yaw
+            right_x = cos_approx n_yaw
+            right_z = 0 - (sin_approx n_yaw)
+            spd = 0.16
+
+            n_px = st.px
+            n_pz = st.pz
+            n_vy = st.vy
+            n_grounded = st.grounded
+
+            loop over frame.keys
+                k = it
+                if k is "w"
+                    n_px = n_px + fwd_x * spd
+                    n_pz = n_pz + fwd_z * spd
+                end
+                if k is "s"
+                    n_px = n_px - fwd_x * spd
+                    n_pz = n_pz - fwd_z * spd
+                end
+                if k is "a"
+                    n_px = n_px - right_x * spd
+                    n_pz = n_pz - right_z * spd
+                end
+                if k is "d"
+                    n_px = n_px + right_x * spd
+                    n_pz = n_pz + right_z * spd
+                end
+                if k is "q"
+                    n_roll = n_roll + 0.04
+                end
+                if k is "e"
+                    n_roll = n_roll - 0.04
+                end
+                if k is "space" and n_grounded is 1
+                    n_vy = 0.28
+                    n_grounded = 0
+                end
+            end
+
+            n_px = clamp n_px -11.2 11.2
+            n_pz = clamp n_pz -11.2 11.2
+            fh = floor_height n_px n_pz
+            target_eye = fh + 1.65
+
+            n_vy = n_vy - 0.015
+            n_py = st.py + n_vy
+            if n_py <= target_eye
+                n_py = target_eye
+                n_vy = 0
+                n_grounded = 1
+            end
+
+            n_flash = st.flash - 1
+            if n_flash < 0
+                n_flash = 0
+            end
+            n_cd = st.cooldown - 1
+            if n_cd < 0
+                n_cd = 0
+            end
+            n_score = st.score
+
+            wants_shoot = 0
+            if frame.mouse_down is 1 or frame.key is "f"
+                wants_shoot = 1
+            end
+            if wants_shoot is 1 and n_cd is 0
+                fire_sfx
+                before = targets_alive targets
+                targets = shoot_targets targets (st with px = n_px, py = n_py, pz = n_pz, yaw = n_yaw, pitch = n_pitch)
+                after = targets_alive targets
+                if after < before
+                    n_score = n_score + (before - after) * 100
+                end
+                n_flash = 4
+                n_cd = 10
+            end
+
+            now_ms = system:clock
+            frames = st.fps_frames + 1
+            cur_fps = st.fps
+            ft0 = st.fps_t0
+            elapsed = now_ms - ft0
+            if elapsed >= 500
+                cur_fps = round (frames * 1000 / elapsed)
+                frames = 0
+                ft0 = now_ms
+            end
+
+            st = st with
+                px         = n_px
+                py         = n_py
+                pz         = n_pz
+                vy         = n_vy
+                grounded   = n_grounded
+                yaw        = n_yaw
+                pitch      = n_pitch
+                roll       = n_roll
+                last_mx    = frame.mouse_x
+                last_my    = frame.mouse_y
+                flash      = n_flash
+                cooldown   = n_cd
+                score      = n_score
+                fps        = cur_fps
+                fps_frames = frames
+                fps_t0     = ft0
+                tick       = st.tick + 1
+            end
+        end
+    end
+end
+
+test "arena3d stairs, balcony and mesh"
+    tris = build_static_arena
+    expect (size tris) > 200
+    expect (floor_height 0 0) is 0
+    expect (floor_height -6 -3.5) > 0
+    expect (floor_height -6 5.5) is 3
+    expect (floor_height 0 8.5) is 3
+    tgs = init_targets
+    expect (targets_alive tgs) is 5
+end
+
+run_arena

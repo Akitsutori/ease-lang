@@ -181,7 +181,7 @@ to proj_hit_damage projs px py returns number
 end
 
 to run_doom
-    win = screen.Screen with width = r.WIN_W, height = r.WIN_H, title = "DOOM SHOWCASE — Noir 3D (Ease)", fps = 60, cursor = "locked"
+    win = screen.Screen with width = r.WIN_W, height = r.WIN_H, title = "DOOM SHOWCASE — Noir 3D (Ease)", fps = "unlimited", cursor = "locked"
     world = w:build_map
     enemies = w:init_enemies
     pickups = w:init_pickups

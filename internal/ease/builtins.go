@@ -151,6 +151,11 @@ func (ev *Evaluator) callBuiltin(name string, args []Value, line, col int) (Valu
 			return nil, true, newError("RuntimeError", line, col, ev.source, "screen_blit takes 2 arguments (screen, pixel_grid)", "")
 		}
 		err = ev.execScreenBlit(args, line, col)
+	case "screen_raster":
+		if len(args) != 3 {
+			return nil, true, newError("RuntimeError", line, col, ev.source, "screen_raster takes 3 arguments (Screen, Mesh3D, Camera3D)", "")
+		}
+		err = ev.execScreenRaster(args, line, col)
 	case "screen_show":
 		if len(args) != 1 {
 			return nil, true, newError("RuntimeError", line, col, ev.source, "screen_show takes 1 argument (screen)", "")

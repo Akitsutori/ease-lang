@@ -190,14 +190,14 @@ func parseMelodyRecord(val Value, line, col int, src string) (*synthMelody, erro
 	}
 
 	waveVal, ok := rec.Fields["wave"].(string)
-	if !ok || (waveVal != "triangle" && waveVal != "square" && waveVal != "sine") {
+	if !ok || (waveVal != "triangle" && waveVal != "square" && waveVal != "sine" && waveVal != "noise") {
 		return nil, newError(
 			"RuntimeError",
 			line,
 			col,
 			src,
-			fmt.Sprintf("synth:play requires wave \"triangle\", \"square\", or \"sine\", got %v", rec.Fields["wave"]),
-			"Set 'wave' to \"triangle\", \"square\", or \"sine\".",
+			fmt.Sprintf("synth:play requires wave \"triangle\", \"square\", \"sine\", or \"noise\", got %v", rec.Fields["wave"]),
+			"Set 'wave' to \"triangle\", \"square\", \"sine\", or \"noise\".",
 		)
 	}
 
@@ -344,9 +344,24 @@ func renderMelodyPCM(m *synthMelody) []byte {
 			fade = half
 		}
 
+		var lfsr uint32 = 0xACE1
+		stepSamples := max(1, int(math.Round(float64(synthSampleRate)/(n.Freq*8.0))))
+		noiseVal := 0.0
+
 		for i := range count {
-			phi := math.Mod(float64(i)*n.Freq/float64(synthSampleRate), 1.0)
-			w := sampleWaveform(m.Wave, phi)
+			var w float64
+			if m.Wave == "noise" {
+				// Pitch-scaled deterministic LFSR noise: low notes = explosion rumble, high notes = crisp hiss/gunshot.
+				if i%stepSamples == 0 {
+					bit := ((lfsr >> 0) ^ (lfsr >> 2) ^ (lfsr >> 3) ^ (lfsr >> 5)) & 1
+					lfsr = (lfsr >> 1) | (bit << 15)
+					noiseVal = (float64(lfsr&0xFF)/127.5 - 1.0)
+				}
+				w = noiseVal
+			} else {
+				phi := math.Mod(float64(i)*n.Freq/float64(synthSampleRate), 1.0)
+				w = sampleWaveform(m.Wave, phi)
+			}
 
 			env := 1.0
 			if fade > 0 {
@@ -363,6 +378,11 @@ func renderMelodyPCM(m *synthMelody) []byte {
 						env = rel
 					}
 				}
+			}
+			// Percussive exponential decay for noise bursts so shots/explosions punch cleanly.
+			if m.Wave == "noise" && count > 0 {
+				t := float64(i) / float64(count)
+				env *= math.Exp(-t * 3.8)
 			}
 
 			amp := synthAmplitude * (m.Volume / 100.0)

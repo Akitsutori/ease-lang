@@ -185,7 +185,7 @@ func (wc *wasmCompiler) emitScreenModuleCall(c *wasmCodeBuf, ex *CallExpr) (bool
 			c.call(wc.rt.impClearScreen)
 		}
 		return true, nil
-	case "blit":
+	case "blit", "raster":
 		return true, nil
 	case "draw":
 		if len(ex.Args) >= 1 {
