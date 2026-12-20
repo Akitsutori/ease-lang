@@ -146,7 +146,7 @@ func main() {
 	promptsDir := filepath.Join(root, "tests", "benchmark", "prompts")
 	subRoot := filepath.Join(root, "tests", "benchmark", "submissions")
 	cacheDir := filepath.Join(subRoot, ".cache")
-	if err := os.MkdirAll(cacheDir, 0o755); err != nil {
+	if err = os.MkdirAll(cacheDir, 0o755); err != nil {
 		fmt.Fprintf(os.Stderr, "mkdir cache: %v\n", err)
 		os.Exit(1)
 	}
@@ -195,24 +195,7 @@ func main() {
 		}
 		fmt.Printf("\n=== Model: %s (reasoning=%s, budget=%d, ctx=%d, offline=%v) ===\n", model, *reasoningFlag, budget, *ctxSizeFlag, *offlineFlag)
 
-		// Check whether all submissions for this model are already cached.
-		allCached := !*noCacheFlag
-		if allCached {
-			for t := 1; t <= trials && allCached; t++ {
-				for _, arena := range arenas {
-					pBytes, rErr := os.ReadFile(filepath.Join(promptsDir, arena+".md"))
-					if rErr != nil {
-						allCached = false
-						break
-					}
-					cPath := filepath.Join(cacheDir, "local_"+cacheKeyFor(cacheModel, llmsHash, sha256Hex(string(pBytes)), t, budget, temp)+".txt")
-					if info, sErr := os.Stat(cPath); sErr != nil || info.Size() == 0 {
-						allCached = false
-						break
-					}
-				}
-			}
-		}
+		allCached := !*noCacheFlag && areAllArenasCached(promptsDir, cacheDir, cacheModel, llmsHash, arenas, trials, budget, temp)
 
 		var cmd *exec.Cmd
 		var logFile *os.File
@@ -601,6 +584,22 @@ func matchesArenaFilter(name string, filter map[string]bool) bool {
 		}
 	}
 	return false
+}
+
+func areAllArenasCached(promptsDir, cacheDir, cacheModel, llmsHash string, arenas []string, trials, budget int, temp float64) bool {
+	for t := 1; t <= trials; t++ {
+		for _, arena := range arenas {
+			pBytes, rErr := os.ReadFile(filepath.Join(promptsDir, arena+".md"))
+			if rErr != nil {
+				return false
+			}
+			cPath := filepath.Join(cacheDir, "local_"+cacheKeyFor(cacheModel, llmsHash, sha256Hex(string(pBytes)), t, budget, temp)+".txt")
+			if info, sErr := os.Stat(cPath); sErr != nil || info.Size() == 0 {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func readSpecOrExit(root, rawSpec string) []byte {
