@@ -21,8 +21,8 @@ type ServerConfig struct {
 	CtxSize      int
 	KVQuant      string
 	ReasoningOff bool
-	Budget       int // thinking budget, ignored when ReasoningOff
-	GPULayers    int // -1 = llama-server default
+	Budget       int  // thinking budget, ignored when ReasoningOff
+	GPULayers    int  // -1 = llama-server default
 	MTP          bool // enable PrismML built-in MTP speculative decoding + Flash Attention
 	Offline      bool
 	LogPath      string
