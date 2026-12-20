@@ -18,6 +18,8 @@ coverage.html
 # Benchmark runtime outputs
 tests/benchmark/submissions/
 tests/benchmark/results/
+# Local workspace files
+/local/
 
 # Challenge runtime outputs & local venv
 tests/challenge/results/
