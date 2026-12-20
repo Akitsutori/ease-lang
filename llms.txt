@@ -1,22 +1,17 @@
 EASE POCKET REFERENCE
 
-Immutable-by-default, bracket-free, 1 statement/line, zero silent fallbacks.
+TRAP GUARDS
+✗ `text = ...` / `number = ...` / field `index`  ✓ `text->msg` `number->n` `index->idx`
+✗ `{n as number} -> "x"` / `say (match s)`  ✓ `out = match s` with quoted `"{n as number}" -> "{n}"`
+✗ `tier = (if c then "a" else "b")`  ✓ assign in `if ... end` first
+✗ `-> loop over xs` / `-> []` / `-> {}`  ✓ bind var first, then `-> var`
+✗ `def Grid = grid of number` / `returns grid`  ✓ `returns grid of number`; `g = grid w h of number with 0`
+✗ `to f x` reassigning `x`  ✓ copy `cur = x` first
+✗ `raw as number as text`  ✓ two lines
 
-Notation & Character Rules
+`{ }` interpolation/match only; NO `{ }` blocks/JSON. `:` `<mod>:<fn>` & match widths. `.` fields, `<mod>.<Type>/<const>`, `it.*`, decimals. `|` closed unions. `->` returns, `-> end`/`stop`, 1-line `to`/projections, map/match arms. `[ ]` `;` do not exist.
 
-`<...>` are placeholders; other text is literal Ease syntax.
-
-Character rules:
-`{ }` ONLY for interpolation and match (`"Hello, {name}"`, `"{id as number}" -> id`); NO `{ }` blocks/JSON.
-`:` ONLY for `<mod>:<fn>` and match widths (`{id: 4}`).
-`.` ONLY for `<rec>.<field>`, `<mod>.<Type>`, `it.*`, decimals.
-`|` ONLY for closed unions (`def <Type> = "a" | "b"`).
-`->` ONLY for returns, `-> end`, `-> stop`, 1-line `to`/projections, map entries, match arms.
-`[ ]` and `;` do not exist.
-
-Top-Level Declarations
-
-Top level allows ONLY `import`, `def`, `to`, `test`, `step`, `say`, and void entry calls (no `x = ...`, `if`/`loop`/`match`/`take`/`spawn`/`save`/`put`/`close`). Verb-first `to` names; `def` before `to`.
+Top level allows ONLY `import`, `def`, `to`, `test`, `step`, `say`, and void entry calls (`def` before `to`).
 
 ```ease
 import <mod>
@@ -33,22 +28,19 @@ test "<name>" ... end
 step "<title>" ... end
 say <expr>
 ```
-`to` declares functions (call `to start ... end` via `start`, never `to main`).
-`def` declares top-level constants, records, constrained domains, and unions. Use `number`/`text` directly (no bare type aliases).
+`to` declares functions (`start`, never `main`). No bare aliases (`def Id = number`).
 
-Runbooks (`step`): files with `step "<title>" ... end` allow only `import`/`def`/`to`/`test`/`step` at top level; `step` exports SSA bindings, allows flat `expect` (model failures via `def` unions or `or <fb>`), and fails fast (exit 1).
+Runbooks: files with `step "<title>" ... end` allow only `import`/`def`/`to`/`test`/`step` at top level; later steps see earlier step bindings; flat `expect`; fail fast (exit 1).
 
-Blocks
+Every block closes with `end`.
 
-Every block closes with `end` on its own line.
+Record (`def`): fields default (`n = 0`, `s = ""`, `tags = sequence of text`) or are required (`def` domains, unions, records; set them in every `with`). No inline `number >= 1` in fields: define a `def` type first. Construct via `<Rec> with ...` (see `def Ticket` below).
 
-Record (`def`): fields typed `number`, `text`, `def` domains, unions (inline or named), or required records are required (no inline `number >= 1` in fields — define a `def` type first; construct via `<Rec> with ...`, commas between fields or at line ends except before `end`; see `def Ticket` below).
-
-Function (`to`): value fns MUST specify `returns <Type>` (e.g. `returns grid of number`) and end with `-> <expr>` outside `if ... end`; 1-line: `to f x returns T -> expr` (no `end`, max 1 `->`). Procedures omit `returns`.
+Function (`to`): value fns MUST specify `returns <Type>` and end with `-> <expr>` outside `if ... end`; 1-line: `to f x returns T -> expr` (no `end`, max 1 `->`). Procedures omit `returns`.
 
 Branch (`if`/`else`): use sequential `if ... end` or `else` + indented `if ... end` (NEVER `else if`, NEVER inline `if` inside `->`; extract helper `to` function).
 
-Loops (`loop over`, `loop`, `take`): item is always `it` (no `for x in xs`, `loop xs`, or `while`). Conditional loops use `loop` + `if ... -> stop` (`-> stop` exits ENTIRE loop; skip via `if`); `-> end` exits void procedures only.
+Loops (`loop over`, `loop`): item is always `it` (no `for x in xs`, `loop xs`, `while`). Conditional loops use `loop` + `if ... -> stop` (`-> stop` exits the loop; skip via `if`); `-> end` exits void procedures only. Read inboxes inside `loop` with `ev = take ch` (blocks; ends `loop` once closed & empty) or `ev = take ch or <typed_fallback>` (non-blocking; fallback when empty or closed).
 ```ease
 loop over lines
   line = trim it
@@ -66,15 +58,9 @@ loop
 end
 ```
 
-Pattern match (`match`): `{...}`, `{...: N}`, `{<var>}`, `{<var>: N}`, `{<var> as number}`, `{<var> as <Union>}`, `'raw'` (unused `{<var>}` errors; use `{...}`). `match` is ONLY allowed directly as `res = match <target> ... else -> <fb> end` (no standalone/nested/parenthesized `match`; `else -> <expr>` is always required):
-```ease
-valid = match lines
-  "{id as BoxId}" -> id
-  else -> "invalid"
-end
-```
+Pattern match (`match`): `{...}`, `{...: N}`, `{<var>}`, `{<var>: N}`, `{<var> as number}`, `{<var> as <Union>}`, `'raw'` (unused `{<var>}` errors; use `{...}`). `match` is ONLY allowed directly as `res = match <target> ... else -> <fb> end` (no standalone/nested/parenthesized `match`; `else -> <expr>` is always required; see `parse_line` below).
 
-Empty vs multi-line blocks: empty `map of <V> by <K>` has NO `end`. Multi-line `map of <V> by <K> with` (`scores` below), `grid`, `with`, `sequence of <Rec> with` (`tickets` below) end with `end` and bind `<var> = ...` (not inside `->` or `fn (...)`):
+Empty vs multi-line blocks: empty `map of <V> by <K>` has NO `end`. Multi-line `map of <V> by <K> with`, `grid`, `with`, `sequence of <Rec> with` end with `end` and bind `<var> = ...` (not inside `->` or `fn (...)`):
 ```ease
 empty_m = map of number by text
 
@@ -82,55 +68,31 @@ g = grid 2 2 of number with
   1, 2
   3, 4
 end
-
-sc = screen.Scene with
-  background = bg
-  boxes = sequence box
-end
 ```
 
-Scoping
-
-Params are read-only inside `to` (copy `cur = x` before reassigning). Block locals stay inside `if`/`loop`/`take`/`match`; init accumulators BEFORE the block. `to` & `test` are isolated (share via `def` only, never `step` vars). Unused vars/imports or ignored returns fail TypeError.
+Params are read-only inside `to` (copy `cur = x` before reassigning). Block locals stay inside `if`/`loop`/`match`; init accumulators BEFORE the block. `to` & `test` are isolated (share via `def` only, never `step` vars). Unused vars/imports or ignored returns fail TypeError.
 ```ease
 import "./palette.ease" as palette
 
 def LIMIT = 10
 
-to sum_above nums returns number
-  acc = 0
-  loop over nums
-    if it > LIMIT
-      acc = acc + it
-    end
-  end
-  -> acc
-end
-
 test "scope"
-  local_nums = sequence 5, 15
-  expect sum_above local_nums is 15
-  expect palette:make_label_text "hi" 1 is "hi:1"
+  expect palette:make_label_text "hi" LIMIT is "hi:10"
+  expect palette.theme.bg is "#000"
 end
 ```
 
-Concurrency
-
-`swarm` maps in parallel on ONE line (outer vars read-only). `spawn <fn> <arg> ...` requires a `to` function with args. Inboxes hold 64 items (`put <ch> <val>`, `take <ch> ... end`, `close <ch>`). `network:fetch`/`send` return `""` on HTTP >= 400/error (`or <fb>` is ONLY for `as`, `get`, `load`).
+`swarm` maps in parallel on ONE line (`res = swarm over xs -> "ok:{it}"`; outer vars read-only). `spawn <fn> <arg> ...` requires a `to` function with args. Inboxes hold 64 items (`put <ch> <val>`, `ev = take <ch> [or <fb>]`, `close <ch>`). `network:fetch`/`send` return `""` on HTTP >= 400/error (`or <fb>` is ONLY for `as`, `get`, `load`, `take`).
 ```ease
 import network
 
-to batch_echo items returns sequence of text
-  res = swarm over items -> "ok:{it}"
-  -> res
-end
-
 to handle_http reqs
-  take reqs
-    if it.path is "/ping"
-      network:reply_text it 200 "pong"
+  loop
+    req = take reqs
+    if req.path is "/ping"
+      network:reply_text req 200 "pong"
     else
-      network:reply_text it 404 "missing"
+      network:reply_text req 404 "missing"
     end
   end
 end
@@ -147,21 +109,18 @@ to probe returns text
 end
 ```
 
-Expressions & One-Line Forms
-
-One-line projections (bind `res = loop over ...` then `-> res`, NEVER `-> loop over`; max one `->`, NO `end`/newline; multi-line `loop over` cannot be assigned; `.index` is ONLY on `it`, save `y = it.index` before inner loops):
+One-line projections: bind `res = loop over ...` then `-> res` (NEVER `-> loop over`; one `->`, no `end`; multi-line `loop over` cannot be assigned). `.index` exists ONLY on `it`; save `y = it.index` before inner loops:
 ```ease
 res = loop over <xs> -> <expr>
 nxt = loop over g -> next_cell g it
 -> res
 ```
 
-Single-line `with` & scalars (WITH commas, NO `end`; wrap only after `,`). ALL record constructions — including module records (`screen.*`, `system.command`) — require `with` fields (NEVER `<Rec> a b`). Parenthesize `sequence ...` in `with`:
+Single-line `with` (commas, no `end`; wrap only after `,`). Every record, incl. `screen.*`/`system.command`, is built with `with` (NEVER `<Rec> a b`). Parenthesize `sequence ...` and nested `with` inside `with`:
 ```ease
 cmd = system.command with program = prog, args = args_list
-sc = screen.Scene with background = bg, boxes = (sequence box), circles = (sequence circle)
 r2 = existing with a = 1
-xs2 = update recs [where <cond>] with f = v
+xs2 = update recs [where <cond>] with f = it.f * 2
 ```
 (`with` is record-only; use `update xs pos val` for sequences/grids.)
 
@@ -184,44 +143,45 @@ m = raw as json
 r = m as <Rec>
 rows = load csv_path as csv
 raw = load path as text or ""
-data = load path as bytes or (sequence of number)
+data = load path as bytes or (sequence of number)  # fb bytes 0..255; empty = missing
+save out_path rows as csv
+save out_path txt as text
 valid_lines = filter lines where it is BoxId
 ```
-Conditions (ONLY in `if`, `where`, `expect`; no `bool`, `true`, `false`, `==`, `!=`, `starts with`; never store `any`/`none` in vars): `is`, `is not`, `contains`, `<`, `<=`, `>`, `>=`, `and`, `or`, `not`, `any <xs> where <cond>`, `none <xs> where <cond>` (short-circuits: `xs = sequence 2, 0 -> any xs where (10 / it) is 5` stops at 1). Prefix check: `slice s 1 1 is "#"`.
-Precedence: 1 `() . : with first/last/get[or]`; 2 `<fn> (a + b) c`; 3 `as[or], -x`; 4 `* / %` (`/` float; `get xs ((floor (s / 60)) + 1)`); 5 `+ -` (same-type; mix `"{a}{b}"`); 6 `< <= > >= is is not`; 7 `not, and, or`. Strings: `"..."` escapes `\n \r \t \" \\ \{ \}`; `'...'` raw.
+Conditions (ONLY in `if`, `where`, `expect`; no `bool`, `true`, `false`, `==`, `!=`, `starts with`; `any`/`none` are NEVER var names): `is`, `is not`, `contains xs x` (fn form), `<`, `<=`, `>`, `>=`, `and`, `or`, `not`, `any <xs> where <cond>`, `none <xs> where <cond>` (short-circuit). Prefix check: `slice s 1 1 is "#"`.
+Precedence: 1 `() . : with first/last/get[or]`; 2 `<fn> (a + b) c`; 3 `as[or], -x`; 4 `* / %` (`/` is float); 5 `+ -` (same-type; mix `"{a}{b}"`); 6 `< <= > >= is is not`; 7 `not, and, or`. Strings: `"..."` escapes `\n \r \t \" \\ \{ \}`; `'...'` raw.
 
-Types, Containers & Reserved Names
-
-Types: `number`, `text`, `<Def>`, `<mod>.<Def>`, `sequence/set/bag/grid/inbox of <T>`, `map of <V> by <K>` (`sequence of` takes `number`, `text`, or `<Def>`, NEVER `map`). NO `returns grid`, `bag of xs`, `inbox as T`, `to f x as T`. `if x is Variant` narrows; `x is Type` checks type.
+Types: `number`, `text`, `<Def>`, `<mod>.<Def>`, `sequence/set/bag/grid/inbox of <T>`, `map of <V> by <K>` (`sequence of` takes `number`, `text`, or `<Def>`, NEVER `map`). `returns grid of number` (NEVER bare `returns grid`); NO `bag of xs`, `inbox as T`, `to f x as T`. `if x is Variant` narrows; `x is Type` checks type.
 
 Containers (immutable writes: `<var> = <op> <x> ...`):
 `sequence`: `sequence a, b` or `sequence of <T>`. Read `first`/`last`, `get s i [or fb]`, `slice s a b`, `size`, `count s x`, `sum`, `avg`. Write `append`, `concat`, `update s i v`, `update recs [where c] with f = v`, `sort`. Loop `it`, `it.index`; SIMD `+ - * / %`.
-`set`: `set a, b`, `set of <T>`, `xs as set`. Read `size`, `contains`, `sort s` -> `sequence`. Write `include`, `exclude`, `merge`. Unordered (no `get`/`first`/`append`).
-`bag`: `bag a, b`, `bag of <T>`, `xs as bag`. Read `size`, `count b x`, `contains`, `sum`, `sort b` -> `sequence`. Write `include`, `exclude`, `merge`. Unordered (no `keys`/`join`/`-it.count`/`append`).
-`map`: `map of <V> by <K>` (empty) or `map of <V> by <K> with ... end`. Read `get m k [or fb]`, `contains`, `size`, `keys m` -> `set`, `m as bag/set` (`sum (m as bag)`). Write `insert m k v` (new ONLY), `update m k v` (existing ONLY; guard `contains`), `exclude`, `merge`, `sort m by -it.value` -> `.key`/`.value`. Loop `it.key`, `it.value`: `loop over m -> ...` yields unordered `bag` (`sort` it before `join`; `keys` takes `map` only; no `it.index`, `first m`, `m as sequence`, bare `sort m`).
-`grid`: `grid w h of <T>` (default fill; `with <v>` required for unions/constrained/required types), `grid w h of <T> with <v>`, or `grid w h of <T> with ... end`. Convert `xs as grid w h [or fb]`, `g as sequence`. Read `get g x y [or fb]`, `.x`, `.y`, `size`, `count`, `sum`, `avg`. Write `update g x y v`, `loop over`/`swarm over` -> `grid`, `filter` -> `sequence` of cells. Loop `it.x`, `it.y`, `it.value`; SIMD `+ - * / %`. No `json`/`csv`/`sort`.
+`set`: `set a, b`, `set of <T>`, `xs as set`. Read `size`, `contains`, `sort s` -> `sequence`. Write `include`, `exclude` (present ONLY; guard `contains`, also for bag/map), `merge`. Unordered (no `get`/`first`/`append`).
+`bag`: `bag a, b`, `bag of <T>`, `xs as bag`. Read `size`, `count b x`, `contains`, `sum`, `sort b` -> `sequence`. Write `include`, `exclude`, `merge`. Unordered (no `keys`/`append`).
+`map`: `map of <V> by <K>` (empty) or `map of <V> by <K> with ... end`. Read `get m k [or fb]`, `contains`, `size`, `keys m` -> `set`, `m as bag/set` (`sum (m as bag)`). Write `insert m k v` (new ONLY), `update m k v` (existing ONLY; guard `contains`), `exclude`, `merge` (keys must not overlap), `sort m by -it.value` -> `.key`/`.value` (maps iterate in key order). Loop `it.key`, `it.value`: `loop over m -> ...` yields unordered `bag` (`sort` it before `join`; `keys` takes `map` only; no `it.index`, `first m`, `m as sequence`, bare `sort m`).
+`grid`: `grid w h of <T>` (`w`, `h` >= 1; default fill; `with <v>` required for unions/constrained/required types), `grid w h of <T> with <v>`, or `grid w h of <T> with ... end`. Convert `xs as grid w h [or fb]`, `g as sequence`. Read `get g x y [or fb]`, `.x`, `.y`, `size`, `count`, `sum`, `avg`. Write `update g x y v`, `loop over`/`swarm over` -> `grid`, `filter` -> `sequence` of cells. Loop `it.x`, `it.y`, `it.value`; SIMD `+ - * / %`. No `json`/`csv`/`sort`.
 
 Reserved (FORBIDDEN as var/param/to): all Built-ins below plus `map, get, first, last, filter, put, close, of, returns, it, for, in, grid`.
 (`def` fields: no `index`; `first`/`last`/`get`/`size`/`map`/`grid` ok.)
 
-Built-ins & Modules
-
-Built-ins: `say`, `ask "<prompt>"`, `type x`, `fields rec`, `abs`, `floor`, `round`, `min`, `max`, `size`, `count`, `range` (`low..high`), `append`, `concat`, `include`, `exclude`, `merge`, `insert`, `update`, `keys`, `slice`, `split s sep`, `join`, `trim`, `upper`, `lower`, `replace`, `contains`, `sum`, `avg`, `sort`, `load`, `save`.
+Built-ins: `say`, `ask "<prompt>"`, `type x` (`"number"`, `"Rec"`), `fields rec` (field names), `abs`, `floor`, `round`, `min a b`, `max a b`, `size` (text: chars), `count`, `range low high` (inclusive; no `..`), `append`, `concat`, `include`, `exclude`, `merge`, `insert`, `update`, `keys`, `slice s 2 4` (text too; inclusive), `split s sep`, `join xs sep`, `trim`, `upper`, `lower`, `replace`, `contains`, `sum`, `avg`, `sort`, `load`, `save`.
 
 Modules (`<mod>:<fn>`, `<mod>.<Type>`; records use `with`):
 `random`: `roll low high`, `pick seq`, `shuffle seq`.
-`text`: `encoding_kind` (`"utf-8"|"utf-16le"|"utf-16be"|"unknown"`), `detect bytes`, `decode bytes enc`, `recover bytes enc marker`, `extract src pat`.
-`network`: `http_request` (`method`, `path`, `body`, `headers`), `http_response` (`status`, `headers`, `body`, `error`), `network` (`url`, `timeout`, `encoding`: `"utf-8"`/`"auto"`/IANA, `headers`; lowercase keys), `request client req` -> `http_response`, `serve_http port inbox` -> port, `fetch client path`, `send client path body`, `reply_text req status body`, `reply_json req status bound_map`, `serve_tcp port inbox`, `tcp_send conn data`.
-`screen`: `screen.Screen` (`width`, `height`, `title`, `fps`), `screen.Box` (`x`, `y`, `width`, `height`, `color`), `screen.Circle` (`x`, `y`, `size`, `color`), `screen.Line` (`x1`, `y1`, `x2`, `y2`, `color`), `screen.Triangle` (`x1`, `y1`, `x2`, `y2`, `x3`, `y3`, `color`), `screen.Label` (`content`, `x`, `y`, `size`, `color`), `screen.Shape`, `screen.Scene` (`background`, `boxes`, `circles`, `lines`, `triangles`, `labels`, `shapes`), `screen.Event`, `screen.FrameState` (`status`), `screen:draw win item_or_seq`, `screen:clear win color`, `screen:show win`.
-`screen:open` is void; close via `close events` (no `screen:close`); `st.status` is `"open"` or `"closed"`.
+`text`: `encoding_kind`, `detect bytes`, `decode bytes enc`, `recover bytes enc marker`, `extract src "{Tag4}"` (pat is text, NEVER a bare def).
+`network`: `http_request` (`method`, `path`, `body`, `headers`), `http_response` (`status`, `headers`, `body`, `error`), `network` (`url`, `timeout`, `encoding`, `headers`; lowercase keys), `request client req` -> `http_response`, `serve_http port inbox` -> port (`as number` to return it), `fetch client path`, `send client path body`, `reply_text req status body`, `reply_json req status bound_map`, `serve_tcp port inbox` (inbox of `network.tcp_client`: `id`, `remote`, `lines` = inbox of text; `close c.lines` hangs up; no TCP client), `tcp_send conn data`.
+`screen`: `screen.Screen` (`width`, `height`, `title`, `fps`), `screen.Point2D` (`x`, `y`), `screen.Box` (`x`, `y`, `width`, `height`, `color`, `style`), `screen.Circle` (`x`, `y`, `size`, `color`, `style`), `screen.Line` (`start`, `finish` = Point2D; `width`, `color`), `screen.Triangle` (`start`, `middle`, `finish` = Point2D; `color`, `style`), `screen.Label` (`content`, `x`, `y`, `size`, `color`), `screen.Shape`, `screen.Scene` (`background`, `boxes`, `circles`, `lines`, `triangles`, `labels`, `shapes`). `style` (`"solid"|"outline"`) is required. `screen.Event` (`kind`: `"close"|"key"|"key_down"|"key_up"|"click"|"mouse_down"|"mouse_up"|"move"|"wheel"`, `key`, `x`, `y`), `screen.FrameState` (`status`, `key`, `keys`, `mouse_x`, `mouse_y`, `mouse_down`, `wheel_x`, `wheel_y`), `screen:present win scene` -> `FrameState` (one frame).
+`screen:open` is void; close via `close events` (no `screen:close`); `st.status` is `"open"` or `"closed"` (return as `st.status as text`).
 ```ease
-win = screen.Screen with width = 320, height = 200, title = title_text, fps = 60
+win = screen.Screen with width = 320, height = 200, title = "t", fps = 60
 events = inbox of screen.Event
 screen:open win events
-st = screen:present win scene
+b = screen.Box with x = 1, y = 1, width = 9, height = 9, color = "#fff", style = "solid"
+ln = screen.Line with start = (screen.Point2D with x = 0, y = 0), finish = (screen.Point2D with x = 9, y = 9), width = 2, color = "#fff"
+sc = screen.Scene with background = "#000", boxes = (sequence b), lines = (sequence ln)
+st = screen:present win sc
 close events
 ```
-`synth`: `mel = synth.melody with notes = notes, bpm = tempo, wave = "sine", volume = 50, repeat = "once"` (`wave`: `"triangle" | "square" | "sine"`, `repeat`: `"once" | "forever"`), `synth:play mel`, `synth:stop` (0 args).
+`synth`: `mel = synth.melody with notes = (sequence "C4/4", "REST/8"), bpm = tempo, wave = "sine", volume = 50, repeat = "once"` (`wave`: `"triangle" | "square" | "sine" | "noise"`, `repeat`: `"once" | "forever"`), `synth:play mel`, `synth:stop` (0 args).
 `system`: `system.arguments`, `system.environment`, `system.ok`, `system:now` (UTC ISO-8601), `system:clock` (monotonic ms), `system:exit code`, `system.command` (`program`, `args`, `dir`, `stdin`, `env`, `timeout`, `max_mb`), `system:run cmd` -> `system.process_report` (`code`, `stdout`, `stderr`), `system:remove path`.
 
 VERIFIED EXAMPLE
@@ -245,8 +205,6 @@ def Summary
   label = ""
 end
 
-def base_score = 10
-
 to classify_ticket t returns text
   if t.prio is "urgent"
     -> "fast"
@@ -265,15 +223,16 @@ to summarize_urgent items returns sequence of Summary
 end
 
 to relay_items src dst
-  take src
-    if it < 0
+  loop
+    n = take src
+    if n < 0
       close dst
       -> end
     end
-    if it is 0
+    if n is 0
       -> stop
     end
-    put dst (it * 2)
+    put dst (n * 2)
   end
   close dst
 end
@@ -287,8 +246,9 @@ to run_relay nums returns sequence of number
   end
   close src
   out = sequence of number
-  take dst
-    out = append out it
+  loop
+    v = take dst
+    out = append out v
   end
   -> out
 end
@@ -315,13 +275,6 @@ to top_k_frequent nums k returns sequence of number
   ids = loop over top -> it.key
   -> ids
 end
-
-to scale_grid g k returns grid of number
-  res = loop over g -> it.value * k
-  -> res
-end
-
-to double x returns number -> x * 2
 
 test "reference"
   slots = (range 1 4) * 0
@@ -354,10 +307,10 @@ test "reference"
   expect joined is sequence 1, 2, 3, 4
   expect exclude counts "a" is bag "a", "b"
   expect count counts "a" is 2
+  expect size tags is 3
   expect keys scores is set "Ada", "Bob", "Cy"
   expect get scores "Ada" is 12
   expect (first (sort scores by -it.value)).key is "Cy"
-  expect (last ordered).name is "Bram"
   expect renamed.name is "Aria!"
   expect get bumped 99 or -1 is -1
   expect classify_ticket (get ordered 2) is "normal"
@@ -367,14 +320,11 @@ test "reference"
   expect parsed.id is 9
   expect random:roll 1 1 is 1
   expect ("abc" as number or 0) is 0
-  expect ("abc" as number or -1) is -1
   expect not ("0O42" is Tag4)
   expect get board2 2 1 is 7
   expect board.x is 2
   expect (board as sequence) is sequence 1, 5, 1, 1
   expect ((sequence 1, 5, 1, 1) as grid 2 2) is board
-  expect sum (scale_grid board 2) is 16
-  expect double 7 is 14
   expect top_k_frequent (sequence 5, 5, 2, 5, 9, 2) 2 is sequence 5, 2
 end
 ```
