@@ -34,8 +34,6 @@ func walkStmt(st Stmt, onStmt func(Stmt) bool, onExpr func(Expr) bool) bool {
 		return walkExpr(s.Expression, onStmt, onExpr)
 	case *LoopStmt:
 		return walkExpr(s.Iterable, onStmt, onExpr) && walkStmts(s.Body, onStmt, onExpr)
-	case *TakeStmt:
-		return walkExpr(s.Inbox, onStmt, onExpr) && walkStmts(s.Body, onStmt, onExpr)
 	case *CheckGuardStmt:
 		return walkCheckGuardStmt(s, onStmt, onExpr)
 	case *CheckIsStmt:
@@ -125,6 +123,8 @@ func walkExprChildren(e Expr, onStmt func(Stmt) bool, onExpr func(Expr) (bool, b
 		return walk(ex.Iterable) && walk(ex.Body)
 	case *LookupExpr:
 		return walk(ex.Target) && walk(ex.Index) && walk(ex.Index2) && walk(ex.Fallback)
+	case *TakeExpr:
+		return walk(ex.Inbox) && walk(ex.Fallback)
 	case *CallExpr:
 		return walkExprSliceCtrl(ex.Args, onStmt, onExpr)
 	case *SequenceExpr:

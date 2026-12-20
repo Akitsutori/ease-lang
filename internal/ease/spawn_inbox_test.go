@@ -30,9 +30,10 @@ to start
     spawn produce chat
 
     seen = 0
-    take chat
-      say "{it.index}:{it.kind}:{it.user}:{it.body}"
+    loop
+      ev = take chat
       seen = seen + 1
+      say "{seen}:{ev.kind}:{ev.user}:{ev.body}"
     end
     say "done:{seen}"
 end
@@ -72,8 +73,9 @@ end
 
 to coordinator ch done
   finished = 0
-  take done
-    finished = finished + it
+  loop
+    cnt = take done
+    finished = finished + cnt
     if finished >= 2
       close ch
     end
@@ -89,8 +91,9 @@ to run_test
 
     total = 0
     count_seen = 0
-    take ch
-      total = total + it
+    loop
+      n = take ch
+      total = total + n
       count_seen = count_seen + 1
       if count_seen >= 10 -> stop
     end
@@ -122,17 +125,19 @@ def Result
 end
 
 to worker_loop jobs results done
-  take jobs
-    s = sum it.nums
-    put results (Result with id = it.id, sum = s)
+  loop
+    job = take jobs
+    s = sum job.nums
+    put results (Result with id = job.id, sum = s)
   end
   put done 1
 end
 
 to close_when_done done results n
   cnt = 0
-  take done
-    cnt = cnt + it
+  loop
+    v = take done
+    cnt = cnt + v
     if cnt >= n -> stop
   end
   close results
@@ -156,8 +161,9 @@ to start
     close jobs
 
     total_sum = 0
-    take results
-      total_sum = total_sum + it.sum
+    loop
+      res = take results
+      total_sum = total_sum + res.sum
     end
     close done
     say "{total_sum}|{size base2}"
@@ -195,8 +201,9 @@ to start
     ch = inbox of number
     spawn wm:emit ch 100
     total = 0
-    take ch
-      total = total + it
+    loop
+      n = take ch
+      total = total + n
     end
     say total
 end
@@ -221,11 +228,15 @@ to failing_worker ch
   fail "worker-boom"
 end
 
-ch = inbox of number
-spawn failing_worker ch
-take ch
-  say it
+to start_err
+  ch = inbox of number
+  spawn failing_worker ch
+  loop
+    v = take ch
+    say v
+  end
 end
+start_err
 `
 		_, err := EvalProgram(errSrc, &bytes.Buffer{})
 		if err == nil || !strings.Contains(err.Error(), "worker-boom") {
@@ -244,8 +255,9 @@ end
 
 to close_after done ch total_workers
   cnt = 0
-  take done
-    cnt = cnt + it
+  loop
+    v = take done
+    cnt = cnt + v
     if cnt >= total_workers -> stop
   end
   close ch
@@ -260,8 +272,9 @@ to start
     spawn close_after done ch 16
 
     sum_all = 0
-    take ch
-      sum_all = sum_all + it
+    loop
+      n = take ch
+      sum_all = sum_all + n
     end
     close done
     say sum_all
@@ -280,8 +293,9 @@ start
 		// Blocked take + ev.Close() cleans up goroutines cleanly
 		blockedSrc := `
 to blocked_take ch
-  take ch
-    say it
+  loop
+    v = take ch
+    say v
   end
 end
 to start
@@ -362,8 +376,13 @@ func TestSpawnAndInboxStaticAndRuntimeErrors(t *testing.T) {
 		},
 		{
 			name:    "take on non-inbox rejected statically",
-			src:     "xs = sequence 1, 2\ntake xs\n  say it\nend\n",
+			src:     "xs = sequence 1, 2\nv = take xs\nsay v\n",
 			wantSub: "'take' requires an inbox",
+		},
+		{
+			name:    "take without inbox expression rejected",
+			src:     "v = take\nsay v\n",
+			wantSub: "'take' requires an inbox expression",
 		},
 		{
 			name: "take infers record field types statically",
@@ -372,11 +391,51 @@ def Msg
   body = ""
 end
 ch = inbox of Msg
-take ch
-  say it.missing
-end
+m = take ch
+say m.missing
 `,
 			wantSub: `Msg has no field "missing"`,
+		},
+		{
+			name: "take fallback rejects bare string for union inbox",
+			src: `
+def Ev = "none" | "click"
+ch = inbox of Ev
+e = take ch or "none"
+say e
+`,
+			wantSub: "must be explicitly typed",
+		},
+		{
+			name: "take missing fallback after or shows helpful hint",
+			src: `
+ch = inbox of number
+n = take ch or
+say n
+`,
+			wantSub: "Expected fallback expression after 'or' in 'take'",
+		},
+		{
+			name: "take fallback rejects wrong type for record inbox with with-example",
+			src: `
+def Msg
+  body = ""
+end
+ch = inbox of Msg
+m = take ch or "none"
+say m
+`,
+			wantSub: "'take ... or' fallback for inbox of Msg must be a Msg record, got text",
+		},
+		{
+			name: "take fallback accepts typed cast for union inbox",
+			src: `
+def Ev = "none" | "click"
+ch = inbox of Ev
+e = take ch or "none" as Ev
+say e.missing
+`,
+			wantSub: `Cannot read field '.missing' on union variable "e" (Ev)`,
 		},
 	}
 
@@ -386,6 +445,10 @@ end
 			if strings.Contains(src, "def Msg") {
 				idx := strings.Index(src, "\nend\n")
 				src = src[:idx+5] + "to start\n    " + strings.ReplaceAll(strings.TrimSpace(src[idx+5:]), "\n", "\n    ") + "\nend\n"
+			} else if strings.Contains(src, "def Ev") {
+				trimmed := strings.TrimSpace(src)
+				nl := strings.Index(trimmed, "\n")
+				src = trimmed[:nl+1] + "to start\n    " + strings.ReplaceAll(strings.TrimSpace(trimmed[nl+1:]), "\n", "\n    ") + "\nend\n"
 			} else if strings.Contains(src, "def ") {
 				idx := strings.Index(src, "\n")
 				src = src[:idx+1] + "to start\n    " + strings.ReplaceAll(strings.TrimSpace(src[idx+1:]), "\n", "\n    ") + "\nend\n"
@@ -494,8 +557,9 @@ start
 func TestSpawnMaxActiveWorkersLimit(t *testing.T) {
 	src := `
 to wait_on ch
-    take ch
-        say it
+    loop
+        v = take ch
+        say v
     end
 end
 
@@ -521,7 +585,7 @@ start
 	}
 
 	// 257th concurrent spawn must fail cleanly with RuntimeError.
-	overflowProg, err := ParseProgram("to extra_w c\n  take c\n    say it\n  end\nend\nto overflow_start\n  ch = inbox of number\n  spawn extra_w ch\nend\noverflow_start\n")
+	overflowProg, err := ParseProgram("to extra_w c\n  loop\n    v = take c\n    say v\n  end\nend\nto overflow_start\n  ch = inbox of number\n  spawn extra_w ch\nend\noverflow_start\n")
 	if err != nil {
 		t.Fatalf("ParseProgram overflow failed: %v", err)
 	}
@@ -539,7 +603,7 @@ start
 		t.Fatalf("expected 0 active workers after abort+wait, got %d", got)
 	}
 
-	oneSrc := "to one_w c\n  take c\n    say it\n  end\nend\nto one_start\n  ch2 = inbox of number\n  spawn one_w ch2\n  close ch2\nend\none_start\n"
+	oneSrc := "to one_w c\n  loop\n    v = take c\n    say v\n  end\nend\nto one_start\n  ch2 = inbox of number\n  spawn one_w ch2\n  close ch2\nend\none_start\n"
 	oneProg, err := ParseProgram(oneSrc)
 	if err != nil {
 		t.Fatalf("ParseProgram one failed: %v", err)

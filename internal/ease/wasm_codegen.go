@@ -293,80 +293,71 @@ func (wc *wasmCompiler) emitStmts(c *wasmCodeBuf, stmts []Stmt) error {
 	return nil
 }
 
+func markExprIdentsAliased(e Expr, aliased map[string]bool) {
+	if e == nil {
+		return
+	}
+	walkExpr(e, nil, func(child Expr) bool {
+		if id, ok := child.(*IdentExpr); ok {
+			aliased[id.Name] = true
+		}
+		return true
+	})
+}
+
+func checkGridSafeExpr(e Expr, safeIdent bool, aliased map[string]bool) {
+	if e == nil {
+		return
+	}
+	switch ex := e.(type) {
+	case *BinaryExpr:
+		checkGridSafeExpr(ex.Left, true, aliased)
+		checkGridSafeExpr(ex.Right, true, aliased)
+	case *UnaryExpr:
+		checkGridSafeExpr(ex.Right, true, aliased)
+	case *ProjectExpr:
+		checkGridSafeExpr(ex.Source, true, aliased)
+		markExprIdentsAliased(ex.Body, aliased)
+	case *UpdateExpr:
+		checkGridSafeExpr(ex.Target, true, aliased)
+		markExprIdentsAliased(ex.Index, aliased)
+		markExprIdentsAliased(ex.Index2, aliased)
+		markExprIdentsAliased(ex.Val, aliased)
+		markExprIdentsAliased(ex.Where, aliased)
+		for _, u := range ex.Updates {
+			markExprIdentsAliased(u.Value, aliased)
+		}
+	case *LookupExpr:
+		checkGridSafeExpr(ex.Target, true, aliased)
+		markExprIdentsAliased(ex.Index, aliased)
+		markExprIdentsAliased(ex.Index2, aliased)
+		markExprIdentsAliased(ex.Fallback, aliased)
+	case *FieldExpr:
+		checkGridSafeExpr(ex.Target, true, aliased)
+	case *CallExpr:
+		isSafeRead := ex.Module == "" && (ex.Callee == "sum" || ex.Callee == "avg" || ex.Callee == "size" || ex.Callee == "count" || ex.Callee == "contains")
+		for i, a := range ex.Args {
+			if isSafeRead && i == 0 {
+				checkGridSafeExpr(a, true, aliased)
+			} else {
+				markExprIdentsAliased(a, aliased)
+			}
+		}
+	case *IdentExpr:
+		if !safeIdent {
+			aliased[ex.Name] = true
+		}
+	default:
+		markExprIdentsAliased(e, aliased)
+	}
+}
+
 func computeReclaimableGrids(body []Stmt, params []string) map[string]bool {
 	aliased := make(map[string]bool, len(params))
 	for _, p := range params {
 		aliased[p] = true
 	}
 	reassigned := make(map[string]bool)
-
-	var markAllIdents func(e Expr)
-	markAllIdents = func(e Expr) {
-		if e == nil {
-			return
-		}
-		walkExpr(e, nil, func(child Expr) bool {
-			if id, ok := child.(*IdentExpr); ok {
-				aliased[id.Name] = true
-			}
-			return true
-		})
-	}
-
-	var checkSafeExpr func(e Expr, safeIdent bool)
-	checkSafeExpr = func(e Expr, safeIdent bool) {
-		if e == nil {
-			return
-		}
-		switch ex := e.(type) {
-		case *BinaryExpr:
-			checkSafeExpr(ex.Left, true)
-			checkSafeExpr(ex.Right, true)
-		case *UnaryExpr:
-			checkSafeExpr(ex.Right, true)
-		case *ProjectExpr:
-			checkSafeExpr(ex.Source, true)
-			// Inside projection body, any outer grid read could escape if not simple.
-			markAllIdents(ex.Body)
-		case *UpdateExpr:
-			checkSafeExpr(ex.Target, true)
-			markAllIdents(ex.Index)
-			markAllIdents(ex.Index2)
-			markAllIdents(ex.Val)
-			markAllIdents(ex.Where)
-			for _, u := range ex.Updates {
-				markAllIdents(u.Value)
-			}
-		case *LookupExpr:
-			checkSafeExpr(ex.Target, true)
-			markAllIdents(ex.Index)
-			markAllIdents(ex.Index2)
-			markAllIdents(ex.Fallback)
-		case *FieldExpr:
-			checkSafeExpr(ex.Target, true)
-		case *CallExpr:
-			if ex.Module == "" && (ex.Callee == "sum" || ex.Callee == "avg" || ex.Callee == "size" || ex.Callee == "count" || ex.Callee == "contains") {
-				for i, a := range ex.Args {
-					if i == 0 {
-						checkSafeExpr(a, true)
-					} else {
-						markAllIdents(a)
-					}
-				}
-				return
-			}
-			for _, a := range ex.Args {
-				markAllIdents(a)
-			}
-		case *IdentExpr:
-			// Direct bare identifier in a value position (e.g. `b = a`, `-> a`) aliases it.
-			if !safeIdent {
-				aliased[ex.Name] = true
-			}
-		default:
-			markAllIdents(e)
-		}
-	}
 
 	var walkStmts func(stmts []Stmt)
 	walkStmts = func(stmts []Stmt) {
@@ -377,20 +368,20 @@ func computeReclaimableGrids(body []Stmt, params []string) map[string]bool {
 				case *GridExpr, *BinaryExpr, *ProjectExpr, *UpdateExpr:
 					reassigned[s.Name] = true
 				}
-				checkSafeExpr(s.Value, false)
+				checkGridSafeExpr(s.Value, false, aliased)
 			case *SayStmt:
-				checkSafeExpr(s.Value, false)
+				checkGridSafeExpr(s.Value, false, aliased)
 			case *ExprStmt:
-				checkSafeExpr(s.Expression, false)
+				checkGridSafeExpr(s.Expression, false, aliased)
 			case *ReturnStmt:
-				markAllIdents(s.Value)
+				markExprIdentsAliased(s.Value, aliased)
 			case *LoopStmt:
-				checkSafeExpr(s.Iterable, true)
+				checkGridSafeExpr(s.Iterable, true, aliased)
 				walkStmts(s.Body)
 			case *CheckGuardStmt:
-				markAllIdents(s.Cond)
+				markExprIdentsAliased(s.Cond, aliased)
 				for _, r := range s.Rules {
-					markAllIdents(r.Cond)
+					markExprIdentsAliased(r.Cond, aliased)
 					if r.Action != nil {
 						walkStmts([]Stmt{r.Action})
 					}
@@ -398,7 +389,6 @@ func computeReclaimableGrids(body []Stmt, params []string) map[string]bool {
 				walkStmts(s.Body)
 				walkStmts(s.ElseBody)
 			default:
-				// Any other statement kind: conservatively alias any identifier mentioned inside it.
 				walkStmt(st, nil, func(e Expr) bool {
 					if id, ok := e.(*IdentExpr); ok {
 						aliased[id.Name] = true
@@ -420,6 +410,9 @@ func computeReclaimableGrids(body []Stmt, params []string) map[string]bool {
 }
 
 func (wc *wasmCompiler) emitAssignVar(c *wasmCodeBuf, name string, valExpr Expr, label string) error {
+	if _, isTake := valExpr.(*TakeExpr); isTake {
+		return nil
+	}
 	wt := wc.inferExprTypeWithEnv(valExpr, wc.curEnvTypes(), "")
 	if wt.kind == wkVoid {
 		wt = wasmTypeInfo{kind: wkNum}
@@ -786,6 +779,9 @@ func (wc *wasmCompiler) emitForEachGrid(c *wasmCodeBuf, gridLocal uint32, body f
 }
 
 func (wc *wasmCompiler) emitLoopStmt(c *wasmCodeBuf, s *LoopStmt) error {
+	if s.Iterable == nil && stmtsHaveBlockingTake(s.Body) {
+		return nil
+	}
 	if s.Iterable == nil {
 		idxSlot := wc.ensureVar("it.index", wasmTypeInfo{kind: wkNum})
 		// Infinite loop with `-> end`

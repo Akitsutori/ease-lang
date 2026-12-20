@@ -55,10 +55,7 @@ func quantizeByte(b byte, step byte) byte {
 		return b
 	}
 	v := (int(b) + int(step)/2) / int(step) * int(step)
-	if v > 255 {
-		v = 255
-	}
-	return byte(v)
+	return byte(min(v, 255))
 }
 
 func pixelKeyColor(r, g, b byte, mode string) string {
@@ -79,12 +76,7 @@ func depthKey(z float64) string {
 	}
 	// Logarithmic buckets give high precision nearby and compact far distances.
 	b := int(math.Round(math.Log2(1.0+z) * 6.0))
-	if b < 0 {
-		b = 0
-	}
-	if b > 99 {
-		b = 99
-	}
+	b = max(0, min(b, 99))
 	return fmt.Sprintf("z%02d", b)
 }
 
@@ -207,7 +199,7 @@ func computeFrameMetrics(snap, prev *debugFrameSnapshot) (bgPct, diffPct float64
 	total := snap.Width * snap.Height
 	bg := parseColor(snap.Scene.Background)
 	bgCount := 0
-	for i := 0; i < total; i++ {
+	for i := range total {
 		pi := i * 4
 		if snap.Pixels[pi] == bg.R && snap.Pixels[pi+1] == bg.G && snap.Pixels[pi+2] == bg.B {
 			bgCount++
@@ -217,7 +209,7 @@ func computeFrameMetrics(snap, prev *debugFrameSnapshot) (bgPct, diffPct float64
 
 	if prev != nil && prev.Width == snap.Width && prev.Height == snap.Height && len(prev.Pixels) == len(snap.Pixels) {
 		diffCount := 0
-		for i := 0; i < total; i++ {
+		for i := range total {
 			pi := i * 4
 			if snap.Pixels[pi] != prev.Pixels[pi] || snap.Pixels[pi+1] != prev.Pixels[pi+1] || snap.Pixels[pi+2] != prev.Pixels[pi+2] {
 				diffCount++

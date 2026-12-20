@@ -780,8 +780,6 @@ func (v *typeValidator) inferFuncUnionParams(fn *FuncDecl, fnScope *typeScope) {
 				collectFromExpr(st.Value)
 			case *LoopStmt:
 				collectFromStmts(st.Body)
-			case *TakeStmt:
-				collectFromStmts(st.Body)
 			}
 		}
 	}

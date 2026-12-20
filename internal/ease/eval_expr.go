@@ -60,6 +60,8 @@ func (ev *Evaluator) EvalExpr(expr Expr, env *Env) (Value, error) {
 		return ev.evalSwarmLoop(e, env)
 	case *InboxExpr:
 		return ev.evalInboxExpr(e)
+	case *TakeExpr:
+		return ev.evalTakeExpr(e, env)
 	case *NumberConstraintExpr:
 		return ev.evalNumberConstraintExpr(e, env)
 	case *TextPatternExpr:

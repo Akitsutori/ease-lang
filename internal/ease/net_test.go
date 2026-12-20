@@ -59,8 +59,9 @@ to handle_req req
 end
 
 to serve_loop requests
-    take requests
-        spawn handle_req it
+    loop
+        req = take requests
+        spawn handle_req req
     end
 end
 
@@ -95,17 +96,19 @@ func TestNetServeTCPInboxEcho(t *testing.T) {
 	src := `import network
 
 to handle_client client
-    take client.lines
-        network:tcp_send client "echo:{it}\n"
-        if it is "bye"
+    loop
+        line = take client.lines
+        network:tcp_send client "echo:{line}\n"
+        if line is "bye"
             close client.lines
         end
     end
 end
 
 to accept_clients clients
-    take clients
-        spawn handle_client it
+    loop
+        client = take clients
+        spawn handle_client client
     end
 end
 
@@ -185,8 +188,9 @@ func TestNetCloseUnblocksBlockedServersNoLeak(t *testing.T) {
 	src := `import network
 
 to serve_loop requests
-    take requests
-        network:reply_text it 200 "ok"
+    loop
+        req = take requests
+        network:reply_text req 200 "ok"
     end
 end
 
@@ -429,14 +433,16 @@ func TestNetServeTCPUnregistersInboxesOnDisconnect(t *testing.T) {
 	src := `import network
 
 to handle_client c
-    take c.lines
-        network:tcp_send c "ok\n"
+    loop
+        line = take c.lines
+        network:tcp_send c "ok:{line}\n"
     end
 end
 
 to accept_clients clients
-    take clients
-        spawn handle_client it
+    loop
+        client = take clients
+        spawn handle_client client
     end
 end
 
@@ -497,8 +503,9 @@ func TestNetServeHTTPConnectionLimit(t *testing.T) {
 	src := `import network
 
 to serve_loop requests
-    take requests
-        network:reply_text it 200 "ok"
+    loop
+        req = take requests
+        network:reply_text req 200 "ok"
     end
 end
 

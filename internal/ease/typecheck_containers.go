@@ -560,6 +560,9 @@ func (v *typeValidator) checkPositionalSequenceUpdate(ex *UpdateExpr, targetSt v
 			"Use 'update <seq> <pos> <val>' for sequences.",
 		)
 	}
+	if !hasConcreteTypeInfo(targetSt) {
+		return nil
+	}
 	idxSt := v.inferExprTypeState(ex.Index)
 	badIdx := (idxSt.exactBaseType != "" && idxSt.exactBaseType != "number") ||
 		idxSt.exactRecord != "" || idxSt.listElemType != "" || idxSt.inboxElemType != ""

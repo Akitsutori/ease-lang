@@ -102,10 +102,20 @@ end
 # 6. Background Worker (`spawn` + `inbox`)
 to collect_jobs box
     count_done = 0
-    take box
-        count_done = count_done + it
+    loop
+        job = take box
+        count_done = count_done + job
     end
     announce "worker" "processed total = {count_done}"
+end
+
+to sum_inbox ch returns number
+    acc = 0
+    loop
+        n = take ch
+        acc = acc + (n as number)
+    end
+    -> acc
 end
 
 # ==============================================================================
@@ -182,11 +192,7 @@ test "JSON Boundaries, Fallbacks & Concurrency"
     put ch 10
     put ch 20
     close ch
-    acc = 0
-    take ch
-        acc = acc + it
-    end
-    expect acc is 30
+    expect sum_inbox ch is 30
 end
 
 test "Sets, Bags, Maps & JSON Map Bridge"

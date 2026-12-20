@@ -15,7 +15,7 @@ func (v *typeValidator) stmtAlwaysReturnsExpr(stmts []Stmt) bool {
 		case *ReturnStmt:
 			return true
 		case *LoopStmt:
-			if st.Iterable == nil {
+			if st.Iterable == nil && !stmtsHaveBlockingTake(st.Body) {
 				return true
 			}
 		}
@@ -71,10 +71,6 @@ func (v *typeValidator) findFirstReturn(stmts []Stmt) (int, int, bool) {
 				return line, col, true
 			}
 		case *LoopStmt:
-			if line, col, ok := v.findFirstReturn(st.Body); ok {
-				return line, col, true
-			}
-		case *TakeStmt:
 			if line, col, ok := v.findFirstReturn(st.Body); ok {
 				return line, col, true
 			}
@@ -251,7 +247,22 @@ func (v *typeValidator) checkStmts(stmts []Stmt, inFunction bool) error {
 	return nil
 }
 
+func stmtsHaveBlockingTake(stmts []Stmt) bool {
+	found := false
+	walkStmts(stmts, nil, func(e Expr) bool {
+		if te, ok := e.(*TakeExpr); ok && te.Fallback == nil {
+			found = true
+			return false
+		}
+		return true
+	})
+	return found
+}
+
 func hasLoopExit(stmts []Stmt, inFunction, directLoop bool) bool {
+	if directLoop && stmtsHaveBlockingTake(stmts) {
+		return true
+	}
 	for _, s := range stmts {
 		switch st := s.(type) {
 		case *LoopStopStmt:
@@ -282,10 +293,6 @@ func hasLoopExit(stmts []Stmt, inFunction, directLoop bool) bool {
 				return true
 			}
 		case *LoopStmt:
-			if inFunction && hasLoopExit(st.Body, inFunction, false) {
-				return true
-			}
-		case *TakeStmt:
 			if inFunction && hasLoopExit(st.Body, inFunction, false) {
 				return true
 			}
@@ -393,9 +400,6 @@ func (v *typeValidator) checkStmt(s Stmt, inFunction bool) error {
 			)
 		}
 		return v.checkExpr(st.Call)
-
-	case *TakeStmt:
-		return v.checkTakeStmt(st, inFunction)
 
 	case *CheckIsStmt:
 		if err := v.checkExpr(st.Actual); err != nil {
@@ -611,40 +615,6 @@ func (v *typeValidator) checkLoopStmt(st *LoopStmt, inFunction bool) error {
 	err := v.checkStmts(st.Body, inFunction)
 	v.loopDepth--
 	v.unorderedIterDepth = prevUnordered
-	v.directInSwarm = prevDirectInSwarm
-	v.popScope()
-	return err
-}
-
-func (v *typeValidator) checkTakeStmt(st *TakeStmt, inFunction bool) error {
-	if err := v.checkExpr(st.Inbox); err != nil {
-		return err
-	}
-	if err := v.checkNotCondition(st.Inbox); err != nil {
-		return err
-	}
-	inSt := v.inferExprTypeState(st.Inbox)
-	if inSt.inboxElemType == "" {
-		if inSt.exactRecord != "" || inSt.exactNonRecord || inSt.unionName != "" || inSt.listElemType != "" || inSt.exactBaseType != "" {
-			return newError(
-				"TypeError",
-				st.Line,
-				st.Col,
-				v.source,
-				"'take' requires an inbox",
-				"Create an inbox with 'ch = inbox of <type>' and pass it to 'take ch ... end'.",
-			)
-		}
-	}
-	takeScope := v.pushScope()
-	if inSt.inboxElemType != "" {
-		takeScope.vars["it"] = v.typeStateFromName(inSt.inboxElemType)
-	}
-	prevDirectInSwarm := v.directInSwarm
-	v.directInSwarm = false
-	v.loopDepth++
-	err := v.checkStmts(st.Body, inFunction)
-	v.loopDepth--
 	v.directInSwarm = prevDirectInSwarm
 	v.popScope()
 	return err
@@ -1275,10 +1245,6 @@ func (v *typeValidator) checkUnusedLocals(stmts []Stmt, params []string) error {
 					)
 				}
 			case *LoopStmt:
-				if err := checkDecls(st.Body, true); err != nil {
-					return err
-				}
-			case *TakeStmt:
 				if err := checkDecls(st.Body, true); err != nil {
 					return err
 				}

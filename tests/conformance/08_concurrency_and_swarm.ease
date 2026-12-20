@@ -10,15 +10,25 @@ to map_swarm_item x returns number
 end
 
 to worker in_ch out_ch
-    take in_ch
-        if it.val < 0
+    loop
+        item = take in_ch
+        if item.val < 0
             close out_ch
             -> end
         end
-        if it.val is 0 -> stop
-        put out_ch (it with val = it.val * 10)
+        if item.val is 0 -> stop
+        put out_ch (item with val = item.val * 10)
     end
     close out_ch
+end
+
+to collect_items ch returns sequence of WorkItem
+    out = sequence of WorkItem
+    loop
+        item = take ch
+        out = append out item
+    end
+    -> out
 end
 
 test "swarm loop inline/block and inbox/spawn/take/stop"
@@ -35,10 +45,7 @@ test "swarm loop inline/block and inbox/spawn/take/stop"
     put jobs (WorkItem with val = 99)
     close jobs
 
-    collected = sequence of WorkItem
-    take results
-        collected = append collected it
-    end
+    collected = collect_items results
 
     expect inline_swarm is sequence 3, 6, 9, 12
     expect block_swarm is sequence 1, 20, 3, 4
@@ -60,10 +67,7 @@ to start
     put jobs (WorkItem with val = 99)
     close jobs
 
-    collected = sequence of WorkItem
-    take results
-        collected = append collected it
-    end
+    collected = collect_items results
     say "{sum inline_swarm}|{sum block_swarm}|{(get collected 2).val}"
 end
 

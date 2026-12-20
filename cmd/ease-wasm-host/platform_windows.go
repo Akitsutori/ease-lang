@@ -397,13 +397,13 @@ func winWndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) (ret uintptr) 
 		h.evMu.Unlock()
 		return 0
 	case wmMouseWheel:
-		delta := float64(int16((wParam >> 16) & 0xffff)) / 120.0
+		delta := float64(int16((wParam>>16)&0xffff)) / 120.0
 		h.evMu.Lock()
 		h.events = append(h.events, screenEvent{kind: 5, x: 0, y: delta})
 		h.evMu.Unlock()
 		return 0
 	case wmMouseHWheel:
-		delta := float64(int16((wParam >> 16) & 0xffff)) / 120.0
+		delta := float64(int16((wParam>>16)&0xffff)) / 120.0
 		h.evMu.Lock()
 		h.events = append(h.events, screenEvent{kind: 5, x: delta, y: 0})
 		h.evMu.Unlock()

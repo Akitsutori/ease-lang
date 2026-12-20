@@ -253,15 +253,15 @@ func parseScreenConfig(winRec *RecordValue) screenConfig {
 }
 
 type screenGame struct {
-	width     int
-	height    int
-	sceneCh   chan screenScene
-	stateCh   chan screenFrameState
-	doneCh    chan struct{}
-	events    *InboxValue
-	current   screenScene
-	mu        sync.Mutex
-	closed    bool
+	width        int
+	height       int
+	sceneCh      chan screenScene
+	stateCh      chan screenFrameState
+	doneCh       chan struct{}
+	events       *InboxValue
+	current      screenScene
+	mu           sync.Mutex
+	closed       bool
 	hasCursor    bool
 	cursorLocked bool
 	lastMX       int
@@ -345,6 +345,19 @@ func ebitenPressedKeys() []string {
 	return keys
 }
 
+func (g *screenGame) syncCursorMode() {
+	if !g.cursorLocked {
+		return
+	}
+	want := ebiten.CursorModeVisible
+	if ebiten.IsFocused() {
+		want = ebiten.CursorModeCaptured
+	}
+	if ebiten.CursorMode() != want {
+		ebiten.SetCursorMode(want)
+	}
+}
+
 func (g *screenGame) Update() error {
 	if ebiten.IsWindowBeingClosed() || (g.events != nil && g.events.IsClosed()) {
 		mx, my := ebiten.CursorPosition()
@@ -357,23 +370,13 @@ func (g *screenGame) Update() error {
 			case <-g.sceneCh:
 			default:
 			}
-			if g.cursorLocked {
-		if ebiten.IsFocused() {
-			if ebiten.CursorMode() != ebiten.CursorModeCaptured {
-				ebiten.SetCursorMode(ebiten.CursorModeCaptured)
-			}
-		} else {
-			if ebiten.CursorMode() != ebiten.CursorModeVisible {
-				ebiten.SetCursorMode(ebiten.CursorModeVisible)
-			}
-		}
-	}
+			g.syncCursorMode()
 
-	wx, wy := ebiten.Wheel()
-	g.wheelX += wx
-	g.wheelY += wy
+			wx, wy := ebiten.Wheel()
+			g.wheelX += wx
+			g.wheelY += wy
 
-	if g.events != nil {
+			if g.events != nil {
 				g.emitEvent("close", "", mx, my)
 				g.events.Close()
 			}
@@ -400,63 +403,14 @@ func (g *screenGame) Update() error {
 	default:
 	}
 
-	if g.cursorLocked {
-		if ebiten.IsFocused() {
-			if ebiten.CursorMode() != ebiten.CursorModeCaptured {
-				ebiten.SetCursorMode(ebiten.CursorModeCaptured)
-			}
-		} else {
-			if ebiten.CursorMode() != ebiten.CursorModeVisible {
-				ebiten.SetCursorMode(ebiten.CursorModeVisible)
-			}
-		}
-	}
+	g.syncCursorMode()
 
 	wx, wy := ebiten.Wheel()
 	g.wheelX += wx
 	g.wheelY += wy
 
 	if g.events != nil {
-		mx, my := ebiten.CursorPosition()
-		for _, k := range inpututil.AppendJustPressedKeys(nil) {
-			if name := ebitenKeyName(k); name != "" {
-				g.emitEvent("key", name, mx, my)
-				g.emitEvent("key_down", name, mx, my)
-			}
-		}
-		for _, k := range inpututil.AppendJustReleasedKeys(nil) {
-			if name := ebitenKeyName(k); name != "" {
-				g.emitEvent("key_up", name, mx, my)
-			}
-		}
-		mouseButtons := []struct {
-			btn  ebiten.MouseButton
-			name string
-		}{
-			{ebiten.MouseButtonLeft, "left"},
-			{ebiten.MouseButtonRight, "right"},
-			{ebiten.MouseButtonMiddle, "middle"},
-		}
-		for _, mb := range mouseButtons {
-			if inpututil.IsMouseButtonJustPressed(mb.btn) {
-				if mb.btn == ebiten.MouseButtonLeft {
-					g.emitEvent("click", mb.name, mx, my)
-				}
-				g.emitEvent("mouse_down", mb.name, mx, my)
-			}
-			if inpututil.IsMouseButtonJustReleased(mb.btn) {
-				g.emitEvent("mouse_up", mb.name, mx, my)
-			}
-		}
-		if wx != 0 || wy != 0 {
-			g.emitEvent("wheel", "", int(math.Round(wx)), int(math.Round(wy)))
-		}
-		if g.hasCursor && (mx != g.lastMX || my != g.lastMY) {
-			g.emitEvent("move", "", mx, my)
-		}
-		g.hasCursor = true
-		g.lastMX = mx
-		g.lastMY = my
+		g.emitLiveInputEvents(wx, wy)
 	}
 
 	select {
@@ -503,6 +457,49 @@ func (g *screenGame) Update() error {
 	default:
 	}
 	return nil
+}
+
+func (g *screenGame) emitLiveInputEvents(wx, wy float64) {
+	mx, my := ebiten.CursorPosition()
+	for _, k := range inpututil.AppendJustPressedKeys(nil) {
+		if name := ebitenKeyName(k); name != "" {
+			g.emitEvent("key", name, mx, my)
+			g.emitEvent("key_down", name, mx, my)
+		}
+	}
+	for _, k := range inpututil.AppendJustReleasedKeys(nil) {
+		if name := ebitenKeyName(k); name != "" {
+			g.emitEvent("key_up", name, mx, my)
+		}
+	}
+	mouseButtons := []struct {
+		btn  ebiten.MouseButton
+		name string
+	}{
+		{ebiten.MouseButtonLeft, "left"},
+		{ebiten.MouseButtonRight, "right"},
+		{ebiten.MouseButtonMiddle, "middle"},
+	}
+	for _, mb := range mouseButtons {
+		if inpututil.IsMouseButtonJustPressed(mb.btn) {
+			if mb.btn == ebiten.MouseButtonLeft {
+				g.emitEvent("click", mb.name, mx, my)
+			}
+			g.emitEvent("mouse_down", mb.name, mx, my)
+		}
+		if inpututil.IsMouseButtonJustReleased(mb.btn) {
+			g.emitEvent("mouse_up", mb.name, mx, my)
+		}
+	}
+	if wx != 0 || wy != 0 {
+		g.emitEvent("wheel", "", int(math.Round(wx)), int(math.Round(wy)))
+	}
+	if g.hasCursor && (mx != g.lastMX || my != g.lastMY) {
+		g.emitEvent("move", "", mx, my)
+	}
+	g.hasCursor = true
+	g.lastMX = mx
+	g.lastMY = my
 }
 
 func drawBox(img *ebiten.Image, b screenBox) {

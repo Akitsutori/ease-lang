@@ -1,5 +1,19 @@
 package ease
 
+func matchTakeLoop(s *LoopStmt) (string, []Stmt, bool) {
+	if s.Iterable != nil || len(s.Body) == 0 {
+		return "", nil, false
+	}
+	as, ok := s.Body[0].(*AssignStmt)
+	if !ok {
+		return "", nil, false
+	}
+	if _, isTake := as.Value.(*TakeExpr); !isTake {
+		return "", nil, false
+	}
+	return as.Name, s.Body[1:], true
+}
+
 func (wc *wasmCompiler) tryCompileScreenApp(initFn, stepFn uint32) (bool, error) {
 	// Case A: `08_haunted_hotel.ease`-style: `screen:open` + `spawn renderFn` + `take events`
 	// Case B: `06_window.ease`-style: `loop ... screen:present ... end`
@@ -13,9 +27,11 @@ func (wc *wasmCompiler) tryCompileScreenApp(initFn, stepFn uint32) (bool, error)
 		return false, nil
 	}
 
-	// Check if there is a `spawn renderFn` + `take events` inside `prog.Body` or a top-level called function.
+	// Check if there is a `spawn renderFn` + `loop ... ev = take events ... end` inside `prog.Body` or a top-level called function.
 	var renderFn *FuncDecl
-	var takeStmt *TakeStmt
+	var takeLoop *LoopStmt
+	var takeVar string
+	var takeBody []Stmt
 	var preTakeStmts []Stmt
 	var openCall *CallExpr
 	var preOpenStmts []Stmt
@@ -23,6 +39,24 @@ func (wc *wasmCompiler) tryCompileScreenApp(initFn, stepFn uint32) (bool, error)
 	visitedFuncs := make(map[string]bool)
 
 	var collectFromStmts func(stmts []Stmt, topLevel bool)
+	visitExprCallee := func(e Expr, stmts []Stmt, idx int, topLevel bool, setPost bool) {
+		var name string
+		if ce, ok := e.(*CallExpr); ok && ce.Module == "" {
+			name = ce.Callee
+		} else if id, ok := e.(*IdentExpr); ok && setPost {
+			name = id.Name
+		}
+		if name == "" || visitedFuncs[name] {
+			return
+		}
+		if fi := wc.funcs[name]; fi != nil {
+			visitedFuncs[name] = true
+			if topLevel && setPost {
+				postBody = stmts[idx+1:]
+			}
+			collectFromStmts(fi.decl.Body, false)
+		}
+	}
 	collectFromStmts = func(stmts []Stmt, topLevel bool) {
 		for idx, st := range stmts {
 			switch s := st.(type) {
@@ -32,64 +66,27 @@ func (wc *wasmCompiler) tryCompileScreenApp(initFn, stepFn uint32) (bool, error)
 						renderFn = fi.decl
 					}
 				}
-			case *TakeStmt:
-				takeStmt = s
-				preTakeStmts = stmts[:idx]
+			case *LoopStmt:
+				if name, body, ok := matchTakeLoop(s); ok {
+					takeLoop, takeVar, takeBody, preTakeStmts = s, name, body, stmts[:idx]
+				}
 			case *ExprStmt:
-				if ce, ok := s.Expression.(*CallExpr); ok {
-					if ce.Module == "screen" && ce.Callee == "open" {
-						openCall = ce
-						preOpenStmts = stmts[:idx]
-					} else if ce.Module == "" {
-						if fi := wc.funcs[ce.Callee]; fi != nil && !visitedFuncs[ce.Callee] {
-							visitedFuncs[ce.Callee] = true
-							if topLevel {
-								postBody = stmts[idx+1:]
-							}
-							collectFromStmts(fi.decl.Body, false)
-						}
-					}
-				} else if id, ok := s.Expression.(*IdentExpr); ok {
-					if fi := wc.funcs[id.Name]; fi != nil && !visitedFuncs[id.Name] {
-						visitedFuncs[id.Name] = true
-						if topLevel {
-							postBody = stmts[idx+1:]
-						}
-						collectFromStmts(fi.decl.Body, false)
-					}
+				if ce, ok := s.Expression.(*CallExpr); ok && ce.Module == "screen" && ce.Callee == "open" {
+					openCall, preOpenStmts = ce, stmts[:idx]
+				} else {
+					visitExprCallee(s.Expression, stmts, idx, topLevel, true)
 				}
 			case *ReturnStmt:
-				if ce, ok := s.Value.(*CallExpr); ok && ce.Module == "" {
-					if fi := wc.funcs[ce.Callee]; fi != nil && !visitedFuncs[ce.Callee] {
-						visitedFuncs[ce.Callee] = true
-						collectFromStmts(fi.decl.Body, false)
-					}
-				}
+				visitExprCallee(s.Value, stmts, idx, topLevel, false)
 			case *AssignStmt:
-				if ce, ok := s.Value.(*CallExpr); ok && ce.Module == "" {
-					if fi := wc.funcs[ce.Callee]; fi != nil && !visitedFuncs[ce.Callee] {
-						visitedFuncs[ce.Callee] = true
-						if topLevel {
-							postBody = stmts[idx+1:]
-						}
-						collectFromStmts(fi.decl.Body, false)
-					}
-				} else if id, ok := s.Value.(*IdentExpr); ok {
-					if fi := wc.funcs[id.Name]; fi != nil && !visitedFuncs[id.Name] {
-						visitedFuncs[id.Name] = true
-						if topLevel {
-							postBody = stmts[idx+1:]
-						}
-						collectFromStmts(fi.decl.Body, false)
-					}
-				}
+				visitExprCallee(s.Value, stmts, idx, topLevel, true)
 			}
 		}
 	}
 	collectFromStmts(wc.prog.Body, true)
 
-	if openCall != nil && renderFn != nil && takeStmt != nil {
-		if err := wc.emitSpawnTakeScreenApp(initFn, stepFn, preOpenStmts, preTakeStmts, openCall, renderFn, takeStmt, postBody); err != nil {
+	if openCall != nil && renderFn != nil && takeLoop != nil {
+		if err := wc.emitSpawnTakeScreenApp(initFn, stepFn, preOpenStmts, preTakeStmts, openCall, renderFn, takeVar, takeBody, postBody); err != nil {
 			return false, err
 		}
 		return true, nil
@@ -210,7 +207,7 @@ func (wc *wasmCompiler) emitDirectLoopScreenApp(initFn, stepFn uint32, preLoop [
 	return nil
 }
 
-func (wc *wasmCompiler) emitSpawnTakeScreenApp(initFn, stepFn uint32, preOpenStmts, preTakeStmts []Stmt, openCall *CallExpr, renderFn *FuncDecl, takeStmt *TakeStmt, postBody []Stmt) error {
+func (wc *wasmCompiler) emitSpawnTakeScreenApp(initFn, stepFn uint32, preOpenStmts, preTakeStmts []Stmt, openCall *CallExpr, renderFn *FuncDecl, takeVar string, takeBody []Stmt, postBody []Stmt) error {
 	wc.activeGlobal = wc.mod.addGlobal(wasmI32, opI32Const)
 	wc.frameIdxGlob = wc.mod.addGlobal(wasmF64, opF64Const)
 	wc.hasScreenLoop = true
@@ -254,7 +251,7 @@ func (wc *wasmCompiler) emitSpawnTakeScreenApp(initFn, stepFn uint32, preOpenStm
 	sc.op(opEnd)
 
 	// Poll queued DOM events
-	evRecSlot := wc.ensureVar("it", wasmTypeInfo{kind: wkRec, name: "screen.Event"})
+	evRecSlot := wc.ensureVar(takeVar, wasmTypeInfo{kind: wkRec, name: "screen.Event"})
 	sc.block()
 	sc.loop()
 	sc.i32Const(int32(wasmEventBufAddr))
@@ -263,8 +260,8 @@ func (wc *wasmCompiler) emitSpawnTakeScreenApp(initFn, stepFn uint32, preOpenStm
 	sc.brIf()
 	wc.emitBuildEventRecordFromBuf(&sc)
 	wc.emitSetVar(&sc, evRecSlot)
-	// Execute takeStmt body (check close/escape -> activeGlobal = 0)
-	for _, st := range takeStmt.Body {
+	// Execute take loop body (check close/escape -> activeGlobal = 0)
+	for _, st := range takeBody {
 		if cg, ok := st.(*CheckGuardStmt); ok && len(cg.Rules) == 1 {
 			if _, isStop := cg.Rules[0].Action.(*LoopStopStmt); isStop {
 				if err := wc.emitExpr(&sc, cg.Rules[0].Cond, wasmTypeInfo{kind: wkCond}); err != nil {

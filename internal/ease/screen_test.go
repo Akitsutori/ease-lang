@@ -134,9 +134,10 @@ to start
     spawn render_loop win
 
     seen = sequence of text
-    take events
-        seen = append seen "{it.kind}:{it.key}:{it.x}:{it.y}"
-        if it.kind is "close" -> stop
+    loop
+        ev = take events
+        seen = append seen "{ev.kind}:{ev.key}:{ev.x}:{ev.y}"
+        if ev.kind is "close" -> stop
     end
 
     say (seen as json)

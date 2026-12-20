@@ -3,6 +3,7 @@ package ease
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"slices"
@@ -185,6 +186,16 @@ func (ib *InboxValue) Put(ctx context.Context, val Value, line, col int, source 
 			"Inbox 'put' cancelled during shutdown",
 			"",
 		)
+	}
+}
+
+// TryRecv reads the next message from the inbox without blocking.
+func (ib *InboxValue) TryRecv() (Value, bool) {
+	select {
+	case v := <-ib.ch:
+		return v, true
+	default:
+		return nil, false
 	}
 }
 
@@ -772,57 +783,82 @@ func (ev *Evaluator) execSpawnStmt(s *SpawnStmt, env *Env) (Value, *reportSignal
 	return nil, nil, nil
 }
 
-func (ev *Evaluator) execTakeStmt(s *TakeStmt, env *Env) (Value, *reportSignal, error) {
-	inboxVal, err := ev.EvalExpr(s.Inbox, env)
+var errTakeClosed = errors.New("inbox closed and empty")
+
+// takeClosedError ends the enclosing loop; anywhere else it surfaces as its RuntimeError.
+type takeClosedError struct{ *EaseError }
+
+func (takeClosedError) Is(target error) bool { return target == errTakeClosed }
+
+func (e takeClosedError) Unwrap() error { return e.EaseError }
+
+func (ev *Evaluator) newTakeClosedError(e *TakeExpr) error {
+	easeErr := newError(
+		"RuntimeError",
+		e.Line,
+		e.Col,
+		ev.source,
+		"Cannot 'take' from a closed, empty inbox",
+		"Read with 'take' inside a 'loop' to stop when the inbox closes, or give a fallback: take <inbox> or <value>.",
+	)
+	// Set here so withErrorFile keeps the wrapper that loops match on.
+	easeErr.File = ev.errorFileLabel()
+	return takeClosedError{easeErr}
+}
+
+func (ev *Evaluator) evalTakeExpr(e *TakeExpr, env *Env) (Value, error) {
+	ib, err := ev.evalTakeInbox(e, env)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	if err := ev.checkNotConditionValue(inboxVal, s.Line, s.Col); err != nil {
-		return nil, nil, err
+	if e.Fallback != nil {
+		if item, hasItem := ib.TryRecv(); hasItem {
+			return item, nil
+		}
+		return ev.EvalExpr(e.Fallback, env)
+	}
+	return ev.takeBlocking(e, ib)
+}
+
+func (ev *Evaluator) evalTakeInbox(e *TakeExpr, env *Env) (*InboxValue, error) {
+	inboxVal, err := ev.EvalExpr(e.Inbox, env)
+	if err != nil {
+		return nil, err
+	}
+	if err := ev.checkNotConditionValue(inboxVal, e.Line, e.Col); err != nil {
+		return nil, err
 	}
 	ib, ok := inboxVal.(*InboxValue)
 	if !ok {
-		return nil, nil, newError(
+		return nil, newError(
 			"TypeError",
-			s.Line,
-			s.Col,
+			e.Line,
+			e.Col,
 			ev.source,
 			fmt.Sprintf("'take' requires an inbox, got %s", TypeName(inboxVal)),
 			"Create an inbox with 'ch = inbox of <type>' first.",
 		)
 	}
+	return ib, nil
+}
 
-	var last Value
-	idx := 0
-	for {
-		item, hasItem, recvErr := ib.Recv(ev.ctx())
-		if recvErr != nil {
-			if workerErr := ev.rt.getErr(); workerErr != nil {
-				return nil, nil, workerErr
-			}
-			return nil, nil, newError("RuntimeError", s.Line, s.Col, ev.source, "Inbox 'take' cancelled", "")
+func (ev *Evaluator) takeBlocking(e *TakeExpr, ib *InboxValue) (Value, error) {
+	item, hasItem, recvErr := ib.Recv(ev.ctx())
+	if recvErr != nil {
+		if workerErr := ev.rt.getErr(); workerErr != nil {
+			return nil, workerErr
 		}
-		if !hasItem {
-			break
-		}
-		takeEnv := NewEnv(env)
-		takeEnv.Define("it", item, false)
-		takeEnv.SetLoopIndex(float64(idx + 1))
-		val, sig, execErr := ev.execBlock(s.Body, takeEnv)
-		if execErr != nil {
-			return nil, nil, execErr
-		}
-		if sig != nil {
-			if sig.loopStop {
-				break
-			}
-			return val, sig, nil
-		}
-		last = val
-		idx++
+		return nil, newError(
+			"RuntimeError",
+			e.Line,
+			e.Col,
+			ev.source,
+			"Inbox 'take' cancelled during shutdown",
+			"The program ended while 'take' was waiting; close the inbox once all producers are done so readers finish first.",
+		)
 	}
-	if workerErr := ev.rt.getErr(); workerErr != nil {
-		return nil, nil, workerErr
+	if !hasItem {
+		return nil, ev.newTakeClosedError(e)
 	}
-	return last, nil, nil
+	return item, nil
 }

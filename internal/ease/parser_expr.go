@@ -941,6 +941,53 @@ func (p *Parser) parseTextModulePrimary(tok Token) (Expr, error) {
 	)
 }
 
+func (p *Parser) parseTakeExpr() (Expr, error) {
+	takeTok := p.advance()
+	if p.check(TOK_NEWLINE) || p.check(TOK_EOF) {
+		return nil, newError(
+			"SyntaxError",
+			takeTok.Line,
+			takeTok.Col,
+			p.source,
+			"'take' requires an inbox expression",
+			"Write: take <inbox> [or <fallback>]",
+		)
+	}
+	inboxExpr, err := p.parseUnary()
+	if err != nil {
+		return nil, err
+	}
+	take := &TakeExpr{Line: takeTok.Line, Col: takeTok.Col, Inbox: inboxExpr}
+	if p.inCallArg || !p.match(TOK_OR) {
+		return take, nil
+	}
+	orTok := p.tokens[p.pos-1]
+	take.OrLine, take.OrCol = orTok.Line, orTok.Col
+	take.Fallback, err = p.parseTakeFallback(orTok)
+	if err != nil {
+		return nil, err
+	}
+	return take, nil
+}
+
+func (p *Parser) parseTakeFallback(orTok Token) (Expr, error) {
+	if p.check(TOK_NEWLINE) || p.check(TOK_EOF) || p.check(TOK_END) {
+		return nil, newError(
+			"SyntaxError",
+			orTok.Line,
+			orTok.Col,
+			p.source,
+			"Expected fallback expression after 'or' in 'take'",
+			"Example: take events or \"none\" as InputEvent, or take events or InputEvent with ...",
+		)
+	}
+	prevDisallowWhere := p.disallowWhere
+	p.disallowWhere = true
+	fallback, err := p.parseUnary()
+	p.disallowWhere = prevDisallowWhere
+	return fallback, err
+}
+
 func (p *Parser) parsePrimary() (Expr, error) {
 	tok := p.current()
 	switch tok.Type {
@@ -957,6 +1004,8 @@ func (p *Parser) parsePrimary() (Expr, error) {
 	case TOK_INTERP_STRING:
 		p.advance()
 		return p.parseInterpString(tok)
+	case TOK_TAKE:
+		return p.parseTakeExpr()
 	case TOK_TEXT:
 		return p.parseTextModulePrimary(tok)
 	case TOK_IDENT:
@@ -1088,15 +1137,6 @@ func (p *Parser) parsePrimary() (Expr, error) {
 			p.source,
 			"'spawn' is a statement, not an expression",
 			"Launch background workers on their own line: spawn fn arg1 arg2",
-		)
-	case TOK_TAKE:
-		return nil, newError(
-			"SyntaxError",
-			tok.Line,
-			tok.Col,
-			p.source,
-			"'take' is a statement, not an expression",
-			"Read messages with: take <inbox> ... end",
 		)
 	case TOK_MATCH:
 		return nil, newError(
@@ -1569,7 +1609,7 @@ func isMapBlockEntryStart(tokens []Token, idx int) bool {
 	case TOK_EOF, TOK_END, TOK_ELSE, TOK_ARROW,
 		TOK_TO, TOK_DEF, TOK_TEST, TOK_STEP, TOK_IMPORT,
 		TOK_SAY, TOK_LOOP, TOK_SWARM,
-		TOK_IF, TOK_EXPECT, TOK_MATCH, TOK_SPAWN, TOK_TAKE:
+		TOK_IF, TOK_EXPECT, TOK_MATCH, TOK_SPAWN:
 		return false
 	}
 	if first.Type == TOK_IDENT && idx+1 < len(tokens) && tokens[idx+1].Type == TOK_ASSIGN {

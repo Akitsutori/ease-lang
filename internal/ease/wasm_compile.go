@@ -96,24 +96,24 @@ type wasmVarSlot struct {
 }
 
 type wasmCompiler struct {
-	prog          *Program
-	source        string
-	filePath      string
-	mod           *wasmModule
-	rt            *wasmRuntime
-	stepTotal     int
-	stepIndex     int
-	records       map[string]*wasmRecordLayout
-	unions        map[string]*wasmUnionLayout
-	unionDecls    map[string]*UnionDecl
-	consts        map[string]*ConstDeclStmt
-	sortedConsts  []*ConstDeclStmt
-	emittedConsts map[string]bool
-	funcs         map[string]*wasmFuncInfo
-	globals       map[string]wasmVarSlot
-	modules       map[string]*Program
-	loopDepth     int
-	breakDepth    int
+	prog             *Program
+	source           string
+	filePath         string
+	mod              *wasmModule
+	rt               *wasmRuntime
+	stepTotal        int
+	stepIndex        int
+	records          map[string]*wasmRecordLayout
+	unions           map[string]*wasmUnionLayout
+	unionDecls       map[string]*UnionDecl
+	consts           map[string]*ConstDeclStmt
+	sortedConsts     []*ConstDeclStmt
+	emittedConsts    map[string]bool
+	funcs            map[string]*wasmFuncInfo
+	globals          map[string]wasmVarSlot
+	modules          map[string]*Program
+	loopDepth        int
+	breakDepth       int
 	curFn            *wasmFuncInfo
 	locals           map[string]wasmVarSlot
 	localTypes       []byte
@@ -800,8 +800,6 @@ func (wc *wasmCompiler) collectLocalTypes(stmts []Stmt, env map[string]wasmTypeI
 			}
 		case *LoopStmt:
 			wc.collectLocalTypes(s.Body, env, modPrefix)
-		case *TakeStmt:
-			wc.collectLocalTypes(s.Body, env, modPrefix)
 		case *CheckGuardStmt:
 			wc.collectLocalTypes(s.Body, env, modPrefix)
 			wc.collectLocalTypes(s.ElseBody, env, modPrefix)
@@ -978,13 +976,6 @@ func (wc *wasmCompiler) walkScopedStmts(stmts []Stmt, env map[string]wasmTypeInf
 				wc.bindIterableEnv(s.Iterable, env, loopEnv)
 			}
 			if !wc.walkScopedStmts(s.Body, loopEnv, onExpr) {
-				return false
-			}
-		case *TakeStmt:
-			if !wc.walkScopedExpr(s.Inbox, env, onExpr) {
-				return false
-			}
-			if !wc.walkScopedStmts(s.Body, cloneTypeEnv(env, 2), onExpr) {
 				return false
 			}
 		case *CheckGuardStmt:

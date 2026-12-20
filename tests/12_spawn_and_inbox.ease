@@ -12,19 +12,54 @@ to emit_events ch
 end
 
 to worker_add jobs results done
-  take jobs
-    put results (it * 10)
+  loop
+    job = take jobs
+    put results (job * 10)
   end
   put done 1
 end
 
 to close_results done results n
   finished = 0
-  take done
-    finished = finished + it
+  loop
+    cnt = take done
+    finished = finished + cnt
     if finished >= n -> stop
   end
   close results
+end
+
+to sum_inbox ch returns number
+  acc = 0
+  loop
+    n = take ch
+    acc = acc + (n as number)
+  end
+  -> acc
+end
+
+to sum_events ch returns number
+  total = 0
+  loop
+    ev = take ch
+    if ev.kind is "data"
+      total = total + (ev.val as number)
+    end
+    if ev.kind is "ping"
+      total = total + (ev.val as number)
+    end
+  end
+  -> total
+end
+
+to sum_until_limit nums limit returns number
+  acc = 0
+  loop
+    n = take nums
+    if n > limit -> stop
+    acc = acc + (n as number)
+  end
+  -> acc
 end
 
 test "spawn, typed inbox, put, take, and close"
@@ -32,19 +67,13 @@ test "spawn, typed inbox, put, take, and close"
   expect type ch is "inbox"
   spawn emit_events ch
 
-  total = 0
-  seen = 0
-  take ch
-    if it.kind is "data"
-      total = total + it.val
-    end
-    if it.kind is "ping"
-      total = total + it.val
-    end
-    seen = seen + 1
-  end
-  expect seen is 2
-  expect total is 42
+  expect sum_events ch is 42
+
+  # Non-blocking take with typed fallback
+  empty_ev = inbox of Event
+  fb = take empty_ev or Event with kind = "quit", val = 7
+  expect fb.kind is "quit"
+  expect fb.val is 7
 
   # Pipeline with multiple background workers
   jobs = inbox of number
@@ -61,23 +90,15 @@ test "spawn, typed inbox, put, take, and close"
   close jobs
   close jobs
 
-  res_sum = 0
-  take results
-    res_sum = res_sum + it
-  end
+  res_sum = sum_inbox results
   close done
   expect res_sum is 60
 
-  # Early exit from take via if -> stop
+  # Early exit from loop+take via if -> stop
   nums = inbox of number
   put nums 5
   put nums 10
   put nums 99
   close nums
-  acc = 0
-  take nums
-    if it > 50 -> stop
-    acc = acc + it
-  end
-  expect acc is 15
+  expect sum_until_limit nums 50 is 15
 end

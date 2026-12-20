@@ -429,10 +429,7 @@ func getCanvasFontFace(size float64) font.Face {
 	if canvasFont == nil {
 		return nil
 	}
-	key := int(math.Round(size * 2))
-	if key < 2 {
-		key = 2
-	}
+	key := max(int(math.Round(size*2)), 2)
 	canvasFaceMu.Lock()
 	defer canvasFaceMu.Unlock()
 	if f, ok := canvasFaceCache[key]; ok {
@@ -448,6 +445,33 @@ func getCanvasFontFace(size float64) font.Face {
 	}
 	canvasFaceCache[key] = face
 	return face
+}
+
+func (c *Canvas) blitGlyphMask(dr image.Rectangle, mask image.Image, maskp image.Point, col rgba) {
+	for py := dr.Min.Y; py < dr.Max.Y; py++ {
+		if py < 0 || py >= c.Height {
+			continue
+		}
+		my := maskp.Y + (py - dr.Min.Y)
+		for px := dr.Min.X; px < dr.Max.X; px++ {
+			if px < 0 || px >= c.Width {
+				continue
+			}
+			mx := maskp.X + (px - dr.Min.X)
+			var a uint32
+			if m, ok := mask.(*image.Alpha); ok {
+				a = uint32(m.AlphaAt(mx, my).A)
+			} else {
+				_, _, _, ma := mask.At(mx, my).RGBA()
+				a = ma >> 8
+			}
+			if a == 0 {
+				continue
+			}
+			outA := uint8((uint32(col.A)*a + 127) / 255)
+			c.blendPixel(px, py, rgba{R: col.R, G: col.G, B: col.B, A: outA})
+		}
+	}
 }
 
 func (c *Canvas) DrawLabel(x, y, size float64, text string, col rgba) {
@@ -468,31 +492,7 @@ func (c *Canvas) DrawLabel(x, y, size float64, text string, col rgba) {
 			}
 			dr, mask, maskp, adv, ok := face.Glyph(dot, r)
 			if ok && mask != nil {
-				for py := dr.Min.Y; py < dr.Max.Y; py++ {
-					if py < 0 || py >= c.Height {
-						continue
-					}
-					my := maskp.Y + (py - dr.Min.Y)
-					for px := dr.Min.X; px < dr.Max.X; px++ {
-						if px < 0 || px >= c.Width {
-							continue
-						}
-						mx := maskp.X + (px - dr.Min.X)
-						var a uint32
-						switch m := mask.(type) {
-						case *image.Alpha:
-							a = uint32(m.AlphaAt(mx, my).A)
-						default:
-							_, _, _, ma := mask.At(mx, my).RGBA()
-							a = ma >> 8
-						}
-						if a == 0 {
-							continue
-						}
-						outA := uint8((uint32(col.A)*a + 127) / 255)
-						c.blendPixel(px, py, rgba{R: col.R, G: col.G, B: col.B, A: outA})
-					}
-				}
+				c.blitGlyphMask(dr, mask, maskp, col)
 			}
 			dot.X += adv
 			prevR = r

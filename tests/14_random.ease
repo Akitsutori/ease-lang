@@ -46,21 +46,26 @@ test "random:shuffle returns an immutable shuffled copy"
     expect size (random:shuffle empty) is 0
 end
 
+to collect_rolls box target returns number
+    seen = 0
+    total = 0
+    loop
+        val = take box
+        if val >= 1 and val <= 100
+            seen = seen + 1
+            total = total + (val as number)
+        end
+        if seen >= target -> stop
+    end
+    -> total
+end
+
 test "random verbs work safely inside concurrent spawn workers"
     box = inbox of number
     spawn roll_worker box 10
     spawn roll_worker box 10
 
-    seen = 0
-    total = 0
-    take box
-        if it >= 1 and it <= 100
-            seen = seen + 1
-            total = total + it
-        end
-        if seen >= 20 -> stop
-    end
+    total = collect_rolls box 20
     close box
-    expect seen is 20
     expect total >= 20
 end

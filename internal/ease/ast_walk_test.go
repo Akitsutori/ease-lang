@@ -15,7 +15,7 @@ func TestWalkAllStmtAndExprChildren(t *testing.T) {
 		&ReturnStmt{Value: id("ret_val")},
 		&ExprStmt{Expression: id("expr_stmt")},
 		&LoopStmt{Iterable: id("loop_iter"), Body: []Stmt{&LoopStopStmt{}, &VoidReturnStmt{}}},
-		&TakeStmt{Inbox: id("take_inbox"), Body: []Stmt{&SayStmt{Value: id("take_say")}}},
+		&AssignStmt{Name: "t", Value: &TakeExpr{Inbox: id("take_inbox"), Fallback: id("take_fb")}},
 		&CheckGuardStmt{
 			Cond: id("guard_cond"),
 			Rules: []CheckRule{
@@ -79,7 +79,7 @@ func TestWalkAllStmtAndExprChildren(t *testing.T) {
 
 	want := []string{
 		"step_say", "const_val", "assign_val", "ret_val", "expr_stmt",
-		"loop_iter", "take_inbox", "take_say",
+		"loop_iter", "take_inbox", "take_fb",
 		"guard_cond", "rule_cond", "rule_act", "guard_body", "guard_else",
 		"is_actual", "is_expected", "isnot_actual", "isnot_unexpected", "check_cond",
 		"spawn_arg", "interp_expr", "seq_el", "tseq_val", "map_k", "map_v",

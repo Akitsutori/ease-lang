@@ -222,11 +222,6 @@ func CanCompileToWasmExe(prog *Program) (bool, string) {
 					return
 				}
 				reason = "uses 'spawn' concurrency"
-			case *TakeStmt:
-				if hasScreenEventLoop {
-					return
-				}
-				reason = "uses 'take' inbox concurrency"
 			}
 		}
 		onExpr := func(e Expr) {
@@ -234,6 +229,11 @@ func CanCompileToWasmExe(prog *Program) (bool, string) {
 				return
 			}
 			switch ex := e.(type) {
+			case *TakeExpr:
+				if hasScreenEventLoop {
+					return
+				}
+				reason = "uses 'take' inbox concurrency"
 			case *InboxExpr:
 				if ex.ElemType == "screen.Event" && hasScreenEventLoop {
 					return

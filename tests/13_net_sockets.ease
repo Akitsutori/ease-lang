@@ -23,8 +23,9 @@ to handle_http req
 end
 
 to http_worker requests
-    take requests
-        spawn handle_http it
+    loop
+        req = take requests
+        spawn handle_http req
     end
 end
 

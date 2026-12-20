@@ -84,23 +84,23 @@ type RunDebugServer struct {
 	ctrl     *DebugController
 	stdin    *debugStdinReader
 
-	mu           sync.Mutex
-	cond         *sync.Cond
-	conns        map[net.Conn]struct{}
-	closed       bool
-	wg           sync.WaitGroup
-	holdFrames   bool
-	frameBudget  int
-	frameCount   int
-	lastFrame    *debugFrameSnapshot
-	prevFrame    *debugFrameSnapshot
-	inputQueue   []debugInputEvent
-	virtualMX    int
-	virtualMY    int
-	virtualMDn   int
-	lastKeys     map[string]bool
-	aborted      bool
-	programDone  bool
+	mu          sync.Mutex
+	cond        *sync.Cond
+	conns       map[net.Conn]struct{}
+	closed      bool
+	wg          sync.WaitGroup
+	holdFrames  bool
+	frameBudget int
+	frameCount  int
+	lastFrame   *debugFrameSnapshot
+	prevFrame   *debugFrameSnapshot
+	inputQueue  []debugInputEvent
+	virtualMX   int
+	virtualMY   int
+	virtualMDn  int
+	lastKeys    map[string]bool
+	aborted     bool
+	programDone bool
 }
 
 // StartRunDebugServer binds strictly to 127.0.0.1:<port> with a random auth token.
@@ -214,6 +214,84 @@ func (s *RunDebugServer) RecordAndWaitFrame(sc screenScene) {
 	s.mu.Unlock()
 }
 
+func (s *RunDebugServer) applyInputEventLocked(st screenFrameState, ev debugInputEvent, overlay bool) screenFrameState {
+	if ev.Key != "" {
+		st.Key = ev.Key
+	}
+	if len(ev.Keys) > 0 {
+		if overlay {
+			st.Keys = append(st.Keys, ev.Keys...)
+		} else {
+			st.Keys = append([]string(nil), ev.Keys...)
+		}
+		if st.Key == "" {
+			st.Key = ev.Keys[0]
+		}
+	} else if ev.Key != "" {
+		if overlay {
+			st.Keys = append(st.Keys, ev.Key)
+		} else {
+			st.Keys = []string{ev.Key}
+		}
+	}
+	if ev.HasMouseX {
+		s.virtualMX = ev.MouseX
+	}
+	if ev.HasMouseY {
+		s.virtualMY = ev.MouseY
+	}
+	s.virtualMX += ev.MouseDX
+	s.virtualMY += ev.MouseDY
+	if ev.HasMouseDn {
+		s.virtualMDn = ev.MouseDown
+	}
+	if !overlay || ev.HasMouseX || ev.MouseDX != 0 {
+		st.MouseX = s.virtualMX
+	}
+	if !overlay || ev.HasMouseY || ev.MouseDY != 0 {
+		st.MouseY = s.virtualMY
+	}
+	if !overlay || ev.HasMouseDn {
+		st.MouseDown = s.virtualMDn
+	}
+	if !overlay || ev.WheelX != 0 {
+		st.WheelX = ev.WheelX
+	}
+	if !overlay || ev.WheelY != 0 {
+		st.WheelY = ev.WheelY
+	}
+	return st
+}
+
+func (s *RunDebugServer) emitEventDiffsLocked(events *InboxValue, st screenFrameState, prevMX, prevMY, prevMDn int) {
+	curKeys := make(map[string]bool, len(st.Keys))
+	for _, k := range st.Keys {
+		curKeys[k] = true
+		if !s.lastKeys[k] {
+			events.TryPut(newScreenEventRecord("key", k, st.MouseX, st.MouseY))
+			events.TryPut(newScreenEventRecord("key_down", k, st.MouseX, st.MouseY))
+		}
+	}
+	for k := range s.lastKeys {
+		if !curKeys[k] {
+			events.TryPut(newScreenEventRecord("key_up", k, st.MouseX, st.MouseY))
+		}
+	}
+	s.lastKeys = curKeys
+	if st.MouseDown == 1 && prevMDn == 0 {
+		events.TryPut(newScreenEventRecord("click", "left", st.MouseX, st.MouseY))
+		events.TryPut(newScreenEventRecord("mouse_down", "left", st.MouseX, st.MouseY))
+	} else if st.MouseDown == 0 && prevMDn == 1 {
+		events.TryPut(newScreenEventRecord("mouse_up", "left", st.MouseX, st.MouseY))
+	}
+	if st.MouseX != prevMX || st.MouseY != prevMY {
+		events.TryPut(newScreenEventRecord("move", "", st.MouseX, st.MouseY))
+	}
+	if st.WheelX != 0 || st.WheelY != 0 {
+		events.TryPut(newScreenEventRecord("wheel", "", int(st.WheelX), int(st.WheelY)))
+	}
+}
+
 func (s *RunDebugServer) applyQueuedInputLocked(st screenFrameState, events *InboxValue, overlay bool) screenFrameState {
 	prevMX, prevMY, prevMDn := s.virtualMX, s.virtualMY, s.virtualMDn
 	if len(s.inputQueue) > 0 {
@@ -227,51 +305,7 @@ func (s *RunDebugServer) applyQueuedInputLocked(st screenFrameState, events *Inb
 			}
 			return st
 		}
-		if ev.Key != "" {
-			st.Key = ev.Key
-		}
-		if len(ev.Keys) > 0 {
-			if overlay {
-				st.Keys = append(st.Keys, ev.Keys...)
-			} else {
-				st.Keys = append([]string(nil), ev.Keys...)
-			}
-			if st.Key == "" {
-				st.Key = ev.Keys[0]
-			}
-		} else if ev.Key != "" {
-			if overlay {
-				st.Keys = append(st.Keys, ev.Key)
-			} else {
-				st.Keys = []string{ev.Key}
-			}
-		}
-		if ev.HasMouseX {
-			s.virtualMX = ev.MouseX
-		}
-		if ev.HasMouseY {
-			s.virtualMY = ev.MouseY
-		}
-		s.virtualMX += ev.MouseDX
-		s.virtualMY += ev.MouseDY
-		if ev.HasMouseDn {
-			s.virtualMDn = ev.MouseDown
-		}
-		if !overlay || ev.HasMouseX || ev.MouseDX != 0 {
-			st.MouseX = s.virtualMX
-		}
-		if !overlay || ev.HasMouseY || ev.MouseDY != 0 {
-			st.MouseY = s.virtualMY
-		}
-		if !overlay || ev.HasMouseDn {
-			st.MouseDown = s.virtualMDn
-		}
-		if !overlay || ev.WheelX != 0 {
-			st.WheelX = ev.WheelX
-		}
-		if !overlay || ev.WheelY != 0 {
-			st.WheelY = ev.WheelY
-		}
+		st = s.applyInputEventLocked(st, ev, overlay)
 		ev.Remaining--
 		if ev.Remaining <= 0 {
 			s.inputQueue = s.inputQueue[1:]
@@ -280,32 +314,7 @@ func (s *RunDebugServer) applyQueuedInputLocked(st screenFrameState, events *Inb
 		}
 	}
 	if events != nil {
-		curKeys := make(map[string]bool, len(st.Keys))
-		for _, k := range st.Keys {
-			curKeys[k] = true
-			if !s.lastKeys[k] {
-				events.TryPut(newScreenEventRecord("key", k, st.MouseX, st.MouseY))
-				events.TryPut(newScreenEventRecord("key_down", k, st.MouseX, st.MouseY))
-			}
-		}
-		for k := range s.lastKeys {
-			if !curKeys[k] {
-				events.TryPut(newScreenEventRecord("key_up", k, st.MouseX, st.MouseY))
-			}
-		}
-		s.lastKeys = curKeys
-		if st.MouseDown == 1 && prevMDn == 0 {
-			events.TryPut(newScreenEventRecord("click", "left", st.MouseX, st.MouseY))
-			events.TryPut(newScreenEventRecord("mouse_down", "left", st.MouseX, st.MouseY))
-		} else if st.MouseDown == 0 && prevMDn == 1 {
-			events.TryPut(newScreenEventRecord("mouse_up", "left", st.MouseX, st.MouseY))
-		}
-		if st.MouseX != prevMX || st.MouseY != prevMY {
-			events.TryPut(newScreenEventRecord("move", "", st.MouseX, st.MouseY))
-		}
-		if st.WheelX != 0 || st.WheelY != 0 {
-			events.TryPut(newScreenEventRecord("wheel", "", int(st.WheelX), int(st.WheelY)))
-		}
+		s.emitEventDiffsLocked(events, st, prevMX, prevMY, prevMDn)
 	}
 	return st
 }
@@ -673,7 +682,7 @@ func parseDebugInputArgs(args []string) (debugInputEvent, error) {
 		case "key":
 			ev.Key = strings.ToLower(v)
 		case "keys":
-			for _, item := range strings.Split(v, ",") {
+			for item := range strings.SplitSeq(v, ",") {
 				item = strings.ToLower(strings.TrimSpace(item))
 				if item != "" {
 					ev.Keys = append(ev.Keys, item)

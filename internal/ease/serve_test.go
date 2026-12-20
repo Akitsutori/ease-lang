@@ -61,8 +61,9 @@ to handle_req req
 end
 
 to serve_loop requests
-    take requests
-        spawn handle_req it
+    loop
+        req = take requests
+        spawn handle_req req
     end
 end
 
@@ -150,16 +151,18 @@ end
 
 to run_world world
     hits = 0
-    take world
+    loop
+        ev = take world
         hits = hits + 1
         label = calc_label hits
-        network:reply_text it.req 200 label
+        network:reply_text ev.req 200 label
     end
 end
 
 to serve_loop requests world
-    take requests
-        put world (world_event with kind = "hit", req = it)
+    loop
+        req = take requests
+        put world (world_event with kind = "hit", req = req)
     end
 end
 
@@ -314,8 +317,9 @@ to version_tag returns text
 end
 
 to serve_loop requests
-    take requests
-        network:reply_json it 200 (version_tag)
+    loop
+        req = take requests
+        network:reply_json req 200 (version_tag)
     end
 end
 
@@ -467,8 +471,9 @@ func startTestDebugService(t *testing.T, token string) (*Service, string, string
 	src := `import network
 
 to serve_loop requests
-    take requests
-        network:reply_text it 200 "ok"
+    loop
+        req = take requests
+        network:reply_text req 200 "ok"
     end
 end
 

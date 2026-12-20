@@ -411,8 +411,6 @@ func (p *Parser) parseStmt() (Stmt, error) {
 	case TOK_ARROW:
 		arrowTok := p.advance()
 		return p.parseArrowAction(arrowTok)
-	case TOK_TAKE:
-		return p.parseTakeStmt()
 	case TOK_ELSE:
 		return nil, newError(
 			"SyntaxError",
@@ -804,57 +802,6 @@ func (p *Parser) parseSpawnStmt() (Stmt, error) {
 	}, nil
 }
 
-func (p *Parser) parseTakeStmt() (Stmt, error) {
-	takeTok := p.advance() // consume `take`
-	if p.check(TOK_NEWLINE) || p.check(TOK_EOF) {
-		return nil, newError(
-			"SyntaxError",
-			takeTok.Line,
-			takeTok.Col,
-			p.source,
-			"'take' requires an inbox expression",
-			"Write: take <inbox> ... end",
-		)
-	}
-	inboxExpr, err := p.parseExpr()
-	if err != nil {
-		return nil, err
-	}
-
-	if !p.match(TOK_NEWLINE) {
-		tok := p.current()
-		return nil, newError(
-			"SyntaxError",
-			tok.Line,
-			tok.Col,
-			p.source,
-			"Expected newline after 'take' inbox expression",
-			"Write 'take <inbox>' followed by body statements on new lines, closing with 'end'.",
-		)
-	}
-	p.skipNewlines()
-
-	prevInTestBlock := p.inTestBlock
-	p.inTestBlock = false
-	defer func() { p.inTestBlock = prevInTestBlock }()
-	p.pushBlock("take", "", takeTok.Line)
-	defer p.popBlock()
-
-	body, err := p.parseBlockBody(takeTok, "'take' block is missing 'end'", "Close every 'take' block with 'end'.", p.parseStmt)
-	if err != nil {
-		return nil, err
-	}
-	p.advance() // consume `end`
-	if err := p.expectStmtEnd("'take' block"); err != nil {
-		return nil, err
-	}
-	return &TakeStmt{
-		Line: takeTok.Line, Col: takeTok.Col,
-		Inbox: inboxExpr,
-		Body:  body,
-	}, nil
-}
-
 func (p *Parser) parseCheckGuardStmt() (Stmt, error) {
 	ifTok := p.advance() // consume `if`
 
@@ -1054,7 +1001,7 @@ func (p *Parser) validateArrowExprStart() error {
 			"'match' cannot appear directly after '->'",
 			"Bind the match result to a variable first: result = match <target> ... end, then return '-> result'.",
 		)
-	case TOK_SAY, TOK_LOOP, TOK_IF, TOK_EXPECT, TOK_SPAWN, TOK_TAKE, TOK_TO, TOK_DEF, TOK_TEST, TOK_STEP, TOK_END:
+	case TOK_SAY, TOK_LOOP, TOK_IF, TOK_EXPECT, TOK_SPAWN, TOK_TO, TOK_DEF, TOK_TEST, TOK_STEP, TOK_END:
 		if tok.Type == TOK_LOOP {
 			return newError(
 				"SyntaxError",

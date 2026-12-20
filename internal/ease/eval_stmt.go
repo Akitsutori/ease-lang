@@ -91,8 +91,6 @@ func (ev *Evaluator) traceStmt(stmt Stmt, line int) {
 		ev.logTrace("line %d: if guard (%d rule(s))", line, len(s.Rules))
 	case *LoopStmt:
 		ev.logTrace("line %d: loop ...", line)
-	case *TakeStmt:
-		ev.logTrace("line %d: take ...", line)
 	case *SpawnStmt:
 		ev.logTrace("line %d: spawn ...", line)
 	case *LoopStopStmt:
@@ -168,9 +166,6 @@ func (ev *Evaluator) execStmt(stmt Stmt, env *Env) (Value, *reportSignal, error)
 	case *SpawnStmt:
 		return ev.execSpawnStmt(s, env)
 
-	case *TakeStmt:
-		return ev.execTakeStmt(s, env)
-
 	case *LoopStmt:
 		return ev.execLoopStmt(s, env)
 
@@ -228,6 +223,9 @@ func (ev *Evaluator) execLoopStmt(s *LoopStmt, env *Env) (Value, *reportSignal, 
 		}
 		val, sig, err := ev.execBlock(s.Body, loopEnv)
 		if err != nil {
+			if errors.Is(err, errTakeClosed) {
+				break
+			}
 			return val, nil, err
 		}
 		if sig != nil {
@@ -248,6 +246,9 @@ func (ev *Evaluator) execInfiniteLoopStmt(s *LoopStmt, env *Env) (Value, *report
 		loopEnv.SetLoopIndex(float64(idx + 1))
 		val, sig, err := ev.execBlock(s.Body, loopEnv)
 		if err != nil {
+			if errors.Is(err, errTakeClosed) {
+				break
+			}
 			return val, nil, err
 		}
 		if sig != nil {

@@ -298,8 +298,9 @@ end
 to start
     ch = inbox of number
     spawn w ch
-    take ch
-        say it
+    loop
+        v = take ch
+        say v
     end
 end
 start

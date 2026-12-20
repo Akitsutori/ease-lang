@@ -2341,9 +2341,10 @@ end
 
 	badTake := `
 to drain_until_zero ch returns number
-  take ch
-    if it is 0 -> it
-    say it
+  loop
+    v = take ch
+    if v is 0 -> v
+    say v
   end
 end
 `

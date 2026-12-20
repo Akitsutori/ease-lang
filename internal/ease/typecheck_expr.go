@@ -69,6 +69,14 @@ func (v *typeValidator) inferExprTypeState(e Expr) varTypeState {
 		return v.inferSwarmLoopTypeState(ex)
 	case *InboxExpr:
 		return varTypeState{inboxElemType: ex.ElemType}
+	case *TakeExpr:
+		inSt := v.inferExprTypeState(ex.Inbox)
+		if inSt.inboxElemType != "" {
+			return v.typeStateFromName(inSt.inboxElemType)
+		}
+		if ex.Fallback != nil {
+			return v.inferExprTypeState(ex.Fallback)
+		}
 	case *FieldExpr:
 		return v.inferFieldExprTypeState(ex)
 	case *LookupExpr:
@@ -393,6 +401,8 @@ func (v *typeValidator) checkExpr(e Expr) error {
 		return nil
 	case *InboxExpr:
 		return v.checkInboxExpr(ex)
+	case *TakeExpr:
+		return v.checkTakeExpr(ex)
 	case *IdentExpr:
 		return v.checkIdentExpr(ex)
 	case *CallExpr:
@@ -638,6 +648,96 @@ func (v *typeValidator) checkInboxExpr(ex *InboxExpr) error {
 		)
 	}
 	return v.validateTypeTarget(ex.ElemType, ex.TypeLine, ex.TypeCol, "inbox of", false)
+}
+
+func (v *typeValidator) checkTakeExpr(ex *TakeExpr) error {
+	if err := v.checkExpr(ex.Inbox); err != nil {
+		return err
+	}
+	if err := v.checkNotCondition(ex.Inbox); err != nil {
+		return err
+	}
+	inSt := v.inferExprTypeState(ex.Inbox)
+	if inSt.inboxElemType == "" && inSt.isKnownNonInbox() {
+		return newError(
+			"TypeError",
+			ex.Line,
+			ex.Col,
+			v.source,
+			"'take' requires an inbox",
+			"Create an inbox with 'ch = inbox of <type>' and read with 'ev = take ch [or <fallback>]'.",
+		)
+	}
+	if ex.Fallback == nil {
+		return nil
+	}
+	return v.checkTakeFallback(ex.Fallback, inSt.inboxElemType)
+}
+
+func (st varTypeState) isKnownNonInbox() bool {
+	return st.exactRecord != "" || st.exactNonRecord || st.unionName != "" || st.listElemType != "" || st.exactBaseType != ""
+}
+
+func (v *typeValidator) checkTakeFallback(fallback Expr, elemType string) error {
+	if err := v.checkExpr(fallback); err != nil {
+		return err
+	}
+	if err := v.checkNotCondition(fallback); err != nil {
+		return err
+	}
+	if elemType == "" {
+		return nil
+	}
+	if err := v.rejectBareTextUnionFallback(fallback, elemType); err != nil {
+		return err
+	}
+	if err := v.rejectWrongRecordFallback(fallback, elemType); err != nil {
+		return err
+	}
+	return v.checkTypedElementValue(elemType, fallback, "use as fallback in 'take' for", "inbox")
+}
+
+func (v *typeValidator) rejectBareTextUnionFallback(fallback Expr, elemType string) error {
+	if _, isUnion := v.resolvedUnions[elemType]; !isUnion {
+		return nil
+	}
+	strLit, isStr := fallback.(*StringExpr)
+	if !isStr {
+		return nil
+	}
+	fLine, fCol := fallback.Pos()
+	return newError(
+		"TypeError",
+		fLine,
+		fCol,
+		v.source,
+		fmt.Sprintf("Fallback for inbox of %s must be explicitly typed, got bare text %q", elemType, strLit.Value),
+		fmt.Sprintf("Example: take <inbox> or %q as %s", strLit.Value, elemType),
+	)
+}
+
+func (v *typeValidator) rejectWrongRecordFallback(fallback Expr, elemType string) error {
+	if v.defs[elemType] == nil {
+		return nil
+	}
+	fbSt := v.inferExprTypeState(fallback)
+	isOtherRecord := fbSt.exactRecord != "" && fbSt.exactRecord != elemType
+	if fbSt.exactBaseType == "" && !fbSt.exactNonRecord && fbSt.unionName == "" && !isOtherRecord {
+		return nil
+	}
+	got := v.staticConcreteType(fbSt)
+	if got == "" {
+		got = "incompatible value"
+	}
+	fLine, fCol := fallback.Pos()
+	return newError(
+		"TypeError",
+		fLine,
+		fCol,
+		v.source,
+		fmt.Sprintf("'take ... or' fallback for inbox of %s must be a %s record, got %s", elemType, elemType, got),
+		fmt.Sprintf("Example: take <inbox> or %s with ...", elemType),
+	)
 }
 
 func (v *typeValidator) checkIdentExpr(ex *IdentExpr) error {

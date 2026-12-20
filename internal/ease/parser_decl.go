@@ -36,7 +36,7 @@ func (p *Parser) collectSignatures(seen map[string]bool, activeStack []string, e
 			if !p.hasArrowBeforeLineEnd(i + 1) {
 				blockDepth++
 			}
-		case TOK_MATCH, TOK_TEST, TOK_TAKE:
+		case TOK_MATCH, TOK_TEST:
 			blockDepth++
 		case TOK_LOOP:
 			if !p.hasArrowBeforeLineEnd(i + 1) {
@@ -388,7 +388,7 @@ func (p *Parser) parseProgram() (*Program, error) {
 					fmt.Sprintf("Top-level variable assignment %q is not allowed", s.Name),
 					fmt.Sprintf("Use 'def %s = ...' for a pure constant, or move local variables inside a 'to ... end' procedure or 'step \"...\" ... end' runbook.", s.Name),
 				)
-			case *CheckGuardStmt, *LoopStmt, *TakeStmt:
+			case *CheckGuardStmt, *LoopStmt:
 				line, col := st.Pos()
 				return nil, newError(
 					"SyntaxError",
@@ -1356,7 +1356,7 @@ func (p *Parser) parseStepBlock() (*StepBlock, error) {
 
 func (p *Parser) parseTestItem() (Stmt, error) {
 	switch p.current().Type {
-	case TOK_LOOP, TOK_SAY, TOK_SPAWN, TOK_TAKE, TOK_MATCH:
+	case TOK_LOOP, TOK_SAY, TOK_SPAWN, TOK_MATCH:
 		return p.parseStmt()
 	case TOK_IF:
 		tok := p.current()

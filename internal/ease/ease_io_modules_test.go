@@ -302,8 +302,9 @@ to handle_one req
 end
 
 to serve_loop reqs
-    take reqs
-        spawn handle_one it
+    loop
+        req = take reqs
+        spawn handle_one req
     end
 end
 
@@ -445,8 +446,9 @@ to handle_req req
 end
 
 to serve_loop reqs
-    take reqs
-        spawn handle_req it
+    loop
+        req = take reqs
+        spawn handle_req req
     end
 end
 
@@ -1133,8 +1135,9 @@ end
 
 	// 4. Trailing `def` constants after an `ask` EOF and pre-`ask` spawned workers do not break or hang `RunChecks` / headless `--ci`.
 	spawnAndTrailingConstSrc := `to drain box
-  take box
-    say it
+  loop
+    v = take box
+    say v
   end
 end
 

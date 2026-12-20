@@ -14,8 +14,8 @@ func TestEncodeEFrameExactPreservesSinglePixelCrack(t *testing.T) {
 	w, h := 10, 4
 	pix := make([]byte, w*h*4)
 	zbuf := make([]float64, w*h)
-	for y := 0; y < h; y++ {
-		for x := 0; x < w; x++ {
+	for y := range h {
+		for x := range w {
 			i := y*w + x
 			pi := i * 4
 			// Solid slate background
@@ -127,13 +127,13 @@ func TestRunDebugServerAuthAndStdin(t *testing.T) {
 	var out bytes.Buffer
 	done := make(chan error, 1)
 	go func() {
-		_, err := EvalProgramWithOptions("to main\n  name = ask \"who?\"\n  say \"hi {name}\"\nend\nmain\n", "stdin_test.ease", EvalOptions{
+		_, evalErr := EvalProgramWithOptions("to main\n  name = ask \"who?\"\n  say \"hi {name}\"\nend\nmain\n", "stdin_test.ease", EvalOptions{
 			In:       srv.StdinReader(),
 			Out:      &out,
 			Headless: true,
 			RunDebug: srv,
 		})
-		done <- err
+		done <- evalErr
 	}()
 
 	conn, err := net.DialTimeout("tcp", srv.Addr(), 2*time.Second)
@@ -194,13 +194,13 @@ main
 
 	done := make(chan error, 1)
 	go func() {
-		_, err := EvalProgramWithOptions(src, "frame_test.ease", EvalOptions{
+		_, evalErr := EvalProgramWithOptions(src, "frame_test.ease", EvalOptions{
 			In:       srv.StdinReader(),
 			Out:      &bytes.Buffer{},
 			Headless: true,
 			RunDebug: srv,
 		})
-		done <- err
+		done <- evalErr
 	}()
 
 	conn, err := net.DialTimeout("tcp", srv.Addr(), 2*time.Second)

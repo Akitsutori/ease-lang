@@ -11,11 +11,6 @@ type meshVec3 struct {
 	x, y, z float64
 }
 
-type meshTri struct {
-	a, b, c meshVec3
-	r, g, bCol float64
-}
-
 type meshLight struct {
 	pos       meshVec3
 	r, g, b   float64
@@ -101,6 +96,86 @@ func worldToCamera(p, camPos meshVec3, cy, sy, cp, sp, cr, sr float64) meshVec3 
 	return meshVec3{x3, y3, z2}
 }
 
+func readMeshLights(meshRec *RecordValue) []meshLight {
+	var lights []meshLight
+	lv, ok := meshRec.Fields["lights"].(*SequenceValue)
+	if !ok {
+		return lights
+	}
+	lv.ForEach(func(_ int, item Value) bool {
+		lr, ok := item.(*RecordValue)
+		if !ok {
+			return true
+		}
+		l := meshLight{pos: readMeshVec3(lr, "position"), r: 1, g: 1, b: 1, intensity: 1}
+		if cs, ok := lr.Fields["color"].(string); ok {
+			c := parseColor(cs)
+			l.r, l.g, l.b = float64(c.R)/255.0, float64(c.G)/255.0, float64(c.B)/255.0
+		}
+		if iv, ok := lr.Fields["intensity"].(float64); ok {
+			l.intensity = iv
+		}
+		lights = append(lights, l)
+		return true
+	})
+	return lights
+}
+
+func rasterizeClippedTri(pix []byte, zbuf []float64, fbW, fbH int, focal float64, va, vb, vc meshVec3, litR, litG, litB, baseR, baseG, baseB float64) {
+	ax := float64(fbW)*0.5 + (va.x/va.z)*focal
+	ay := float64(fbH)*0.5 - (va.y/va.z)*focal
+	bx := float64(fbW)*0.5 + (vb.x/vb.z)*focal
+	by := float64(fbH)*0.5 - (vb.y/vb.z)*focal
+	cx := float64(fbW)*0.5 + (vc.x/vc.z)*focal
+	cyS := float64(fbH)*0.5 - (vc.y/vc.z)*focal
+
+	area := (bx-ax)*(cyS-ay) - (by-ay)*(cx-ax)
+	if math.Abs(area) < 1e-4 {
+		return
+	}
+
+	minX := max(0, int(math.Floor(math.Min(ax, math.Min(bx, cx)))))
+	maxX := min(fbW-1, int(math.Ceil(math.Max(ax, math.Max(bx, cx)))))
+	minY := max(0, int(math.Floor(math.Min(ay, math.Min(by, cyS)))))
+	maxY := min(fbH-1, int(math.Ceil(math.Max(ay, math.Max(by, cyS)))))
+
+	const edgeEps = -1e-4
+	invArea := 1.0 / area
+	invZa, invZb, invZc := 1.0/va.z, 1.0/vb.z, 1.0/vc.z
+
+	for py := minY; py <= maxY; py++ {
+		fy := float64(py) + 0.5
+		for px := minX; px <= maxX; px++ {
+			fx := float64(px) + 0.5
+			w0 := ((bx-fx)*(cyS-fy) - (by-fy)*(cx-fx)) * invArea
+			w1 := ((cx-fx)*(ay-fy) - (cyS-fy)*(ax-fx)) * invArea
+			w2 := 1.0 - w0 - w1
+			if w0 < edgeEps || w1 < edgeEps || w2 < edgeEps {
+				continue
+			}
+			invZ := w0*invZa + w1*invZb + w2*invZc
+			if invZ <= 0 {
+				continue
+			}
+			z := 1.0 / invZ
+			idx := py*fbW + px
+			if z >= zbuf[idx] {
+				continue
+			}
+			zbuf[idx] = z
+			fog := math.Exp(-z * 0.055)
+			rr := min(1.0, 0.04*(1-fog)+(baseR*litR)*fog)
+			gg := min(1.0, 0.055*(1-fog)+(baseG*litG)*fog)
+			bb := min(1.0, 0.095*(1-fog)+(baseB*litB)*fog)
+			pi := idx * 4
+			pix[pi] = byte(rr * 255)
+			pix[pi+1] = byte(gg * 255)
+			pix[pi+2] = byte(bb * 255)
+			pix[pi+3] = 255
+		}
+	}
+}
+
 func (ev *Evaluator) execScreenRaster(args []Value, line, col int) error {
 	winRec, ok1 := args[0].(*RecordValue)
 	meshRec, ok2 := args[1].(*RecordValue)
@@ -141,31 +216,7 @@ func (ev *Evaluator) execScreenRaster(args []Value, line, col int) error {
 	cp, sp := math.Cos(pitch), math.Sin(pitch)
 	cr, sr := math.Cos(roll), math.Sin(roll)
 
-	var lights []meshLight
-	if lv, ok := meshRec.Fields["lights"].(*SequenceValue); ok {
-		lv.ForEach(func(_ int, item Value) bool {
-			if lr, ok := item.(*RecordValue); ok {
-				l := meshLight{
-					pos:       readMeshVec3(lr, "position"),
-					r:         1,
-					g:         1,
-					b:         1,
-					intensity: 1,
-				}
-				if cs, ok := lr.Fields["color"].(string); ok {
-					c := parseColor(cs)
-					l.r = float64(c.R) / 255.0
-					l.g = float64(c.G) / 255.0
-					l.b = float64(c.B) / 255.0
-				}
-				if iv, ok := lr.Fields["intensity"].(float64); ok {
-					l.intensity = iv
-				}
-				lights = append(lights, l)
-			}
-			return true
-		})
-	}
+	lights := readMeshLights(meshRec)
 
 	sunDir := meshNorm(meshVec3{0.45, 0.80, 0.35})
 	const nearZ = 0.15
@@ -219,75 +270,8 @@ func (ev *Evaluator) execScreenRaster(args []Value, line, col int) error {
 			}
 
 			poly := clipTriNearPlane(ca, cb, cc, nearZ)
-			if len(poly) < 3 {
-				return true
-			}
-
-			const edgeEps = -1e-4
 			for ti := 1; ti+1 < len(poly); ti++ {
-				va, vb, vc := poly[0], poly[ti], poly[ti+1]
-
-				// Screen projection
-				ax := float64(fbW)*0.5 + (va.x/va.z)*focal
-				ay := float64(fbH)*0.5 - (va.y/va.z)*focal
-				bx := float64(fbW)*0.5 + (vb.x/vb.z)*focal
-				by := float64(fbH)*0.5 - (vb.y/vb.z)*focal
-				cx := float64(fbW)*0.5 + (vc.x/vc.z)*focal
-				cyS := float64(fbH)*0.5 - (vc.y/vc.z)*focal
-
-				area := (bx-ax)*(cyS-ay) - (by-ay)*(cx-ax)
-				if math.Abs(area) < 1e-4 {
-					continue
-				}
-
-				minX := max(0, int(math.Floor(math.Min(ax, math.Min(bx, cx)))))
-				maxX := min(fbW-1, int(math.Ceil(math.Max(ax, math.Max(bx, cx)))))
-				minY := max(0, int(math.Floor(math.Min(ay, math.Min(by, cyS)))))
-				maxY := min(fbH-1, int(math.Ceil(math.Max(ay, math.Max(by, cyS)))))
-
-				invArea := 1.0 / area
-				invZa, invZb, invZc := 1.0/va.z, 1.0/vb.z, 1.0/vc.z
-
-				for py := minY; py <= maxY; py++ {
-					fy := float64(py) + 0.5
-					for px := minX; px <= maxX; px++ {
-						fx := float64(px) + 0.5
-						w0 := ((bx-fx)*(cyS-fy) - (by-fy)*(cx-fx)) * invArea
-						w1 := ((cx-fx)*(ay-fy) - (cyS-fy)*(ax-fx)) * invArea
-						w2 := 1.0 - w0 - w1
-						if w0 < edgeEps || w1 < edgeEps || w2 < edgeEps {
-							continue
-						}
-						invZ := w0*invZa + w1*invZb + w2*invZc
-						if invZ <= 0 {
-							continue
-						}
-						z := 1.0 / invZ
-						idx := py*fbW + px
-						if z >= zbuf[idx] {
-							continue
-						}
-						zbuf[idx] = z
-						fog := math.Exp(-z * 0.055)
-						rr := 0.04*(1-fog) + (baseR*litR)*fog
-						gg := 0.055*(1-fog) + (baseG*litG)*fog
-						bb := 0.095*(1-fog) + (baseB*litB)*fog
-						if rr > 1 {
-							rr = 1
-						}
-						if gg > 1 {
-							gg = 1
-						}
-						if bb > 1 {
-							bb = 1
-						}
-						pi := idx * 4
-						pix[pi] = byte(rr * 255)
-						pix[pi+1] = byte(gg * 255)
-						pix[pi+2] = byte(bb * 255)
-						pix[pi+3] = 255
-					}
-				}
+				rasterizeClippedTri(pix, zbuf, fbW, fbH, focal, poly[0], poly[ti], poly[ti+1], litR, litG, litB, baseR, baseG, baseB)
 			}
 			return true
 		})

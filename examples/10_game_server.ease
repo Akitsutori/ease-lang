@@ -52,9 +52,10 @@ end
 
 to run_world world returns WorldState
     state = WorldState
-    take world
-        state = step_world state it
-        reply_target_val = it.reply
+    loop
+        ev = take world
+        state = step_world state ev
+        reply_target_val = ev.reply
         if reply_target_val is network.http_request
             network:reply_json reply_target_val 200 state
         end
@@ -80,8 +81,9 @@ to route_http req world
 end
 
 to accept_http http_reqs world
-    take http_reqs
-        spawn route_http it world
+    loop
+        req = take http_reqs
+        spawn route_http req world
     end
 end
 
@@ -94,8 +96,9 @@ end
 
 to handle_tcp_client client world
     network:tcp_send client "WELCOME TO ROOM 1\n"
-    take client.lines
-        act = match it
+    loop
+        line = take client.lines
+        act = match line
             "QUIT"                         -> TcpAction with kind = "quit"
             "MOVE {x as number} {y as number}" -> TcpAction with kind = "move", x = x, y = y
             "CHAT {msg}"                   -> TcpAction with kind = "chat", body = msg
@@ -118,8 +121,9 @@ to handle_tcp_client client world
 end
 
 to accept_tcp tcp_clients world
-    take tcp_clients
-        spawn handle_tcp_client it world
+    loop
+        client = take tcp_clients
+        spawn handle_tcp_client client world
     end
 end
 

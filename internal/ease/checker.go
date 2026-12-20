@@ -196,7 +196,7 @@ func (r *testRunner) recordFailWithCause(line int, varsDetail, msg, causeFile st
 func (r *testRunner) runStmts(items []Stmt, env *Env) {
 	for _, item := range items {
 		switch c := item.(type) {
-		case *ConstDeclStmt, *AssignStmt, *SayStmt, *ExprStmt, *SpawnStmt, *TakeStmt:
+		case *ConstDeclStmt, *AssignStmt, *SayStmt, *ExprStmt, *SpawnStmt:
 			if _, _, err := r.ev.execStmt(c, env); err != nil {
 				line, _ := c.Pos()
 				cf, cl, cs := causeFromError(err)

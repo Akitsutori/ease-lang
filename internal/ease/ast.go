@@ -165,10 +165,6 @@ func stmtsHaveReturn(stmts []Stmt) bool {
 			if stmtsHaveReturn(st.Body) {
 				return true
 			}
-		case *TakeStmt:
-			if stmtsHaveReturn(st.Body) {
-				return true
-			}
 		case *CheckGuardStmt:
 			if stmtsHaveReturn(st.Body) || stmtsHaveReturn(st.ElseBody) {
 				return true
@@ -577,14 +573,16 @@ type SpawnStmt struct {
 
 func (*SpawnStmt) stmtNode() {}
 
-// TakeStmt represents `take <inbox> ... end` consuming messages until closed and drained.
-type TakeStmt struct {
+// TakeExpr represents `take <inbox> [or <fallback>]`.
+type TakeExpr struct {
 	posInfo
-	Inbox Expr
-	Body  []Stmt
+	Inbox    Expr
+	Fallback Expr
+	OrLine   int
+	OrCol    int
 }
 
-func (*TakeStmt) stmtNode() {}
+func (*TakeExpr) exprNode() {}
 
 // NumberBound represents a single comparison bound on `number`, e.g. `>= 0` or `<= 65535`.
 type NumberBound struct {

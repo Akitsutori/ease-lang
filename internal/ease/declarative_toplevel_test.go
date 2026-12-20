@@ -25,8 +25,9 @@ func TestDeclarativeTopLevelAndScopeSymmetry(t *testing.T) {
 		src := `def const_x = 10
 
 to worker ch
-  take ch
-    say "got:{it}"
+  loop
+    v = take ch
+    say "got:{v}"
   end
 end
 
@@ -203,7 +204,7 @@ end
 			},
 			{
 				name:      "top_level_take",
-				src:       "take ch\n  say it\nend\n",
+				src:       "loop\n  v = take ch\n  say v\nend\n",
 				wantStage: "SyntaxError",
 				wantSubs:  []string{"Top-level control flow"},
 			},

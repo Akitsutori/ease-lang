@@ -68,12 +68,13 @@ end
 
 to handle_hotel_events win events returns sequence of text
     seen = sequence of text
-    take events
-        seen = append seen it.kind
-        if it.kind is "key" and it.key is "escape"
+    loop
+        ev = take events
+        seen = append seen ev.kind
+        if ev.kind is "key" and ev.key is "escape"
             close events
         end
-        if it.kind is "close" -> stop
+        if ev.kind is "close" -> stop
     end
     -> seen
 end

@@ -354,22 +354,24 @@ func cmdRun(args []string) int {
 	return cmdRunWithWriters(args, os.Stdout, os.Stderr)
 }
 
-func cmdRunWithWriters(args []string, out, errOut io.Writer) int {
-	policy, args := parseCapabilityFlags(args)
-	file := ""
-	ciMode := false
-	traceMode := false
-	jsonMode := false
-	headlessMode := false
-	debugEnabled := false
-	debugPort := 7889
-	debugPortExplicit := false
-	var progArgs []string
+type runConfig struct {
+	file         string
+	ciMode       bool
+	traceMode    bool
+	jsonMode     bool
+	headlessMode bool
+	debugEnabled bool
+	debugPort    int
+	progArgs     []string
+}
+
+func parseRunArgs(args []string, errOut io.Writer) (runConfig, int) {
+	cfg := runConfig{debugPort: 7889}
 	afterDashDash := false
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		if afterDashDash {
-			progArgs = append(progArgs, a)
+			cfg.progArgs = append(cfg.progArgs, a)
 			continue
 		}
 		if a == "--" {
@@ -378,53 +380,59 @@ func cmdRunWithWriters(args []string, out, errOut io.Writer) int {
 		}
 		switch a {
 		case "--ci":
-			ciMode = true
+			cfg.ciMode = true
 		case "--headless":
-			headlessMode = true
+			cfg.headlessMode = true
 		case "--debug", "-d":
-			debugEnabled = true
+			cfg.debugEnabled = true
 		case "--debug-port":
 			if i+1 >= len(args) {
 				fmt.Fprintln(errOut, "Missing value after --debug-port")
-				return 2
+				return cfg, 2
 			}
 			i++
 			dp, err := strconv.Atoi(args[i])
 			if err != nil || dp < 0 || dp > 65535 {
 				fmt.Fprintf(errOut, "Invalid --debug-port value %q (must be 0..65535)\n", args[i])
-				return 2
+				return cfg, 2
 			}
-			debugEnabled = true
-			debugPort = dp
-			debugPortExplicit = true
+			cfg.debugEnabled = true
+			cfg.debugPort = dp
 		case "--trace", "-v":
-			traceMode = true
+			cfg.traceMode = true
 		case "--json":
-			jsonMode = true
+			cfg.jsonMode = true
 		default:
 			if after, ok := strings.CutPrefix(a, "--debug-port="); ok {
 				dp, err := strconv.Atoi(after)
 				if err != nil || dp < 0 || dp > 65535 {
 					fmt.Fprintf(errOut, "Invalid --debug-port value %q (must be 0..65535)\n", after)
-					return 2
+					return cfg, 2
 				}
-				debugEnabled = true
-				debugPort = dp
-				debugPortExplicit = true
-			} else if file == "" && !strings.HasPrefix(a, "-") {
-				file = a
-			} else if file != "" {
-				progArgs = append(progArgs, a)
+				cfg.debugEnabled = true
+				cfg.debugPort = dp
+			} else if cfg.file == "" && !strings.HasPrefix(a, "-") {
+				cfg.file = a
+			} else if cfg.file != "" {
+				cfg.progArgs = append(cfg.progArgs, a)
 			}
 		}
 	}
-	if debugEnabled && !debugPortExplicit {
-		debugPort = 7889
-	}
-	if file == "" {
+	if cfg.file == "" {
 		fmt.Fprintln(errOut, "Usage: ease run <file.ease> [--json] [--ci] [--headless] [--debug] [--debug-port <n>] [--trace] [-- args...]")
-		return 2
+		return cfg, 2
 	}
+	return cfg, 0
+}
+
+func cmdRunWithWriters(args []string, out, errOut io.Writer) int {
+	policy, args := parseCapabilityFlags(args)
+	cfg, code := parseRunArgs(args, errOut)
+	if code != 0 {
+		return code
+	}
+	file, ciMode, traceMode, jsonMode := cfg.file, cfg.ciMode, cfg.traceMode, cfg.jsonMode
+	headlessMode, debugEnabled, debugPort, progArgs := cfg.headlessMode, cfg.debugEnabled, cfg.debugPort, cfg.progArgs
 
 	src, err := os.ReadFile(file)
 	if err != nil {

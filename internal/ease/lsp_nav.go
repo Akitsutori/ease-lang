@@ -468,10 +468,6 @@ func collectItBindingsInStmts(stmts []Stmt, cursorLine int, setItFromContainer f
 					setItFromContainer(nil, true)
 				}
 			}
-		case *TakeStmt:
-			if st.Line <= cursorLine && cursorLine <= stmtsMaxLine(st.Body, st.Line)+1 {
-				setItFromContainer(st.Inbox, true)
-			}
 		}
 	}, func(e Expr) {
 		switch ex := e.(type) {
@@ -530,10 +526,6 @@ func stmtsMaxLine(stmts []Stmt, base int) int {
 			if sub := stmtsMaxLine(s.Body, m); sub > m {
 				m = sub
 			}
-		case *TakeStmt:
-			if sub := stmtsMaxLine(s.Body, m); sub > m {
-				m = sub
-			}
 		case *CheckGuardStmt:
 			if sub := stmtsMaxLine(s.Body, m); sub > m {
 				m = sub
@@ -567,8 +559,6 @@ func collectVarsFromStmts(stmts []Stmt, sc *lspScopeInfo, cursorLine int, allowS
 				}
 			}
 		case *LoopStmt:
-			collectVarsFromStmts(s.Body, sc, cursorLine, allowShadow)
-		case *TakeStmt:
 			collectVarsFromStmts(s.Body, sc, cursorLine, allowShadow)
 		case *CheckGuardStmt:
 			collectVarsFromStmts(s.Body, sc, cursorLine, allowShadow)

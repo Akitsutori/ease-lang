@@ -316,8 +316,6 @@ func collectAssignedNames(stmts []Stmt) map[string]bool {
 				assigned[s.Name] = true
 			case *LoopStmt:
 				walk(s.Body)
-			case *TakeStmt:
-				walk(s.Body)
 			case *CheckGuardStmt:
 				walk(s.Body)
 				for _, r := range s.Rules {

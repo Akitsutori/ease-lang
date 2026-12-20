@@ -20,10 +20,11 @@ def TreatmentRecord
 end
 
 to clinician_worker doc_name waiting treated done rooms
-    take waiting
+    loop
+        patient = take waiting
         min_mins = 5
         max_mins = 15
-        if it.symptom is "urgent"
+        if patient.symptom is "urgent"
             min_mins = 12
             max_mins = 30
         end
@@ -31,7 +32,7 @@ to clinician_worker doc_name waiting treated done rooms
         duration = random:roll min_mins max_mins
         chosen_room = random:pick rooms
         chart = TreatmentRecord with
-            patient_id = it.id
+            patient_id = patient.id
             doctor     = doc_name
             room       = chosen_room
             minutes    = duration
@@ -43,8 +44,9 @@ end
 
 to close_when_done done treated worker_count
     finished = 0
-    take done
-        finished = finished + it
+    loop
+        delta = take done
+        finished = finished + delta
         if finished >= worker_count -> stop
     end
     close treated
@@ -67,8 +69,9 @@ to simulate_clinic arrivals returns sequence of TreatmentRecord
     close waiting
 
     records = sequence of TreatmentRecord
-    take treated
-        records = append records it
+    loop
+        rec = take treated
+        records = append records rec
     end
     close done
     -> records
