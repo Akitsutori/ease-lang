@@ -12,7 +12,10 @@ import (
 )
 
 func isSourceBundleFile(path string) bool {
-	lower := strings.ToLower(path)
+	lower := strings.ToLower(filepath.ToSlash(filepath.Clean(path)))
+	if strings.HasPrefix(lower, "tests/benchmark/") || strings.HasPrefix(lower, "local/") {
+		return false
+	}
 	if strings.HasSuffix(lower, "_src.txt") {
 		return false
 	}
@@ -58,16 +61,23 @@ func collectWalkSourceFiles(root string) ([]string, error) {
 			if d.Name() == ".git" {
 				return filepath.SkipDir
 			}
-			return nil
-		}
-		if !isSourceBundleFile(d.Name()) {
+			if rel, relErr := filepath.Rel(root, path); relErr == nil {
+				relSlash := strings.ToLower(filepath.ToSlash(filepath.Clean(rel)))
+				if relSlash == "local" || relSlash == "tests/benchmark" {
+					return filepath.SkipDir
+				}
+			}
 			return nil
 		}
 		rel, relErr := filepath.Rel(root, path)
 		if relErr != nil {
 			return relErr
 		}
-		out = append(out, filepath.ToSlash(filepath.Clean(rel)))
+		relSlash := filepath.ToSlash(filepath.Clean(rel))
+		if !isSourceBundleFile(relSlash) {
+			return nil
+		}
+		out = append(out, relSlash)
 		return nil
 	})
 	if err != nil {

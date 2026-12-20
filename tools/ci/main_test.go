@@ -37,24 +37,26 @@ func TestFindRepoRoot(t *testing.T) {
 func TestBuildSourceBundle(t *testing.T) {
 	root := t.TempDir()
 	files := map[string]string{
-		"z.go":               "\uFEFFpackage main\r\nfunc main() {}\r\n",
-		"a.md":               "# Title\r\nhello\r\n",
-		"sub/b.ease":         "say \"hi\"\r\n",
-		"notes.txt":          "line1\nline2",
-		"go.mod":             "module example\n",
-		"tools/lint/go.mod":  "module example/lint\n",
-		"go.sum":             "h1:abc\n",
-		".github/ci.yml":     "name: ci\n",
-		"cfg.yaml":           "k: v\n",
-		"ext/app.js":         "console.log(1)\n",
-		"pkg.json":           "{}\n",
-		"run.py":             "print(1)\n",
-		"pyproject.toml":     "[project]\n",
-		"ease_0.1.0_src.txt": "OLD_BUNDLE",
-		"ignored.png":        "PNG",
-		"ignored.exe":        "MZ",
-		".git/HEAD":          "ref: refs/heads/main\n",
-		"out_src.txt":        "OLD_SELF_CONTENT",
+		"z.go":                   "\uFEFFpackage main\r\nfunc main() {}\r\n",
+		"a.md":                   "# Title\r\nhello\r\n",
+		"sub/b.ease":             "say \"hi\"\r\n",
+		"notes.txt":              "line1\nline2",
+		"go.mod":                 "module example\n",
+		"tools/lint/go.mod":      "module example/lint\n",
+		"go.sum":                 "h1:abc\n",
+		".github/ci.yml":         "name: ci\n",
+		"cfg.yaml":               "k: v\n",
+		"ext/app.js":             "console.log(1)\n",
+		"pkg.json":               "{}\n",
+		"run.py":                 "print(1)\n",
+		"pyproject.toml":         "[project]\n",
+		"ease_0.1.0_src.txt":     "OLD_BUNDLE",
+		"ignored.png":            "PNG",
+		"ignored.exe":            "MZ",
+		".git/HEAD":              "ref: refs/heads/main\n",
+		"tests/benchmark/a.go":   "package bench\n",
+		"local/secret_notes.txt": "PRIVATE_LOCAL\n",
+		"out_src.txt":            "OLD_SELF_CONTENT",
 	}
 	for rel, content := range files {
 		full := filepath.Join(root, filepath.FromSlash(rel))
@@ -82,7 +84,7 @@ func TestBuildSourceBundle(t *testing.T) {
 	if strings.Contains(got, "\uFEFF") {
 		t.Fatalf("expected UTF-8 BOM stripped, got:\n%q", got)
 	}
-	for _, skip := range []string{"OLD_SELF_CONTENT", "OLD_BUNDLE", "out_src.txt", "ease_0.1.0_src.txt", "go.sum", "ignored.png", "ignored.exe", ".git/HEAD"} {
+	for _, skip := range []string{"OLD_SELF_CONTENT", "OLD_BUNDLE", "out_src.txt", "ease_0.1.0_src.txt", "go.sum", "ignored.png", "ignored.exe", ".git/HEAD", "tests/benchmark/a.go", "package bench", "local/secret_notes.txt", "PRIVATE_LOCAL"} {
 		if strings.Contains(got, skip) {
 			t.Fatalf("bundle must exclude %s:\n%s", skip, got)
 		}
