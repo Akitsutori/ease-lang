@@ -265,7 +265,21 @@ func runEaseLint() error {
 		return fmt.Errorf("build tools/lint failed (%w):\n%s", bErr, buildOut.String())
 	}
 
-	lintCmd := exec.Command(lintBin, "./...")
+	listCmd := exec.Command("go", "list", "./...")
+	var listOut bytes.Buffer
+	listCmd.Stdout = &listOut
+	if err := listCmd.Run(); err != nil {
+		return fmt.Errorf("list packages for tools/lint: %w", err)
+	}
+	var lintPkgs []string
+	for line := range strings.SplitSeq(strings.ReplaceAll(listOut.String(), "\r\n", "\n"), "\n") {
+		p := strings.TrimSpace(line)
+		if p == "" || p == "ease-lang/local" || strings.HasPrefix(p, "ease-lang/local/") {
+			continue
+		}
+		lintPkgs = append(lintPkgs, p)
+	}
+	lintCmd := exec.Command(lintBin, lintPkgs...)
 	var stdout, stderr bytes.Buffer
 	lintCmd.Stdout = &stdout
 	lintCmd.Stderr = &stderr

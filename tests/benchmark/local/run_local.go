@@ -139,27 +139,14 @@ func main() {
 		os.Exit(1)
 	}
 
-	specPath := *specFlag
-	if !filepath.IsAbs(specPath) {
-		specPath = filepath.Join(root, specPath)
-	}
-	llmsBytes, err := os.ReadFile(specPath)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "read spec %s: %v\n", specPath, err)
-		os.Exit(1)
-	}
-	const maxSpecChars = 16000
-	if len(llmsBytes) >= maxSpecChars {
-		fmt.Fprintf(os.Stderr, "spec %s exceeds character budget: %d chars (must be < %d)\n", specPath, len(llmsBytes), maxSpecChars)
-		os.Exit(1)
-	}
+	llmsBytes := readSpecOrExit(root, *specFlag)
 	llmsText := string(llmsBytes)
 	llmsHash := sha256Hex(llmsText)
 
 	promptsDir := filepath.Join(root, "tests", "benchmark", "prompts")
 	subRoot := filepath.Join(root, "tests", "benchmark", "submissions")
 	cacheDir := filepath.Join(subRoot, ".cache")
-	if err = os.MkdirAll(cacheDir, 0o755); err != nil {
+	if err := os.MkdirAll(cacheDir, 0o755); err != nil {
 		fmt.Fprintf(os.Stderr, "mkdir cache: %v\n", err)
 		os.Exit(1)
 	}
@@ -614,4 +601,22 @@ func matchesArenaFilter(name string, filter map[string]bool) bool {
 		}
 	}
 	return false
+}
+
+func readSpecOrExit(root, rawSpec string) []byte {
+	specPath := rawSpec
+	if !filepath.IsAbs(specPath) {
+		specPath = filepath.Join(root, specPath)
+	}
+	b, err := os.ReadFile(specPath)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "read spec %s: %v\n", specPath, err)
+		os.Exit(1)
+	}
+	const maxSpecChars = 16000
+	if len(b) >= maxSpecChars {
+		fmt.Fprintf(os.Stderr, "spec %s exceeds character budget: %d chars (must be < %d)\n", specPath, len(b), maxSpecChars)
+		os.Exit(1)
+	}
+	return b
 }
