@@ -1,0 +1,9 @@
+def Task
+  title = ""
+  done = "no"
+end
+
+to finish_all tasks returns sequence of Task
+  out = update tasks where slice it.title 1 3 is "fix" with done = "yes"
+  -> out
+end

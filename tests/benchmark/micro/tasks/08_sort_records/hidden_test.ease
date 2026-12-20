@@ -1,0 +1,7 @@
+test "08_sort_records"
+  ps = sequence of Player with
+    name = "Ada", score = 3
+    name = "Bo", score = 9
+  end
+  expect ranking ps is sequence "Bo", "Ada"
+end

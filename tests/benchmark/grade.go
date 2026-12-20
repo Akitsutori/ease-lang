@@ -610,6 +610,10 @@ func scoreProgramAST(prog *ease.Program, rb rubric) (int, int, []string) {
 			walkExpr(ex.Target)
 			walkExpr(ex.Index)
 			walkExpr(ex.Fallback)
+		case *ease.TakeExpr:
+			found["take"] = true
+			walkExpr(ex.Inbox)
+			walkExpr(ex.Fallback)
 		}
 	}
 
@@ -633,10 +637,6 @@ func scoreProgramAST(prog *ease.Program, rb rubric) (int, int, []string) {
 			case *ease.SpawnStmt:
 				found["spawn"] = true
 				walkExpr(st.Call)
-			case *ease.TakeStmt:
-				found["take"] = true
-				walkExpr(st.Inbox)
-				walkStmts(st.Body, depth+1)
 			case *ease.LoopStmt:
 				walkExpr(st.Iterable)
 				walkStmts(st.Body, depth+1)
@@ -720,10 +720,6 @@ func fnHasValueReturn(stmts []ease.Stmt) bool {
 				return true
 			}
 		case *ease.LoopStmt:
-			if fnHasValueReturn(st.Body) {
-				return true
-			}
-		case *ease.TakeStmt:
 			if fnHasValueReturn(st.Body) {
 				return true
 			}

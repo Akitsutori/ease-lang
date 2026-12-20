@@ -1,0 +1,138 @@
+def Level = "info" | "warn" | "error"
+
+def Job
+  id = 0
+  line = ""
+end
+
+def Outcome
+  id = 0
+  label = ""
+end
+
+def Tick
+  n = 0
+end
+
+def Halt
+  code = 0
+end
+
+def Signal = Tick | Halt
+
+to classify_line line returns text
+  res = match line
+    '{"ping"}' -> "raw"
+    "{n as number}" -> "num:{n * 2}"
+    "#{code: 3}{...}" -> "code:{code}"
+    "{lvl as Level}: {...}" -> "level:{lvl}"
+    else -> "other"
+  end
+  -> res
+end
+
+to label_all lines returns sequence of text
+  res = swarm over lines -> classify_line it
+  -> res
+end
+
+to boost_grid g returns grid of number
+  res = swarm over g -> (it.value * 10) + it.x
+  -> res
+end
+
+to count_inversions xs returns number
+  acc = 0
+  loop over xs
+    i = it.index
+    v = it
+    loop over xs
+      if it.index > i and it < v
+        acc = acc + 1
+      end
+    end
+  end
+  -> acc
+end
+
+to pool_worker jobs results done
+  loop
+    job = take jobs
+    put results (Outcome with id = job.id, label = classify_line job.line)
+  end
+  put done 1
+end
+
+to close_when_done done results n
+  finished = 0
+  loop
+    c = take done
+    finished = finished + c
+    if finished >= n -> stop
+  end
+  close results
+end
+
+to run_pool lines worker_count returns sequence of Outcome
+  jobs = inbox of Job
+  results = inbox of Outcome
+  done = inbox of number
+  loop over range 1 worker_count
+    spawn pool_worker jobs results done
+  end
+  spawn close_when_done done results worker_count
+  loop over lines
+    put jobs (Job with id = it.index, line = it)
+  end
+  close jobs
+  out = sequence of Outcome
+  loop
+    r = take results
+    out = append out r
+  end
+  close done
+  -> out
+end
+
+to relay_worker src dst
+  loop
+    s = take src
+    if s is Halt
+      put dst s.code
+      close dst
+      -> end
+    end
+    if s is Tick
+      if s.n is 0 -> stop
+      put dst (s.n * 2)
+    end
+  end
+  put dst 100
+  close dst
+end
+
+to relay_signals signals returns sequence of number
+  src = inbox of Signal
+  dst = inbox of number
+  spawn relay_worker src dst
+  loop over signals
+    put src it
+  end
+  close src
+  out = sequence of number
+  loop
+    v = take dst
+    out = append out v
+  end
+  -> out
+end
+
+to drain_ready ch returns sequence of number
+  out = sequence of number
+  loop
+    v = take ch or -1
+    if v < 0 -> stop
+    out = append out v
+  end
+  -> out
+end

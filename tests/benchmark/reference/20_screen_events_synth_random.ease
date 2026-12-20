@@ -1,0 +1,140 @@
+import screen
+import synth
+import random
+
+def RunState = "running" | "stopped"
+def ButtonState = "up" | "down"
+
+def GameState
+    px       = 0
+    py       = 0
+    cursor_x = 0
+    cursor_y = 0
+    clicks   = 0
+    held     = 0
+    zoom     = 1
+    last_key = ""
+    button   = ButtonState
+    run      = RunState
+end
+
+def Round
+    order  = sequence of text
+    leader = ""
+    dice   = 0
+end
+
+to step_x key returns number
+    dx = 0
+    if key is "left"
+        dx = -10
+    end
+    if key is "right"
+        dx = 10
+    end
+    -> dx
+end
+
+to step_y key returns number
+    dy = 0
+    if key is "up"
+        dy = -10
+    end
+    if key is "down"
+        dy = 10
+    end
+    -> dy
+end
+
+to apply_event state ev returns GameState
+    nxt = state
+    if ev.kind is "close"
+        nxt = state with run = "stopped"
+    end
+    if ev.kind is "key"
+        nxt = state with px = state.px + (step_x ev.key), py = state.py + (step_y ev.key), last_key = ev.key
+    end
+    if ev.kind is "key_down"
+        nxt = state with held = state.held + 1, last_key = ev.key
+    end
+    if ev.kind is "key_up"
+        nxt = state with held = max 0 (state.held - 1)
+    end
+    if ev.kind is "click"
+        nxt = state with clicks = state.clicks + 1, cursor_x = ev.x, cursor_y = ev.y
+    end
+    if ev.kind is "mouse_down"
+        nxt = state with button = "down", cursor_x = ev.x, cursor_y = ev.y
+    end
+    if ev.kind is "mouse_up"
+        nxt = state with button = "up", cursor_x = ev.x, cursor_y = ev.y
+    end
+    if ev.kind is "move"
+        nxt = state with cursor_x = ev.x, cursor_y = ev.y
+    end
+    if ev.kind is "wheel"
+        nxt = state with zoom = min 10 (max 1 (state.zoom + ev.y))
+    end
+    -> nxt
+end
+
+to apply_events state events returns GameState
+    cur = state
+    loop over events
+        if cur.run is "running"
+            cur = apply_event cur it
+        end
+    end
+    -> cur
+end
+
+to drain_inbox state events returns GameState
+    idle = screen.Event with kind = "key", key = "__idle__"
+    cur = state
+    loop
+        ev = take events or idle
+        if ev.key is "__idle__"
+            -> stop
+        end
+        if cur.run is "running"
+            cur = apply_event cur ev
+        end
+    end
+    -> cur
+end
+
+to apply_frame state frame returns GameState
+    run = state.run
+    if frame.status is "closed"
+        run = "stopped"
+    end
+    zoom = min 10 (max 1 (state.zoom + frame.wheel_y))
+    button = "up"
+    if frame.mouse_down > 0
+        button = "down"
+    end
+    -> state with cursor_x = frame.mouse_x, cursor_y = frame.mouse_y, held = size frame.keys, zoom = zoom, button = button, run = run
+end
+
+to build_scene state returns screen.Scene
+    player = screen.Box with x = state.px, y = state.py, width = 20, height = 20, color = "#00FF00", style = "solid"
+    cursor = screen.Circle with x = state.cursor_x, y = state.cursor_y, size = 4 * state.zoom, color = "#FFFFFF", style = "outline"
+    from_pt = screen.Point2D with x = state.px, y = state.py
+    to_pt = screen.Point2D with x = state.cursor_x, y = state.cursor_y
+    aim = screen.Line with start = from_pt, finish = to_pt, width = 1, color = "#FFFF00"
+    tip = screen.Point2D with x = state.px + 10, y = state.py - 10
+    arrow = screen.Triangle with start = from_pt, middle = tip, finish = to_pt, color = "#FF0000", style = "outline"
+    hud = screen.Label with x = 4, y = 4, content = "clicks:{state.clicks}", size = 16, color = "#FFFFFF"
+    -> screen.Scene with background = "#101820", boxes = (sequence player), circles = (sequence cursor), lines = (sequence aim), triangles = (sequence arrow), labels = (sequence hud)
+end
+
+to deal_round names sides returns Round
+    -> Round with order = (random:shuffle names), leader = (random:pick names), dice = (random:roll 1 sides)
+end
+
+to sound_alarm tempo returns synth.melody
+    alarm = synth.melody with notes = (sequence "C4/8", "C4/8", "C4/8"), bpm = tempo, wave = "noise", volume = 40, repeat = "forever"
+    synth:play alarm
+    synth:stop
+    -> alarm
+end

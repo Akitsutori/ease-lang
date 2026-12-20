@@ -1,0 +1,10 @@
+{
+  "arena": "20_screen_events_synth_random",
+  "require_return_contracts": true,
+  "required_constructs": [
+    "take",
+    "return_type"
+  ],
+  "max_nesting": 3,
+  "forbid_loop_append": false
+}

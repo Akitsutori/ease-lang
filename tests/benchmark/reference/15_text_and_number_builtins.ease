@@ -1,0 +1,54 @@
+def Product
+  code = ""
+  name = ""
+  ratings = sequence of number
+end
+
+def ScoreCard
+  code = ""
+  family = ""
+  tier = ""
+  total = 0
+  mean = 0
+  rounded = 0
+  floored = 0
+  gap = 0
+  stars = 0
+end
+
+to normalize_code raw returns text -> replace (upper (trim raw)) " " "-"
+
+to code_slug code returns text
+  parts = split (lower code) "-"
+  kept = filter parts where it is not ""
+  -> join kept "_"
+end
+
+to tier_for code returns text
+  if contains code "PRO"
+    -> "premium"
+  end
+  -> "standard"
+end
+
+to score_product p target returns ScoreCard
+  code = normalize_code p.code
+  mean = avg p.ratings
+  rounded = round mean
+  -> ScoreCard with code = code, family = slice code 1 2, tier = tier_for code, total = sum p.ratings, mean = mean, rounded = rounded, floored = floor mean, gap = abs (mean - target), stars = max 1 (min 5 rounded)
+end
+
+to label_slots code low high returns sequence of text
+  labels = loop over (range low high) -> "{code}#{it}"
+  -> concat (sequence "BEGIN {code}") labels
+end
+
+to render_card p target returns text
+  card = score_product p target
+  head = "CARD \{{card.code}\} len={size card.code}"
+  body = "\"{p.name}\"\t{card.total}\t{card.stars}"
+  path = 'C:\catalog\' + "{code_slug card.code}.txt"
+  -> "{head}\n{body}\n{path}"
+end
+
+to describe_shape rec returns text -> "{type rec}:{join (fields rec) ","}"

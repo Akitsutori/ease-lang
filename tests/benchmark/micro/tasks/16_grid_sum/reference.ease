@@ -1,0 +1,6 @@
+to marked_total w h returns number
+  g = grid w h of number
+  g = update g 1 1 5
+  g = update g w h 2
+  -> sum g
+end

@@ -1,0 +1,7 @@
+to order_id line returns number
+  res = match line
+    "order {n as number}" -> n
+    else -> 0
+  end
+  -> res
+end

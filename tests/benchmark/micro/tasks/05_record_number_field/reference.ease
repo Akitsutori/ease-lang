@@ -1,0 +1,6 @@
+def Item
+  id = 0
+  label = ""
+end
+
+to make_item n returns Item -> Item with id = n, label = "item {n}"

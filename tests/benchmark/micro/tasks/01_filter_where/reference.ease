@@ -1,0 +1,4 @@
+to big_ones xs returns sequence of number
+  kept = filter xs where it > 10
+  -> kept
+end

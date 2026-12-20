@@ -362,8 +362,9 @@ to handle_one req
 end
 
 to serve_loop requests
-    take requests
-        spawn handle_one it
+    loop
+        req = take requests
+        spawn handle_one req
     end
 end
 
@@ -405,18 +406,23 @@ to roll_and_pick sides items returns RollResult
     -> RollResult with rolled = r, chosen = c, shuffled = shuf, badge = b
 end
 
-to build_preview_scene title_text returns screen.scene
-    bx = screen.box with x = 10, y = 10, width = 40, height = 20, color = pal.theme.accent, style = "solid"
-    cr = screen.circle with x = 80, y = 40, size = 12, color = pal.theme.accent, style = "solid"
-    ln = screen.line with x1 = 0, y1 = 0, x2 = 100, y2 = 100, width = 2, color = pal.theme.accent
-    tr = screen.triangle with x1 = 120, y1 = 20, x2 = 140, y2 = 60, x3 = 100, y3 = 60, color = pal.theme.accent, style = "solid"
-    lb = screen.label with x = 10, y = 150, content = title_text, size = 16, color = "#FFFFFF"
-    -> screen.scene with background = pal.theme.bg, boxes = (sequence bx), circles = (sequence cr), lines = (sequence ln), triangles = (sequence tr), labels = (sequence lb)
+to build_preview_scene title_text returns screen.Scene
+    bx = screen.Box with x = 10, y = 10, width = 40, height = 20, color = pal.Theme.accent, style = "solid"
+    cr = screen.Circle with x = 80, y = 40, size = 12, color = pal.Theme.accent, style = "solid"
+    p0 = screen.Point2D with x = 0, y = 0
+    p1 = screen.Point2D with x = 100, y = 100
+    ln = screen.Line with start = p0, finish = p1, width = 2, color = pal.Theme.accent
+    ta = screen.Point2D with x = 120, y = 20
+    tb = screen.Point2D with x = 140, y = 60
+    tc = screen.Point2D with x = 100, y = 60
+    tr = screen.Triangle with start = ta, middle = tb, finish = tc, color = pal.Theme.accent, style = "solid"
+    lb = screen.Label with x = 10, y = 150, content = title_text, size = 16, color = "#FFFFFF"
+    -> screen.Scene with background = pal.Theme.bg, boxes = (sequence bx), circles = (sequence cr), lines = (sequence ln), triangles = (sequence tr), labels = (sequence lb)
 end
 
 to render_preview_frame title_text returns text
-    cfg = screen.screen with title = title_text, width = 320, height = 200, fps = 60
-    events = inbox of screen.event
+    cfg = screen.Screen with title = title_text, width = 320, height = 200, fps = 60
+    events = inbox of screen.Event
     screen:open cfg events
     sc = build_preview_scene title_text
     st = screen:present cfg sc

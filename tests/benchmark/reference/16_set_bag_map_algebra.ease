@@ -1,0 +1,107 @@
+def PoolReport
+  listing = sequence of text
+  focus_units = 0
+  total_units = 0
+end
+
+def CatalogReport
+  skus = set of text
+  shared = sequence of text
+  sku_count = 0
+end
+
+def LevelSummary
+  total = 0
+  skus = sequence of text
+  lines = ""
+  status = ""
+end
+
+to starter_levels returns map of number by text
+  levels = map of number by text with
+    "bolt" -> 40
+    "nut" -> 25
+    "washer" -> 25
+  end
+  -> levels
+end
+
+to pool_docks north_scans south_scans returned damaged focus returns PoolReport
+  pooled = merge (north_scans as bag) (south_scans as bag)
+  loop over returned
+    pooled = include pooled it
+  end
+  loop over damaged
+    if contains pooled it
+      pooled = exclude pooled it
+    end
+  end
+  -> PoolReport with listing = (sort pooled), focus_units = (count pooled focus), total_units = (size pooled)
+end
+
+to catalog_skus north_scans south_scans featured retired returns CatalogReport
+  north_set = north_scans as set
+  south_set = south_scans as set
+  skus = merge north_set south_set
+  loop over featured
+    skus = include skus it
+  end
+  loop over retired
+    if contains skus it
+      skus = exclude skus it
+    end
+  end
+  both = set of text
+  loop over north_set
+    if contains south_set it
+      both = include both it
+    end
+  end
+  -> CatalogReport with skus = skus, shared = (sort both), sku_count = (size skus)
+end
+
+to apply_deltas levels deltas new_lines returns map of number by text
+  adjusted = levels
+  loop over deltas
+    if contains adjusted it.key
+      adjusted = update adjusted it.key ((get adjusted it.key) + it.value)
+    else
+      adjusted = insert adjusted it.key it.value
+    end
+  end
+  kept = adjusted
+  loop over adjusted
+    if it.value <= 0
+      kept = exclude kept it.key
+    end
+  end
+  -> merge kept new_lines
+end
+
+to rank_skus levels limit returns sequence of text
+  ranked = sort levels by -it.value, it.key
+  top = slice ranked 1 limit
+  labels = loop over top -> "{it.key}={it.value}"
+  -> labels
+end
+
+to classify_levels levels threshold returns text
+  if size levels is 0
+    -> "empty"
+  end
+  if any levels where it.value < threshold
+    -> "reorder"
+  end
+  if none levels where it.value > threshold * 3
+    -> "balanced"
+  end
+  -> "overstocked"
+end
+
+to summarize_levels levels threshold returns LevelSummary
+  entries = loop over levels -> "{it.key}:{it.value}"
+  joined = join (sort entries) ","
+  total = sum (levels as bag)
+  names = sort (keys levels)
+  -> LevelSummary with total = total, skus = names, lines = joined, status = (classify_levels levels threshold)
+end

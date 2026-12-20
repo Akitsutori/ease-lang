@@ -1,0 +1,9 @@
+test "19_update_where"
+  ts = sequence of Task with
+    title = "fix a", done = "no"
+    title = "add b", done = "no"
+  end
+  out = finish_all ts
+  expect (get out 1).done is "yes"
+  expect (get out 2).done is "no"
+end

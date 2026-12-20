@@ -1,0 +1,63 @@
+test "19_network_client_json_tcp_server_routes"
+    reqs = inbox of network.http_request
+    port = start_api reqs
+    expect port > 0
+
+    plain = network.network with url = "http://127.0.0.1:{port}", timeout = 2
+    anon_raw = network:fetch plain "/whoami"
+    anon = anon_raw as json
+    expect get anon "agent" is "anon"
+    expect get anon "path" is "/whoami"
+
+    tagged_hdrs = map of text by text with
+        "X-Agent" -> "bench-7"
+    end
+    tagged = plain with headers = tagged_hdrs
+    who_res = network:request tagged (network.http_request with method = "GET", path = "/whoami")
+    expect who_res.status is 200
+    expect contains (get who_res.headers "content-type" or "") "application/json"
+    who = who_res.body as json
+    expect get who "agent" is "bench-7"
+
+    item_res = network:request plain (network.http_request with method = "POST", path = "/items", body = '{"item":"desk","note":"oak"}')
+    expect item_res.status is 201
+    item = item_res.body as json
+    expect get item "item" is "desk"
+    expect get item "note" is "stored:oak"
+
+    miss = network:request plain (network.http_request with method = "GET", path = "/zzz")
+    expect miss.status is 404
+    expect miss.body is "nope:/zzz"
+    expect contains (get miss.headers "content-type" or "") "text/plain"
+    expect miss.error is ""
+
+    close reqs
+end
+
+test "19_network_client_json_tcp_client_probe"
+    c = make_client 4321 "probe-agent"
+    expect c.url is "http://127.0.0.1:4321"
+    expect c.timeout is 1
+    expect get c.headers "x-agent" or "" is "probe-agent"
+
+    reqs = inbox of network.http_request
+    port = start_api reqs
+    client = make_client port "agent-42"
+    rep = probe_api client
+    close reqs
+
+    expect rep.who is "agent-42"
+    expect rep.created_status is 201
+    expect contains rep.content_type "application/json"
+    expect rep.item_name is "lamp"
+    expect rep.sent_note is "stored:fragile"
+    expect rep.missing_status is 404
+    expect rep.missing_body is "nope:/nope"
+    expect rep.slow_failed is "yes"
+end
+
+test "19_network_client_json_tcp_line_server"
+    expect tcp_roundtrip "hello" "t1" is "tcp:HELLO:t1"
+    expect tcp_roundtrip "ease" "" is "tcp:EASE:"
+    expect tcp_roundtrip "mixedCase" "zz-9" is "tcp:MIXEDCASE:zz-9"
+end

@@ -30,6 +30,7 @@ type chatRequest struct {
 	Model       string        `json:"model"`
 	Messages    []chatMessage `json:"messages"`
 	Temperature float64       `json:"temperature"`
+	MinP        *float64      `json:"min_p,omitempty"`
 	MaxTokens   int           `json:"max_tokens"`
 	Seed        int           `json:"seed"`
 }
@@ -46,11 +47,67 @@ type chatResponse struct {
 	} `json:"error,omitempty"`
 }
 
+// completion is one chat answer. FinishReason "stop" means the model ended on its own;
+// "length" means max_tokens or the context ran out and Content is cut off.
+type completion struct {
+	Content      string
+	FinishReason string
+}
+
+func (c completion) complete() bool { return c.FinishReason == "stop" }
+
+func parseReasoningMode(mode string) (off bool, err error) {
+	switch mode {
+	case "on":
+		return false, nil
+	case "off":
+		return true, nil
+	}
+	return false, fmt.Errorf("-reasoning must be on or off, got %q", mode)
+}
+
+// reasoningConfigOrExit returns whether reasoning is off and the effective thinking budget (0 when off).
+func reasoningConfigOrExit(mode string, budget int) (off bool, effectiveBudget int) {
+	off, err := parseReasoningMode(mode)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(2)
+	}
+	if off {
+		return true, 0
+	}
+	return false, budget
+}
+
+func reasoningArgs(off bool, budget int) []string {
+	if off {
+		return []string{"--reasoning", "off"}
+	}
+	return []string{"--reasoning", "on", "--reasoning-format", "deepseek", "--reasoning-budget", strconv.Itoa(budget)}
+}
+
+// cacheIdentity keeps existing reasoning-on cache keys unchanged and separates reasoning-off answers,
+// which would otherwise collide with "-budget 0" runs.
+func cacheIdentity(model string, reasoningOff bool) string {
+	if reasoningOff {
+		return model + "|reasoning=off"
+	}
+	return model
+}
+
+func truncatedCell(arenas []string) string {
+	if len(arenas) == 0 {
+		return "0"
+	}
+	return fmt.Sprintf("%d: %s", len(arenas), strings.Join(arenas, ", "))
+}
+
 type modelSummary struct {
 	Model       string
 	Slug        string
 	SummaryLine string
 	Err         string
+	Truncated   []string // arenas whose completion did not end with finish_reason "stop"
 }
 
 func main() {
@@ -58,17 +115,23 @@ func main() {
 	tagFlag := flag.String("tag", "iter0_baseline", "iteration tag for archiving results under tests/benchmark/results/<tag>_<ts>/")
 	arenasFlag := flag.String("arenas", "", "optional comma-separated arena prefixes (e.g. 01,07)")
 	trialsFlag := flag.Int("trials", 1, "number of trials per arena (1 -> temp 0.0, >1 -> temp 0.2)")
+	reasoningFlag := flag.String("reasoning", "on", "llama-server --reasoning mode: on|off (off ignores -budget)")
 	budgetFlag := flag.Int("budget", 512, "thinking token budget (--reasoning-budget)")
 	ctxSizeFlag := flag.Int("ctx-size", 10240, "llama-server context size (-c)")
 	maxTokensFlag := flag.Int("max-tokens", 2048, "max_tokens per chat completion")
+	minPFlag := flag.Float64("min-p", -1, "min_p sampling parameter (-1 = server default, 0 recommended for Bonsai thinking)")
+	mtpFlag := flag.Bool("mtp", false, "enable PrismML built-in MTP speculative decoding (-ngl 99 -fa on --spec-type draft-mtp --spec-draft-n-max 2)")
 	kvQuantFlag := flag.String("kv-quant", "q8_0", "KV cache quantization (-ctk/-ctv)")
 	portFlag := flag.Int("port", 9931, "loopback port for llama-server")
-	llamaBinFlag := flag.String("llama-bin", `D:\DOWNLOADS\LLAMA\llama-server.exe`, "path to llama-server.exe")
-	hfHomeFlag := flag.String("hf-home", `D:\DOWNLOADS\LLAMA\hf_cache`, "HF_HOME cache directory")
+	llamaBinFlag := flag.String("llama-bin", "llama-server", "path to llama-server binary")
+	hfHomeFlag := flag.String("hf-home", "", "optional HF_HOME cache directory (defaults to environment HF_HOME)")
 	offlineFlag := flag.Bool("offline", true, "pass --offline to llama-server")
 	noCacheFlag := flag.Bool("no-cache", false, "bypass on-disk response cache")
 	gradeFlag := flag.Bool("grade", true, "run grade.go after each model")
+	specFlag := flag.String("spec", "llms.txt", "spec file given to the model")
 	flag.Parse()
+
+	reasoningOff, budget := reasoningConfigOrExit(*reasoningFlag, *budgetFlag)
 
 	root, err := os.Getwd()
 	if err != nil {
@@ -76,9 +139,18 @@ func main() {
 		os.Exit(1)
 	}
 
-	llmsBytes, err := os.ReadFile(filepath.Join(root, "llms.txt"))
+	specPath := *specFlag
+	if !filepath.IsAbs(specPath) {
+		specPath = filepath.Join(root, specPath)
+	}
+	llmsBytes, err := os.ReadFile(specPath)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "read llms.txt: %v\n", err)
+		fmt.Fprintf(os.Stderr, "read spec %s: %v\n", specPath, err)
+		os.Exit(1)
+	}
+	const maxSpecChars = 16000
+	if len(llmsBytes) >= maxSpecChars {
+		fmt.Fprintf(os.Stderr, "spec %s exceeds character budget: %d chars (must be < %d)\n", specPath, len(llmsBytes), maxSpecChars)
 		os.Exit(1)
 	}
 	llmsText := string(llmsBytes)
@@ -122,9 +194,19 @@ func main() {
 	client := &http.Client{Timeout: 300 * time.Second}
 	var summaries []modelSummary
 
+	var minP *float64
+	if *minPFlag >= 0 {
+		v := *minPFlag
+		minP = &v
+	}
+
 	for _, model := range models {
 		slug := slugify(model)
-		fmt.Printf("\n=== Model: %s (budget=%d, ctx=%d, offline=%v) ===\n", model, *budgetFlag, *ctxSizeFlag, *offlineFlag)
+		cacheModel := cacheIdentity(model, reasoningOff)
+		if minP != nil {
+			cacheModel += fmt.Sprintf("|min_p=%g", *minP)
+		}
+		fmt.Printf("\n=== Model: %s (reasoning=%s, budget=%d, ctx=%d, offline=%v) ===\n", model, *reasoningFlag, budget, *ctxSizeFlag, *offlineFlag)
 
 		// Check whether all submissions for this model are already cached.
 		allCached := !*noCacheFlag
@@ -136,7 +218,7 @@ func main() {
 						allCached = false
 						break
 					}
-					cPath := filepath.Join(cacheDir, "local_"+cacheKeyFor(model, llmsHash, sha256Hex(string(pBytes)), t, *budgetFlag, temp)+".txt")
+					cPath := filepath.Join(cacheDir, "local_"+cacheKeyFor(cacheModel, llmsHash, sha256Hex(string(pBytes)), t, budget, temp)+".txt")
 					if info, sErr := os.Stat(cPath); sErr != nil || info.Size() == 0 {
 						allCached = false
 						break
@@ -156,15 +238,20 @@ func main() {
 				continue
 			}
 
+			modelFlag := "-hf"
+			if strings.HasSuffix(strings.ToLower(model), ".gguf") {
+				modelFlag = "-m"
+			}
 			serverArgs := []string{
-				"-hf", model,
+				modelFlag, model,
 				"--port", strconv.Itoa(*portFlag),
 				"-c", strconv.Itoa(*ctxSizeFlag),
 				"-ctk", *kvQuantFlag,
 				"-ctv", *kvQuantFlag,
-				"--reasoning", "on",
-				"--reasoning-format", "deepseek",
-				"--reasoning-budget", strconv.Itoa(*budgetFlag),
+			}
+			serverArgs = append(serverArgs, reasoningArgs(reasoningOff, budget)...)
+			if *mtpFlag {
+				serverArgs = append(serverArgs, "-ngl", "99", "-fa", "on", "--spec-type", "draft-mtp", "--spec-draft-n-max", "2")
 			}
 			if *offlineFlag {
 				serverArgs = append(serverArgs, "--offline")
@@ -190,7 +277,7 @@ func main() {
 			}
 		}
 
-		modelErr := runModelArenas(client, baseURL, model, llmsText, llmsHash, promptsDir, subRoot, cacheDir, arenas, trials, *maxTokensFlag, *budgetFlag, temp, *noCacheFlag)
+		truncated, modelErr := runModelArenas(client, baseURL, model, cacheModel, llmsText, llmsHash, promptsDir, subRoot, cacheDir, arenas, trials, *maxTokensFlag, budget, temp, minP, *noCacheFlag)
 		if cmd != nil {
 			stopProcess(cmd)
 			_ = logFile.Close()
@@ -222,6 +309,7 @@ func main() {
 					Model:       model,
 					Slug:        slug,
 					SummaryLine: extractSummaryLine(string(latestBytes)),
+					Truncated:   truncated,
 				})
 			} else {
 				summaries = append(summaries, modelSummary{Model: model, Slug: slug, Err: "missing latest.md"})
@@ -229,21 +317,23 @@ func main() {
 		}
 	}
 
-	writeSummaryMarkdown(iterDir, *tagFlag, llmsHash, len(llmsText), *budgetFlag, *ctxSizeFlag, trials, summaries)
+	writeSummaryMarkdown(iterDir, *tagFlag, llmsHash, len(llmsText), *reasoningFlag, budget, *ctxSizeFlag, trials, summaries)
 	fmt.Printf("\nArchived benchmark iteration to: %s\n", iterDir)
 }
 
 func runModelArenas(
 	client *http.Client,
-	baseURL, model, llmsText, llmsHash, promptsDir, subRoot, cacheDir string,
+	baseURL, model, cacheModel, llmsText, llmsHash, promptsDir, subRoot, cacheDir string,
 	arenas []string,
 	trials, maxTokens, budget int,
 	temp float64,
+	minP *float64,
 	noCache bool,
-) error {
+) ([]string, error) {
 	total := len(arenas) * trials
 	idx := 0
 	useSystem := true
+	var truncated []string
 
 	for t := 1; t <= trials; t++ {
 		outDir := subRoot
@@ -251,7 +341,7 @@ func runModelArenas(
 			outDir = filepath.Join(subRoot, fmt.Sprintf("trial_%d", t))
 		}
 		if err := os.MkdirAll(outDir, 0o755); err != nil {
-			return err
+			return truncated, err
 		}
 
 		seed := 42 + t - 1
@@ -259,10 +349,10 @@ func runModelArenas(
 			idx++
 			promptBytes, err := os.ReadFile(filepath.Join(promptsDir, arena+".md"))
 			if err != nil {
-				return err
+				return truncated, err
 			}
 			promptText := string(promptBytes)
-			cKey := cacheKeyFor(model, llmsHash, sha256Hex(promptText), t, budget, temp)
+			cKey := cacheKeyFor(cacheModel, llmsHash, sha256Hex(promptText), t, budget, temp)
 			cPath := filepath.Join(cacheDir, "local_"+cKey+".txt")
 
 			var rawOut string
@@ -275,14 +365,21 @@ func runModelArenas(
 
 			if rawOut == "" {
 				start := time.Now()
-				respText, sysSupported, callErr := callCompletion(client, baseURL, model, llmsText, promptText, temp, maxTokens+budget, seed, useSystem)
+				resp, sysSupported, callErr := callCompletion(client, baseURL, model, llmsText, promptText, temp, minP, maxTokens+budget, seed, useSystem)
 				if callErr != nil {
-					return fmt.Errorf("%s: %w", arena, callErr)
+					return truncated, fmt.Errorf("%s: %w", arena, callErr)
 				}
 				useSystem = sysSupported
-				rawOut = respText
-				_ = os.WriteFile(cPath, []byte(rawOut), 0o644)
-				fmt.Printf("[%d/%d] [trial %d/%d] %-30s DONE (%s)\n", idx, total, t, trials, arena, time.Since(start).Round(100*time.Millisecond))
+				rawOut = resp.Content
+				elapsed := time.Since(start).Round(100 * time.Millisecond)
+				if resp.complete() {
+					_ = os.WriteFile(cPath, []byte(rawOut), 0o644)
+					fmt.Printf("[%d/%d] [trial %d/%d] %-30s DONE (%s)\n", idx, total, t, trials, arena, elapsed)
+				} else {
+					// Not cached, so a rerun with more tokens retries it; still graded, but listed in summary.md.
+					truncated = append(truncated, arena)
+					fmt.Printf("[%d/%d] [trial %d/%d] %-30s TRUNCATED finish_reason=%q (%s)\n", idx, total, t, trials, arena, resp.FinishReason, elapsed)
+				}
 			}
 
 			ext := ".ease"
@@ -294,14 +391,14 @@ func runModelArenas(
 			cleaned := extractFencedOrRaw(rawOut, expectedLang)
 			outPath := filepath.Join(outDir, arena+ext)
 			if err := os.WriteFile(outPath, []byte(cleaned+"\n"), 0o644); err != nil {
-				return err
+				return truncated, err
 			}
 		}
 	}
-	return nil
+	return truncated, nil
 }
 
-func callCompletion(client *http.Client, baseURL, model, llmsText, promptText string, temp float64, maxTokens, seed int, useSystem bool) (string, bool, error) {
+func callCompletion(client *http.Client, baseURL, model, llmsText, promptText string, temp float64, minP *float64, maxTokens, seed int, useSystem bool) (completion, bool, error) {
 	buildMessages := func(sys bool) []chatMessage {
 		if sys {
 			return []chatMessage{
@@ -318,42 +415,44 @@ func callCompletion(client *http.Client, baseURL, model, llmsText, promptText st
 			Model:       model,
 			Messages:    buildMessages(useSystem),
 			Temperature: temp,
+			MinP:        minP,
 			MaxTokens:   maxTokens,
 			Seed:        seed,
 		}
 		rawReq, err := json.Marshal(payload)
 		if err != nil {
-			return "", useSystem, err
+			return completion{}, useSystem, err
 		}
 		resp, err := client.Post(baseURL+"/v1/chat/completions", "application/json", bytes.NewReader(rawReq))
 		if err != nil {
-			return "", useSystem, err
+			return completion{}, useSystem, err
 		}
 		body, rErr := io.ReadAll(resp.Body)
 		_ = resp.Body.Close()
 		if rErr != nil {
-			return "", useSystem, rErr
+			return completion{}, useSystem, rErr
 		}
 		if resp.StatusCode == http.StatusBadRequest && useSystem && strings.Contains(strings.ToLower(string(body)), "system") {
 			useSystem = false
 			continue
 		}
 		if resp.StatusCode != http.StatusOK {
-			return "", useSystem, fmt.Errorf("HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
+			return completion{}, useSystem, fmt.Errorf("HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
 		}
 		var parsed chatResponse
 		if err := json.Unmarshal(body, &parsed); err != nil {
-			return "", useSystem, err
+			return completion{}, useSystem, err
 		}
 		if parsed.Error != nil {
-			return "", useSystem, fmt.Errorf("API error: %s", parsed.Error.Message)
+			return completion{}, useSystem, fmt.Errorf("API error: %s", parsed.Error.Message)
 		}
 		if len(parsed.Choices) == 0 {
-			return "", useSystem, fmt.Errorf("empty choices")
+			return completion{}, useSystem, fmt.Errorf("empty choices")
 		}
-		return parsed.Choices[0].Message.Content, useSystem, nil
+		choice := parsed.Choices[0]
+		return completion{Content: choice.Message.Content, FinishReason: choice.FinishReason}, useSystem, nil
 	}
-	return "", useSystem, fmt.Errorf("completion failed after fallback")
+	return completion{}, useSystem, fmt.Errorf("completion failed after fallback")
 }
 
 func waitForHealth(cmd *exec.Cmd, baseURL string, timeout time.Duration) error {
@@ -425,18 +524,18 @@ func extractSummaryLine(md string) string {
 	return "-"
 }
 
-func writeSummaryMarkdown(iterDir, tag, llmsHash string, llmsChars, budget, ctxSize, trials int, summaries []modelSummary) {
+func writeSummaryMarkdown(iterDir, tag, llmsHash string, llmsChars int, reasoning string, budget, ctxSize, trials int, summaries []modelSummary) {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# Ease `llms.txt` Local Benchmark Summary (`%s`)\n\n", tag)
-	fmt.Fprintf(&b, "- `llms_sha=%s` | `chars=%d` | `budget=%d` | `ctx=%d` | `trials=%d`\n\n", llmsHash, llmsChars, budget, ctxSize, trials)
-	b.WriteString("| Model | Scorecard | Summary |\n")
-	b.WriteString("|---|---|---|\n")
+	fmt.Fprintf(&b, "- `llms_sha=%s` | `chars=%d` | `reasoning=%s` | `budget=%d` | `ctx=%d` | `trials=%d`\n\n", llmsHash, llmsChars, reasoning, budget, ctxSize, trials)
+	b.WriteString("| Model | Scorecard | Summary | Truncated |\n")
+	b.WriteString("|---|---|---|---|\n")
 	for _, s := range summaries {
 		if s.Err != "" {
-			fmt.Fprintf(&b, "| `%s` | - | ERROR: %s |\n", s.Model, strings.ReplaceAll(s.Err, "|", "/"))
+			fmt.Fprintf(&b, "| `%s` | - | ERROR: %s | - |\n", s.Model, strings.ReplaceAll(s.Err, "|", "/"))
 			continue
 		}
-		fmt.Fprintf(&b, "| `%s` | [%s.md](%s.md) | %s |\n", s.Model, s.Slug, s.Slug, s.SummaryLine)
+		fmt.Fprintf(&b, "| `%s` | [%s.md](%s.md) | %s | %s |\n", s.Model, s.Slug, s.Slug, s.SummaryLine, truncatedCell(s.Truncated))
 	}
 	_ = os.WriteFile(filepath.Join(iterDir, "summary.md"), []byte(b.String()), 0o644)
 }

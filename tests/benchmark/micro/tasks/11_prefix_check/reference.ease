@@ -1,0 +1,6 @@
+to line_kind line returns text
+  if slice line 1 1 is "#"
+    -> "comment"
+  end
+  -> "code"
+end

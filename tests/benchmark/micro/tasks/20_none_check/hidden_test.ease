@@ -1,0 +1,4 @@
+test "20_none_check"
+  expect all_positive (sequence 1, 2) is "yes"
+  expect all_positive (sequence 1, 0) is "no"
+end

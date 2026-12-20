@@ -1,0 +1,10 @@
+{
+  "arena": "17_text_module_and_bytes",
+  "require_return_contracts": true,
+  "required_constructs": [
+    "cast_fallback",
+    "return_type"
+  ],
+  "max_nesting": 2,
+  "forbid_loop_append": true
+}

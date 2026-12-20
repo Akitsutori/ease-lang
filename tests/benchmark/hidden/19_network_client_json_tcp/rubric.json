@@ -1,0 +1,12 @@
+{
+  "arena": "19_network_client_json_tcp",
+  "require_return_contracts": true,
+  "required_constructs": [
+    "inbox",
+    "spawn",
+    "take",
+    "return_type"
+  ],
+  "max_nesting": 3,
+  "forbid_loop_append": false
+}

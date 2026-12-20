@@ -1,0 +1,4 @@
+test "04_occurrences"
+  expect occurrences (sequence "a", "b", "a") "a" is 2
+  expect occurrences (sequence "a") "z" is 0
+end

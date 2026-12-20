@@ -1,0 +1,6 @@
+to all_positive xs returns text
+  if none xs where it <= 0
+    -> "yes"
+  end
+  -> "no"
+end

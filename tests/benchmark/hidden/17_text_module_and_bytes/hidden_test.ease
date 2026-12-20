@@ -1,0 +1,79 @@
+import system as bench17_sys
+
+test "17_text_module_and_bytes_detect_and_decode"
+    le_path = "./ease_bench_17_le.log"
+    save le_path (sequence 255, 254, 69, 0, 49, 0, 48, 0, 49, 0, 32, 0, 100, 0, 105, 0, 115, 0, 107, 0) as bytes
+    be_path = "./ease_bench_17_be.log"
+    save be_path (sequence 254, 255, 0, 79, 0, 107) as bytes
+    bom8_path = "./ease_bench_17_bom8.log"
+    save bom8_path (sequence 239, 187, 191, 69, 52, 48, 52) as bytes
+    w1252_path = "./ease_bench_17_w1252.log"
+    save w1252_path (sequence 67, 97, 102, 233, 32, 69, 50, 48, 50) as bytes
+    missing_path = "./ease_bench_17_missing.log"
+
+    expect sniff_encoding le_path is "utf-16le"
+    expect sniff_encoding be_path is "utf-16be"
+    expect sniff_encoding bom8_path is "utf-8"
+    expect sniff_encoding w1252_path is "unknown"
+    expect sniff_encoding missing_path is "utf-8"
+    expect sniff_encoding w1252_path is text.encoding_kind
+
+    expect decode_log le_path "windows-1252" is "E101 disk"
+    expect decode_log be_path "windows-1252" is "Ok"
+    expect decode_log bom8_path "windows-1252" is "E404"
+    expect decode_log w1252_path "windows-1252" is "Café E202"
+    expect decode_log w1252_path "koi8-r" is "CafИ E202"
+    expect decode_log missing_path "windows-1252" is ""
+
+    bench17_sys:remove le_path
+    bench17_sys:remove be_path
+    bench17_sys:remove bom8_path
+    bench17_sys:remove w1252_path
+end
+
+test "17_text_module_and_bytes_salvage_and_extract"
+    dmg_path = "./ease_bench_17_damaged.log"
+    save dmg_path (sequence 69, 51, 48, 51, 255, 111, 107) as bytes
+    expect salvage_log dmg_path "?" is "E303?ok"
+    expect salvage_log dmg_path "<bad>" is "E303<bad>ok"
+    expect salvage_log "./ease_bench_17_missing.log" "?" is ""
+    bench17_sys:remove dmg_path
+
+    expect find_error_codes "E101,E2024 xE30 E999!" is sequence "E101", "E202", "E999"
+    expect find_error_codes "boot ok, no faults" is sequence of text
+    expect find_error_codes "[E500][E501]" is sequence "E500", "E501"
+end
+
+test "17_text_module_and_bytes_manifest_import"
+    src_path = "./ease_bench_17_src.log"
+    save src_path (sequence 67, 97, 102, 233, 32, 69, 50, 48, 50, 32, 69, 50, 48, 51) as bytes
+    man_path = "./ease_bench_17_manifest.json"
+    save man_path '{"source": "./ease_bench_17_src.log", "legacy": "windows-1252"}' as text
+    out_path = "./ease_bench_17_out.txt"
+
+    rep = import_log man_path out_path
+    expect rep is ImportReport
+    expect rep.encoding is "unknown"
+    expect rep.code_count is 2
+    expect rep.first_code is "E202"
+    expect (load out_path as text or "") is "Café E202 E203"
+    expect (load out_path as bytes or (sequence of number)) is sequence 67, 97, 102, 195, 169, 32, 69, 50, 48, 50, 32, 69, 50, 48, 51
+
+    le_src = "./ease_bench_17_src_le.log"
+    save le_src (sequence 255, 254, 111, 0, 107, 0) as bytes
+    save man_path '{"source": "./ease_bench_17_src_le.log", "legacy": "koi8-r"}' as text
+    rep2 = import_log man_path out_path
+    expect rep2.encoding is "utf-16le"
+    expect rep2.code_count is 0
+    expect rep2.first_code is "none"
+    expect (load out_path as text or "") is "ok"
+
+    expect rep2.manifest is ImportManifest
+    expect rep2.manifest.legacy is "koi8-r"
+    expect rep.manifest is (ImportManifest with source = "./ease_bench_17_src.log", legacy = "windows-1252")
+
+    bench17_sys:remove src_path
+    bench17_sys:remove le_src
+    bench17_sys:remove man_path
+    bench17_sys:remove out_path
+end

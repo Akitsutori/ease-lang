@@ -1,0 +1,4 @@
+test "11_prefix_check"
+  expect line_kind "# hi" is "comment"
+  expect line_kind "x = 1" is "code"
+end

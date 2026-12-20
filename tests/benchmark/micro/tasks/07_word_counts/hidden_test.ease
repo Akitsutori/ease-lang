@@ -1,0 +1,5 @@
+test "07_word_counts"
+  m = word_counts (sequence "a", "b", "a")
+  expect get m "a" is 2
+  expect get m "b" is 1
+end

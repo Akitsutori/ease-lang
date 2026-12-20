@@ -1,0 +1,130 @@
+test "16_set_bag_map_algebra_starter_levels"
+  start = starter_levels
+  expect size start is 3
+  expect keys start is set "bolt", "nut", "washer"
+  expect get start "bolt" is 40
+  expect get start "nut" is 25
+  expect get start "washer" is 25
+end
+
+test "16_set_bag_map_algebra_pool_docks"
+  north = sequence "bolt", "bolt", "nut"
+  south = sequence "bolt", "washer"
+  returned = sequence "nut"
+  damaged = sequence "washer", "washer", "gear"
+  rep = pool_docks north south returned damaged "bolt"
+  expect rep.listing is sequence "bolt", "bolt", "bolt", "nut", "nut"
+  expect rep.focus_units is 3
+  expect rep.total_units is 5
+
+  rep_nut = pool_docks north south returned damaged "nut"
+  expect rep_nut.focus_units is 2
+  rep_gear = pool_docks north south returned damaged "gear"
+  expect rep_gear.focus_units is 0
+
+  quiet = pool_docks (sequence of text) (sequence "pin") (sequence of text) (sequence of text) "pin"
+  expect quiet.listing is sequence "pin"
+  expect quiet.total_units is 1
+end
+
+test "16_set_bag_map_algebra_catalog_skus"
+  north = sequence "bolt", "nut", "nut", "pin"
+  south = sequence "nut", "washer", "pin"
+  featured = sequence "gasket", "bolt"
+  retired = sequence "pin", "rivet"
+  cat = catalog_skus north south featured retired
+  expect cat.skus is set "bolt", "gasket", "nut", "washer"
+  expect contains cat.skus "gasket"
+  expect not (contains cat.skus "pin")
+  expect cat.sku_count is 4
+  expect cat.shared is sequence "nut", "pin"
+
+  lone = catalog_skus (sequence "a") (sequence "b") (sequence of text) (sequence of text)
+  expect lone.skus is set "a", "b"
+  expect size lone.shared is 0
+  expect lone.sku_count is 2
+end
+
+test "16_set_bag_map_algebra_apply_deltas"
+  levels = map of number by text with
+    "bolt" -> 40
+    "nut" -> 25
+    "washer" -> 25
+  end
+  deltas = map of number by text with
+    "bolt" -> -40
+    "nut" -> 5
+    "spring" -> 12
+    "clip" -> -3
+  end
+  fresh = map of number by text with
+    "hinge" -> 7
+  end
+  out = apply_deltas levels deltas fresh
+  expect size out is 4
+  expect keys out is set "hinge", "nut", "spring", "washer"
+  expect get out "nut" is 30
+  expect get out "washer" is 25
+  expect get out "spring" is 12
+  expect get out "hinge" is 7
+  expect not (contains out "bolt")
+  expect not (contains out "clip")
+
+  none_new = map of number by text
+  same = apply_deltas levels none_new none_new
+  expect same is levels
+end
+
+test "16_set_bag_map_algebra_rank_skus"
+  levels = map of number by text with
+    "nut" -> 30
+    "washer" -> 25
+    "spring" -> 12
+    "hinge" -> 7
+    "axle" -> 25
+  end
+  expect rank_skus levels 3 is sequence "nut=30", "axle=25", "washer=25"
+  expect rank_skus levels 1 is sequence "nut=30"
+  expect size (rank_skus levels 10) is 5
+  expect last (rank_skus levels 5) is "hinge=7"
+
+  tied = map of number by text with
+    "zinc" -> 5
+    "yoke" -> 5
+    "wick" -> 9
+    "xbar" -> 5
+    "vane" -> 5
+    "tack" -> 9
+    "ulna" -> 5
+  end
+  expect rank_skus tied 7 is sequence "tack=9", "wick=9", "ulna=5", "vane=5", "xbar=5", "yoke=5", "zinc=5"
+end
+
+test "16_set_bag_map_algebra_summarize_levels"
+  levels = map of number by text with
+    "nut" -> 30
+    "axle" -> 25
+    "hinge" -> 7
+  end
+  s = summarize_levels levels 10
+  expect s.total is 62
+  expect s.skus is sequence "axle", "hinge", "nut"
+  expect s.lines is "axle:25,hinge:7,nut:30"
+  expect s.status is "reorder"
+  expect (summarize_levels levels 7).status is "overstocked"
+
+  even = map of number by text with
+    "a" -> 8
+    "b" -> 20
+    "c" -> 24
+  end
+  expect (summarize_levels even 8).status is "balanced"
+  expect (summarize_levels even 8).total is 52
+
+  blank = map of number by text
+  e = summarize_levels blank 5
+  expect e.status is "empty"
+  expect e.total is 0
+  expect size e.skus is 0
+  expect e.lines is ""
+end

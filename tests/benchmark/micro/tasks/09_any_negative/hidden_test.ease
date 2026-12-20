@@ -1,0 +1,4 @@
+test "09_any_negative"
+  expect has_negative (sequence 1, -2) is "yes"
+  expect has_negative (sequence 1, 2) is "no"
+end

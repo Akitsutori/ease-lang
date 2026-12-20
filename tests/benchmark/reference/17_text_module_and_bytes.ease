@@ -1,0 +1,49 @@
+import text
+
+def Digit = "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9"
+def ErrorCode = "E{Digit: 3}"
+
+def ImportManifest
+    source = ""
+    legacy = ""
+end
+
+def ImportReport
+    manifest = ImportManifest
+    encoding = text.encoding_kind
+    code_count = 0
+    first_code = ""
+end
+
+to sniff_encoding path returns text.encoding_kind
+    raw = load path as bytes or (sequence of number)
+    -> text:detect raw
+end
+
+to decode_log path legacy returns text
+    raw = load path as bytes or (sequence of number)
+    kind = text:detect raw
+    if kind is "unknown"
+        -> text:decode raw legacy
+    end
+    -> text:decode raw kind
+end
+
+to salvage_log path marker returns text
+    raw = load path as bytes or (sequence of number)
+    -> text:recover raw "utf-8" marker
+end
+
+to find_error_codes log_text returns sequence of text
+    -> text:extract log_text "{ErrorCode}"
+end
+
+to import_log manifest_path out_path returns ImportReport
+    raw_manifest = load manifest_path as text
+    manifest = raw_manifest as json
+    mf = manifest as ImportManifest
+    body = decode_log mf.source mf.legacy
+    save out_path body as text
+    codes = find_error_codes body
+    -> ImportReport with manifest = mf, encoding = sniff_encoding mf.source, code_count = size codes, first_code = get codes 1 or "none"
+end

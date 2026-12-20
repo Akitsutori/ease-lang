@@ -1,0 +1,70 @@
+test "21_inbox_patterns_match_and_swarm"
+  lines = sequence '{"ping"}', "21", "#40412", "warn: disk low", "error:x", "debug: x", "#12", "hello", "info: ok"
+  labels = label_all lines
+  expect labels is sequence "raw", "num:42", "code:404", "level:warn", "other", "other", "other", "other", "level:info"
+
+  g = grid 3 2 of number with
+    1, 2, 3
+    4, 5, 6
+  end
+  boosted = boost_grid g
+  expect boosted.x is 3
+  expect boosted.y is 2
+  expect get boosted 1 1 is 11
+  expect get boosted 3 1 is 33
+  expect get boosted 2 2 is 52
+end
+
+test "21_inbox_patterns_nested_loops"
+  expect count_inversions (sequence 3, 1, 2) is 2
+  expect count_inversions (sequence 5, 4, 3, 2, 1) is 10
+  expect count_inversions (sequence 1, 2, 3, 4) is 0
+  expect count_inversions (sequence 2, 9, 1, 8) is 3
+end
+
+test "21_inbox_patterns_worker_pool"
+  lines = sequence "7", "warn: a", "#500x", "nope", "error: b", "3", "info: c", "#123", "x", "10"
+  res = run_pool lines 3
+  expect size res is 10
+  ordered = sort res by it.id
+  ids = loop over ordered -> it.id
+  expect ids is range 1 10
+  got = loop over ordered -> it.label
+  expect got is sequence "num:14", "level:warn", "code:500", "other", "level:error", "num:6", "level:info", "code:123", "other", "num:20"
+
+  single = run_pool (sequence "1", "2") 1
+  single_sorted = sort single by it.id
+  single_labels = loop over single_sorted -> it.label
+  expect single_labels is sequence "num:2", "num:4"
+
+  none_left = run_pool (sequence of text) 2
+  expect size none_left is 0
+end
+
+test "21_inbox_patterns_relay_stop_vs_end"
+  plain = relay_signals (sequence (Tick with n = 3), (Tick with n = 4))
+  expect plain is sequence 6, 8, 100
+
+  stopped = relay_signals (sequence (Tick with n = 1), (Tick with n = 0), (Tick with n = 5))
+  expect stopped is sequence 2, 100
+
+  mixed = sequence of Signal
+  mixed = append mixed (Tick with n = 2)
+  mixed = append mixed (Halt with code = 7)
+  mixed = append mixed (Tick with n = 9)
+  halted = relay_signals mixed
+  expect halted is sequence 4, 7
+end
+
+test "21_inbox_patterns_non_blocking_take"
+  ready = inbox of number
+  put ready 4
+  put ready 9
+  put ready 2
+  expect drain_ready ready is sequence 4, 9, 2
+  expect size (drain_ready ready) is 0
+  put ready 6
+  close ready
+  expect drain_ready ready is sequence 6
+  expect size (drain_ready ready) is 0
+end

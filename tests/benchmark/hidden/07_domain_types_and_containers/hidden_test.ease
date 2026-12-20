@@ -12,7 +12,7 @@ test "arena 07 hidden verification"
     expect (get top 2).box is "BX-0007"
     expect (get top 2).freq is 2
 
-    fees = map of Cents by BoxId
+    fees = map of Cents by BoxId with
         "BX-0042" -> 500
     end
     fees = insert fees "BX-0007" 250

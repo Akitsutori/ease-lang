@@ -1,0 +1,3 @@
+test "10_join_range"
+  expect csv_range 1 3 is "1,2,3"
+end

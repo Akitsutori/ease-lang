@@ -1,0 +1,65 @@
+import system
+
+def RunStamp
+  started_at = ""
+  elapsed_ms = 0
+  status = ""
+  captured_bytes = 0
+  arg_count = 0
+  ci_mode = ""
+end
+
+
+to run_capture prog arg_list returns text
+  cmd = system.command with program = prog, args = arg_list
+  report = system:run cmd
+  out = trim report.stdout
+  err = trim report.stderr
+  -> "{report.code}|{out}|{err}"
+end
+
+to pipe_through prog arg_list input_text returns text
+  cmd = system.command with program = prog, args = arg_list, stdin = input_text
+  report = system:run cmd
+  -> trim report.stdout
+end
+
+to run_in_dir prog arg_list work_dir extra_env returns text
+  cmd = system.command with program = prog, args = arg_list, dir = work_dir, env = extra_env
+  report = system:run cmd
+  -> trim report.stdout
+end
+
+to format_scratch scratch_path source returns text
+  save scratch_path source as text
+  cmd = system.command with program = "gofmt", args = (sequence scratch_path)
+  report = system:run cmd
+  system:remove scratch_path
+  -> trim report.stdout
+end
+
+to describe_code code returns text
+  status = "failed"
+  if code is system.ok
+    status = "ok"
+  end
+  -> status
+end
+
+to stamp_run prog arg_list limit_sec cap_mb returns RunStamp
+  started = system:now
+  t0 = system:clock
+  cmd = system.command with program = prog, args = arg_list, timeout = limit_sec, max_mb = cap_mb
+  report = system:run cmd
+  t1 = system:clock
+  ci = get system.environment "CI" or "local"
+  -> RunStamp with started_at = started, elapsed_ms = t1 - t0, status = describe_code report.code, captured_bytes = size report.stdout, arg_count = size system.arguments, ci_mode = ci
+end
+
+step "Toolchain smoke check"
+  line = run_capture "go" (sequence "version")
+  if not (contains line "go version")
+    system:exit "go toolchain unavailable"
+  end
+  expect slice line 1 2 is "0|"
+end

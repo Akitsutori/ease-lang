@@ -1,0 +1,8 @@
+{
+  "arena": "15_text_and_number_builtins",
+  "required_constructs": [
+    "return_type"
+  ],
+  "max_nesting": 3,
+  "forbid_loop_append": false
+}

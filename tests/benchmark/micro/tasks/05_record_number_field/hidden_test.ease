@@ -1,0 +1,5 @@
+test "05_record_number_field"
+  it7 = make_item 7
+  expect it7.id is 7
+  expect it7.label is "item 7"
+end

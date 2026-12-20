@@ -1,0 +1,3 @@
+import random
+
+to roll_up_to n returns number -> random:roll 1 n

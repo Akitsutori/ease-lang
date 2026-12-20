@@ -1,0 +1,9 @@
+{
+  "arena": "18_system_process_and_runbook",
+  "require_return_contracts": true,
+  "required_constructs": [
+    "return_type"
+  ],
+  "max_nesting": 3,
+  "forbid_loop_append": false
+}

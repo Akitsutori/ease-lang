@@ -1,0 +1,10 @@
+def Player
+  name = ""
+  score = 0
+end
+
+to ranking players returns sequence of text
+  ordered = sort players by -it.score
+  res = loop over ordered -> it.name
+  -> res
+end

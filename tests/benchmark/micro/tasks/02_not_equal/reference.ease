@@ -1,0 +1,6 @@
+to compare_codes a b returns text
+  if a is not b
+    -> "diff"
+  end
+  -> "same"
+end

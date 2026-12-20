@@ -1,0 +1,4 @@
+test "02_not_equal"
+  expect compare_codes "a" "b" is "diff"
+  expect compare_codes "a" "a" is "same"
+end

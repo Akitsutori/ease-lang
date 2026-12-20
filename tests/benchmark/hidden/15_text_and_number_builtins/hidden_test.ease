@@ -1,0 +1,70 @@
+test "15_text_and_number_builtins_normalize_and_slug"
+    expect normalize_code "  ab pro 7  " is "AB-PRO-7"
+    expect normalize_code "q1" is "Q1"
+    expect code_slug "XY--9" is "xy_9"
+    expect code_slug "AB-PRO-7" is "ab_pro_7"
+end
+
+test "15_text_and_number_builtins_score_card"
+    lamp = Product with code = "  ab pro 7 ", name = "Desk Lamp", ratings = (sequence 4, 3, 4, 4)
+    sc = score_product lamp 5
+    expect sc.code is "AB-PRO-7"
+    expect sc.family is "AB"
+    expect sc.tier is "premium"
+    expect sc.total is 15
+    expect sc.mean is 3.75
+    expect sc.rounded is 4
+    expect sc.floored is 3
+    expect sc.gap is 1.25
+    expect sc.stars is 4
+end
+
+test "15_text_and_number_builtins_score_clamps"
+    hi = Product with code = "xy--9", name = "Hi", ratings = (sequence 9, 8, 9)
+    hs = score_product hi 5
+    expect hs.tier is "standard"
+    expect hs.family is "XY"
+    expect hs.total is 26
+    expect hs.rounded is 9
+    expect hs.floored is 8
+    expect hs.stars is 5
+    expect hs.gap > 3.66
+    expect hs.gap < 3.67
+    lo = Product with code = "zz", name = "Lo", ratings = (sequence 0, 0, 1)
+    ls = score_product lo 2
+    expect ls.rounded is 0
+    expect ls.stars is 1
+    expect ls.gap > 1.66
+    expect ls.gap < 1.67
+end
+
+test "15_text_and_number_builtins_label_slots"
+    slots = label_slots "AB-1" 3 5
+    expect size slots is 4
+    expect first slots is "BEGIN AB-1"
+    expect get slots 2 is "AB-1#3"
+    expect last slots is "AB-1#5"
+    single = label_slots "Q" 7 7
+    expect size single is 2
+    expect last single is "Q#7"
+end
+
+test "15_text_and_number_builtins_render_card"
+    lamp = Product with code = "  ab pro 7 ", name = "Desk Lamp", ratings = (sequence 4, 3, 4, 4)
+    card = render_card lamp 5
+    expected = "CARD \{AB-PRO-7\} len=8\n\"Desk Lamp\"\t15\t4\nC:\\catalog\\ab_pro_7.txt"
+    expect card is expected
+    lines = split card "\n"
+    expect size lines is 3
+    expect contains (get lines 2) "\t"
+    expect size card is 62
+    hi = Product with code = "xy 9", name = "Hi", ratings = (sequence 9, 8, 9)
+    expect render_card hi 5 is "CARD \{XY-9\} len=4\n\"Hi\"\t26\t5\nC:\\catalog\\xy_9.txt"
+end
+
+test "15_text_and_number_builtins_describe_shape"
+    lamp = Product with code = "A", name = "B", ratings = (sequence 1)
+    expect describe_shape lamp is "Product:code,name,ratings"
+    sc = score_product lamp 1
+    expect describe_shape sc is "ScoreCard:code,family,tier,total,mean,rounded,floored,gap,stars"
+end

@@ -1,0 +1,187 @@
+to make_start returns GameState
+    -> GameState with px = 100, py = 100, cursor_x = 0, cursor_y = 0, clicks = 0, held = 0, zoom = 1, last_key = "", button = "up", run = "running"
+end
+
+test "20_screen_events_keys_move_player"
+    s0 = make_start
+    evs = sequence (screen.Event with kind = "key", key = "right"), (screen.Event with kind = "key", key = "right"), (screen.Event with kind = "key", key = "up"), (screen.Event with kind = "key", key = "x")
+    s1 = apply_events s0 evs
+    expect s1.px is 120
+    expect s1.py is 90
+    expect s1.last_key is "x"
+    expect s1.run is "running"
+    left = apply_events s0 (sequence (screen.Event with kind = "key", key = "left"), (screen.Event with kind = "key", key = "down"))
+    expect left.px is 90
+    expect left.py is 110
+end
+
+test "20_screen_events_key_down_up_held"
+    s0 = make_start
+    evs = sequence (screen.Event with kind = "key_down", key = "a"), (screen.Event with kind = "key_down", key = "b"), (screen.Event with kind = "key_up", key = "a"), (screen.Event with kind = "key_up", key = "b"), (screen.Event with kind = "key_up", key = "c"), (screen.Event with kind = "key_down", key = "z")
+    s1 = apply_events s0 evs
+    expect s1.held is 1
+    expect s1.last_key is "z"
+    expect s1.px is 100
+    expect s1.py is 100
+end
+
+test "20_screen_events_mouse_click_move"
+    s0 = make_start
+    evs = sequence (screen.Event with kind = "move", x = 5, y = 6), (screen.Event with kind = "click", x = 30, y = 40), (screen.Event with kind = "click", x = 31, y = 41), (screen.Event with kind = "mouse_down", x = 50, y = 60)
+    s1 = apply_events s0 evs
+    expect s1.clicks is 2
+    expect s1.cursor_x is 50
+    expect s1.cursor_y is 60
+    expect s1.button is "down"
+    s2 = apply_events s1 (sequence (screen.Event with kind = "mouse_up", x = 70, y = 80))
+    expect s2.button is "up"
+    expect s2.cursor_x is 70
+    expect s2.cursor_y is 80
+    expect s2.clicks is 2
+    s3 = apply_events s0 (sequence (screen.Event with kind = "move", x = 9, y = 8))
+    expect s3.cursor_x is 9
+    expect s3.cursor_y is 8
+    expect s3.clicks is 0
+    expect s3.button is "up"
+end
+
+test "20_screen_events_wheel_clamps_zoom"
+    s0 = make_start
+    s1 = apply_events s0 (sequence (screen.Event with kind = "wheel", y = 3), (screen.Event with kind = "wheel", y = 2))
+    expect s1.zoom is 6
+    s2 = apply_events s1 (sequence (screen.Event with kind = "wheel", y = 20))
+    expect s2.zoom is 10
+    s3 = apply_events s1 (sequence (screen.Event with kind = "wheel", y = -20))
+    expect s3.zoom is 1
+end
+
+test "20_screen_events_close_stops_processing"
+    s0 = make_start
+    evs = sequence (screen.Event with kind = "key", key = "right"), (screen.Event with kind = "close"), (screen.Event with kind = "key", key = "right"), (screen.Event with kind = "click", x = 1, y = 1)
+    s1 = apply_events s0 evs
+    expect s1.run is "stopped"
+    expect s1.px is 110
+    expect s1.clicks is 0
+end
+
+test "20_screen_events_drain_inbox_non_blocking"
+    s0 = make_start
+    q = inbox of screen.Event
+    put q (screen.Event with kind = "key", key = "down")
+    put q (screen.Event with kind = "click", x = 12, y = 13)
+    put q (screen.Event with kind = "wheel", y = 2)
+    s1 = drain_inbox s0 q
+    expect s1.py is 110
+    expect s1.clicks is 1
+    expect s1.cursor_x is 12
+    expect s1.zoom is 3
+    probe = take q or (screen.Event with kind = "key", key = "empty")
+    expect probe.key is "empty"
+    s2 = drain_inbox s1 q
+    expect s2.py is 110
+    expect s2.clicks is 1
+    put q (screen.Event with kind = "close")
+    put q (screen.Event with kind = "click", x = 1, y = 1)
+    s3 = drain_inbox s2 q
+    expect s3.run is "stopped"
+    expect s3.clicks is 1
+    after = take q or (screen.Event with kind = "key", key = "empty")
+    expect after.key is "empty"
+    close q
+end
+
+test "20_screen_events_apply_frame"
+    s0 = make_start
+    fr = screen.FrameState with status = "open", key = "a", keys = (sequence "a", "b", "c"), mouse_x = 33, mouse_y = 44, wheel_x = 0, wheel_y = 2, mouse_down = 1
+    s1 = apply_frame s0 fr
+    expect s1.cursor_x is 33
+    expect s1.cursor_y is 44
+    expect s1.held is 3
+    expect s1.zoom is 3
+    expect s1.button is "down"
+    expect s1.run is "running"
+    expect s1.px is 100
+    fr2 = screen.FrameState with status = "closed", keys = (sequence of text), mouse_x = 1, mouse_y = 2, wheel_y = -9, mouse_down = 0
+    s2 = apply_frame s1 fr2
+    expect s2.run is "stopped"
+    expect s2.held is 0
+    expect s2.zoom is 1
+    expect s2.button is "up"
+end
+
+test "20_screen_events_build_scene"
+    s0 = GameState with px = 40, py = 50, cursor_x = 70, cursor_y = 90, clicks = 3, held = 0, zoom = 2, last_key = "", button = "up", run = "running"
+    sc = build_scene s0
+    expect sc.background is "#101820"
+    expect size sc.boxes is 1
+    b = first sc.boxes
+    expect b.x is 40
+    expect b.y is 50
+    expect b.width is 20
+    expect b.style is "solid"
+    expect size sc.circles is 1
+    c = first sc.circles
+    expect c.x is 70
+    expect c.y is 90
+    expect c.size is 8
+    expect c.style is "outline"
+    expect size sc.lines is 1
+    ln = first sc.lines
+    expect ln.start.x is 40
+    expect ln.start.y is 50
+    expect ln.finish.x is 70
+    expect ln.finish.y is 90
+    expect size sc.triangles is 1
+    tr = first sc.triangles
+    expect tr.start.x is 40
+    expect tr.middle.x is 50
+    expect tr.middle.y is 40
+    expect tr.finish.y is 90
+    expect tr.style is "outline"
+    expect size sc.labels is 1
+    expect (first sc.labels).content is "clicks:3"
+end
+
+test "20_screen_events_deal_round_random"
+    names = sequence "ann", "bob", "cat", "dan", "eve"
+    leaders = set of text
+    rolls = set of number
+    reordered = 0
+    bad = 0
+    sorted_names = (sort names) as json
+    loop over range 1 40
+        r = deal_round names 6
+        if (size r.order) is not 5
+            bad = bad + 1
+        end
+        if ((sort r.order) as json) is not sorted_names
+            bad = bad + 1
+        end
+        if not (contains names r.leader)
+            bad = bad + 1
+        end
+        if (r.dice < 1) or (r.dice > 6)
+            bad = bad + 1
+        end
+        leaders = include leaders r.leader
+        rolls = include rolls r.dice
+        if (r.order as json) is not (names as json)
+            reordered = reordered + 1
+        end
+    end
+    expect bad is 0
+    expect size leaders >= 2
+    expect size rolls >= 2
+    expect reordered >= 1
+    one = deal_round (sequence "solo") 1
+    expect one.leader is "solo"
+    expect one.dice is 1
+end
+
+test "20_screen_events_sound_alarm_noise"
+    mel = sound_alarm 150
+    expect mel.wave is "noise"
+    expect mel.repeat is "forever"
+    expect mel.bpm is 150
+    expect size mel.notes >= 1
+end

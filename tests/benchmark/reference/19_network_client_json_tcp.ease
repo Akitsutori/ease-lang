@@ -1,0 +1,146 @@
+import network
+
+def WhoAmI
+    agent = ""
+    path  = ""
+end
+
+def ItemAck
+    item = ""
+    note = ""
+end
+
+def ApiReport
+    who            = ""
+    created_status = 0
+    content_type   = ""
+    item_name      = ""
+    sent_note      = ""
+    missing_status = 0
+    missing_body   = ""
+    slow_failed    = "no"
+end
+
+to reply_item req
+    data = req.body as json
+    ack = data as ItemAck
+    reply = map of text by text with
+        "item" -> ack.item
+        "note" -> "stored:{ack.note}"
+    end
+    network:reply_json req 201 reply
+end
+
+to route_api req
+    if req.method is "GET" and req.path is "/whoami"
+        agent = get req.headers "x-agent" or "anon"
+        who = map of text by text with
+            "agent" -> agent
+            "path"  -> req.path
+        end
+        network:reply_json req 200 who
+        -> end
+    end
+    if req.method is "POST" and req.path is "/items"
+        reply_item req
+        -> end
+    end
+    if req.path is "/slow" -> end
+    network:reply_text req 404 "nope:{req.path}"
+end
+
+to serve_api requests
+    loop
+        req = take requests
+        route_api req
+    end
+end
+
+to start_api requests returns number
+    spawn serve_api requests
+    port = network:serve_http 0 requests
+    -> port as number
+end
+
+to make_client port agent returns network.network
+    hdrs = map of text by text with
+        "x-agent" -> agent
+    end
+    -> network.network with url = "http://127.0.0.1:{port}", headers = hdrs, timeout = 1
+end
+
+to probe_api client returns ApiReport
+    who_raw = network:fetch client "/whoami"
+    who_data = who_raw as json
+    who = who_data as WhoAmI
+    payload = map of text by text with
+        "item" -> "lamp"
+        "note" -> "fragile"
+    end
+    post_req = network.http_request with method = "POST", path = "/items", body = payload as json
+    created = network:request client post_req
+    created_data = created.body as json
+    created_ack = created_data as ItemAck
+    sent_raw = network:send client "/items" payload
+    sent_data = sent_raw as json
+    sent = sent_data as ItemAck
+    missing = network:request client (network.http_request with method = "GET", path = "/nope")
+    slow = network:request client (network.http_request with method = "GET", path = "/slow")
+    slow_failed = "no"
+    if slow.error is not ""
+        slow_failed = "yes"
+    end
+    -> ApiReport with
+        who            = who.agent
+        created_status = created.status
+        content_type   = get created.headers "content-type" or ""
+        item_name      = created_ack.item
+        sent_note      = sent.note
+        missing_status = missing.status
+        missing_body   = missing.body
+        slow_failed    = slow_failed
+    end
+end
+
+to header_value lines name returns text
+    prefix = "{lower name}: "
+    found = filter lines where lower (slice it 1 (size prefix)) is prefix
+    if size found is 0 -> ""
+    hit = first found
+    -> slice hit ((size prefix) + 1) (size hit)
+end
+
+to answer_tcp client
+    lines = sequence of text
+    loop
+        line = take client.lines
+        if line is "" -> stop
+        lines = append lines line
+    end
+    parts = split (first lines) " "
+    word = slice (get parts 2) 2 (size (get parts 2))
+    tag = header_value lines "x-tag"
+    network:tcp_send client "HTTP/1.0 200 OK\r\nContent-Type: text/plain\r\nConnection: close\r\n\r\n"
+    network:tcp_send client "tcp:{upper word}:{tag}"
+    close client.lines
+end
+
+to accept_tcp clients
+    loop
+        client = take clients
+        spawn answer_tcp client
+    end
+end
+
+to tcp_roundtrip word tag returns text
+    clients = inbox of network.tcp_client
+    spawn accept_tcp clients
+    port = network:serve_tcp 0 clients
+    hdrs = map of text by text with
+        "X-Tag" -> tag
+    end
+    raw = network.network with url = "http://127.0.0.1:{port}", headers = hdrs, timeout = 2
+    res = network:request raw (network.http_request with method = "GET", path = "/{word}")
+    close clients
+    -> res.body
+end

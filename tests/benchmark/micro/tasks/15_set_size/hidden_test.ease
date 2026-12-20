@@ -1,0 +1,3 @@
+test "15_set_size"
+  expect distinct_count (sequence "a", "b", "a") is 2
+end

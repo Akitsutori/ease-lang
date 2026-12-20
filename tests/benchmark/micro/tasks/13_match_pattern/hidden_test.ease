@@ -1,0 +1,4 @@
+test "13_match_pattern"
+  expect order_id "order 42" is 42
+  expect order_id "hello" is 0
+end

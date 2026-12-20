@@ -1,0 +1,16 @@
+{
+  "arena": "21_inbox_patterns_and_control_flow",
+  "require_return_contracts": true,
+  "required_constructs": [
+    "return_type",
+    "union",
+    "match",
+    "swarm",
+    "spawn",
+    "inbox",
+    "take",
+    "loop_stop_or_void_return"
+  ],
+  "max_nesting": 3,
+  "forbid_loop_append": false
+}

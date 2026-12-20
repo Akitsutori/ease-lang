@@ -1,0 +1,13 @@
+to inbox_total nums returns number
+  ch = inbox of number
+  loop over nums
+    put ch it
+  end
+  close ch
+  total = 0
+  loop
+    v = take ch
+    total = total + v
+  end
+  -> total
+end

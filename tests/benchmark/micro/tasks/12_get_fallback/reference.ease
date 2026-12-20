@@ -1,0 +1,1 @@
+to nth_or_zero xs i returns number -> get xs i or 0

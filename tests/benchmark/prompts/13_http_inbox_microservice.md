@@ -20,7 +20,7 @@ Implement two top-level functions:
      1. `GET /ping` (body)
      2. `GET /status` (body)
      3. `POST /echo` with body `payload` (body)
-     4. `GET <extra_path>` (body)
+     4. `GET <extra_path>` (body; any HTTP error status such as `404` yields an empty body `""`)
    - Cleanly shut down the server and background handler before returning so no background server leaks.
    - Return `"<ping_body>|<status_body>|<post_body>|<extra_body>"`.
 

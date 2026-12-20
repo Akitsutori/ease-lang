@@ -1,0 +1,11 @@
+def Level = "low" | "mid" | "high"
+
+to level_score lvl returns number
+  if lvl is "low"
+    -> 1
+  end
+  if lvl is "mid"
+    -> 2
+  end
+  -> 3
+end

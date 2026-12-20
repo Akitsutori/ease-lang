@@ -1,0 +1,3 @@
+test "03_loop_projection"
+  expect doubled (sequence 1, 2, 3) is sequence 2, 4, 6
+end

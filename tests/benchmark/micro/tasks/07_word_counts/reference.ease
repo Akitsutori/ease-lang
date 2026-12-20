@@ -1,0 +1,11 @@
+to word_counts words returns map of number by text
+  m = map of number by text
+  loop over words
+    if contains m it
+      m = update m it ((get m it) + 1)
+    else
+      m = insert m it 1
+    end
+  end
+  -> m
+end

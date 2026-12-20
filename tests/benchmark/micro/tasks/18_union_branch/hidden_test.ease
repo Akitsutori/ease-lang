@@ -1,0 +1,4 @@
+test "18_union_branch"
+  expect level_score "mid" is 2
+  expect level_score "high" is 3
+end

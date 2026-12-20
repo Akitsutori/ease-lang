@@ -1,0 +1,4 @@
+to doubled xs returns sequence of number
+  res = loop over xs -> it * 2
+  -> res
+end

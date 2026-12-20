@@ -1,0 +1,4 @@
+test "14_parse_number"
+  expect to_number "12" is 12
+  expect to_number "abc" is -1
+end

@@ -1,0 +1,5 @@
+test "06_random_roll"
+  r = roll_up_to 6
+  expect r >= 1
+  expect r <= 6
+end

@@ -1,0 +1,53 @@
+test "18_system_process_capture_and_stdin"
+    ver = run_capture "go" (sequence "version")
+    ver_parts = split ver "|"
+    expect get ver_parts 1 is "0"
+    expect contains (get ver_parts 2) "go version"
+
+    bad = run_capture "go" (sequence "ease_bench_18_no_such_cmd")
+    bad_parts = split bad "|"
+    expect get bad_parts 1 is "2"
+    expect get bad_parts 2 is ""
+    expect contains (get bad_parts 3) "ease_bench_18_no_such_cmd"
+
+    messy = "package main\nfunc  main( ) \{\}\n"
+    formatted = pipe_through "gofmt" (sequence of text) messy
+    expect formatted is "package main\n\nfunc main() \{\}"
+end
+
+test "18_system_process_dir_env_and_remove"
+    goroot = trim (get (split (run_capture "go" (sequence "env", "GOROOT")) "|") 2)
+    expect size goroot > 0
+    no_env = map of text by text
+    in_std = run_in_dir "go" (sequence "list", "-m") (goroot + "/src") no_env
+    expect in_std is "std"
+
+    priv_env = insert (map of text by text) "GOPRIVATE" "bench.example/eighteen"
+    priv = run_in_dir "go" (sequence "env", "GOPRIVATE") "" priv_env
+    expect priv is "bench.example/eighteen"
+
+    scratch = "./ease_bench_18_scratch.go"
+    tidy = format_scratch scratch "package demo\nvar  x=1\n"
+    expect tidy is "package demo\n\nvar x = 1"
+    expect load scratch as text or "gone" is "gone"
+end
+
+test "18_system_process_stamp_clock_and_limits"
+    small = stamp_run "go" (sequence "help") 20 0.0005
+    expect small.status is "ok"
+    expect small.captured_bytes > 0
+    expect small.captured_bytes <= 525
+    expect small.elapsed_ms > 0
+    expect small.elapsed_ms < 20000
+    expect size small.started_at is 20
+    expect slice small.started_at 11 11 is "T"
+    expect slice small.started_at 20 20 is "Z"
+    expect small.arg_count is 0
+    expect small.ci_mode is "local"
+
+    big = stamp_run "go" (sequence "help") 20 10
+    expect big.captured_bytes > 1000
+
+    failed = stamp_run "go" (sequence "ease_bench_18_no_such_cmd") 20 10
+    expect failed.status is "failed"
+end

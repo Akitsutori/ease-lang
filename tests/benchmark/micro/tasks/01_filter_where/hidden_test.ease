@@ -1,0 +1,3 @@
+test "01_filter_where"
+  expect big_ones (sequence 1, 12, 5, 30) is sequence 12, 30
+end

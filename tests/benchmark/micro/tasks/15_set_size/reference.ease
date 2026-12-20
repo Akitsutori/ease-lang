@@ -1,0 +1,1 @@
+to distinct_count xs returns number -> size (xs as set)

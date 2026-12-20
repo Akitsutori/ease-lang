@@ -1,0 +1,4 @@
+to csv_range a b returns text
+  parts = loop over (range a b) -> "{it}"
+  -> join parts ","
+end

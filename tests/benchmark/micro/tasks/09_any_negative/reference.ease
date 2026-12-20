@@ -1,0 +1,6 @@
+to has_negative xs returns text
+  if any xs where it < 0
+    -> "yes"
+  end
+  -> "no"
+end
