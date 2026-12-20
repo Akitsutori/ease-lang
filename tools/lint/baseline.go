@@ -67,5 +67,4 @@ var cogBaselines = map[string]cogBaseline{
 	"tests/benchmark/gemini/run_gemini.go:main":                                      {cog: 66, nest: 5},
 	"tests/benchmark/grade.go:main":                                                  {cog: 121, nest: 5},
 	"tests/benchmark/grade.go:scoreProgramAST":                                       {cog: 153, nest: 5},
-	"tests/benchmark/local/run_local.go:main":                                        {cog: 59, nest: 5},
 }
