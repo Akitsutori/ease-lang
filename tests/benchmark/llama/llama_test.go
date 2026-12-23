@@ -23,8 +23,17 @@ func TestGPULayersOnlyWhenSet(t *testing.T) {
 	}
 }
 
+func setTempLockPath(t *testing.T) string {
+	t.Helper()
+	prev := lockPath
+	path := filepath.Join(t.TempDir(), "gpu.lock")
+	lockPath = path
+	t.Cleanup(func() { lockPath = prev })
+	return path
+}
+
 func TestSecondLockHolderIsRefused(t *testing.T) {
-	lockPath = filepath.Join(t.TempDir(), "gpu.lock")
+	setTempLockPath(t)
 	first, err := AcquireGPULock()
 	if err != nil {
 		t.Fatal(err)
@@ -36,15 +45,26 @@ func TestSecondLockHolderIsRefused(t *testing.T) {
 }
 
 func TestStaleLockIsTakenOver(t *testing.T) {
-	lockPath = filepath.Join(t.TempDir(), "gpu.lock")
-	if err := os.WriteFile(lockPath, []byte("999999"), 0o644); err != nil {
+	path := setTempLockPath(t)
+	if err := os.WriteFile(path, []byte("999999"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	l, err := AcquireGPULock()
 	if err != nil {
 		t.Fatalf("stale lock not taken over: %v", err)
 	}
-	l.Release()
+	defer l.Release()
+}
+
+func TestProcessAliveBounds(t *testing.T) {
+	if !processAlive(os.Getpid()) {
+		t.Fatal("current process reported as dead")
+	}
+	for _, pid := range []int{0, -1} {
+		if processAlive(pid) {
+			t.Fatalf("invalid pid %d reported as alive", pid)
+		}
+	}
 }
 
 func TestExtractPrefersEaseFence(t *testing.T) {

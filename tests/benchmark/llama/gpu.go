@@ -51,11 +51,6 @@ func lockHolder(path string) (int, bool) {
 	return pid, processAlive(pid)
 }
 
-func processAlive(pid int) bool {
-	out, err := exec.Command("tasklist", "/FI", fmt.Sprintf("PID eq %d", pid), "/NH").Output()
-	return err == nil && strings.Contains(string(out), strconv.Itoa(pid))
-}
-
 // Release removes the lock file.
 func (l *GPULock) Release() {
 	if l != nil {
