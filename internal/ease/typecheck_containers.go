@@ -829,7 +829,17 @@ func (v *typeValidator) checkProjectExpr(ex *ProjectExpr) error {
 		return err
 	}
 	sourceSt := v.inferExprTypeState(ex.Source)
-	if sourceSt.exactRecord != "" || sourceSt.exactNonRecord || sourceSt.unionName != "" || sourceSt.inboxElemType != "" {
+	if sourceSt.inboxElemType != "" {
+		return newError(
+			"TypeError",
+			ex.Line,
+			ex.Col,
+			v.source,
+			"Cannot use inline projection '->' on an inbox stream",
+			"Use a block loop instead: 'loop over <inbox> ... end'.",
+		)
+	}
+	if sourceSt.exactRecord != "" || sourceSt.exactNonRecord || sourceSt.unionName != "" {
 		return newError(
 			"TypeError",
 			ex.Line,

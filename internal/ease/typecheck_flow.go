@@ -600,11 +600,16 @@ func (v *typeValidator) checkLoopStmt(st *LoopStmt, inFunction bool) error {
 	prevUnordered := v.unorderedIterDepth
 	if st.Iterable != nil {
 		iterSt := v.inferExprTypeState(st.Iterable)
-		loopScope.vars["it"] = v.inferIterableElemState(st.Iterable)
-		if iterSt.isUnorderedContainer() {
-			v.unorderedIterDepth++
-		} else {
+		if iterSt.inboxElemType != "" {
+			loopScope.vars["it"] = v.typeStateFromName(iterSt.inboxElemType)
 			v.unorderedIterDepth = 0
+		} else {
+			loopScope.vars["it"] = v.inferIterableElemState(st.Iterable)
+			if iterSt.isUnorderedContainer() {
+				v.unorderedIterDepth++
+			} else {
+				v.unorderedIterDepth = 0
+			}
 		}
 	} else {
 		v.unorderedIterDepth = 0

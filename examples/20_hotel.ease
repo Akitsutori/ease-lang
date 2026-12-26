@@ -1,0 +1,203 @@
+import screen
+
+# Hotelverwaltung: Praxis-Stresstest für geschlossene Domänen, Mixed-Union-Inbox,
+# blockierendes `loop over <inbox>`, nicht-blockierendes `take ... or <literal>`,
+# reine Mehr-Nomen-Verben und ECS-Rendering (kein `screen`-Handle in Agenten).
+
+def RoomState = "free" | "occupied" | "cleaning" | "maintenance"
+def GuestTier = "standard" | "vip"
+def StaffRole = "housekeeping" | "maintenance"
+
+def Guest
+  name = ""
+  tier = GuestTier
+end
+
+def Staff
+  name = ""
+  role = StaffRole
+end
+
+def Room
+  id = ""
+  state = RoomState
+  occupant = ""
+  assigned_to = ""
+end
+
+def CheckIn
+  room_id = ""
+  guest = Guest
+end
+
+def CheckOut
+  room_id = ""
+end
+
+def RoomCleaned
+  room_id = ""
+  staff = Staff
+end
+
+def CleaningJob
+  room_id = ""
+  staff = Staff
+end
+
+def HotelEvent = CheckIn | CheckOut | RoomCleaned | "tick" | "pause"
+
+# --- Mehr-Nomen-Verben (rein, testbar, ohne Receiver-Methoden) ---
+
+to checkin guest room returns Room -> room with state = "occupied", occupant = guest.name, assigned_to = ""
+
+to assign_cleaning staff room returns Room -> room with state = "cleaning", occupant = "", assigned_to = staff.name
+
+to finish_cleaning room returns Room -> room with state = "free", occupant = "", assigned_to = ""
+
+to room_color state returns text
+  col = match state
+    "free" -> "#22c55e"
+    "occupied" -> "#ef4444"
+    "cleaning" -> "#eab308"
+    else -> "#64748b"
+  end
+  -> col
+end
+
+# --- Reine Zustandsübergänge ---
+
+to apply_event rooms ev returns map of Room by text
+  if ev is "tick" -> rooms
+  if ev is "pause" -> rooms
+
+  if ev is CheckIn
+    if not (contains rooms ev.room_id) -> rooms
+    cur = get rooms ev.room_id
+    updated = checkin ev.guest cur
+    -> update rooms ev.room_id updated
+  end
+
+  if ev is CheckOut
+    if not (contains rooms ev.room_id) -> rooms
+    cur = get rooms ev.room_id
+    staff = Staff with name = "Mia", role = "housekeeping"
+    updated = assign_cleaning staff cur
+    -> update rooms ev.room_id updated
+  end
+
+  if ev is RoomCleaned
+    if not (contains rooms ev.room_id) -> rooms
+    cur = get rooms ev.room_id
+    updated = finish_cleaning cur
+    -> update rooms ev.room_id updated
+  end
+
+  -> rooms
+end
+
+# --- Reine Zeichen-Projektion (ECS: keine screen-Handles in Agenten) ---
+
+to draw_room room idx returns screen.Shape
+  x = 40 + ((idx - 1) * 180)
+  col = room_color room.state
+  -> screen.Box with x = x, y = 120, width = 150, height = 100, color = col, style = "solid", stroke = 2
+end
+
+to draw_room_label room idx returns screen.Label
+  x = 52 + ((idx - 1) * 180)
+  -> screen.Label with x = x, y = 160, content = "{room.id}: {room.state}", size = 14, color = "#ffffff"
+end
+
+to build_scene rooms returns screen.Scene
+  ordered = sort rooms by it.key
+  shapes = loop over ordered -> draw_room it.value it.index
+  labels = loop over ordered -> draw_room_label it.value it.index
+  -> screen.Scene with background = "#0f172a", shapes = shapes, labels = labels
+end
+
+# --- Multi-Agenten (nur Daten über Inboxes, kein screen-Handle) ---
+
+to housekeeping_agent jobs bus
+  loop over jobs
+    put bus (RoomCleaned with room_id = it.room_id, staff = it.staff)
+  end
+end
+
+to reception_agent jobs bus
+  ada = Guest with name = "Ada", tier = "vip"
+  mia = Staff with name = "Mia", role = "housekeeping"
+  put bus (CheckIn with room_id = "101", guest = ada)
+  put bus (CheckOut with room_id = "101")
+  put jobs (CleaningJob with room_id = "101", staff = mia)
+  close jobs
+end
+
+to initial_rooms returns map of Room by text
+  -> map of Room by text with
+    "101" -> (Room with id = "101", state = "free", occupant = "", assigned_to = "")
+    "102" -> (Room with id = "102", state = "free", occupant = "", assigned_to = "")
+  end
+end
+
+to start
+  win = screen.Screen with width = 640, height = 360, title = "Hotelverwaltung", fps = 60, cursor = "normal"
+  win_events = inbox of screen.Event
+  bus = inbox of HotelEvent
+  cleaning_jobs = inbox of CleaningJob
+  rooms = initial_rooms
+
+  screen:open win win_events
+  spawn housekeeping_agent cleaning_jobs bus
+  spawn reception_agent cleaning_jobs bus
+
+  loop
+    ev = take bus or "tick"
+    rooms = apply_event rooms ev
+    sc = build_scene rooms
+    st = screen:present win sc
+    if st.status is "closed"
+      close bus
+      close win_events
+      -> stop
+    end
+  end
+end
+
+# --- Reine Tests ohne screen & ohne spawn ---
+
+test "checkin, checkout and cleaning transitions"
+  rooms = initial_rooms
+  ada = Guest with name = "Ada", tier = "vip"
+  mia = Staff with name = "Mia", role = "housekeeping"
+
+  rooms = apply_event rooms (CheckIn with room_id = "101", guest = ada)
+  r1 = get rooms "101"
+  expect r1.state is "occupied"
+  expect r1.occupant is "Ada"
+
+  rooms = apply_event rooms (CheckOut with room_id = "101")
+  r2 = get rooms "101"
+  expect r2.state is "cleaning"
+  expect r2.assigned_to is "Mia"
+
+  rooms = apply_event rooms (RoomCleaned with room_id = "101", staff = mia)
+  r3 = get rooms "101"
+  expect r3.state is "free"
+  expect r3.assigned_to is ""
+end
+
+test "room_color matches closed RoomState"
+  expect room_color "free" is "#22c55e"
+  expect room_color "occupied" is "#ef4444"
+  expect room_color "cleaning" is "#eab308"
+  expect room_color "maintenance" is "#64748b"
+end
+
+test "scene projection is pure"
+  rooms = initial_rooms
+  sc = build_scene rooms
+  expect size sc.shapes is 2
+  expect size sc.labels is 2
+end
+
+start

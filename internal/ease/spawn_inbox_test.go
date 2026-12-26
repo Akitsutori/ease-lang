@@ -397,14 +397,50 @@ say m.missing
 			wantSub: `Msg has no field "missing"`,
 		},
 		{
-			name: "take fallback rejects bare string for union inbox",
+			name: "take fallback rejects invalid bare string for union inbox",
 			src: `
 def Ev = "none" | "click"
 ch = inbox of Ev
-e = take ch or "none"
+e = take ch or "tock"
 say e
 `,
-			wantSub: "must be explicitly typed",
+			wantSub: `Value "tock" is not valid for inbox union "Ev"`,
+		},
+		{
+			name: "take fallback rejects free text variable for union inbox",
+			src: `
+def Ev = "none" | "click"
+ch = inbox of Ev
+raw = trim "none"
+e = take ch or raw
+say e
+`,
+			wantSub: "Value of type text is not guaranteed to belong to inbox union",
+		},
+		{
+			name: "loop over inbox rejects unknown record field on it",
+			src: `
+def Msg
+  body = ""
+end
+ch = inbox of Msg
+loop over ch
+  say it.missing
+end
+`,
+			wantSub: `Msg has no field "missing"`,
+		},
+		{
+			name: "inline projection over inbox is rejected statically",
+			src: `
+def Msg
+  body = ""
+end
+ch = inbox of Msg
+ys = loop over ch -> it
+say ys
+`,
+			wantSub: "Cannot use inline projection '->' on an inbox stream",
 		},
 		{
 			name: "take missing fallback after or shows helpful hint",
@@ -616,4 +652,153 @@ start
 	if waitErr := ev2.WaitWorkers(); waitErr != nil {
 		t.Fatalf("WaitWorkers failed: %v", waitErr)
 	}
+}
+
+func TestLoopOverInbox(t *testing.T) {
+	t.Run("producer consumer with it and 1-based it.index", func(t *testing.T) {
+		src := `
+to producer ch
+  put ch "a"
+  put ch "b"
+  put ch "c"
+  close ch
+end
+
+to start
+  ch = inbox of text
+  spawn producer ch
+  out = sequence of text
+  loop over ch
+    out = append out "{it.index}:{it}"
+  end
+  say join out ","
+end
+start
+`
+		got := evalWithOutput(t, src)
+		if got != "1:a,2:b,3:c\n" {
+			t.Fatalf("expected 1:a,2:b,3:c\\n, got %q", got)
+		}
+	})
+
+	t.Run("early exit via stop", func(t *testing.T) {
+		src := `
+to producer ch
+  loop over range 1 10
+    put ch it
+  end
+  close ch
+end
+
+to start
+  ch = inbox of number
+  spawn producer ch
+  total = 0
+  loop over ch
+    if it is 4 -> stop
+    total = total + it
+  end
+  say total
+end
+start
+`
+		got := evalWithOutput(t, src)
+		if got != "6\n" {
+			t.Fatalf("expected 6\\n, got %q", got)
+		}
+	})
+
+	t.Run("mixed union inbox with narrowing and bare literal take fallback", func(t *testing.T) {
+		src := `
+def Ping
+  from = ""
+end
+
+def Ev = Ping | "tick" | "pause"
+
+to start
+  bus = inbox of Ev
+  fallback_ev = take bus or "tick"
+  if fallback_ev is "tick"
+    say "fb:tick"
+  end
+
+  put bus (Ping with from = "desk")
+  put bus "pause"
+  put bus "tick"
+  close bus
+
+  seen = sequence of text
+  loop over bus
+    if it is Ping
+      seen = append seen "ping:{it.from}"
+    end
+    if it is "pause"
+      seen = append seen "pause"
+    end
+    if it is "tick"
+      seen = append seen "tick"
+    end
+  end
+  say join seen ","
+end
+start
+`
+		got := evalWithOutput(t, src)
+		want := "fb:tick\nping:desk,pause,tick\n"
+		if got != want {
+			t.Fatalf("expected %q, got %q", want, got)
+		}
+	})
+
+	t.Run("parallel producers under race detector", func(t *testing.T) {
+		src := `
+to worker ch offset
+  loop over range 1 20
+    put ch (offset + it)
+  end
+end
+
+to start
+  ch = inbox of number
+  spawn worker ch 0
+  spawn worker ch 100
+  seen = 0
+  total = 0
+  loop over ch
+    seen = seen + 1
+    total = total + it
+    if seen is 40 -> stop
+  end
+  say "{seen}:{total}"
+end
+start
+`
+		got := evalWithOutput(t, src)
+		// Sum(1..20) = 210, Sum(101..120) = 2210 -> total = 2420
+		if got != "40:2420\n" {
+			t.Fatalf("expected 40:2420\\n, got %q", got)
+		}
+	})
+}
+
+func evalWithOutput(t *testing.T, src string) string {
+	t.Helper()
+	prog, err := ParseProgram(src)
+	if err != nil {
+		t.Fatalf("ParseProgram failed: %v", err)
+	}
+	if err := validateProgramTypesWithMode(prog, src, false); err != nil {
+		t.Fatalf("validateProgramTypesWithMode failed: %v", err)
+	}
+	var buf bytes.Buffer
+	ev := NewEvaluator(src, prog, &buf)
+	defer ev.Close()
+	if _, err := ev.ExecTopLevel(prog.Body); err != nil {
+		t.Fatalf("ExecTopLevel failed: %v", err)
+	}
+	if err := ev.WaitWorkers(); err != nil {
+		t.Fatalf("WaitWorkers failed: %v", err)
+	}
+	return buf.String()
 }

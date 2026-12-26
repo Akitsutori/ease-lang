@@ -40,7 +40,7 @@ Function (`to`): value fns MUST specify `returns <Type>` and end with `-> <expr>
 
 Branch (`if`/`else`): use sequential `if ... end` or `else` + indented `if ... end` (NEVER `else if`, NEVER inline `if` inside `->`; extract helper `to` function).
 
-Loops (`loop over`, `loop`): item is always `it` (no `for x in xs`, `loop xs`, `while`). Conditional loops use `loop` + `if ... -> stop` (`-> stop` exits the loop; skip via `if`); `-> end` exits void procedures only. Read inboxes inside `loop` with `ev = take ch` (blocks; ends `loop` once closed & empty) or `ev = take ch or <typed_fallback>` (non-blocking; fallback when empty or closed).
+Loops (`loop over`, `loop`): item is `it` (no `for x in xs`, `loop xs`, `while`). `loop` exits via `if ... -> stop` (`-> end` exits void fns). Inboxes: `loop over ch` (blocks FIFO, ends on close; no `->` proj.), `ev = take ch`, or `ev = take ch or <fb>`.
 ```ease
 loop over lines
   line = trim it

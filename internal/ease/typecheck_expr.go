@@ -688,32 +688,10 @@ func (v *typeValidator) checkTakeFallback(fallback Expr, elemType string) error 
 	if elemType == "" {
 		return nil
 	}
-	if err := v.rejectBareTextUnionFallback(fallback, elemType); err != nil {
-		return err
-	}
 	if err := v.rejectWrongRecordFallback(fallback, elemType); err != nil {
 		return err
 	}
 	return v.checkTypedElementValue(elemType, fallback, "use as fallback in 'take' for", "inbox")
-}
-
-func (v *typeValidator) rejectBareTextUnionFallback(fallback Expr, elemType string) error {
-	if _, isUnion := v.resolvedUnions[elemType]; !isUnion {
-		return nil
-	}
-	strLit, isStr := fallback.(*StringExpr)
-	if !isStr {
-		return nil
-	}
-	fLine, fCol := fallback.Pos()
-	return newError(
-		"TypeError",
-		fLine,
-		fCol,
-		v.source,
-		fmt.Sprintf("Fallback for inbox of %s must be explicitly typed, got bare text %q", elemType, strLit.Value),
-		fmt.Sprintf("Example: take <inbox> or %q as %s", strLit.Value, elemType),
-	)
 }
 
 func (v *typeValidator) rejectWrongRecordFallback(fallback Expr, elemType string) error {

@@ -210,6 +210,9 @@ func (ev *Evaluator) execLoopStmt(s *LoopStmt, env *Env) (Value, *reportSignal, 
 	if err != nil {
 		return nil, nil, err
 	}
+	if ib, isInbox := iterVal.(*InboxValue); isInbox {
+		return ev.execLoopOverInbox(s, ib, env)
+	}
 	iterItems, isSeq, err := ev.collectLoopItems(s.Iterable, iterVal)
 	if err != nil {
 		return nil, nil, err
@@ -243,6 +246,47 @@ func (ev *Evaluator) execInfiniteLoopStmt(s *LoopStmt, env *Env) (Value, *report
 	var last Value
 	for idx := 0; ; idx++ {
 		loopEnv := NewEnv(env)
+		loopEnv.SetLoopIndex(float64(idx + 1))
+		val, sig, err := ev.execBlock(s.Body, loopEnv)
+		if err != nil {
+			if errors.Is(err, errTakeClosed) {
+				break
+			}
+			return val, nil, err
+		}
+		if sig != nil {
+			if sig.loopStop {
+				break
+			}
+			return val, sig, nil
+		}
+		last = val
+	}
+	return last, nil, nil
+}
+
+func (ev *Evaluator) execLoopOverInbox(s *LoopStmt, ib *InboxValue, env *Env) (Value, *reportSignal, error) {
+	var last Value
+	for idx := 0; ; idx++ {
+		item, hasItem, recvErr := ib.Recv(ev.ctx())
+		if recvErr != nil {
+			if workerErr := ev.rt.getErr(); workerErr != nil {
+				return nil, nil, workerErr
+			}
+			return nil, nil, newError(
+				"RuntimeError",
+				s.Line,
+				s.Col,
+				ev.source,
+				"Inbox 'loop over' cancelled during shutdown",
+				"The program ended while 'loop over' was waiting; close the inbox once all producers are done so readers finish first.",
+			)
+		}
+		if !hasItem {
+			return last, nil, nil
+		}
+		loopEnv := NewEnv(env)
+		loopEnv.Define("it", item, false)
 		loopEnv.SetLoopIndex(float64(idx + 1))
 		val, sig, err := ev.execBlock(s.Body, loopEnv)
 		if err != nil {
