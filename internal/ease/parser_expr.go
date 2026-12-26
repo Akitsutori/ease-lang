@@ -499,10 +499,6 @@ func (p *Parser) parseIdentPostfix(id *IdentExpr) (Expr, bool, error) {
 		return ex, true, err
 	}
 	expr := Expr(&CallExpr{Line: line, Col: col, Callee: id.Name, Args: args})
-	if id.Name == "load" && !p.check(TOK_AS) && !p.inCallArg && p.match(TOK_OR) {
-		ex, err := p.parseLoadFallbackPostfix(line, col, expr)
-		return ex, true, err
-	}
 	return expr, true, nil
 }
 
@@ -552,7 +548,11 @@ func (p *Parser) parseModuleCallPostfix(id *IdentExpr) (Expr, error) {
 		return nil, err
 	}
 	line, col := id.Pos()
-	return &CallExpr{Line: line, Col: col, Module: id.Name, Callee: fnTok.Lexeme, Args: args}, nil
+	expr := Expr(&CallExpr{Line: line, Col: col, Module: id.Name, Callee: fnTok.Lexeme, Args: args})
+	if p.stdModuleOrigNames[id.Name] == "system" && fnTok.Lexeme == "load" && !p.check(TOK_AS) && !p.inCallArg && p.match(TOK_OR) {
+		return p.parseLoadFallbackPostfix(line, col, expr)
+	}
+	return expr, nil
 }
 
 func (p *Parser) parseSortByPostfix(line, col int, target Expr) (Expr, error) {

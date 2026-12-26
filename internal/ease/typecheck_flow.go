@@ -479,7 +479,7 @@ func (v *typeValidator) checkExprStmt(st *ExprStmt) error {
 	}
 	if v.isEffectfulExprStmt(st.Expression) {
 		if v.inTopLevelStmt && !v.allowTrailingValueExpr {
-			if name, isVoid := v.voidBuiltinCallName(st.Expression); isVoid && (name == "save" || name == "put" || name == "close") {
+			if name, isVoid := v.voidBuiltinCallName(st.Expression); isVoid && (name == "system:save" || name == "put" || name == "close") {
 				line, col := st.Pos()
 				return newError(
 					"TypeError",

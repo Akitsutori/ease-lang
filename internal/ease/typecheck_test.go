@@ -1557,22 +1557,22 @@ res = raw as Both or (A with x = 2)
 		},
 		{
 			name:    "load csv with or fallback rejected",
-			src:     "rows = load \"./f.csv\" as csv or 0\n",
+			src:     "import system\nrows = system:load \"./f.csv\" as csv or 0\n",
 			wantSub: "'or' fallback cannot be used with 'load ... as csv'",
 		},
 		{
 			name:    "load json with or fallback rejected",
-			src:     "doc = load \"./f.json\" as json or '{}'\n",
+			src:     "import system\ndoc = system:load \"./f.json\" as json or '{}'\n",
 			wantSub: "'or' fallback cannot be used with 'load ... as json'",
 		},
 		{
 			name:    "load text with non-text fallback rejected",
-			src:     "txt = load \"./f.txt\" or 0\n",
+			src:     "import system\ntxt = system:load \"./f.txt\" or 0\n",
 			wantSub: "text",
 		},
 		{
 			name:    "load bytes with non-number-sequence fallback rejected",
-			src:     "bs = load \"./f.bin\" as bytes or \"fallback\"\n",
+			src:     "import system\nbs = system:load \"./f.bin\" as bytes or \"fallback\"\n",
 			wantSub: "sequence of number",
 		},
 		{
@@ -1974,7 +1974,8 @@ func TestUnifiedFormatModelSaveVoidAndCastChaining(t *testing.T) {
 	txtPath := filepath.Join(dir, "note.txt")
 	binPath := filepath.Join(dir, "raw.bin")
 
-	happySrc := fmt.Sprintf(`
+	happySrc := fmt.Sprintf(`import system
+
 def user
     id   = 0
     name = "Gast"
@@ -1994,8 +1995,8 @@ test "as json, in-memory as csv, and void save"
 
     # 2. Record <-> JSON file roundtrip via save ... as json and load ... as json
     ada = user with id = 7, name = "Ada", ok = "true"
-    save %q ada as json
-    loaded_map = load %q as json
+    system:save %q ada as json
+    loaded_map = system:load %q as json
     loaded_ada = loaded_map as user
     expect loaded_ada is ada
 
@@ -2018,19 +2019,19 @@ test "as json, in-memory as csv, and void save"
     expect contains map_csv "Tea,4.5"
 
     # 4. save ... as csv / text / bytes
-    save %q sales as csv
-    reloaded_csv = load %q as csv
+    system:save %q sales as csv
+    reloaded_csv = system:load %q as csv
     reloaded_sales = reloaded_csv as sale
     expect size reloaded_sales is 2
 
-    save %q empty_sales as csv
-    expect (load %q) is "item,price\n"
+    system:save %q empty_sales as csv
+    expect (system:load %q) is "item,price\n"
 
-    save %q "hi" as text
-    expect (load %q) is "hi"
+    system:save %q "hi" as text
+    expect (system:load %q) is "hi"
 
-    save %q (sequence 0, 255) as bytes
-    expect (load %q as bytes) is sequence 0, 255
+    system:save %q (sequence 0, 255) as bytes
+    expect (system:load %q as bytes) is sequence 0, 255
 end
 `, jsonPath, jsonPath, csvPath, csvPath, emptyCSVPath, emptyCSVPath, txtPath, txtPath, binPath, binPath)
 
@@ -2111,27 +2112,27 @@ x = rows as csv
 		},
 		{
 			name:    "save is void (cannot assign)",
-			src:     "x = save \"./out.txt\" \"hi\"\n",
-			wantSub: "'save' does not return a value",
+			src:     "import system\nx = system:save \"./out.txt\" \"hi\"\n",
+			wantSub: "'system:save' does not return a value",
 		},
 		{
 			name:    "save ... as json is void (cannot assign)",
-			src:     "def u\n  id = 1\nend\nx = save \"./u.json\" u as json\n",
-			wantSub: "'save' does not return a value",
+			src:     "import system\ndef u\n  id = 1\nend\nx = system:save \"./u.json\" u as json\n",
+			wantSub: "'system:save' does not return a value",
 		},
 		{
 			name:    "bare save on record without as format rejected",
-			src:     "def u\n  id = 1\nend\nsave \"./u.json\" u\n",
+			src:     "import system\ndef u\n  id = 1\nend\nsystem:save \"./u.json\" u\n",
 			wantSub: "Cannot save u without an explicit format",
 		},
 		{
 			name:    "bare save on list without as format rejected",
-			src:     "xs = sequence 1, 2\nsave \"./raw.bin\" xs\n",
+			src:     "import system\nxs = sequence 1, 2\nsystem:save \"./raw.bin\" xs\n",
 			wantSub: "Cannot save list of number without an explicit format",
 		},
 		{
 			name:    "save raw text as json rejected",
-			src:     "txt = \"hi\"\nsave \"./out.json\" txt as json\n",
+			src:     "import system\ntxt = \"hi\"\nsystem:save \"./out.json\" txt as json\n",
 			wantSub: "Cannot save raw text with 'as json'",
 		},
 		{

@@ -1,6 +1,13 @@
 def ok = 0
 def arguments = sys_args
 def environment = sys_env
+def path_kind = "missing" | "file" | "dir" | "other"
+
+def file_info
+    kind     = path_kind
+    size     = 0
+    modified = ""
+end
 
 def command
     program = ""
@@ -28,6 +35,46 @@ end
 
 to remove path
     sys_remove path
+end
+
+to load path returns text
+    -> sys_load path
+end
+
+to save path data
+    sys_save path data
+end
+
+to stat path returns file_info
+    -> sys_stat path
+end
+
+to list dir returns sequence of text
+    -> sys_list dir
+end
+
+to mkdir dir
+    sys_mkdir dir
+end
+
+to move src dst
+    sys_move src dst
+end
+
+to copy src dst
+    sys_copy src dst
+end
+
+to append_file path content
+    sys_append path content
+end
+
+to cwd returns text
+    -> sys_cwd
+end
+
+to sleep ms
+    sys_sleep ms
 end
 
 to now returns text

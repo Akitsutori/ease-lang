@@ -120,10 +120,6 @@ func (ev *Evaluator) callBuiltin(name string, args []Value, line, col int) (Valu
 		v, err = ev.builtinReplace(args, line, col)
 	case "contains":
 		v, err = ev.builtinContains(args, line, col)
-	case "load":
-		v, err = ev.builtinLoad(args, line, col)
-	case "save":
-		err = ev.builtinSave(args, line, col)
 	case "http_call":
 		v, err = ev.builtinHTTPCall(args, line, col)
 	case "screen_open":
@@ -193,6 +189,26 @@ func (ev *Evaluator) callBuiltin(name string, args []Value, line, col int) (Valu
 		v, err = ev.execSysRun(args, line, col)
 	case "sys_remove":
 		err = ev.execSysRemove(args, line, col)
+	case "sys_load":
+		v, err = ev.builtinLoad(args, line, col)
+	case "sys_save":
+		err = ev.builtinSave(args, line, col)
+	case "sys_stat":
+		v, err = ev.execSysStat(args, line, col)
+	case "sys_list":
+		v, err = ev.execSysList(args, line, col)
+	case "sys_mkdir":
+		err = ev.execSysMkdir(args, line, col)
+	case "sys_move":
+		err = ev.execSysMove(args, line, col)
+	case "sys_copy":
+		err = ev.execSysCopy(args, line, col)
+	case "sys_append":
+		err = ev.execSysAppend(args, line, col)
+	case "sys_cwd":
+		v, err = ev.execSysCwd(line, col)
+	case "sys_sleep":
+		err = ev.execSysSleep(args, line, col)
 	case "sys_now":
 		v = ev.execSysNow()
 	case "sys_clock":

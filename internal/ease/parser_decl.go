@@ -1424,7 +1424,7 @@ func (p *Parser) parseTestItem() (Stmt, error) {
 	case *CallExpr:
 		return &ExprStmt{Line: line, Col: col, Expression: expr}, nil
 	case *CastExpr:
-		if call, isCall := ex.Target.(*CallExpr); isCall && call.Module == "" && call.Callee == "save" {
+		if call, isCall := ex.Target.(*CallExpr); isCall && call.Module != "" && call.Callee == "save" {
 			return &ExprStmt{Line: line, Col: col, Expression: expr}, nil
 		}
 	}

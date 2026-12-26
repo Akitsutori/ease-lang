@@ -128,6 +128,9 @@ func (v *typeValidator) checkModuleCall(ex *CallExpr) error {
 	if mod.origName == "text" {
 		return v.checkTextModuleCall(ex)
 	}
+	if mod.origName == "system" && ex.Callee == "save" && len(ex.Args) == 2 {
+		return v.checkSaveBuiltinCall(ex)
+	}
 	return nil
 }
 
@@ -527,7 +530,7 @@ func (v *typeValidator) checkSystemCall(ex *CallExpr) error {
 
 func (v *typeValidator) checkBuiltinCall(ex *CallExpr) error {
 	switch ex.Callee {
-	case "save":
+	case "sys_save":
 		if len(ex.Args) == 2 {
 			return v.checkSaveBuiltinCall(ex)
 		}
@@ -1026,8 +1029,17 @@ func (v *typeValidator) inferModuleCallTypeState(ex *CallExpr) varTypeState {
 	}
 	switch mod.origName {
 	case "system":
-		if ex.Callee == "run" {
+		switch ex.Callee {
+		case "run":
 			return varTypeState{exactRecord: ex.Module + ".process_report"}
+		case "stat":
+			return varTypeState{exactRecord: ex.Module + ".file_info"}
+		case "list":
+			return varTypeState{containerKind: "sequence", listElemType: "text"}
+		case "load", "cwd", "now":
+			return varTypeState{exactNonRecord: true, exactBaseType: "text"}
+		case "clock":
+			return varTypeState{exactNonRecord: true, exactBaseType: "number"}
 		}
 	case "screen":
 		if ex.Callee == "show" || ex.Callee == "present" {
@@ -1078,13 +1090,15 @@ func (v *typeValidator) inferUserFuncCallState(modName string, fn *FuncDecl, arg
 
 func (v *typeValidator) inferBuiltinCallTypeState(ex *CallExpr) varTypeState {
 	switch ex.Callee {
-	case "sys_args", "split", "text_extract":
+	case "sys_args", "sys_list", "split", "text_extract":
 		return varTypeState{listElemType: "text"}
 	case "sys_env":
 		return varTypeState{containerKind: "map", mapKeyType: "text", listElemType: "text"}
 	case "sys_run":
 		return varTypeState{exactRecord: "process_report"}
-	case "sys_now", "upper", "lower", "join", "trim", "replace", "load", "text_decode", "text_recover":
+	case "sys_stat":
+		return varTypeState{exactRecord: "file_info"}
+	case "sys_now", "sys_cwd", "upper", "lower", "join", "trim", "replace", "sys_load", "text_decode", "text_recover":
 		return varTypeState{exactNonRecord: true, exactBaseType: "text"}
 	case "text_detect":
 		return varTypeState{unionName: "encoding_kind"}
@@ -1096,7 +1110,7 @@ func (v *typeValidator) inferBuiltinCallTypeState(ex *CallExpr) varTypeState {
 		return varTypeState{exactRecord: "http_response"}
 	case "range":
 		return varTypeState{listElemType: "number"}
-	case "save":
+	case "sys_save":
 		return varTypeState{}
 	case "append":
 		return v.inferAppendCallTypeState(ex)

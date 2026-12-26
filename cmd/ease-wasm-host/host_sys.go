@@ -402,3 +402,182 @@ func (s *hostState) hostSysNow(ctx context.Context, mod api.Module) uint64 {
 func (s *hostState) hostSysClock() float64 {
 	return float64(time.Since(s.startMono).Microseconds()) / 1000.0
 }
+
+func (s *hostState) hostSysStat(ctx context.Context, mod api.Module, pathPtr, pathLen, outInfoPtr uint32) {
+	pathStr := readWasmString(mod, pathPtr, pathLen)
+	if strings.TrimSpace(pathStr) == "" {
+		panicRuntimeError("system:stat requires a non-empty path")
+	}
+	if err := s.policy.checkPath("fs-read", pathStr); err != nil {
+		s.panicHost(err.Error())
+		return
+	}
+	mem := mod.Memory()
+	info, err := os.Stat(pathStr)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			mem.WriteUint64Le(outInfoPtr, allocPackedText(ctx, mod, "missing"))
+			mem.WriteUint64Le(outInfoPtr+8, math.Float64bits(0))
+			mem.WriteUint64Le(outInfoPtr+16, allocPackedText(ctx, mod, ""))
+			return
+		}
+		panicRuntimeError(fmt.Sprintf("system:stat failed for %q: %v", pathStr, err))
+	}
+	kind := "other"
+	if info.Mode().IsRegular() {
+		kind = "file"
+	} else if info.IsDir() {
+		kind = "dir"
+	}
+	mem.WriteUint64Le(outInfoPtr, allocPackedText(ctx, mod, kind))
+	mem.WriteUint64Le(outInfoPtr+8, math.Float64bits(float64(info.Size())))
+	mem.WriteUint64Le(outInfoPtr+16, allocPackedText(ctx, mod, info.ModTime().UTC().Format(time.RFC3339)))
+}
+
+func (s *hostState) hostSysList(ctx context.Context, mod api.Module, dirPtr, dirLen uint32) uint32 {
+	dirStr := readWasmString(mod, dirPtr, dirLen)
+	if strings.TrimSpace(dirStr) == "" {
+		panicRuntimeError("system:list requires a non-empty path")
+	}
+	if err := s.policy.checkPath("fs-read", dirStr); err != nil {
+		s.panicHost(err.Error())
+		return 0
+	}
+	entries, err := os.ReadDir(dirStr)
+	if err != nil {
+		panicRuntimeError(fmt.Sprintf("system:list failed for %q: %v", dirStr, err))
+	}
+	elems := make([]uint64, len(entries))
+	for i, ent := range entries {
+		elems[i] = allocPackedText(ctx, mod, norm.NFC.String(ent.Name()))
+	}
+	return buildWasmList(ctx, mod, elems)
+}
+
+func (s *hostState) hostSysMkdir(_ context.Context, mod api.Module, dirPtr, dirLen uint32) {
+	dirStr := readWasmString(mod, dirPtr, dirLen)
+	if strings.TrimSpace(dirStr) == "" {
+		panicRuntimeError("system:mkdir requires a non-empty path")
+	}
+	if err := s.policy.checkPath("fs-write", dirStr); err != nil {
+		s.panicHost(err.Error())
+		return
+	}
+	if err := os.MkdirAll(dirStr, 0o755); err != nil {
+		panicRuntimeError(fmt.Sprintf("system:mkdir failed for %q: %v", dirStr, err))
+	}
+}
+
+func (s *hostState) hostSysMove(_ context.Context, mod api.Module, srcPtr, srcLen, dstPtr, dstLen uint32) {
+	src := readWasmString(mod, srcPtr, srcLen)
+	dst := readWasmString(mod, dstPtr, dstLen)
+	if strings.TrimSpace(src) == "" || strings.TrimSpace(dst) == "" {
+		panicRuntimeError("system:move requires non-empty paths")
+	}
+	if err := s.policy.checkPath("fs-read", src); err != nil {
+		s.panicHost(err.Error())
+		return
+	}
+	if err := s.policy.checkPath("fs-write", src); err != nil {
+		s.panicHost(err.Error())
+		return
+	}
+	if err := s.policy.checkPath("fs-write", dst); err != nil {
+		s.panicHost(err.Error())
+		return
+	}
+	if err := os.Rename(src, dst); err != nil {
+		panicRuntimeError(fmt.Sprintf("system:move failed (%q -> %q): %v", src, dst, err))
+	}
+}
+
+func (s *hostState) hostSysCopy(_ context.Context, mod api.Module, srcPtr, srcLen, dstPtr, dstLen uint32) {
+	src := readWasmString(mod, srcPtr, srcLen)
+	dst := readWasmString(mod, dstPtr, dstLen)
+	if strings.TrimSpace(src) == "" || strings.TrimSpace(dst) == "" {
+		panicRuntimeError("system:copy requires non-empty paths")
+	}
+	if err := s.policy.checkPath("fs-read", src); err != nil {
+		s.panicHost(err.Error())
+		return
+	}
+	if err := s.policy.checkPath("fs-write", dst); err != nil {
+		s.panicHost(err.Error())
+		return
+	}
+	in, err := os.Open(src)
+	if err != nil {
+		panicRuntimeError(fmt.Sprintf("system:copy failed to open %q: %v", src, err))
+	}
+	defer func() { _ = in.Close() }()
+	info, err := in.Stat()
+	if err != nil {
+		panicRuntimeError(fmt.Sprintf("system:copy failed to stat %q: %v", src, err))
+	}
+	if info.IsDir() {
+		panicRuntimeError(fmt.Sprintf("system:copy cannot copy directory %q", src))
+	}
+	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, info.Mode().Perm())
+	if err != nil {
+		panicRuntimeError(fmt.Sprintf("system:copy failed to create %q: %v", dst, err))
+	}
+	_, copyErr := io.Copy(out, in)
+	closeErr := out.Close()
+	if copyErr != nil {
+		panicRuntimeError(fmt.Sprintf("system:copy failed (%q -> %q): %v", src, dst, copyErr))
+	}
+	if closeErr != nil {
+		panicRuntimeError(fmt.Sprintf("system:copy failed to close %q: %v", dst, closeErr))
+	}
+}
+
+func (s *hostState) hostSysAppend(_ context.Context, mod api.Module, pathPtr, pathLen, contentPtr, contentLen uint32) {
+	pathStr := readWasmString(mod, pathPtr, pathLen)
+	content := readWasmString(mod, contentPtr, contentLen)
+	if strings.TrimSpace(pathStr) == "" {
+		panicRuntimeError("system:append_file requires a non-empty path")
+	}
+	if !utf8.ValidString(content) {
+		panicRuntimeError("system:append_file content is not valid UTF-8")
+	}
+	if err := s.policy.checkPath("fs-write", pathStr); err != nil {
+		s.panicHost(err.Error())
+		return
+	}
+	f, err := os.OpenFile(pathStr, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	if err != nil {
+		panicRuntimeError(fmt.Sprintf("system:append_file failed to open %q: %v", pathStr, err))
+	}
+	_, writeErr := f.WriteString(content)
+	closeErr := f.Close()
+	if writeErr != nil {
+		panicRuntimeError(fmt.Sprintf("system:append_file failed for %q: %v", pathStr, writeErr))
+	}
+	if closeErr != nil {
+		panicRuntimeError(fmt.Sprintf("system:append_file failed to close %q: %v", pathStr, closeErr))
+	}
+}
+
+func (s *hostState) hostSysCwd(ctx context.Context, mod api.Module) uint64 {
+	wd, err := os.Getwd()
+	if err != nil {
+		panicRuntimeError(fmt.Sprintf("system:cwd failed: %v", err))
+	}
+	return allocPackedText(ctx, mod, norm.NFC.String(wd))
+}
+
+func (s *hostState) hostSysSleep(ctx context.Context, ms float64) {
+	if math.IsNaN(ms) || math.IsInf(ms, 0) || ms < 0 {
+		panicRuntimeError(fmt.Sprintf("system:sleep requires a non-negative finite number of milliseconds, got %g", ms))
+	}
+	if ms == 0 {
+		return
+	}
+	timer := time.NewTimer(time.Duration(ms * float64(time.Millisecond)))
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+	case <-ctx.Done():
+		panicRuntimeError("system:sleep cancelled")
+	}
+}

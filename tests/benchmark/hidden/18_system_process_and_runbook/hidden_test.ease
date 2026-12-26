@@ -29,7 +29,7 @@ test "18_system_process_dir_env_and_remove"
     scratch = "./ease_bench_18_scratch.go"
     tidy = format_scratch scratch "package demo\nvar  x=1\n"
     expect tidy is "package demo\n\nvar x = 1"
-    expect load scratch as text or "gone" is "gone"
+    expect system:load scratch as text or "gone" is "gone"
 end
 
 test "18_system_process_stamp_clock_and_limits"

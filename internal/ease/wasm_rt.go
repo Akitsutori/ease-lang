@@ -33,6 +33,14 @@ type wasmRuntime struct {
 	impSysEnv      uint32
 	impSysRun      uint32
 	impSysRemove   uint32
+	impSysStat     uint32
+	impSysList     uint32
+	impSysMkdir    uint32
+	impSysMove     uint32
+	impSysCopy     uint32
+	impSysAppend   uint32
+	impSysCwd      uint32
+	impSysSleep    uint32
 	impSysExitCode uint32
 	impSysExitMsg  uint32
 	impSysNow      uint32
@@ -154,6 +162,14 @@ func newWasmRuntime(mod *wasmModule, allowHostCLI bool) *wasmRuntime {
 		rt.impSysEnv = mod.addImportFunc("sys_env", nil, []byte{wasmI32})
 		rt.impSysRun = mod.addImportFunc("sys_run", []byte{wasmI32, wasmI32}, nil)
 		rt.impSysRemove = mod.addImportFunc("sys_remove", []byte{wasmI32, wasmI32}, nil)
+		rt.impSysStat = mod.addImportFunc("sys_stat", []byte{wasmI32, wasmI32, wasmI32}, nil)
+		rt.impSysList = mod.addImportFunc("sys_list", []byte{wasmI32, wasmI32}, []byte{wasmI32})
+		rt.impSysMkdir = mod.addImportFunc("sys_mkdir", []byte{wasmI32, wasmI32}, nil)
+		rt.impSysMove = mod.addImportFunc("sys_move", []byte{wasmI32, wasmI32, wasmI32, wasmI32}, nil)
+		rt.impSysCopy = mod.addImportFunc("sys_copy", []byte{wasmI32, wasmI32, wasmI32, wasmI32}, nil)
+		rt.impSysAppend = mod.addImportFunc("sys_append", []byte{wasmI32, wasmI32, wasmI32, wasmI32}, nil)
+		rt.impSysCwd = mod.addImportFunc("sys_cwd", nil, []byte{wasmI64})
+		rt.impSysSleep = mod.addImportFunc("sys_sleep", []byte{wasmF64}, nil)
 		rt.impSysExitCode = mod.addImportFunc("sys_exit_code", []byte{wasmF64}, nil)
 		rt.impSysExitMsg = mod.addImportFunc("sys_exit_msg", []byte{wasmI32, wasmI32}, nil)
 		rt.impSysNow = mod.addImportFunc("sys_now", nil, []byte{wasmI64})

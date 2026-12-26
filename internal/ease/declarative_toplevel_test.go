@@ -22,7 +22,8 @@ func TestDeclarativeTopLevelAndScopeSymmetry(t *testing.T) {
 	t.Run("positive_def_and_void_to_entrypoint", func(t *testing.T) {
 		dir := t.TempDir()
 		outPath := filepath.Join(dir, "out.txt")
-		src := `def const_x = 10
+		src := `import system
+def const_x = 10
 
 to worker ch
   loop
@@ -37,7 +38,7 @@ to run_app path
     spawn worker ch
     put ch const_x
     close ch
-    save path "ok:{const_x}"
+    system:save path "ok:{const_x}"
   end
 end
 
@@ -216,9 +217,9 @@ end
 			},
 			{
 				name:      "top_level_save",
-				src:       "save \"out.txt\" \"hi\"\n",
+				src:       "import system\nsystem:save \"out.txt\" \"hi\"\n",
 				wantStage: "TypeError",
-				wantSubs:  []string{"Top-level", "save"},
+				wantSubs:  []string{"Top-level", "system:save"},
 			},
 			{
 				name:      "top_level_put",

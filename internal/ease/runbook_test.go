@@ -22,7 +22,7 @@ func TestRunbookHappyPathAndDeterministicClock(t *testing.T) {
 step "Read note"
     started_at = system:now
     t0 = system:clock
-    doc = load "` + filepath.ToSlash(docPath) + `" as text
+    doc = system:load "` + filepath.ToSlash(docPath) + `" as text
     expect (size doc) < 100
     expect contains doc "runbook"
 end
@@ -120,8 +120,9 @@ end
 
 	t.Run("runtime error stops before step 2", func(t *testing.T) {
 		tmp := t.TempDir()
-		src := `step "Load missing"
-    doc = load "does_not_exist.txt" as text
+		src := `import system
+step "Load missing"
+    doc = system:load "does_not_exist.txt" as text
     say doc
 end
 
@@ -146,7 +147,7 @@ end
 		if !strings.Contains(out.String(), "==> [1/2] Load missing ... FAILED (") {
 			t.Fatalf("expected FAILED line on stdout, got:\n%s", out.String())
 		}
-		if !strings.Contains(exitErr.Message, "FAIL  step \"Load missing\" (ci.ease:2)") {
+		if !strings.Contains(exitErr.Message, "FAIL  step \"Load missing\" (ci.ease:3)") {
 			t.Fatalf("unexpected formatted runtime step failure:\n%s", exitErr.Message)
 		}
 	})

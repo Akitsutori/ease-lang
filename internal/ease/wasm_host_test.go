@@ -410,19 +410,19 @@ import system
 
 to start
     name = ask "Name?"
-    save "` + txtPath + `" "hello {name}"
-    loaded_txt = load "` + txtPath + `"
+    system:save "` + txtPath + `" "hello {name}"
+    loaded_txt = system:load "` + txtPath + `"
 
     raw_bytes = sequence 65, 66, 67
-    save "` + binPath + `" raw_bytes as bytes
-    loaded_bytes = load "` + binPath + `" as bytes
+    system:save "` + binPath + `" raw_bytes as bytes
+    loaded_bytes = system:load "` + binPath + `" as bytes
 
-    fb_missing = load "` + missingPath + `" or "fallback_missing"
-    fb_dir = load "` + dirPath + `" or "fallback_dir"
+    fb_missing = system:load "` + missingPath + `" or "fallback_missing"
+    fb_dir = system:load "` + dirPath + `" or "fallback_dir"
 
     system:remove "` + txtPath + `"
     system:remove "` + txtPath + `"
-    after_remove = load "` + txtPath + `" or "removed"
+    after_remove = system:load "` + txtPath + `" or "removed"
 
     say "{loaded_txt}|{size loaded_bytes}|{first loaded_bytes}|{last loaded_bytes}|{fb_missing}|{fb_dir}|{after_remove}"
 end
@@ -457,6 +457,51 @@ start
 		uCmd.Stderr = &uErr
 		if err := uCmd.Run(); err == nil || !strings.Contains(uErr.String(), "RuntimeError:") {
 			t.Fatalf("expected RuntimeError for system:remove \".\", err=%v, stderr=%q", err, uErr.String())
+		}
+	})
+
+	t.Run("system_fs_primitives", func(t *testing.T) {
+		workDir := filepath.ToSlash(filepath.Join(tmpDir, "fs_sub", "nested"))
+		f1 := filepath.ToSlash(filepath.Join(tmpDir, "fs_sub", "nested", "a.txt"))
+		f2 := filepath.ToSlash(filepath.Join(tmpDir, "fs_sub", "nested", "b.txt"))
+		f3 := filepath.ToSlash(filepath.Join(tmpDir, "fs_sub", "nested", "c.txt"))
+		missing := filepath.ToSlash(filepath.Join(tmpDir, "fs_sub", "missing.txt"))
+
+		src := `
+import system
+
+to start
+    st0 = system:stat "` + missing + `"
+    system:mkdir "` + workDir + `"
+    system:save "` + f1 + `" "hi"
+    system:append_file "` + f1 + `" "!"
+    system:copy "` + f1 + `" "` + f2 + `"
+    system:move "` + f2 + `" "` + f3 + `"
+    st1 = system:stat "` + f3 + `"
+    st_dir = system:stat "` + workDir + `"
+    entries = system:list "` + workDir + `"
+    joined = join entries ","
+    txt = system:load "` + f3 + `"
+    wd = system:cwd
+    system:sleep 1
+    say "{st0.kind}|{st1.kind}:{st1.size}|{st_dir.kind}|{joined}|{txt}|{size wd}"
+end
+start
+`
+		outExe := filepath.Join(tmpDir, "system_fs"+ext)
+		if bErr := BuildWasmExeFromFile(src, "", outExe); bErr != nil {
+			t.Fatalf("BuildWasmExeFromFile failed: %v", bErr)
+		}
+		var stdout, stderr bytes.Buffer
+		cmd := exec.Command(outExe)
+		cmd.Stdout = &stdout
+		cmd.Stderr = &stderr
+		if err := cmd.Run(); err != nil {
+			t.Fatalf("run failed: %v\nstderr:\n%s", err, stderr.String())
+		}
+		got := strings.TrimSpace(stdout.String())
+		if !strings.HasPrefix(got, "missing|file:3|dir|a.txt,c.txt|hi!|") {
+			t.Fatalf("unexpected wasm-exe fs output: %q", got)
 		}
 	})
 
@@ -991,11 +1036,11 @@ to start
     end
 
     self_exe = get system.arguments 2 or ""
-    cfg = load "` + missingPath + `" or "default-cfg"
-    raw_srt = load "` + inPath + `"
+    cfg = system:load "` + missingPath + `" or "default-cfg"
+    raw_srt = system:load "` + inPath + `"
     compacted = compact_srt raw_srt
-    save "` + outPath + `" compacted
-    reloaded = load "` + outPath + `"
+    system:save "` + outPath + `" compacted
+    reloaded = system:load "` + outPath + `"
     system:remove "` + outPath + `"
 
     tasks = split reloaded "\n"
@@ -1249,7 +1294,7 @@ end
 to start
     interval = get system.environment "YTCLIP_INTERVAL" as number or 30
     prompt_ans = ask ""
-    raw = load "` + inPath + `" or ""
+    raw = system:load "` + inPath + `" or ""
     st = ParserState
     loop over (split raw "\n")
       t = trim it
@@ -1460,7 +1505,7 @@ to run_ytclip
         system:exit "yt-dlp Fehler: {dl_rep.stderr}"
     end
 
-    raw_srt = load srt_file or ""
+    raw_srt = system:load srt_file or ""
     system:remove srt_file
     if raw_srt is ""
         system:exit "Keine Untertitel für Sprache '{lang}' gefunden."
@@ -1752,8 +1797,9 @@ end
 	})
 
 	t.Run("OS file error in step 1 formats FAIL step and exits 1", func(t *testing.T) {
-		src := `step "Load missing"
-    doc = load "definitely_missing_12345.txt" as text
+		src := `import system
+step "Load missing"
+    doc = system:load "definitely_missing_12345.txt" as text
     say doc
 end
 

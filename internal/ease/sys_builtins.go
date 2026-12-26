@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"os"
 	"os/exec"
@@ -514,6 +515,211 @@ func (ev *Evaluator) execSysRemove(args []Value, line, col int) error {
 		)
 	}
 	return nil
+}
+
+func (ev *Evaluator) requireNonEmptySysPath(arg Value, fnName string, line, col int) (string, error) {
+	pathStr, ok := arg.(string)
+	if !ok {
+		return "", newError("TypeError", line, col, ev.source, fmt.Sprintf("%s requires a text path, got %s", fnName, TypeName(arg)), fmt.Sprintf("Example: %s \"./path\"", fnName))
+	}
+	if strings.TrimSpace(pathStr) == "" {
+		return "", newError("RuntimeError", line, col, ev.source, fmt.Sprintf("%s requires a non-empty path", fnName), "Pass a valid file or directory path.")
+	}
+	return pathStr, nil
+}
+
+func (ev *Evaluator) execSysStat(args []Value, line, col int) (Value, error) {
+	pathStr, err := ev.requireNonEmptySysPath(args[0], "system:stat", line, col)
+	if err != nil {
+		return nil, err
+	}
+	if capErr := ev.policy.CheckPath(CapFSRead, pathStr); capErr != nil {
+		return nil, newError("RuntimeError", line, col, ev.source, capErr.Error(), "Pass '--allow-read=<dir>' to permit inspecting this path.")
+	}
+	info, statErr := os.Stat(pathStr)
+	if statErr != nil {
+		if errors.Is(statErr, os.ErrNotExist) {
+			return &RecordValue{
+				TypeName: "file_info",
+				Fields:   map[string]Value{"kind": "missing", "size": float64(0), "modified": ""},
+				Order:    []string{"kind", "size", "modified"},
+			}, nil
+		}
+		return nil, newError("RuntimeError", line, col, ev.source, fmt.Sprintf("system:stat failed for %q: %v", pathStr, statErr), "Check path permissions.")
+	}
+	kind := "other"
+	if info.Mode().IsRegular() {
+		kind = "file"
+	} else if info.IsDir() {
+		kind = "dir"
+	}
+	return &RecordValue{
+		TypeName: "file_info",
+		Fields: map[string]Value{
+			"kind":     kind,
+			"size":     float64(info.Size()),
+			"modified": info.ModTime().UTC().Format(time.RFC3339),
+		},
+		Order: []string{"kind", "size", "modified"},
+	}, nil
+}
+
+func (ev *Evaluator) execSysList(args []Value, line, col int) (Value, error) {
+	dirStr, err := ev.requireNonEmptySysPath(args[0], "system:list", line, col)
+	if err != nil {
+		return nil, err
+	}
+	if capErr := ev.policy.CheckPath(CapFSRead, dirStr); capErr != nil {
+		return nil, newError("RuntimeError", line, col, ev.source, capErr.Error(), "Pass '--allow-read=<dir>' to permit listing this directory.")
+	}
+	entries, readErr := os.ReadDir(dirStr)
+	if readErr != nil {
+		return nil, newError("RuntimeError", line, col, ev.source, fmt.Sprintf("system:list failed for %q: %v", dirStr, readErr), "Ensure the directory exists and is readable.")
+	}
+	elems := make([]Value, len(entries))
+	for i, ent := range entries {
+		elems[i] = norm.NFC.String(ent.Name())
+	}
+	return NewSequence("text", elems...), nil
+}
+
+func (ev *Evaluator) execSysMkdir(args []Value, line, col int) error {
+	dirStr, err := ev.requireNonEmptySysPath(args[0], "system:mkdir", line, col)
+	if err != nil {
+		return err
+	}
+	if capErr := ev.policy.CheckPath(CapFSWrite, dirStr); capErr != nil {
+		return newError("RuntimeError", line, col, ev.source, capErr.Error(), "Pass '--allow-write=<dir>' to permit creating directories here.")
+	}
+	if mkErr := os.MkdirAll(dirStr, 0o755); mkErr != nil {
+		return newError("RuntimeError", line, col, ev.source, fmt.Sprintf("system:mkdir failed for %q: %v", dirStr, mkErr), "Check parent permissions and path validity.")
+	}
+	return nil
+}
+
+func (ev *Evaluator) execSysMove(args []Value, line, col int) error {
+	src, err := ev.requireNonEmptySysPath(args[0], "system:move", line, col)
+	if err != nil {
+		return err
+	}
+	dst, err := ev.requireNonEmptySysPath(args[1], "system:move", line, col)
+	if err != nil {
+		return err
+	}
+	if capErr := ev.policy.CheckPath(CapFSRead, src); capErr != nil {
+		return newError("RuntimeError", line, col, ev.source, capErr.Error(), "Pass '--allow-read=<dir>' for the source path.")
+	}
+	if capErr := ev.policy.CheckPath(CapFSWrite, src); capErr != nil {
+		return newError("RuntimeError", line, col, ev.source, capErr.Error(), "Pass '--allow-write=<dir>' for the source path.")
+	}
+	if capErr := ev.policy.CheckPath(CapFSWrite, dst); capErr != nil {
+		return newError("RuntimeError", line, col, ev.source, capErr.Error(), "Pass '--allow-write=<dir>' for the destination path.")
+	}
+	if mvErr := os.Rename(src, dst); mvErr != nil {
+		return newError("RuntimeError", line, col, ev.source, fmt.Sprintf("system:move failed (%q -> %q): %v", src, dst, mvErr), "Ensure the source exists, the destination directory exists, and neither file is locked.")
+	}
+	return nil
+}
+
+func (ev *Evaluator) execSysCopy(args []Value, line, col int) error {
+	src, err := ev.requireNonEmptySysPath(args[0], "system:copy", line, col)
+	if err != nil {
+		return err
+	}
+	dst, err := ev.requireNonEmptySysPath(args[1], "system:copy", line, col)
+	if err != nil {
+		return err
+	}
+	if capErr := ev.policy.CheckPath(CapFSRead, src); capErr != nil {
+		return newError("RuntimeError", line, col, ev.source, capErr.Error(), "Pass '--allow-read=<dir>' for the source path.")
+	}
+	if capErr := ev.policy.CheckPath(CapFSWrite, dst); capErr != nil {
+		return newError("RuntimeError", line, col, ev.source, capErr.Error(), "Pass '--allow-write=<dir>' for the destination path.")
+	}
+	in, openErr := os.Open(src)
+	if openErr != nil {
+		return newError("RuntimeError", line, col, ev.source, fmt.Sprintf("system:copy failed to open %q: %v", src, openErr), "Ensure the source file exists and is readable.")
+	}
+	defer func() { _ = in.Close() }()
+	info, statErr := in.Stat()
+	if statErr != nil {
+		return newError("RuntimeError", line, col, ev.source, fmt.Sprintf("system:copy failed to stat %q: %v", src, statErr), "")
+	}
+	if info.IsDir() {
+		return newError("RuntimeError", line, col, ev.source, fmt.Sprintf("system:copy cannot copy directory %q", src), "Pass a file path to system:copy.")
+	}
+	out, createErr := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, info.Mode().Perm())
+	if createErr != nil {
+		return newError("RuntimeError", line, col, ev.source, fmt.Sprintf("system:copy failed to create %q: %v", dst, createErr), "Ensure the destination directory exists and is writable.")
+	}
+	_, copyErr := io.Copy(out, in)
+	closeErr := out.Close()
+	if copyErr != nil {
+		return newError("RuntimeError", line, col, ev.source, fmt.Sprintf("system:copy failed (%q -> %q): %v", src, dst, copyErr), "")
+	}
+	if closeErr != nil {
+		return newError("RuntimeError", line, col, ev.source, fmt.Sprintf("system:copy failed to close %q: %v", dst, closeErr), "")
+	}
+	return nil
+}
+
+func (ev *Evaluator) execSysAppend(args []Value, line, col int) error {
+	pathStr, err := ev.requireNonEmptySysPath(args[0], "system:append_file", line, col)
+	if err != nil {
+		return err
+	}
+	content, ok := args[1].(string)
+	if !ok {
+		return newError("TypeError", line, col, ev.source, fmt.Sprintf("system:append_file requires text content as second argument, got %s", TypeName(args[1])), "Example: system:append_file \"./app.log\" \"ok\\n\"")
+	}
+	if !utf8.ValidString(content) {
+		return newError("RuntimeError", line, col, ev.source, "system:append_file content is not valid UTF-8", "Pass valid UTF-8 text.")
+	}
+	if capErr := ev.policy.CheckPath(CapFSWrite, pathStr); capErr != nil {
+		return newError("RuntimeError", line, col, ev.source, capErr.Error(), "Pass '--allow-write=<dir>' to permit appending to this file.")
+	}
+	f, openErr := os.OpenFile(pathStr, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	if openErr != nil {
+		return newError("RuntimeError", line, col, ev.source, fmt.Sprintf("system:append_file failed to open %q: %v", pathStr, openErr), "Ensure the parent directory exists and is writable.")
+	}
+	_, writeErr := f.WriteString(content)
+	closeErr := f.Close()
+	if writeErr != nil {
+		return newError("RuntimeError", line, col, ev.source, fmt.Sprintf("system:append_file failed for %q: %v", pathStr, writeErr), "")
+	}
+	if closeErr != nil {
+		return newError("RuntimeError", line, col, ev.source, fmt.Sprintf("system:append_file failed to close %q: %v", pathStr, closeErr), "")
+	}
+	return nil
+}
+
+func (ev *Evaluator) execSysCwd(line, col int) (Value, error) {
+	wd, err := os.Getwd()
+	if err != nil {
+		return nil, newError("RuntimeError", line, col, ev.source, fmt.Sprintf("system:cwd failed: %v", err), "")
+	}
+	return norm.NFC.String(wd), nil
+}
+
+func (ev *Evaluator) execSysSleep(args []Value, line, col int) error {
+	ms, ok := args[0].(float64)
+	if !ok {
+		return newError("TypeError", line, col, ev.source, fmt.Sprintf("system:sleep requires a number of milliseconds, got %s", TypeName(args[0])), "Example: system:sleep 250")
+	}
+	if math.IsNaN(ms) || math.IsInf(ms, 0) || ms < 0 {
+		return newError("RuntimeError", line, col, ev.source, fmt.Sprintf("system:sleep requires a non-negative finite number of milliseconds, got %s", FormatValue(ms)), "Example: system:sleep 250")
+	}
+	if ms == 0 {
+		return nil
+	}
+	timer := time.NewTimer(time.Duration(ms * float64(time.Millisecond)))
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+		return nil
+	case <-ev.ctx().Done():
+		return newError("RuntimeError", line, col, ev.source, "system:sleep cancelled", "The execution context was cancelled during sleep.")
+	}
 }
 
 func (ev *Evaluator) builtinSysEnv() Value {

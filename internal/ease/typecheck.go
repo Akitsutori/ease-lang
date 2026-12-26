@@ -462,10 +462,21 @@ func validateProgramTypesWithOptions(prog *Program, source string, allowInternal
 	return nil
 }
 
+func (v *typeValidator) isSystemIOCall(e Expr, fn string) bool {
+	call, ok := e.(*CallExpr)
+	if !ok || call.Callee != fn || call.Module == "" {
+		return false
+	}
+	if mod, ok := v.modules[call.Module]; ok {
+		return mod.origName == "system"
+	}
+	return call.Module == "system"
+}
+
 func (v *typeValidator) voidBuiltinCallName(e Expr) (string, bool) {
 	if cast, ok := e.(*CastExpr); ok {
-		if ce, isCall := cast.Target.(*CallExpr); isCall && ce.Module == "" && ce.Callee == "save" {
-			return "save", true
+		if v.isSystemIOCall(cast.Target, "save") {
+			return "system:save", true
 		}
 		return "", false
 	}

@@ -280,13 +280,24 @@ func (ev *Evaluator) evalTypeCheckExpr(e *TypeCheckExpr, env *Env) (Value, error
 	return matched, nil
 }
 
+func (ev *Evaluator) isSystemIOCall(call *CallExpr, fn string) bool {
+	if call == nil || call.Callee != fn || call.Module == "" {
+		return false
+	}
+	if modEv := ev.modules[call.Module]; modEv != nil && modEv.global != nil {
+		_, hasFileInfo := modEv.global.Lookup("file_info")
+		return hasFileInfo
+	}
+	return call.Module == "system"
+}
+
 func (ev *Evaluator) evalCastExpr(e *CastExpr, env *Env) (Value, error) {
-	if call, isCall := e.Target.(*CallExpr); isCall && call.Module == "" && call.Callee == "load" && (e.TypeName == "csv" || e.TypeName == "bytes" || e.TypeName == "text" || e.TypeName == "json") {
+	if call, isCall := e.Target.(*CallExpr); isCall && ev.isSystemIOCall(call, "load") && (e.TypeName == "csv" || e.TypeName == "bytes" || e.TypeName == "text" || e.TypeName == "json") {
 		if handled, val, err := ev.evalLoadCastExpr(e, call, env); handled {
 			return val, err
 		}
 	}
-	if call, isCall := e.Target.(*CallExpr); isCall && call.Module == "" && call.Callee == "save" {
+	if call, isCall := e.Target.(*CallExpr); isCall && ev.isSystemIOCall(call, "save") {
 		return ev.evalSaveCastExpr(e, call, env)
 	}
 	targetVal, err := ev.EvalExpr(e.Target, env)

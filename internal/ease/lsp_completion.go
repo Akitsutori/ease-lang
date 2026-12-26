@@ -1025,7 +1025,7 @@ func typeTargetCompletionItems(ctxPrefix string, sc *lspScopeInfo) ([]LSPComplet
 	// `<expr> as `
 	if words[n-1] == "as" {
 		clause := extractTrailingClauseWords(trimmed)
-		if strings.HasPrefix(clause, "load ") || strings.HasPrefix(clause, "save ") {
+		if strings.HasPrefix(clause, "system:load ") || strings.HasPrefix(clause, "system:save ") {
 			return []LSPCompletionItem{
 				{Label: "text", Kind: lspKindKeyword, Detail: "I/O format", SortText: "0_text"},
 				{Label: "json", Kind: lspKindKeyword, Detail: "I/O format", SortText: "0_json"},

@@ -1,0 +1,98 @@
+import system
+
+# Sysadmin / DevOps Praxis-Beispiel: Konfig-gesteuertes Backup mit
+# `system:stat`, `system:mkdir`, `system:list`, `system:copy`, atomarem
+# Manifest-Update (`system:save` + `system:move`), `system:append_file`,
+# `system:cwd`, `system:sleep` und reinen `test`-Blöcken.
+
+def BackupStatus = "ok" | "skipped_missing"
+
+def BackupConfig
+  source_dir = ""
+  target_dir = ""
+  tag        = "daily"
+end
+
+def BackupReport
+  status       = BackupStatus
+  copied_count = 0
+  manifest     = ""
+end
+
+to is_config_or_log name returns text
+  res = match name
+    "{...}.conf" -> "include"
+    "{...}.json" -> "include"
+    else -> "skip"
+  end
+  -> res
+end
+
+to select_targets entries returns sequence of text
+  -> filter entries where (is_config_or_log it) is "include"
+end
+
+to format_audit_line tag copied stamp returns text -> "{stamp} [{tag}] copied={copied}\n"
+
+to run_backup cfg returns BackupReport
+  src_info = system:stat cfg.source_dir
+  if src_info.kind is not "dir"
+    -> BackupReport with status = "skipped_missing", copied_count = 0, manifest = ""
+  end
+
+  system:mkdir cfg.target_dir
+  entries = system:list cfg.source_dir
+  selected = select_targets entries
+
+  loop over selected
+    src_path = "{cfg.source_dir}/{it}"
+    info = system:stat src_path
+    if info.kind is "file"
+      system:copy src_path "{cfg.target_dir}/{it}"
+    end
+  end
+
+  system:sleep 1
+  tmp_manifest = "{cfg.target_dir}/manifest.tmp.json"
+  final_manifest = "{cfg.target_dir}/manifest.json"
+  payload = map of text by text with
+    "tag" -> cfg.tag
+    "cwd" -> system:cwd
+    "updated" -> system:now
+  end
+  system:save tmp_manifest payload as json
+  system:move tmp_manifest final_manifest
+
+  line = format_audit_line cfg.tag (size selected) system:now
+  system:append_file "{cfg.target_dir}/backup.log" line
+
+  -> BackupReport with status = "ok", copied_count = size selected, manifest = final_manifest
+end
+
+test "pure target selection and audit formatting"
+  entries = sequence "app.conf", "routes.json", "debug.tmp", "notes.txt"
+  selected = select_targets entries
+  expect selected is sequence "app.conf", "routes.json"
+  expect format_audit_line "prod" 2 "2026-12-26T00:00:00Z" is "2026-12-26T00:00:00Z [prod] copied=2\n"
+end
+
+test "missing source directory is skipped cleanly without error"
+  cfg = BackupConfig with source_dir = "./nonexistent_ops_src_dir", target_dir = "./nonexistent_ops_dst_dir", tag = "ci"
+  rep = run_backup cfg
+  expect rep.status is "skipped_missing"
+  expect rep.copied_count is 0
+end
+
+to start
+  cfg_raw = system:load "./backup_config.json" as text or ""
+  if cfg_raw is ""
+    say "No ./backup_config.json found in {system:cwd}; nothing to do."
+    -> end
+  end
+  cfg_map = cfg_raw as json
+  cfg = cfg_map as BackupConfig
+  rep = run_backup cfg
+  say "Backup {rep.status}: {rep.copied_count} files -> {rep.manifest}"
+end
+
+start

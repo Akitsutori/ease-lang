@@ -71,7 +71,8 @@ func TestStaticInvariantsAcrossAllContexts(t *testing.T) {
 		},
 		{
 			name:    "void_save_as_value",
-			stmt:    `x = save "./a.txt" "hi"`,
+			setup:   "import system",
+			stmt:    `x = system:save "./a.txt" "hi"`,
 			wantSub: "does not return a value",
 		},
 		{

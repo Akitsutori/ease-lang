@@ -63,7 +63,6 @@ var cogBaselines = map[string]cogBaseline{
 	"internal/ease/wasm_compile.go:(*wasmCompiler).registerUnion":                    {cog: 71, nest: 6},
 	"internal/ease/wasm_compile.go:(*wasmCompiler).walkScopedExpr":                   {cog: 74, nest: 4},
 	"internal/ease/wasm_compile.go:(*wasmCompiler).walkScopedStmts":                  {cog: 93, nest: 5},
-	"internal/ease/wasm_compile.go:validateWasmTargetSupported":                      {cog: 53, nest: 4},
 	"tests/benchmark/gemini/run_gemini.go:main":                                      {cog: 66, nest: 5},
 	"tests/benchmark/grade.go:main":                                                  {cog: 121, nest: 5},
 	"tests/benchmark/grade.go:scoreProgramAST":                                       {cog: 153, nest: 5},

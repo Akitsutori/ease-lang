@@ -120,7 +120,7 @@ func (wc *wasmCompiler) extractUnionRecordNarrow(cond Expr) (string, string, boo
 }
 
 func (wc *wasmCompiler) emitCastExpr(c *wasmCodeBuf, ex *CastExpr) error {
-	if call, isCall := ex.Target.(*CallExpr); isCall && call.Module == "" {
+	if call, isCall := ex.Target.(*CallExpr); isCall && wc.resolveStdModuleName(call.Module) == "system" {
 		if call.Callee == "load" && len(call.Args) == 1 {
 			return wc.emitLoadCall(c, call.Args[0], ex.TypeName == "bytes", ex.Fallback)
 		}

@@ -1,6 +1,6 @@
 test "12_cli_csv_and_system_csv_and_fallback"
     csv_a = "./ease_bench_12_in.csv"
-    save csv_a "item,category,amount\napples,food,12\npen,office,4\nchair,office,50\nbread,food,8\n" as text
+    system:save csv_a "item,category,amount\napples,food,12\npen,office,4\nchair,office,50\nbread,food,8\n" as text
 
     totals = summarize_csv csv_a 10
     expect get totals "food" is 12
@@ -22,7 +22,7 @@ end
 
 test "12_cli_csv_and_system_bytes_and_sys"
     bin_p = "./ease_bench_12_bin.dat"
-    save bin_p "AB" as text
+    system:save bin_p "AB" as text
 
     info = inspect_bytes bin_p
     expect info.status is "ok"
@@ -50,7 +50,7 @@ test "12_cli_csv_and_system_bytes_and_sys"
     expect size (get goos_parts 2) > 0
 
     tmp_clean = "./ease_bench_12_cleanup.txt"
-    save tmp_clean "bye" as text
+    system:save tmp_clean "bye" as text
     expect load_text_or_default tmp_clean "gone" is "bye"
     cleanup_file tmp_clean
     expect load_text_or_default tmp_clean "gone" is "gone"

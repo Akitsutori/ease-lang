@@ -446,11 +446,11 @@ func TestParseCapabilityFlagsAndSandboxRun(t *testing.T) {
 	// End-to-end cmdRunWithWriters with --sandbox denying `load`.
 	dir := t.TempDir()
 	script := filepath.Join(dir, "deny.ease")
-	if err := os.WriteFile(script, []byte("to start\n    say load \"x.txt\"\nend\nstart\n"), 0o644); err != nil {
+	if err := os.WriteFile(script, []byte("import system\nto start\n    say system:load \"x.txt\"\nend\nstart\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	var out, errOut bytes.Buffer
-	code := cmdRunWithWriters([]string{"--sandbox", script}, &out, &errOut)
+	code := cmdRunWithWriters([]string{"--sandbox", "--allow-env", script}, &out, &errOut)
 	if code == 0 || !strings.Contains(errOut.String(), "capability fs-read denied") {
 		t.Fatalf("expected sandboxed cmdRunWithWriters to deny load, code=%d stderr=%q", code, errOut.String())
 	}

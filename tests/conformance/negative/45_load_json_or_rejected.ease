@@ -1,4 +1,5 @@
 # expect: TypeError: 'or' fallback cannot be used with 'load ... as json'
+import system
 to run_case
-    doc = load "./missing.json" as json or '{}'
+    doc = system:load "./missing.json" as json or '{}'
 end

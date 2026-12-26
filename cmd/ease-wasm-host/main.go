@@ -428,6 +428,14 @@ func (s *hostState) registerEnvModule(rt wazero.Runtime) error {
 		NewFunctionBuilder().WithFunc(s.hostSysEnv).Export("sys_env").
 		NewFunctionBuilder().WithFunc(s.hostSysRun).Export("sys_run").
 		NewFunctionBuilder().WithFunc(s.hostSysRemove).Export("sys_remove").
+		NewFunctionBuilder().WithFunc(s.hostSysStat).Export("sys_stat").
+		NewFunctionBuilder().WithFunc(s.hostSysList).Export("sys_list").
+		NewFunctionBuilder().WithFunc(s.hostSysMkdir).Export("sys_mkdir").
+		NewFunctionBuilder().WithFunc(s.hostSysMove).Export("sys_move").
+		NewFunctionBuilder().WithFunc(s.hostSysCopy).Export("sys_copy").
+		NewFunctionBuilder().WithFunc(s.hostSysAppend).Export("sys_append").
+		NewFunctionBuilder().WithFunc(s.hostSysCwd).Export("sys_cwd").
+		NewFunctionBuilder().WithFunc(s.hostSysSleep).Export("sys_sleep").
 		NewFunctionBuilder().WithFunc(s.hostSysExitCode).Export("sys_exit_code").
 		NewFunctionBuilder().WithFunc(s.hostSysExitMsg).Export("sys_exit_msg").
 		NewFunctionBuilder().WithFunc(s.hostSysNow).Export("sys_now").

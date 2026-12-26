@@ -135,6 +135,30 @@ func runCompiledWasmWithAskInput(wasmBytes []byte, askInput string) (stdout stri
 		WithFunc(func(_ context.Context, _ api.Module, _, _ uint32) { noopVoid() }).
 		Export("sys_remove").
 		NewFunctionBuilder().
+		WithFunc(func(_ context.Context, _ api.Module, _, _, _ uint32) { noopVoid() }).
+		Export("sys_stat").
+		NewFunctionBuilder().
+		WithFunc(func(_ context.Context, _ api.Module, _, _ uint32) uint32 { return 0 }).
+		Export("sys_list").
+		NewFunctionBuilder().
+		WithFunc(func(_ context.Context, _ api.Module, _, _ uint32) { noopVoid() }).
+		Export("sys_mkdir").
+		NewFunctionBuilder().
+		WithFunc(func(_ context.Context, _ api.Module, _, _, _, _ uint32) { noopVoid() }).
+		Export("sys_move").
+		NewFunctionBuilder().
+		WithFunc(func(_ context.Context, _ api.Module, _, _, _, _ uint32) { noopVoid() }).
+		Export("sys_copy").
+		NewFunctionBuilder().
+		WithFunc(func(_ context.Context, _ api.Module, _, _, _, _ uint32) { noopVoid() }).
+		Export("sys_append").
+		NewFunctionBuilder().
+		WithFunc(func(_ context.Context, _ api.Module) uint64 { return 0 }).
+		Export("sys_cwd").
+		NewFunctionBuilder().
+		WithFunc(func(_ context.Context, _ float64) { noopVoid() }).
+		Export("sys_sleep").
+		NewFunctionBuilder().
 		WithFunc(func(_ context.Context, _ api.Module, _ float64) { noopVoid() }).
 		Export("sys_exit_code").
 		NewFunctionBuilder().

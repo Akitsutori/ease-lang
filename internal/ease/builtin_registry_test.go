@@ -58,8 +58,8 @@ func TestBuiltinRegistrySync(t *testing.T) {
 	if _, ok := builtinRegistry["say"]; ok {
 		t.Error("statement keyword 'say' must not be in builtinRegistry")
 	}
-	if got := len(requiredLlmsSymbols()); got != 73 {
-		t.Fatalf("len(requiredLlmsSymbols())=%d, want 73 (40 keywords + 33 public builtins)", got)
+	if got := len(requiredLlmsSymbols()); got != 71 {
+		t.Fatalf("len(requiredLlmsSymbols())=%d, want 71 (40 keywords + 31 public builtins)", got)
 	}
 }
 

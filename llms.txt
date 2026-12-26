@@ -141,11 +141,11 @@ Casts, IO & Conditions:
 x = raw as <Type> [or <fb>]
 m = raw as json
 r = m as <Rec>
-rows = load csv_path as csv
-raw = load path as text or ""
-data = load path as bytes or (sequence of number)  # fb bytes 0..255; empty = missing
-save out_path rows as csv
-save out_path txt as text
+rows = system:load csv_path as csv
+raw = system:load path as text or ""
+data = system:load path as bytes or (sequence of number)  # fb bytes 0..255; empty = missing
+system:save out_path rows as csv
+system:save out_path txt as text
 valid_lines = filter lines where it is BoxId
 ```
 Conditions (ONLY in `if`, `where`, `expect`; no `bool`, `true`, `false`, `==`, `!=`, `starts with`; `any`/`none` are NEVER var names): `is`, `is not`, `contains xs x` (fn form), `<`, `<=`, `>`, `>=`, `and`, `or`, `not`, `any <xs> where <cond>`, `none <xs> where <cond>` (short-circuit). Prefix check: `slice s 1 1 is "#"`.
@@ -163,7 +163,7 @@ Containers (immutable writes: `<var> = <op> <x> ...`):
 Reserved (FORBIDDEN as var/param/to): all Built-ins below plus `map, get, first, last, filter, put, close, of, returns, it, for, in, grid`.
 (`def` fields: no `index`; `first`/`last`/`get`/`size`/`map`/`grid` ok.)
 
-Built-ins: `say`, `ask "<prompt>"`, `type x` (`"number"`, `"Rec"`), `fields rec` (field names), `abs`, `floor`, `round`, `min a b`, `max a b`, `size` (text: chars), `count`, `range low high` (inclusive; no `..`), `append`, `concat`, `include`, `exclude`, `merge`, `insert`, `update`, `keys`, `slice s 2 4` (text too; inclusive), `split s sep`, `join xs sep`, `trim`, `upper`, `lower`, `replace`, `contains`, `sum`, `avg`, `sort`, `load`, `save`.
+Built-ins: `say`, `ask "<prompt>"`, `type x` (`"number"`, `"Rec"`), `fields rec` (field names), `abs`, `floor`, `round`, `min a b`, `max a b`, `size` (text: chars), `count`, `range low high` (inclusive; no `..`), `append`, `concat`, `include`, `exclude`, `merge`, `insert`, `update`, `keys`, `slice s 2 4` (text too; inclusive), `split s sep`, `join xs sep`, `trim`, `upper`, `lower`, `replace`, `contains`, `sum`, `avg`, `sort`.
 
 Modules (`<mod>:<fn>`, `<mod>.<Type>`; records use `with`):
 `random`: `roll low high`, `pick seq`, `shuffle seq`.
@@ -182,7 +182,7 @@ st = screen:present win sc
 close events
 ```
 `synth`: `mel = synth.melody with notes = (sequence "C4/4", "REST/8"), bpm = tempo, wave = "sine", volume = 50, repeat = "once"` (`wave`: `"triangle" | "square" | "sine" | "noise"`, `repeat`: `"once" | "forever"`), `synth:play mel`, `synth:stop` (0 args).
-`system`: `system.arguments`, `system.environment`, `system.ok`, `system:now` (UTC ISO-8601), `system:clock` (monotonic ms), `system:exit code`, `system.command` (`program`, `args`, `dir`, `stdin`, `env`, `timeout`, `max_mb`), `system:run cmd` -> `system.process_report` (`code`, `stdout`, `stderr`), `system:remove path`.
+`system`: `system.arguments`, `system.environment`, `system.ok`, `system:now` (UTC ISO-8601), `system:clock` (ms), `system:sleep ms`, `system:cwd`, `system:exit code`, `system.command` (`program`, `args`, `dir`, `stdin`, `env`, `timeout`, `max_mb`), `system:run cmd` -> `system.process_report` (`code`, `stdout`, `stderr`), `system:load`/`save`/`append_file`/`stat` (`file_info`: `kind` `"missing"|"file"|"dir"|"other"`, `size`, `modified`)/`list`/`mkdir`/`move`/`copy`/`remove`.
 
 VERIFIED EXAMPLE
 

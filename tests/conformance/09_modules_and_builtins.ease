@@ -1,5 +1,6 @@
 # Conformance 09: file module imports (record, const, func) and text/reflection builtins
 
+import system
 import "./modules/math_helper.ease" as mh
 
 test "file imports and text/reflection builtins"
@@ -24,9 +25,9 @@ test "file imports and text/reflection builtins"
     expect lowered is "alpha-beta-alpha"
     expect p_type is "Pair"
     expect size p_fields is 2
-    expect (load "./nonexistent_conformance_5b.txt" or "fallback") is "fallback"
-    expect (load "./nonexistent_conformance_5b.txt" as text or "fallback") is "fallback"
-    expect (load "./nonexistent_conformance_5b.bin" as bytes or sequence 1, 2) is sequence 1, 2
+    expect (system:load "./nonexistent_conformance_5b.txt" or "fallback") is "fallback"
+    expect (system:load "./nonexistent_conformance_5b.txt" as text or "fallback") is "fallback"
+    expect (system:load "./nonexistent_conformance_5b.bin" as bytes or sequence 1, 2) is sequence 1, 2
 end
 
 to start

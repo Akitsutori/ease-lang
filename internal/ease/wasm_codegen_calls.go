@@ -292,12 +292,42 @@ func (wc *wasmCompiler) emitSystemModuleCall(c *wasmCodeBuf, ex *CallExpr) (bool
 		c.call(wc.rt.impSysRun)
 		return true, nil
 	case "remove":
+		return true, wc.emitTextImp1(c, ex.Args[0], wc.rt.impSysRemove)
+	case "load":
+		return true, wc.emitLoadCall(c, ex.Args[0], false, nil)
+	case "save":
+		return true, wc.emitSaveCall(c, ex.Args[0], ex.Args[1], false)
+	case "stat":
+		infoL := wc.allocLocal(wasmI32)
+		c.i32Const(24)
+		c.call(wc.rt.fnAlloc)
+		c.localTee(infoL)
 		if err := wc.emitUnpackText(c, func() error {
 			return wc.emitExpr(c, ex.Args[0], wasmTypeInfo{kind: wkText})
 		}); err != nil {
 			return true, err
 		}
-		c.call(wc.rt.impSysRemove)
+		c.localGet(infoL)
+		c.call(wc.rt.impSysStat)
+		return true, nil
+	case "list":
+		return true, wc.emitTextImp1(c, ex.Args[0], wc.rt.impSysList)
+	case "mkdir":
+		return true, wc.emitTextImp1(c, ex.Args[0], wc.rt.impSysMkdir)
+	case "move":
+		return true, wc.emitTextImp2(c, ex.Args[0], ex.Args[1], wc.rt.impSysMove)
+	case "copy":
+		return true, wc.emitTextImp2(c, ex.Args[0], ex.Args[1], wc.rt.impSysCopy)
+	case "append_file":
+		return true, wc.emitTextImp2(c, ex.Args[0], ex.Args[1], wc.rt.impSysAppend)
+	case "cwd":
+		c.call(wc.rt.impSysCwd)
+		return true, nil
+	case "sleep":
+		if err := wc.emitExpr(c, ex.Args[0], wasmTypeInfo{kind: wkNum}); err != nil {
+			return true, err
+		}
+		c.call(wc.rt.impSysSleep)
 		return true, nil
 	case "now":
 		c.call(wc.rt.impSysNow)
@@ -307,6 +337,31 @@ func (wc *wasmCompiler) emitSystemModuleCall(c *wasmCodeBuf, ex *CallExpr) (bool
 		return true, nil
 	}
 	return false, nil
+}
+
+func (wc *wasmCompiler) emitTextImp1(c *wasmCodeBuf, a0 Expr, imp uint32) error {
+	if err := wc.emitUnpackText(c, func() error {
+		return wc.emitExpr(c, a0, wasmTypeInfo{kind: wkText})
+	}); err != nil {
+		return err
+	}
+	c.call(imp)
+	return nil
+}
+
+func (wc *wasmCompiler) emitTextImp2(c *wasmCodeBuf, a0, a1 Expr, imp uint32) error {
+	if err := wc.emitUnpackText(c, func() error {
+		return wc.emitExpr(c, a0, wasmTypeInfo{kind: wkText})
+	}); err != nil {
+		return err
+	}
+	if err := wc.emitUnpackText(c, func() error {
+		return wc.emitExpr(c, a1, wasmTypeInfo{kind: wkText})
+	}); err != nil {
+		return err
+	}
+	c.call(imp)
+	return nil
 }
 
 func (wc *wasmCompiler) emitTextModuleCall(c *wasmCodeBuf, ex *CallExpr) (bool, error) {
@@ -511,10 +566,6 @@ func (wc *wasmCompiler) emitBuiltinCall(c *wasmCodeBuf, ex *CallExpr) (bool, err
 		}
 		c.call(wc.rt.impAsk)
 		return true, nil
-	case "load":
-		return true, wc.emitLoadCall(c, ex.Args[0], false, nil)
-	case "save":
-		return true, wc.emitSaveCall(c, ex.Args[0], ex.Args[1], false)
 	case "insert", "update":
 		return true, wc.emitMapInsertUpdateCall(c, ex)
 	case "include":

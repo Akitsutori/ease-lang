@@ -278,12 +278,12 @@ to add_cat_amount totals cat amt returns map of number by text
 end
 
 to summarize_csv csv_path min_amount returns map of number by text
-    raw = load csv_path as text or ""
+    raw = system:load csv_path as text or ""
     totals = map of number by text
     if (trim raw) is ""
         -> totals
     end
-    rows = load csv_path as csv
+    rows = system:load csv_path as csv
     loop over rows
         amt = (get it "amount" or "0") as number or 0
         if amt >= min_amount
@@ -296,20 +296,20 @@ end
 
 to export_report_csv out_path totals returns number
     rows = sort (loop over totals -> ReportRow with category = it.key, total = it.value) by it.category
-    save out_path rows as csv
+    system:save out_path rows as csv
     -> size rows
 end
 
 to load_text_or_default path fallback_text returns text
-    -> load path as text or fallback_text
+    -> system:load path as text or fallback_text
 end
 
 to inspect_bytes path returns ByteReport
-    raw_ok = load path as text or "__MISSING__"
+    raw_ok = system:load path as text or "__MISSING__"
     if raw_ok is "__MISSING__"
         -> ByteReport with status = "missing", byte_count = 0, first_byte = -1
     end
-    data = load path as bytes or sequence of number
+    data = system:load path as bytes or sequence of number
     if size data is 0
         -> ByteReport with status = "ok", byte_count = 0, first_byte = -1
     end

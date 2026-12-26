@@ -40,14 +40,16 @@ start
 		want   string
 	}{
 		{
-			name: "fs-read load",
-			src:  "to start\n    x = load \"a.txt\"\n    say x\nend\nstart\n",
-			want: "capability fs-read denied",
+			name:   "fs-read load",
+			src:    "import system\nto start\n    x = system:load \"a.txt\"\n    say x\nend\nstart\n",
+			policy: CapabilityPolicy{Enforce: true, AllowEnv: true},
+			want:   "capability fs-read denied",
 		},
 		{
-			name: "fs-write save",
-			src:  "to start\n    save \"a.txt\" \"hi\"\nend\nstart\n",
-			want: "capability fs-write denied",
+			name:   "fs-write save",
+			src:    "import system\nto start\n    system:save \"a.txt\" \"hi\"\nend\nstart\n",
+			policy: CapabilityPolicy{Enforce: true, AllowEnv: true},
+			want:   "capability fs-write denied",
 		},
 		{
 			name: "fs-write system:remove",
@@ -148,13 +150,14 @@ func TestCapabilityPathContainmentAndSymlinks(t *testing.T) {
 
 	policy := CapabilityPolicy{
 		Enforce:    true,
+		AllowEnv:   true,
 		AllowRead:  []string{allowedDir},
 		AllowWrite: []string{allowedDir},
 	}
 
 	// Valid files inside allowedDir (including `..ok.txt`).
 	for _, okName := range []string{"ok.txt", "..ok.txt"} {
-		src := fmt.Sprintf("to start\n    say load %q\nend\nstart\n", filepath.Join(allowedDir, okName))
+		src := fmt.Sprintf("import system\nto start\n    say system:load %q\nend\nstart\n", filepath.Join(allowedDir, okName))
 		var out bytes.Buffer
 		if _, err := EvalProgramWithOptions(src, "", EvalOptions{Out: &out, Policy: policy}); err != nil {
 			t.Fatalf("expected %s to be readable, got: %v", okName, err)
@@ -164,18 +167,18 @@ func TestCapabilityPathContainmentAndSymlinks(t *testing.T) {
 	// Traversal `..` and absolute path outside allowedDir must fail.
 	traversalPath := filepath.Join(allowedDir, "..", "secret", "secret.txt")
 	for _, badPath := range []string{traversalPath, secretFile} {
-		src := fmt.Sprintf("to start\n    say load %q\nend\nstart\n", badPath)
+		src := fmt.Sprintf("import system\nto start\n    say system:load %q\nend\nstart\n", badPath)
 		if _, err := EvalProgramWithOptions(src, "", EvalOptions{Out: io.Discard, Policy: policy}); err == nil || !strings.Contains(err.Error(), "outside allowed paths") {
 			t.Fatalf("expected path %q to be denied, got: %v", badPath, err)
 		}
 	}
 
 	// Saving to a non-existent file inside allowedDir works, outside fails.
-	saveOK := fmt.Sprintf("to start\n    save %q \"ok\"\nend\nstart\n", filepath.Join(allowedDir, "new.txt"))
+	saveOK := fmt.Sprintf("import system\nto start\n    system:save %q \"ok\"\nend\nstart\n", filepath.Join(allowedDir, "new.txt"))
 	if _, err := EvalProgramWithOptions(saveOK, "", EvalOptions{Out: io.Discard, Policy: policy}); err != nil {
 		t.Fatalf("expected save inside allowedDir to pass, got: %v", err)
 	}
-	saveBad := fmt.Sprintf("to start\n    save %q \"bad\"\nend\nstart\n", filepath.Join(secretDir, "new.txt"))
+	saveBad := fmt.Sprintf("import system\nto start\n    system:save %q \"bad\"\nend\nstart\n", filepath.Join(secretDir, "new.txt"))
 	if _, err := EvalProgramWithOptions(saveBad, "", EvalOptions{Out: io.Discard, Policy: policy}); err == nil || !strings.Contains(err.Error(), "outside allowed paths") {
 		t.Fatalf("expected save outside allowedDir to fail, got: %v", err)
 	}
@@ -183,7 +186,7 @@ func TestCapabilityPathContainmentAndSymlinks(t *testing.T) {
 	// Symlink escape inside allowedDir pointing to secretFile.
 	linkPath := filepath.Join(allowedDir, "escape.txt")
 	if err := os.Symlink(secretFile, linkPath); err == nil {
-		src := fmt.Sprintf("to start\n    say load %q\nend\nstart\n", linkPath)
+		src := fmt.Sprintf("import system\nto start\n    say system:load %q\nend\nstart\n", linkPath)
 		if _, err := EvalProgramWithOptions(src, "", EvalOptions{Out: io.Discard, Policy: policy}); err == nil || !strings.Contains(err.Error(), "outside allowed paths") {
 			t.Fatalf("expected symlink escape to be denied, got: %v", err)
 		}
@@ -270,7 +273,7 @@ func TestCapabilityRunProgramAndInheritance(t *testing.T) {
 	// Inheritance across import, spawn, and swarm.
 	dir := t.TempDir()
 	modPath := filepath.Join(dir, "helper.ease")
-	if err := os.WriteFile(modPath, []byte("to read_secret p returns text\n    -> load p\nend\n"), 0o644); err != nil {
+	if err := os.WriteFile(modPath, []byte("import system\nto read_secret p returns text\n    -> system:load p\nend\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	mainPath := filepath.Join(dir, "main.ease")
@@ -285,14 +288,14 @@ start
 `
 	if _, err := EvalProgramWithOptions(mainSrc, mainPath, EvalOptions{
 		Out:    io.Discard,
-		Policy: StrictSandboxPolicy(),
+		Policy: CapabilityPolicy{Enforce: true, AllowEnv: true},
 	}); err == nil || !strings.Contains(err.Error(), "capability fs-read denied") {
 		t.Fatalf("expected imported module inside swarm to inherit StrictSandboxPolicy, got: %v", err)
 	}
 
-	spawnSrc := `
+	spawnSrc := `import system
 to w ch
-    say load "a.txt"
+    say system:load "a.txt"
     close ch
 end
 to start
@@ -307,7 +310,7 @@ start
 `
 	if _, err := EvalProgramWithOptions(spawnSrc, "", EvalOptions{
 		Out:    io.Discard,
-		Policy: StrictSandboxPolicy(),
+		Policy: CapabilityPolicy{Enforce: true, AllowEnv: true},
 	}); err == nil || !strings.Contains(err.Error(), "capability fs-read denied") {
 		t.Fatalf("expected spawn worker to inherit StrictSandboxPolicy, got: %v", err)
 	}

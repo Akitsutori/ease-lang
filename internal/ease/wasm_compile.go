@@ -262,18 +262,7 @@ func validateWasmTargetSupported(prog *Program, source string, allowHostCLI bool
 		}
 		switch ex := e.(type) {
 		case *CallExpr:
-			if ex.Module == "" && (ex.Callee == "load" || ex.Callee == "save") {
-				if !allowHostCLI {
-					unsupportedErr = newError(
-						"CompileError",
-						ex.Line,
-						ex.Col,
-						source,
-						fmt.Sprintf("'%s' file I/O is not supported for '--target wasm'", ex.Callee),
-						"Remove local filesystem 'load'/'save' calls when targeting browser WASM.",
-					)
-				}
-			} else if ex.Module == "" && (ex.Callee == "insert" || ex.Callee == "keys") {
+			if ex.Module == "" && (ex.Callee == "insert" || ex.Callee == "keys") {
 				if !allowHostCLI {
 					unsupportedErr = newError(
 						"CompileError",
@@ -361,7 +350,11 @@ func (wc *wasmCompiler) compile() error {
 func isWasmBuiltinHandledStdFunc(modName, fnName string) bool {
 	switch modName {
 	case "system":
-		return fnName == "exit" || fnName == "run" || fnName == "remove" || fnName == "now" || fnName == "clock"
+		switch fnName {
+		case "exit", "run", "remove", "now", "clock", "load", "save", "stat", "list", "mkdir", "move", "copy", "append_file", "cwd", "sleep":
+			return true
+		}
+		return false
 	case "text":
 		return fnName == "detect" || fnName == "decode" || fnName == "recover" || fnName == "extract"
 	case "screen":

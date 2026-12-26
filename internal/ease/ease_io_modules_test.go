@@ -803,7 +803,8 @@ func TestLoadSaveAndCSVMapping(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	happySrc := fmt.Sprintf(`
+	happySrc := fmt.Sprintf(`import system
+
 def sale_status = "paid" | "refunded"
 
 def sales_entry
@@ -814,20 +815,20 @@ end
 
 test "load, save, bytes, and CSV boundary mapping"
     # 1. Text load (with BOM strip + NFC) & save round-trip (save is void)
-    loaded_txt = load %q
+    loaded_txt = system:load %q
     expect loaded_txt is "ä"
-    expect (load %q as text) is "ä"
-    save %q "hello ä"
-    expect load %q is "hello ä"
+    expect (system:load %q as text) is "ä"
+    system:save %q "hello ä"
+    expect system:load %q is "hello ä"
 
     # 2. Binary save & load as bytes (1:1 raw, including 0xFF/0xFE)
     raw_bytes = sequence 0, 137, 80, 78, 71, 255, 254
-    save %q raw_bytes as bytes
-    loaded_bytes = load %q as bytes
+    system:save %q raw_bytes as bytes
+    loaded_bytes = system:load %q as bytes
     expect loaded_bytes is raw_bytes
 
     # 3. CSV boundary mapping with mixed/non-ASCII headers (index + dynamic key)
-    raw_rows = load %q as csv
+    raw_rows = system:load %q as csv
     expect size raw_rows is 2
     expect get (first raw_rows) "Product Name" is "Mechanical Keyboard"
     expect get (first raw_rows) "单价 (EUR)" is "89.50"
@@ -848,7 +849,7 @@ test "load, save, bytes, and CSV boundary mapping"
     expect (first paid).price is 89.5
 
     # 4. Direct CSV cast (`+"`as sales_entry`"+`) converts CSV numeric cells
-    clean_rows = load %q as csv
+    clean_rows = system:load %q as csv
     direct_entries = clean_rows as sales_entry
     expect size direct_entries is 2
     expect (first direct_entries).price is 89.5
@@ -866,17 +867,17 @@ end
 		name string
 		code string
 	}{
-		{"bad utf8 text", fmt.Sprintf("say (load %q)\n", badUTF8Path)},
-		{"bad utf8 csv", fmt.Sprintf("say (size (load %q as csv))\n", badUTF8Path)},
-		{"bad csv", fmt.Sprintf("say (size (load %q as csv))\n", badCSVPath)},
-		{"empty csv", fmt.Sprintf("say (size (load %q as csv))\n", emptyCSVPath)},
-		{"dup csv", fmt.Sprintf("say (size (load %q as csv))\n", dupCSVPath)},
-		{"nan csv cast", fmt.Sprintf("def sales_entry\n  id = 0\n  product = \"\"\n  price = 0\n  paid = \"\"\nend\nto start\n  r = load %q as csv\n  say (size (r as sales_entry))\nend\nstart\n", nanCSVPath)},
-		{"csv row index 99", fmt.Sprintf("to start\n  r = load %q as csv\n  say (get (first r) 99)\nend\nstart\n", cleanCSVPath)},
-		{"csv row missing key", fmt.Sprintf("to start\n  r = load %q as csv\n  say (get (first r) \"missing\")\nend\nstart\n", cleanCSVPath)},
-		{"save bytes -1", fmt.Sprintf("to start\n  save %q (sequence -1) as bytes\nend\nstart\n", binPath)},
-		{"save bytes 256", fmt.Sprintf("to start\n  save %q (sequence 256) as bytes\nend\nstart\n", binPath)},
-		{"save bytes 1.5", fmt.Sprintf("to start\n  save %q (sequence 1.5) as bytes\nend\nstart\n", binPath)},
+		{"bad utf8 text", fmt.Sprintf("import system\nsay (system:load %q)\n", badUTF8Path)},
+		{"bad utf8 csv", fmt.Sprintf("import system\nsay (size (system:load %q as csv))\n", badUTF8Path)},
+		{"bad csv", fmt.Sprintf("import system\nsay (size (system:load %q as csv))\n", badCSVPath)},
+		{"empty csv", fmt.Sprintf("import system\nsay (size (system:load %q as csv))\n", emptyCSVPath)},
+		{"dup csv", fmt.Sprintf("import system\nsay (size (system:load %q as csv))\n", dupCSVPath)},
+		{"nan csv cast", fmt.Sprintf("import system\ndef sales_entry\n  id = 0\n  product = \"\"\n  price = 0\n  paid = \"\"\nend\nto start\n  r = system:load %q as csv\n  say (size (r as sales_entry))\nend\nstart\n", nanCSVPath)},
+		{"csv row index 99", fmt.Sprintf("import system\nto start\n  r = system:load %q as csv\n  say (get (first r) 99)\nend\nstart\n", cleanCSVPath)},
+		{"csv row missing key", fmt.Sprintf("import system\nto start\n  r = system:load %q as csv\n  say (get (first r) \"missing\")\nend\nstart\n", cleanCSVPath)},
+		{"save bytes -1", fmt.Sprintf("import system\nto start\n  system:save %q (sequence -1) as bytes\nend\nstart\n", binPath)},
+		{"save bytes 256", fmt.Sprintf("import system\nto start\n  system:save %q (sequence 256) as bytes\nend\nstart\n", binPath)},
+		{"save bytes 1.5", fmt.Sprintf("import system\nto start\n  system:save %q (sequence 1.5) as bytes\nend\nstart\n", binPath)},
 	} {
 		if _, err := EvalProgram(tc.code, &bytes.Buffer{}); err == nil {
 			t.Fatalf("expected error for %s, got nil", tc.name)
@@ -889,10 +890,10 @@ end
 	}
 
 	// Verify specific English error messages for duplicate CSV header & NaN CSV cell.
-	if _, err := EvalProgram(fmt.Sprintf("to start\n    x = load %q as csv\n    say size x\nend\nstart\n", dupCSVPath), &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "Duplicate CSV header") {
+	if _, err := EvalProgram(fmt.Sprintf("import system\nto start\n    x = system:load %q as csv\n    say size x\nend\nstart\n", dupCSVPath), &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "Duplicate CSV header") {
 		t.Fatalf("expected Duplicate CSV header error, got: %v", err)
 	}
-	if _, err := EvalProgram(fmt.Sprintf("def s\n  product = \"\"\n  price = 0\n  status = \"paid\"\nend\nto start\n    rows = load %q as csv\n    x = rows as s\n    say size x\nend\nstart\n", nanCSVPath), &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "expected number") {
+	if _, err := EvalProgram(fmt.Sprintf("import system\ndef s\n  product = \"\"\n  price = 0\n  status = \"paid\"\nend\nto start\n    rows = system:load %q as csv\n    x = rows as s\n    say size x\nend\nstart\n", nanCSVPath), &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "expected number") {
 		t.Fatalf("expected NaN CSV number error, got: %v", err)
 	}
 }
@@ -1532,10 +1533,10 @@ end
 
 test "system:remove file, dir, idempotency, and safety guards"
     system:remove %q
-    expect (load %q or "gone") is "gone"
+    expect (system:load %q or "gone") is "gone"
 
     system:remove %q
-    expect (load %q or "gone") is "gone"
+    expect (system:load %q or "gone") is "gone"
 
     # Idempotent on non-existent path
     system:remove %q
@@ -1576,22 +1577,24 @@ func TestLoadOrFallbackRuntime(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	src := fmt.Sprintf(`to panic_if_eval returns text
+	src := fmt.Sprintf(`import system
+
+to panic_if_eval returns text
     x = 1 / 0
     -> "never:{x}"
 end
 
 test "load ... [as text|bytes] or fallback"
-    expect (load %q or "fb") is "hello"
-    expect (load %q or panic_if_eval) is "hello"
-    expect (load %q as text or "fb") is "hello"
-    expect (load %q or "missing") is "missing"
-    expect (load %q as text or "missing") is "missing"
-    expect (load %q or "is_dir") is "is_dir"
+    expect (system:load %q or "fb") is "hello"
+    expect (system:load %q or panic_if_eval) is "hello"
+    expect (system:load %q as text or "fb") is "hello"
+    expect (system:load %q or "missing") is "missing"
+    expect (system:load %q as text or "missing") is "missing"
+    expect (system:load %q or "is_dir") is "is_dir"
 
-    expect (load %q as bytes or sequence 9) is sequence 1, 2, 255
-    expect (load %q as bytes or sequence 9, 8) is sequence 9, 8
-    expect (load %q as bytes or sequence of number) is sequence of number
+    expect (system:load %q as bytes or sequence 9) is sequence 1, 2, 255
+    expect (system:load %q as bytes or sequence 9, 8) is sequence 9, 8
+    expect (system:load %q as bytes or sequence of number) is sequence of number
 end
 `, okTxt, okTxt, okTxt, missing, missing, subDir, okBin, missing, missing)
 
@@ -1603,10 +1606,66 @@ end
 		t.Fatalf("expected 9 passed / 0 failed, got %+v", rep)
 	}
 	// Hard contract errors must NOT be swallowed by 'or'
-	if _, lErr := EvalProgram(`say (load "" or "x")`+"\n", &bytes.Buffer{}); lErr == nil {
+	if _, lErr := EvalProgram("import system\nsay (system:load \"\" or \"x\")\n", &bytes.Buffer{}); lErr == nil {
 		t.Fatalf("expected RuntimeError for empty path load or")
 	}
-	if _, lErr := EvalProgram(fmt.Sprintf(`say (load %q or "x")`+"\n", badUTF8), &bytes.Buffer{}); lErr == nil {
+	if _, lErr := EvalProgram(fmt.Sprintf("import system\nsay (system:load %q or \"x\")\n", badUTF8), &bytes.Buffer{}); lErr == nil {
 		t.Fatalf("expected RuntimeError for invalid UTF-8 load or")
+	}
+}
+
+func TestSystemFSAndRuntimePrimitives(t *testing.T) {
+	tmpDir := t.TempDir()
+	workDir := filepath.Join(tmpDir, "nested", "dir")
+	fileA := filepath.Join(workDir, "a.txt")
+	fileB := filepath.Join(workDir, "b.txt")
+	fileC := filepath.Join(workDir, "c.txt")
+	missingPath := filepath.Join(tmpDir, "missing.txt")
+
+	src := fmt.Sprintf(`import system
+
+to start
+    # load and save are now legal non-reserved identifiers
+    load = 10
+    save = 20
+    expect_sum = load + save
+
+    st_missing = system:stat %q
+    system:mkdir %q
+    system:mkdir %q
+
+    system:save %q "hello"
+    system:append_file %q " world"
+    system:copy %q %q
+    system:move %q %q
+
+    st_file = system:stat %q
+    st_dir = system:stat %q
+    entries = system:list %q
+    content = system:load %q
+    wd = system:cwd
+    system:sleep 0
+    system:sleep 5
+    joined = join entries ","
+
+    say "{expect_sum}|{st_missing.kind}|{st_file.kind}:{st_file.size}|{st_dir.kind}|{joined}|{content}|{size wd > 0}"
+end
+start
+`, missingPath, workDir, workDir, fileA, fileA, fileA, fileB, fileB, fileC, fileC, workDir, workDir, fileC)
+
+	// Avoid condition inside interpolation
+	src = strings.ReplaceAll(src, `{size wd > 0}`, `{size wd}`)
+	var out bytes.Buffer
+	if _, err := EvalProgram(src, &out); err != nil {
+		t.Fatalf("TestSystemFSAndRuntimePrimitives failed: %v", err)
+	}
+	got := strings.TrimSpace(out.String())
+	if !strings.HasPrefix(got, "30|missing|file:11|dir|a.txt,c.txt|hello world|") {
+		t.Fatalf("unexpected output: %q", got)
+	}
+
+	// Negative sleep must fail cleanly
+	if _, err := EvalProgram("import system\nto start\n  system:sleep -5\nend\nstart\n", &bytes.Buffer{}); err == nil {
+		t.Fatalf("expected error for negative system:sleep")
 	}
 }

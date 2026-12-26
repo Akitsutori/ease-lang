@@ -666,8 +666,8 @@ func (v *typeValidator) checkCastExpr(ex *CastExpr) error {
 			"Assign the intermediate value to a named variable first (e.g. 'json_data = raw as json', then 'user = json_data as api_user').",
 		)
 	}
-	if call, isCall := ex.Target.(*CallExpr); isCall && call.Module == "" && call.Callee == "save" {
-		return v.checkSaveCastExpr(ex, call)
+	if v.isSystemIOCall(ex.Target, "save") {
+		return v.checkSaveCastExpr(ex, ex.Target.(*CallExpr))
 	}
 	if err := v.checkExpr(ex.Target); err != nil {
 		return err
@@ -687,10 +687,7 @@ func (v *typeValidator) checkCastExpr(ex *CastExpr) error {
 	if handled, err := v.checkCastContainerTarget(ex); handled || err != nil {
 		return err
 	}
-	isLoadCall := false
-	if call, isCall := ex.Target.(*CallExpr); isCall && call.Module == "" && call.Callee == "load" {
-		isLoadCall = true
-	}
+	isLoadCall := v.isSystemIOCall(ex.Target, "load")
 	if ex.Fallback != nil && isLoadCall && (ex.TypeName == "text" || ex.TypeName == "bytes") {
 		return v.checkCastLoadFallback(ex)
 	}
@@ -1076,7 +1073,7 @@ func (v *typeValidator) inferCastExprTypeState(ex *CastExpr) varTypeState {
 	case "bytes":
 		return varTypeState{listElemType: "number"}
 	case "csv":
-		if call, isCall := ex.Target.(*CallExpr); isCall && call.Module == "" && call.Callee == "load" {
+		if v.isSystemIOCall(ex.Target, "load") {
 			return varTypeState{listElemType: "map"}
 		}
 		targetSt := v.inferExprTypeState(ex.Target)
@@ -1088,7 +1085,7 @@ func (v *typeValidator) inferCastExprTypeState(ex *CastExpr) varTypeState {
 		}
 		return varTypeState{}
 	case "json":
-		if call, isCall := ex.Target.(*CallExpr); isCall && call.Module == "" && call.Callee == "load" {
+		if v.isSystemIOCall(ex.Target, "load") {
 			return varTypeState{}
 		}
 		targetSt := v.inferExprTypeState(ex.Target)

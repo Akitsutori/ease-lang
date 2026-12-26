@@ -992,7 +992,7 @@ t2 = Task with prio = "
 to build x returns 
 to build2 x returns sequence of 
 ch = inbox of 
-raw = load "data.json" as 
+raw = system:load "data.json" as 
 end
 `
 	uri := "file:///union_types.ease"
@@ -1059,7 +1059,7 @@ end
 	if _, ok := tInbox["Task"]; !ok {
 		t.Fatalf("expected Task after inbox of, got: %+v", tInbox)
 	}
-	tLoadAs := completionLabels(CompletionItemsForURIAt(uri, src, LSPPosition{Line: 21, Character: 26}))
+	tLoadAs := completionLabels(CompletionItemsForURIAt(uri, src, LSPPosition{Line: 21, Character: 33}))
 	if _, ok := tLoadAs["json"]; !ok || len(tLoadAs) != 4 {
 		t.Fatalf("expected 4 I/O formats for load ... as, got: %+v", tLoadAs)
 	}

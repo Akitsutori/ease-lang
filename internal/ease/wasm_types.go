@@ -139,7 +139,7 @@ func (wc *wasmCompiler) inferLookupTypeWithEnv(ex *LookupExpr, env map[string]wa
 }
 
 func (wc *wasmCompiler) inferCastTypeWithEnv(ex *CastExpr, env map[string]wasmTypeInfo, modPrefix string) wasmTypeInfo {
-	if call, isCall := ex.Target.(*CallExpr); isCall && call.Module == "" && call.Callee == "save" {
+	if call, isCall := ex.Target.(*CallExpr); isCall && wc.resolveStdModuleName(call.Module) == "system" && call.Callee == "save" {
 		return wasmTypeInfo{kind: wkVoid}
 	}
 	switch ex.TypeName {
@@ -316,11 +316,22 @@ func (wc *wasmCompiler) inferModuleCallTypeWithEnv(ex *CallExpr, env map[string]
 		switch ex.Callee {
 		case "run":
 			return wasmTypeInfo{kind: wkRec, name: "system.process_report"}
-		case "now":
+		case "stat":
+			return wasmTypeInfo{kind: wkRec, name: "system.file_info"}
+		case "list":
+			return wasmTypeInfo{kind: wkList, name: "text", elemKind: wkText}
+		case "load":
+			if len(ex.Args) >= 2 {
+				if fmtStr, ok := ex.Args[1].(*StringExpr); ok && fmtStr.Value == "bytes" {
+					return wasmTypeInfo{kind: wkList, name: "number", elemKind: wkNum}
+				}
+			}
+			return wasmTypeInfo{kind: wkText}
+		case "now", "cwd":
 			return wasmTypeInfo{kind: wkText}
 		case "clock":
 			return wasmTypeInfo{kind: wkNum}
-		case "remove", "exit":
+		case "save", "remove", "mkdir", "move", "copy", "append_file", "sleep", "exit":
 			return wasmTypeInfo{kind: wkVoid}
 		}
 	case "random":
@@ -352,14 +363,7 @@ func (wc *wasmCompiler) inferBuiltinCallTypeWithEnv(ex *CallExpr, env map[string
 	switch ex.Callee {
 	case "ask", "text_detect", "text_decode", "text_recover":
 		return wasmTypeInfo{kind: wkText}
-	case "load":
-		if len(ex.Args) >= 2 {
-			if fmtStr, ok := ex.Args[1].(*StringExpr); ok && fmtStr.Value == "bytes" {
-				return wasmTypeInfo{kind: wkList, name: "number", elemKind: wkNum}
-			}
-		}
-		return wasmTypeInfo{kind: wkText}
-	case "save", "close":
+	case "close":
 		return wasmTypeInfo{kind: wkVoid}
 	case "insert", "update", "exclude", "merge":
 		if len(ex.Args) >= 1 {

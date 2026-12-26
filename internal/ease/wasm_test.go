@@ -34,18 +34,20 @@ end`,
 		},
 		{
 			name: "load_file",
-			src: `to main
-  data = load "foo.txt"
+			src: `import system
+to main
+  data = system:load "foo.txt"
   say data
 end`,
-			want: "load",
+			want: "system",
 		},
 		{
 			name: "save_file",
-			src: `to main
-  save "foo.txt" "hello"
+			src: `import system
+to main
+  system:save "foo.txt" "hello"
 end`,
-			want: "save",
+			want: "system",
 		},
 	}
 
