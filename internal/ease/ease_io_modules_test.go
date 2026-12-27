@@ -438,6 +438,10 @@ func TestHTTPHeadersClientServerAndValidation(t *testing.T) {
 to handle_req req
     cid = get req.headers "x-client-id" or ""
     h = get req.headers "host" or ""
+    if req.path is "/html"
+        network:reply_html req 200 "<h1>ok</h1>"
+        -> end
+    end
     if cid is "" or h is ""
         network:reply_text req 400 "missing"
     else
@@ -489,6 +493,9 @@ test "http headers client and server symmetry"
             "X-Client-Id" -> "cli-42"
         end
     end
+    expect (network:fetch c_srv "/html") is "<h1>ok</h1>"
+    html_res = network:request c_srv (network.http_request with method = "GET", path = "/html")
+    expect (get html_res.headers "content-type" or "") is "text/html; charset=utf-8"
     expect (network:fetch c_srv "/ping") is "cli-42|127.0.0.1:{port}"
     close reqs
 end
@@ -498,8 +505,8 @@ end
 	if err != nil {
 		t.Fatalf("RunChecks(posSrc) failed: %v", err)
 	}
-	if rep.Failed != 0 || rep.Passed != 6 {
-		t.Fatalf("expected 6 passed / 0 failed checks, got %d passed / %d failed:\n%+v", rep.Passed, rep.Failed, rep.Results)
+	if rep.Failed != 0 || rep.Passed != 8 {
+		t.Fatalf("expected 8 passed / 0 failed checks, got %d passed / %d failed:\n%+v", rep.Passed, rep.Failed, rep.Results)
 	}
 
 	// 2. Response headers (lowercase keys, multi-value join, >=400 status, transport error empty map).

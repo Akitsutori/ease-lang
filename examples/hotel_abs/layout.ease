@@ -1,0 +1,74 @@
+# layout.ease — Reine Gebäudegeometrie und Koordinaten-Mathematik (960x600)
+
+import "./domain.ease" as d
+
+def WIN_W = 960
+def WIN_H = 600
+
+def HUD_TOP_H = 54
+def HUD_BOT_Y = 486
+def HUD_BOT_H = 114
+
+def FLOOR2_Y = 82
+def FLOOR1_Y = 216
+def LOBBY_Y  = 350
+def FLOOR_H  = 118
+
+def ROOM_W = 176
+def ROOM_H = 98
+def SHAFT_X = 446
+def SHAFT_W = 68
+
+to calc_room_x idx returns number
+  if idx <= 2 -> 32 + ((idx - 1) * 196)
+  -> 536 + ((idx - 3) * 196)
+end
+
+to calc_floor_y flr returns number
+  if flr is 2 -> FLOOR2_Y
+  -> FLOOR1_Y
+end
+
+to calc_room_y flr returns number -> (calc_floor_y flr) + 10
+
+to locate_room_center flr idx returns d.Pos2D
+  rx = calc_room_x idx
+  ry = calc_room_y flr
+  -> d.Pos2D with x = rx + (ROOM_W / 2), y = ry + (ROOM_H - 18)
+end
+
+to locate_lobby_slot slot_idx returns d.Pos2D -> d.Pos2D with x = 140 + ((slot_idx - 1) * 44), y = LOBBY_Y + 78
+
+to locate_staff_home staff_id returns d.Pos2D
+  if staff_id is "S-MIA"  -> d.Pos2D with x = 740, y = LOBBY_Y + 78
+  if staff_id is "S-LUCA" -> d.Pos2D with x = 796, y = LOBBY_Y + 78
+  -> d.Pos2D with x = 852, y = LOBBY_Y + 78
+end
+
+to step_toward cur target max_step returns number
+  diff = target - cur
+  if (abs diff) <= max_step -> target
+  if diff > 0 -> cur + max_step
+  -> cur - max_step
+end
+
+to move_pos_toward pos target spd returns d.Pos2D
+  nx = step_toward pos.x target.x spd
+  ny = step_toward pos.y target.y spd
+  -> d.Pos2D with x = nx, y = ny
+end
+
+test "room layout and movement interpolation are deterministic"
+  expect calc_room_x 1 is 32
+  expect calc_room_x 2 is 228
+  expect calc_room_x 3 is 536
+  expect calc_room_x 4 is 732
+
+  c = locate_room_center 2 1
+  expect c.x is 120
+  expect c.y is 172
+
+  p = move_pos_toward (d.Pos2D with x = 10, y = 20) (d.Pos2D with x = 18, y = 22) 5
+  expect p.x is 15
+  expect p.y is 22
+end

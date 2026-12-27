@@ -1,0 +1,212 @@
+# domain.ease — Geschlossene Domänenmodellierung für das Grand Ease Hotel (ohne Booleans)
+
+# --- Strukturierte Text-Pattern-Domänen ---
+def Digit      = "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9"
+def FloorDigit = "1" | "2"
+def RoomDigit  = "1" | "2" | "3" | "4"
+
+def RoomId     = "{FloorDigit}0{RoomDigit}"
+def TicketCode = "G-{Digit: 3}"
+def StaffId    = "S-MIA" | "S-LUCA" | "S-BEN"
+
+# --- Eingeschränkte Zahlen-Domänen ---
+def FloorNum      = number >= 1 and <= 2
+def NightRate     = number >= 80 and <= 500
+def StayTicks     = number >= 0 and <= 600
+def PatienceTicks = number >= 0 and <= 300
+def WearLevel     = number >= 0 and <= 100
+def ProgressPct   = number >= 0 and <= 100
+def StaffSpeed    = number >= 1 and <= 12
+def JobDurationMs = number >= 150 and <= 4000
+
+# --- Geschlossene Unions (Deklarationsreihenfolge = Priorität beim Sortieren) ---
+def GuestTier     = "vip" | "business" | "standard"
+def RoomTier      = "suite" | "standard"
+def RoomState     = "free" | "occupied" | "dirty" | "cleaning" | "maintenance"
+def StaffRole     = "housekeeping" | "maintenance"
+def StaffActivity = "idle" | "walking" | "working"
+def FaultKind     = "plumbing" | "ac" | "keycard"
+def SimMode       = "running" | "paused"
+def LogLevel      = "INFO" | "WARN" | "ALERT"
+def CabinState    = "idle" | "moving"
+
+# --- Kohäsive Zustands-Records ---
+def Pos2D
+  x = 0
+  y = 0
+end
+
+def Room
+  id             = RoomId
+  floor          = FloorNum
+  tier           = RoomTier
+  rate           = NightRate
+  state          = RoomState
+  wear           = WearLevel
+  guest_name     = ""
+  guest_tier     = GuestTier
+  stay_left      = StayTicks
+  stay_total     = StayTicks
+  assigned_staff = ""
+  progress       = ProgressPct
+end
+
+def WaitingGuest
+  ticket       = TicketCode
+  guest_name   = ""
+  tier         = GuestTier
+  patience     = PatienceTicks
+  max_patience = PatienceTicks
+  stay         = StayTicks
+end
+
+def StaffAvatar
+  id          = StaffId
+  staff_name  = ""
+  role        = StaffRole
+  activity    = StaffActivity
+  pos         = Pos2D
+  target      = Pos2D
+  speed       = StaffSpeed
+  target_room = ""
+end
+
+def Elevator
+  y           = 0
+  target_y    = 0
+  floor       = FloorNum
+  cabin_state = CabinState
+end
+
+def HotelStats
+  revenue   = 0
+  checkins  = 0
+  checkouts = 0
+  walkaways = 0
+  cleaned   = 0
+  repaired  = 0
+end
+
+def LogEntry
+  level   = LogLevel
+  source  = ""
+  message = ""
+end
+
+def WorldSnapshot
+  sim_clock    = ""
+  mode         = SimMode
+  rooms        = sequence of Room
+  queue_len    = 0
+  occupied_num = 0
+  revenue      = 0
+  checkins     = 0
+  checkouts    = 0
+  walkaways    = 0
+  cleaned      = 0
+  repaired     = 0
+  ticker       = sequence of text
+end
+
+def HotelWorld
+  tick_num = 0
+  mode     = SimMode
+  rooms    = sequence of Room
+  queue    = sequence of WaitingGuest
+  staff    = sequence of StaffAvatar
+  elevator = Elevator
+  stats    = HotelStats
+  ticker   = sequence of text
+end
+
+# --- Typisierte Inbox-Nachrichten ---
+def ArrivalReq
+  ticket     = TicketCode
+  guest_name = ""
+  tier       = GuestTier
+  stay       = StayTicks
+  patience   = PatienceTicks
+end
+
+def CleanJob
+  room_id     = RoomId
+  priority    = GuestTier
+  duration_ms = JobDurationMs
+end
+
+def RepairJob
+  room_id     = RoomId
+  fault       = FaultKind
+  duration_ms = JobDurationMs
+end
+
+# --- Mixed-Union Event-Bus (alle Records strukturell unterscheidbar) ---
+def GuestArrived
+  ticket     = TicketCode
+  guest_name = ""
+  tier       = GuestTier
+  stay       = StayTicks
+  patience   = PatienceTicks
+end
+
+def CleanStarted
+  clean_room   = RoomId
+  cleaner_id   = StaffId
+  cleaner_name = ""
+end
+
+def CleanFinished
+  done_clean_room = RoomId
+  done_cleaner_id = StaffId
+end
+
+def RepairStarted
+  repair_room = RoomId
+  tech_id     = StaffId
+  fault       = FaultKind
+end
+
+def RepairFinished
+  done_repair_room = RoomId
+  done_tech_id     = StaffId
+end
+
+def FaultTriggered
+  fault_room = RoomId
+  fault_kind = FaultKind
+end
+
+def StateQuery
+  reply = inbox of text
+end
+
+def HotelEvent = GuestArrived | CleanStarted | CleanFinished | RepairStarted | RepairFinished | FaultTriggered | StateQuery | "tick" | "toggle_pause" | "rush"
+
+to decode_snapshot raw_json returns WorldSnapshot
+  m = raw_json as json
+  -> m as WorldSnapshot
+end
+
+test "domain patterns, bounds, and union priority ordering"
+  expect "101" is RoomId
+  expect "204" is RoomId
+  expect not ("105" is RoomId)
+  expect not ("301" is RoomId)
+
+  expect "G-007" is TicketCode
+  expect not ("G-12" is TicketCode)
+
+  expect 75 is WearLevel
+  expect not (105 is WearLevel)
+  expect 240 is NightRate
+  expect not (50 is NightRate)
+
+  guests = sequence of WaitingGuest with
+    ticket = "G-001", guest_name = "S", tier = "standard", patience = 10, max_patience = 10, stay = 10
+    ticket = "G-002", guest_name = "V", tier = "vip", patience = 10, max_patience = 10, stay = 10
+    ticket = "G-003", guest_name = "B", tier = "business", patience = 10, max_patience = 10, stay = 10
+  end
+  ordered = sort guests by it.tier
+  expect (first ordered).tier is "vip"
+  expect (last ordered).tier is "standard"
+end

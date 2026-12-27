@@ -327,7 +327,12 @@ func matchesEaseType(v Value, typeName string) bool {
 		return ok
 	default:
 		if rec, ok := v.(*RecordValue); ok {
-			return rec.TypeName == typeName
+			if rec.TypeName == typeName {
+				return true
+			}
+			if _, short, ok := strings.CutLast(typeName, "."); ok {
+				return rec.TypeName == short
+			}
 		}
 		return false
 	}

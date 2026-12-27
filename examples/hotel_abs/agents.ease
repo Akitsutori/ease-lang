@@ -1,0 +1,121 @@
+# agents.ease — Nebenlaeufige Hotel-Akteure ueber typisierte Inboxes (kein screen-Handle!)
+
+import random
+import system
+import "./domain.ease" as d
+import "./sim.ease" as sim
+
+to format_ticket n returns d.TicketCode
+  v = (n % 900) + 100
+  -> "G-{v}" as d.TicketCode
+end
+
+to pick_guest_name n returns text
+  names = sequence "Ada", "Bram", "Cleo", "Dario", "Elena", "Finn", "Greta", "Hugo"
+  idx = (n % (size names)) + 1
+  -> get names idx or "Gast"
+end
+
+to choose_guest_tier r returns d.GuestTier
+  if r <= 2 -> "vip"
+  if r <= 5 -> "business"
+  -> "standard"
+end
+
+to enqueue_rush_wave arrivals base_num
+  i = 1
+  loop over range 1 4
+    num = base_num + i
+    tier = "standard"
+    if it is 1
+      tier = "vip"
+    end
+    if it is 2
+      tier = "business"
+    end
+    req = d.ArrivalReq with
+      ticket     = format_ticket num
+      guest_name = pick_guest_name num
+      tier       = tier
+      stay       = random:roll 90 160
+      patience   = random:roll 70 130
+    end
+    put arrivals req
+    i = i + 1
+  end
+end
+
+to spawn_guests arrivals stop_bus
+  n = 10
+  loop
+    sig = take stop_bus or "go"
+    if sig is "stop" -> stop
+    r = random:roll 1 10
+    req = d.ArrivalReq with
+      ticket     = format_ticket n
+      guest_name = pick_guest_name n
+      tier       = choose_guest_tier r
+      stay       = random:roll 90 180
+      patience   = random:roll 80 140
+    end
+    put arrivals req
+    n = n + 1
+    system:sleep 1100
+  end
+end
+
+to run_reception arrivals world_bus log_bus
+  loop over arrivals
+    system:sleep 80
+    ev = d.GuestArrived with
+      ticket     = it.ticket
+      guest_name = it.guest_name
+      tier       = it.tier
+      stay       = it.stay
+      patience   = it.patience
+    end
+    put world_bus ev
+    put log_bus (d.LogEntry with level = "INFO", source = "arrival", message = "Ankunft {it.guest_name} ({it.ticket}, {it.tier})")
+  end
+end
+
+to clean_rooms staff_id staff_name jobs world_bus log_bus
+  loop over jobs
+    put world_bus (d.CleanStarted with clean_room = it.room_id, cleaner_id = staff_id, cleaner_name = staff_name)
+    put log_bus (d.LogEntry with level = "INFO", source = "housekeeping", message = "{staff_name} startet Reinigung {it.room_id}")
+    system:sleep it.duration_ms
+    put world_bus (d.CleanFinished with done_clean_room = it.room_id, done_cleaner_id = staff_id)
+  end
+end
+
+to repair_rooms jobs world_bus log_bus
+  loop over jobs
+    put world_bus (d.RepairStarted with repair_room = it.room_id, tech_id = "S-BEN", fault = it.fault)
+    put log_bus (d.LogEntry with level = "WARN", source = "maintenance", message = "Ben repariert {it.room_id} ({it.fault})")
+    system:sleep it.duration_ms
+    put world_bus (d.RepairFinished with done_repair_room = it.room_id, done_tech_id = "S-BEN")
+  end
+end
+
+to write_event_log log_bus log_path
+  loop over log_bus
+    line = sim:format_log_line it system:now
+    system:append_file log_path line
+  end
+end
+
+test "write_event_log flushes FIFO entries to disk and exits cleanly on close"
+  path = "./hotel_abs_test_log.txt"
+  system:remove path
+  logs = inbox of d.LogEntry
+  spawn write_event_log logs path
+  put logs (d.LogEntry with level = "INFO", source = "test", message = "first")
+  put logs (d.LogEntry with level = "ALERT", source = "test", message = "second")
+  close logs
+  system:sleep 60
+
+  txt = system:load path as text or ""
+  expect contains txt "[INFO] [test] first"
+  expect contains txt "[ALERT] [test] second"
+  system:remove path
+end

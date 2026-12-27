@@ -1,0 +1,142 @@
+# render.ease — Reine ECS-Projektion HotelWorld -> screen.Scene (960x600)
+
+import screen
+import "./domain.ease" as d
+import "./layout.ease" as lay
+import "./sim.ease" as sim
+
+to pick_room_bg st returns text
+  res = match st
+    "free"        -> "#14532d"
+    "occupied"    -> "#1e3a8a"
+    "dirty"       -> "#78350f"
+    "cleaning"    -> "#713f12"
+    else          -> "#7f1d1d"
+  end
+  -> res
+end
+
+to pick_room_border st returns text
+  res = match st
+    "free"        -> "#22c55e"
+    "occupied"    -> "#60a5fa"
+    "dirty"       -> "#f59e0b"
+    "cleaning"    -> "#facc15"
+    else          -> "#ef4444"
+  end
+  -> res
+end
+
+to pick_staff_color role returns text
+  if role is "housekeeping" -> "#facc15"
+  -> "#fb923c"
+end
+
+to pick_tier_color tier returns text
+  res = match tier
+    "vip"      -> "#fde047"
+    "business" -> "#38bdf8"
+    else       -> "#cbd5e1"
+  end
+  -> res
+end
+
+to parse_room_slot rid returns number
+  n = (slice rid 3 3) as number or 1
+  -> n
+end
+
+to append_room_shapes shapes labels rm returns sequence of screen.Shape
+  rx = lay:calc_room_x (parse_room_slot rm.id)
+  ry = lay:calc_room_y rm.floor
+  bg = pick_room_bg rm.state
+  bd = pick_room_border rm.state
+
+  s1 = append shapes (screen.Box with x = rx, y = ry, width = lay.ROOM_W, height = lay.ROOM_H, color = bg, style = "solid", stroke = 2)
+  s2 = append s1 (screen.Box with x = rx, y = ry, width = lay.ROOM_W, height = lay.ROOM_H, color = bd, style = "outline", stroke = 2)
+  wear_w = max 2 (round ((rm.wear / 100) * (lay.ROOM_W - 16)))
+  s3 = append s2 (screen.Box with x = rx + 8, y = ry + lay.ROOM_H - 10, width = wear_w, height = 4, color = "#94a3b8", style = "solid", stroke = 1)
+  -> s3
+end
+
+to append_room_labels labels rm returns sequence of screen.Label
+  rx = lay:calc_room_x (parse_room_slot rm.id)
+  ry = lay:calc_room_y rm.floor
+  l1 = screen.Label with x = rx + 8, y = ry + 18, content = "{rm.id} {rm.tier}", size = 13, color = "#f8fafc"
+  sub = rm.state
+  if rm.state is "occupied"
+    sub = "{rm.guest_name} ({rm.stay_left}t)"
+  end
+  if rm.state is "cleaning" or rm.state is "maintenance"
+    sub = "{rm.state}: {rm.assigned_staff}"
+  end
+  l2 = screen.Label with x = rx + 8, y = ry + 40, content = sub, size = 12, color = "#e2e8f0"
+  l3 = screen.Label with x = rx + 8, y = ry + 60, content = "Wear {rm.wear}%", size = 11, color = "#cbd5e1"
+  out1 = append labels l1
+  out2 = append out1 l2
+  -> append out2 l3
+end
+
+to build_scene world port returns screen.Scene
+  shapes = sequence of screen.Shape
+  labels = sequence of screen.Label
+
+  # Top KPI HUD
+  shapes = append shapes (screen.Box with x = 0, y = 0, width = lay.WIN_W, height = lay.HUD_TOP_H, color = "#020617", style = "solid", stroke = 1)
+  clk = sim:format_sim_clock world.tick_num
+  occ = sim:count_occupied world.rooms
+  labels = append labels (screen.Label with x = 20, y = 24, content = "GRAND EASE HOTEL  |  {clk}  |  {world.mode}", size = 16, color = "#f8fafc")
+  labels = append labels (screen.Label with x = 20, y = 44, content = "Belegt: {occ}/8  |  Umsatz: ${world.stats.revenue}  |  Walk-aways: {world.stats.walkaways}  |  HTMX: http://127.0.0.1:{port}", size = 12, color = "#38bdf8")
+
+  # Building frame & elevator shaft
+  shapes = append shapes (screen.Box with x = 18, y = 66, width = lay.WIN_W - 36, height = 408, color = "#1e293b", style = "outline", stroke = 2)
+  shapes = append shapes (screen.Box with x = lay.SHAFT_X, y = 70, width = lay.SHAFT_W, height = 398, color = "#0f172a", style = "solid", stroke = 1)
+  shapes = append shapes (screen.Box with x = lay.SHAFT_X + 8, y = world.elevator.y, width = lay.SHAFT_W - 16, height = 74, color = "#38bdf8", style = "outline", stroke = 2)
+  labels = append labels (screen.Label with x = lay.SHAFT_X + 14, y = world.elevator.y + 42, content = "F{world.elevator.floor}", size = 12, color = "#38bdf8")
+
+  # Floor dividers & Lobby
+  shapes = append shapes (screen.Box with x = 20, y = lay.FLOOR2_Y + lay.FLOOR_H, width = lay.WIN_W - 40, height = 4, color = "#334155", style = "solid", stroke = 1)
+  shapes = append shapes (screen.Box with x = 20, y = lay.FLOOR1_Y + lay.FLOOR_H, width = lay.WIN_W - 40, height = 4, color = "#334155", style = "solid", stroke = 1)
+  labels = append labels (screen.Label with x = 32, y = lay.LOBBY_Y + 26, content = "LOBBY & WARTESCHLANGE ({size world.queue})", size = 13, color = "#94a3b8")
+  labels = append labels (screen.Label with x = 720, y = lay.LOBBY_Y + 26, content = "PERSONAL-LOUNGE", size = 13, color = "#94a3b8")
+
+  # 8 Rooms
+  loop over world.rooms
+    shapes = append_room_shapes shapes labels it
+    labels = append_room_labels labels it
+  end
+
+  # Waiting guests in Lobby
+  loop over world.queue
+    if it.index <= 6
+      gp = lay:locate_lobby_slot it.index
+      gc = pick_tier_color it.tier
+      shapes = append shapes (screen.Circle with x = gp.x, y = gp.y, size = 14, color = gc, style = "solid", stroke = 2)
+      labels = append labels (screen.Label with x = gp.x - 16, y = gp.y + 24, content = "{it.guest_name}", size = 11, color = gc)
+    end
+  end
+
+  # Staff avatars
+  loop over world.staff
+    sc = pick_staff_color it.role
+    shapes = append shapes (screen.Circle with x = it.pos.x, y = it.pos.y, size = 13, color = sc, style = "solid", stroke = 2)
+    labels = append labels (screen.Label with x = it.pos.x - 14, y = it.pos.y - 16, content = it.staff_name, size = 11, color = sc)
+  end
+
+  # Bottom Ticker HUD
+  shapes = append shapes (screen.Box with x = 0, y = lay.HUD_BOT_Y, width = lay.WIN_W, height = lay.HUD_BOT_H, color = "#020617", style = "solid", stroke = 1)
+  labels = append labels (screen.Label with x = 20, y = lay.HUD_BOT_Y + 22, content = "[R] Rush Hour   [B] Defekt 101   [SPACE] Pause/Weiter   [ESC] Beenden   |   Log: hotel_events.txt", size = 12, color = "#facc15")
+  loop over world.ticker
+    ty = lay.HUD_BOT_Y + 34 + (it.index * 18)
+    labels = append labels (screen.Label with x = 20, y = ty, content = "> {it}", size = 12, color = "#cbd5e1")
+  end
+
+  -> screen.Scene with background = "#0f172a", shapes = shapes, labels = labels
+end
+
+test "build_scene renders all 8 rooms, elevator, staff, and HUD purely"
+  w = sim:init_world
+  sc = build_scene w 8080
+  expect size sc.shapes >= 30
+  expect size sc.labels >= 28
+end

@@ -228,6 +228,16 @@ func (ev *Evaluator) RegisterDeclarations(prog *Program) error {
 	return ev.registerConsts(prog.Body)
 }
 
+func propagateRuntimeLifecycle(ev *Evaluator, rt *runtimeLifecycle) {
+	if ev == nil {
+		return
+	}
+	ev.rt = rt
+	for _, sub := range ev.modules {
+		propagateRuntimeLifecycle(sub, rt)
+	}
+}
+
 func (ev *Evaluator) registerImports(imports []*ImportDecl) error {
 	for _, imp := range imports {
 		if imp.ModuleProg == nil {
@@ -252,7 +262,7 @@ func (ev *Evaluator) registerImports(imports []*ImportDecl) error {
 		}
 		modEv := newEvaluatorWithPolicy(imp.ModuleSource, imp.ModuleProg, ev.inReader, ev.out, ev.programArgs, ev.programEnv, modPath, ev.debug, ev.policy)
 		modEv.ioMu = ev.ioMu
-		modEv.rt = ev.rt
+		propagateRuntimeLifecycle(modEv, ev.rt)
 		modEv.startMono = ev.startMono
 		modEv.nowFunc = ev.nowFunc
 		modEv.clockFunc = ev.clockFunc

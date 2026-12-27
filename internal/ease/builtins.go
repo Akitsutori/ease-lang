@@ -161,6 +161,8 @@ func (ev *Evaluator) callBuiltin(name string, args []Value, line, col int) (Valu
 		v, err = ev.execNetServeHTTP(args, line, col)
 	case "net_reply_text":
 		v, err = ev.execNetReplyText(args, line, col)
+	case "net_reply_html":
+		v, err = ev.execNetReplyHTML(args, line, col)
 	case "net_reply_json":
 		v, err = ev.execNetReplyJSON(args, line, col)
 	case "net_serve_tcp":

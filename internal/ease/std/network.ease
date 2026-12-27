@@ -149,6 +149,10 @@ to reply_text req status body
     net_reply_text req status body
 end
 
+to reply_html req status body
+    net_reply_html req status body
+end
+
 to reply_json req status data
     net_reply_json req status data
 end

@@ -62,6 +62,7 @@ var builtinRegistry = map[string]builtinSpec{
 	"http_call":      {Arity: 1, InternalHint: "network:fetch / network:send / network:request", Capability: CapNet},
 	"net_serve_http": {Arity: 2, InternalHint: "network:serve_http", Capability: CapNet},
 	"net_reply_text": {Arity: 3, InternalHint: "network:reply_text", IsVoid: true, VoidLabel: "network:reply_text", Capability: CapNet},
+	"net_reply_html": {Arity: 3, InternalHint: "network:reply_html", IsVoid: true, VoidLabel: "network:reply_html", Capability: CapNet},
 	"net_reply_json": {Arity: 3, InternalHint: "network:reply_json", IsVoid: true, VoidLabel: "network:reply_json", Capability: CapNet},
 	"net_serve_tcp":  {Arity: 2, InternalHint: "network:serve_tcp", Capability: CapNet},
 	"net_send":       {Arity: 2, InternalHint: "network:tcp_send", IsVoid: true, VoidLabel: "network:tcp_send", Capability: CapNet},

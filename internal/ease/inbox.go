@@ -702,6 +702,16 @@ func (ev *Evaluator) evalInboxExpr(e *InboxExpr) (*InboxValue, error) {
 	return ib, nil
 }
 
+func clearSwarmWorkerFlag(ev *Evaluator) {
+	if ev == nil {
+		return
+	}
+	ev.inSwarmWorker = false
+	for _, modEv := range ev.modules {
+		clearSwarmWorkerFlag(modEv)
+	}
+}
+
 func (ev *Evaluator) execSpawnStmt(s *SpawnStmt, env *Env) (Value, *reportSignal, error) {
 	if ev.inSwarmWorker {
 		return nil, nil, newError(
@@ -729,7 +739,7 @@ func (ev *Evaluator) execSpawnStmt(s *SpawnStmt, env *Env) (Value, *reportSignal
 	freezeEnvForParallel(env, seen)
 
 	worker := ev.forkWorker(ev.out)
-	worker.inSwarmWorker = false
+	clearSwarmWorkerFlag(worker)
 
 	target := worker
 	if s.Call.Module != "" {
@@ -738,7 +748,6 @@ func (ev *Evaluator) execSpawnStmt(s *SpawnStmt, env *Env) (Value, *reportSignal
 			return nil, nil, newError("RuntimeError", s.Line, s.Col, ev.source, fmt.Sprintf("Unknown module %q", s.Call.Module), "")
 		}
 		target = modEv
-		target.inSwarmWorker = false
 	}
 
 	if ev.rt == nil {

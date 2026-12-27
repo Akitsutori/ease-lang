@@ -398,6 +398,15 @@ func (ev *Evaluator) execNetReplyText(args []Value, line, col int) (Value, error
 	return ev.execNetReplyCommon(args[0], args[1], "text/plain; charset=utf-8", body, line, col)
 }
 
+func (ev *Evaluator) execNetReplyHTML(args []Value, line, col int) (Value, error) {
+	body, ok := args[2].(string)
+	if !ok {
+		return nil, newError("RuntimeError", line, col, ev.source,
+			fmt.Sprintf("net_reply_html requires a text body, got %s", TypeName(args[2])), "")
+	}
+	return ev.execNetReplyCommon(args[0], args[1], "text/html; charset=utf-8", body, line, col)
+}
+
 func (ev *Evaluator) execNetReplyJSON(args []Value, line, col int) (Value, error) {
 	if err := validateJSONEncodable(args[2]); err != nil {
 		return nil, newError("TypeError", line, col, ev.source, err.Error(),

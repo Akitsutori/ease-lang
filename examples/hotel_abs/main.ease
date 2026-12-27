@@ -1,0 +1,167 @@
+# main.ease — Grand Ease Hotel ABS (GUI + Multi-Agenten + REST/HTMX + Event-Log)
+
+import screen
+import network
+import system
+import "./domain.ease" as d
+import "./layout.ease" as lay
+import "./sim.ease" as sim
+import "./agents.ease" as agents
+import "./web.ease" as web
+import "./render.ease" as render
+
+to dispatch_side_effects res cleaning_jobs repair_jobs log_bus
+  loop over res.new_clean_jobs
+    put cleaning_jobs it
+  end
+  loop over res.new_repair_jobs
+    put repair_jobs it
+  end
+  loop over res.new_logs
+    put log_bus it
+  end
+end
+
+to step_world_bus world world_bus cleaning_jobs repair_jobs log_bus max_events returns d.HotelWorld
+  cur = world
+  loop over range 1 max_events
+    ev = take world_bus or "tick"
+    if ev is d.StateQuery
+      snap = sim:make_snapshot cur
+      put ev.reply (snap as json)
+      close ev.reply
+    else
+      res = sim:apply_event cur ev
+      cur = res.world
+      dispatch_side_effects res cleaning_jobs repair_jobs log_bus
+      if ev is "tick" -> stop
+    end
+  end
+  -> cur
+end
+
+to start
+  win = screen.Screen with width = lay.WIN_W, height = lay.WIN_H, title = "Grand Ease Hotel — ABS & HTMX Demo", fps = 60, cursor = "normal"
+  win_events    = inbox of screen.Event
+  arrivals      = inbox of d.ArrivalReq
+  cleaning_jobs = inbox of d.CleanJob
+  repair_jobs   = inbox of d.RepairJob
+  world_bus     = inbox of d.HotelEvent
+  log_bus       = inbox of d.LogEntry
+  http_reqs     = inbox of network.http_request
+  spawner_stop  = inbox of text
+
+  log_path = "./hotel_events.txt"
+  port = network:serve_http 8080 http_reqs
+  say "Grand Ease Hotel gestartet -> HTMX Dashboard: http://127.0.0.1:{port} | Log: {log_path}"
+
+  screen:open win win_events
+  spawn web:serve_http_requests http_reqs world_bus arrivals log_bus port
+  spawn agents:write_event_log log_bus log_path
+  spawn agents:spawn_guests arrivals spawner_stop
+  spawn agents:run_reception arrivals world_bus log_bus
+  spawn agents:clean_rooms "S-MIA" "Mia" cleaning_jobs world_bus log_bus
+  spawn agents:clean_rooms "S-LUCA" "Luca" cleaning_jobs world_bus log_bus
+  spawn agents:repair_rooms repair_jobs world_bus log_bus
+
+  world = sim:init_world
+  put log_bus (d.LogEntry with level = "INFO", source = "system", message = "Simulation gestartet (HTTP Port {port})")
+
+  loop
+    world = step_world_bus world world_bus cleaning_jobs repair_jobs log_bus 8
+    sc = render:build_scene world port
+    st = screen:present win sc
+
+    if st.key is "r"
+      agents:enqueue_rush_wave arrivals world.tick_num
+    end
+    if st.key is "b"
+      put world_bus (d.FaultTriggered with fault_room = "101", fault_kind = "plumbing")
+    end
+    if st.key is "space"
+      put world_bus "toggle_pause"
+    end
+    if st.status is "closed" or st.key is "escape"
+      put log_bus (d.LogEntry with level = "INFO", source = "system", message = "Simulation beendet")
+      put spawner_stop "stop"
+      close spawner_stop
+      close http_reqs
+      close arrivals
+      close cleaning_jobs
+      close repair_jobs
+      close log_bus
+      close win_events
+      -> stop
+    end
+  end
+end
+
+to run_headless_world world_bus cleaning_jobs repair_jobs log_bus stop_bus
+  world = sim:init_world
+  loop
+    sig = take stop_bus or "run"
+    if sig is "stop" -> stop
+    world = step_world_bus world world_bus cleaning_jobs repair_jobs log_bus 6
+    system:sleep 10
+  end
+end
+
+test "end-to-end REST, HTMX, StateQuery, housekeeping, and logger integration"
+  log_path      = "./hotel_abs_e2e_log.txt"
+  system:remove log_path
+
+  arrivals      = inbox of d.ArrivalReq
+  cleaning_jobs = inbox of d.CleanJob
+  repair_jobs   = inbox of d.RepairJob
+  world_bus     = inbox of d.HotelEvent
+  log_bus       = inbox of d.LogEntry
+  http_reqs     = inbox of network.http_request
+  loop_stop     = inbox of text
+
+  port = network:serve_http 0 http_reqs
+  expect port > 0
+
+  spawn web:serve_http_requests http_reqs world_bus arrivals log_bus port
+  spawn agents:write_event_log log_bus log_path
+  spawn agents:run_reception arrivals world_bus log_bus
+  spawn agents:clean_rooms "S-MIA" "Mia" cleaning_jobs world_bus log_bus
+  spawn agents:repair_rooms repair_jobs world_bus log_bus
+  spawn run_headless_world world_bus cleaning_jobs repair_jobs log_bus loop_stop
+
+  client = network.network with url = "http://127.0.0.1:{port}"
+  index_html = network:fetch client "/"
+  expect contains index_html "Grand Ease Hotel"
+  expect contains index_html "hx-get='/ui/board'"
+
+  rush_res = network:send client "/api/rush" ""
+  expect contains rush_res "Rush Hour"
+
+  fault_res = network:send client "/api/fault/101" ""
+  expect contains fault_res "101"
+
+  system:sleep 400
+  board_html = network:fetch client "/ui/board"
+  expect contains board_html "Live Event-Ticker"
+
+  state_json = network:fetch client "/api/state"
+  snap = d:decode_snapshot state_json
+  expect size snap.rooms is 8
+  expect snap.checkins >= 1
+
+  close http_reqs
+  close arrivals
+  put loop_stop "stop"
+  close loop_stop
+  system:sleep 50
+  close cleaning_jobs
+  close repair_jobs
+  system:sleep 1100
+  close log_bus
+  system:sleep 60
+
+  log_txt = system:load log_path as text or ""
+  expect contains log_txt "HTMX Rush Hour"
+  system:remove log_path
+end
+
+start

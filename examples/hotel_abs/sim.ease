@@ -1,0 +1,440 @@
+# sim.ease — Reine Hotel-Zustandsmaschine (keine I/O, kein screen, kein spawn)
+
+import "./domain.ease" as d
+import "./layout.ease" as lay
+
+def StepResult
+  world           = d.HotelWorld
+  new_clean_jobs  = sequence of d.CleanJob
+  new_repair_jobs = sequence of d.RepairJob
+  new_logs        = sequence of d.LogEntry
+end
+
+to make_room rid flr tier_val rate_val returns d.Room
+  r = d.Room with
+    id             = rid
+    floor          = flr
+    tier           = tier_val
+    rate           = rate_val
+    state          = "free"
+    wear           = 0
+    guest_name     = ""
+    guest_tier     = "standard"
+    stay_left      = 0
+    stay_total     = 0
+    assigned_staff = ""
+    progress       = 0
+  end
+  -> r
+end
+
+to make_staff sid sname srole spd returns d.StaffAvatar
+  home = lay:locate_staff_home sid
+  av = d.StaffAvatar with
+    id          = sid
+    staff_name  = sname
+    role        = srole
+    activity    = "idle"
+    pos         = home
+    target      = home
+    speed       = spd
+    target_room = ""
+  end
+  -> av
+end
+
+to init_world returns d.HotelWorld
+  elev = d.Elevator with y = lay.FLOOR1_Y + 18, target_y = lay.FLOOR1_Y + 18, floor = 1, cabin_state = "idle"
+  rooms = sequence (make_room "101" 1 "standard" 120), (make_room "102" 1 "standard" 120), (make_room "103" 1 "standard" 135), (make_room "104" 1 "standard" 135), (make_room "201" 2 "suite" 260), (make_room "202" 2 "suite" 260), (make_room "203" 2 "suite" 320), (make_room "204" 2 "suite" 320)
+  staff = sequence of d.StaffAvatar with
+    id = "S-MIA", staff_name = "Mia", role = "housekeeping", activity = "idle", pos = (lay:locate_staff_home "S-MIA"), target = (lay:locate_staff_home "S-MIA"), speed = 5, target_room = ""
+    id = "S-LUCA", staff_name = "Luca", role = "housekeeping", activity = "idle", pos = (lay:locate_staff_home "S-LUCA"), target = (lay:locate_staff_home "S-LUCA"), speed = 5, target_room = ""
+    id = "S-BEN", staff_name = "Ben", role = "maintenance", activity = "idle", pos = (lay:locate_staff_home "S-BEN"), target = (lay:locate_staff_home "S-BEN"), speed = 4, target_room = ""
+  end
+  stats = d.HotelStats
+  w = d.HotelWorld with
+    tick_num = 0
+    mode     = "running"
+    rooms    = rooms
+    queue    = (sequence of d.WaitingGuest)
+    staff    = staff
+    elevator = elev
+    stats    = stats
+    ticker   = (sequence "Grand Ease Hotel geoeffnet.")
+  end
+  -> w
+end
+
+to find_room rooms rid returns d.Room
+  loop over rooms
+    if it.id is rid -> it
+  end
+  -> first rooms
+end
+
+to replace_room_if it_rm upd returns d.Room
+  if it_rm.id is upd.id -> upd
+  -> it_rm
+end
+
+to put_room rooms upd returns sequence of d.Room
+  res = loop over rooms -> replace_room_if it upd
+  -> res
+end
+
+to pad2 n returns text
+  if n < 10 -> "0{n}"
+  -> "{n}"
+end
+
+to format_sim_clock tick_num returns text
+  total_mins = (8 * 60) + (floor (tick_num / 4))
+  hrs = (floor (total_mins / 60)) % 24
+  mins = total_mins % 60
+  -> "{pad2 hrs}:{pad2 mins}"
+end
+
+to format_log_line entry stamp returns text -> "[{stamp}] [{entry.level}] [{entry.source}] {entry.message}\n"
+
+to push_ticker ticker msg returns sequence of text
+  nxt = append ticker msg
+  if (size nxt) > 4
+    -> slice nxt ((size nxt) - 3) (size nxt)
+  end
+  -> nxt
+end
+
+to parse_room_floor rid returns d.FloorNum
+  if (slice rid 1 1) is "2" -> 2
+  -> 1
+end
+
+to parse_room_slot rid returns number
+  n = (slice rid 3 3) as number or 1
+  -> n
+end
+
+to find_free_room_for_tier rooms tier returns text
+  if tier is "vip"
+    loop over rooms
+      if it.state is "free" and it.tier is "suite" -> (it.id as text)
+    end
+  end
+  loop over rooms
+    if it.state is "free" and it.tier is "standard" -> (it.id as text)
+  end
+  loop over rooms
+    if it.state is "free" -> (it.id as text)
+  end
+  -> ""
+end
+
+to seat_guest world rid gname gtier stay returns d.HotelWorld
+  cur = find_room world.rooms rid
+  nxt_wear = min 100 (cur.wear + 28)
+  upd = cur with
+    state      = "occupied"
+    wear       = nxt_wear
+    guest_name = gname
+    guest_tier = gtier
+    stay_left  = stay
+    stay_total = stay
+    progress   = 100
+  end
+  rooms2 = put_room world.rooms upd
+  st = world.stats
+  stats2 = st with revenue = st.revenue + cur.rate, checkins = st.checkins + 1
+  flr = parse_room_floor rid
+  ey = (lay:calc_floor_y flr) + 18
+  elev2 = world.elevator with target_y = ey, floor = flr, cabin_state = "moving"
+  msg = "{gtier} {gname} -> Zimmer {rid} (+${cur.rate})"
+  -> world with rooms = rooms2, stats = stats2, elevator = elev2, ticker = (push_ticker world.ticker msg)
+end
+
+to move_staff_to world sid rid act returns d.HotelWorld
+  flr = parse_room_floor rid
+  slot = parse_room_slot rid
+  dest = lay:locate_room_center flr slot
+  staff2 = loop over world.staff -> update_one_staff it sid dest rid act
+  -> world with staff = staff2
+end
+
+to update_one_staff av sid dest rid act returns d.StaffAvatar
+  if av.id is sid
+    -> av with activity = act, target = dest, target_room = rid
+  end
+  -> av
+end
+
+to release_staff world sid returns d.HotelWorld
+  staff2 = loop over world.staff -> release_one_staff it sid
+  -> world with staff = staff2
+end
+
+to release_one_staff av sid returns d.StaffAvatar
+  if av.id is sid
+    home = lay:locate_staff_home sid
+    -> av with activity = "idle", target = home, target_room = ""
+  end
+  -> av
+end
+
+to step_staff_avatar av returns d.StaffAvatar
+  np = lay:move_pos_toward av.pos av.target av.speed
+  if np.x is av.target.x and np.y is av.target.y and av.activity is "walking"
+    -> av with pos = np, activity = "working"
+  end
+  -> av with pos = np
+end
+
+to step_elevator elev returns d.Elevator
+  ny = lay:step_toward elev.y elev.target_y 4
+  if ny is elev.target_y -> elev with y = ny, cabin_state = "idle"
+  -> elev with y = ny, cabin_state = "moving"
+end
+
+to drain_waiting_queue world logs_acc returns StepResult
+  if (size world.queue) is 0
+    -> StepResult with world = world, new_clean_jobs = (sequence of d.CleanJob), new_repair_jobs = (sequence of d.RepairJob), new_logs = logs_acc
+  end
+  sorted_q = sort world.queue by it.tier, it.patience
+  cur_w = world
+  rem = sequence of d.WaitingGuest
+  logs = logs_acc
+  loop over sorted_q
+    rid = find_free_room_for_tier cur_w.rooms it.tier
+    if rid is not ""
+      cur_w = seat_guest cur_w rid it.guest_name it.tier it.stay
+      logs = append logs (d.LogEntry with level = "INFO", source = "reception", message = "Wartender Gast {it.guest_name} ({it.ticket}) -> {rid}")
+    else
+      rem = append rem it
+    end
+  end
+  cur_w = cur_w with queue = rem
+  -> StepResult with world = cur_w, new_clean_jobs = (sequence of d.CleanJob), new_repair_jobs = (sequence of d.RepairJob), new_logs = logs
+end
+
+to tick_world world returns StepResult
+  if world.mode is "paused"
+    -> StepResult with world = world, new_clean_jobs = (sequence of d.CleanJob), new_repair_jobs = (sequence of d.RepairJob), new_logs = (sequence of d.LogEntry)
+  end
+
+  cur_w = world with tick_num = world.tick_num + 1
+  clean_jobs = sequence of d.CleanJob
+  repair_jobs = sequence of d.RepairJob
+  logs = sequence of d.LogEntry
+  rooms2 = cur_w.rooms
+  stats2 = cur_w.stats
+
+  loop over cur_w.rooms
+    rm = it
+    if rm.state is "occupied"
+      if rm.stay_left <= 1
+        stats2 = stats2 with checkouts = stats2.checkouts + 1
+        if rm.wear >= 75
+          upd = rm with state = "maintenance", guest_name = "", stay_left = 0, stay_total = 0, progress = 0
+          rooms2 = put_room rooms2 upd
+          repair_jobs = append repair_jobs (d.RepairJob with room_id = rm.id, fault = "ac", duration_ms = 900)
+          logs = append logs (d.LogEntry with level = "WARN", source = "checkout", message = "Zimmer {rm.id} abgenutzt (Wear {rm.wear}%) -> Technik")
+        else
+          upd = rm with state = "dirty", guest_name = "", stay_left = 0, stay_total = 0, progress = 0
+          rooms2 = put_room rooms2 upd
+          clean_jobs = append clean_jobs (d.CleanJob with room_id = rm.id, priority = rm.guest_tier, duration_ms = 750)
+          logs = append logs (d.LogEntry with level = "INFO", source = "checkout", message = "Check-out Zimmer {rm.id} -> Reinigung")
+        end
+      else
+        rem_stay = rm.stay_left - 1
+        pct = 0
+        if rm.stay_total > 0
+          pct = min 100 (round ((rem_stay * 100) / rm.stay_total))
+        end
+        upd = rm with stay_left = rem_stay, progress = pct
+        rooms2 = put_room rooms2 upd
+      end
+    end
+  end
+
+  rem_q = sequence of d.WaitingGuest
+  tick_acc = cur_w.ticker
+  loop over cur_w.queue
+    if it.patience <= 1
+      stats2 = stats2 with walkaways = stats2.walkaways + 1
+      tick_acc = push_ticker tick_acc "Walk-away: {it.guest_name} ({it.ticket})"
+      logs = append logs (d.LogEntry with level = "ALERT", source = "lobby", message = "Gast {it.guest_name} ({it.ticket}) hat das Hotel verlassen")
+    else
+      rem_q = append rem_q (it with patience = it.patience - 1)
+    end
+  end
+
+  staff2 = loop over cur_w.staff -> step_staff_avatar it
+  elev2 = step_elevator cur_w.elevator
+  w2 = cur_w with rooms = rooms2, queue = rem_q, staff = staff2, elevator = elev2, stats = stats2, ticker = tick_acc
+
+  seated = drain_waiting_queue w2 logs
+  -> StepResult with world = seated.world, new_clean_jobs = clean_jobs, new_repair_jobs = repair_jobs, new_logs = seated.new_logs
+end
+
+to apply_event world ev returns StepResult
+  empty_c = sequence of d.CleanJob
+  empty_r = sequence of d.RepairJob
+  empty_l = sequence of d.LogEntry
+
+  if ev is "tick"
+    -> tick_world world
+  end
+
+  if ev is "toggle_pause"
+    next_mode = "paused"
+    if world.mode is "paused"
+      next_mode = "running"
+    end
+    w2 = world with mode = next_mode, ticker = (push_ticker world.ticker "Simulation: {next_mode}")
+    -> StepResult with world = w2, new_clean_jobs = empty_c, new_repair_jobs = empty_r, new_logs = (sequence (d.LogEntry with level = "INFO", source = "control", message = "Modus -> {next_mode}"))
+  end
+
+  if ev is d.GuestArrived
+    rid = find_free_room_for_tier world.rooms ev.tier
+    if rid is not ""
+      w2 = seat_guest world rid ev.guest_name ev.tier ev.stay
+      lg = d.LogEntry with level = "INFO", source = "reception", message = "{ev.tier} {ev.guest_name} ({ev.ticket}) -> Zimmer {rid}"
+      -> StepResult with world = w2, new_clean_jobs = empty_c, new_repair_jobs = empty_r, new_logs = (sequence lg)
+    end
+    wg = d.WaitingGuest with ticket = ev.ticket, guest_name = ev.guest_name, tier = ev.tier, patience = ev.patience, max_patience = ev.patience, stay = ev.stay
+    q2 = append world.queue wg
+    w2 = world with queue = q2, ticker = (push_ticker world.ticker "Warteschlange: {ev.guest_name} ({ev.tier})")
+    lg = d.LogEntry with level = "WARN", source = "lobby", message = "Kein Zimmer frei: {ev.guest_name} wartet ({ev.ticket})"
+    -> StepResult with world = w2, new_clean_jobs = empty_c, new_repair_jobs = empty_r, new_logs = (sequence lg)
+  end
+
+  if ev is d.CleanStarted
+    cur = find_room world.rooms ev.clean_room
+    upd = cur with state = "cleaning", assigned_staff = ev.cleaner_name, progress = 50
+    w2 = world with rooms = (put_room world.rooms upd), ticker = (push_ticker world.ticker "{ev.cleaner_name} reinigt {ev.clean_room}")
+    w2 = move_staff_to w2 ev.cleaner_id ev.clean_room "walking"
+    -> StepResult with world = w2, new_clean_jobs = empty_c, new_repair_jobs = empty_r, new_logs = empty_l
+  end
+
+  if ev is d.CleanFinished
+    cur = find_room world.rooms ev.done_clean_room
+    upd = cur with state = "free", assigned_staff = "", progress = 0
+    st = world.stats
+    stats2 = st with cleaned = st.cleaned + 1
+    w2 = world with rooms = (put_room world.rooms upd), stats = stats2, ticker = (push_ticker world.ticker "Zimmer {ev.done_clean_room} wieder frei")
+    w2 = release_staff w2 ev.done_cleaner_id
+    -> drain_waiting_queue w2 (sequence (d.LogEntry with level = "INFO", source = "housekeeping", message = "Zimmer {ev.done_clean_room} gereinigt"))
+  end
+
+  if ev is d.RepairStarted
+    cur = find_room world.rooms ev.repair_room
+    upd = cur with state = "maintenance", assigned_staff = "Ben", progress = 50
+    w2 = world with rooms = (put_room world.rooms upd), ticker = (push_ticker world.ticker "Ben repariert {ev.repair_room} ({ev.fault})")
+    w2 = move_staff_to w2 ev.tech_id ev.repair_room "walking"
+    -> StepResult with world = w2, new_clean_jobs = empty_c, new_repair_jobs = empty_r, new_logs = empty_l
+  end
+
+  if ev is d.RepairFinished
+    cur = find_room world.rooms ev.done_repair_room
+    upd = cur with state = "dirty", wear = 0, assigned_staff = "", progress = 0
+    st = world.stats
+    stats2 = st with repaired = st.repaired + 1
+    w2 = world with rooms = (put_room world.rooms upd), stats = stats2, ticker = (push_ticker world.ticker "Technik {ev.done_repair_room} fertig -> Reinigung")
+    w2 = release_staff w2 ev.done_tech_id
+    cjob = d.CleanJob with room_id = ev.done_repair_room, priority = "vip", duration_ms = 650
+    lg = d.LogEntry with level = "INFO", source = "maintenance", message = "Zimmer {ev.done_repair_room} repariert (Wear 0%)"
+    -> StepResult with world = w2, new_clean_jobs = (sequence cjob), new_repair_jobs = empty_r, new_logs = (sequence lg)
+  end
+
+  if ev is d.FaultTriggered
+    cur = find_room world.rooms ev.fault_room
+    if cur.state is "free" or cur.state is "dirty"
+      upd = cur with state = "maintenance", wear = 85, assigned_staff = "Ben", progress = 10
+      w2 = world with rooms = (put_room world.rooms upd), ticker = (push_ticker world.ticker "ALERT: Defekt {ev.fault_room} ({ev.fault_kind})")
+      rjob = d.RepairJob with room_id = ev.fault_room, fault = ev.fault_kind, duration_ms = 900
+      lg = d.LogEntry with level = "ALERT", source = "sensor", message = "Defekt ({ev.fault_kind}) in Zimmer {ev.fault_room}"
+      -> StepResult with world = w2, new_clean_jobs = empty_c, new_repair_jobs = (sequence rjob), new_logs = (sequence lg)
+    end
+    -> StepResult with world = world, new_clean_jobs = empty_c, new_repair_jobs = empty_r, new_logs = empty_l
+  end
+
+  -> StepResult with world = world, new_clean_jobs = empty_c, new_repair_jobs = empty_r, new_logs = empty_l
+end
+
+to count_occupied rooms returns number
+  n = 0
+  loop over rooms
+    if it.state is "occupied"
+      n = n + 1
+    end
+  end
+  -> n
+end
+
+to make_snapshot world returns d.WorldSnapshot
+  snap = d.WorldSnapshot with
+    sim_clock    = format_sim_clock world.tick_num
+    mode         = world.mode
+    rooms        = world.rooms
+    queue_len    = size world.queue
+    occupied_num = count_occupied world.rooms
+    revenue      = world.stats.revenue
+    checkins     = world.stats.checkins
+    checkouts    = world.stats.checkouts
+    walkaways    = world.stats.walkaways
+    cleaned      = world.stats.cleaned
+    repaired     = world.stats.repaired
+    ticker       = world.ticker
+  end
+  -> snap
+end
+
+test "VIP prefers suite and wear triggers maintenance on checkout"
+  w = init_world
+  vip = d.GuestArrived with ticket = "G-001", guest_name = "Ada", tier = "vip", stay = 1, patience = 50
+  r1 = apply_event w vip
+  w1 = r1.world
+  expect (find_room w1.rooms "201").state is "occupied"
+  expect (find_room w1.rooms "201").wear is 28
+
+  # Simulate high wear -> checkout triggers RepairJob instead of CleanJob
+  rm201 = (find_room w1.rooms "201") with wear = 80
+  w_worn = w1 with rooms = (put_room w1.rooms rm201)
+  r2 = apply_event w_worn "tick"
+  expect (find_room r2.world.rooms "201").state is "maintenance"
+  expect size r2.new_repair_jobs is 1
+  expect size r2.new_clean_jobs is 0
+
+  # Repair finishes -> wear reset to 0 and CleanJob emitted
+  r3 = apply_event r2.world (d.RepairFinished with done_repair_room = "201", done_tech_id = "S-BEN")
+  expect (find_room r3.world.rooms "201").wear is 0
+  expect size r3.new_clean_jobs is 1
+end
+
+test "waiting queue prioritizes VIP and tracks walkaways"
+  w = init_world
+  # Occupy all 8 rooms
+  cur = w
+  ids = sequence "101", "102", "103", "104", "201", "202", "203", "204"
+  loop over ids
+    res = apply_event cur (d.GuestArrived with ticket = "G-00{it.index}", guest_name = "G{it.index}", tier = "standard", stay = 50, patience = 10)
+    cur = res.world
+  end
+  # Queue standard then VIP
+  q1 = apply_event cur (d.GuestArrived with ticket = "G-010", guest_name = "Bob", tier = "standard", stay = 10, patience = 1)
+  q2 = apply_event q1.world (d.GuestArrived with ticket = "G-011", guest_name = "VIP-Zoe", tier = "vip", stay = 10, patience = 5)
+  expect size q2.world.queue is 2
+
+  # Tick: Bob (patience 1) walks away, VIP-Zoe remains
+  t1 = apply_event q2.world "tick"
+  expect t1.world.stats.walkaways is 1
+  expect size t1.world.queue is 1
+
+  # Free 201 -> VIP-Zoe is seated automatically
+  c1 = apply_event t1.world (d.CleanFinished with done_clean_room = "201", done_cleaner_id = "S-MIA")
+  expect (find_room c1.world.rooms "201").guest_name is "VIP-Zoe"
+  expect size c1.world.queue is 0
+
+  snap = make_snapshot c1.world
+  snap_json = snap as json
+  decoded = d:decode_snapshot snap_json
+  expect size decoded.rooms is 8
+end
