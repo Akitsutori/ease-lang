@@ -554,25 +554,15 @@ func (wc *wasmCompiler) emitBuildFrameStateFromBuf(c *wasmCodeBuf) {
 	c.op(opEnd)
 	c.memOp(opI64Store, 3, lay.byName["key"].offset)
 
-	// mouse_x, mouse_y
+	// mouse_x, mouse_y (persistent pointer coordinates written on every poll_event call)
 	c.localGet(recTmp)
-	c.localGet(hasEv)
-	c.ifOp(wasmF64)
 	c.i32Const(int32(wasmEventBufAddr))
 	c.memOp(opF64Load, 3, 8)
-	c.op(opElse)
-	c.f64Const(0)
-	c.op(opEnd)
 	c.memOp(opF64Store, 3, lay.byName["mouse_x"].offset)
 
 	c.localGet(recTmp)
-	c.localGet(hasEv)
-	c.ifOp(wasmF64)
 	c.i32Const(int32(wasmEventBufAddr))
 	c.memOp(opF64Load, 3, 16)
-	c.op(opElse)
-	c.f64Const(0)
-	c.op(opEnd)
 	c.memOp(opF64Store, 3, lay.byName["mouse_y"].offset)
 
 	// wheel_x, wheel_y (default 0 on poll_event path)
@@ -588,7 +578,9 @@ func (wc *wasmCompiler) emitBuildFrameStateFromBuf(c *wasmCodeBuf) {
 	}
 	if f, ok := lay.byName["mouse_down"]; ok {
 		c.localGet(recTmp)
-		c.f64Const(0)
+		c.i32Const(int32(wasmEventBufAddr))
+		c.memOp(opI32Load8U, 0, 1)
+		c.op(opF64ConvertI32U)
 		c.memOp(opF64Store, 3, f.offset)
 	}
 
@@ -641,6 +633,14 @@ func (wc *wasmCompiler) emitOpenScreenFromExpr(c *wasmCodeBuf, scrExpr Expr) err
 	c.localGet(titleTmp)
 	emitUnpackLen(c)
 	c.localGet(fpsVal)
+	if curField, ok := lay.byName["cursor"]; ok {
+		c.localGet(scrPtr)
+		c.memOp(opI64Load, 3, curField.offset)
+		c.i64Const(int64(wc.mod.internString("locked")))
+		c.call(wc.rt.fnStrEq)
+	} else {
+		c.i32Const(0)
+	}
 	c.call(wc.rt.impOpenScreen)
 	c.i32Const(1)
 	c.globalSet(wc.screenOpenedGlob)
@@ -746,8 +746,11 @@ func (wc *wasmCompiler) emitDispatchShapeUnion(c *wasmCodeBuf, tagLocal uint32, 
 }
 
 func (wc *wasmCompiler) emitDrawShapeItem(c *wasmCodeBuf, itemLocal uint32, itemType wasmTypeInfo) {
+	mark := wc.allocLocal(wasmI32)
 	buf := wc.allocLocal(wasmI32)
 	pos := wc.allocLocal(wasmI32)
+	c.globalGet(wc.rt.heapPtrGlobal)
+	c.localSet(mark)
 	c.i32Const(72)
 	c.call(wc.rt.fnAlloc)
 	c.localSet(buf)
@@ -778,13 +781,240 @@ func (wc *wasmCompiler) emitDrawShapeItem(c *wasmCodeBuf, itemLocal uint32, item
 		wc.emitDispatchShapeUnion(c, tagL, func(spec shapeWireSpec) {
 			emitRecordOp(payL, spec)
 		})
+		c.localGet(mark)
+		c.globalSet(wc.rt.heapPtrGlobal)
 		return
 	}
 
 	for _, spec := range screenShapeWireSpecs {
 		if itemType.name == spec.recName {
 			emitRecordOp(itemLocal, spec)
-			return
+			break
 		}
 	}
+	c.localGet(mark)
+	c.globalSet(wc.rt.heapPtrGlobal)
+}
+
+func emitStorePoint3DF32(c *wasmCodeBuf, dstBuf uint32, dstOff uint32, ptPtrLocal uint32, ptLay *wasmRecordLayout) {
+	if ptLay == nil {
+		return
+	}
+	for i, field := range []string{"x", "y", "z"} {
+		c.localGet(dstBuf)
+		c.localGet(ptPtrLocal)
+		c.ifOp(wasmF64)
+		c.localGet(ptPtrLocal)
+		c.memOp(opF64Load, 3, ptLay.byName[field].offset)
+		c.op(opElse)
+		c.f64Const(0)
+		c.op(opEnd)
+		c.op(opF32DemoteF64)
+		c.memOp(opF32Store, 2, dstOff+uint32(i*4))
+	}
+}
+
+func emitStoreRecF64AsF32(c *wasmCodeBuf, dstBuf uint32, dstOff uint32, recLocal uint32, recOff uint32) {
+	c.localGet(dstBuf)
+	c.localGet(recLocal)
+	c.memOp(opF64Load, 3, recOff)
+	c.op(opF32DemoteF64)
+	c.memOp(opF32Store, 2, dstOff)
+}
+
+func emitStorePackedTextRef(c *wasmCodeBuf, dstBuf uint32, dstOff uint32, recLocal uint32, recOff uint32) {
+	c.localGet(dstBuf)
+	c.localGet(recLocal)
+	c.memOp(opI64Load, 3, recOff)
+	emitUnpackPtr(c)
+	c.memOp(opI32Store, 2, dstOff)
+	c.localGet(dstBuf)
+	c.localGet(recLocal)
+	c.memOp(opI64Load, 3, recOff)
+	emitUnpackLen(c)
+	c.memOp(opI32Store, 2, dstOff+4)
+}
+
+func (wc *wasmCompiler) emitRasterMeshHelper() {
+	// Packs `screen.Mesh3D` (param 0: i32) and `screen.Camera3D` (param 1: i32) into a
+	// compact binary buffer, preserving heapPtr via frameMarkGlobal around env.raster_mesh:
+	//   Header (36 B): camPos(3×f32), yaw, pitch, roll, fov(4×f32), triCount(u32), lightCount(u32)
+	//   Triangles (triCount × 44 B): start(3×f32), middle(3×f32), finish(3×f32), colorPtr(u32), colorLen(u32)
+	//   Lights (lightCount × 24 B): pos(3×f32), intensity(f32), colorPtr(u32), colorLen(u32)
+	meshLay := wc.records["screen.Mesh3D"]
+	camLay := wc.records["screen.Camera3D"]
+	triLay := wc.records["screen.Triangle3D"]
+	lightLay := wc.records["screen.Light3D"]
+	ptLay := wc.records["screen.Point3D"]
+	if meshLay == nil || camLay == nil || triLay == nil || lightLay == nil || ptLay == nil {
+		wc.mod.setFuncBody(wc.rt.fnRasterMesh, nil, nil)
+		return
+	}
+
+	var c wasmCodeBuf
+	// locals: 2=trisList, 3=lightsList, 4=triCount, 5=lightCount, 6=buf, 7=pos,
+	//         8=i, 9=data, 10=item, 11=ptPtr
+	locals := []byte{
+		wasmI32, wasmI32, wasmI32, wasmI32, wasmI32, wasmI32,
+		wasmI32, wasmI32, wasmI32, wasmI32,
+	}
+
+	c.globalGet(wc.rt.heapPtrGlobal)
+	c.globalSet(wc.rt.frameMarkGlobal)
+
+	// Load trisList (2) and triCount (4)
+	c.localGet(0)
+	c.memOp(opI32Load, 2, meshLay.byName["triangles"].offset)
+	c.localTee(2)
+	c.ifOp(wasmI32)
+	c.localGet(2)
+	c.memOp(opI32Load, 2, 4)
+	c.op(opElse)
+	c.i32Const(0)
+	c.op(opEnd)
+	c.localSet(4)
+
+	// Load lightsList (3) and lightCount (5)
+	c.localGet(0)
+	c.memOp(opI32Load, 2, meshLay.byName["lights"].offset)
+	c.localTee(3)
+	c.ifOp(wasmI32)
+	c.localGet(3)
+	c.memOp(opI32Load, 2, 4)
+	c.op(opElse)
+	c.i32Const(0)
+	c.op(opEnd)
+	c.localSet(5)
+
+	// buf = alloc(36 + triCount*44 + lightCount*24)
+	c.i32Const(36)
+	c.localGet(4)
+	c.i32Const(44)
+	c.op(opI32Mul)
+	c.op(opI32Add)
+	c.localGet(5)
+	c.i32Const(24)
+	c.op(opI32Mul)
+	c.op(opI32Add)
+	c.call(wc.rt.fnAlloc)
+	c.localSet(6)
+
+	// Camera header
+	c.localGet(1)
+	c.memOp(opI32Load, 2, camLay.byName["position"].offset)
+	c.localSet(11)
+	emitStorePoint3DF32(&c, 6, 0, 11, ptLay)
+	emitStoreRecF64AsF32(&c, 6, 12, 1, camLay.byName["yaw"].offset)
+	emitStoreRecF64AsF32(&c, 6, 16, 1, camLay.byName["pitch"].offset)
+	emitStoreRecF64AsF32(&c, 6, 20, 1, camLay.byName["roll"].offset)
+	emitStoreRecF64AsF32(&c, 6, 24, 1, camLay.byName["fov"].offset)
+	c.localGet(6)
+	c.localGet(4)
+	c.memOp(opI32Store, 2, 28)
+	c.localGet(6)
+	c.localGet(5)
+	c.memOp(opI32Store, 2, 32)
+
+	c.localGet(6)
+	c.i32Const(36)
+	c.op(opI32Add)
+	c.localSet(7) // pos
+
+	// Serialize triangles
+	c.localGet(4)
+	c.i32Const(0)
+	c.op(opI32GtS)
+	c.ifOp(wasmBlockVoid)
+	c.localGet(2)
+	c.memOp(opI32Load, 2, 0)
+	c.localSet(9)
+	c.i32Const(0)
+	c.localSet(8)
+	c.block()
+	c.loop()
+	c.localGet(8)
+	c.localGet(4)
+	c.op(opI32GeS)
+	c.brIf()
+
+	c.localGet(9)
+	c.localGet(8)
+	c.i32Const(8)
+	c.op(opI32Mul)
+	c.op(opI32Add)
+	c.memOp(opI32Load, 2, 0)
+	c.localSet(10)
+
+	for vi, field := range []string{"start", "middle", "finish"} {
+		c.localGet(10)
+		c.memOp(opI32Load, 2, triLay.byName[field].offset)
+		c.localSet(11)
+		emitStorePoint3DF32(&c, 7, uint32(vi*12), 11, ptLay)
+	}
+	emitStorePackedTextRef(&c, 7, 36, 10, triLay.byName["color"].offset)
+	emitAdvancePos(&c, 7, 44)
+
+	c.localGet(8)
+	c.i32Const(1)
+	c.op(opI32Add)
+	c.localSet(8)
+	c.br(0)
+	c.op(opEnd)
+	c.op(opEnd)
+	c.op(opEnd)
+
+	// Serialize lights
+	c.localGet(5)
+	c.i32Const(0)
+	c.op(opI32GtS)
+	c.ifOp(wasmBlockVoid)
+	c.localGet(3)
+	c.memOp(opI32Load, 2, 0)
+	c.localSet(9)
+	c.i32Const(0)
+	c.localSet(8)
+	c.block()
+	c.loop()
+	c.localGet(8)
+	c.localGet(5)
+	c.op(opI32GeS)
+	c.brIf()
+
+	c.localGet(9)
+	c.localGet(8)
+	c.i32Const(8)
+	c.op(opI32Mul)
+	c.op(opI32Add)
+	c.memOp(opI32Load, 2, 0)
+	c.localSet(10)
+
+	c.localGet(10)
+	c.memOp(opI32Load, 2, lightLay.byName["position"].offset)
+	c.localSet(11)
+	emitStorePoint3DF32(&c, 7, 0, 11, ptLay)
+	emitStoreRecF64AsF32(&c, 7, 12, 10, lightLay.byName["intensity"].offset)
+	emitStorePackedTextRef(&c, 7, 16, 10, lightLay.byName["color"].offset)
+	emitAdvancePos(&c, 7, 24)
+
+	c.localGet(8)
+	c.i32Const(1)
+	c.op(opI32Add)
+	c.localSet(8)
+	c.br(0)
+	c.op(opEnd)
+	c.op(opEnd)
+	c.op(opEnd)
+
+	// Call env.raster_mesh(buf, pos - buf)
+	c.localGet(6)
+	c.localGet(7)
+	c.localGet(6)
+	c.op(opI32Sub)
+	c.call(wc.rt.impRasterMesh)
+
+	// Reclaim temporary buffer immediately
+	c.globalGet(wc.rt.frameMarkGlobal)
+	c.globalSet(wc.rt.heapPtrGlobal)
+
+	wc.mod.setFuncBody(wc.rt.fnRasterMesh, locals, c.b)
 }

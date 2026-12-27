@@ -1381,11 +1381,11 @@ end
 
 	// 3. screenSession.close() waits cleanly without deadlocking if exited or non-ticking (Finding 4)
 	sessExited := &screenSession{
-		game:   &screenGame{doneCh: make(chan struct{})},
+		doneCh: make(chan struct{}),
 		exited: make(chan struct{}),
 	}
 	go func() {
-		<-sessExited.game.doneCh
+		<-sessExited.doneCh
 		close(sessExited.exited)
 	}()
 	done := make(chan struct{})

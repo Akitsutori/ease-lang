@@ -108,6 +108,10 @@ type Canvas struct {
 	Width  int
 	Height int
 	Pixels []byte
+	zbuf   []float64
+	blitR  []float64
+	blitG  []float64
+	blitB  []float64
 	dirty  bool
 }
 

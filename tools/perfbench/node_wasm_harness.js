@@ -89,6 +89,8 @@ function makeEnv(state) {
       present_scene() {},
       clear_screen() {},
       draw_shape() {},
+      blit_grid() {},
+      raster_mesh() {},
       poll_event() { return 0; },
       poll_keys() { return 0; },
       random_int(min, max) {

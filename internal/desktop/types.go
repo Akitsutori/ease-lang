@@ -1,0 +1,109 @@
+package desktop
+
+// RGBA represents an 8-bit sRGB color with alpha.
+type RGBA struct {
+	R, G, B, A uint8
+}
+
+// Vec3 is a 3D vector in world or camera space.
+type Vec3 struct {
+	X, Y, Z float64
+}
+
+func vecSub(a, b Vec3) Vec3 {
+	return Vec3{a.X - b.X, a.Y - b.Y, a.Z - b.Z}
+}
+
+func vecCross(a, b Vec3) Vec3 {
+	return Vec3{
+		a.Y*b.Z - a.Z*b.Y,
+		a.Z*b.X - a.X*b.Z,
+		a.X*b.Y - a.Y*b.X,
+	}
+}
+
+func vecDot(a, b Vec3) float64 {
+	return a.X*b.X + a.Y*b.Y + a.Z*b.Z
+}
+
+// GlyphUV stores normalized texture coordinates and em-normalized layout metrics.
+type GlyphUV struct {
+	U0, V0, U1, V1 float32
+	OffX, OffY     float32
+	W, H, Adv      float32
+}
+
+// Mesh3DTri is a single unlit triangle with albedo color.
+type Mesh3DTri struct {
+	A, B, C Vec3
+	Color   RGBA
+}
+
+// Mesh3DLight is a point light source for flat-shaded 3D meshes.
+type Mesh3DLight struct {
+	Pos       Vec3
+	R, G, B   float64
+	Intensity float64
+}
+
+// Camera3D describes a perspective 3D camera with Euler yaw/pitch/roll.
+type Camera3D struct {
+	Pos              Vec3
+	Yaw, Pitch, Roll float64
+	FOVDeg           float64
+}
+
+// FrameTelemetry captures per-frame GPU draw statistics for runtime verification.
+type FrameTelemetry struct {
+	DrawCalls    int
+	OverlayVerts int
+	FontVerts    int
+	RasterVerts  int
+	MSAA         bool
+	LastFrameNs  int64
+}
+
+// InputEvent represents a live window, keyboard, or pointer event.
+type InputEvent struct {
+	Kind string
+	Key  string
+	X, Y int
+}
+
+// WindowConfig configures native desktop window creation.
+type WindowConfig struct {
+	Width        int
+	Height       int
+	Title        string
+	TargetFPS    float64
+	UnlimitedFPS bool
+	CursorLocked bool
+}
+
+// FrameSnapshot captures the current frame input state after pumping events.
+type FrameSnapshot struct {
+	Status    string
+	Key       string
+	Keys      []string
+	MouseX    int
+	MouseY    int
+	WheelX    float64
+	WheelY    float64
+	MouseDown int
+}
+
+// PCMPlayer controls playback of a single synthesized PCM stream.
+type PCMPlayer interface {
+	Play()
+	Pause()
+	IsPlaying() bool
+	Close() error
+}
+
+// LockedMouseDelta computes relative pointer motion from client center, ignoring synthetic recenter events.
+func LockedMouseDelta(ix, iy, cx, cy int32) (dx, dy float64, moved bool) {
+	if ix == cx && iy == cy {
+		return 0, 0, false
+	}
+	return float64(ix - cx), float64(iy - cy), true
+}

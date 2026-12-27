@@ -334,6 +334,7 @@ func (wc *wasmCompiler) compile() error {
 	wc.collectDecls()
 	wc.rt.emitAllBodies()
 	wc.emitPresentSceneHelper()
+	wc.emitRasterMeshHelper()
 
 	if err := wc.compileFunctions(); err != nil {
 		return err

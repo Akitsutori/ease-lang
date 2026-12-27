@@ -1,0 +1,668 @@
+package ease
+
+import (
+	"context"
+	"encoding/binary"
+	"fmt"
+	"io"
+	"math"
+	"math/rand/v2"
+	"runtime"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"ease-lang/internal/desktop"
+
+	"github.com/tetratelabs/wazero"
+	"github.com/tetratelabs/wazero/api"
+)
+
+const wasmRunMaxMemoryPages = 32768 // 2 GiB
+
+// TryRunWasmGUI runs a screen-using Ease program via the in-process wazero JIT + internal/desktop OpenGL 3.3 backend.
+// Returns handled=false if the program is not eligible so callers can fall back to the AST evaluator.
+func TryRunWasmGUI(source, sourcePath string, out, errOut io.Writer, headlessFrames int) (bool, int, error) {
+	if runtime.GOOS != "windows" && headlessFrames <= 0 {
+		return false, 0, nil
+	}
+	if !programUsesScreen(source, sourcePath) {
+		return false, 0, nil
+	}
+	prog, err := ParseProgramFromFile(source, sourcePath)
+	if err != nil {
+		return true, 1, err
+	}
+	if ok, _ := CanCompileToWasmExe(prog); !ok {
+		return false, 0, nil
+	}
+	wasmBytes, err := CompileProgramToWasmForHost(source, sourcePath)
+	if err != nil {
+		return false, 0, nil
+	}
+
+	if headlessFrames == 0 && MainThreadDispatch != nil {
+		resCh := make(chan int, 1)
+		errCh := make(chan error, 1)
+		MainThreadDispatch(func() {
+			code, runErr := runWasmBytesDesktop(wasmBytes, out, errOut, 0)
+			resCh <- code
+			errCh <- runErr
+		})
+		return true, <-resCh, <-errCh
+	}
+
+	code, runErr := runWasmBytesDesktop(wasmBytes, out, errOut, headlessFrames)
+	return true, code, runErr
+}
+
+type wasmJITState struct {
+	ctx            context.Context
+	out            io.Writer
+	errOut         io.Writer
+	headlessFrames int
+	frameCount     int
+	win            *desktop.Window
+	gl             *desktop.GLRenderer
+	targetFPS      float64
+	blitRGBA       []byte
+	ovVerts        []float32
+	fontVerts      []float32
+	dirty          bool
+	events         []desktop.InputEvent
+	startMono      time.Time
+	exited         bool
+	exitCode       int
+	exitMsg        string
+	bgmMu          sync.Mutex
+	bgmPlayer      desktop.PCMPlayer
+	bgmStop        chan struct{}
+}
+
+func (s *wasmJITState) closeAudio() {
+	s.bgmMu.Lock()
+	if s.bgmStop != nil {
+		close(s.bgmStop)
+		s.bgmStop = nil
+	}
+	if s.bgmPlayer != nil {
+		_ = s.bgmPlayer.Close()
+		s.bgmPlayer = nil
+	}
+	s.bgmMu.Unlock()
+}
+
+func jitReadStr(mod api.Module, ptr, length uint32) string {
+	if length == 0 {
+		return ""
+	}
+	mem := mod.Memory()
+	if mem == nil {
+		return ""
+	}
+	buf, ok := mem.Read(ptr, length)
+	if !ok {
+		return ""
+	}
+	return string(buf)
+}
+
+func jitAllocBytes(ctx context.Context, mod api.Module, data []byte) (uint32, uint32) {
+	if len(data) == 0 {
+		return 0, 0
+	}
+	allocFn := mod.ExportedFunction("ease_alloc")
+	res, err := allocFn.Call(ctx, uint64(len(data)))
+	if err != nil || len(res) == 0 {
+		return 0, 0
+	}
+	ptr := uint32(res[0])
+	_ = mod.Memory().Write(ptr, data)
+	return ptr, uint32(len(data))
+}
+
+func jitReadF32(b []byte, off int) float64 {
+	return float64(math.Float32frombits(binary.LittleEndian.Uint32(b[off : off+4])))
+}
+
+func jitReadF64(b []byte, off int) float64 {
+	return math.Float64frombits(binary.LittleEndian.Uint64(b[off : off+8]))
+}
+
+func jitReadU32(b []byte, off int) uint32 {
+	return binary.LittleEndian.Uint32(b[off : off+4])
+}
+
+func (s *wasmJITState) hostOpenScreen(_ context.Context, mod api.Module, w, h float64, titlePtr, titleLen uint32, fps float64, cursorLocked uint32) {
+	s.targetFPS = fps
+	if s.headlessFrames > 0 || s.win != nil {
+		return
+	}
+	title := jitReadStr(mod, titlePtr, titleLen)
+	s.win = desktop.OpenWindow(desktop.WindowConfig{
+		Width:        max(1, int(math.Round(w))),
+		Height:       max(1, int(math.Round(h))),
+		Title:        title,
+		TargetFPS:    fps,
+		CursorLocked: cursorLocked != 0,
+	})
+	if s.win != nil {
+		if icons, err := loadWindowIcons(); err == nil {
+			s.win.SetIcons(icons)
+		}
+		s.gl = s.win.GL()
+	}
+}
+
+func (s *wasmJITState) hostClearScreen(_ context.Context, mod api.Module, bgPtr, bgLen uint32) {
+	if s.gl == nil {
+		return
+	}
+	col := parseColor(jitReadStr(mod, bgPtr, bgLen))
+	s.gl.Clear(toDesktopRGBA(col))
+	s.ovVerts = s.ovVerts[:0]
+	s.fontVerts = s.fontVerts[:0]
+	s.dirty = true
+}
+
+func (s *wasmJITState) hostBlitGrid(_ context.Context, mod api.Module, dataPtr, width, height uint32) {
+	if s.gl == nil || width == 0 || height == 0 {
+		return
+	}
+	mem := mod.Memory()
+	w, h := int(width), int(height)
+	if mem == nil || w > maxCanvasPixels/h {
+		return
+	}
+	raw, ok := mem.Read(dataPtr, uint32(w*h*8))
+	if !ok {
+		return
+	}
+	total := w * h
+	if len(s.blitRGBA) != total*4 {
+		s.blitRGBA = make([]byte, total*4)
+	}
+	desktop.UnpackBlitRGBA(raw, s.blitRGBA, total)
+	s.gl.BlitRGBA(s.blitRGBA, w, h)
+	s.dirty = true
+}
+
+func (s *wasmJITState) hostRasterMesh(_ context.Context, mod api.Module, ptr, length uint32) {
+	if s.gl == nil || length < 36 {
+		return
+	}
+	buf, ok := mod.Memory().Read(ptr, length)
+	if !ok || len(buf) < 36 {
+		return
+	}
+	fov := jitReadF32(buf, 24)
+	if fov <= 1 || fov >= 179 {
+		fov = 70
+	}
+	triCount := int(jitReadU32(buf, 28))
+	lightCount := min(int(jitReadU32(buf, 32)), 16)
+	if triCount < 0 || lightCount < 0 || 36+triCount*44+lightCount*24 > len(buf) {
+		return
+	}
+
+	tris := make([]desktop.Mesh3DTri, triCount)
+	off := 36
+	for i := range triCount {
+		c := parseColor(jitReadStr(mod, jitReadU32(buf, off+36), jitReadU32(buf, off+40)))
+		tris[i] = desktop.Mesh3DTri{
+			A:     desktop.Vec3{X: jitReadF32(buf, off), Y: jitReadF32(buf, off+4), Z: jitReadF32(buf, off+8)},
+			B:     desktop.Vec3{X: jitReadF32(buf, off+12), Y: jitReadF32(buf, off+16), Z: jitReadF32(buf, off+20)},
+			C:     desktop.Vec3{X: jitReadF32(buf, off+24), Y: jitReadF32(buf, off+28), Z: jitReadF32(buf, off+32)},
+			Color: toDesktopRGBA(c),
+		}
+		off += 44
+	}
+	lights := make([]desktop.Mesh3DLight, lightCount)
+	for i := range lightCount {
+		c := parseColor(jitReadStr(mod, jitReadU32(buf, off+16), jitReadU32(buf, off+20)))
+		lights[i] = desktop.Mesh3DLight{
+			Pos:       desktop.Vec3{X: jitReadF32(buf, off), Y: jitReadF32(buf, off+4), Z: jitReadF32(buf, off+8)},
+			R:         float64(c.R) / 255.0,
+			G:         float64(c.G) / 255.0,
+			B:         float64(c.B) / 255.0,
+			Intensity: jitReadF32(buf, off+12),
+		}
+		off += 24
+	}
+	cam := desktop.Camera3D{
+		Pos:    desktop.Vec3{X: jitReadF32(buf, 0), Y: jitReadF32(buf, 4), Z: jitReadF32(buf, 8)},
+		Yaw:    jitReadF32(buf, 12),
+		Pitch:  jitReadF32(buf, 16),
+		Roll:   jitReadF32(buf, 20),
+		FOVDeg: fov,
+	}
+	s.gl.RasterTriangles(tris, lights, cam)
+	s.dirty = true
+}
+
+func (s *wasmJITState) enqueueShapeOp(mod api.Module, buf []byte, off int) int {
+	if off >= len(buf) {
+		return len(buf)
+	}
+	op := buf[off]
+	off++
+	switch op {
+	case 1: // circle
+		if off+41 > len(buf) {
+			return len(buf)
+		}
+		col := toDesktopRGBA(parseColor(jitReadStr(mod, jitReadU32(buf, off+33), jitReadU32(buf, off+37))))
+		s.ovVerts = desktop.AppendOverlayCircle(s.ovVerts, float32(jitReadF64(buf, off)), float32(jitReadF64(buf, off+8)), float32(jitReadF64(buf, off+16)), buf[off+32] != 0, float32(jitReadF64(buf, off+24)), col)
+		return off + 41
+	case 2: // box
+		if off+49 > len(buf) {
+			return len(buf)
+		}
+		col := toDesktopRGBA(parseColor(jitReadStr(mod, jitReadU32(buf, off+41), jitReadU32(buf, off+45))))
+		s.ovVerts = desktop.AppendOverlayBox(s.ovVerts, float32(jitReadF64(buf, off)), float32(jitReadF64(buf, off+8)), float32(jitReadF64(buf, off+16)), float32(jitReadF64(buf, off+24)), buf[off+40] != 0, float32(jitReadF64(buf, off+32)), col)
+		return off + 49
+	case 3: // line
+		if off+48 > len(buf) {
+			return len(buf)
+		}
+		col := toDesktopRGBA(parseColor(jitReadStr(mod, jitReadU32(buf, off+40), jitReadU32(buf, off+44))))
+		s.ovVerts = desktop.AppendOverlayLine(s.ovVerts, float32(jitReadF64(buf, off)), float32(jitReadF64(buf, off+8)), float32(jitReadF64(buf, off+16)), float32(jitReadF64(buf, off+24)), float32(jitReadF64(buf, off+32)), col)
+		return off + 48
+	case 4: // triangle
+		if off+65 > len(buf) {
+			return len(buf)
+		}
+		col := toDesktopRGBA(parseColor(jitReadStr(mod, jitReadU32(buf, off+57), jitReadU32(buf, off+61))))
+		s.ovVerts = desktop.AppendOverlayTriangle(s.ovVerts, float32(jitReadF64(buf, off)), float32(jitReadF64(buf, off+8)), float32(jitReadF64(buf, off+16)), float32(jitReadF64(buf, off+24)), float32(jitReadF64(buf, off+32)), float32(jitReadF64(buf, off+40)), buf[off+56] != 0, float32(jitReadF64(buf, off+48)), col)
+		return off + 65
+	case 5: // label
+		if off+40 > len(buf) {
+			return len(buf)
+		}
+		text := jitReadStr(mod, jitReadU32(buf, off+24), jitReadU32(buf, off+28))
+		col := toDesktopRGBA(parseColor(jitReadStr(mod, jitReadU32(buf, off+32), jitReadU32(buf, off+36))))
+		s.fontVerts = desktop.AppendFontLabel(s.fontVerts, s.gl.FontUVs(), jitReadF64(buf, off), jitReadF64(buf, off+8), jitReadF64(buf, off+16), text, col)
+		return off + 40
+	default:
+		return len(buf)
+	}
+}
+
+func (s *wasmJITState) hostDrawShape(_ context.Context, mod api.Module, ptr, length uint32) {
+	if s.gl == nil {
+		return
+	}
+	buf, ok := mod.Memory().Read(ptr, length)
+	if !ok {
+		return
+	}
+	s.enqueueShapeOp(mod, buf, 0)
+	s.dirty = true
+}
+
+func (s *wasmJITState) hostPresentScene(_ context.Context, mod api.Module, ptr, length uint32) {
+	if s.gl == nil || length < 12 {
+		return
+	}
+	buf, ok := mod.Memory().Read(ptr, length)
+	if !ok || len(buf) < 12 {
+		return
+	}
+	s.gl.Clear(toDesktopRGBA(parseColor(jitReadStr(mod, jitReadU32(buf, 0), jitReadU32(buf, 4)))))
+	s.ovVerts = s.ovVerts[:0]
+	s.fontVerts = s.fontVerts[:0]
+	count := int(jitReadU32(buf, 8))
+	off := 12
+	for range count {
+		off = s.enqueueShapeOp(mod, buf, off)
+	}
+	s.flushIfDirty()
+}
+
+func (s *wasmJITState) flushIfDirty() {
+	if s.gl != nil && s.dirty {
+		s.gl.SetOverlayVerts(s.ovVerts)
+		s.gl.SetFontVerts(s.fontVerts)
+		s.gl.FlushAndSwap()
+		s.ovVerts = s.ovVerts[:0]
+		s.fontVerts = s.fontVerts[:0]
+		s.dirty = false
+	}
+}
+
+func (s *wasmJITState) hostPollEvent(ctx context.Context, mod api.Module, outPtr uint32) uint32 {
+	s.flushIfDirty()
+	mem := mod.Memory()
+	if mem == nil {
+		return 0
+	}
+	if s.headlessFrames > 0 {
+		s.frameCount++
+		kind := byte(0)
+		if s.frameCount >= s.headlessFrames {
+			kind = 1
+		}
+		_ = mem.WriteByte(outPtr, kind)
+		_ = mem.WriteByte(outPtr+1, 0)
+		mem.WriteUint64Le(outPtr+8, 0)
+		mem.WriteUint64Le(outPtr+16, 0)
+		mem.WriteUint32Le(outPtr+24, 0)
+		mem.WriteUint32Le(outPtr+28, 0)
+		if kind == 1 {
+			return 1
+		}
+		return 0
+	}
+
+	if s.win == nil {
+		_ = mem.WriteByte(outPtr, 1)
+		return 1
+	}
+	s.win.PumpEvents()
+	s.events = append(s.events, s.win.DrainEvents()...)
+	snap := s.win.Snapshot()
+	mx, my := float64(snap.MouseX), float64(snap.MouseY)
+	md := byte(snap.MouseDown)
+
+	if len(s.events) == 0 {
+		kind := byte(0)
+		if snap.Status == "closed" {
+			kind = 1
+		}
+		_ = mem.WriteByte(outPtr, kind)
+		_ = mem.WriteByte(outPtr+1, md)
+		mem.WriteUint64Le(outPtr+8, math.Float64bits(mx))
+		mem.WriteUint64Le(outPtr+16, math.Float64bits(my))
+		return 0
+	}
+
+	ev := s.events[0]
+	s.events = s.events[1:]
+	var k byte
+	switch ev.Kind {
+	case "close":
+		k = 1
+	case "key", "key_down":
+		k = 2
+	case "click", "mouse_down":
+		k = 3
+		mx, my = float64(ev.X), float64(ev.Y)
+	case "move":
+		k = 4
+		mx, my = float64(ev.X), float64(ev.Y)
+	case "wheel":
+		k = 5
+	}
+	_ = mem.WriteByte(outPtr, k)
+	_ = mem.WriteByte(outPtr+1, md)
+	mem.WriteUint64Le(outPtr+8, math.Float64bits(mx))
+	mem.WriteUint64Le(outPtr+16, math.Float64bits(my))
+	if ev.Key != "" {
+		kp, kl := jitAllocBytes(ctx, mod, []byte(ev.Key))
+		mem.WriteUint32Le(outPtr+24, kp)
+		mem.WriteUint32Le(outPtr+28, kl)
+	} else {
+		mem.WriteUint32Le(outPtr+24, 0)
+		mem.WriteUint32Le(outPtr+28, 0)
+	}
+	return 1
+}
+
+func (s *wasmJITState) hostPollKeys(ctx context.Context, mod api.Module, outPtr, maxKeys uint32) uint32 {
+	if s.win == nil || s.headlessFrames > 0 {
+		return 0
+	}
+	snap := s.win.Snapshot()
+	keys := snap.Keys
+	if maxKeys > 0 && len(keys) > int(maxKeys) {
+		keys = keys[:maxKeys]
+	}
+	mem := mod.Memory()
+	for i, k := range keys {
+		kp, kl := jitAllocBytes(ctx, mod, []byte(k))
+		base := outPtr + uint32(i)*8
+		mem.WriteUint32Le(base, kp)
+		mem.WriteUint32Le(base+4, kl)
+	}
+	return uint32(len(keys))
+}
+
+func (s *wasmJITState) startBGMPlayback(p desktop.PCMPlayer, pcm []byte) {
+	s.closeAudio()
+	stopCh := make(chan struct{})
+	s.bgmMu.Lock()
+	s.bgmPlayer = p
+	s.bgmStop = stopCh
+	s.bgmMu.Unlock()
+	p.Play()
+	go func() {
+		ticker := time.NewTicker(20 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-stopCh:
+				return
+			case <-ticker.C:
+				if p.IsPlaying() {
+					continue
+				}
+				nextP, nErr := desktop.NewPCMPlayer(pcm)
+				if nErr != nil {
+					return
+				}
+				_ = p.Close()
+				p = nextP
+				s.bgmMu.Lock()
+				s.bgmPlayer = p
+				s.bgmMu.Unlock()
+				p.Play()
+			}
+		}
+	}()
+}
+
+func (s *wasmJITState) hostPlayMelody(_ context.Context, mod api.Module, notesListPtr uint32, bpm float64, wavePtr, waveLen uint32, volume float64, isForever uint32) {
+	if s.headlessFrames > 0 || notesListPtr == 0 {
+		return
+	}
+	mem := mod.Memory()
+	dataPtr, ok1 := mem.ReadUint32Le(notesListPtr)
+	length, ok2 := mem.ReadUint32Le(notesListPtr + 4)
+	if !ok1 || !ok2 {
+		return
+	}
+	notes := make([]synthNote, 0, length)
+	for i := range length {
+		packed, ok := mem.ReadUint64Le(dataPtr + i*8)
+		if !ok {
+			continue
+		}
+		tok := jitReadStr(mod, uint32(packed>>32), uint32(packed))
+		if n, err := parseNoteToken(tok); err == nil {
+			notes = append(notes, n)
+		}
+	}
+	if len(notes) == 0 || bpm <= 0 {
+		return
+	}
+	wave := jitReadStr(mod, wavePtr, waveLen)
+	if wave == "" {
+		wave = "triangle"
+	}
+	pcm := renderMelodyPCM(&synthMelody{
+		Notes:  notes,
+		BPM:    bpm,
+		Wave:   wave,
+		Volume: max(0, min(100, volume)),
+	})
+	if len(pcm) == 0 {
+		return
+	}
+	p, err := desktop.NewPCMPlayer(pcm)
+	if err != nil {
+		return
+	}
+	if isForever != 0 {
+		s.startBGMPlayback(p, pcm)
+		return
+	}
+	p.Play()
+	go func() {
+		ticker := time.NewTicker(20 * time.Millisecond)
+		defer ticker.Stop()
+		for range ticker.C {
+			if !p.IsPlaying() {
+				_ = p.Close()
+				return
+			}
+		}
+	}()
+}
+
+func (s *wasmJITState) registerEnv(rt wazero.Runtime) error {
+	_, err := rt.NewHostModuleBuilder("env").
+		NewFunctionBuilder().WithFunc(func(_ context.Context, m api.Module, p, l uint32) {
+		fmt.Fprintln(s.out, jitReadStr(m, p, l))
+	}).Export("log").
+		NewFunctionBuilder().WithFunc(func(_ context.Context, m api.Module, p, l uint32) {
+		s.exited = true
+		s.exitCode = 1
+		s.exitMsg = jitReadStr(m, p, l)
+		_ = m.CloseWithExitCode(s.ctx, 1)
+	}).Export("panic").
+		NewFunctionBuilder().WithFunc(func(_ context.Context, m api.Module, v float64, buf, capN uint32) uint32 {
+		str := strconv.FormatFloat(v, 'f', -1, 64)
+		if v == 0 {
+			str = "0"
+		}
+		b := []byte(str)
+		if uint32(len(b)) > capN {
+			b = b[:capN]
+		}
+		_ = m.Memory().Write(buf, b)
+		return uint32(len(b))
+	}).Export("f64_to_text").
+		NewFunctionBuilder().WithFunc(s.hostOpenScreen).Export("open_screen").
+		NewFunctionBuilder().WithFunc(s.hostPresentScene).Export("present_scene").
+		NewFunctionBuilder().WithFunc(s.hostClearScreen).Export("clear_screen").
+		NewFunctionBuilder().WithFunc(s.hostDrawShape).Export("draw_shape").
+		NewFunctionBuilder().WithFunc(s.hostBlitGrid).Export("blit_grid").
+		NewFunctionBuilder().WithFunc(s.hostRasterMesh).Export("raster_mesh").
+		NewFunctionBuilder().WithFunc(s.hostPollEvent).Export("poll_event").
+		NewFunctionBuilder().WithFunc(s.hostPollKeys).Export("poll_keys").
+		NewFunctionBuilder().WithFunc(func(lo, hi int64) int64 {
+		if hi < lo {
+			lo, hi = hi, lo
+		}
+		if lo == hi {
+			return lo
+		}
+		return lo + int64(rand.Uint64N(uint64(hi-lo)+1))
+	}).Export("random_int").
+		NewFunctionBuilder().WithFunc(s.hostPlayMelody).Export("play_melody").
+		NewFunctionBuilder().WithFunc(s.closeAudio).Export("stop_melody").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32) uint64 { return 0 }).Export("ask").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32, uint32, uint32) uint64 { return 0 }).Export("load_file").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32, uint64, uint32) {}).Export("save_file").
+		NewFunctionBuilder().WithFunc(func() uint32 { return 0 }).Export("sys_args").
+		NewFunctionBuilder().WithFunc(func() uint32 { return 0 }).Export("sys_env").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32) {}).Export("sys_run").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32) {}).Export("sys_remove").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32, uint32) {}).Export("sys_stat").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32) uint32 { return 0 }).Export("sys_list").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32) {}).Export("sys_mkdir").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32, uint32, uint32) {}).Export("sys_move").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32, uint32, uint32) {}).Export("sys_copy").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32, uint32, uint32) {}).Export("sys_append").
+		NewFunctionBuilder().WithFunc(func() uint64 { return 0 }).Export("sys_cwd").
+		NewFunctionBuilder().WithFunc(func(ms float64) { time.Sleep(time.Duration(ms * float64(time.Millisecond))) }).Export("sys_sleep").
+		NewFunctionBuilder().WithFunc(func(c float64) { s.exited = true; s.exitCode = int(c) }).Export("sys_exit_code").
+		NewFunctionBuilder().WithFunc(func(_ context.Context, m api.Module, p, l uint32) {
+		s.exited = true
+		s.exitMsg = strings.TrimSpace(jitReadStr(m, p, l))
+	}).Export("sys_exit_msg").
+		NewFunctionBuilder().WithFunc(func() int64 { return time.Now().UnixMilli() }).Export("sys_now").
+		NewFunctionBuilder().WithFunc(func() float64 { return float64(time.Since(s.startMono).Microseconds()) / 1000.0 }).Export("sys_clock").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32, uint32, uint32, uint32) {}).Export("step_begin").
+		NewFunctionBuilder().WithFunc(func() {}).Export("step_end").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32, uint32, uint32, uint32, uint32, uint32) {}).Export("step_fail").
+		Instantiate(s.ctx)
+	return err
+}
+
+func runWasmBytesDesktop(wasmBytes []byte, out, errOut io.Writer, headlessFrames int) (int, error) {
+	ctx := context.Background()
+	rt := wazero.NewRuntimeWithConfig(ctx, wazero.NewRuntimeConfigCompiler().WithMemoryLimitPages(wasmRunMaxMemoryPages))
+	defer func() { _ = rt.Close(ctx) }()
+
+	s := &wasmJITState{
+		ctx:            ctx,
+		out:            out,
+		errOut:         errOut,
+		headlessFrames: headlessFrames,
+		startMono:      time.Now(),
+	}
+	defer func() {
+		s.closeAudio()
+		if s.win != nil {
+			s.win.Close()
+		}
+	}()
+
+	if err := s.registerEnv(rt); err != nil {
+		return 1, err
+	}
+	mod, err := rt.Instantiate(ctx, wasmBytes)
+	if err != nil {
+		if s.exited {
+			return s.exitCode, nil
+		}
+		return 1, err
+	}
+	initFn := mod.ExportedFunction("ease_init")
+	if initFn == nil {
+		return 1, fmt.Errorf("compiled wasm module missing ease_init")
+	}
+	res, err := initFn.Call(ctx)
+	if err != nil {
+		if s.exited {
+			if s.exitMsg != "" {
+				fmt.Fprintln(errOut, s.exitMsg)
+			}
+			return s.exitCode, nil
+		}
+		return 1, err
+	}
+	if len(res) == 0 || res[0] == 0 {
+		return 0, nil
+	}
+	stepFn := mod.ExportedFunction("ease_step")
+	for stepFn != nil {
+		frameStart := time.Now()
+		if s.win != nil {
+			s.win.PumpEvents()
+		}
+		sRes, sErr := stepFn.Call(ctx)
+		if sErr != nil {
+			if s.exited {
+				return s.exitCode, nil
+			}
+			return 1, sErr
+		}
+		if s.exited {
+			return s.exitCode, nil
+		}
+		s.flushIfDirty()
+		if len(sRes) == 0 || sRes[0] == 0 {
+			break
+		}
+		if s.headlessFrames == 0 && s.targetFPS > 0 {
+			frameDur := time.Duration(float64(time.Second) / s.targetFPS)
+			if elapsed := time.Since(frameStart); elapsed < frameDur {
+				time.Sleep(frameDur - elapsed)
+			}
+		}
+	}
+	return 0, nil
+}

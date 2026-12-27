@@ -271,3 +271,83 @@ func TestCanvasResizeClampsAndHostAskLimits(t *testing.T) {
 		t.Fatalf("expected errAskLineTooLong, got %v", err)
 	}
 }
+
+func TestCanvasBlitGridAndRasterMesh(t *testing.T) {
+	// 1. BlitGrid: 2x2 packed RGB scaled to 8x8 with top-down orientation and NaN safety
+	c := NewCanvas(8, 8)
+	c.Clear(rgba{0, 0, 0, 255})
+	raw := make([]byte, 4*8)
+	vals := [4]float64{
+		float64(0xff0000), // top-left: red
+		float64(0x00ff00), // top-right: green
+		float64(0x0000ff), // bottom-left: blue
+		math.NaN(),        // bottom-right: treated as black (0,0,0)
+	}
+	for i, v := range vals {
+		binary.LittleEndian.PutUint64(raw[i*8:i*8+8], math.Float64bits(v))
+	}
+	c.BlitGrid(raw, 2, 2)
+	tl := c.pixelAt(0, 0)
+	tr := c.pixelAt(7, 0)
+	bl := c.pixelAt(0, 7)
+	br := c.pixelAt(7, 7)
+	if tl.R < 200 || tl.G > 40 || tl.B > 40 {
+		t.Fatalf("expected red top-left after BlitGrid, got %+v", tl)
+	}
+	if tr.G < 200 || tr.R > 40 || tr.B > 40 {
+		t.Fatalf("expected green top-right after BlitGrid, got %+v", tr)
+	}
+	if bl.B < 200 || bl.R > 40 || bl.G > 40 {
+		t.Fatalf("expected blue bottom-left after BlitGrid, got %+v", bl)
+	}
+	if br.R > 40 || br.G > 40 || br.B > 40 {
+		t.Fatalf("expected black bottom-right (NaN) after BlitGrid, got %+v", br)
+	}
+
+	// Short buffer must be a safe no-op
+	c.BlitGrid(raw[:8], 2, 2)
+
+	// 2. RasterMesh: centered lit triangle in front of camera (+Z)
+	c2 := NewCanvas(64, 48)
+	c2.Clear(rgba{10, 14, 24, 255})
+	buf := make([]byte, 36+44+24)
+	putF32 := func(off int, v float32) {
+		binary.LittleEndian.PutUint32(buf[off:off+4], math.Float32bits(v))
+	}
+	// Camera at origin looking +Z, fov 70
+	putF32(24, 70)
+	binary.LittleEndian.PutUint32(buf[28:32], 1) // triCount
+	binary.LittleEndian.PutUint32(buf[32:36], 1) // lightCount
+	// Triangle spanning center at z=3
+	putF32(36, -2)
+	putF32(40, -2)
+	putF32(44, 3)
+	putF32(48, 2)
+	putF32(52, -2)
+	putF32(56, 3)
+	putF32(60, 0)
+	putF32(64, 2)
+	putF32(68, 3)
+	binary.LittleEndian.PutUint32(buf[72:76], 1) // color tag "1"
+	binary.LittleEndian.PutUint32(buf[76:80], 1)
+	// Point light in front of triangle
+	putF32(80, 0)
+	putF32(84, 0)
+	putF32(88, 1)
+	putF32(92, 1.5)
+	binary.LittleEndian.PutUint32(buf[96:100], 2) // color tag "2"
+	binary.LittleEndian.PutUint32(buf[100:104], 1)
+
+	c2.RasterMesh(buf, func(ptr, _ uint32) string {
+		if ptr == 1 {
+			return "#00ff88"
+		}
+		return "#ffffff"
+	})
+	mid := c2.pixelAt(32, 24)
+	if mid.G <= 50 {
+		t.Fatalf("expected lit green center pixel from RasterMesh, got %+v", mid)
+	}
+	// Bounds-safe short buffer
+	c2.RasterMesh(buf[:16], func(_, _ uint32) string { return "#ffffff" })
+}

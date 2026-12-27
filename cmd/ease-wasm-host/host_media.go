@@ -49,12 +49,20 @@ func (s *hostState) hostPanic(_ context.Context, mod api.Module, ptr, length uin
 	s.panicHost(readWasmString(mod, ptr, length))
 }
 
-func (s *hostState) hostOpenScreen(_ context.Context, mod api.Module, w, h float64, titlePtr, titleLen uint32, fps float64) {
+func (s *hostState) hostOpenScreen(_ context.Context, mod api.Module, w, h float64, titlePtr, titleLen uint32, fps float64, cursorLocked uint32) {
 	if err := s.policy.checkMedia("screen:open"); err != nil {
 		s.panicHost(err.Error())
 		return
 	}
-	s.host.OpenScreen(int(math.Round(w)), int(math.Round(h)), readWasmString(mod, titlePtr, titleLen), fps, s.canvas)
+	s.host.OpenScreen(int(math.Round(w)), int(math.Round(h)), readWasmString(mod, titlePtr, titleLen), fps, cursorLocked != 0, s.canvas)
+}
+
+type gpuScreenHost interface {
+	GPUClear(col rgba) bool
+	GPUBlitGrid(raw []byte, w, h int) bool
+	GPURasterMesh(buf []byte, readStr func(ptr, length uint32) string) bool
+	GPUDrawShape(buf []byte, readStr func(ptr, length uint32) string) bool
+	GPUPresentScene(buf []byte, readStr func(ptr, length uint32) string) bool
 }
 
 func (s *hostState) hostPresentScene(_ context.Context, mod api.Module, ptr, length uint32) {
@@ -66,14 +74,20 @@ func (s *hostState) hostPresentScene(_ context.Context, mod api.Module, ptr, len
 	if !ok {
 		return
 	}
-	_ = s.canvas.PresentScene(buf, func(p, l uint32) string {
-		return readWasmString(mod, p, l)
-	})
+	readStr := func(p, l uint32) string { return readWasmString(mod, p, l) }
+	if gpu, ok := s.host.(gpuScreenHost); ok && gpu.GPUPresentScene(buf, readStr) {
+		return
+	}
+	_ = s.canvas.PresentScene(buf, readStr)
 	s.host.PresentIfDirty(s.canvas)
 }
 
 func (s *hostState) hostClearScreen(_ context.Context, mod api.Module, bgPtr, bgLen uint32) {
-	s.canvas.Clear(resolveColor(readWasmString(mod, bgPtr, bgLen)))
+	col := resolveColor(readWasmString(mod, bgPtr, bgLen))
+	if gpu, ok := s.host.(gpuScreenHost); ok && gpu.GPUClear(col) {
+		return
+	}
+	s.canvas.Clear(col)
 }
 
 func (s *hostState) hostDrawShape(_ context.Context, mod api.Module, ptr, length uint32) {
@@ -85,9 +99,51 @@ func (s *hostState) hostDrawShape(_ context.Context, mod api.Module, ptr, length
 	if !ok {
 		return
 	}
-	_ = s.canvas.DrawShape(buf, func(p, l uint32) string {
-		return readWasmString(mod, p, l)
-	})
+	readStr := func(p, l uint32) string { return readWasmString(mod, p, l) }
+	if gpu, ok := s.host.(gpuScreenHost); ok && gpu.GPUDrawShape(buf, readStr) {
+		return
+	}
+	_ = s.canvas.DrawShape(buf, readStr)
+}
+
+func (s *hostState) hostBlitGrid(_ context.Context, mod api.Module, dataPtr, width, height uint32) {
+	mem := mod.Memory()
+	if mem == nil || width == 0 || height == 0 {
+		return
+	}
+	w, h := int(width), int(height)
+	if w > maxCanvasPixels/h {
+		return
+	}
+	byteLen := uint32(w * h * 8)
+	raw, ok := mem.Read(dataPtr, byteLen)
+	if !ok {
+		return
+	}
+	if gpu, ok := s.host.(gpuScreenHost); ok && gpu.GPUBlitGrid(raw, w, h) {
+		return
+	}
+	s.canvas.BlitGrid(raw, w, h)
+}
+
+func (s *hostState) hostRasterMesh(_ context.Context, mod api.Module, ptr, length uint32) {
+	mem := mod.Memory()
+	if mem == nil {
+		return
+	}
+	buf, ok := mem.Read(ptr, length)
+	if !ok {
+		return
+	}
+	readStr := func(p, l uint32) string { return readWasmString(mod, p, l) }
+	if gpu, ok := s.host.(gpuScreenHost); ok && gpu.GPURasterMesh(buf, readStr) {
+		return
+	}
+	s.canvas.RasterMesh(buf, readStr)
+}
+
+type mouseStateHost interface {
+	MouseState() (x, y float64, down bool)
 }
 
 func (s *hostState) hostPollEvent(ctx context.Context, mod api.Module, outPtr uint32) uint32 {
@@ -97,14 +153,30 @@ func (s *hostState) hostPollEvent(ctx context.Context, mod api.Module, outPtr ui
 	if mem == nil {
 		return 0
 	}
+	var mx, my float64
+	var mDown byte
+	if ms, ok := s.host.(mouseStateHost); ok {
+		var down bool
+		mx, my, down = ms.MouseState()
+		if down {
+			mDown = 1
+		}
+	}
 	ev, ok := s.host.PollEvent()
 	if !ok {
 		_ = mem.WriteByte(outPtr, 0)
+		_ = mem.WriteByte(outPtr+1, mDown)
+		mem.WriteUint64Le(outPtr+8, math.Float64bits(mx))
+		mem.WriteUint64Le(outPtr+16, math.Float64bits(my))
 		return 0
 	}
 	_ = mem.WriteByte(outPtr, ev.kind)
-	mem.WriteUint64Le(outPtr+8, math.Float64bits(ev.x))
-	mem.WriteUint64Le(outPtr+16, math.Float64bits(ev.y))
+	_ = mem.WriteByte(outPtr+1, mDown)
+	if ev.kind == 3 || ev.kind == 4 {
+		mx, my = ev.x, ev.y
+	}
+	mem.WriteUint64Le(outPtr+8, math.Float64bits(mx))
+	mem.WriteUint64Le(outPtr+16, math.Float64bits(my))
 	if ev.key != "" {
 		kPtr, kLen := allocBytes(ctx, mod, []byte(ev.key))
 		mem.WriteUint32Le(outPtr+24, kPtr)

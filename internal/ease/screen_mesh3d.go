@@ -2,6 +2,8 @@ package ease
 
 import (
 	"math"
+
+	"ease-lang/internal/desktop"
 )
 
 // Generic pure-math 3D triangle rasterizer with per-pixel Z-buffer and point lighting.
@@ -176,6 +178,64 @@ func rasterizeClippedTri(pix []byte, zbuf []float64, fbW, fbH int, focal float64
 	}
 }
 
+func buildDesktopMesh3D(meshRec, camRec *RecordValue) *screenMesh3D {
+	camPos := readMeshVec3(camRec, "position")
+	yaw, _ := camRec.Fields["yaw"].(float64)
+	pitch, _ := camRec.Fields["pitch"].(float64)
+	roll, _ := camRec.Fields["roll"].(float64)
+	fovDeg, ok := camRec.Fields["fov"].(float64)
+	if !ok || fovDeg <= 1 || fovDeg >= 179 {
+		fovDeg = 70
+	}
+	lights := readMeshLights(meshRec)
+	dLights := make([]desktop.Mesh3DLight, len(lights))
+	for i, l := range lights {
+		dLights[i] = desktop.Mesh3DLight{
+			Pos:       desktop.Vec3{X: l.pos.x, Y: l.pos.y, Z: l.pos.z},
+			R:         l.r,
+			G:         l.g,
+			B:         l.b,
+			Intensity: l.intensity,
+		}
+	}
+	var dTris []desktop.Mesh3DTri
+	if tv, ok := meshRec.Fields["triangles"].(*SequenceValue); ok {
+		dTris = make([]desktop.Mesh3DTri, 0, tv.Len())
+		tv.ForEach(func(_ int, item Value) bool {
+			tr, ok := item.(*RecordValue)
+			if !ok {
+				return true
+			}
+			a := readMeshVec3(tr, "start")
+			b := readMeshVec3(tr, "middle")
+			c := readMeshVec3(tr, "finish")
+			col := desktop.RGBA{R: 217, G: 217, B: 217, A: 255}
+			if cs, ok := tr.Fields["color"].(string); ok {
+				clr := parseColor(cs)
+				col = desktop.RGBA{R: clr.R, G: clr.G, B: clr.B, A: clr.A}
+			}
+			dTris = append(dTris, desktop.Mesh3DTri{
+				A:     desktop.Vec3{X: a.x, Y: a.y, Z: a.z},
+				B:     desktop.Vec3{X: b.x, Y: b.y, Z: b.z},
+				C:     desktop.Vec3{X: c.x, Y: c.y, Z: c.z},
+				Color: col,
+			})
+			return true
+		})
+	}
+	return &screenMesh3D{
+		Tris:   dTris,
+		Lights: dLights,
+		Cam: desktop.Camera3D{
+			Pos:    desktop.Vec3{X: camPos.x, Y: camPos.y, Z: camPos.z},
+			Yaw:    yaw,
+			Pitch:  pitch,
+			Roll:   roll,
+			FOVDeg: fovDeg,
+		},
+	}
+}
+
 func (ev *Evaluator) execScreenRaster(args []Value, line, col int) error {
 	winRec, ok1 := args[0].(*RecordValue)
 	meshRec, ok2 := args[1].(*RecordValue)
@@ -184,6 +244,20 @@ func (ev *Evaluator) execScreenRaster(args []Value, line, col int) error {
 		return newError("RuntimeError", line, col, ev.source, "screen:raster requires (Screen, Mesh3D, Camera3D) records", "")
 	}
 	if ev.headlessScreen && ev.rt.runDebug == nil {
+		return nil
+	}
+
+	if !ev.headlessScreen && ev.rt.runDebug == nil {
+		ev.rt.screenMu.Lock()
+		if !ev.rt.hasPendingScene {
+			ev.rt.pendingScene = screenScene{Background: "#0a0e18"}
+			ev.rt.hasPendingScene = true
+		}
+		ev.rt.pendingScene.Mesh3D = buildDesktopMesh3D(meshRec, camRec)
+		if ev.rt.activeScreen == nil {
+			ev.rt.activeScreen = startScreenSession(parseScreenConfig(winRec), ev.rt.screenEvents)
+		}
+		ev.rt.screenMu.Unlock()
 		return nil
 	}
 

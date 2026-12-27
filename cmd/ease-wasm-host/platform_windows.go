@@ -37,6 +37,12 @@ var (
 	procReleaseDC          = user32.NewProc("ReleaseDC")
 	procSetWindowTextW     = user32.NewProc("SetWindowTextW")
 	procLoadCursorW        = user32.NewProc("LoadCursorW")
+	procShowCursor         = user32.NewProc("ShowCursor")
+	procSetCursor          = user32.NewProc("SetCursor")
+	procClipCursor         = user32.NewProc("ClipCursor")
+	procSetCursorPos       = user32.NewProc("SetCursorPos")
+	procGetClientRect      = user32.NewProc("GetClientRect")
+	procClientToScreen     = user32.NewProc("ClientToScreen")
 	procBeginPaint         = user32.NewProc("BeginPaint")
 	procEndPaint           = user32.NewProc("EndPaint")
 	procStretchDIBits      = gdi32.NewProc("StretchDIBits")
@@ -51,16 +57,19 @@ var (
 
 const (
 	wmDestroy     = 0x0002
+	wmSetFocus    = 0x0007
 	wmPaint       = 0x000F
 	wmClose       = 0x0010
 	wmKillFocus   = 0x0008
 	wmEraseBkgnd  = 0x0014
+	wmSetCursor   = 0x0020
 	wmKeyDown     = 0x0100
 	wmKeyUp       = 0x0101
 	wmSysKeyDown  = 0x0104
 	wmSysKeyUp    = 0x0105
 	wmMouseMove   = 0x0200
 	wmLButtonDown = 0x0201
+	wmLButtonUp   = 0x0202
 	wmMouseWheel  = 0x020A
 	wmMouseHWheel = 0x020E
 
@@ -75,6 +84,7 @@ const (
 	swShow       = 5
 	pmRemove     = 0x0001
 	idcArrow     = 32512
+	htClient     = 1
 	csOwnDC      = 0x0020
 	dibRGBColors = 0
 	srcCopy      = 0x00CC0020
@@ -238,11 +248,15 @@ func newNativePlatformHost() platformHost {
 }
 
 type windowsPlatformHost struct {
-	hwnd      uintptr
-	canvas    *Canvas
-	targetFps float64
-	opened    bool
-	osLocked  bool
+	hwnd           uintptr
+	gl             *glRenderer
+	canvas         *Canvas
+	targetFps      float64
+	opened         bool
+	osLocked       bool
+	cursorLocked   bool
+	cursorCaptured bool
+	cursorHidden   bool
 
 	evMu       sync.Mutex
 	events     []screenEvent
@@ -250,6 +264,7 @@ type windowsPlatformHost struct {
 	heldOrder  []string
 	lastMouseX float64
 	lastMouseY float64
+	mouseDown  bool
 
 	audioMu     sync.Mutex
 	hWaveOut    uintptr
@@ -351,7 +366,7 @@ func winWndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) (ret uintptr) 
 	case wmPaint:
 		var ps paintStruct
 		hdc, _, _ := procBeginPaint.Call(hwnd, uintptr(unsafe.Pointer(&ps)))
-		if hdc != 0 && h.canvas != nil {
+		if hdc != 0 && h.canvas != nil && h.gl == nil {
 			h.blitToDC(hdc, h.canvas)
 		}
 		_, _, _ = procEndPaint.Call(hwnd, uintptr(unsafe.Pointer(&ps)))
@@ -360,11 +375,28 @@ func winWndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) (ret uintptr) 
 		h.pushEvent(screenEvent{kind: 1})
 		return 0
 	case wmDestroy:
+		h.releaseCursorLock()
 		h.opened = false
 		return 0
-	case wmKillFocus:
-		h.clearHeldKeys()
+	case wmSetFocus:
+		if h.cursorLocked {
+			h.acquireCursorLock()
+		}
 		return 0
+	case wmKillFocus:
+		h.releaseCursorLock()
+		h.clearHeldKeys()
+		h.evMu.Lock()
+		h.mouseDown = false
+		h.evMu.Unlock()
+		return 0
+	case wmSetCursor:
+		if h.cursorLocked && h.cursorCaptured && (lParam&0xffff) == htClient {
+			_, _, _ = procSetCursor.Call(0)
+			return 1
+		}
+		ret, _, _ = procDefWindowProcW.Call(hwnd, uintptr(msg), wParam, lParam)
+		return ret
 	case wmKeyDown, wmSysKeyDown:
 		if mapped := mapWinKey(wParam); mapped != "" {
 			h.addHeldKey(mapped)
@@ -379,17 +411,60 @@ func winWndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) (ret uintptr) 
 		}
 		return 0
 	case wmLButtonDown:
+		if h.cursorLocked {
+			if !h.cursorCaptured {
+				h.acquireCursorLock()
+			}
+			h.evMu.Lock()
+			h.mouseDown = true
+			h.events = append(h.events, screenEvent{kind: 3, x: h.lastMouseX, y: h.lastMouseY})
+			h.evMu.Unlock()
+			return 0
+		}
 		x := float64(int16(lParam & 0xffff))
 		y := float64(int16((lParam >> 16) & 0xffff))
 		h.evMu.Lock()
 		h.lastMouseX = x
 		h.lastMouseY = y
+		h.mouseDown = true
 		h.events = append(h.events, screenEvent{kind: 3, x: x, y: y})
 		h.evMu.Unlock()
 		return 0
-	case wmMouseMove:
+	case wmLButtonUp:
+		if h.cursorLocked {
+			h.evMu.Lock()
+			h.mouseDown = false
+			h.evMu.Unlock()
+			return 0
+		}
 		x := float64(int16(lParam & 0xffff))
 		y := float64(int16((lParam >> 16) & 0xffff))
+		h.evMu.Lock()
+		h.lastMouseX = x
+		h.lastMouseY = y
+		h.mouseDown = false
+		h.evMu.Unlock()
+		return 0
+	case wmMouseMove:
+		ix := int32(int16(lParam & 0xffff))
+		iy := int32(int16((lParam >> 16) & 0xffff))
+		if h.cursorLocked && h.cursorCaptured {
+			if cx, cy, screenX, screenY, _, ok := clientCenter(hwnd); ok {
+				dx, dy, moved := lockedMouseDelta(ix, iy, cx, cy)
+				if !moved {
+					return 0
+				}
+				h.evMu.Lock()
+				h.lastMouseX += dx
+				h.lastMouseY += dy
+				h.events = append(h.events, screenEvent{kind: 4, x: h.lastMouseX, y: h.lastMouseY})
+				h.evMu.Unlock()
+				_, _, _ = procSetCursorPos.Call(uintptr(screenX), uintptr(screenY))
+				return 0
+			}
+		}
+		x := float64(ix)
+		y := float64(iy)
 		h.evMu.Lock()
 		h.lastMouseX = x
 		h.lastMouseY = y
@@ -443,7 +518,60 @@ func ensureWinClass() error {
 	return winClassErr
 }
 
-func (h *windowsPlatformHost) OpenScreen(width, height int, title string, targetFps float64, canvas *Canvas) {
+func clientCenter(hwnd uintptr) (cx, cy, screenX, screenY int32, screenRect rectWin, ok bool) {
+	var rc rectWin
+	r, _, _ := procGetClientRect.Call(hwnd, uintptr(unsafe.Pointer(&rc)))
+	if r == 0 || rc.right <= rc.left || rc.bottom <= rc.top {
+		return 0, 0, 0, 0, rectWin{}, false
+	}
+	cx = (rc.right - rc.left) / 2
+	cy = (rc.bottom - rc.top) / 2
+	tl := pointWin{x: rc.left, y: rc.top}
+	br := pointWin{x: rc.right, y: rc.bottom}
+	c := pointWin{x: cx, y: cy}
+	_, _, _ = procClientToScreen.Call(hwnd, uintptr(unsafe.Pointer(&tl)))
+	_, _, _ = procClientToScreen.Call(hwnd, uintptr(unsafe.Pointer(&br)))
+	_, _, _ = procClientToScreen.Call(hwnd, uintptr(unsafe.Pointer(&c)))
+	return cx, cy, c.x, c.y, rectWin{left: tl.x, top: tl.y, right: br.x, bottom: br.y}, true
+}
+
+func lockedMouseDelta(ix, iy, cx, cy int32) (dx, dy float64, moved bool) {
+	if ix == cx && iy == cy {
+		return 0, 0, false
+	}
+	return float64(ix - cx), float64(iy - cy), true
+}
+
+func (h *windowsPlatformHost) acquireCursorLock() {
+	if !h.cursorLocked || h.hwnd == 0 {
+		return
+	}
+	_, _, screenX, screenY, screenRect, ok := clientCenter(h.hwnd)
+	if !ok {
+		return
+	}
+	_, _, _ = procClipCursor.Call(uintptr(unsafe.Pointer(&screenRect)))
+	if !h.cursorHidden {
+		_, _, _ = procShowCursor.Call(0)
+		h.cursorHidden = true
+	}
+	_, _, _ = procSetCursor.Call(0)
+	h.cursorCaptured = true
+	_, _, _ = procSetCursorPos.Call(uintptr(screenX), uintptr(screenY))
+}
+
+func (h *windowsPlatformHost) releaseCursorLock() {
+	if h.cursorCaptured {
+		h.cursorCaptured = false
+		_, _, _ = procClipCursor.Call(0)
+	}
+	if h.cursorHidden {
+		_, _, _ = procShowCursor.Call(1)
+		h.cursorHidden = false
+	}
+}
+
+func (h *windowsPlatformHost) OpenScreen(width, height int, title string, targetFps float64, cursorLocked bool, canvas *Canvas) {
 	if width < 1 {
 		width = 1
 	}
@@ -458,6 +586,13 @@ func (h *windowsPlatformHost) OpenScreen(width, height int, title string, target
 		h.canvas.Resize(width, height)
 	}
 	h.targetFps = targetFps
+	h.cursorLocked = cursorLocked
+	if cursorLocked {
+		h.evMu.Lock()
+		h.lastMouseX = 1_000_000
+		h.lastMouseY = 1_000_000
+		h.evMu.Unlock()
+	}
 
 	if h.hwnd != 0 {
 		_, _, _ = procSetWindowTextW.Call(h.hwnd, uintptr(unsafe.Pointer(utf16Ptr(title))))
@@ -497,8 +632,13 @@ func (h *windowsPlatformHost) OpenScreen(width, height int, title string, target
 	}
 	h.hwnd = hwnd
 	h.opened = true
+	// Try hardware-accelerated OpenGL 3.3 Core; falls back seamlessly to CPU GDI if unavailable.
+	h.gl = newGLRenderer(hwnd, width, height)
 	_, _, _ = procShowWindow.Call(hwnd, swShow)
 	_, _, _ = procUpdateWindow.Call(hwnd)
+	if h.cursorLocked {
+		h.acquireCursorLock()
+	}
 }
 
 func (h *windowsPlatformHost) blitToDC(hdc uintptr, canvas *Canvas) {
@@ -526,6 +666,13 @@ func (h *windowsPlatformHost) blitToDC(hdc uintptr, canvas *Canvas) {
 }
 
 func (h *windowsPlatformHost) PresentIfDirty(canvas *Canvas) {
+	if h.gl != nil {
+		if canvas != nil && canvas.Dirty() {
+			h.gl.FlushAndSwap()
+			canvas.ClearDirty()
+		}
+		return
+	}
 	if canvas == nil || !canvas.Dirty() || h.hwnd == 0 {
 		return
 	}
@@ -535,6 +682,61 @@ func (h *windowsPlatformHost) PresentIfDirty(canvas *Canvas) {
 		_, _, _ = procReleaseDC.Call(h.hwnd, hdc)
 	}
 	canvas.ClearDirty()
+}
+
+func (h *windowsPlatformHost) GPUClear(col rgba) bool {
+	if h.gl == nil {
+		return false
+	}
+	h.gl.Clear(col)
+	if h.canvas != nil {
+		h.canvas.dirty = true
+	}
+	return true
+}
+
+func (h *windowsPlatformHost) GPUBlitGrid(raw []byte, w, ht int) bool {
+	if h.gl == nil {
+		return false
+	}
+	h.gl.BlitGrid(raw, w, ht)
+	if h.canvas != nil {
+		h.canvas.dirty = true
+	}
+	return true
+}
+
+func (h *windowsPlatformHost) GPURasterMesh(buf []byte, readStr func(ptr, length uint32) string) bool {
+	if h.gl == nil {
+		return false
+	}
+	h.gl.RasterMesh(buf, readStr)
+	if h.canvas != nil {
+		h.canvas.dirty = true
+	}
+	return true
+}
+
+func (h *windowsPlatformHost) GPUDrawShape(buf []byte, readStr func(ptr, length uint32) string) bool {
+	if h.gl == nil {
+		return false
+	}
+	h.gl.DrawShape(buf, readStr)
+	if h.canvas != nil {
+		h.canvas.dirty = true
+	}
+	return true
+}
+
+func (h *windowsPlatformHost) GPUPresentScene(buf []byte, readStr func(ptr, length uint32) string) bool {
+	if h.gl == nil {
+		return false
+	}
+	h.gl.PresentScene(buf, readStr)
+	if h.canvas != nil {
+		h.canvas.ClearDirty()
+	}
+	return true
 }
 
 func (h *windowsPlatformHost) PumpEvents() {
@@ -561,6 +763,12 @@ func (h *windowsPlatformHost) PollEvent() (screenEvent, bool) {
 	ev := h.events[0]
 	h.events = h.events[1:]
 	return ev, true
+}
+
+func (h *windowsPlatformHost) MouseState() (float64, float64, bool) {
+	h.evMu.Lock()
+	defer h.evMu.Unlock()
+	return h.lastMouseX, h.lastMouseY, h.mouseDown
 }
 
 func (h *windowsPlatformHost) PollKeys(maxKeys int) []string {
@@ -705,7 +913,12 @@ func (h *windowsPlatformHost) StopAudio() {
 }
 
 func (h *windowsPlatformHost) Close() {
+	h.releaseCursorLock()
 	h.StopAudio()
+	if h.gl != nil {
+		h.gl.Close()
+		h.gl = nil
+	}
 	if h.hwnd != 0 {
 		_, _, _ = procDestroyWindow.Call(h.hwnd)
 		h.hwnd = 0

@@ -235,6 +235,12 @@ const maxSteps = parseInt(process.argv[4], 10);
         const dv = new DataView(memory.buffer, ptr >>> 0, len >>> 0);
         draws.push({ op: dv.getUint8(0) });
       },
+      blit_grid(dataPtr, w, h) {
+        draws.push({ blit: true, w, h });
+      },
+      raster_mesh(bufPtr, bufLen) {
+        draws.push({ raster: true, bufLen });
+      },
       poll_event(bufPtr) {
         if (evIdx >= events.length) return 0;
         const ev = events[evIdx++];

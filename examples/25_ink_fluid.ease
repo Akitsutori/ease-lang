@@ -1,0 +1,345 @@
+# examples/25_ink_fluid.ease
+# Glossy Metaball Fluid Showcase: 100% Ease physics + gradient-normal 3D shading
+# rendered via `screen:blit` (WebGL2 bilinear scaling) + transparent 2D HUD overlay.
+#
+# Run in browser (WebGL2):
+#   ease build --target wasm examples/25_ink_fluid.ease
+# Run as standalone native desktop app:
+#   ease build --target wasm-exe examples/25_ink_fluid.ease
+#
+# Controls:
+#   - Hold mouse button: pull the liquid toward the cursor
+#   - Click / Move: splash and swirl the droplets
+#   - R: reset droplets
+#   - Escape / Close: exit
+
+import screen
+
+def GridW  = 480
+def GridH  = 270
+def WinW   = 960
+def WinH   = 540
+
+def Blob
+    x  = 0
+    y  = 0
+    vx = 0
+    vy = 0
+    r  = 1
+end
+
+to clamp01 v returns number
+    if v < 0 -> 0
+    if v > 1 -> 1
+    -> v
+end
+
+to sqrt_approx v returns number
+    if v <= 0.00001 -> 0.00001
+    g = v * 0.5 + 0.5
+    g = 0.5 * (g + v / g)
+    g = 0.5 * (g + v / g)
+    g = 0.5 * (g + v / g)
+    g = 0.5 * (g + v / g)
+    g = 0.5 * (g + v / g)
+    -> g
+end
+
+to rgb_pack r g b returns number
+    rr = round (clamp01 r * 255)
+    gg = round (clamp01 g * 255)
+    bb = round (clamp01 b * 255)
+    -> rr * 65536 + gg * 256 + bb
+end
+
+to make_blob x y vx vy r returns Blob
+    -> Blob with x = x, y = y, vx = vx, vy = vy, r = r
+end
+
+to init_blobs returns sequence of Blob
+    # Organic open liquid ring + delicate satellite droplets (coordinates in 480x270 space)
+    bs = sequence (make_blob 161 93 0.78 -0.32 21.3)
+    bs = append bs (make_blob 210 84 0.38 0.40 22.4)
+    bs = append bs (make_blob 263 87 -0.32 0.52 22.0)
+    bs = append bs (make_blob 311 103 -0.70 -0.16 20.3)
+    bs = append bs (make_blob 323 145 -0.56 -0.58 20.0)
+    bs = append bs (make_blob 289 186 -0.32 -0.64 21.7)
+    bs = append bs (make_blob 233 196 0.44 -0.52 21.3)
+    bs = append bs (make_blob 176 186 0.76 -0.35 20.3)
+    bs = append bs (make_blob 150 148 0.70 0.29 20.0)
+    # Floating tendrils & droplets
+    bs = append bs (make_blob 364 100 0.56 -0.35 11.4)
+    bs = append bs (make_blob 394 122 -0.64 0.22 8.3)
+    bs = append bs (make_blob 353 170 -0.32 0.35 7.6)
+    bs = append bs (make_blob 214 157 0.25 0.22 6.5)
+    bs = append bs (make_blob 101 167 0.56 -0.40 7.2)
+    -> bs
+end
+
+to step_blob b blobs idx mx my pulling splashing returns Blob
+    cx = GridW * 0.5
+    cy = GridH * 0.52
+
+    # Gentle spring toward the frame center (weak enough that the liquid ring stays open)
+    fx = (cx - b.x) * 0.0032
+    fy = (cy - b.y) * 0.0032
+
+    # Subtle ambient swirl
+    fx = fx + (cy - b.y) * 0.0018
+    fy = fy + 0.006 + (b.x - cx) * 0.0015
+
+    # Pairwise ring cohesion + strong inner repulsion so the hollow shape stays expressive
+    n = size blobs
+    j = 1
+    loop
+        if j > n
+            -> stop
+        end
+        if j is not idx
+            other = get blobs j or b
+            dx = other.x - b.x
+            dy = other.y - b.y
+            d2 = dx * dx + dy * dy + 4.5
+            if d2 < 7400
+                d = sqrt_approx d2
+                min_d = (b.r + other.r) * 1.45
+                if d < min_d
+                    push = (min_d - d) * 0.032
+                    fx = fx - (dx / d) * push
+                    fy = fy - (dy / d) * push
+                else
+                    pull = 0.082 / (1 + d2 * 0.0014)
+                    fx = fx + (dx / d) * pull
+                    fy = fy + (dy / d) * pull
+                end
+            end
+        end
+        j = j + 1
+    end
+
+    # Pointer interaction: hold to pull, move/click to splash
+    if pulling is 1
+        pdx = mx - b.x
+        pdy = my - b.y
+        pd2 = pdx * pdx + pdy * pdy + 45
+        pd = sqrt_approx pd2
+        strength = 1.38 / (1 + pd2 * 0.00028)
+        fx = fx + (pdx / pd) * strength
+        fy = fy + (pdy / pd) * strength
+    else
+        if splashing is 1
+            sdx = b.x - mx
+            sdy = b.y - my
+            sd2 = sdx * sdx + sdy * sdy + 36
+            if sd2 < 7800
+                sd = sqrt_approx sd2
+                kick = 1.80 / (1 + sd2 * 0.0014)
+                fx = fx + (sdx / sd) * kick
+                fy = fy + (sdy / sd) * kick
+            end
+        end
+    end
+
+    nvx = (b.vx + fx) * 0.94
+    nvy = (b.vy + fy) * 0.94
+    nx = b.x + nvx
+    ny = b.y + nvy
+
+    # Soft wall bounce
+    pad = b.r + 3
+    if nx < pad
+        nx = pad
+        nvx = (0 - nvx) * 0.65
+    end
+    if nx > GridW - pad
+        nx = GridW - pad
+        nvx = (0 - nvx) * 0.65
+    end
+    if ny < pad
+        ny = pad
+        nvy = (0 - nvy) * 0.65
+    end
+    if ny > GridH - pad
+        ny = GridH - pad
+        nvy = (0 - nvy) * 0.65
+    end
+
+    -> make_blob nx ny nvx nvy b.r
+end
+
+to step_blobs blobs mx my pulling splashing returns sequence of Blob
+    out = loop over blobs -> step_blob it blobs it.index mx my pulling splashing
+    -> out
+end
+
+# Deterministic subtle starfield on deep obsidian background
+to bg_pixel x y returns number
+    h = (x * 73856 + y * 19349) % 997
+    if h is 11
+        -> rgb_pack 0.45 0.48 0.55
+    end
+    if h is 137
+        -> rgb_pack 0.25 0.27 0.32
+    end
+    if h is 521
+        -> rgb_pack 0.16 0.17 0.21
+    end
+    -> rgb_pack 0.012 0.015 0.025
+end
+
+# Evaluate metaball scalar field + analytical gradient -> glossy 3D liquid pixel!
+to shade_pixel x y blobs n returns number
+    field = 0
+    gx = 0
+    gy = 0
+    i = 1
+    loop
+        if i > n
+            -> stop
+        end
+        b = get blobs i or (make_blob 0 0 0 0 0)
+        dx = x - b.x
+        dy = y - b.y
+        d2 = dx * dx + dy * dy + 48.0
+        r2 = b.r * b.r
+        contrib = r2 / d2
+        field = field + contrib
+        gfac = (0 - 2 * contrib) / d2
+        gx = gx + gfac * dx
+        gy = gy + gfac * dy
+        i = i + 1
+    end
+
+    # Hard/anti-aliased liquid silhouette (hollow ring + separated droplets)
+    thresh = 1.05
+    if field < thresh
+        -> bg_pixel x y
+    end
+
+    # Smooth edge coverage for crisp anti-aliased boundary
+    edge = clamp01 ((field - thresh) * 7.5)
+
+    # 3D convex surface normal from outward-pointing density gradient (-∇F)
+    nx = 0 - gx
+    ny = 0 - gy
+    nz = 0.044
+    nlen = sqrt_approx (nx * nx + ny * ny + nz * nz)
+    nx = nx / nlen
+    ny = ny / nlen
+    nz = nz / nlen
+
+    # Key light from upper-left + precomputed Blinn-Phong half-vector
+    ndotl = nx * -0.45 + ny * -0.60 + nz * 0.66
+    if ndotl < 0
+        ndotl = 0
+    end
+
+    ndoth = nx * -0.24704 + ny * -0.32939 + nz * 0.91130
+    if ndoth < 0
+        ndoth = 0
+    end
+
+    # Crisp glass-like specular highlight + soft secondary sheen
+    s2 = ndoth * ndoth
+    s4 = s2 * s2
+    s8 = s4 * s4
+    s16 = s8 * s8
+    spec_sharp = s16 * s16 * 1.75
+    spec_broad = s4 * 0.32
+
+    # Fresnel rim glow along silhouette
+    rim = 1.0 - nz
+    rim = rim * rim
+
+    # High-contrast sapphire-cyan liquid glass shading (deep cobalt core -> electric cyan -> ice-white spec)
+    base_r = 0.010 + ndotl * 0.07
+    base_g = 0.16 + ndotl * 0.48
+    base_b = 0.38 + ndotl * 0.62
+
+    cr = base_r + spec_sharp * 0.95 + spec_broad * 0.34 + rim * 0.16
+    cg = base_g + spec_sharp * 1.00 + spec_broad * 0.58 + rim * 0.52
+    cb = base_b + spec_sharp * 1.04 + spec_broad * 0.76 + rim * 0.74
+
+    # Blend antialiased silhouette against deep obsidian background
+    br = 0.012
+    bg = 0.015
+    bb = 0.025
+    rr = br * (1.0 - edge) + cr * edge
+    gg = bg * (1.0 - edge) + cg * edge
+    bl = bb * (1.0 - edge) + cb * edge
+    -> rgb_pack rr gg bl
+end
+
+to render_fluid blobs returns grid of number
+    n = size blobs
+    base = grid GridW GridH of number with 0
+    out = loop over base -> shade_pixel it.x it.y blobs n
+    -> out
+end
+
+to draw_hud win tick pulling
+    screen:draw win (screen.Label with x = 28, y = 22, content = "EASE  METABALL  FLUID", size = 18, color = "#f8fafc")
+    screen:draw win (screen.Label with x = 28, y = 46, content = "Hold mouse to pull  |  Move to splash  |  R: reset", size = 12, color = "#94a3b8")
+    tag = "frame {tick}"
+    if pulling is 1
+        tag = "frame {tick}  [pulling]"
+    end
+    screen:draw win (screen.Label with x = WinW - 150, y = 24, content = tag, size = 12, color = "#38bdf8")
+end
+
+to run_fluid
+    win = screen.Screen with width = WinW, height = WinH, title = "Ease Metaball Fluid", fps = 60, cursor = "normal"
+    blobs = init_blobs
+    tick = 0
+    mx = GridW * 0.5
+    my = GridH * 0.5
+    pulling = 0
+    splashing = 0
+
+    loop
+        blobs = step_blobs blobs mx my pulling splashing
+        pixels = render_fluid blobs
+
+        screen:clear win "#050508"
+        screen:blit win pixels
+        draw_hud win tick pulling
+
+        frame = screen:show win
+        if frame.status is "closed" or frame.key is "escape" -> stop
+
+        if frame.key is "r"
+            blobs = init_blobs
+        end
+
+        splashing = 0
+        if frame.mouse_x > 0 and frame.mouse_y > 0
+            mx = frame.mouse_x * GridW / WinW
+            my = frame.mouse_y * GridH / WinH
+            if frame.mouse_down is 1
+                pulling = 1
+            else
+                pulling = 0
+                splashing = 1
+            end
+        else
+            pulling = 0
+        end
+
+        tick = tick + 1
+    end
+end
+
+test "metaball fluid step and shading invariants"
+    bs0 = init_blobs
+    bs1 = step_blobs bs0 (GridW * 0.5) (GridH * 0.5) 0 0
+    expect (size bs1) is (size bs0)
+    pix = render_fluid bs1
+    expect (size pix) is (GridW * GridH)
+    expect (sum pix) > 0
+    # Lit liquid center should be brighter than background
+    lit = shade_pixel 161 93 bs1 (size bs1)
+    bg = bg_pixel 2 2
+    expect lit > bg
+end
+
+run_fluid

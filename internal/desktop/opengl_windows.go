@@ -1,0 +1,792 @@
+//go:build windows
+
+package desktop
+
+import (
+	"math"
+	"syscall"
+	"time"
+	"unsafe"
+)
+
+var (
+	opengl32 = syscall.NewLazyDLL("opengl32.dll")
+
+	procChoosePixelFormat   = gdi32.NewProc("ChoosePixelFormat")
+	procDescribePixelFormat = gdi32.NewProc("DescribePixelFormat")
+	procSetPixelFormat      = gdi32.NewProc("SetPixelFormat")
+	procSwapBuffers         = gdi32.NewProc("SwapBuffers")
+
+	procWglCreateContext  = opengl32.NewProc("wglCreateContext")
+	procWglDeleteContext  = opengl32.NewProc("wglDeleteContext")
+	procWglMakeCurrent    = opengl32.NewProc("wglMakeCurrent")
+	procWglGetProcAddress = opengl32.NewProc("wglGetProcAddress")
+)
+
+const (
+	pfdDrawToWindow = 0x00000004
+	pfdSupportGL    = 0x00000020
+	pfdDoubleBuffer = 0x00000001
+	pfdTypeRGBA     = 0
+	pfdMainPlane    = 0
+
+	wglCtxMajorARB      = 0x2091
+	wglCtxMinorARB      = 0x2092
+	wglCtxProfileARB    = 0x9126
+	wglCtxCoreBitARB    = 0x00000001
+	wglDrawToWindowARB  = 0x2001
+	wglSupportOpenGLARB = 0x2010
+	wglDoubleBufferARB  = 0x2011
+	wglPixelTypeARB     = 0x2013
+	wglColorBitsARB     = 0x2014
+	wglDepthBitsARB     = 0x2022
+	wglTypeRGBAARB      = 0x202B
+	wglSampleBuffersARB = 0x2041
+	wglSamplesARB       = 0x2042
+
+	glDepthTest        = 0x0B71
+	glBlend            = 0x0BE2
+	glCullFace         = 0x0B44
+	glMultisample      = 0x809D
+	glLess             = 0x0201
+	glSrcAlpha         = 0x0302
+	glOneMinusSrcAlpha = 0x0303
+	glDepthBufferBit   = 0x0100
+	glColor            = 0x1800
+	glTriangles        = 0x0004
+	glTexture2D        = 0x0DE1
+	glTexture0         = 0x84C0
+	glTextureMagFilter = 0x2800
+	glTextureMinFilter = 0x2801
+	glTextureWrapS     = 0x2802
+	glTextureWrapT     = 0x2803
+	glLinear           = 0x2601
+	glClampToEdge      = 0x812F
+	glRGBA             = 0x1908
+	glRGBA8            = 0x8058
+	glRed              = 0x1903
+	glR8               = 0x8229
+	glUnsignedByte     = 0x1401
+	glFloat            = 0x1406
+	glArrayBuffer      = 0x8892
+	glStreamDraw       = 0x88E0
+	glVertexShader     = 0x8B31
+	glFragmentShader   = 0x8B30
+	glCompileStatus    = 0x8B81
+	glLinkStatus       = 0x8B82
+	glUnpackAlignment  = 0x0CF5
+)
+
+type pixelFormatDescriptor struct {
+	nSize           uint16
+	nVersion        uint16
+	dwFlags         uint32
+	iPixelType      byte
+	cColorBits      byte
+	cRedBits        byte
+	cRedShift       byte
+	cGreenBits      byte
+	cGreenShift     byte
+	cBlueBits       byte
+	cBlueShift      byte
+	cAlphaBits      byte
+	cAlphaShift     byte
+	cAccumBits      byte
+	cAccumRedBits   byte
+	cAccumGreenBits byte
+	cAccumBlueBits  byte
+	cAccumAlphaBits byte
+	cDepthBits      byte
+	cStencilBits    byte
+	cAuxBuffers     byte
+	iLayerType      byte
+	bReserved       byte
+	dwLayerMask     uint32
+	dwVisibleMask   uint32
+	dwDamageMask    uint32
+}
+
+type glProcs struct {
+	glClearBufferfv       uintptr
+	glClear               uintptr
+	glViewport            uintptr
+	glEnable              uintptr
+	glDisable             uintptr
+	glDepthFunc           uintptr
+	glBlendFunc           uintptr
+	glDrawArrays          uintptr
+	glReadPixels          uintptr
+	glGetError            uintptr
+	glPixelStorei         uintptr
+	glGenTextures         uintptr
+	glDeleteTextures      uintptr
+	glBindTexture         uintptr
+	glActiveTexture       uintptr
+	glTexParameteri       uintptr
+	glTexImage2D          uintptr
+	glTexSubImage2D       uintptr
+	glGenBuffers          uintptr
+	glDeleteBuffers       uintptr
+	glBindBuffer          uintptr
+	glBufferData          uintptr
+	glGenVertexArrays     uintptr
+	glDeleteVertexArrays  uintptr
+	glBindVertexArray     uintptr
+	glEnableVertexAttrib  uintptr
+	glVertexAttribPointer uintptr
+	glCreateShader        uintptr
+	glDeleteShader        uintptr
+	glShaderSource        uintptr
+	glCompileShader       uintptr
+	glGetShaderiv         uintptr
+	glCreateProgram       uintptr
+	glDeleteProgram       uintptr
+	glAttachShader        uintptr
+	glLinkProgram         uintptr
+	glGetProgramiv        uintptr
+	glUseProgram          uintptr
+	glGetUniformLocation  uintptr
+	glUniform1i           uintptr
+	glUniform1fv          uintptr
+	glUniform2fv          uintptr
+	glUniform3fv          uintptr
+}
+
+func loadGLProc(name string) uintptr {
+	cstr := append([]byte(name), 0)
+	addr, _, _ := procWglGetProcAddress.Call(uintptr(unsafe.Pointer(&cstr[0])))
+	if addr == 0 || addr == 1 || addr == 2 || addr == 3 || addr == ^uintptr(0) {
+		p := opengl32.NewProc(name)
+		if p.Find() == nil {
+			return p.Addr()
+		}
+		return 0
+	}
+	return addr
+}
+
+func loadGLProcs() (glProcs, bool) {
+	p := glProcs{
+		glClearBufferfv:       loadGLProc("glClearBufferfv"),
+		glClear:               loadGLProc("glClear"),
+		glViewport:            loadGLProc("glViewport"),
+		glEnable:              loadGLProc("glEnable"),
+		glDisable:             loadGLProc("glDisable"),
+		glDepthFunc:           loadGLProc("glDepthFunc"),
+		glBlendFunc:           loadGLProc("glBlendFunc"),
+		glDrawArrays:          loadGLProc("glDrawArrays"),
+		glReadPixels:          loadGLProc("glReadPixels"),
+		glGetError:            loadGLProc("glGetError"),
+		glPixelStorei:         loadGLProc("glPixelStorei"),
+		glGenTextures:         loadGLProc("glGenTextures"),
+		glDeleteTextures:      loadGLProc("glDeleteTextures"),
+		glBindTexture:         loadGLProc("glBindTexture"),
+		glActiveTexture:       loadGLProc("glActiveTexture"),
+		glTexParameteri:       loadGLProc("glTexParameteri"),
+		glTexImage2D:          loadGLProc("glTexImage2D"),
+		glTexSubImage2D:       loadGLProc("glTexSubImage2D"),
+		glGenBuffers:          loadGLProc("glGenBuffers"),
+		glDeleteBuffers:       loadGLProc("glDeleteBuffers"),
+		glBindBuffer:          loadGLProc("glBindBuffer"),
+		glBufferData:          loadGLProc("glBufferData"),
+		glGenVertexArrays:     loadGLProc("glGenVertexArrays"),
+		glDeleteVertexArrays:  loadGLProc("glDeleteVertexArrays"),
+		glBindVertexArray:     loadGLProc("glBindVertexArray"),
+		glEnableVertexAttrib:  loadGLProc("glEnableVertexAttribArray"),
+		glVertexAttribPointer: loadGLProc("glVertexAttribPointer"),
+		glCreateShader:        loadGLProc("glCreateShader"),
+		glDeleteShader:        loadGLProc("glDeleteShader"),
+		glShaderSource:        loadGLProc("glShaderSource"),
+		glCompileShader:       loadGLProc("glCompileShader"),
+		glGetShaderiv:         loadGLProc("glGetShaderiv"),
+		glCreateProgram:       loadGLProc("glCreateProgram"),
+		glDeleteProgram:       loadGLProc("glDeleteProgram"),
+		glAttachShader:        loadGLProc("glAttachShader"),
+		glLinkProgram:         loadGLProc("glLinkProgram"),
+		glGetProgramiv:        loadGLProc("glGetProgramiv"),
+		glUseProgram:          loadGLProc("glUseProgram"),
+		glGetUniformLocation:  loadGLProc("glGetUniformLocation"),
+		glUniform1i:           loadGLProc("glUniform1i"),
+		glUniform1fv:          loadGLProc("glUniform1fv"),
+		glUniform2fv:          loadGLProc("glUniform2fv"),
+		glUniform3fv:          loadGLProc("glUniform3fv"),
+	}
+	ok := p.glCreateShader != 0 && p.glCreateProgram != 0 && p.glGenVertexArrays != 0 &&
+		p.glGenBuffers != 0 && p.glTexSubImage2D != 0 && p.glUseProgram != 0 &&
+		p.glClearBufferfv != 0 && p.glUniform1fv != 0 && p.glUniform2fv != 0 && p.glUniform3fv != 0
+	return p, ok
+}
+
+func loadWGLBootstrapProcs() (choosePF, createCtx uintptr) {
+	if ensureWinClass() != nil {
+		return 0, 0
+	}
+	hInst, _, _ := procGetModuleHandleW.Call(0)
+	dummyHwnd, _, _ := procCreateWindowExW.Call(
+		0,
+		winClassAtom,
+		uintptr(unsafe.Pointer(utf16Ptr("EaseDesktopWGLBootstrap"))),
+		wsOverlapped,
+		0, 0, 1, 1,
+		0, 0, hInst, 0,
+	)
+	if dummyHwnd == 0 {
+		return 0, 0
+	}
+	defer func() { _, _, _ = procDestroyWindow.Call(dummyHwnd) }()
+
+	dummyHDC, _, _ := procGetDC.Call(dummyHwnd)
+	if dummyHDC == 0 {
+		return 0, 0
+	}
+	defer func() { _, _, _ = procReleaseDC.Call(dummyHwnd, dummyHDC) }()
+
+	pfd := pixelFormatDescriptor{
+		nSize:      uint16(unsafe.Sizeof(pixelFormatDescriptor{})),
+		nVersion:   1,
+		dwFlags:    pfdDrawToWindow | pfdSupportGL | pfdDoubleBuffer,
+		iPixelType: pfdTypeRGBA,
+		cColorBits: 32,
+		cDepthBits: 24,
+		iLayerType: pfdMainPlane,
+	}
+	pf, _, _ := procChoosePixelFormat.Call(dummyHDC, uintptr(unsafe.Pointer(&pfd)))
+	if pf == 0 {
+		return 0, 0
+	}
+	if setOK, _, _ := procSetPixelFormat.Call(dummyHDC, pf, uintptr(unsafe.Pointer(&pfd))); setOK == 0 {
+		return 0, 0
+	}
+	legacyCtx, _, _ := procWglCreateContext.Call(dummyHDC)
+	if legacyCtx == 0 {
+		return 0, 0
+	}
+	defer func() { _, _, _ = procWglDeleteContext.Call(legacyCtx) }()
+	if mkOK, _, _ := procWglMakeCurrent.Call(dummyHDC, legacyCtx); mkOK == 0 {
+		return 0, 0
+	}
+	defer func() { _, _, _ = procWglMakeCurrent.Call(0, 0) }()
+
+	return loadGLProc("wglChoosePixelFormatARB"), loadGLProc("wglCreateContextAttribsARB")
+}
+
+func wglCreateCore33Context(hdc uintptr) (uintptr, bool, bool) {
+	chooseARB, arbFn := loadWGLBootstrapProcs()
+	if arbFn == 0 {
+		return 0, false, false
+	}
+
+	var pfd pixelFormatDescriptor
+	pfdSize := unsafe.Sizeof(pixelFormatDescriptor{})
+	msaa := false
+	setDone := false
+
+	if chooseARB != 0 {
+		for _, samples := range [2]int32{4, 2} {
+			iAttribs := [...]int32{
+				wglDrawToWindowARB, 1,
+				wglSupportOpenGLARB, 1,
+				wglDoubleBufferARB, 1,
+				wglPixelTypeARB, wglTypeRGBAARB,
+				wglColorBitsARB, 32,
+				wglDepthBitsARB, 24,
+				wglSampleBuffersARB, 1,
+				wglSamplesARB, samples,
+				0,
+			}
+			var pf int32
+			var numFormats uint32
+			ok, _, _ := syscall.SyscallN(
+				chooseARB,
+				hdc,
+				uintptr(unsafe.Pointer(&iAttribs[0])),
+				0,
+				1,
+				uintptr(unsafe.Pointer(&pf)),
+				uintptr(unsafe.Pointer(&numFormats)),
+			)
+			if ok != 0 && numFormats > 0 && pf != 0 {
+				descOK, _, _ := procDescribePixelFormat.Call(hdc, uintptr(pf), pfdSize, uintptr(unsafe.Pointer(&pfd)))
+				if descOK != 0 {
+					if setOK, _, _ := procSetPixelFormat.Call(hdc, uintptr(pf), uintptr(unsafe.Pointer(&pfd))); setOK != 0 {
+						msaa = true
+						setDone = true
+						break
+					}
+				}
+			}
+		}
+	}
+
+	if !setDone {
+		pfd = pixelFormatDescriptor{
+			nSize:      uint16(pfdSize),
+			nVersion:   1,
+			dwFlags:    pfdDrawToWindow | pfdSupportGL | pfdDoubleBuffer,
+			iPixelType: pfdTypeRGBA,
+			cColorBits: 32,
+			cDepthBits: 24,
+			iLayerType: pfdMainPlane,
+		}
+		pf, _, _ := procChoosePixelFormat.Call(hdc, uintptr(unsafe.Pointer(&pfd)))
+		if pf == 0 {
+			return 0, false, false
+		}
+		if setOK, _, _ := procSetPixelFormat.Call(hdc, pf, uintptr(unsafe.Pointer(&pfd))); setOK == 0 {
+			return 0, false, false
+		}
+	}
+
+	attribs := [7]int32{
+		wglCtxMajorARB, 3,
+		wglCtxMinorARB, 3,
+		wglCtxProfileARB, wglCtxCoreBitARB,
+		0,
+	}
+	coreCtx, _, _ := syscall.SyscallN(arbFn, hdc, 0, uintptr(unsafe.Pointer(&attribs[0])))
+	if coreCtx == 0 {
+		return 0, false, false
+	}
+	if mkOK, _, _ := procWglMakeCurrent.Call(hdc, coreCtx); mkOK == 0 {
+		_, _, _ = procWglDeleteContext.Call(coreCtx)
+		return 0, false, false
+	}
+	if swapFn := loadGLProc("wglSwapIntervalEXT"); swapFn != 0 {
+		_, _, _ = syscall.SyscallN(swapFn, 0)
+	}
+	return coreCtx, msaa, true
+}
+
+func (p *glProcs) compileShader(shType uintptr, src string) uint32 {
+	sh, _, _ := syscall.SyscallN(p.glCreateShader, shType)
+	if sh == 0 {
+		return 0
+	}
+	b := []byte(src)
+	ptr := &b[0]
+	_, _, _ = syscall.SyscallN(p.glShaderSource, sh, 1, uintptr(unsafe.Pointer(&ptr)), 0)
+	_, _, _ = syscall.SyscallN(p.glCompileShader, sh)
+	var status int32
+	_, _, _ = syscall.SyscallN(p.glGetShaderiv, sh, glCompileStatus, uintptr(unsafe.Pointer(&status)))
+	if status == 0 {
+		_, _, _ = syscall.SyscallN(p.glDeleteShader, sh)
+		return 0
+	}
+	return uint32(sh)
+}
+
+func (p *glProcs) linkProgram(vsSrc, fsSrc string) uint32 {
+	vs := p.compileShader(glVertexShader, vsSrc)
+	fs := p.compileShader(glFragmentShader, fsSrc)
+	if vs == 0 || fs == 0 {
+		if vs != 0 {
+			_, _, _ = syscall.SyscallN(p.glDeleteShader, uintptr(vs))
+		}
+		if fs != 0 {
+			_, _, _ = syscall.SyscallN(p.glDeleteShader, uintptr(fs))
+		}
+		return 0
+	}
+	prog, _, _ := syscall.SyscallN(p.glCreateProgram)
+	_, _, _ = syscall.SyscallN(p.glAttachShader, prog, uintptr(vs))
+	_, _, _ = syscall.SyscallN(p.glAttachShader, prog, uintptr(fs))
+	_, _, _ = syscall.SyscallN(p.glLinkProgram, prog)
+	_, _, _ = syscall.SyscallN(p.glDeleteShader, uintptr(vs))
+	_, _, _ = syscall.SyscallN(p.glDeleteShader, uintptr(fs))
+	var status int32
+	_, _, _ = syscall.SyscallN(p.glGetProgramiv, prog, glLinkStatus, uintptr(unsafe.Pointer(&status)))
+	if status == 0 {
+		_, _, _ = syscall.SyscallN(p.glDeleteProgram, prog)
+		return 0
+	}
+	return uint32(prog)
+}
+
+func (p *glProcs) uniformLoc(prog uint32, name string) uintptr {
+	cstr := append([]byte(name), 0)
+	loc, _, _ := syscall.SyscallN(p.glGetUniformLocation, uintptr(prog), uintptr(unsafe.Pointer(&cstr[0])))
+	return loc
+}
+
+func (p *glProcs) clearColor(r, g, b, a float32) {
+	col := [4]float32{r, g, b, a}
+	_, _, _ = syscall.SyscallN(p.glClearBufferfv, glColor, 0, uintptr(unsafe.Pointer(&col[0])))
+}
+
+func (p *glProcs) uniform1f(loc uintptr, v float32) {
+	_, _, _ = syscall.SyscallN(p.glUniform1fv, loc, 1, uintptr(unsafe.Pointer(&v)))
+}
+
+func (p *glProcs) uniform2f(loc uintptr, x, y float32) {
+	v := [2]float32{x, y}
+	_, _, _ = syscall.SyscallN(p.glUniform2fv, loc, 1, uintptr(unsafe.Pointer(&v[0])))
+}
+
+func (p *glProcs) uniform3f(loc uintptr, x, y, z float32) {
+	v := [3]float32{x, y, z}
+	_, _, _ = syscall.SyscallN(p.glUniform3fv, loc, 1, uintptr(unsafe.Pointer(&v[0])))
+}
+
+type glRasterUniforms struct {
+	camPos, yaw, pitch, roll, scale, near, far uintptr
+}
+
+// GLRenderer renders 2D/3D Ease scenes via pure-Go OpenGL 3.3 Core.
+type GLRenderer struct {
+	hwnd   uintptr
+	hdc    uintptr
+	hglrc  uintptr
+	width  int
+	height int
+	msaa   bool
+	p      glProcs
+
+	blitProg uint32
+	blitVAO  uint32
+	blitTex  uint32
+	blitW    int
+	blitH    int
+
+	rasterProg uint32
+	rasterVAO  uint32
+	rasterVBO  uint32
+	rasterU    glRasterUniforms
+	rasterVert []float32
+
+	ovProg  uint32
+	ovVAO   uint32
+	ovVBO   uint32
+	ovUView uintptr
+	ovVerts []float32
+
+	fontProg   uint32
+	fontVAO    uint32
+	fontVBO    uint32
+	fontTex    uint32
+	fontUView  uintptr
+	fontUAtlas uintptr
+	fontUVs    map[rune]GlyphUV
+	fontVerts  []float32
+
+	frameStart time.Time
+	telemetry  FrameTelemetry
+	curDraws   int
+	curRasterV int
+}
+
+// NewGLRenderer initializes an OpenGL 3.3 Core renderer for the given Win32 HWND.
+func NewGLRenderer(hwnd uintptr, width, height int) *GLRenderer {
+	if hwnd == 0 {
+		return nil
+	}
+	hdc, _, _ := procGetDC.Call(hwnd)
+	if hdc == 0 {
+		return nil
+	}
+	hglrc, msaa, ok := wglCreateCore33Context(hdc)
+	if !ok {
+		_, _, _ = procReleaseDC.Call(hwnd, hdc)
+		return nil
+	}
+	procs, ok := loadGLProcs()
+	if !ok {
+		_, _, _ = procWglMakeCurrent.Call(0, 0)
+		_, _, _ = procWglDeleteContext.Call(hglrc)
+		_, _, _ = procReleaseDC.Call(hwnd, hdc)
+		return nil
+	}
+	g := &GLRenderer{
+		hwnd:   hwnd,
+		hdc:    hdc,
+		hglrc:  hglrc,
+		width:  max(1, width),
+		height: max(1, height),
+		msaa:   msaa,
+		p:      procs,
+	}
+	if !g.initPipelines() {
+		g.Close()
+		return nil
+	}
+	return g
+}
+
+func (g *GLRenderer) initPipelines() bool {
+	g.blitProg = g.p.linkProgram(glBlitVS, glBlitFS)
+	g.rasterProg = g.p.linkProgram(glRasterVS, glRasterFS)
+	g.ovProg = g.p.linkProgram(glOverlay2DVS, glOverlay2DFS)
+	g.fontProg = g.p.linkProgram(glFontVS, glFontFS)
+	if g.blitProg == 0 || g.rasterProg == 0 || g.ovProg == 0 || g.fontProg == 0 {
+		return false
+	}
+
+	_, _, _ = syscall.SyscallN(g.p.glGenVertexArrays, 1, uintptr(unsafe.Pointer(&g.blitVAO)))
+	_, _, _ = syscall.SyscallN(g.p.glGenTextures, 1, uintptr(unsafe.Pointer(&g.blitTex)))
+	_, _, _ = syscall.SyscallN(g.p.glBindTexture, glTexture2D, uintptr(g.blitTex))
+	_, _, _ = syscall.SyscallN(g.p.glTexParameteri, glTexture2D, glTextureMinFilter, glLinear)
+	_, _, _ = syscall.SyscallN(g.p.glTexParameteri, glTexture2D, glTextureMagFilter, glLinear)
+	_, _, _ = syscall.SyscallN(g.p.glTexParameteri, glTexture2D, glTextureWrapS, glClampToEdge)
+	_, _, _ = syscall.SyscallN(g.p.glTexParameteri, glTexture2D, glTextureWrapT, glClampToEdge)
+
+	_, _, _ = syscall.SyscallN(g.p.glGenVertexArrays, 1, uintptr(unsafe.Pointer(&g.rasterVAO)))
+	_, _, _ = syscall.SyscallN(g.p.glGenBuffers, 1, uintptr(unsafe.Pointer(&g.rasterVBO)))
+	_, _, _ = syscall.SyscallN(g.p.glBindVertexArray, uintptr(g.rasterVAO))
+	_, _, _ = syscall.SyscallN(g.p.glBindBuffer, glArrayBuffer, uintptr(g.rasterVBO))
+	_, _, _ = syscall.SyscallN(g.p.glEnableVertexAttrib, 0)
+	_, _, _ = syscall.SyscallN(g.p.glVertexAttribPointer, 0, 3, glFloat, 0, 24, 0)
+	_, _, _ = syscall.SyscallN(g.p.glEnableVertexAttrib, 1)
+	_, _, _ = syscall.SyscallN(g.p.glVertexAttribPointer, 1, 3, glFloat, 0, 24, 12)
+	g.rasterU = glRasterUniforms{
+		camPos: g.p.uniformLoc(g.rasterProg, "uCamPos"),
+		yaw:    g.p.uniformLoc(g.rasterProg, "uYaw"),
+		pitch:  g.p.uniformLoc(g.rasterProg, "uPitch"),
+		roll:   g.p.uniformLoc(g.rasterProg, "uRoll"),
+		scale:  g.p.uniformLoc(g.rasterProg, "uScale"),
+		near:   g.p.uniformLoc(g.rasterProg, "uNear"),
+		far:    g.p.uniformLoc(g.rasterProg, "uFar"),
+	}
+
+	_, _, _ = syscall.SyscallN(g.p.glGenVertexArrays, 1, uintptr(unsafe.Pointer(&g.ovVAO)))
+	_, _, _ = syscall.SyscallN(g.p.glGenBuffers, 1, uintptr(unsafe.Pointer(&g.ovVBO)))
+	_, _, _ = syscall.SyscallN(g.p.glBindVertexArray, uintptr(g.ovVAO))
+	_, _, _ = syscall.SyscallN(g.p.glBindBuffer, glArrayBuffer, uintptr(g.ovVBO))
+	_, _, _ = syscall.SyscallN(g.p.glEnableVertexAttrib, 0)
+	_, _, _ = syscall.SyscallN(g.p.glVertexAttribPointer, 0, 2, glFloat, 0, 24, 0)
+	_, _, _ = syscall.SyscallN(g.p.glEnableVertexAttrib, 1)
+	_, _, _ = syscall.SyscallN(g.p.glVertexAttribPointer, 1, 4, glFloat, 0, 24, 8)
+	g.ovUView = g.p.uniformLoc(g.ovProg, "uViewport")
+
+	atlas, uvs := BuildFontAtlas()
+	g.fontUVs = uvs
+	_, _, _ = syscall.SyscallN(g.p.glGenTextures, 1, uintptr(unsafe.Pointer(&g.fontTex)))
+	_, _, _ = syscall.SyscallN(g.p.glBindTexture, glTexture2D, uintptr(g.fontTex))
+	_, _, _ = syscall.SyscallN(g.p.glPixelStorei, glUnpackAlignment, 1)
+	_, _, _ = syscall.SyscallN(g.p.glTexParameteri, glTexture2D, glTextureMinFilter, glLinear)
+	_, _, _ = syscall.SyscallN(g.p.glTexParameteri, glTexture2D, glTextureMagFilter, glLinear)
+	_, _, _ = syscall.SyscallN(g.p.glTexParameteri, glTexture2D, glTextureWrapS, glClampToEdge)
+	_, _, _ = syscall.SyscallN(g.p.glTexParameteri, glTexture2D, glTextureWrapT, glClampToEdge)
+	_, _, _ = syscall.SyscallN(g.p.glTexImage2D, glTexture2D, 0, glR8, FontAtlasW, FontAtlasH, 0, glRed, glUnsignedByte, uintptr(unsafe.Pointer(&atlas[0])))
+
+	_, _, _ = syscall.SyscallN(g.p.glGenVertexArrays, 1, uintptr(unsafe.Pointer(&g.fontVAO)))
+	_, _, _ = syscall.SyscallN(g.p.glGenBuffers, 1, uintptr(unsafe.Pointer(&g.fontVBO)))
+	_, _, _ = syscall.SyscallN(g.p.glBindVertexArray, uintptr(g.fontVAO))
+	_, _, _ = syscall.SyscallN(g.p.glBindBuffer, glArrayBuffer, uintptr(g.fontVBO))
+	_, _, _ = syscall.SyscallN(g.p.glEnableVertexAttrib, 0)
+	_, _, _ = syscall.SyscallN(g.p.glVertexAttribPointer, 0, 2, glFloat, 0, 32, 0)
+	_, _, _ = syscall.SyscallN(g.p.glEnableVertexAttrib, 1)
+	_, _, _ = syscall.SyscallN(g.p.glVertexAttribPointer, 1, 2, glFloat, 0, 32, 8)
+	_, _, _ = syscall.SyscallN(g.p.glEnableVertexAttrib, 2)
+	_, _, _ = syscall.SyscallN(g.p.glVertexAttribPointer, 2, 4, glFloat, 0, 32, 16)
+	g.fontUView = g.p.uniformLoc(g.fontProg, "uViewport")
+	g.fontUAtlas = g.p.uniformLoc(g.fontProg, "uAtlas")
+	_, _, _ = syscall.SyscallN(g.p.glBindVertexArray, 0)
+	return true
+}
+
+// FontUVs returns the packed glyph UV map for building font vertex buffers.
+func (g *GLRenderer) FontUVs() map[rune]GlyphUV {
+	return g.fontUVs
+}
+
+// Resize updates the renderer viewport dimensions.
+func (g *GLRenderer) Resize(width, height int) {
+	g.width = max(1, width)
+	g.height = max(1, height)
+}
+
+// Clear clears the color and depth buffers and resets per-frame vertex batches.
+func (g *GLRenderer) Clear(col RGBA) {
+	g.frameStart = time.Now()
+	g.curDraws = 0
+	g.curRasterV = 0
+	_, _, _ = syscall.SyscallN(g.p.glViewport, 0, 0, uintptr(g.width), uintptr(g.height))
+	g.p.clearColor(float32(col.R)/255, float32(col.G)/255, float32(col.B)/255, 1.0)
+	_, _, _ = syscall.SyscallN(g.p.glClear, glDepthBufferBit)
+	g.ovVerts = g.ovVerts[:0]
+	g.fontVerts = g.fontVerts[:0]
+}
+
+// BlitRGBA uploads an RGBA8 pixel buffer and draws it across the viewport.
+func (g *GLRenderer) BlitRGBA(rgbaBytes []byte, srcW, srcH int) {
+	if srcW < 1 || srcH < 1 || len(rgbaBytes) < srcW*srcH*4 {
+		return
+	}
+	_, _, _ = syscall.SyscallN(g.p.glBindTexture, glTexture2D, uintptr(g.blitTex))
+	_, _, _ = syscall.SyscallN(g.p.glPixelStorei, glUnpackAlignment, 4)
+	if g.blitW != srcW || g.blitH != srcH {
+		g.blitW = srcW
+		g.blitH = srcH
+		_, _, _ = syscall.SyscallN(g.p.glTexImage2D, glTexture2D, 0, glRGBA8, uintptr(srcW), uintptr(srcH), 0, glRGBA, glUnsignedByte, 0)
+	}
+	_, _, _ = syscall.SyscallN(g.p.glViewport, 0, 0, uintptr(g.width), uintptr(g.height))
+	_, _, _ = syscall.SyscallN(g.p.glDisable, glDepthTest)
+	_, _, _ = syscall.SyscallN(g.p.glDisable, glCullFace)
+	_, _, _ = syscall.SyscallN(g.p.glDisable, glBlend)
+	_, _, _ = syscall.SyscallN(g.p.glUseProgram, uintptr(g.blitProg))
+	_, _, _ = syscall.SyscallN(g.p.glActiveTexture, glTexture0)
+	_, _, _ = syscall.SyscallN(g.p.glBindTexture, glTexture2D, uintptr(g.blitTex))
+	_, _, _ = syscall.SyscallN(g.p.glTexSubImage2D, glTexture2D, 0, 0, 0, uintptr(srcW), uintptr(srcH), glRGBA, glUnsignedByte, uintptr(unsafe.Pointer(&rgbaBytes[0])))
+	_, _, _ = syscall.SyscallN(g.p.glBindVertexArray, uintptr(g.blitVAO))
+	_, _, _ = syscall.SyscallN(g.p.glDrawArrays, glTriangles, 0, 3)
+	g.curDraws++
+}
+
+// RasterTriangles renders a 3D mesh with Z-buffering, flat lighting, and distance fog.
+func (g *GLRenderer) RasterTriangles(tris []Mesh3DTri, lights []Mesh3DLight, cam Camera3D) {
+	if len(tris) == 0 {
+		return
+	}
+	g.rasterVert = BuildRasterVertices(tris, lights, g.rasterVert)
+	fov := cam.FOVDeg
+	if fov <= 1 || fov >= 179 {
+		fov = 70
+	}
+	tanHalf := math.Tan((fov * math.Pi / 180.0) * 0.5)
+	scaleY := float32(1.0 / tanHalf)
+	scaleX := scaleY * float32(g.height) / float32(max(1, g.width))
+
+	_, _, _ = syscall.SyscallN(g.p.glViewport, 0, 0, uintptr(g.width), uintptr(g.height))
+	_, _, _ = syscall.SyscallN(g.p.glEnable, glDepthTest)
+	_, _, _ = syscall.SyscallN(g.p.glDepthFunc, glLess)
+	_, _, _ = syscall.SyscallN(g.p.glDisable, glCullFace)
+	_, _, _ = syscall.SyscallN(g.p.glDisable, glBlend)
+	if g.msaa {
+		_, _, _ = syscall.SyscallN(g.p.glEnable, glMultisample)
+	}
+	_, _, _ = syscall.SyscallN(g.p.glUseProgram, uintptr(g.rasterProg))
+	g.p.uniform3f(g.rasterU.camPos, float32(cam.Pos.X), float32(cam.Pos.Y), float32(cam.Pos.Z))
+	g.p.uniform2f(g.rasterU.yaw, float32(math.Cos(cam.Yaw)), float32(math.Sin(cam.Yaw)))
+	g.p.uniform2f(g.rasterU.pitch, float32(math.Cos(cam.Pitch)), float32(math.Sin(cam.Pitch)))
+	g.p.uniform2f(g.rasterU.roll, float32(math.Cos(cam.Roll)), float32(math.Sin(cam.Roll)))
+	g.p.uniform2f(g.rasterU.scale, scaleX, scaleY)
+	g.p.uniform1f(g.rasterU.near, 0.15)
+	g.p.uniform1f(g.rasterU.far, 1000.0)
+
+	_, _, _ = syscall.SyscallN(g.p.glBindVertexArray, uintptr(g.rasterVAO))
+	_, _, _ = syscall.SyscallN(g.p.glBindBuffer, glArrayBuffer, uintptr(g.rasterVBO))
+	_, _, _ = syscall.SyscallN(g.p.glBufferData, glArrayBuffer, uintptr(len(g.rasterVert)*4), uintptr(unsafe.Pointer(&g.rasterVert[0])), glStreamDraw)
+	vertCount := len(tris) * 3
+	_, _, _ = syscall.SyscallN(g.p.glDrawArrays, glTriangles, 0, uintptr(vertCount))
+	g.curDraws++
+	g.curRasterV += vertCount
+}
+
+// SetOverlayVerts sets the 2D overlay vertex buffer for the current frame.
+func (g *GLRenderer) SetOverlayVerts(v []float32) {
+	g.ovVerts = append(g.ovVerts[:0], v...)
+}
+
+// SetFontVerts sets the font vertex buffer for the current frame.
+func (g *GLRenderer) SetFontVerts(v []float32) {
+	g.fontVerts = append(g.fontVerts[:0], v...)
+}
+
+// FlushAndSwap draws batched 2D overlay & font passes and swaps the backbuffer.
+func (g *GLRenderer) FlushAndSwap() {
+	_, _, _ = syscall.SyscallN(g.p.glViewport, 0, 0, uintptr(g.width), uintptr(g.height))
+	_, _, _ = syscall.SyscallN(g.p.glDisable, glDepthTest)
+	_, _, _ = syscall.SyscallN(g.p.glDisable, glCullFace)
+	_, _, _ = syscall.SyscallN(g.p.glEnable, glBlend)
+	_, _, _ = syscall.SyscallN(g.p.glBlendFunc, glSrcAlpha, glOneMinusSrcAlpha)
+
+	ovVertCount := len(g.ovVerts) / 6
+	if ovVertCount > 0 {
+		if g.msaa {
+			_, _, _ = syscall.SyscallN(g.p.glEnable, glMultisample)
+		}
+		_, _, _ = syscall.SyscallN(g.p.glUseProgram, uintptr(g.ovProg))
+		g.p.uniform2f(g.ovUView, float32(g.width), float32(g.height))
+		_, _, _ = syscall.SyscallN(g.p.glBindVertexArray, uintptr(g.ovVAO))
+		_, _, _ = syscall.SyscallN(g.p.glBindBuffer, glArrayBuffer, uintptr(g.ovVBO))
+		_, _, _ = syscall.SyscallN(g.p.glBufferData, glArrayBuffer, uintptr(len(g.ovVerts)*4), uintptr(unsafe.Pointer(&g.ovVerts[0])), glStreamDraw)
+		_, _, _ = syscall.SyscallN(g.p.glDrawArrays, glTriangles, 0, uintptr(ovVertCount))
+		g.curDraws++
+	}
+
+	fontVertCount := len(g.fontVerts) / 8
+	if fontVertCount > 0 {
+		if g.msaa {
+			_, _, _ = syscall.SyscallN(g.p.glDisable, glMultisample)
+		}
+		_, _, _ = syscall.SyscallN(g.p.glUseProgram, uintptr(g.fontProg))
+		g.p.uniform2f(g.fontUView, float32(g.width), float32(g.height))
+		_, _, _ = syscall.SyscallN(g.p.glUniform1i, g.fontUAtlas, 0)
+		_, _, _ = syscall.SyscallN(g.p.glActiveTexture, glTexture0)
+		_, _, _ = syscall.SyscallN(g.p.glBindTexture, glTexture2D, uintptr(g.fontTex))
+		_, _, _ = syscall.SyscallN(g.p.glBindVertexArray, uintptr(g.fontVAO))
+		_, _, _ = syscall.SyscallN(g.p.glBindBuffer, glArrayBuffer, uintptr(g.fontVBO))
+		_, _, _ = syscall.SyscallN(g.p.glBufferData, glArrayBuffer, uintptr(len(g.fontVerts)*4), uintptr(unsafe.Pointer(&g.fontVerts[0])), glStreamDraw)
+		_, _, _ = syscall.SyscallN(g.p.glDrawArrays, glTriangles, 0, uintptr(fontVertCount))
+		g.curDraws++
+	}
+
+	g.ovVerts = g.ovVerts[:0]
+	g.fontVerts = g.fontVerts[:0]
+	_, _, _ = procSwapBuffers.Call(g.hdc)
+
+	ns := time.Since(g.frameStart).Nanoseconds()
+	if ns <= 0 {
+		ns = 1
+	}
+	g.telemetry = FrameTelemetry{
+		DrawCalls:    g.curDraws,
+		OverlayVerts: ovVertCount,
+		FontVerts:    fontVertCount,
+		RasterVerts:  g.curRasterV,
+		MSAA:         g.msaa,
+		LastFrameNs:  ns,
+	}
+}
+
+// ReadPixelsRGBA reads RGBA8 pixels from the active framebuffer and returns any GL error code.
+func (g *GLRenderer) ReadPixelsRGBA(x, y, w, h int) ([]byte, uint32) {
+	if w <= 0 || h <= 0 || g.p.glReadPixels == 0 {
+		return nil, 0
+	}
+	buf := make([]byte, w*h*4)
+	_, _, _ = syscall.SyscallN(g.p.glReadPixels, uintptr(x), uintptr(y), uintptr(w), uintptr(h), glRGBA, glUnsignedByte, uintptr(unsafe.Pointer(&buf[0])))
+	errCode, _, _ := syscall.SyscallN(g.p.glGetError)
+	return buf, uint32(errCode)
+}
+
+// LastTelemetry returns the telemetry recorded on the most recent FlushAndSwap.
+func (g *GLRenderer) LastTelemetry() FrameTelemetry {
+	return g.telemetry
+}
+
+// Close releases OpenGL resources and destroys the WGL context.
+func (g *GLRenderer) Close() {
+	if g == nil {
+		return
+	}
+	if g.blitTex != 0 {
+		_, _, _ = syscall.SyscallN(g.p.glDeleteTextures, 1, uintptr(unsafe.Pointer(&g.blitTex)))
+	}
+	if g.fontTex != 0 {
+		_, _, _ = syscall.SyscallN(g.p.glDeleteTextures, 1, uintptr(unsafe.Pointer(&g.fontTex)))
+	}
+	for _, buf := range []*uint32{&g.rasterVBO, &g.ovVBO, &g.fontVBO} {
+		if *buf != 0 {
+			_, _, _ = syscall.SyscallN(g.p.glDeleteBuffers, 1, uintptr(unsafe.Pointer(buf)))
+		}
+	}
+	for _, vao := range []*uint32{&g.blitVAO, &g.rasterVAO, &g.ovVAO, &g.fontVAO} {
+		if *vao != 0 {
+			_, _, _ = syscall.SyscallN(g.p.glDeleteVertexArrays, 1, uintptr(unsafe.Pointer(vao)))
+		}
+	}
+	for _, prog := range []*uint32{&g.blitProg, &g.rasterProg, &g.ovProg, &g.fontProg} {
+		if *prog != 0 {
+			_, _, _ = syscall.SyscallN(g.p.glDeleteProgram, uintptr(*prog))
+		}
+	}
+	if g.hglrc != 0 {
+		_, _, _ = procWglMakeCurrent.Call(0, 0)
+		_, _, _ = procWglDeleteContext.Call(g.hglrc)
+		g.hglrc = 0
+	}
+	if g.hdc != 0 && g.hwnd != 0 {
+		_, _, _ = procReleaseDC.Call(g.hwnd, g.hdc)
+		g.hdc = 0
+	}
+}

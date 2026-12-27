@@ -57,7 +57,7 @@ func runCompiledWasmWithAskInput(wasmBytes []byte, askInput string) (stdout stri
 		}).
 		Export("panic").
 		NewFunctionBuilder().
-		WithFunc(func(_ context.Context, _ api.Module, _, _ float64, _, _ uint32, _ float64) { noopVoid() }).
+		WithFunc(func(_ context.Context, _ api.Module, _, _ float64, _, _ uint32, _ float64, _ uint32) { noopVoid() }).
 		Export("open_screen").
 		NewFunctionBuilder().
 		WithFunc(func(_ context.Context, _ api.Module, _, _ uint32) { noopVoid() }).
@@ -68,6 +68,12 @@ func runCompiledWasmWithAskInput(wasmBytes []byte, askInput string) (stdout stri
 		NewFunctionBuilder().
 		WithFunc(func(_ context.Context, _ api.Module, _, _ uint32) { noopVoid() }).
 		Export("draw_shape").
+		NewFunctionBuilder().
+		WithFunc(func(_ context.Context, _ api.Module, _, _, _ uint32) { noopVoid() }).
+		Export("blit_grid").
+		NewFunctionBuilder().
+		WithFunc(func(_ context.Context, _ api.Module, _, _ uint32) { noopVoid() }).
+		Export("raster_mesh").
 		NewFunctionBuilder().
 		WithFunc(func(_ context.Context, _ api.Module, _ uint32) uint32 { return 0 }).
 		Export("poll_event").

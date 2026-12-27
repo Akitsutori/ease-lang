@@ -16,7 +16,7 @@ type noopPlatformHost struct {
 	targetFps float64
 }
 
-func (h *noopPlatformHost) OpenScreen(width, height int, title string, targetFps float64, canvas *Canvas) {
+func (h *noopPlatformHost) OpenScreen(width, height int, title string, targetFps float64, _ bool, canvas *Canvas) {
 	if canvas != nil {
 		canvas.Resize(width, height)
 	}

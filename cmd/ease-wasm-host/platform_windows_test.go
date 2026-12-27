@@ -88,3 +88,41 @@ func TestWinMMWaveOutOpensAndWritesBuffer(t *testing.T) {
 		t.Fatalf("expected rotating refills (> %d writes), got %d", audioBufs, host.audioWrites)
 	}
 }
+
+func TestLockedMouseDeltaIgnoresRecenterAndAccumulates720(t *testing.T) {
+	const cx, cy = 640, 360
+	// Synthetic WM_MOUSEMOVE at center must be ignored so SetCursorPos doesn't cancel deltas.
+	if dx, dy, moved := lockedMouseDelta(cx, cy, cx, cy); moved || dx != 0 || dy != 0 {
+		t.Fatalf("expected recenter event to be ignored, got dx=%v dy=%v moved=%v", dx, dy, moved)
+	}
+
+	// Simulate continuous 720-degree+ rotation (many consecutive right/up moves) from virtual origin 1e6.
+	mx, my := 1_000_000.0, 1_000_000.0
+	for range 200 {
+		dx, dy, moved := lockedMouseDelta(cx+18, cy-7, cx, cy)
+		if !moved || dx != 18 || dy != -7 {
+			t.Fatalf("unexpected delta: dx=%v dy=%v moved=%v", dx, dy, moved)
+		}
+		mx += dx
+		my += dy
+		// Followed immediately by synthetic recenter at (cx, cy):
+		if rdx, rdy, rmoved := lockedMouseDelta(cx, cy, cx, cy); rmoved || rdx != 0 || rdy != 0 {
+			t.Fatalf("recenter after move should be ignored, got %v %v %v", rdx, rdy, rmoved)
+		}
+	}
+	if mx != 1_003_600.0 || my != 998_600.0 {
+		t.Fatalf("unexpected accumulated virtual coords: (%v, %v)", mx, my)
+	}
+	// Rotating far left must also stay >= 0 (required by 19_arena3d.ease `st.last_mx >= 0` guard).
+	for range 500 {
+		dx, dy, moved := lockedMouseDelta(cx-25, cy+10, cx, cy)
+		if !moved {
+			t.Fatal("expected left move to report moved=true")
+		}
+		mx += dx
+		my += dy
+	}
+	if mx < 0 || my < 0 {
+		t.Fatalf("expected virtual coords to remain non-negative, got (%v, %v)", mx, my)
+	}
+}

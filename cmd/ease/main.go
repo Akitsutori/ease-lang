@@ -427,6 +427,23 @@ func parseRunArgs(args []string, errOut io.Writer) (runConfig, int) {
 	return cfg, 0
 }
 
+func tryRunWasmFastPath(src, file string, debugEnabled, traceMode, jsonMode, headlessMode bool, progArgs []string, out, errOut io.Writer) (bool, int) {
+	jitFrames := 0
+	if rawJF := strings.TrimSpace(os.Getenv("EASE_RUN_HEADLESS_FRAMES")); rawJF != "" {
+		if n, convErr := strconv.Atoi(rawJF); convErr == nil && n > 0 {
+			jitFrames = n
+		}
+	}
+	if debugEnabled || traceMode || jsonMode || (headlessMode && jitFrames == 0) || len(progArgs) > 0 {
+		return false, 0
+	}
+	handled, code, jitErr := ease.TryRunWasmGUI(src, file, out, errOut, jitFrames)
+	if handled && jitErr != nil {
+		fmt.Fprintln(errOut, jitErr)
+	}
+	return handled, code
+}
+
 func cmdRunWithWriters(args []string, out, errOut io.Writer) int {
 	policy, args := parseCapabilityFlags(args)
 	cfg, code := parseRunArgs(args, errOut)
@@ -503,6 +520,9 @@ func cmdRunWithWriters(args []string, out, errOut io.Writer) int {
 			Policy:             policy,
 		})
 	} else {
+		if handled, code := tryRunWasmFastPath(string(src), file, debugEnabled, traceMode, jsonMode, headlessMode, progArgs, out, errOut); handled {
+			return code
+		}
 		inR := io.Reader(os.Stdin)
 		if runDbg != nil {
 			inR = runDbg.StdinReader()

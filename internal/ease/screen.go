@@ -13,12 +13,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/hajimehoshi/ebiten/v2"
-	"github.com/hajimehoshi/ebiten/v2/inpututil"
-	"github.com/hajimehoshi/ebiten/v2/text/v2"
-	"github.com/hajimehoshi/ebiten/v2/vector"
-	"golang.org/x/image/font/basicfont"
-	"golang.org/x/image/font/gofont/gomono"
+	"ease-lang/internal/desktop"
 )
 
 //go:embed assets/logo_128.png
@@ -46,43 +41,8 @@ func loadWindowIcons() ([]image.Image, error) {
 	return icons, nil
 }
 
-// MainThreadDispatch schedules a blocking UI loop (such as ebiten.RunGame)
-// on the locked OS main thread when invoked from main.go.
+// MainThreadDispatch schedules a blocking UI loop on the locked OS main thread when invoked from main.go.
 var MainThreadDispatch func(fn func())
-
-var (
-	defaultLabelFace text.Face = text.NewGoXFace(basicfont.Face7x13)
-	labelFontOnce    sync.Once
-	labelFontSource  *text.GoTextFaceSource
-	labelFaceMu      sync.Mutex
-	labelFaceCache   = map[float64]text.Face{}
-)
-
-func getLabelFace(size float64) text.Face {
-	if size <= 0 {
-		size = 16
-	}
-	labelFontOnce.Do(func() {
-		src, err := text.NewGoTextFaceSource(bytes.NewReader(gomono.TTF))
-		if err == nil {
-			labelFontSource = src
-		}
-	})
-	if labelFontSource == nil {
-		return defaultLabelFace
-	}
-	labelFaceMu.Lock()
-	defer labelFaceMu.Unlock()
-	if f, ok := labelFaceCache[size]; ok {
-		return f
-	}
-	f := &text.GoTextFace{
-		Source: labelFontSource,
-		Size:   size,
-	}
-	labelFaceCache[size] = f
-	return f
-}
 
 type screenConfig struct {
 	width        int
@@ -157,9 +117,16 @@ type screenBlit struct {
 	Depth  []float64
 }
 
+type screenMesh3D struct {
+	Tris   []desktop.Mesh3DTri
+	Lights []desktop.Mesh3DLight
+	Cam    desktop.Camera3D
+}
+
 type screenScene struct {
 	Background string
 	Blit       *screenBlit
+	Mesh3D     *screenMesh3D
 	Circles    []screenCircle
 	Boxes      []screenBox
 	Lines      []screenLine
@@ -252,437 +219,179 @@ func parseScreenConfig(winRec *RecordValue) screenConfig {
 	return cfg
 }
 
-type screenGame struct {
-	width        int
-	height       int
-	sceneCh      chan screenScene
-	stateCh      chan screenFrameState
-	doneCh       chan struct{}
-	events       *InboxValue
-	current      screenScene
-	mu           sync.Mutex
-	closed       bool
-	hasCursor    bool
-	cursorLocked bool
-	lastMX       int
-	lastMY       int
-	wheelX       float64
-	wheelY       float64
-	blitImg      *ebiten.Image
-	blitW        int
-	blitH        int
+func toDesktopRGBA(c color.RGBA) desktop.RGBA {
+	return desktop.RGBA{R: c.R, G: c.G, B: c.B, A: c.A}
 }
 
-func (g *screenGame) emitEvent(kind, key string, x, y int) {
-	if g.events == nil {
-		return
-	}
-	g.events.TryPut(newScreenEventRecord(kind, key, x, y))
-}
-
-func ebitenKeyName(k ebiten.Key) string {
-	switch k {
-	case ebiten.KeyArrowLeft:
-		return "left"
-	case ebiten.KeyArrowRight:
-		return "right"
-	case ebiten.KeyArrowUp:
-		return "up"
-	case ebiten.KeyArrowDown:
-		return "down"
-	case ebiten.KeyEscape:
-		return "escape"
-	case ebiten.KeySpace:
-		return "space"
-	case ebiten.KeyEnter, ebiten.KeyNumpadEnter:
-		return "enter"
-	case ebiten.KeyTab:
-		return "tab"
-	case ebiten.KeyBackspace:
-		return "backspace"
-	}
-	if k >= ebiten.KeyA && k <= ebiten.KeyZ {
-		return string(rune('a' + (k - ebiten.KeyA)))
-	}
-	if k >= ebiten.Key0 && k <= ebiten.Key9 {
-		return string(rune('0' + (k - ebiten.Key0)))
-	}
-	return ""
-}
-
-func ebitenPressedKeys() []string {
-	keys := []string{}
-	fixed := []ebiten.Key{
-		ebiten.KeyArrowRight,
-		ebiten.KeyArrowLeft,
-		ebiten.KeyArrowUp,
-		ebiten.KeyArrowDown,
-		ebiten.KeySpace,
-		ebiten.KeyEnter,
-		ebiten.KeyNumpadEnter,
-		ebiten.KeyEscape,
-		ebiten.KeyTab,
-		ebiten.KeyBackspace,
-	}
-	seen := make(map[string]bool, 8)
-	addKey := func(k ebiten.Key) {
-		if ebiten.IsKeyPressed(k) {
-			if name := ebitenKeyName(k); name != "" && !seen[name] {
-				seen[name] = true
-				keys = append(keys, name)
-			}
-		}
-	}
-	for _, k := range fixed {
-		addKey(k)
-	}
-	for k := ebiten.KeyA; k <= ebiten.KeyZ; k++ {
-		addKey(k)
-	}
-	for k := ebiten.Key0; k <= ebiten.Key9; k++ {
-		addKey(k)
-	}
-	return keys
-}
-
-func (g *screenGame) syncCursorMode() {
-	if !g.cursorLocked {
-		return
-	}
-	want := ebiten.CursorModeVisible
-	if ebiten.IsFocused() {
-		want = ebiten.CursorModeCaptured
-	}
-	if ebiten.CursorMode() != want {
-		ebiten.SetCursorMode(want)
-	}
-}
-
-func (g *screenGame) Update() error {
-	if ebiten.IsWindowBeingClosed() || (g.events != nil && g.events.IsClosed()) {
-		mx, my := ebiten.CursorPosition()
-		g.mu.Lock()
-		alreadyClosed := g.closed
-		g.closed = true
-		g.mu.Unlock()
-		if !alreadyClosed {
-			select {
-			case <-g.sceneCh:
-			default:
-			}
-			g.syncCursorMode()
-
-			wx, wy := ebiten.Wheel()
-			g.wheelX += wx
-			g.wheelY += wy
-
-			if g.events != nil {
-				g.emitEvent("close", "", mx, my)
-				g.events.Close()
-			}
-			select {
-			case g.stateCh <- screenFrameState{
-				Status: "closed",
-				Key:    "",
-				Keys:   []string{},
-				MouseX: mx,
-				MouseY: my,
-			}:
-			default:
-			}
-		}
-		return ebiten.Termination
-	}
-
-	select {
-	case <-g.doneCh:
-		g.mu.Lock()
-		g.closed = true
-		g.mu.Unlock()
-		return ebiten.Termination
-	default:
-	}
-
-	g.syncCursorMode()
-
-	wx, wy := ebiten.Wheel()
-	g.wheelX += wx
-	g.wheelY += wy
-
-	if g.events != nil {
-		g.emitLiveInputEvents(wx, wy)
-	}
-
-	select {
-	case <-g.doneCh:
-		g.mu.Lock()
-		g.closed = true
-		g.mu.Unlock()
-		return ebiten.Termination
-	case sc, ok := <-g.sceneCh:
-		if !ok {
-			return ebiten.Termination
-		}
-		g.mu.Lock()
-		g.current = sc
-		g.mu.Unlock()
-
-		heldKeys := ebitenPressedKeys()
-		key := ""
-		if len(heldKeys) > 0 {
-			key = heldKeys[0]
-		}
-		mx, my := ebiten.CursorPosition()
-		curWX, curWY := g.wheelX, g.wheelY
-		g.wheelX = 0
-		g.wheelY = 0
-		md := 0
-		if ebiten.IsMouseButtonPressed(ebiten.MouseButtonLeft) {
-			md = 1
-		}
-		select {
-		case g.stateCh <- screenFrameState{
-			Status:    "open",
-			Key:       key,
-			Keys:      heldKeys,
-			MouseX:    mx,
-			MouseY:    my,
-			WheelX:    curWX,
-			WheelY:    curWY,
-			MouseDown: md,
-		}:
-		case <-g.doneCh:
-			return ebiten.Termination
-		}
-	default:
-	}
-	return nil
-}
-
-func (g *screenGame) emitLiveInputEvents(wx, wy float64) {
-	mx, my := ebiten.CursorPosition()
-	for _, k := range inpututil.AppendJustPressedKeys(nil) {
-		if name := ebitenKeyName(k); name != "" {
-			g.emitEvent("key", name, mx, my)
-			g.emitEvent("key_down", name, mx, my)
-		}
-	}
-	for _, k := range inpututil.AppendJustReleasedKeys(nil) {
-		if name := ebitenKeyName(k); name != "" {
-			g.emitEvent("key_up", name, mx, my)
-		}
-	}
-	mouseButtons := []struct {
-		btn  ebiten.MouseButton
-		name string
-	}{
-		{ebiten.MouseButtonLeft, "left"},
-		{ebiten.MouseButtonRight, "right"},
-		{ebiten.MouseButtonMiddle, "middle"},
-	}
-	for _, mb := range mouseButtons {
-		if inpututil.IsMouseButtonJustPressed(mb.btn) {
-			if mb.btn == ebiten.MouseButtonLeft {
-				g.emitEvent("click", mb.name, mx, my)
-			}
-			g.emitEvent("mouse_down", mb.name, mx, my)
-		}
-		if inpututil.IsMouseButtonJustReleased(mb.btn) {
-			g.emitEvent("mouse_up", mb.name, mx, my)
-		}
-	}
-	if wx != 0 || wy != 0 {
-		g.emitEvent("wheel", "", int(math.Round(wx)), int(math.Round(wy)))
-	}
-	if g.hasCursor && (mx != g.lastMX || my != g.lastMY) {
-		g.emitEvent("move", "", mx, my)
-	}
-	g.hasCursor = true
-	g.lastMX = mx
-	g.lastMY = my
-}
-
-func drawBox(img *ebiten.Image, b screenBox) {
-	clr := parseColor(b.Color)
-	if b.Filled {
-		vector.FillRect(img, float32(b.X), float32(b.Y), float32(b.Width), float32(b.Height), clr, false)
-		return
-	}
-	sw := float32(b.Stroke)
-	if sw <= 0 {
-		sw = 2
-	}
-	vector.StrokeRect(img, float32(b.X), float32(b.Y), float32(b.Width), float32(b.Height), sw, clr, false)
-}
-
-func drawCircle(img *ebiten.Image, c screenCircle) {
-	clr := parseColor(c.Color)
-	if c.Filled {
-		vector.FillCircle(img, float32(c.X), float32(c.Y), float32(c.Size), clr, true)
-		return
-	}
-	sw := float32(c.Stroke)
-	if sw <= 0 {
-		sw = 2
-	}
-	vector.StrokeCircle(img, float32(c.X), float32(c.Y), float32(c.Size), sw, clr, true)
-}
-
-func drawLine(img *ebiten.Image, l screenLine) {
-	w := float32(l.Width)
-	if w <= 0 {
-		w = 2
-	}
-	vector.StrokeLine(img, float32(l.X1), float32(l.Y1), float32(l.X2), float32(l.Y2), w, parseColor(l.Color), true)
-}
-
-func drawTriangle(img *ebiten.Image, tr screenTriangle) {
-	var p vector.Path
-	p.MoveTo(float32(tr.X1), float32(tr.Y1))
-	p.LineTo(float32(tr.X2), float32(tr.Y2))
-	p.LineTo(float32(tr.X3), float32(tr.Y3))
-	p.Close()
-
-	var dpo vector.DrawPathOptions
-	dpo.AntiAlias = true
-	dpo.ColorScale.ScaleWithColor(parseColor(tr.Color))
-
-	if tr.Filled {
-		vector.FillPath(img, &p, &vector.FillOptions{}, &dpo)
-		return
-	}
-	sw := float32(tr.Stroke)
-	if sw <= 0 {
-		sw = 2
-	}
-	vector.StrokePath(img, &p, &vector.StrokeOptions{Width: sw, LineJoin: vector.LineJoinMiter}, &dpo)
-}
-
-func drawLabel(img *ebiten.Image, lb screenLabel) {
-	if lb.Content == "" {
-		return
-	}
-	size := lb.Size
-	if size <= 0 {
-		size = 16
-	}
-	op := &text.DrawOptions{}
-	face := getLabelFace(size)
-	if face == defaultLabelFace {
-		scale := size / 13.0
-		op.GeoM.Scale(scale, scale)
-	}
-	op.GeoM.Translate(lb.X, lb.Y)
-	op.ColorScale.ScaleWithColor(parseColor(lb.Color))
-	text.Draw(img, lb.Content, face, op)
-}
-
-func (g *screenGame) Draw(img *ebiten.Image) {
-	g.mu.Lock()
-	sc := g.current
-	g.mu.Unlock()
-
-	if sc.Blit != nil && sc.Blit.Width > 0 && sc.Blit.Height > 0 && len(sc.Blit.Pixels) == sc.Blit.Width*sc.Blit.Height*4 {
-		if g.blitImg == nil || g.blitW != sc.Blit.Width || g.blitH != sc.Blit.Height {
-			g.blitImg = ebiten.NewImage(sc.Blit.Width, sc.Blit.Height)
-			g.blitW = sc.Blit.Width
-			g.blitH = sc.Blit.Height
-		}
-		g.blitImg.WritePixels(sc.Blit.Pixels)
-		sw := float64(img.Bounds().Dx()) / float64(sc.Blit.Width)
-		sh := float64(img.Bounds().Dy()) / float64(sc.Blit.Height)
-		op := &ebiten.DrawImageOptions{}
-		op.GeoM.Scale(sw, sh)
-		img.DrawImage(g.blitImg, op)
-	} else {
-		img.Fill(parseColor(sc.Background))
-	}
-
+func appendScene2D(ov []float32, fv []float32, uvs map[rune]desktop.GlyphUV, sc screenScene) ([]float32, []float32) {
 	for _, b := range sc.Boxes {
-		drawBox(img, b)
+		ov = desktop.AppendOverlayBox(ov, float32(b.X), float32(b.Y), float32(b.Width), float32(b.Height), b.Filled, float32(b.Stroke), toDesktopRGBA(parseColor(b.Color)))
 	}
 	for _, tr := range sc.Triangles {
-		drawTriangle(img, tr)
+		ov = desktop.AppendOverlayTriangle(ov, float32(tr.X1), float32(tr.Y1), float32(tr.X2), float32(tr.Y2), float32(tr.X3), float32(tr.Y3), tr.Filled, float32(tr.Stroke), toDesktopRGBA(parseColor(tr.Color)))
 	}
 	for _, l := range sc.Lines {
-		drawLine(img, l)
+		ov = desktop.AppendOverlayLine(ov, float32(l.X1), float32(l.Y1), float32(l.X2), float32(l.Y2), float32(l.Width), toDesktopRGBA(parseColor(l.Color)))
 	}
 	for _, c := range sc.Circles {
-		drawCircle(img, c)
+		ov = desktop.AppendOverlayCircle(ov, float32(c.X), float32(c.Y), float32(c.Size), c.Filled, float32(c.Stroke), toDesktopRGBA(parseColor(c.Color)))
 	}
 	for _, sh := range sc.Shapes {
 		switch sh.kind {
 		case "box":
-			drawBox(img, sh.box)
+			b := sh.box
+			ov = desktop.AppendOverlayBox(ov, float32(b.X), float32(b.Y), float32(b.Width), float32(b.Height), b.Filled, float32(b.Stroke), toDesktopRGBA(parseColor(b.Color)))
 		case "triangle":
-			drawTriangle(img, sh.triangle)
+			tr := sh.triangle
+			ov = desktop.AppendOverlayTriangle(ov, float32(tr.X1), float32(tr.Y1), float32(tr.X2), float32(tr.Y2), float32(tr.X3), float32(tr.Y3), tr.Filled, float32(tr.Stroke), toDesktopRGBA(parseColor(tr.Color)))
 		case "line":
-			drawLine(img, sh.line)
+			l := sh.line
+			ov = desktop.AppendOverlayLine(ov, float32(l.X1), float32(l.Y1), float32(l.X2), float32(l.Y2), float32(l.Width), toDesktopRGBA(parseColor(l.Color)))
 		case "circle":
-			drawCircle(img, sh.circle)
+			c := sh.circle
+			ov = desktop.AppendOverlayCircle(ov, float32(c.X), float32(c.Y), float32(c.Size), c.Filled, float32(c.Stroke), toDesktopRGBA(parseColor(c.Color)))
 		case "label":
-			drawLabel(img, sh.label)
+			lb := sh.label
+			fv = desktop.AppendFontLabel(fv, uvs, lb.X, lb.Y, lb.Size, lb.Content, toDesktopRGBA(parseColor(lb.Color)))
 		}
 	}
 	for _, lb := range sc.Labels {
-		drawLabel(img, lb)
+		fv = desktop.AppendFontLabel(fv, uvs, lb.X, lb.Y, lb.Size, lb.Content, toDesktopRGBA(parseColor(lb.Color)))
+	}
+	return ov, fv
+}
+
+func emitWindowEvents(events *InboxValue, drained []desktop.InputEvent) {
+	if events == nil {
+		return
+	}
+	for _, ev := range drained {
+		events.TryPut(newScreenEventRecord(ev.Kind, ev.Key, ev.X, ev.Y))
+		if ev.Kind == "close" {
+			events.Close()
+		}
 	}
 }
 
-func (g *screenGame) Layout(outsideWidth, outsideHeight int) (int, int) {
-	return g.width, g.height
-}
-
 type screenSession struct {
-	game      *screenGame
+	sceneCh   chan screenScene
+	stateCh   chan screenFrameState
+	doneCh    chan struct{}
 	exited    chan struct{}
 	closeOnce sync.Once
 }
 
-func startScreenSession(cfg screenConfig, events *InboxValue) *screenSession {
-	g := &screenGame{
-		width:        cfg.width,
-		height:       cfg.height,
-		cursorLocked: cfg.cursorLocked,
-		sceneCh:      make(chan screenScene, 1),
-		stateCh:      make(chan screenFrameState, 1),
-		doneCh:       make(chan struct{}),
-		events:       events,
-		current:      screenScene{Background: "black"},
+func renderSessionScene(gl *desktop.GLRenderer, sc screenScene, ovVerts, fontVerts []float32) ([]float32, []float32) {
+	if gl == nil {
+		return ovVerts, fontVerts
 	}
+	gl.Clear(toDesktopRGBA(parseColor(sc.Background)))
+	if sc.Blit != nil && sc.Blit.Width > 0 && sc.Blit.Height > 0 && len(sc.Blit.Pixels) == sc.Blit.Width*sc.Blit.Height*4 {
+		gl.BlitRGBA(sc.Blit.Pixels, sc.Blit.Width, sc.Blit.Height)
+	}
+	if sc.Mesh3D != nil && len(sc.Mesh3D.Tris) > 0 {
+		gl.RasterTriangles(sc.Mesh3D.Tris, sc.Mesh3D.Lights, sc.Mesh3D.Cam)
+	}
+	ovVerts, fontVerts = appendScene2D(ovVerts[:0], fontVerts[:0], gl.FontUVs(), sc)
+	gl.SetOverlayVerts(ovVerts)
+	gl.SetFontVerts(fontVerts)
+	gl.FlushAndSwap()
+	return ovVerts, fontVerts
+}
+
+func runDesktopSessionLoop(sess *screenSession, cfg screenConfig, events *InboxValue) {
+	defer close(sess.exited)
+	defer func() {
+		_ = recover()
+	}()
+
+	win := desktop.OpenWindow(desktop.WindowConfig{
+		Width:        cfg.width,
+		Height:       cfg.height,
+		Title:        cfg.title,
+		TargetFPS:    float64(cfg.fps),
+		UnlimitedFPS: cfg.unlimitedFPS,
+		CursorLocked: cfg.cursorLocked,
+	})
+	if win == nil {
+		select {
+		case sess.stateCh <- screenFrameState{Status: "closed", Keys: []string{}}:
+		default:
+		}
+		return
+	}
+	defer win.Close()
+
+	if icons, err := loadWindowIcons(); err == nil {
+		win.SetIcons(icons)
+	}
+
+	gl := win.GL()
+	var ovVerts, fontVerts []float32
+	for {
+		frameStart := time.Now()
+		win.PumpEvents()
+		emitWindowEvents(events, win.DrainEvents())
+		snap := win.Snapshot()
+		if snap.Status == "closed" || (events != nil && events.IsClosed()) {
+			select {
+			case sess.stateCh <- screenFrameState{Status: "closed", Keys: []string{}, MouseX: snap.MouseX, MouseY: snap.MouseY}:
+			default:
+			}
+			return
+		}
+
+		var sc screenScene
+		select {
+		case <-sess.doneCh:
+			return
+		case s, ok := <-sess.sceneCh:
+			if !ok {
+				return
+			}
+			sc = s
+		}
+
+		ovVerts, fontVerts = renderSessionScene(gl, sc, ovVerts, fontVerts)
+		win.PumpEvents()
+		emitWindowEvents(events, win.DrainEvents())
+		snap = win.Snapshot()
+		select {
+		case sess.stateCh <- screenFrameState{
+			Status:    snap.Status,
+			Key:       snap.Key,
+			Keys:      snap.Keys,
+			MouseX:    snap.MouseX,
+			MouseY:    snap.MouseY,
+			WheelX:    snap.WheelX,
+			WheelY:    snap.WheelY,
+			MouseDown: snap.MouseDown,
+		}:
+		case <-sess.doneCh:
+			return
+		}
+
+		if !cfg.unlimitedFPS && cfg.fps > 0 {
+			if elapsed := time.Since(frameStart); elapsed < time.Second/time.Duration(cfg.fps) {
+				time.Sleep(time.Second/time.Duration(cfg.fps) - elapsed)
+			}
+		}
+	}
+}
+
+func startScreenSession(cfg screenConfig, events *InboxValue) *screenSession {
 	sess := &screenSession{
-		game:   g,
-		exited: make(chan struct{}),
+		sceneCh: make(chan screenScene, 1),
+		stateCh: make(chan screenFrameState, 1),
+		doneCh:  make(chan struct{}),
+		exited:  make(chan struct{}),
 	}
 	if events != nil {
 		events.AddOnClose(sess.closeAsync)
 	}
-
 	run := func() {
-		defer close(sess.exited)
-		defer func() {
-			_ = recover()
-		}()
-		ebiten.SetWindowSize(cfg.width, cfg.height)
-		ebiten.SetWindowTitle(cfg.title)
-		if icons, err := loadWindowIcons(); err == nil {
-			ebiten.SetWindowIcon(icons)
-		}
-		ebiten.SetWindowClosingHandled(true)
-		if cfg.unlimitedFPS {
-			ebiten.SetVsyncEnabled(false)
-			ebiten.SetTPS(ebiten.SyncWithFPS)
-		} else {
-			ebiten.SetVsyncEnabled(true)
-			ebiten.SetTPS(cfg.fps)
-		}
-		if cfg.cursorLocked {
-			ebiten.SetCursorMode(ebiten.CursorModeCaptured)
-			defer ebiten.SetCursorMode(ebiten.CursorModeVisible)
-		}
-		_ = ebiten.RunGame(g)
+		runDesktopSessionLoop(sess, cfg, events)
 	}
-
 	if MainThreadDispatch != nil {
 		MainThreadDispatch(run)
 	} else {
@@ -695,10 +404,10 @@ func (s *screenSession) present(sc screenScene) screenFrameState {
 	select {
 	case <-s.exited:
 		return screenFrameState{Status: "closed", Keys: []string{}}
-	case s.game.sceneCh <- sc:
+	case s.sceneCh <- sc:
 	}
 	select {
-	case state := <-s.game.stateCh:
+	case state := <-s.stateCh:
 		return state
 	case <-s.exited:
 		return screenFrameState{Status: "closed", Keys: []string{}}
@@ -707,7 +416,7 @@ func (s *screenSession) present(sc screenScene) screenFrameState {
 
 func (s *screenSession) closeAsync() {
 	s.closeOnce.Do(func() {
-		close(s.game.doneCh)
+		close(s.doneCh)
 	})
 }
 

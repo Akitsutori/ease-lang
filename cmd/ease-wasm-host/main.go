@@ -29,7 +29,7 @@ type screenEvent struct {
 }
 
 type platformHost interface {
-	OpenScreen(width, height int, title string, targetFps float64, canvas *Canvas)
+	OpenScreen(width, height int, title string, targetFps float64, cursorLocked bool, canvas *Canvas)
 	PresentIfDirty(canvas *Canvas)
 	PumpEvents()
 	PollEvent() (screenEvent, bool)
@@ -57,7 +57,7 @@ func newHeadlessPlatformHost(maxFrames int) *headlessPlatformHost {
 	return &headlessPlatformHost{maxFrames: maxFrames}
 }
 
-func (h *headlessPlatformHost) OpenScreen(width, height int, title string, targetFps float64, canvas *Canvas) {
+func (h *headlessPlatformHost) OpenScreen(width, height int, title string, targetFps float64, _ bool, canvas *Canvas) {
 	if canvas != nil {
 		canvas.Resize(width, height)
 	}
@@ -416,6 +416,8 @@ func (s *hostState) registerEnvModule(rt wazero.Runtime) error {
 		NewFunctionBuilder().WithFunc(s.hostPresentScene).Export("present_scene").
 		NewFunctionBuilder().WithFunc(s.hostClearScreen).Export("clear_screen").
 		NewFunctionBuilder().WithFunc(s.hostDrawShape).Export("draw_shape").
+		NewFunctionBuilder().WithFunc(s.hostBlitGrid).Export("blit_grid").
+		NewFunctionBuilder().WithFunc(s.hostRasterMesh).Export("raster_mesh").
 		NewFunctionBuilder().WithFunc(s.hostPollEvent).Export("poll_event").
 		NewFunctionBuilder().WithFunc(s.hostPollKeys).Export("poll_keys").
 		NewFunctionBuilder().WithFunc(s.hostRandomInt).Export("random_int").

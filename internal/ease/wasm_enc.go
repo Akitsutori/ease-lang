@@ -51,6 +51,7 @@ const (
 	opI32Load8U byte = 0x2D
 	opI32Store  byte = 0x36
 	opI64Store  byte = 0x37
+	opF32Store  byte = 0x38
 	opF64Store  byte = 0x39
 	opI32Store8 byte = 0x3A
 
@@ -104,19 +105,20 @@ const (
 	opI64Shl  byte = 0x86
 	opI64ShrU byte = 0x88
 
-	opF64Abs     byte = 0x99
-	opF64Neg     byte = 0x9A
-	opF64Ceil    byte = 0x9B
-	opF64Floor   byte = 0x9C
-	opF64Trunc   byte = 0x9D
-	opF64Nearest byte = 0x9E
-	opF64Sqrt    byte = 0x9F
-	opF64Add     byte = 0xA0
-	opF64Sub     byte = 0xA1
-	opF64Mul     byte = 0xA2
-	opF64Div     byte = 0xA3
-	opF64Min     byte = 0xA4
-	opF64Max     byte = 0xA5
+	opF64Abs       byte = 0x99
+	opF64Neg       byte = 0x9A
+	opF64Ceil      byte = 0x9B
+	opF64Floor     byte = 0x9C
+	opF64Trunc     byte = 0x9D
+	opF64Nearest   byte = 0x9E
+	opF64Sqrt      byte = 0x9F
+	opF64Add       byte = 0xA0
+	opF64Sub       byte = 0xA1
+	opF64Mul       byte = 0xA2
+	opF64Div       byte = 0xA3
+	opF64Min       byte = 0xA4
+	opF64Max       byte = 0xA5
+	opF32DemoteF64 byte = 0xB6
 
 	opI32WrapI64        byte = 0xA7
 	opI32TruncF64S      byte = 0xAA

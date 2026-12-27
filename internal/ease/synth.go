@@ -1,7 +1,6 @@
 package ease
 
 import (
-	"bytes"
 	"context"
 	"encoding/binary"
 	"errors"
@@ -9,10 +8,9 @@ import (
 	"math"
 	"runtime"
 	"strings"
-	"sync"
 	"time"
 
-	"github.com/ebitengine/oto/v3"
+	"ease-lang/internal/desktop"
 )
 
 const (
@@ -45,41 +43,12 @@ type synthPlayer interface {
 	Close() error
 }
 
-var _ synthPlayer = (*oto.Player)(nil)
+var _ synthPlayer = (*desktop.PCMStream)(nil)
 
-var newSynthPlayerFn = newOtoSynthPlayer
+var newSynthPlayerFn = newNativeSynthPlayer
 
-var (
-	synthCtxOnce sync.Once
-	synthCtx     *oto.Context
-	synthCtxErr  error
-)
-
-func getOtoContext() (*oto.Context, error) {
-	synthCtxOnce.Do(func() {
-		ctx, ready, err := oto.NewContext(&oto.NewContextOptions{
-			SampleRate:   synthSampleRate,
-			ChannelCount: synthChannelCount,
-			Format:       oto.FormatSignedInt16LE,
-		})
-		if err != nil {
-			synthCtxErr = err
-			return
-		}
-		if ready != nil {
-			<-ready
-		}
-		synthCtx = ctx
-	})
-	return synthCtx, synthCtxErr
-}
-
-func newOtoSynthPlayer(pcm []byte) (synthPlayer, error) {
-	ctx, err := getOtoContext()
-	if err != nil {
-		return nil, err
-	}
-	return ctx.NewPlayer(bytes.NewReader(pcm)), nil
+func newNativeSynthPlayer(pcm []byte) (synthPlayer, error) {
+	return desktop.NewPCMPlayer(pcm)
 }
 
 func noteBaseSemitone(letter byte) (int, bool) {

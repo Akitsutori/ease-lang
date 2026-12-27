@@ -1,0 +1,271 @@
+# examples/26_grid_studio.ease
+# Hybrid 2D Spreadsheet + Live 3D Bar Chart Studio (100% Pure-Go OpenGL 3.3 + WinMM)
+# Demonstrates dense 2D UI cells, live SUM/AVG formulas, and a real-time 3D Z-buffered chart.
+#
+# Run natively (OpenGL 3.3):
+#   ease run examples/26_grid_studio.ease
+# Build standalone native exe:
+#   ease build --target wasm-exe examples/26_grid_studio.ease
+
+import screen
+import synth
+
+def WinW = 1280
+def WinH = 720
+def Cols = 4
+def Rows = 8
+
+def ClickSfx = synth.melody with
+    notes  = split "E5/32" " "
+    bpm    = 240
+    wave   = "triangle"
+    volume = 35
+    repeat = "once"
+end
+
+def SheetState
+    cells   = sequence of number
+    sel_col = 1
+    sel_row = 1
+    yaw     = 0.55
+    pitch   = 0.35
+    tick    = 0
+end
+
+to init_cells returns sequence of number
+    -> sequence 12, 18, 25, 15,  22, 30, 19, 28,  14, 24, 34, 21,  27, 16, 29, 32,  19, 22, 31, 26,  35, 28, 24, 38,  20, 33, 27, 30,  29, 25, 36, 40
+end
+
+to cell_idx col row returns number
+    -> (row - 1) * Cols + col
+end
+
+to row_sum cells row returns number
+    s = 0
+    c = 1
+    loop
+        if c > Cols -> stop
+        v = get cells (cell_idx c row) or 0
+        s = s + v
+        c = c + 1
+    end
+    -> s
+end
+
+to col_sum cells col returns number
+    s = 0
+    r = 1
+    loop
+        if r > Rows -> stop
+        v = get cells (cell_idx col r) or 0
+        s = s + v
+        r = r + 1
+    end
+    -> s
+end
+
+to grand_total cells returns number
+    s = 0
+    loop over cells
+        s = s + it
+    end
+    -> s
+end
+
+to add_quad tris a b c d color returns sequence of screen.Triangle3D
+    out = append tris (screen.Triangle3D with start = a, middle = b, finish = c, color = color)
+    -> append out (screen.Triangle3D with start = a, middle = c, finish = d, color = color)
+end
+
+to pt x y z returns screen.Point3D
+    -> screen.Point3D with x = x, y = y, z = z
+end
+
+to add_box tris cx cy cz sx sy sz color top_color returns sequence of screen.Triangle3D
+    x0 = cx - sx * 0.5
+    x1 = cx + sx * 0.5
+    y0 = cy - sy * 0.5
+    y1 = cy + sy * 0.5
+    z0 = cz - sz * 0.5
+    z1 = cz + sz * 0.5
+    out = add_quad tris (pt x0 y1 z0) (pt x1 y1 z0) (pt x1 y1 z1) (pt x0 y1 z1) top_color
+    out = add_quad out  (pt x0 y0 z1) (pt x1 y0 z1) (pt x1 y0 z0) (pt x0 y0 z0) color
+    out = add_quad out  (pt x0 y0 z0) (pt x1 y0 z0) (pt x1 y1 z0) (pt x0 y1 z0) color
+    out = add_quad out  (pt x1 y0 z1) (pt x0 y0 z1) (pt x0 y1 z1) (pt x1 y1 z1) color
+    out = add_quad out  (pt x0 y0 z1) (pt x0 y0 z0) (pt x0 y1 z0) (pt x0 y1 z1) color
+    -> add_quad out     (pt x1 y0 z0) (pt x1 y0 z1) (pt x1 y1 z1) (pt x1 y1 z0) color
+end
+
+to build_chart_mesh st returns screen.Mesh3D
+    tris = sequence of screen.Triangle3D
+    tris = add_box tris 0 -0.1 0 6.8 0.2 10.5 "#1e293b" "#334155"
+
+    r = 1
+    loop
+        if r > Rows -> stop
+        c = 1
+        loop
+            if c > Cols -> stop
+            val = get st.cells (cell_idx c r) or 1
+            h = max 0.2 (val * 0.08)
+            wx = (c - 2.5) * 1.4
+            wz = (r - 4.5) * 1.15
+            col = "#0284c7"
+            top = "#38bdf8"
+            if c is st.sel_col and r is st.sel_row
+                col = "#d97706"
+                top = "#fde047"
+            end
+            tris = add_box tris wx (h * 0.5) wz 0.72 h 0.72 col top
+            c = c + 1
+        end
+        r = r + 1
+    end
+
+    lights = sequence of screen.Light3D with
+        position = (pt -3 6 -4), color = "#38bdf8", intensity = 1.6
+        position = (pt  4 5  5), color = "#fde047", intensity = 1.1
+    end
+    -> screen.Mesh3D with triangles = tris, lights = lights
+end
+
+to draw_sheet win st
+    # Left panel backdrop for spreadsheet
+    screen:draw win (screen.Box with x = 24, y = 64, width = 580, height = 560, color = "#0f172a", style = "solid")
+    screen:draw win (screen.Box with x = 24, y = 64, width = 580, height = 560, color = "#334155", style = "outline", stroke = 2)
+
+    # Top header bar
+    screen:draw win (screen.Box with x = 0, y = 0, width = WinW, height = 48, color = "#090d16", style = "solid")
+    total = grand_total st.cells
+    mean_val = round (total / (Cols * Rows))
+    screen:draw win (screen.Label with x = 24, y = 14, content = "EASE GRID STUDIO 3D  |  SUM: {total}  |  AVG: {mean_val}  |  CELL ({st.sel_col},{st.sel_row})", size = 16, color = "#f8fafc")
+
+    # Column headers
+    col_names = sequence "Q1", "Q2", "Q3", "Q4", "ROW SUM"
+    loop over col_names
+        cx = 104 + (it.index - 1) * 96
+        screen:draw win (screen.Box with x = cx, y = 80, width = 92, height = 34, color = "#1e293b", style = "solid")
+        screen:draw win (screen.Label with x = cx + 14, y = 90, content = it, size = 13, color = "#38bdf8")
+    end
+
+    # Spreadsheet rows + cells + live row SUM column
+    r = 1
+    loop
+        if r > Rows -> stop
+        ry = 118 + (r - 1) * 44
+        screen:draw win (screen.Box with x = 40, y = ry, width = 58, height = 38, color = "#1e293b", style = "solid")
+        screen:draw win (screen.Label with x = 52, y = ry + 12, content = "R{r}", size = 13, color = "#94a3b8")
+
+        c = 1
+        loop
+            if c > Cols -> stop
+            cx = 104 + (c - 1) * 96
+            val = get st.cells (cell_idx c r) or 0
+            bg = "#17253a"
+            fg = "#e2e8f0"
+            if c is st.sel_col and r is st.sel_row
+                bg = "#0369a1"
+                fg = "#fde047"
+            end
+            screen:draw win (screen.Box with x = cx, y = ry, width = 92, height = 38, color = bg, style = "solid")
+            screen:draw win (screen.Box with x = cx, y = ry, width = 92, height = 38, color = "#334155", style = "outline", stroke = 1)
+            screen:draw win (screen.Label with x = cx + 28, y = ry + 11, content = "{val}", size = 14, color = fg)
+            c = c + 1
+        end
+
+        rsum = row_sum st.cells r
+        sx = 104 + Cols * 96
+        screen:draw win (screen.Box with x = sx, y = ry, width = 92, height = 38, color = "#0c4a6e", style = "solid")
+        screen:draw win (screen.Label with x = sx + 22, y = ry + 11, content = "{rsum}", size = 14, color = "#4ade80")
+        r = r + 1
+    end
+
+    # Column totals footer row
+    fy = 118 + Rows * 44 + 8
+    screen:draw win (screen.Box with x = 40, y = fy, width = 58, height = 38, color = "#0f172a", style = "solid")
+    screen:draw win (screen.Label with x = 46, y = fy + 12, content = "SUM", size = 13, color = "#4ade80")
+    c = 1
+    loop
+        if c > Cols -> stop
+        cx = 104 + (c - 1) * 96
+        csum = col_sum st.cells c
+        screen:draw win (screen.Box with x = cx, y = fy, width = 92, height = 38, color = "#0c4a6e", style = "solid")
+        screen:draw win (screen.Label with x = cx + 22, y = fy + 11, content = "{csum}", size = 14, color = "#4ade80")
+        c = c + 1
+    end
+
+    screen:draw win (screen.Label with x = 24, y = WinH - 32, content = "Arrows: Select Cell  |  W/S: +/- Value  |  A/D: Orbit 3D Chart  |  Esc: Quit", size = 13, color = "#94a3b8")
+end
+
+to adjust_selected st delta returns SheetState
+    idx = cell_idx st.sel_col st.sel_row
+    out = sequence of number
+    loop over st.cells
+        v = it
+        if it.index is idx
+            v = max 1 (min 80 (it + delta))
+        end
+        out = append out v
+    end
+    -> st with cells = out
+end
+
+to run_studio
+    win = screen.Screen with width = WinW, height = WinH, title = "Ease Grid Studio 3D", fps = 60, cursor = "normal"
+    st = SheetState with cells = init_cells
+
+    loop
+        mesh = build_chart_mesh st
+        cam = screen.Camera3D with position = (pt -4.2 5.2 -9.5), yaw = st.yaw, pitch = st.pitch, roll = 0, fov = 58
+        screen:clear win "#070b14"
+        screen:raster win mesh cam
+        draw_sheet win st
+
+        frame = screen:show win
+        if frame.status is "closed" or frame.key is "escape" -> stop
+
+        if frame.key is "right"
+            st = st with sel_col = min Cols (st.sel_col + 1)
+            spawn synth:play ClickSfx
+        end
+        if frame.key is "left"
+            st = st with sel_col = max 1 (st.sel_col - 1)
+            spawn synth:play ClickSfx
+        end
+        if frame.key is "down"
+            st = st with sel_row = min Rows (st.sel_row + 1)
+            spawn synth:play ClickSfx
+        end
+        if frame.key is "up"
+            st = st with sel_row = max 1 (st.sel_row - 1)
+            spawn synth:play ClickSfx
+        end
+        if frame.key is "w"
+            st = adjust_selected st 4
+        end
+        if frame.key is "s"
+            st = adjust_selected st -4
+        end
+        if frame.key is "a"
+            st = st with yaw = st.yaw - 0.04
+        end
+        if frame.key is "d"
+            st = st with yaw = st.yaw + 0.04
+        end
+        st = st with tick = st.tick + 1
+    end
+end
+
+test "grid studio formulas and 3d bars"
+    cs = init_cells
+    expect (size cs) is (Cols * Rows)
+    expect (row_sum cs 1) is 70
+    expect (grand_total cs) is 829
+    st = SheetState with cells = cs
+    st2 = adjust_selected st 5
+    expect (grand_total st2.cells) is 834
+    mesh = build_chart_mesh st2
+    expect (size mesh.triangles) > 300
+end
+
+run_studio

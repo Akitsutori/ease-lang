@@ -185,8 +185,10 @@ func (wc *wasmCompiler) emitScreenModuleCall(c *wasmCodeBuf, ex *CallExpr) (bool
 			c.call(wc.rt.impClearScreen)
 		}
 		return true, nil
-	case "blit", "raster":
-		return true, nil
+	case "blit":
+		return true, wc.emitScreenBlitCall(c, ex)
+	case "raster":
+		return true, wc.emitScreenRasterCall(c, ex)
 	case "draw":
 		if len(ex.Args) >= 1 {
 			if err := wc.emitEnsureScreenOpened(c, ex.Args[0]); err != nil {
@@ -209,6 +211,49 @@ func (wc *wasmCompiler) emitScreenModuleCall(c *wasmCodeBuf, ex *CallExpr) (bool
 		return true, nil
 	}
 	return false, nil
+}
+
+func (wc *wasmCompiler) emitScreenBlitCall(c *wasmCodeBuf, ex *CallExpr) error {
+	if len(ex.Args) >= 1 {
+		if err := wc.emitEnsureScreenOpened(c, ex.Args[0]); err != nil {
+			return err
+		}
+	}
+	if len(ex.Args) < 2 {
+		return nil
+	}
+	gt := wc.inferExprTypeWithEnv(ex.Args[1], wc.curEnvTypes(), "")
+	gridL := wc.allocLocal(wasmI32)
+	if err := wc.emitExpr(c, ex.Args[1], gt); err != nil {
+		return err
+	}
+	c.localTee(gridL)
+	c.memOp(opI32Load, 2, 0) // dataPtr
+	c.localGet(gridL)
+	c.memOp(opI32Load, 2, 4) // width
+	c.localGet(gridL)
+	c.memOp(opI32Load, 2, 8) // height
+	c.call(wc.rt.impBlitGrid)
+	return nil
+}
+
+func (wc *wasmCompiler) emitScreenRasterCall(c *wasmCodeBuf, ex *CallExpr) error {
+	if len(ex.Args) >= 1 {
+		if err := wc.emitEnsureScreenOpened(c, ex.Args[0]); err != nil {
+			return err
+		}
+	}
+	if len(ex.Args) < 3 {
+		return nil
+	}
+	if err := wc.emitExpr(c, ex.Args[1], wasmTypeInfo{kind: wkRec, name: "screen.Mesh3D"}); err != nil {
+		return err
+	}
+	if err := wc.emitExpr(c, ex.Args[2], wasmTypeInfo{kind: wkRec, name: "screen.Camera3D"}); err != nil {
+		return err
+	}
+	c.call(wc.rt.fnRasterMesh)
+	return nil
 }
 
 func (wc *wasmCompiler) emitScreenDrawArg(c *wasmCodeBuf, arg Expr) error {
