@@ -508,6 +508,11 @@ func (v *typeValidator) voidBuiltinCallName(e Expr) (string, bool) {
 			if ce.Callee == "exit" {
 				return "system:exit", true
 			}
+		case "testing":
+			switch ce.Callee {
+			case "now", "clock", "advance", "memfs":
+				return "testing:" + ce.Callee, true
+			}
 		}
 		if fn, ok := mod.funcs[ce.Callee]; ok && !stmtsHaveReturn(fn.Body) {
 			return ce.Module + ":" + ce.Callee, true

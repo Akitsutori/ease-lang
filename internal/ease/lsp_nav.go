@@ -21,6 +21,7 @@ var stdModuleDocs = map[string]string{
 	"random":  "Standard `random` module: goroutine-safe randomness (`random:roll`, `random:pick`, `random:shuffle`).",
 	"synth":   "Standard `synth` module: retro chiptune waveform synthesizer (`synth.melody`, `synth.wave_kind`, `synth:play`).",
 	"system":  "Standard `system` module: CLI arguments (`system.arguments`), environment (`system.environment`), subprocesses (`system:run`, `system.command`), file removal (`system:remove`), and termination (`system:exit`).",
+	"testing": "Standard `testing` module: deterministic test doubles inside `test` blocks (`testing:now`, `testing:clock`, `testing:advance`, `testing:memfs`).",
 	"text":    "Standard `text` module: deterministic byte-level encoding detection (`text.encoding_kind`, `text:detect`), strict decoding (`text:decode`), explicit recovery (`text:recover`), and linear extraction (`text:extract`).",
 }
 

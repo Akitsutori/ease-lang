@@ -108,7 +108,7 @@ to probe returns text
 end
 ```
 
-One-line projections: bind `res = loop over ...` then `-> res` (NEVER `-> loop over`; one `->`, no `end`; multi-line `loop over` cannot be assigned). `.index` exists ONLY on `it`; save `y = it.index` before inner loops:
+One-line projections: bind `res = loop over ...` then `-> res` (no `-> loop over`, no `end`, max 1 `->`; multi-line `loop over` is void). `.index` is ONLY on `it`; save `y = it.index` before inner loops:
 ```ease
 res = loop over <xs> -> <expr>
 nxt = loop over g -> next_cell g it
@@ -133,7 +133,7 @@ update <xs> <pos> <val>
 kept = filter <xs> where <cond>
 ordered = sort <xs> [by <k1>, -<k2>]
 ```
-`filter` returns a new `1..M` sequence (`it.index` re-indexed `1..M`). Closed literal unions sort in declaration order (`"urgent"` < `"routine"` < `"low"`), NOT alphabetical.
+`filter` re-indexes `it.index` `1..M`. Closed literal unions sort in declaration order (`"urgent"` < `"routine"` < `"low"`), not alphabetical.
 
 Casts, IO & Conditions:
 ```ease
@@ -156,8 +156,8 @@ Containers (immutable writes: `<var> = <op> <x> ...`):
 `sequence`: `sequence a, b` or `sequence of <T>`. Read `first`/`last`, `get s i [or fb]`, `slice s a b`, `size`, `count s x`, `sum`, `avg`. Write `append`, `concat`, `update s i v`, `update recs [where c] with f = v`, `sort`. Loop `it`, `it.index`; SIMD `+ - * / %`.
 `set`: `set a, b`, `set of <T>`, `xs as set`. Read `size`, `contains`, `sort s` -> `sequence`. Write `include`, `exclude` (present ONLY; guard `contains`, also for bag/map), `merge`. Unordered (no `get`/`first`/`append`).
 `bag`: `bag a, b`, `bag of <T>`, `xs as bag`. Read `size`, `count b x`, `contains`, `sum`, `sort b` -> `sequence`. Write `include`, `exclude`, `merge`. Unordered (no `keys`/`append`).
-`map`: `map of <V> by <K>` (empty) or `map of <V> by <K> with ... end`. Read `get m k [or fb]`, `contains`, `size`, `keys m` -> `set`, `m as bag/set` (`sum (m as bag)`). Write `insert m k v` (new ONLY), `update m k v` (existing ONLY; guard `contains`), `exclude`, `merge` (keys must not overlap), `sort m by -it.value` -> `.key`/`.value` (maps iterate in key order). Loop `it.key`, `it.value`: `loop over m -> ...` yields unordered `bag` (`sort` it before `join`; `keys` takes `map` only; no `it.index`, `first m`, `m as sequence`, bare `sort m`).
-`grid`: `grid w h of <T>` (`w`, `h` >= 1; default fill; `with <v>` required for unions/constrained/required types), `grid w h of <T> with <v>`, or `grid w h of <T> with ... end`. Convert `xs as grid w h [or fb]`, `g as sequence`. Read `get g x y [or fb]`, `.x`, `.y`, `size`, `count`, `sum`, `avg`. Write `update g x y v`, `loop over`/`swarm over` -> `grid`, `filter` -> `sequence` of cells. Loop `it.x`, `it.y`, `it.value`; SIMD `+ - * / %`. No `json`/`csv`/`sort`.
+`map`: `map of <V> by <K>` (empty) or `map of <V> by <K> with ... end`. Read `get m k [or fb]`, `contains`, `size`, `keys m` -> `set`, `m as bag/set` (`sum (m as bag)`). Write `insert m k v` (new ONLY), `update m k v` (existing ONLY; guard `contains`), `exclude`, `merge` (keys must not overlap), `sort m by -it.value` -> `.key`/`.value` (key order). Loop `it.key`, `it.value`: `loop over m -> ...` yields unordered `bag` (`sort` before `join`; `keys` is `map`-only; no `it.index`, `first m`, `m as sequence`, bare `sort m`).
+`grid`: `grid w h of <T>` (`w`,`h` >= 1; default fill; `with <v>` required for unions/constrained/required types), `grid w h of <T> with <v>`, or `grid w h of <T> with ... end`. Convert `xs as grid w h [or fb]`, `g as sequence`. Read `get g x y [or fb]`, `.x`, `.y`, `size`, `count`, `sum`, `avg`. Write `update g x y v`, `loop over`/`swarm over` -> `grid`, `filter` -> `sequence` of cells. Loop `it.x`, `it.y`, `it.value`; SIMD `+ - * / %`. No `json`/`csv`/`sort`.
 
 Reserved (FORBIDDEN as var/param/to): all Built-ins below plus `map, get, first, last, filter, put, close, of, returns, it, for, in, grid`.
 (`def` fields: no `index`; `first`/`last`/`get`/`size`/`map`/`grid` ok.)
@@ -167,9 +167,9 @@ Built-ins: `say`, `ask "<prompt>"`, `type x` (`"number"`, `"Rec"`), `fields rec`
 Modules (`<mod>:<fn>`, `<mod>.<Type>`; records use `with`):
 `random`: `roll low high`, `pick seq`, `shuffle seq`.
 `text`: `encoding_kind`, `detect bytes`, `decode bytes enc`, `recover bytes enc marker`, `extract src "{Tag4}"` (pat is text, NEVER a bare def).
-`network`: `http_request` (`method`, `path`, `body`, `headers`), `http_response` (`status`, `headers`, `body`, `error`), `network` (`url`, `timeout`, `encoding`, `headers`; lowercase keys), `request client req` -> `http_response`, `serve_http port inbox` -> port (`as number` to return it), `fetch client path`, `send client path body`, `reply_text`/`reply_html req status body`, `reply_json req status bound_map`, `serve_tcp port inbox` (inbox of `network.tcp_client`: `id`, `remote`, `lines` = inbox of text; `close c.lines` hangs up; no TCP client), `tcp_send conn data`.
-`screen`: `screen.Screen` (`width`, `height`, `title`, `fps`), `screen.Point2D` (`x`, `y`), `screen.Box` (`x`, `y`, `width`, `height`, `color`, `style`), `screen.Circle` (`x`, `y`, `size`, `color`, `style`), `screen.Line` (`start`, `finish` = Point2D; `width`, `color`), `screen.Triangle` (`start`, `middle`, `finish` = Point2D; `color`, `style`), `screen.Label` (`content`, `x`, `y`, `size`, `color`), `screen.Shape`, `screen.Scene` (`background`, `boxes`, `circles`, `lines`, `triangles`, `labels`, `shapes`). `style` (`"solid"|"outline"`) is required. `screen.Event` (`kind`: `"close"|"key"|"key_down"|"key_up"|"click"|"mouse_down"|"mouse_up"|"move"|"wheel"`, `key`, `x`, `y`), `screen.FrameState` (`status`, `key`, `keys`, `mouse_x`, `mouse_y`, `mouse_down`, `wheel_x`, `wheel_y`), `screen:present win scene` -> `FrameState` (one frame).
-`screen:open` is void; close via `close events` (no `screen:close`); `st.status` is `"open"` or `"closed"` (return as `st.status as text`).
+`network`: `http_request` (`method`, `path`, `body`, `headers`), `http_response` (`status`, `headers`, `body`, `error`), `network` (`url`, `timeout`, `encoding`, `headers`; lowercase keys), `request client req` -> `http_response`, `serve_http port inbox` -> port (`as number` to return it), `fetch client path`, `send client path body`, `reply_text`/`reply_html req status body`, `reply_json req status bound_map`, `serve_tcp port inbox` (inbox of `network.tcp_client`: `id`, `remote`, `lines` = inbox of text; `close c.lines` hangs up), `tcp_send conn data`.
+`screen`: `screen.Screen` (`width`, `height`, `title`, `fps`), `screen.Point2D` (`x`, `y`), `screen.Box` (`x`, `y`, `width`, `height`, `color`, `style`), `screen.Circle` (`x`, `y`, `size`, `color`, `style`), `screen.Line` (`start`, `finish` = Point2D; `width`, `color`), `screen.Triangle` (`start`, `middle`, `finish` = Point2D; `color`, `style`), `screen.Label` (`content`, `x`, `y`, `size`, `color`), `screen.Shape`, `screen.Scene` (`background`, `boxes`, `circles`, `lines`, `triangles`, `labels`, `shapes`). `style` (`"solid"|"outline"`) required. `screen.Event` (`kind`: `"close"|"key"|"key_down"|"key_up"|"click"|"mouse_down"|"mouse_up"|"move"|"wheel"`, `key`, `x`, `y`), `screen.FrameState` (`status`, `key`, `keys`, `mouse_x`, `mouse_y`, `mouse_down`, `wheel_x`, `wheel_y`), `screen:present win scene` -> `FrameState`.
+`screen:open` is void; close via `close events`; `st.status` is `"open"`/`"closed"` (`st.status as text`).
 ```ease
 win = screen.Screen with width = 320, height = 200, title = "t", fps = 60
 events = inbox of screen.Event
@@ -180,8 +180,9 @@ sc = screen.Scene with background = "#000", boxes = (sequence b), lines = (seque
 st = screen:present win sc
 close events
 ```
-`synth`: `mel = synth.melody with notes = (sequence "C4/4", "REST/8"), bpm = tempo, wave = "sine", volume = 50, repeat = "once"` (`wave`: `"triangle" | "square" | "sine" | "noise"`, `repeat`: `"once" | "forever"`), `synth:play mel`, `synth:stop` (0 args).
+`synth`: `mel = synth.melody with notes = (sequence "C4/4", "REST/8"), bpm = tempo, wave = "sine", volume = 50, repeat = "once"` (`wave`: `"triangle"|"square"|"sine"|"noise"`, `repeat`: `"once"|"forever"`), `synth:play mel`, `synth:stop`.
 `system`: `system.arguments`, `system.environment`, `system.ok`, `system:now` (UTC ISO-8601), `system:clock` (ms), `system:sleep ms`, `system:cwd`, `system:exit code`, `system.command` (`program`, `args`, `dir`, `stdin`, `env`, `timeout`, `max_mb`), `system:run cmd` -> `system.process_report` (`code`, `stdout`, `stderr`), `system:load`/`save`/`append_file`/`stat` (`file_info`: `kind` `"missing"|"file"|"dir"|"other"`, `size`, `modified`)/`list`/`mkdir`/`move`/`copy`/`remove`.
+`testing` (`test` only): `now iso`, `clock ms`, `advance ms`, `memfs` (in-memory `system` FS; auto-resets per `test`).
 
 VERIFIED EXAMPLE
 

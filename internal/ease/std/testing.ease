@@ -1,0 +1,15 @@
+to now iso
+    test_set_now iso
+end
+
+to clock ms
+    test_set_clock ms
+end
+
+to advance ms
+    test_advance ms
+end
+
+to memfs
+    test_enable_memfs
+end

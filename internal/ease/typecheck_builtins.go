@@ -131,6 +131,16 @@ func (v *typeValidator) checkModuleCall(ex *CallExpr) error {
 	if mod.origName == "system" && ex.Callee == "save" && len(ex.Args) == 2 {
 		return v.checkSaveBuiltinCall(ex)
 	}
+	if mod.origName == "testing" && !v.inTestBlock {
+		return newError(
+			"TypeError",
+			ex.Line,
+			ex.Col,
+			v.source,
+			fmt.Sprintf("'testing:%s' can only be called inside a 'test ... end' block", ex.Callee),
+			fmt.Sprintf("Move 'testing:%s' into a top-level 'test \"...\" ... end' block; production code and 'step' runbooks must use real 'system' operations.", ex.Callee),
+		)
+	}
 	return nil
 }
 

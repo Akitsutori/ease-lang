@@ -69,6 +69,7 @@ type Evaluator struct {
 	startMono             time.Time
 	nowFunc               func() time.Time
 	clockFunc             func() float64
+	testState             *testRuntimeState
 	stepTTY               *bool
 	stepTickInterval      time.Duration
 	suppressStepOut       bool
@@ -189,6 +190,7 @@ func newEvaluatorWithPolicy(source string, prog *Program, in io.Reader, out io.W
 		debug:       dbg,
 		policy:      policy.Clone(),
 		startMono:   time.Now(),
+		testState:   newTestRuntimeState(),
 	}
 	if err := ev.RegisterDeclarations(prog); err != nil {
 		ev.initErr = err
@@ -238,6 +240,16 @@ func propagateRuntimeLifecycle(ev *Evaluator, rt *runtimeLifecycle) {
 	}
 }
 
+func propagateTestState(ev *Evaluator, ts *testRuntimeState) {
+	if ev == nil {
+		return
+	}
+	ev.testState = ts
+	for _, sub := range ev.modules {
+		propagateTestState(sub, ts)
+	}
+}
+
 func (ev *Evaluator) registerImports(imports []*ImportDecl) error {
 	for _, imp := range imports {
 		if imp.ModuleProg == nil {
@@ -263,6 +275,7 @@ func (ev *Evaluator) registerImports(imports []*ImportDecl) error {
 		modEv := newEvaluatorWithPolicy(imp.ModuleSource, imp.ModuleProg, ev.inReader, ev.out, ev.programArgs, ev.programEnv, modPath, ev.debug, ev.policy)
 		modEv.ioMu = ev.ioMu
 		propagateRuntimeLifecycle(modEv, ev.rt)
+		propagateTestState(modEv, ev.testState)
 		modEv.startMono = ev.startMono
 		modEv.nowFunc = ev.nowFunc
 		modEv.clockFunc = ev.clockFunc

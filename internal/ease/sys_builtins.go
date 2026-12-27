@@ -103,6 +103,11 @@ func (b *rollingBuffer) Bytes() []byte {
 }
 
 func (ev *Evaluator) execSysNow() Value {
+	if ev.testState != nil {
+		if t, ok := ev.testState.now(); ok {
+			return t.UTC().Format(time.RFC3339)
+		}
+	}
 	now := time.Now()
 	if ev.nowFunc != nil {
 		now = ev.nowFunc()
@@ -111,6 +116,11 @@ func (ev *Evaluator) execSysNow() Value {
 }
 
 func (ev *Evaluator) execSysClock() Value {
+	if ev.testState != nil {
+		if c, ok := ev.testState.clock(); ok {
+			return c
+		}
+	}
 	if ev.clockFunc != nil {
 		return ev.clockFunc()
 	}
@@ -450,6 +460,17 @@ func (ev *Evaluator) execSysRemove(args []Value, line, col int) error {
 			"Pass a valid file or directory path.",
 		)
 	}
+	if mfs := ev.activeMemFS(); mfs != nil {
+		cleaned := filepath.Clean(pathStr)
+		if pathStr == "." || pathStr == ".." || cleaned == "." || cleaned == ".." {
+			return newError("RuntimeError", line, col, ev.source, fmt.Sprintf("system:remove refuses unsafe relative path %q", pathStr), "Pass a specific file or subdirectory path instead of '.' or '..'.")
+		}
+		if pathStr == "/" || pathStr == "\\" || (len(trimmed) == 2 && trimmed[1] == ':') {
+			return newError("RuntimeError", line, col, ev.source, fmt.Sprintf("system:remove refuses root path %q", pathStr), "Pass a specific file or subdirectory path.")
+		}
+		mfs.removeAll(pathStr)
+		return nil
+	}
 	if capErr := ev.policy.CheckPath(CapFSWrite, pathStr); capErr != nil {
 		return newError(
 			"RuntimeError",
@@ -533,6 +554,18 @@ func (ev *Evaluator) execSysStat(args []Value, line, col int) (Value, error) {
 	if err != nil {
 		return nil, err
 	}
+	if mfs := ev.activeMemFS(); mfs != nil {
+		kind, size, mod := mfs.stat(pathStr)
+		modStr := ""
+		if !mod.IsZero() {
+			modStr = mod.UTC().Format(time.RFC3339)
+		}
+		return &RecordValue{
+			TypeName: "file_info",
+			Fields:   map[string]Value{"kind": kind, "size": float64(size), "modified": modStr},
+			Order:    []string{"kind", "size", "modified"},
+		}, nil
+	}
 	if capErr := ev.policy.CheckPath(CapFSRead, pathStr); capErr != nil {
 		return nil, newError("RuntimeError", line, col, ev.source, capErr.Error(), "Pass '--allow-read=<dir>' to permit inspecting this path.")
 	}
@@ -569,6 +602,17 @@ func (ev *Evaluator) execSysList(args []Value, line, col int) (Value, error) {
 	if err != nil {
 		return nil, err
 	}
+	if mfs := ev.activeMemFS(); mfs != nil {
+		names, listErr := mfs.list(dirStr)
+		if listErr != nil {
+			return nil, newError("RuntimeError", line, col, ev.source, fmt.Sprintf("system:list failed for %q: %v", dirStr, listErr), "Ensure the directory exists and is readable.")
+		}
+		elems := make([]Value, len(names))
+		for i, n := range names {
+			elems[i] = n
+		}
+		return NewSequence("text", elems...), nil
+	}
 	if capErr := ev.policy.CheckPath(CapFSRead, dirStr); capErr != nil {
 		return nil, newError("RuntimeError", line, col, ev.source, capErr.Error(), "Pass '--allow-read=<dir>' to permit listing this directory.")
 	}
@@ -588,6 +632,12 @@ func (ev *Evaluator) execSysMkdir(args []Value, line, col int) error {
 	if err != nil {
 		return err
 	}
+	if mfs := ev.activeMemFS(); mfs != nil {
+		if mkErr := mfs.mkdirAll(dirStr, ev.currentNow()); mkErr != nil {
+			return newError("RuntimeError", line, col, ev.source, fmt.Sprintf("system:mkdir failed for %q: %v", dirStr, mkErr), "Check parent permissions and path validity.")
+		}
+		return nil
+	}
 	if capErr := ev.policy.CheckPath(CapFSWrite, dirStr); capErr != nil {
 		return newError("RuntimeError", line, col, ev.source, capErr.Error(), "Pass '--allow-write=<dir>' to permit creating directories here.")
 	}
@@ -605,6 +655,12 @@ func (ev *Evaluator) execSysMove(args []Value, line, col int) error {
 	dst, err := ev.requireNonEmptySysPath(args[1], "system:move", line, col)
 	if err != nil {
 		return err
+	}
+	if mfs := ev.activeMemFS(); mfs != nil {
+		if mvErr := mfs.movePath(src, dst, ev.currentNow()); mvErr != nil {
+			return newError("RuntimeError", line, col, ev.source, fmt.Sprintf("system:move failed (%q -> %q): %v", src, dst, mvErr), "Ensure the source exists and the destination directory exists.")
+		}
+		return nil
 	}
 	if capErr := ev.policy.CheckPath(CapFSRead, src); capErr != nil {
 		return newError("RuntimeError", line, col, ev.source, capErr.Error(), "Pass '--allow-read=<dir>' for the source path.")
@@ -629,6 +685,12 @@ func (ev *Evaluator) execSysCopy(args []Value, line, col int) error {
 	dst, err := ev.requireNonEmptySysPath(args[1], "system:copy", line, col)
 	if err != nil {
 		return err
+	}
+	if mfs := ev.activeMemFS(); mfs != nil {
+		if cpErr := mfs.copyFile(src, dst, ev.currentNow()); cpErr != nil {
+			return newError("RuntimeError", line, col, ev.source, fmt.Sprintf("system:copy failed (%q -> %q): %v", src, dst, cpErr), "Ensure the source file exists and the destination directory exists.")
+		}
+		return nil
 	}
 	if capErr := ev.policy.CheckPath(CapFSRead, src); capErr != nil {
 		return newError("RuntimeError", line, col, ev.source, capErr.Error(), "Pass '--allow-read=<dir>' for the source path.")
@@ -675,6 +737,12 @@ func (ev *Evaluator) execSysAppend(args []Value, line, col int) error {
 	if !utf8.ValidString(content) {
 		return newError("RuntimeError", line, col, ev.source, "system:append_file content is not valid UTF-8", "Pass valid UTF-8 text.")
 	}
+	if mfs := ev.activeMemFS(); mfs != nil {
+		if apErr := mfs.appendFile(pathStr, []byte(content), ev.currentNow()); apErr != nil {
+			return newError("RuntimeError", line, col, ev.source, fmt.Sprintf("system:append_file failed for %q: %v", pathStr, apErr), "Ensure the parent directory exists and the target is not a directory.")
+		}
+		return nil
+	}
 	if capErr := ev.policy.CheckPath(CapFSWrite, pathStr); capErr != nil {
 		return newError("RuntimeError", line, col, ev.source, capErr.Error(), "Pass '--allow-write=<dir>' to permit appending to this file.")
 	}
@@ -694,6 +762,9 @@ func (ev *Evaluator) execSysAppend(args []Value, line, col int) error {
 }
 
 func (ev *Evaluator) execSysCwd(line, col int) (Value, error) {
+	if ev.activeMemFS() != nil {
+		return "/", nil
+	}
 	wd, err := os.Getwd()
 	if err != nil {
 		return nil, newError("RuntimeError", line, col, ev.source, fmt.Sprintf("system:cwd failed: %v", err), "")
@@ -710,6 +781,10 @@ func (ev *Evaluator) execSysSleep(args []Value, line, col int) error {
 		return newError("RuntimeError", line, col, ev.source, fmt.Sprintf("system:sleep requires a non-negative finite number of milliseconds, got %s", FormatValue(ms)), "Example: system:sleep 250")
 	}
 	if ms == 0 {
+		return nil
+	}
+	if ev.testState != nil && ev.testState.hasVirtualTime() {
+		_ = ev.testState.advance(ms)
 		return nil
 	}
 	timer := time.NewTimer(time.Duration(ms * float64(time.Millisecond)))

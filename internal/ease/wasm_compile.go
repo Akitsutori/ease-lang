@@ -223,6 +223,8 @@ func validateWasmTargetSupported(prog *Program, source string, allowHostCLI bool
 					fmt.Sprintf("Module %q is not supported for '--target wasm'", imp.Name),
 					"Browser WASM builds support 'screen', 'random', 'synth', and local './file.ease' modules.",
 				)
+			case "testing":
+				continue
 			case "system":
 				if !allowHostCLI {
 					return newError(
@@ -367,6 +369,43 @@ func isWasmBuiltinHandledStdFunc(modName, fnName string) bool {
 	return false
 }
 
+func (wc *wasmCompiler) collectImportUnionDecls(imp *ImportDecl) {
+	if (!imp.IsFileImport && imp.Name == "testing") || imp.ModuleProg == nil {
+		return
+	}
+	alias := imp.Alias
+	if alias == "" {
+		alias = imp.Name
+	}
+	wc.modules[alias] = imp.ModuleProg
+	for _, u := range imp.ModuleProg.Unions {
+		wc.unionDecls[alias+"."+u.Name] = u
+	}
+}
+
+func (wc *wasmCompiler) registerImportDecls(imp *ImportDecl) {
+	if (!imp.IsFileImport && imp.Name == "testing") || imp.ModuleProg == nil {
+		return
+	}
+	alias := imp.Alias
+	if alias == "" {
+		alias = imp.Name
+	}
+	for _, u := range imp.ModuleProg.Unions {
+		wc.registerUnion(alias+"."+u.Name, u, alias+".")
+	}
+	for _, d := range imp.ModuleProg.Defs {
+		wc.registerDef(alias+"."+d.Name, d)
+	}
+	for _, fn := range imp.ModuleProg.Functions {
+		if !imp.IsFileImport && isWasmBuiltinHandledStdFunc(imp.Name, fn.Name) {
+			continue
+		}
+		key := alias + ":" + fn.Name
+		wc.funcs[key] = &wasmFuncInfo{key: key, modAlias: alias, decl: fn}
+	}
+}
+
 func (wc *wasmCompiler) collectDecls() {
 	for _, st := range wc.prog.Body {
 		if cs, ok := st.(*ConstDeclStmt); ok {
@@ -374,16 +413,7 @@ func (wc *wasmCompiler) collectDecls() {
 		}
 	}
 	for _, imp := range wc.prog.Imports {
-		alias := imp.Alias
-		if alias == "" {
-			alias = imp.Name
-		}
-		if imp.ModuleProg != nil {
-			wc.modules[alias] = imp.ModuleProg
-			for _, u := range imp.ModuleProg.Unions {
-				wc.unionDecls[alias+"."+u.Name] = u
-			}
-		}
+		wc.collectImportUnionDecls(imp)
 	}
 	for _, u := range wc.prog.Unions {
 		if !u.Imported {
@@ -391,25 +421,7 @@ func (wc *wasmCompiler) collectDecls() {
 		}
 	}
 	for _, imp := range wc.prog.Imports {
-		alias := imp.Alias
-		if alias == "" {
-			alias = imp.Name
-		}
-		if imp.ModuleProg != nil {
-			for _, u := range imp.ModuleProg.Unions {
-				wc.registerUnion(alias+"."+u.Name, u, alias+".")
-			}
-			for _, d := range imp.ModuleProg.Defs {
-				wc.registerDef(alias+"."+d.Name, d)
-			}
-			for _, fn := range imp.ModuleProg.Functions {
-				if !imp.IsFileImport && isWasmBuiltinHandledStdFunc(imp.Name, fn.Name) {
-					continue
-				}
-				key := alias + ":" + fn.Name
-				wc.funcs[key] = &wasmFuncInfo{key: key, modAlias: alias, decl: fn}
-			}
-		}
+		wc.registerImportDecls(imp)
 	}
 	for _, u := range wc.prog.Unions {
 		if !u.Imported {

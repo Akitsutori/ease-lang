@@ -215,6 +215,14 @@ func (ev *Evaluator) callBuiltin(name string, args []Value, line, col int) (Valu
 		v = ev.execSysNow()
 	case "sys_clock":
 		v = ev.execSysClock()
+	case "test_set_now":
+		err = ev.execTestSetNow(args, line, col)
+	case "test_set_clock":
+		err = ev.execTestSetClock(args, line, col)
+	case "test_advance":
+		err = ev.execTestAdvance(args, line, col)
+	case "test_enable_memfs":
+		ev.execTestEnableMemFS()
 	case "sys_env":
 		v = ev.builtinSysEnv()
 	case "sys_args":
@@ -1135,9 +1143,19 @@ type loadIOError struct {
 func (e *loadIOError) Error() string { return e.err.Error() }
 func (e *loadIOError) Unwrap() error { return e.err }
 
-func (ev *Evaluator) evalLoad(pathStr, mode string, line, col int) (Value, error) {
-	if strings.TrimSpace(pathStr) == "" {
-		return nil, newError("RuntimeError", line, col, ev.source, "load requires a non-empty file path", "Example: load \"./notes.txt\"")
+func (ev *Evaluator) readLoadBytes(pathStr string, line, col int) ([]byte, error) {
+	if mfs := ev.activeMemFS(); mfs != nil {
+		raw, isDir, err := mfs.readFile(pathStr)
+		if isDir {
+			return nil, &loadIOError{err: newError("RuntimeError", line, col, ev.source, fmt.Sprintf("Cannot load %q: path is a directory", pathStr), "Pass a file path to 'load'.")}
+		}
+		if err != nil {
+			return nil, &loadIOError{err: newError("RuntimeError", line, col, ev.source, fmt.Sprintf("Failed to read file %q: %v", pathStr, err), "Check that the file path exists and is readable.")}
+		}
+		if len(raw) > maxFileSize {
+			return nil, newError("RuntimeError", line, col, ev.source, fmt.Sprintf("File %q exceeds %d MB limit", pathStr, maxFileSize/(1024*1024)), "Keep loaded files within the 50 MB size limit.")
+		}
+		return raw, nil
 	}
 	if capErr := ev.policy.CheckPath(CapFSRead, pathStr); capErr != nil {
 		return nil, newError("RuntimeError", line, col, ev.source, capErr.Error(), "Pass '--allow-read=<dir>' to permit reading this path.")
@@ -1163,6 +1181,17 @@ func (ev *Evaluator) evalLoad(pathStr, mode string, line, col int) (Value, error
 	}
 	if len(raw) > maxFileSize {
 		return nil, newError("RuntimeError", line, col, ev.source, fmt.Sprintf("File %q exceeds %d MB limit", pathStr, maxFileSize/(1024*1024)), "Keep loaded files within the 50 MB size limit.")
+	}
+	return raw, nil
+}
+
+func (ev *Evaluator) evalLoad(pathStr, mode string, line, col int) (Value, error) {
+	if strings.TrimSpace(pathStr) == "" {
+		return nil, newError("RuntimeError", line, col, ev.source, "load requires a non-empty file path", "Example: load \"./notes.txt\"")
+	}
+	raw, err := ev.readLoadBytes(pathStr, line, col)
+	if err != nil {
+		return nil, err
 	}
 
 	if mode == "bytes" {
@@ -1247,6 +1276,19 @@ func (ev *Evaluator) parseCSVText(text, sourceLabel string, line, col int) (*Seq
 	return NewSequence("", rows...), nil
 }
 
+func (ev *Evaluator) writeFileBytes(pathStr string, data []byte, line, col int) error {
+	if mfs := ev.activeMemFS(); mfs != nil {
+		if err := mfs.writeFile(pathStr, data, ev.currentNow()); err != nil {
+			return newError("RuntimeError", line, col, ev.source, fmt.Sprintf("Failed to save file %q: %v", pathStr, err), "Check that the target directory exists and is not a directory.")
+		}
+		return nil
+	}
+	if err := os.WriteFile(pathStr, data, 0o644); err != nil {
+		return newError("RuntimeError", line, col, ev.source, fmt.Sprintf("Failed to save file %q: %v", pathStr, err), "Check that the target directory exists and is writable.")
+	}
+	return nil
+}
+
 func (ev *Evaluator) evalSave(pathStr string, data Value, format string, env *Env, line, col int) error {
 	if strings.TrimSpace(pathStr) == "" {
 		return newError("TypeError", line, col, ev.source, "save requires a non-empty text file path as first argument", "Example: save \"./out.txt\" content")
@@ -1273,8 +1315,8 @@ func (ev *Evaluator) evalSave(pathStr string, data Value, format string, env *En
 		if !utf8.ValidString(str) {
 			return newError("RuntimeError", line, col, ev.source, "Text passed to save contains invalid UTF-8 bytes", "")
 		}
-		if err := os.WriteFile(pathStr, []byte(str), 0o644); err != nil {
-			return newError("RuntimeError", line, col, ev.source, fmt.Sprintf("Failed to save file %q: %v", pathStr, err), "Check that the target directory exists and is writable.")
+		if err := ev.writeFileBytes(pathStr, []byte(str), line, col); err != nil {
+			return err
 		}
 		return nil
 
@@ -1293,8 +1335,8 @@ func (ev *Evaluator) evalSave(pathStr string, data Value, format string, env *En
 		if err != nil {
 			return err
 		}
-		if err := os.WriteFile(pathStr, []byte(jsonText), 0o644); err != nil {
-			return newError("RuntimeError", line, col, ev.source, fmt.Sprintf("Failed to save file %q: %v", pathStr, err), "Check that the target directory exists and is writable.")
+		if err := ev.writeFileBytes(pathStr, []byte(jsonText), line, col); err != nil {
+			return err
 		}
 		return nil
 
@@ -1303,8 +1345,8 @@ func (ev *Evaluator) evalSave(pathStr string, data Value, format string, env *En
 		if err != nil {
 			return err
 		}
-		if err := os.WriteFile(pathStr, []byte(csvText), 0o644); err != nil {
-			return newError("RuntimeError", line, col, ev.source, fmt.Sprintf("Failed to save file %q: %v", pathStr, err), "Check that the target directory exists and is writable.")
+		if err := ev.writeFileBytes(pathStr, []byte(csvText), line, col); err != nil {
+			return err
 		}
 		return nil
 
@@ -1334,8 +1376,8 @@ func (ev *Evaluator) evalSave(pathStr string, data Value, format string, env *En
 		if byteErr != nil {
 			return byteErr
 		}
-		if err := os.WriteFile(pathStr, buf, 0o644); err != nil {
-			return newError("RuntimeError", line, col, ev.source, fmt.Sprintf("Failed to save file %q: %v", pathStr, err), "Check that the target directory exists and is writable.")
+		if err := ev.writeFileBytes(pathStr, buf, line, col); err != nil {
+			return err
 		}
 		return nil
 

@@ -1,0 +1,62 @@
+# Deterministic Test Doubles: Virtual Time & In-Memory Filesystem
+# Demonstrates `import testing` (`testing:now`, `testing:advance`, `testing:memfs`)
+# for testing calendar-sensitive and filesystem-touching functions without disk I/O.
+
+import system
+import testing
+
+def CouponStatus = "valid" | "expired"
+
+to check_coupon expires_at returns CouponStatus
+  today = slice (system:now) 1 10
+  today_num = (replace today "-" "") as number
+  exp_num = (replace expires_at "-" "") as number
+  if today_num > exp_num
+    -> "expired"
+  end
+  -> "valid"
+end
+
+to load_theme path returns text
+  raw = system:load path as text or "light"
+  -> raw
+end
+
+to save_daily_note path body returns text
+  today = slice (system:now) 1 10
+  line = "{today}: {body}"
+  system:save path line
+  -> line
+end
+
+test "coupon expiry is deterministic across pinned dates"
+  testing:now "2026-12-27T10:00:00Z"
+  expect check_coupon "2026-12-31" is "valid"
+
+  # Advance 5 days (5 * 86400 * 1000 ms) into 2027-01-01
+  testing:advance (5 * 86400 * 1000)
+  expect check_coupon "2026-12-31" is "expired"
+end
+
+test "daily notes and theme loading run in isolated memfs"
+  testing:now "2026-12-27T09:30:00Z"
+  testing:memfs
+
+  expect load_theme "theme.txt" is "light"
+  system:save "theme.txt" "dark"
+  expect load_theme "theme.txt" is "dark"
+
+  system:mkdir "notes"
+  written = save_daily_note "notes/today.txt" "shipped v1"
+  expect written is "2026-12-27: shipped v1"
+  expect system:load "notes/today.txt" as text is "2026-12-27: shipped v1"
+
+  info = system:stat "notes/today.txt"
+  expect info.kind is "file"
+  expect info.modified is "2026-12-27T09:30:00Z"
+end
+
+to start
+  say "Coupon on 2026-12-31 (live): {check_coupon "2026-12-31"}"
+end
+start

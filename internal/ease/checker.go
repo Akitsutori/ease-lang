@@ -122,6 +122,9 @@ func (ev *Evaluator) RunCheckBlocks(checks []*CheckBlock, source string) (*Check
 }
 
 func (ev *Evaluator) runSingleCheckBlock(blk *CheckBlock, prog *Program, srcLines []string, report *CheckReport) {
+	ev.testState.reset()
+	defer ev.testState.reset()
+
 	scopeName := fmt.Sprintf("test %q", blk.Title)
 	if len(blk.Givens) > 0 {
 		ev.runPropertyCheckBlock(blk, prog, srcLines, report)
@@ -200,6 +203,7 @@ func (ev *Evaluator) runPropertyCheckBlock(blk *CheckBlock, prog *Program, srcLi
 }
 
 func (ev *Evaluator) runOnePropCase(blk *CheckBlock, tuple []Value, srcLines []string, scopeName string) *CheckReport {
+	ev.testState.reset()
 	caseRep := &CheckReport{TestBlocks: 1}
 	runner := &testRunner{
 		ev:           ev,
