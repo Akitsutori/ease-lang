@@ -16,6 +16,8 @@ type CheckOutcome struct {
 	Line         int
 	ContextLines []int
 	VarsDetail   string
+	Given        map[string]string
+	CasesRun     int
 	CauseFile    string
 	CauseLine    int
 	CauseSource  string
@@ -83,18 +85,7 @@ func runChecksWithOptions(source string, filePath string, trace io.Writer) (*Che
 	srcLines := strings.Split(strings.ReplaceAll(source, "\r\n", "\n"), "\n")
 
 	for _, blk := range prog.Checks {
-		scopeName := fmt.Sprintf("test %q", blk.Title)
-		ev.logTrace("running %s (%d statement(s))", scopeName, len(blk.Body))
-		runner := &testRunner{
-			ev:           ev,
-			srcLines:     srcLines,
-			report:       report,
-			testTitle:    blk.Title,
-			scope:        scopeName,
-			contextLines: []int{blk.Line},
-		}
-		scopeEnv := NewEnv(ev.global)
-		runner.runStmts(blk.Body, scopeEnv)
+		ev.runSingleCheckBlock(blk, prog, srcLines, report)
 	}
 
 	if err := ev.WaitWorkers(); err != nil {
@@ -121,24 +112,189 @@ func (ev *Evaluator) RunCheckBlocks(checks []*CheckBlock, source string) (*Check
 	srcLines := strings.Split(strings.ReplaceAll(source, "\r\n", "\n"), "\n")
 
 	for _, blk := range checks {
-		scopeName := fmt.Sprintf("test %q", blk.Title)
-		ev.logTrace("running %s (%d statement(s))", scopeName, len(blk.Body))
-		runner := &testRunner{
-			ev:           ev,
-			srcLines:     srcLines,
-			report:       report,
-			testTitle:    blk.Title,
-			scope:        scopeName,
-			contextLines: []int{blk.Line},
-		}
-		scopeEnv := NewEnv(ev.global)
-		runner.runStmts(blk.Body, scopeEnv)
+		ev.runSingleCheckBlock(blk, nil, srcLines, report)
 	}
 
 	if err := ev.WaitWorkers(); err != nil {
 		return nil, err
 	}
 	return report, nil
+}
+
+func (ev *Evaluator) runSingleCheckBlock(blk *CheckBlock, prog *Program, srcLines []string, report *CheckReport) {
+	scopeName := fmt.Sprintf("test %q", blk.Title)
+	if len(blk.Givens) > 0 {
+		ev.runPropertyCheckBlock(blk, prog, srcLines, report)
+		return
+	}
+	ev.logTrace("running %s (%d statement(s))", scopeName, len(blk.Body))
+	runner := &testRunner{
+		ev:           ev,
+		srcLines:     srcLines,
+		report:       report,
+		testTitle:    blk.Title,
+		scope:        scopeName,
+		contextLines: []int{blk.Line},
+	}
+	scopeEnv := NewEnv(ev.global)
+	runner.runStmts(blk.Body, scopeEnv)
+}
+
+func (ev *Evaluator) runPropertyCheckBlock(blk *CheckBlock, prog *Program, srcLines []string, report *CheckReport) {
+	scopeName := fmt.Sprintf("test %q", blk.Title)
+	harvest := harvestTestConstants(blk, prog, ev)
+	if ev.trace != nil && (len(harvest.Nums) > 0 || len(harvest.Strings) > 0) {
+		ev.logTrace("%s: harvested %d numeric and %d string constant(s)", scopeName, len(harvest.Nums), len(harvest.Strings))
+	}
+	rng := newPropRNG(blk.Title)
+	domains, err := buildPropDomains(blk.Givens, ev, harvest, rng)
+	if err != nil {
+		report.Total++
+		report.Failed++
+		report.Results = append(report.Results, CheckOutcome{
+			Scope:        scopeName,
+			TestTitle:    blk.Title,
+			Line:         blk.Line,
+			ContextLines: []int{blk.Line},
+			Passed:       false,
+			Message:      fmt.Sprintf("Property setup error: %v", err),
+		})
+		return
+	}
+
+	cases := generatePropCases(domains, propDefaultMaxCases, rng)
+	ev.logTrace("running %s (%d generated case(s))", scopeName, len(cases))
+
+	var passedLines []int
+	seenPassedLine := make(map[int]bool)
+
+	for caseIdx, tuple := range cases {
+		caseRep := ev.runOnePropCase(blk, tuple, srcLines, scopeName)
+		if caseRep.Failed > 0 {
+			ev.recordShrunkPropFailure(blk, domains, tuple, caseRep, caseIdx+1, srcLines, scopeName, report)
+			return
+		}
+		for _, res := range caseRep.Results {
+			if res.Passed && !seenPassedLine[res.Line] {
+				seenPassedLine[res.Line] = true
+				passedLines = append(passedLines, res.Line)
+			}
+		}
+	}
+
+	for _, line := range passedLines {
+		report.Total++
+		report.Passed++
+		report.Results = append(report.Results, CheckOutcome{
+			Scope:     scopeName,
+			TestTitle: blk.Title,
+			Line:      line,
+			CasesRun:  len(cases),
+			Passed:    true,
+			Message:   fmt.Sprintf("Line %d: passed %d cases", line, len(cases)),
+		})
+	}
+}
+
+func (ev *Evaluator) runOnePropCase(blk *CheckBlock, tuple []Value, srcLines []string, scopeName string) *CheckReport {
+	caseRep := &CheckReport{TestBlocks: 1}
+	runner := &testRunner{
+		ev:           ev,
+		srcLines:     srcLines,
+		report:       caseRep,
+		testTitle:    blk.Title,
+		scope:        scopeName,
+		contextLines: []int{blk.Line},
+		stopOnFail:   true,
+	}
+	scopeEnv := NewEnv(ev.global)
+	for i, g := range blk.Givens {
+		scopeEnv.Define(g.Name, tuple[i], false)
+	}
+	runner.runStmts(blk.Body, scopeEnv)
+	return caseRep
+}
+
+func (ev *Evaluator) recordShrunkPropFailure(
+	blk *CheckBlock,
+	domains []*propDomain,
+	origTuple []Value,
+	origRep *CheckReport,
+	casesRun int,
+	srcLines []string,
+	scopeName string,
+	report *CheckReport,
+) {
+	var origFail CheckOutcome
+	for _, r := range origRep.Results {
+		if !r.Passed {
+			origFail = r
+			break
+		}
+	}
+
+	shrunkTuple, shrinkSteps := shrinkPropCase(domains, origTuple, func(cand []Value) bool {
+		rep := ev.runOnePropCase(blk, cand, srcLines, scopeName)
+		for _, r := range rep.Results {
+			if !r.Passed && r.Line == origFail.Line {
+				return true
+			}
+		}
+		return false
+	})
+
+	finalRep := origRep
+	if shrinkSteps > 0 {
+		finalRep = ev.runOnePropCase(blk, shrunkTuple, srcLines, scopeName)
+	}
+	finalFail := origFail
+	for _, r := range finalRep.Results {
+		if !r.Passed {
+			finalFail = r
+			break
+		}
+	}
+
+	if shrinkSteps > 0 && ev.trace != nil {
+		ev.logTrace("%s: shrunk counterexample in %d step(s)", scopeName, shrinkSteps)
+	}
+
+	givenMap := make(map[string]string, len(blk.Givens))
+	givenParts := make([]string, len(blk.Givens))
+	for i, g := range blk.Givens {
+		valStr := formatDetailValue(shrunkTuple[i])
+		givenMap[g.Name] = valStr
+		origStr := formatDetailValue(origTuple[i])
+		if shrinkSteps > 0 && origStr != valStr {
+			givenParts[i] = fmt.Sprintf("given %s = %s (shrunk from %s)", g.Name, valStr, origStr)
+		} else {
+			givenParts[i] = fmt.Sprintf("given %s = %s", g.Name, valStr)
+		}
+	}
+
+	ctx := make([]int, 0, 1+len(blk.Givens)+len(finalFail.ContextLines))
+	ctx = append(ctx, blk.Line)
+	for _, g := range blk.Givens {
+		ctx = append(ctx, g.Line)
+	}
+	if len(finalFail.ContextLines) > 1 {
+		ctx = append(ctx, finalFail.ContextLines[1:]...)
+	} else if finalFail.Line > 0 {
+		ctx = append(ctx, finalFail.Line)
+	}
+
+	varsDetail := strings.Join(givenParts, ", ")
+	if finalFail.VarsDetail != "" {
+		varsDetail = varsDetail + "; " + finalFail.VarsDetail
+	}
+	finalFail.ContextLines = ctx
+	finalFail.VarsDetail = varsDetail
+	finalFail.Given = givenMap
+	finalFail.CasesRun = casesRun
+
+	report.Total++
+	report.Failed++
+	report.Results = append(report.Results, finalFail)
 }
 
 type testRunner struct {
@@ -148,6 +304,7 @@ type testRunner struct {
 	testTitle    string
 	scope        string
 	contextLines []int
+	stopOnFail   bool
 }
 
 func (r *testRunner) recordPass(line int, msg string) {
@@ -195,6 +352,9 @@ func (r *testRunner) recordFailWithCause(line int, varsDetail, msg, causeFile st
 
 func (r *testRunner) runStmts(items []Stmt, env *Env) {
 	for _, item := range items {
+		if r.stopOnFail && r.report.Failed > 0 {
+			return
+		}
 		switch c := item.(type) {
 		case *ConstDeclStmt, *AssignStmt, *SayStmt, *ExprStmt, *SpawnStmt:
 			if _, _, err := r.ev.execStmt(c, env); err != nil {

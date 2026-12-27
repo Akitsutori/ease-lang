@@ -83,11 +83,19 @@ type UnionDecl struct {
 	Imported bool
 }
 
+// GivenBinding defines a leading `given <name> is <domain>` property-test binding inside a `test` block.
+type GivenBinding struct {
+	posInfo
+	Name   string
+	Domain Expr
+}
+
 // CheckBlock defines a top-level `test "label" ... end` block.
 type CheckBlock struct {
 	posInfo
-	Title string
-	Body  []Stmt
+	Title  string
+	Givens []GivenBinding
+	Body   []Stmt
 }
 
 // StepBlock defines a top-level `step "title" ... end` runbook block.

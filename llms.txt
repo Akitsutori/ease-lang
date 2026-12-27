@@ -30,15 +30,14 @@ say <expr>
 ```
 `to` declares functions (`start`, never `main`). No bare aliases (`def Id = number`).
 
-Runbooks: files with `step "<title>" ... end` allow only `import`/`def`/`to`/`test`/`step` at top level; later steps see earlier step bindings; flat `expect`; fail fast (exit 1).
+Runbooks (`step`): top-level `import`/`def`/`to`/`test`/`step` only; later steps see earlier bindings; flat `expect`; fail fast.
+Tests (`test`): optional leading `given x is <Type|number >= a and <= b>` runs boundary, AST-harvested & sampled cases, shrinking failures.
 
-Every block closes with `end`.
-
-Record (`def`): fields default (`n = 0`, `s = ""`, `tags = sequence of text`) or are required (`def` domains, unions, records; set them in every `with`). No inline `number >= 1` in fields: define a `def` type first. Construct via `<Rec> with ...` (see `def Ticket` below).
+Record (`def`): fields default (`n = 0`, `s = ""`, `tags = sequence of text`) or are required (`def` domains, unions, records; set them in every `with`). No inline `number >= 1` in fields: define a `def` type first. Build via `<Rec> with ...`.
 
 Function (`to`): value fns MUST specify `returns <Type>` and end with `-> <expr>` outside `if ... end`; 1-line: `to f x returns T -> expr` (no `end`, max 1 `->`). Procedures omit `returns`.
 
-Branch (`if`/`else`): use sequential `if ... end` or `else` + indented `if ... end` (NEVER `else if`, NEVER inline `if` inside `->`; extract helper `to` function).
+Branch (`if`/`else`): sequential `if ... end` or `else` + indented `if ... end` (no `else if` or inline `if` in `->`).
 
 Loops (`loop over`, `loop`): item is `it` (no `for x in xs`, `loop xs`, `while`). `loop` exits via `if ... -> stop` (`-> end` exits void fns). Inboxes: `loop over ch` (blocks FIFO, ends on close; no `->` proj.), `ev = take ch`, or `ev = take ch or <fb>`.
 ```ease
@@ -143,7 +142,7 @@ m = raw as json
 r = m as <Rec>
 rows = system:load csv_path as csv
 raw = system:load path as text or ""
-data = system:load path as bytes or (sequence of number)  # fb bytes 0..255; empty = missing
+data = system:load path as bytes or (sequence of number)  # bytes 0..255
 system:save out_path rows as csv
 system:save out_path txt as text
 valid_lines = filter lines where it is BoxId
@@ -168,7 +167,7 @@ Built-ins: `say`, `ask "<prompt>"`, `type x` (`"number"`, `"Rec"`), `fields rec`
 Modules (`<mod>:<fn>`, `<mod>.<Type>`; records use `with`):
 `random`: `roll low high`, `pick seq`, `shuffle seq`.
 `text`: `encoding_kind`, `detect bytes`, `decode bytes enc`, `recover bytes enc marker`, `extract src "{Tag4}"` (pat is text, NEVER a bare def).
-`network`: `http_request` (`method`, `path`, `body`, `headers`), `http_response` (`status`, `headers`, `body`, `error`), `network` (`url`, `timeout`, `encoding`, `headers`; lowercase keys), `request client req` -> `http_response`, `serve_http port inbox` -> port (`as number` to return it), `fetch client path`, `send client path body`, `reply_text req status body`, `reply_json req status bound_map`, `serve_tcp port inbox` (inbox of `network.tcp_client`: `id`, `remote`, `lines` = inbox of text; `close c.lines` hangs up; no TCP client), `tcp_send conn data`.
+`network`: `http_request` (`method`, `path`, `body`, `headers`), `http_response` (`status`, `headers`, `body`, `error`), `network` (`url`, `timeout`, `encoding`, `headers`; lowercase keys), `request client req` -> `http_response`, `serve_http port inbox` -> port (`as number` to return it), `fetch client path`, `send client path body`, `reply_text`/`reply_html req status body`, `reply_json req status bound_map`, `serve_tcp port inbox` (inbox of `network.tcp_client`: `id`, `remote`, `lines` = inbox of text; `close c.lines` hangs up; no TCP client), `tcp_send conn data`.
 `screen`: `screen.Screen` (`width`, `height`, `title`, `fps`), `screen.Point2D` (`x`, `y`), `screen.Box` (`x`, `y`, `width`, `height`, `color`, `style`), `screen.Circle` (`x`, `y`, `size`, `color`, `style`), `screen.Line` (`start`, `finish` = Point2D; `width`, `color`), `screen.Triangle` (`start`, `middle`, `finish` = Point2D; `color`, `style`), `screen.Label` (`content`, `x`, `y`, `size`, `color`), `screen.Shape`, `screen.Scene` (`background`, `boxes`, `circles`, `lines`, `triangles`, `labels`, `shapes`). `style` (`"solid"|"outline"`) is required. `screen.Event` (`kind`: `"close"|"key"|"key_down"|"key_up"|"click"|"mouse_down"|"mouse_up"|"move"|"wheel"`, `key`, `x`, `y`), `screen.FrameState` (`status`, `key`, `keys`, `mouse_x`, `mouse_y`, `mouse_down`, `wheel_x`, `wheel_y`), `screen:present win scene` -> `FrameState` (one frame).
 `screen:open` is void; close via `close events` (no `screen:close`); `st.status` is `"open"` or `"closed"` (return as `st.status as text`).
 ```ease

@@ -55,6 +55,7 @@ type varTypeState struct {
 	gridCellElemType     string
 	isNumericOrVector    bool
 	isParam              bool
+	isGiven              bool
 	fromParam            bool
 	excludedRecords      map[string]bool
 	inlineUnionLabel     string
@@ -446,15 +447,7 @@ func validateProgramTypesWithOptions(prog *Program, source string, allowInternal
 	}
 
 	for _, chk := range prog.Checks {
-		ts := v.pushScope()
-		if !v.allowTrailingValueExpr {
-			ts.isTestRoot = true
-		}
-		v.inTestBlock = true
-		err := v.checkStmts(chk.Body, false)
-		v.inTestBlock = false
-		v.popScope()
-		if err != nil {
+		if err := v.validateTestBlock(chk); err != nil {
 			return err
 		}
 	}

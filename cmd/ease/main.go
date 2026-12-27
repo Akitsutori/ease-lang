@@ -189,13 +189,15 @@ type jsonCheckResult struct {
 }
 
 type jsonTestFailure struct {
-	Test         string `json:"test"`
-	Line         int    `json:"line"`
-	ContextLines []int  `json:"context_lines,omitempty"`
-	Vars         string `json:"vars,omitempty"`
-	Message      string `json:"message"`
-	CauseFile    string `json:"cause_file,omitempty"`
-	CauseLine    int    `json:"cause_line,omitempty"`
+	Test         string            `json:"test"`
+	Line         int               `json:"line"`
+	ContextLines []int             `json:"context_lines,omitempty"`
+	Vars         string            `json:"vars,omitempty"`
+	Given        map[string]string `json:"given,omitempty"`
+	CasesRun     int               `json:"cases_run,omitempty"`
+	Message      string            `json:"message"`
+	CauseFile    string            `json:"cause_file,omitempty"`
+	CauseLine    int               `json:"cause_line,omitempty"`
 }
 
 type jsonTestResult struct {
@@ -763,6 +765,8 @@ func executeChecksWithWriters(source, label string, traceMode, verbose, jsonMode
 					Line:         r.Line,
 					ContextLines: r.ContextLines,
 					Vars:         r.VarsDetail,
+					Given:        r.Given,
+					CasesRun:     r.CasesRun,
 					Message:      r.Message,
 					CauseFile:    r.CauseFile,
 					CauseLine:    r.CauseLine,

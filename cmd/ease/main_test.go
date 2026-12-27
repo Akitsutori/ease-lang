@@ -455,3 +455,69 @@ func TestParseCapabilityFlagsAndSandboxRun(t *testing.T) {
 		t.Fatalf("expected sandboxed cmdRunWithWriters to deny load, code=%d stderr=%q", code, errOut.String())
 	}
 }
+
+func TestCmdTestPropertyFlags(t *testing.T) {
+	dir := t.TempDir()
+	passFile := filepath.Join(dir, "prop_pass.ease")
+	passSrc := `
+def Small = number >= 1 and <= 4
+
+test "small range"
+  given x is Small
+  expect x >= 1 and x <= 4
+end
+`
+	if err := os.WriteFile(passFile, []byte(passSrc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	var out, errOut bytes.Buffer
+	if code := cmdTestWithWriters([]string{"--verbose", "--trace", passFile}, &out, &errOut); code != 0 {
+		t.Fatalf("expected exit 0, got %d; out=%q err=%q", code, out.String(), errOut.String())
+	}
+	if !strings.Contains(out.String(), "passed 4 cases") {
+		t.Fatalf("expected verbose output to include 'passed 4 cases', got %q", out.String())
+	}
+	if !strings.Contains(errOut.String(), "4 generated case(s)") {
+		t.Fatalf("expected trace output to include '4 generated case(s)', got %q", errOut.String())
+	}
+
+	out.Reset()
+	errOut.Reset()
+	if code := cmdTestWithWriters([]string{"--json", passFile}, &out, &errOut); code != 0 {
+		t.Fatalf("expected exit 0 for --json pass, got %d", code)
+	}
+	var passRes jsonTestResult
+	if err := json.Unmarshal(out.Bytes(), &passRes); err != nil {
+		t.Fatalf("unmarshal pass json: %v\n%s", err, out.String())
+	}
+	if !passRes.OK || passRes.Passed != 1 || passRes.Failed != 0 {
+		t.Fatalf("unexpected passRes: %+v", passRes)
+	}
+
+	failFile := filepath.Join(dir, "prop_fail.ease")
+	failSrc := `
+test "shrinks json"
+  given x is number >= 0 and <= 1000
+  expect x < 25
+end
+`
+	if err := os.WriteFile(failFile, []byte(failSrc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	errOut.Reset()
+	if code := cmdTestWithWriters([]string{"--json", failFile}, &out, &errOut); code != 1 {
+		t.Fatalf("expected exit 1 for --json fail, got %d", code)
+	}
+	var failRes jsonTestResult
+	if err := json.Unmarshal(out.Bytes(), &failRes); err != nil {
+		t.Fatalf("unmarshal fail json: %v\n%s", err, out.String())
+	}
+	if failRes.OK || failRes.Failed != 1 || len(failRes.Failures) != 1 {
+		t.Fatalf("unexpected failRes: %+v", failRes)
+	}
+	if failRes.Failures[0].Given["x"] != "25" || failRes.Failures[0].CasesRun == 0 {
+		t.Fatalf("expected shrunk given x=25 and cases_run>0, got %+v", failRes.Failures[0])
+	}
+}

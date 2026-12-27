@@ -76,6 +76,14 @@
             "1": { "name": "keyword.declaration.ease" },
             "2": { "name": "entity.name.type.ease" }
           }
+        },
+        {
+          "match": "^\\s*(given)\\s+([A-Za-z_][A-Za-z0-9_-]*)\\s+(is)\\b",
+          "captures": {
+            "1": { "name": "keyword.control.ease" },
+            "2": { "name": "variable.other.ease" },
+            "3": { "name": "keyword.other.ease" }
+          }
         }
       ]
     },

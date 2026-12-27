@@ -251,6 +251,7 @@ func locationFromPos(uri string, lines []string, line, col, runeLen int) LSPLoca
 
 type lspScopeInfo struct {
 	enclosingFn  *FuncDecl
+	inTestBlock  bool
 	params       map[string]posInfo
 	vars         map[string]posInfo
 	varTypes     map[string]string
@@ -416,8 +417,9 @@ func collectLSPScope(prog *Program, cursorLine int) *lspScopeInfo {
 	}
 	inTestBlock := false
 	for _, chk := range prog.Checks {
-		if chk.Line <= cursorLine && cursorLine <= stmtsMaxLine(chk.Body, chk.Line)+1 {
+		if checkBlockContainsLine(chk, cursorLine) {
 			inTestBlock = true
+			sc.inTestBlock = true
 			break
 		}
 	}
@@ -441,7 +443,8 @@ func collectLSPScope(prog *Program, cursorLine int) *lspScopeInfo {
 		collectVarsFromStmts(bestFn.Body, sc, cursorLine, true)
 	}
 	for _, chk := range prog.Checks {
-		if chk.Line <= cursorLine && cursorLine <= stmtsMaxLine(chk.Body, chk.Line)+1 {
+		if checkBlockContainsLine(chk, cursorLine) {
+			collectGivenVarsIntoScope(chk.Givens, sc, cursorLine)
 			collectVarsFromStmts(chk.Body, sc, cursorLine, true)
 		}
 	}
@@ -450,11 +453,44 @@ func collectLSPScope(prog *Program, cursorLine int) *lspScopeInfo {
 		collectItBindingsInStmts(bestFn.Body, cursorLine, sc.bindItFromExpr)
 	}
 	for _, chk := range prog.Checks {
-		if chk.Line <= cursorLine && cursorLine <= stmtsMaxLine(chk.Body, chk.Line)+1 {
+		if checkBlockContainsLine(chk, cursorLine) {
 			collectItBindingsInStmts(chk.Body, cursorLine, sc.bindItFromExpr)
 		}
 	}
 	return sc
+}
+
+func checkBlockContainsLine(chk *CheckBlock, cursorLine int) bool {
+	base := chk.Line
+	for _, g := range chk.Givens {
+		if g.Line > base {
+			base = g.Line
+		}
+	}
+	return chk.Line <= cursorLine && cursorLine <= stmtsMaxLine(chk.Body, base)+1
+}
+
+func collectGivenVarsIntoScope(givens []GivenBinding, sc *lspScopeInfo, cursorLine int) {
+	for _, g := range givens {
+		if g.Line <= cursorLine {
+			sc.vars[g.Name] = posInfo{Line: g.Line, Col: g.Col}
+			sc.varTypes[g.Name] = lspGivenDomainType(g.Domain)
+		}
+	}
+}
+
+func lspGivenDomainType(domain Expr) string {
+	switch ex := domain.(type) {
+	case *NumberConstraintExpr:
+		return "number"
+	case *IdentExpr:
+		return ex.Name
+	case *FieldExpr:
+		if id, ok := ex.Target.(*IdentExpr); ok {
+			return id.Name + "." + ex.Field
+		}
+	}
+	return ""
 }
 
 func collectItBindingsInStmts(stmts []Stmt, cursorLine int, setItFromContainer func(Expr, bool)) {
@@ -1712,10 +1748,17 @@ func collectLocalSymbolRefs(uri string, prog *Program, lines []string, name stri
 	for _, fn := range prog.Functions {
 		walkStmtsAndExprs(fn.Body, visitStmt, visitExpr)
 	}
-	for _, chk := range prog.Checks {
+	walkCheckBlocksRefs(prog.Checks, visitStmt, visitExpr)
+	return locs
+}
+
+func walkCheckBlocksRefs(checks []*CheckBlock, visitStmt func(Stmt), visitExpr func(Expr)) {
+	for _, chk := range checks {
+		for _, g := range chk.Givens {
+			walkExprTree(g.Domain, visitExpr)
+		}
 		walkStmtsAndExprs(chk.Body, visitStmt, visitExpr)
 	}
-	return locs
 }
 
 func walkAllExprs(prog *Program, fn func(Expr)) {
@@ -1737,6 +1780,9 @@ func walkAllExprs(prog *Program, fn func(Expr)) {
 		walkStmtsAndExprs(f.Body, nil, fn)
 	}
 	for _, c := range prog.Checks {
+		for _, g := range c.Givens {
+			walkExprTree(g.Domain, fn)
+		}
 		walkStmtsAndExprs(c.Body, nil, fn)
 	}
 }

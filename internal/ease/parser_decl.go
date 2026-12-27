@@ -1275,6 +1275,11 @@ func (p *Parser) parseTopTestBlock() (*CheckBlock, error) {
 	p.pushBlock("test", title, tTok.Line)
 	defer p.popBlock()
 
+	givens, err := p.parseTestGivens()
+	if err != nil {
+		return nil, err
+	}
+
 	body, err := p.parseBlockBody(tTok, "'test' block is missing 'end'", "Close every 'test' block with 'end'.", p.parseTestItem)
 	if err != nil {
 		return nil, err
@@ -1283,9 +1288,109 @@ func (p *Parser) parseTopTestBlock() (*CheckBlock, error) {
 
 	return &CheckBlock{
 		Line: tTok.Line, Col: tTok.Col,
-		Title: title,
-		Body:  body,
+		Title:  title,
+		Givens: givens,
+		Body:   body,
 	}, nil
+}
+
+func (p *Parser) isGivenBindingStart() bool {
+	return p.current().Type == TOK_IDENT &&
+		p.current().Lexeme == "given" &&
+		p.peekNext().Type == TOK_IDENT &&
+		p.peekAt(2).Type == TOK_IS
+}
+
+func (p *Parser) parseTestGivens() ([]GivenBinding, error) {
+	var givens []GivenBinding
+	for p.isGivenBindingStart() {
+		g, err := p.parseGivenBinding()
+		if err != nil {
+			return nil, err
+		}
+		givens = append(givens, g)
+		p.skipNewlines()
+	}
+	return givens, nil
+}
+
+func (p *Parser) parseGivenBinding() (GivenBinding, error) {
+	gTok := p.advance()    // consume `given`
+	nameTok := p.advance() // consume `<name>`
+	p.advance()            // consume `is`
+
+	domain, err := p.parseGivenDomainExpr()
+	if err != nil {
+		return GivenBinding{}, err
+	}
+	if p.check(TOK_PIPE) {
+		pipeTok := p.current()
+		return GivenBinding{}, newError(
+			"SyntaxError",
+			pipeTok.Line,
+			pipeTok.Col,
+			p.source,
+			"Inline '|' unions are not allowed in 'given' bindings",
+			"Define a named union with 'def' first (e.g. 'def Priority = \"urgent\" | \"low\"'), then write 'given x is Priority'.",
+		)
+	}
+	if err := p.expectStmtEnd("'given' binding"); err != nil {
+		return GivenBinding{}, err
+	}
+	return GivenBinding{
+		Line: gTok.Line, Col: gTok.Col,
+		Name:   nameTok.Lexeme,
+		Domain: domain,
+	}, nil
+}
+
+func (p *Parser) parseGivenDomainExpr() (Expr, error) {
+	tok := p.current()
+	if tok.Type == TOK_NUMBER_KW && isComparisonOp(p.peekNext().Type) {
+		return p.parseNumberConstraint()
+	}
+	if tok.Type == TOK_NUMBER_KW || (tok.Type == TOK_TEXT && p.peekNext().Type != TOK_DOT) {
+		p.advance()
+		return &IdentExpr{Line: tok.Line, Col: tok.Col, Name: tok.Lexeme}, nil
+	}
+	if tok.Type == TOK_IDENT || (tok.Type == TOK_TEXT && p.peekNext().Type == TOK_DOT) {
+		p.advance()
+		expr := Expr(&IdentExpr{Line: tok.Line, Col: tok.Col, Name: tok.Lexeme})
+		if p.match(TOK_DOT) {
+			if !p.check(TOK_IDENT) {
+				fldTok := p.current()
+				return nil, newError(
+					"SyntaxError",
+					fldTok.Line,
+					fldTok.Col,
+					p.source,
+					fmt.Sprintf("Expected type name after '%s.' in 'given' binding", tok.Lexeme),
+					fmt.Sprintf("Example: given x is %s.MyType", tok.Lexeme),
+				)
+			}
+			fldTok := p.advance()
+			expr = &FieldExpr{Line: tok.Line, Col: tok.Col, Target: expr, Field: fldTok.Lexeme}
+		}
+		return expr, nil
+	}
+	if tok.Type == TOK_STRING || tok.Type == TOK_INTERP_STRING {
+		return nil, newError(
+			"SyntaxError",
+			tok.Line,
+			tok.Col,
+			p.source,
+			"Inline text patterns or literals are not allowed in 'given' bindings",
+			"Define a named pattern or union with 'def' first (e.g. 'def Tag4 = \"{Digit: 4}\"'), then write 'given x is Tag4'.",
+		)
+	}
+	return nil, newError(
+		"SyntaxError",
+		tok.Line,
+		tok.Col,
+		p.source,
+		fmt.Sprintf("Expected domain type after 'is' in 'given' binding, got %q", tok.Lexeme),
+		"Example: given x is Age, given x is number >= -1000 and <= 1000, or given x is text",
+	)
 }
 
 func (p *Parser) parseStepBlock() (*StepBlock, error) {
@@ -1387,6 +1492,17 @@ func (p *Parser) parseTestItem() (Stmt, error) {
 		return stmt, nil
 	case TOK_EXPECT:
 		return p.parseExpectStmt()
+	}
+	if p.isGivenBindingStart() {
+		tok := p.current()
+		return nil, newError(
+			"SyntaxError",
+			tok.Line,
+			tok.Col,
+			p.source,
+			"'given' bindings must appear at the top of the 'test' block before any setup statements or 'expect' assertions",
+			"Move all 'given ... is ...' lines to the top of the 'test' block.",
+		)
 	}
 	if p.current().Type == TOK_IDENT && p.peekNext().Type == TOK_ASSIGN {
 		return p.parseStmt()

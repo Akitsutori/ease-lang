@@ -453,7 +453,17 @@ func (v *typeValidator) checkAssignStmt(st *AssignStmt) error {
 	if err := v.checkNameNotCallable(st.Name, st.Line, st.Col, "variable"); err != nil {
 		return err
 	}
-	if cur, ok := v.lookupVar(st.Name); ok && cur.isParam {
+	if cur, ok := v.lookupVar(st.Name); ok && (cur.isParam || cur.isGiven) {
+		if cur.isGiven {
+			return newError(
+				"TypeError",
+				st.Line,
+				st.Col,
+				v.source,
+				fmt.Sprintf("Cannot reassign 'given' test binding %q", st.Name),
+				fmt.Sprintf("Property test bindings are read-only; copy it to a local variable first (e.g. 'cur = %s').", st.Name),
+			)
+		}
 		return newError(
 			"TypeError",
 			st.Line,

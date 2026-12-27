@@ -23,7 +23,7 @@ Once inside the system, business rules are expressed as clean, linear
 `if <cond> -> <result>` guards.
 
 ## Verification as a First-Class Citizen
-`test ... end` blocks with `expect ... is ...` live right alongside the code. For an LLM generating code or a human refactoring it, the specification and the implementation occupy the exact same mental and textual space.
+`test ... end` blocks with `expect ... is ...` live right alongside the code. For an LLM generating code or a human refactoring it, the specification and the implementation occupy the exact same mental and textual space. Adding leading `given <name> is <Type>` bindings reuses your existing `def` domains directly for automatic boundary testing, reachable-AST threshold harvesting, and counterexample shrinking — without a separate generator DSL.
 
 ## Deterministic, Safe Concurrency
 Instead of shared-memory locks and race conditions, Ease models concurrency through explicit, typed message-passing (`inbox of <type>`, `put`, `take`, `spawn`) and isolated data-parallel workers (`swarm over`) that forbid mutating outer state.
@@ -186,6 +186,12 @@ test "Entry rules and domain constraints"
     expect (-5 as Age or 0) is 0
 end
 
+test "Entry invariants across all Visitor domains"
+    given person is Visitor
+    expect person.age >= 18 or (check_entry person is "Denied: underage")
+    expect person.age < 18 or (person.pass is not "none") or (check_entry person is "Denied: no ticket")
+end
+
 # Interactive boundary: untrusted text narrowed into domain types (no magic -1!)
 to start
     user_name = ask "Name?"
@@ -201,6 +207,8 @@ to start
 end
 start
 ```
+
+With `given person is Visitor`, `ease test` automatically exercises `Ticket` variants, `Age` bounds (`0`, `130`), the internal `18` threshold harvested from `check_entry`'s AST (`17`, `18`, `19`), and seeded random samples — shrinking any failing input down to a minimal counterexample.
 
 ## Designed for In-Context Learning (`llms.txt`)
 

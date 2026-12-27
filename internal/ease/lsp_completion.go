@@ -1022,6 +1022,15 @@ func typeTargetCompletionItems(ctxPrefix string, sc *lspScopeInfo) ([]LSPComplet
 		items = append(items, collectDeclaredTypes()...)
 		return items, true
 	}
+	// `given <name> is `
+	if len(words) == 3 && words[0] == "given" && words[2] == "is" {
+		items := []LSPCompletionItem{
+			{Label: "number", Kind: lspKindKeyword, Detail: "number or number >= a and <= b", SortText: "0_number"},
+			{Label: "text", Kind: lspKindKeyword, Detail: "text domain", SortText: "0_text"},
+		}
+		items = append(items, collectDeclaredTypes()...)
+		return items, true
+	}
 	// `<expr> as `
 	if words[n-1] == "as" {
 		clause := extractTrailingClauseWords(trimmed)
@@ -1823,6 +1832,14 @@ func generalFallbackItems(sc *lspScopeInfo) []LSPCompletionItem {
 				SortText: "4_" + u.Name,
 			})
 		}
+	}
+	if sc != nil && sc.inTestBlock {
+		items = append(items, LSPCompletionItem{
+			Label:    "given",
+			Kind:     lspKindKeyword,
+			Detail:   "property test binding (given <name> is <Type>)",
+			SortText: "4_given",
+		})
 	}
 	return appendBuiltinAndKeywordItems(items, true)
 }

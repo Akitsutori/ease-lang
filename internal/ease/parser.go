@@ -286,10 +286,14 @@ func (p *Parser) current() Token {
 }
 
 func (p *Parser) peekNext() Token {
-	if p.pos+1 >= len(p.tokens) {
+	return p.peekAt(1)
+}
+
+func (p *Parser) peekAt(offset int) Token {
+	if p.pos+offset >= len(p.tokens) {
 		return p.tokens[len(p.tokens)-1]
 	}
-	return p.tokens[p.pos+1]
+	return p.tokens[p.pos+offset]
 }
 
 func (p *Parser) advance() Token {
@@ -458,6 +462,16 @@ func (p *Parser) parseStmt() (Stmt, error) {
 		)
 	default:
 		if tok.Type == TOK_IDENT && p.peekNext().Type != TOK_ASSIGN {
+			if p.isGivenBindingStart() {
+				return nil, newError(
+					"SyntaxError",
+					tok.Line,
+					tok.Col,
+					p.source,
+					"'given' bindings are only allowed at the top of a 'test' block",
+					"Move 'given ... is ...' to the top of a top-level 'test \"...\" ... end' block.",
+				)
+			}
 			if err := checkRemovedKeywordStmt(tok, false, p.source); err != nil {
 				return nil, err
 			}
