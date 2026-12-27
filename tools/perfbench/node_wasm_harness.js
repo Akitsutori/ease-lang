@@ -131,6 +131,14 @@ function makeEnv(state) {
       sys_env() { return 0; },
       sys_run() {},
       sys_remove() {},
+      sys_stat() {},
+      sys_list() { return 0; },
+      sys_mkdir() {},
+      sys_move() {},
+      sys_copy() {},
+      sys_append() {},
+      sys_cwd() { return 0n; },
+      sys_sleep() {},
       sys_exit_code(code) {
         throw new Error("sys_exit_code: " + code);
       },

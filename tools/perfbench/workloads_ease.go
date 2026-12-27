@@ -122,7 +122,9 @@ start
 
 func easeBinaryLoad4MB(wadPath string) string {
 	escaped := strings.ReplaceAll(wadPath, `\`, `/`)
-	return fmt.Sprintf(`def WAD_PATH = "%s"
+	return fmt.Sprintf(`import system
+
+def WAD_PATH = "%s"
 
 to u32le data pos returns number
   b0 = get data pos or 0
@@ -133,7 +135,7 @@ to u32le data pos returns number
 end
 
 to start
-  data = load WAD_PATH as bytes or (sequence of number)
+  data = system:load WAD_PATH as bytes or (sequence of number)
   hdr = slice data 1 12
   magic_sum = (get hdr 1 or 0) + (get hdr 2 or 0) + (get hdr 3 or 0) + (get hdr 4 or 0)
   num_lumps = u32le hdr 5

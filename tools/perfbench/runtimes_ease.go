@@ -204,6 +204,14 @@ func registerWazeroEnv(ctx context.Context, rt wazero.Runtime, h *wazeroHost) er
 		NewFunctionBuilder().WithFunc(func() uint32 { return 0 }).Export("sys_env").
 		NewFunctionBuilder().WithFunc(func(uint32, uint32) {}).Export("sys_run").
 		NewFunctionBuilder().WithFunc(func(uint32, uint32) {}).Export("sys_remove").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32, uint32) {}).Export("sys_stat").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32) uint32 { return 0 }).Export("sys_list").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32) {}).Export("sys_mkdir").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32, uint32, uint32) {}).Export("sys_move").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32, uint32, uint32) {}).Export("sys_copy").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32, uint32, uint32) {}).Export("sys_append").
+		NewFunctionBuilder().WithFunc(func() uint64 { return 0 }).Export("sys_cwd").
+		NewFunctionBuilder().WithFunc(func(float64) {}).Export("sys_sleep").
 		NewFunctionBuilder().WithFunc(func(code float64) { panic(fmt.Sprintf("sys_exit_code: %v", code)) }).Export("sys_exit_code").
 		NewFunctionBuilder().WithFunc(func(_ context.Context, m api.Module, ptr, l uint32) {
 		panic("sys_exit_msg: " + h.readStr(m.Memory(), ptr, l))
