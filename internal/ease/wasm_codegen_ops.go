@@ -382,6 +382,14 @@ func (wc *wasmCompiler) emitBinaryF64Op(c *wasmCodeBuf, op string) {
 	}
 }
 
+func isFreshGridExpr(e Expr) bool {
+	switch e.(type) {
+	case *BinaryExpr, *ProjectExpr, *UpdateExpr, *GridExpr:
+		return true
+	}
+	return false
+}
+
 func (wc *wasmCompiler) emitGridBinaryExpr(c *wasmCodeBuf, ex *BinaryExpr, lt, rt wasmTypeInfo) error {
 	leftIsGrid := lt.kind == wkGrid
 	rightIsGrid := rt.kind == wkGrid
@@ -505,6 +513,15 @@ func (wc *wasmCompiler) emitGridBinaryExpr(c *wasmCodeBuf, ex *BinaryExpr, lt, r
 	c.br(0)
 	c.op(opEnd)
 	c.op(opEnd)
+
+	if leftIsGrid && isFreshGridExpr(ex.Left) {
+		c.localGet(leftGridL)
+		c.call(wc.rt.fnGridFree)
+	}
+	if rightIsGrid && isFreshGridExpr(ex.Right) {
+		c.localGet(rightGridL)
+		c.call(wc.rt.fnGridFree)
+	}
 
 	c.localGet(outGrid)
 	return nil

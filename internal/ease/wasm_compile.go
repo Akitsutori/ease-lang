@@ -23,7 +23,7 @@ const (
 	wkGridCell             // i32 ptr to 24-byte struct [x: f64 @0, y: f64 @8, val: i64 @16]
 	wkMap                  // i32 ptr to map header [keysListPtr: i32 @0, valsListPtr: i32 @4]
 	wkMapEntry             // i32 ptr to 16-byte struct [key: i64 @0, val: i64 @8]
-	wkSet                  // i32 ptr to set header [dataPtr: i32 @0, len: i32 @4, cap: i32 @8] (unique elements)
+	wkSet                  // i32 ptr to set header [elemsListPtr: i32 @0, unused: i32 @4, htPtr: i32 @8, htCap: i32 @12]
 )
 
 type wasmTypeInfo struct {

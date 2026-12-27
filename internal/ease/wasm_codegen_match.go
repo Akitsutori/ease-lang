@@ -162,6 +162,9 @@ func (wc *wasmCompiler) emitMatchExpr(c *wasmCodeBuf, ex *MatchExpr, targetType 
 		if err := wc.emitExpr(c, ex.Target, lt); err != nil {
 			return err
 		}
+		if lt.kind == wkSet {
+			c.memOp(opI32Load, 2, 0)
+		}
 		c.localTee(srcList)
 		c.memOp(opI32Load, 2, 4)
 		nLocal := wc.allocLocal(wasmI32)

@@ -6,9 +6,13 @@ import (
 )
 
 func (wc *wasmCompiler) emitSequenceExpr(c *wasmCodeBuf, ex *SequenceExpr) error {
-	capN := max(4, len(ex.Elements))
-	c.i32Const(int32(capN))
-	c.call(wc.rt.fnListNew)
+	if ex.ContainerKind() == "set" {
+		c.call(wc.rt.fnSetNew)
+	} else {
+		capN := max(4, len(ex.Elements))
+		c.i32Const(int32(capN))
+		c.call(wc.rt.fnListNew)
+	}
 	listTmp := wc.allocLocal(wasmI32)
 	c.localSet(listTmp)
 	var elemT wasmTypeInfo
@@ -34,9 +38,13 @@ func (wc *wasmCompiler) emitSequenceExpr(c *wasmCodeBuf, ex *SequenceExpr) error
 }
 
 func (wc *wasmCompiler) emitTypedSequenceExpr(c *wasmCodeBuf, ex *TypedSequenceExpr) error {
-	capN := max(4, len(ex.Rows))
-	c.i32Const(int32(capN))
-	c.call(wc.rt.fnListNew)
+	if ex.ContainerKind() == "set" {
+		c.call(wc.rt.fnSetNew)
+	} else {
+		capN := max(4, len(ex.Rows))
+		c.i32Const(int32(capN))
+		c.call(wc.rt.fnListNew)
+	}
 	listTmp := wc.allocLocal(wasmI32)
 	c.localSet(listTmp)
 	lay := wc.records[ex.ElemType]
@@ -440,6 +448,9 @@ func (wc *wasmCompiler) emitContainerLoop(c *wasmCodeBuf, targetExpr Expr, lt wa
 		if err := wc.emitExpr(c, targetExpr, lt); err != nil {
 			return err
 		}
+		if lt.kind == wkSet {
+			c.memOp(opI32Load, 2, 0)
+		}
 		c.localSet(srcList)
 
 		elemType := wc.listElemWasmType(lt)
@@ -695,6 +706,10 @@ func (wc *wasmCompiler) emitUpdateExpr(c *wasmCodeBuf, ex *UpdateExpr) error {
 }
 
 func (wc *wasmCompiler) emitGridUpdate(c *wasmCodeBuf, ex *UpdateExpr, lt wasmTypeInfo) error {
+	return wc.emitGridUpdateWith(c, ex, lt, wc.rt.fnGridSet)
+}
+
+func (wc *wasmCompiler) emitGridUpdateWith(c *wasmCodeBuf, ex *UpdateExpr, lt wasmTypeInfo, fnIdx uint32) error {
 	if err := wc.emitExpr(c, ex.Target, lt); err != nil {
 		return err
 	}
@@ -707,7 +722,7 @@ func (wc *wasmCompiler) emitGridUpdate(c *wasmCodeBuf, ex *UpdateExpr, lt wasmTy
 	if err := wc.emitExprAsI64(c, ex.Val, wasmTypeInfo{kind: lt.elemKind, name: lt.name}); err != nil {
 		return err
 	}
-	c.call(wc.rt.fnGridSet)
+	c.call(fnIdx)
 	return nil
 }
 

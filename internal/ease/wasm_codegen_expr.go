@@ -516,9 +516,12 @@ func (wc *wasmCompiler) emitDefaultValue(c *wasmCodeBuf, t wasmTypeInfo) error {
 		}
 		c.i32Const(0)
 		return nil
-	case wkList, wkSet:
+	case wkList:
 		c.i32Const(4)
 		c.call(wc.rt.fnListNew)
+		return nil
+	case wkSet:
+		c.call(wc.rt.fnSetNew)
 		return nil
 	case wkMap:
 		c.call(wc.rt.fnMapNew)

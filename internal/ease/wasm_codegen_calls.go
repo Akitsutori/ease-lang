@@ -579,7 +579,28 @@ func (wc *wasmCompiler) emitBuiltinCall(c *wasmCodeBuf, ex *CallExpr) (bool, err
 		if err := wc.emitExpr(c, ex.Args[0], mt); err != nil {
 			return true, err
 		}
+		// Wrap map's keysListPtr @0 and hash table (@8, @12) in a 16-byte wkSet header.
+		mapTmp := wc.allocLocal(wasmI32)
+		setTmp := wc.allocLocal(wasmI32)
+		c.localSet(mapTmp)
+		c.i32Const(16)
+		c.call(wc.rt.fnAlloc)
+		c.localTee(setTmp)
+		c.localGet(mapTmp)
 		c.memOp(opI32Load, 2, 0)
+		c.memOp(opI32Store, 2, 0)
+		c.localGet(setTmp)
+		c.i32Const(0)
+		c.memOp(opI32Store, 2, 4)
+		c.localGet(setTmp)
+		c.localGet(mapTmp)
+		c.memOp(opI32Load, 2, 8)
+		c.memOp(opI32Store, 2, 8)
+		c.localGet(setTmp)
+		c.localGet(mapTmp)
+		c.memOp(opI32Load, 2, 12)
+		c.memOp(opI32Store, 2, 12)
+		c.localGet(setTmp)
 		return true, nil
 	case "size":
 		return true, wc.emitSizeCall(c, ex)
@@ -604,6 +625,9 @@ func (wc *wasmCompiler) emitBuiltinCall(c *wasmCodeBuf, ex *CallExpr) (bool, err
 		lt := wc.inferExprTypeWithEnv(ex.Args[0], wc.curEnvTypes(), "")
 		if err := wc.emitExpr(c, ex.Args[0], lt); err != nil {
 			return true, err
+		}
+		if lt.kind == wkSet {
+			c.memOp(opI32Load, 2, 0)
 		}
 		if lt.elemKind == wkText {
 			c.call(wc.rt.fnListSortText)
@@ -820,7 +844,7 @@ func (wc *wasmCompiler) emitSizeCall(c *wasmCodeBuf, ex *CallExpr) error {
 		c.op(opF64ConvertI32U)
 	case wkGrid:
 		c.call(wc.rt.fnGridSize)
-	case wkMap:
+	case wkMap, wkSet:
 		c.memOp(opI32Load, 2, 0)
 		c.call(wc.rt.fnListLen)
 	default:
@@ -851,6 +875,9 @@ func (wc *wasmCompiler) emitCountCall(c *wasmCodeBuf, ex *CallExpr) error {
 	srcL := wc.allocLocal(wasmI32)
 	if err := wc.emitExpr(c, ex.Args[0], lt); err != nil {
 		return err
+	}
+	if lt.kind == wkSet {
+		c.memOp(opI32Load, 2, 0)
 	}
 	c.localTee(srcL)
 	c.memOp(opI32Load, 2, 4)
@@ -933,6 +960,9 @@ func (wc *wasmCompiler) emitConcatCall(c *wasmCodeBuf, ex *CallExpr) error {
 	c.localSet(outL)
 	if err := wc.emitExpr(c, ex.Args[1], argT); err != nil {
 		return err
+	}
+	if argT.kind == wkSet {
+		c.memOp(opI32Load, 2, 0)
 	}
 	c.localTee(srcL)
 	c.memOp(opI32Load, 2, 4)
@@ -1025,6 +1055,9 @@ func (wc *wasmCompiler) emitSumAvgCall(c *wasmCodeBuf, ex *CallExpr) error {
 	}
 	if err := wc.emitExpr(c, ex.Args[0], wasmTypeInfo{kind: wkList, elemKind: wkNum}); err != nil {
 		return err
+	}
+	if at.kind == wkSet {
+		c.memOp(opI32Load, 2, 0)
 	}
 	if ex.Callee == "sum" {
 		c.call(wc.rt.fnListSum)

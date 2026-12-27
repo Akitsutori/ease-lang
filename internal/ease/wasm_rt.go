@@ -100,6 +100,7 @@ type wasmRuntime struct {
 	fnGridNew            uint32
 	fnGridGet            uint32
 	fnGridSet            uint32
+	fnGridSetInPlace     uint32
 	fnGridSize           uint32
 	fnGridSum            uint32
 	fnGridAvg            uint32
@@ -121,6 +122,7 @@ type wasmRuntime struct {
 	fnMapUpdate          uint32
 	fnMapExclude         uint32
 	fnMapMerge           uint32
+	fnSetNew             uint32
 	fnSetFindIdx         uint32
 	fnSetInclude         uint32
 	fnSetExclude         uint32
@@ -235,6 +237,7 @@ func newWasmRuntime(mod *wasmModule, allowHostCLI bool) *wasmRuntime {
 	rt.fnGridNew = mod.reserveFunc([]byte{wasmF64, wasmF64, wasmI64}, []byte{wasmI32})
 	rt.fnGridGet = mod.reserveFunc([]byte{wasmI32, wasmF64, wasmF64}, []byte{wasmI64})
 	rt.fnGridSet = mod.reserveFunc([]byte{wasmI32, wasmF64, wasmF64, wasmI64}, []byte{wasmI32})
+	rt.fnGridSetInPlace = mod.reserveFunc([]byte{wasmI32, wasmF64, wasmF64, wasmI64}, []byte{wasmI32})
 	rt.fnGridSize = mod.reserveFunc([]byte{wasmI32}, []byte{wasmF64})
 	rt.fnGridSum = mod.reserveFunc([]byte{wasmI32}, []byte{wasmF64})
 	rt.fnGridAvg = mod.reserveFunc([]byte{wasmI32}, []byte{wasmF64})
@@ -256,6 +259,7 @@ func newWasmRuntime(mod *wasmModule, allowHostCLI bool) *wasmRuntime {
 	rt.fnMapUpdate = mod.reserveFunc([]byte{wasmI32, wasmI64, wasmI64, wasmI32}, []byte{wasmI32})
 	rt.fnMapExclude = mod.reserveFunc([]byte{wasmI32, wasmI64, wasmI32}, []byte{wasmI32})
 	rt.fnMapMerge = mod.reserveFunc([]byte{wasmI32, wasmI32, wasmI32}, []byte{wasmI32})
+	rt.fnSetNew = mod.reserveFunc(nil, []byte{wasmI32})
 	rt.fnSetFindIdx = mod.reserveFunc([]byte{wasmI32, wasmI64, wasmI32, wasmI32}, []byte{wasmI32})
 	rt.fnSetInclude = mod.reserveFunc([]byte{wasmI32, wasmI64, wasmI32, wasmI32}, []byte{wasmI32})
 	rt.fnSetExclude = mod.reserveFunc([]byte{wasmI32, wasmI64, wasmI32, wasmI32}, []byte{wasmI32})
@@ -357,6 +361,7 @@ func (rt *wasmRuntime) emitAllBodies() {
 	rt.emitGridNew()
 	rt.emitGridGet()
 	rt.emitGridSet()
+	rt.emitGridSetInPlace()
 	rt.emitGridSize()
 	rt.emitContainerSumAvg(rt.fnGridSum, true, false)
 	rt.emitContainerSumAvg(rt.fnGridAvg, true, true)

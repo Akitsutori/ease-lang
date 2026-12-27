@@ -327,6 +327,22 @@ func (rt *wasmRuntime) emitGridSet() {
 	rt.mod.setFuncBody(rt.fnGridSet, []byte{wasmI32, wasmI32, wasmI32, wasmI32, wasmI32, wasmI32}, c.b)
 }
 
+func (rt *wasmRuntime) emitGridSetInPlace() {
+	// params: 0=g(i32), 1=x(f64), 2=y(f64), 3=val(i64) -> i32 (mutates g in place when proven unaliased)
+	// locals: 4=w(i32), 5=h(i32), 6=xi(i32), 7=yi(i32)
+	var c wasmCodeBuf
+	rt.emitGridCheckAndOffset(&c, 0, 1, 2, 4, 5, 6, 7)
+
+	c.localGet(0)
+	c.memOp(opI32Load, 2, 0)
+	emitGridLinearByteOffset(&c, 4, 6, 7)
+	c.localGet(3)
+	c.memOp(opI64Store, 3, 0)
+
+	c.localGet(0)
+	rt.mod.setFuncBody(rt.fnGridSetInPlace, []byte{wasmI32, wasmI32, wasmI32, wasmI32}, c.b)
+}
+
 func (rt *wasmRuntime) emitGridSize() {
 	var c wasmCodeBuf
 	c.localGet(0)

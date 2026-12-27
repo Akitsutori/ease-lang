@@ -246,8 +246,11 @@ func (wc *wasmCompiler) emitCastToSequence(c *wasmCodeBuf, ex *CastExpr) error {
 	if err := wc.emitExpr(c, ex.Target, vt); err != nil {
 		return err
 	}
-	if vt.kind == wkGrid {
+	switch vt.kind {
+	case wkGrid:
 		c.call(wc.rt.fnGridToList)
+	case wkSet:
+		c.memOp(opI32Load, 2, 0)
 	}
 	return nil
 }
@@ -263,8 +266,7 @@ func (wc *wasmCompiler) emitCastToSet(c *wasmCodeBuf, target Expr) error {
 	}
 	c.localSet(srcL)
 	outSet := wc.allocLocal(wasmI32)
-	c.i32Const(4)
-	c.call(wc.rt.fnListNew)
+	c.call(wc.rt.fnSetNew)
 	c.localSet(outSet)
 	dataL := wc.allocLocal(wasmI32)
 	lenL := wc.allocLocal(wasmI32)
@@ -866,6 +868,9 @@ func (wc *wasmCompiler) emitValidateReturnValue(c *wasmCodeBuf) {
 		lenL := wc.allocLocal(wasmI32)
 		idxL := wc.allocLocal(wasmI32)
 		elL := wc.allocLocal(elemType.wasmStorageType())
+		if rt.kind == wkSet {
+			c.memOp(opI32Load, 2, 0)
+		}
 		c.localTee(ptrL)
 		c.memOp(opI32Load, 2, 0)
 		c.localSet(dataL)

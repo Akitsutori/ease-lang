@@ -187,6 +187,8 @@ func (wc *wasmCompiler) emitSortSetIfNeeded(c *wasmCodeBuf, lt wasmTypeInfo) {
 	if lt.kind != wkSet {
 		return
 	}
+	// Dereference elemsListPtr @0 from the 16-byte wkSet header before iterating or sorting.
+	c.memOp(opI32Load, 2, 0)
 	switch lt.elemKind {
 	case wkText:
 		c.call(wc.rt.fnListSortText)
@@ -419,6 +421,17 @@ func (wc *wasmCompiler) emitAssignVar(c *wasmCodeBuf, name string, valExpr Expr,
 	}
 	slot := wc.ensureVar(name, wt)
 	reclaimOld := wt.kind == wkGrid && !slot.isGlobal && wc.reclaimableGrids[name]
+	if reclaimOld {
+		if ue, ok := valExpr.(*UpdateExpr); ok && ue.Index2 != nil {
+			if id, ok := ue.Target.(*IdentExpr); ok && id.Name == name {
+				if err := wc.emitGridUpdateWith(c, ue, wt, wc.rt.fnGridSetInPlace); err != nil {
+					return err
+				}
+				wc.emitSetVar(c, slot)
+				return nil
+			}
+		}
+	}
 	var oldGridLocal uint32
 	if reclaimOld {
 		oldGridLocal = wc.allocLocal(wasmI32)
