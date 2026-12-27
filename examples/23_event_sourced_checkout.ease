@@ -1,0 +1,80 @@
+# Event-Sourced Webshop Cart & Checkout Projection
+# Demonstrates multi-step state exploration over event streams using
+# `given events is sequence of CartEvent` and `expect` inside `loop over events`.
+
+def CartPhase = "browsing" | "checkout" | "paid"
+def CartEvent = "book_added" | "mug_added" | "checkout_started" | "checkout_cancelled" | "order_paid"
+
+def CartState
+  phase = CartPhase
+  items = sequence of text
+end
+
+# Pure reducer: checkout_cancelled only steps back from checkout to browsing
+# and preserves state.items.
+to evolve state event returns CartState
+  if event is "book_added" and state.phase is "browsing"
+    -> state with items = (append state.items "book")
+  end
+  if event is "mug_added" and state.phase is "browsing"
+    -> state with items = (append state.items "mug")
+  end
+  if event is "checkout_started" and state.phase is "browsing" and size state.items > 0
+    -> state with phase = "checkout"
+  end
+  if event is "checkout_cancelled" and state.phase is "checkout"
+    -> state with phase = "browsing"
+  end
+  if event is "order_paid" and state.phase is "checkout"
+    -> state with phase = "paid"
+  end
+  -> state
+end
+
+# Typical regression: checkout_cancelled accidentally clears state.items.
+to evolve_buggy state event returns CartState
+  if event is "book_added" and state.phase is "browsing"
+    -> state with items = (append state.items "book")
+  end
+  if event is "mug_added" and state.phase is "browsing"
+    -> state with items = (append state.items "mug")
+  end
+  if event is "checkout_started" and state.phase is "browsing" and size state.items > 0
+    -> state with phase = "checkout"
+  end
+  if event is "checkout_cancelled" and state.phase is "checkout"
+    -> state with phase = "browsing", items = (sequence of text)
+  end
+  if event is "order_paid" and state.phase is "checkout"
+    -> state with phase = "paid"
+  end
+  -> state
+end
+
+# Replays any event sequence from the initial browsing state.
+to replay events returns CartState
+  state = CartState with phase = "browsing", items = (sequence of text)
+  loop over events
+    state = evolve state it
+  end
+  -> state
+end
+
+# Swapping `evolve` for `evolve_buggy` immediately surfaces the shortest
+# failing event stream: ["book_added", "checkout_started", "checkout_cancelled"].
+test "checkout_cancelled preserves exact cart items and returns to browsing"
+  given events is sequence of CartEvent
+  current = CartState with phase = "browsing", items = (sequence of text)
+  loop over events
+    before = current
+    current = evolve before it
+    expect not (before.phase is "checkout" and it is "checkout_cancelled" and not (current.phase is "browsing" and current.items is before.items))
+  end
+end
+
+to start
+  stream = sequence "book_added", "mug_added", "checkout_started", "checkout_cancelled", "order_paid"
+  final_state = replay stream
+  say "Replayed {size stream} events -> phase: {final_state.phase}, items: {join final_state.items ", "}"
+end
+start

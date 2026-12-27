@@ -31,7 +31,7 @@ say <expr>
 `to` declares functions (`start`, never `main`). No bare aliases (`def Id = number`).
 
 Runbooks (`step`): top-level `import`/`def`/`to`/`test`/`step` only; later steps see earlier bindings; flat `expect`; fail fast.
-Tests (`test`): optional leading `given x is <Type|number >= a and <= b>` runs boundary, AST-harvested & sampled cases, shrinking failures.
+Tests (`test`): leading `given x is <Type|sequence of T|number >= a and <= b>` runs boundary, AST-harvested, BFS & sampled cases; `expect` works in `loop over`.
 
 Record (`def`): fields default (`n = 0`, `s = ""`, `tags = sequence of text`) or are required (`def` domains, unions, records; set them in every `with`). No inline `number >= 1` in fields: define a `def` type first. Build via `<Rec> with ...`.
 

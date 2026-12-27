@@ -37,6 +37,7 @@ type Parser struct {
 	arrowLine               int
 	inTestBlock             bool
 	inStepBlock             bool
+	ifDepth                 int
 	allowTopLevelStatements bool
 	blockStack              []openBlock
 	funcArities             map[string]int
@@ -640,7 +641,7 @@ func (p *Parser) parseLoopStmt() (Stmt, error) {
 	p.pushBlock(blockKind, "", loopTok.Line)
 	defer p.popBlock()
 
-	body, err := p.parseBlockBody(loopTok, fmt.Sprintf("'%s' is missing 'end'", blockKind), fmt.Sprintf("Close every '%s' block with 'end'.", blockKind), p.parseStmt)
+	body, err := p.parseBlockBody(loopTok, fmt.Sprintf("'%s' is missing 'end'", blockKind), fmt.Sprintf("Close every '%s' block with 'end'.", blockKind), p.loopBodyItemParser(iterExpr != nil))
 	if err != nil {
 		return nil, err
 	}
@@ -654,6 +655,18 @@ func (p *Parser) parseLoopStmt() (Stmt, error) {
 		Iterable: iterExpr,
 		Body:     body,
 	}, nil
+}
+
+func (p *Parser) loopBodyItemParser(hasIterable bool) func() (Stmt, error) {
+	if p.inTestBlock && !p.inStepBlock && hasIterable && p.ifDepth == 0 {
+		return func() (Stmt, error) {
+			if p.check(TOK_EXPECT) {
+				return p.parseExpectStmt()
+			}
+			return p.parseStmt()
+		}
+	}
+	return p.parseStmt
 }
 
 // parseOverIterable parses `over <iterable>` after `TOK_LOOP` or `TOK_SWARM` has been consumed.
@@ -868,6 +881,8 @@ func (p *Parser) parseCheckGuardStmt() (Stmt, error) {
 	p.recordEnclosingIf(ifTok.Line)
 	p.pushBlock("if", "", ifTok.Line)
 	defer p.popBlock()
+	p.ifDepth++
+	defer func() { p.ifDepth-- }()
 	var body []Stmt
 	for !p.check(TOK_END) && !p.check(TOK_ELSE) {
 		if p.check(TOK_EOF) {

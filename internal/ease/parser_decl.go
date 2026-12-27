@@ -1346,6 +1346,9 @@ func (p *Parser) parseGivenBinding() (GivenBinding, error) {
 
 func (p *Parser) parseGivenDomainExpr() (Expr, error) {
 	tok := p.current()
+	if tok.Type == TOK_SEQUENCE_KW {
+		return p.parseGivenSequenceDomain()
+	}
 	if tok.Type == TOK_NUMBER_KW && isComparisonOp(p.peekNext().Type) {
 		return p.parseNumberConstraint()
 	}
@@ -1389,8 +1392,74 @@ func (p *Parser) parseGivenDomainExpr() (Expr, error) {
 		tok.Col,
 		p.source,
 		fmt.Sprintf("Expected domain type after 'is' in 'given' binding, got %q", tok.Lexeme),
-		"Example: given x is Age, given x is number >= -1000 and <= 1000, or given x is text",
+		"Example: given x is Age, given x is sequence of OrderAction, given x is number >= -1000 and <= 1000, or given x is text",
 	)
+}
+
+func (p *Parser) parseGivenSequenceDomain() (Expr, error) {
+	seqTok := p.advance() // consume `sequence`
+	if !p.match(TOK_OF) {
+		tok := p.current()
+		return nil, newError(
+			"SyntaxError",
+			tok.Line,
+			tok.Col,
+			p.source,
+			"Expected 'of <Type>' after 'sequence' in 'given' binding",
+			"Example: given steps is sequence of OrderAction",
+		)
+	}
+	elemTok := p.current()
+	if elemTok.Type == TOK_SEQUENCE_KW {
+		return nil, newError(
+			"SyntaxError",
+			elemTok.Line,
+			elemTok.Col,
+			p.source,
+			"Nested 'sequence of' is not supported in 'given' bindings",
+			"Use 'sequence of <Type>' with a scalar, union, pattern, or record element type.",
+		)
+	}
+	if elemTok.Type == TOK_NUMBER_KW && isComparisonOp(p.peekNext().Type) {
+		return nil, newError(
+			"SyntaxError",
+			elemTok.Line,
+			elemTok.Col,
+			p.source,
+			"Inline number bounds are not allowed directly inside 'sequence of'",
+			"Define a named domain type first (e.g. 'def Small = number >= 1 and <= 10'), then write 'given xs is sequence of Small'.",
+		)
+	}
+	elemExpr, err := p.parseGivenDomainExpr()
+	if err != nil {
+		return nil, err
+	}
+	elemName := ""
+	switch ex := elemExpr.(type) {
+	case *IdentExpr:
+		elemName = ex.Name
+	case *FieldExpr:
+		if id, ok := ex.Target.(*IdentExpr); ok {
+			elemName = id.Name + "." + ex.Field
+		}
+	}
+	if elemName == "" {
+		return nil, newError(
+			"SyntaxError",
+			elemTok.Line,
+			elemTok.Col,
+			p.source,
+			"Expected element type name after 'sequence of' in 'given' binding",
+			"Example: given steps is sequence of OrderAction",
+		)
+	}
+	return &TypedSequenceExpr{
+		Line: seqTok.Line, Col: seqTok.Col,
+		Kind:     "sequence",
+		ElemType: elemName,
+		TypeLine: elemTok.Line,
+		TypeCol:  elemTok.Col,
+	}, nil
 }
 
 func (p *Parser) parseStepBlock() (*StepBlock, error) {

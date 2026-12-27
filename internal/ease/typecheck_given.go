@@ -99,6 +99,19 @@ func (v *typeValidator) resolveGivenDomainTypeState(g GivenBinding) (varTypeStat
 		}
 		return v.resolveNamedGivenDomain(ex.Name, g.Line, g.Col)
 
+	case *TypedSequenceExpr:
+		if ex.ElemType != "number" && ex.ElemType != "text" {
+			if _, err := v.resolveNamedGivenDomain(ex.ElemType, ex.TypeLine, ex.TypeCol); err != nil {
+				return varTypeState{}, err
+			}
+		}
+		return varTypeState{
+			containerKind:    "sequence",
+			listElemType:     ex.ElemType,
+			listElemVariants: v.resolvedUnions[ex.ElemType],
+			exactNonRecord:   true,
+		}, nil
+
 	case *FieldExpr:
 		id, ok := ex.Target.(*IdentExpr)
 		if !ok {

@@ -1027,6 +1027,7 @@ func typeTargetCompletionItems(ctxPrefix string, sc *lspScopeInfo) ([]LSPComplet
 		items := []LSPCompletionItem{
 			{Label: "number", Kind: lspKindKeyword, Detail: "number or number >= a and <= b", SortText: "0_number"},
 			{Label: "text", Kind: lspKindKeyword, Detail: "text domain", SortText: "0_text"},
+			{Label: "sequence of", Kind: lspKindKeyword, Detail: "sequence of <Type>", SortText: "0_sequence"},
 		}
 		items = append(items, collectDeclaredTypes()...)
 		return items, true

@@ -266,8 +266,13 @@ func TestRunbookNegativeMatrix(t *testing.T) {
 			want: "cannot be nested inside control-flow blocks",
 		},
 		{
-			name: "expect nested in loop overside test",
-			src:  "test \"t1\"\n  loop over (sequence 1, 2)\n    expect it > 0\n  end\nend\n",
+			name: "expect nested in infinite loop inside test",
+			src:  "test \"t1\"\n  loop\n    expect 1 > 0\n  end\nend\n",
+			want: "cannot be nested inside control-flow blocks",
+		},
+		{
+			name: "expect nested in loop over inside step",
+			src:  "step \"s1\"\n  loop over (sequence 1, 2)\n    expect it > 0\n  end\nend\n",
 			want: "cannot be nested inside control-flow blocks",
 		},
 		{

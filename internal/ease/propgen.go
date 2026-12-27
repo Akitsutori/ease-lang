@@ -24,6 +24,7 @@ const (
 	domPattern
 	domUnion
 	domRecord
+	domSequence
 	domConst
 )
 
@@ -36,6 +37,8 @@ type propDomain struct {
 	variants   []*propDomain
 	recProto   *RecordValue
 	recFields  map[string]*propDomain
+	elem       *propDomain
+	elemType   string
 	harvest    harvestedConstants
 	seeds      []Value
 	finiteVals []Value
@@ -93,8 +96,38 @@ func buildPropDomainForExpr(expr Expr, name string, ev *Evaluator, harvest harve
 				}
 			}
 		}
+	case *TypedSequenceExpr:
+		return buildSequenceDomain(ex.ElemType, ev, harvest, rng)
 	}
 	return nil, fmt.Errorf("cannot build property domain for %q", name)
+}
+
+func buildSequenceDomain(elemType string, ev *Evaluator, harvest harvestedConstants, rng *rand.Rand) (*propDomain, error) {
+	elemExpr := Expr(&IdentExpr{Name: elemType})
+	if modName, typeName, hasDot := strings.Cut(elemType, "."); hasDot {
+		elemExpr = &FieldExpr{Target: &IdentExpr{Name: modName}, Field: typeName}
+	}
+	elemDom, err := buildPropDomainForExpr(elemExpr, elemType, ev, harvest, rng)
+	if err != nil {
+		return nil, err
+	}
+	d := &propDomain{
+		kind:     domSequence,
+		elem:     elemDom,
+		elemType: elemType,
+		harvest:  harvest,
+	}
+	d.seeds = append(d.seeds, NewSequence(elemType))
+	for i, sv := range elemDom.seeds {
+		if i >= 6 {
+			break
+		}
+		d.seeds = append(d.seeds, NewSequence(elemType, sv))
+	}
+	if len(elemDom.seeds) >= 2 {
+		d.seeds = append(d.seeds, NewSequence(elemType, elemDom.seeds[0], elemDom.seeds[1]))
+	}
+	return d, nil
 }
 
 func buildPropDomainForValue(tv Value, fieldHint string, harvest harvestedConstants, rng *rand.Rand, seenRecs map[string]bool) (*propDomain, error) {
@@ -597,6 +630,13 @@ func (d *propDomain) sample(rng *rand.Rand) Value {
 			overrides[fName] = d.recFields[fName].sample(rng)
 		}
 		return instantiateRecordWithFieldValues(d.recProto, d.recFields, overrides)
+	case domSequence:
+		n := rng.IntN(7)
+		elems := make([]Value, n)
+		for i := range n {
+			elems[i] = d.elem.sample(rng)
+		}
+		return NewSequence(d.elemType, elems...)
 	}
 	return nil
 }
@@ -701,6 +741,20 @@ func (d *propDomain) valid(v Value) bool {
 			}
 		}
 		return true
+	case domSequence:
+		sv, ok := v.(*SequenceValue)
+		if !ok || sv == nil {
+			return false
+		}
+		allValid := true
+		sv.ForEach(func(_ int, el Value) bool {
+			if !d.elem.valid(el) {
+				allValid = false
+				return false
+			}
+			return true
+		})
+		return allValid
 	}
 	return false
 }
@@ -903,8 +957,47 @@ func (d *propDomain) shrinkCandidates(v Value) []Value {
 		if rec, ok := v.(*RecordValue); ok && rec != nil {
 			return shrinkRecordCandidates(d, rec)
 		}
+	case domSequence:
+		if sv, ok := v.(*SequenceValue); ok && sv != nil {
+			return shrinkSequenceCandidates(d, sv)
+		}
 	}
 	return nil
+}
+
+func shrinkSequenceCandidates(d *propDomain, sv *SequenceValue) []Value {
+	elems := sv.ToSlice()
+	n := len(elems)
+	if n == 0 {
+		return nil
+	}
+	var out []Value
+	out = append(out, NewSequence(d.elemType))
+	if n > 1 {
+		half := n / 2
+		out = append(out, NewSequence(d.elemType, elems[:half]...))
+		out = append(out, NewSequence(d.elemType, elems[half:]...))
+		for i := range min(n, 8) {
+			del := make([]Value, 0, n-1)
+			del = append(del, elems[:i]...)
+			del = append(del, elems[i+1:]...)
+			out = append(out, NewSequence(d.elemType, del...))
+		}
+	}
+	for i, el := range elems {
+		if i >= 6 {
+			break
+		}
+		for _, candEl := range d.elem.shrinkCandidates(el) {
+			if !d.elem.valid(candEl) {
+				continue
+			}
+			cp := slices.Clone(elems)
+			cp[i] = candEl
+			out = append(out, NewSequence(d.elemType, cp...))
+		}
+	}
+	return out
 }
 
 func shrinkFloatCandidates(cur, target float64) []Value {

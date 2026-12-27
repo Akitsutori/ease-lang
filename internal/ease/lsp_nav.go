@@ -489,6 +489,8 @@ func lspGivenDomainType(domain Expr) string {
 		if id, ok := ex.Target.(*IdentExpr); ok {
 			return id.Name + "." + ex.Field
 		}
+	case *TypedSequenceExpr:
+		return "sequence<" + ex.ElemType + ">"
 	}
 	return ""
 }
@@ -1433,6 +1435,11 @@ func (s *LSPServer) hoverForURI(uri string, pos LSPPosition) *LSPHover {
 			return makeHover(fmt.Sprintf("**variable `%s`**: `%s`", tok.word, t))
 		}
 		return makeHover(fmt.Sprintf("**variable `%s`**", tok.word))
+	}
+	if tok.word == "it" {
+		if t := sc.varTypes["it"]; t != "" {
+			return makeHover(fmt.Sprintf("**loop item `it`**: `%s`", t))
+		}
 	}
 
 	return nil

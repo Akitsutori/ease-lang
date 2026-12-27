@@ -521,3 +521,51 @@ end
 		t.Fatalf("expected shrunk given x=25 and cases_run>0, got %+v", failRes.Failures[0])
 	}
 }
+
+func TestCmdTestPropertyBFSFlags(t *testing.T) {
+	dir := t.TempDir()
+	failFile := filepath.Join(dir, "bfs_fail.ease")
+	failSrc := `
+def S = "a" | "b" | "c"
+def E = "ab" | "bc"
+
+to step_s s e returns S
+  if s is "a" and e is "ab"
+    -> "b"
+  end
+  if s is "b" and e is "bc"
+    -> "c"
+  end
+  -> s
+end
+
+test "reaches c"
+  given steps is sequence of E
+  cur = "a"
+  loop over steps
+    cur = step_s cur it
+    expect cur is not "c"
+  end
+end
+`
+	if err := os.WriteFile(failFile, []byte(failSrc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var out, errOut bytes.Buffer
+	if code := cmdTestWithWriters([]string{"--json", "--trace", failFile}, &out, &errOut); code != 1 {
+		t.Fatalf("expected exit 1 for BFS failure, got %d", code)
+	}
+	var res jsonTestResult
+	if err := json.Unmarshal(out.Bytes(), &res); err != nil {
+		t.Fatalf("unmarshal json: %v\n%s", err, out.String())
+	}
+	if res.OK || res.Failed != 1 || len(res.Failures) != 1 {
+		t.Fatalf("unexpected res: %+v", res)
+	}
+	if res.Failures[0].Given["steps"] != `["ab", "bc"]` {
+		t.Fatalf("expected shortest prefix [\"ab\", \"bc\"], got %+v", res.Failures[0].Given)
+	}
+	if !strings.Contains(errOut.String(), "state-BFS found shortest failing prefix") {
+		t.Fatalf("expected BFS trace output, got %q", errOut.String())
+	}
+}

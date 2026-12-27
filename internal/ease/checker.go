@@ -162,6 +162,9 @@ func (ev *Evaluator) runPropertyCheckBlock(blk *CheckBlock, prog *Program, srcLi
 		return
 	}
 
+	if ev.tryRunPropertyBFS(blk, prog, domains, srcLines, report) {
+		return
+	}
 	cases := generatePropCases(domains, propDefaultMaxCases, rng)
 	ev.logTrace("running %s (%d generated case(s))", scopeName, len(cases))
 

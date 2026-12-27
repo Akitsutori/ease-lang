@@ -1,0 +1,75 @@
+# Parcel Pickup Locker State Machine
+# Demonstrates multi-step state exploration via `given steps is sequence of LockerEvent`
+# and `expect` inside `loop over steps`.
+
+def LockerState = "empty" | "reserved" | "loaded" | "collected"
+def LockerEvent = "reserve" | "load" | "pickup" | "expire"
+
+def Locker
+  state = LockerState
+end
+
+# Buggy transition: "expire" resets to "empty" without checking locker.state is "reserved".
+to apply_locker_buggy locker event returns Locker
+  if event is "reserve" and locker.state is "empty"
+    -> locker with state = "reserved"
+  end
+  if event is "load" and locker.state is "reserved"
+    -> locker with state = "loaded"
+  end
+  if event is "pickup" and locker.state is "loaded"
+    -> locker with state = "collected"
+  end
+  if event is "expire"
+    -> locker with state = "empty"
+  end
+  -> locker
+end
+
+# Fixed transition: "expire" only resets a "reserved" locker, never a "loaded" one.
+to apply_locker locker event returns Locker
+  if event is "reserve" and locker.state is "empty"
+    -> locker with state = "reserved"
+  end
+  if event is "load" and locker.state is "reserved"
+    -> locker with state = "loaded"
+  end
+  if event is "pickup" and locker.state is "loaded"
+    -> locker with state = "collected"
+  end
+  if event is "expire" and locker.state is "reserved"
+    -> locker with state = "empty"
+  end
+  -> locker
+end
+
+# Single-step check from "empty" passes even against apply_locker_buggy because
+# "loaded" -> "empty" is only reachable along the 3-step path: "reserve", "load", "expire".
+test "single step from empty misses 3-step expire bug"
+  given event is LockerEvent
+  before = Locker with state = "empty"
+  current = apply_locker_buggy before event
+  expect not (before.state is "loaded" and current.state is "empty")
+end
+
+# Multi-step state exploration over all reachable Locker states.
+# Swapping apply_locker for apply_locker_buggy immediately reports the shortest
+# 3-step counterexample: ["reserve", "load", "expire"].
+test "loaded locker never expires back to empty across all event sequences"
+  given steps is sequence of LockerEvent
+  current = Locker with state = "empty"
+  loop over steps
+    before = current
+    current = apply_locker before it
+    expect not (before.state is "loaded" and current.state is "empty")
+  end
+end
+
+to start
+  locker = Locker with state = "empty"
+  locker = apply_locker locker "reserve"
+  locker = apply_locker locker "load"
+  locker = apply_locker locker "expire"
+  say "Locker state after reserve -> load -> expire: {locker.state}"
+end
+start

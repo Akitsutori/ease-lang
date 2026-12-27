@@ -509,3 +509,532 @@ say is_adult (Person with age = 20)
 		t.Fatalf("expected type completion 'Person' after 'given p is ', got %+v", compType)
 	}
 }
+
+func TestPropertyMultiStepBFSAndLoopExpect(t *testing.T) {
+	t.Run("order_3_step_shortest_counterexample", func(t *testing.T) {
+		src := `
+def OrderStatus = "draft" | "paid" | "shipped" | "cancelled"
+def OrderAction = "pay" | "ship" | "cancel"
+
+def Order
+  status = OrderStatus
+end
+
+to handle_order order action returns Order
+  if action is "pay" and order.status is "draft"
+    -> order with status = "paid"
+  end
+  if action is "ship" and order.status is "paid"
+    -> order with status = "shipped"
+  end
+  if action is "cancel"
+    -> order with status = "cancelled"
+  end
+  -> order
+end
+
+test "shipped order must never transition to cancelled"
+  given steps is sequence of OrderAction
+  current = Order with status = "draft"
+  loop over steps
+    before = current
+    current = handle_order before it
+    expect not (before.status is "shipped" and current.status is "cancelled")
+  end
+end
+`
+		var trace bytes.Buffer
+		rep, err := RunChecksWithTrace(src, &trace)
+		if err != nil {
+			t.Fatalf("RunChecksWithTrace failed: %v", err)
+		}
+		if rep.Failed != 1 {
+			t.Fatalf("expected 1 failure, got %d", rep.Failed)
+		}
+		fail := rep.Results[0]
+		if fail.Given["steps"] != `["pay", "ship", "cancel"]` {
+			t.Fatalf("expected shortest 3-step counterexample [\"pay\", \"ship\", \"cancel\"], got %q", fail.Given["steps"])
+		}
+		if !strings.Contains(fail.VarsDetail, "step 3/3") {
+			t.Fatalf("expected step 3/3 in VarsDetail, got %q", fail.VarsDetail)
+		}
+	})
+
+	t.Run("order_fixed_passes_exhaustively_with_pruning", func(t *testing.T) {
+		src := `
+def OrderStatus = "draft" | "paid" | "shipped" | "cancelled"
+def OrderAction = "pay" | "ship" | "cancel"
+
+def Order
+  status = OrderStatus
+end
+
+to handle_order order action returns Order
+  if action is "pay" and order.status is "draft"
+    -> order with status = "paid"
+  end
+  if action is "ship" and order.status is "paid"
+    -> order with status = "shipped"
+  end
+  if action is "cancel" and not (order.status is "shipped")
+    -> order with status = "cancelled"
+  end
+  -> order
+end
+
+test "shipped order never cancelled"
+  given steps is sequence of OrderAction
+  current = Order with status = "draft"
+  loop over steps
+    before = current
+    current = handle_order before it
+    expect not (before.status is "shipped" and current.status is "cancelled")
+  end
+end
+`
+		var trace bytes.Buffer
+		rep, err := RunChecksWithTrace(src, &trace)
+		if err != nil {
+			t.Fatalf("RunChecksWithTrace failed: %v", err)
+		}
+		if rep.Failed != 0 || rep.Passed != 1 {
+			t.Fatalf("expected 1 pass, 0 fail, got %+v", rep)
+		}
+		if !strings.Contains(trace.String(), "explored 4 unique state(s), 12 transition(s), 9 pruned") {
+			t.Fatalf("expected exhaustive 4-state/12-transition/9-pruned trace, got:\n%s", trace.String())
+		}
+	})
+
+	t.Run("locker_3_step_buggy_and_fixed", func(t *testing.T) {
+		buggySrc := `
+def LockerState = "empty" | "reserved" | "loaded" | "collected"
+def LockerEvent = "reserve" | "load" | "pickup" | "expire"
+
+def Locker
+  state = LockerState
+end
+
+to apply_locker_buggy locker event returns Locker
+  if event is "reserve" and locker.state is "empty"
+    -> locker with state = "reserved"
+  end
+  if event is "load" and locker.state is "reserved"
+    -> locker with state = "loaded"
+  end
+  if event is "pickup" and locker.state is "loaded"
+    -> locker with state = "collected"
+  end
+  if event is "expire"
+    -> locker with state = "empty"
+  end
+  -> locker
+end
+
+test "loaded locker never expires to empty"
+  given steps is sequence of LockerEvent
+  current = Locker with state = "empty"
+  loop over steps
+    before = current
+    current = apply_locker_buggy before it
+    expect not (before.state is "loaded" and current.state is "empty")
+  end
+end
+`
+		rep, err := RunChecks(buggySrc)
+		if err != nil {
+			t.Fatalf("RunChecks failed: %v", err)
+		}
+		if rep.Failed != 1 || rep.Results[0].Given["steps"] != `["reserve", "load", "expire"]` {
+			t.Fatalf("expected shortest 3-step locker counterexample, got %+v", rep.Results)
+		}
+	})
+
+	t.Run("coupled_record_avoids_unreachable_false_positives", func(t *testing.T) {
+		src := `
+def ShipStatus = "draft" | "shipped"
+def ShipEvent = "ship" | "noop"
+
+def Parcel
+  status = ShipStatus
+  tracking_code = ""
+end
+
+to step_parcel p ev returns Parcel
+  if ev is "ship" and p.status is "draft"
+    -> p with status = "shipped", tracking_code = "TRK-1"
+  end
+  -> p
+end
+
+test "coupled fields hold across all reachable states"
+  given steps is sequence of ShipEvent
+  p = Parcel with status = "draft"
+  loop over steps
+    p = step_parcel p it
+    expect (p.status is "draft" and p.tracking_code is "") or (p.status is "shipped" and p.tracking_code is "TRK-1")
+  end
+end
+`
+		rep, err := RunChecks(src)
+		if err != nil {
+			t.Fatalf("RunChecks failed: %v", err)
+		}
+		if rep.Failed != 0 || rep.Passed != 1 {
+			t.Fatalf("expected 1 pass, 0 fail, got %+v", rep)
+		}
+	})
+
+	t.Run("post_loop_state_expect_evaluated_at_all_depths", func(t *testing.T) {
+		src := `
+def Mode = "a" | "b"
+def Act = "to_b" | "stay"
+
+to next_mode m act returns Mode
+  if act is "to_b"
+    -> "b"
+  end
+  -> m
+end
+
+test "post-loop invariant"
+  given steps is sequence of Act
+  m = "a"
+  loop over steps
+    m = next_mode m it
+  end
+  expect m is "a"
+end
+`
+		rep, err := RunChecks(src)
+		if err != nil {
+			t.Fatalf("RunChecks failed: %v", err)
+		}
+		if rep.Failed != 1 || rep.Results[0].Given["steps"] != `["to_b"]` {
+			t.Fatalf("expected shortest 1-step failure [\"to_b\"], got %+v", rep.Results)
+		}
+	})
+}
+
+func TestPropertySequenceFallbacksAndPruningGuards(t *testing.T) {
+	t.Run("infinite_sequence_of_number_generation_and_shrinking", func(t *testing.T) {
+		src := `
+test "sequence of number shrinks"
+  given xs is sequence of number
+  expect size xs < 2
+end
+`
+		rep, err := RunChecks(src)
+		if err != nil {
+			t.Fatalf("RunChecks failed: %v", err)
+		}
+		if rep.Failed != 1 {
+			t.Fatalf("expected 1 failure, got %d", rep.Failed)
+		}
+		if !strings.Contains(rep.Results[0].Given["xs"], "[") {
+			t.Fatalf("expected sequence counterexample, got %+v", rep.Results[0].Given)
+		}
+	})
+
+	t.Run("sequence_passed_to_helper_falls_back_cleanly", func(t *testing.T) {
+		src := `
+def Act = "inc" | "dec"
+
+to net_delta steps returns number
+  acc = 0
+  loop over steps
+    if it is "inc"
+      acc = acc + 1
+    else
+      acc = acc - 1
+    end
+  end
+  -> acc
+end
+
+test "helper call sequence"
+  given steps is sequence of Act
+  expect net_delta steps <= size steps
+end
+`
+		rep, err := RunChecks(src)
+		if err != nil {
+			t.Fatalf("RunChecks failed: %v", err)
+		}
+		if rep.Failed != 0 || rep.Passed != 1 {
+			t.Fatalf("expected 1 pass, 0 fail, got %+v", rep)
+		}
+	})
+
+	t.Run("auxiliary_counter_still_catches_depth_3_shortest_prefix", func(t *testing.T) {
+		src := `
+def OrderStatus = "draft" | "paid" | "shipped" | "cancelled"
+def OrderAction = "pay" | "ship" | "cancel"
+
+def Order
+  status = OrderStatus
+end
+
+to handle_order order action returns Order
+  if action is "pay" and order.status is "draft"
+    -> order with status = "paid"
+  end
+  if action is "ship" and order.status is "paid"
+    -> order with status = "shipped"
+  end
+  if action is "cancel"
+    -> order with status = "cancelled"
+  end
+  -> order
+end
+
+test "auxiliary counter"
+  given steps is sequence of OrderAction
+  current = Order with status = "draft"
+  count_steps = 0
+  loop over steps
+    count_steps = count_steps + 1
+    before = current
+    current = handle_order before it
+    expect not (before.status is "shipped" and current.status is "cancelled")
+  end
+end
+`
+		rep, err := RunChecks(src)
+		if err != nil {
+			t.Fatalf("RunChecks failed: %v", err)
+		}
+		if rep.Failed != 1 || rep.Results[0].Given["steps"] != `["pay", "ship", "cancel"]` {
+			t.Fatalf("expected shortest 3-step failure even with auxiliary counter, got %+v", rep.Results)
+		}
+	})
+
+	t.Run("auxiliary_counter_budget_trace_note", func(t *testing.T) {
+		src := `
+def Act = "a" | "b" | "c"
+
+test "auxiliary counter hits budget cleanly"
+  given steps is sequence of Act
+  n = 0
+  loop over steps
+    n = n + 1
+    expect n > 0
+  end
+end
+`
+		var trace bytes.Buffer
+		rep, err := RunChecksWithTrace(src, &trace)
+		if err != nil {
+			t.Fatalf("RunChecksWithTrace failed: %v", err)
+		}
+		if rep.Failed != 0 || rep.Passed != 1 {
+			t.Fatalf("expected 1 pass, 0 fail, got %+v", rep)
+		}
+		if !strings.Contains(trace.String(), "auxiliary state may vary per step") {
+			t.Fatalf("expected auxiliary state trace note, got:\n%s", trace.String())
+		}
+	})
+
+	t.Run("non_deterministic_call_disables_pruning", func(t *testing.T) {
+		src := `
+import random
+def Act = "a" | "b"
+
+test "random disables pruning"
+  given steps is sequence of Act
+  x = 0
+  loop over steps
+    x = random:roll 1 2
+    expect x >= 1
+  end
+end
+`
+		var trace bytes.Buffer
+		rep, err := RunChecksWithTrace(src, &trace)
+		if err != nil {
+			t.Fatalf("RunChecksWithTrace failed: %v", err)
+		}
+		if rep.Failed != 0 || rep.Passed != 1 {
+			t.Fatalf("expected 1 pass, 0 fail, got %+v", rep)
+		}
+		if !strings.Contains(trace.String(), "(pruning disabled)") {
+			t.Fatalf("expected pruning disabled trace note, got:\n%s", trace.String())
+		}
+	})
+
+	t.Run("direct_steps_read_inside_loop_falls_back_cleanly", func(t *testing.T) {
+		src := `
+def Act = "a" | "b"
+
+test "direct steps read"
+  given steps is sequence of Act
+  loop over steps
+    expect size steps >= 1
+  end
+end
+`
+		rep, err := RunChecks(src)
+		if err != nil {
+			t.Fatalf("RunChecks failed: %v", err)
+		}
+		if rep.Failed != 0 || rep.Passed != 1 {
+			t.Fatalf("expected 1 pass, 0 fail, got %+v", rep)
+		}
+	})
+}
+
+func TestPropertySequenceNegativeAndLSPWasm(t *testing.T) {
+	negCases := []struct {
+		name string
+		src  string
+		want string
+	}{
+		{
+			name: "expect_in_if_inside_loop_over_in_test_rejected",
+			src: `
+test "bad"
+  loop over (sequence 1, 2)
+    if it > 0
+      expect it > 0
+    end
+  end
+end
+`,
+			want: "cannot be nested inside control-flow blocks",
+		},
+		{
+			name: "expect_in_loop_over_in_to_rejected",
+			src: `
+to f xs
+  loop over xs
+    expect it > 0
+  end
+end
+`,
+			want: "'expect' can only be used inside a 'step ... end' or 'test ... end' block",
+		},
+		{
+			name: "sequence_of_inbox_record_rejected",
+			src: `
+def Worker
+  ch = inbox of number
+end
+
+test "bad seq"
+  given ws is sequence of Worker
+  expect size ws >= 0
+end
+`,
+			want: "cannot be generated by 'given'",
+		},
+		{
+			name: "sequence_of_unknown_type_rejected",
+			src: `
+test "bad seq type"
+  given xs is sequence of MissingType
+  expect size xs >= 0
+end
+`,
+			want: "Unknown domain type",
+		},
+		{
+			name: "nested_sequence_of_rejected",
+			src: `
+test "nested seq"
+  given xs is sequence of sequence of number
+  expect size xs >= 0
+end
+`,
+			want: "Nested 'sequence of' is not supported",
+		},
+	}
+
+	for _, tc := range negCases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := RunChecks(tc.src)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("expected error containing %q, got %v", tc.want, err)
+			}
+		})
+	}
+
+	// WASM build parity & LSP support for `given steps is sequence of OrderAction`
+	src := `
+def OrderStatus = "draft" | "paid"
+def OrderAction = "pay" | "noop"
+
+def Order
+  status = OrderStatus
+end
+
+to handle_order order action returns Order
+  if action is "pay" and order.status is "draft"
+    -> order with status = "paid"
+  end
+  -> order
+end
+
+test "wasm and lsp parity"
+  given steps is sequence of OrderAction
+  current = Order with status = "draft"
+  loop over steps
+    current = handle_order current it
+    expect current.status is OrderStatus
+  end
+end
+
+say (handle_order (Order with status = "draft") "pay").status
+`
+	wasmBytes, err := CompileProgramToWasmForHost(src, "seq_prop_parity.ease")
+	if err != nil {
+		t.Fatalf("CompileProgramToWasmForHost failed: %v", err)
+	}
+	stdout, trapped, err := runWasmInProcess(wasmBytes)
+	if err != nil || trapped {
+		t.Fatalf("runWasmInProcess failed (trapped=%v): %v", trapped, err)
+	}
+	if strings.TrimSpace(stdout) != "paid" {
+		t.Fatalf("expected WASM output 'paid', got %q", stdout)
+	}
+
+	if diags := DiagnoseSource(src); len(diags) != 0 {
+		t.Fatalf("expected 0 LSP diagnostics, got %+v", diags)
+	}
+
+	s := NewLSPServer(nil, nil)
+	uri := "file:///seq_prop.ease"
+	s.setDoc(uri, src)
+
+	// Line 19 (0-indexed): `    current = handle_order current it` -> hover on `it` (col 35)
+	hov := s.hoverForURI(uri, LSPPosition{Line: 19, Character: 35})
+	if hov == nil || !strings.Contains(hov.Contents.Value, "OrderAction") {
+		t.Fatalf("expected hover on 'it' inside loop over steps to mention OrderAction, got %+v", hov)
+	}
+
+	// Completion after `given steps is ` includes `sequence of`
+	withGivenIs := strings.Replace(src, "  given steps is sequence of OrderAction", "  given steps is ", 1)
+	compIs := CompletionItemsForURIAt(uri, withGivenIs, LSPPosition{Line: 16, Character: 17})
+	foundSeqOf := false
+	for _, item := range compIs {
+		if item.Label == "sequence of" {
+			foundSeqOf = true
+			break
+		}
+	}
+	if !foundSeqOf {
+		t.Fatalf("expected 'sequence of' completion after 'given steps is ', got %+v", compIs)
+	}
+
+	// Completion after `given steps is sequence of ` includes `OrderAction`
+	withSeqOf := strings.Replace(src, "  given steps is sequence of OrderAction", "  given steps is sequence of ", 1)
+	compElem := CompletionItemsForURIAt(uri, withSeqOf, LSPPosition{Line: 16, Character: 29})
+	foundAction := false
+	for _, item := range compElem {
+		if item.Label == "OrderAction" {
+			foundAction = true
+			break
+		}
+	}
+	if !foundAction {
+		t.Fatalf("expected 'OrderAction' completion after 'given steps is sequence of ', got %+v", compElem)
+	}
+}
