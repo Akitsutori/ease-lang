@@ -12,8 +12,9 @@ Ease lives in a single, self-contained Go module:
 .
 ├── cmd/ease/                  # CLI entrypoint (run, serve, check, test, build, ast, tokens, repl, lsp, dap, version)
 ├── cmd/ease-wasm-host/        # Standalone wazero WASM host stub embedded into slim `wasm-exe` binaries
+├── internal/desktop/          # Pure-Go desktop backend (OpenGL 3.3 Core, Win32, WinMM audio)
 ├── internal/ease/             # Lexer, parser, typechecker, evaluator, containers (`set`/`bag`/`map`/`grid`),
-│   │                          # `match`, `swarm`/`inbox`, `serve`, LSP/DAP, Ebitengine `screen`, WASM compiler & tests
+│   │                          # `match`, `swarm`/`inbox`, `serve`, LSP/DAP, `screen`, WASM compiler & tests
 │   └── std/                   # Embedded `std/*.ease` modules (`network`, `random`, `screen`, `synth`, `system`)
 ├── editors/vscode/            # VS Code extension (`extension.js`, grammar, `build_vsix.go` packager)
 ├── tools/ci/                  # Unified CI & release pipeline (`gofmt`, `go vet`, `go test`, `.ease` suite, `llms.txt` gate)
@@ -40,13 +41,7 @@ Ease lives in a single, self-contained Go module:
 
 - **Go**: Version declared in [`go.mod`](go.mod) (`go 1.27.4`).
 - **Node.js** (optional locally, used in CI): v20+ for WASM host parity and `editors/vscode/extension.js` syntax checks.
-- **Linux system packages** (required by Ebitengine for `go build` / `go test`):
-  ```bash
-  sudo apt-get update && sudo apt-get install -y --no-install-recommends \
-    libc6-dev libgl1-mesa-dev libxcursor-dev libxi-dev \
-    libxinerama-dev libxrandr-dev libxxf86vm-dev libasound2-dev pkg-config
-  ```
-- **Windows**: No extra OS libraries are needed beyond Go.
+- **OS libraries**: None required beyond Go (pure-Go OpenGL 3.3 Core / Win32 / WinMM on Windows; WebGL2 / Web Audio on WASM).
 
 ### Running CI & Building Locally
 

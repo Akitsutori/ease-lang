@@ -133,8 +133,12 @@ func ensureWasmHostStub() ([]byte, error) {
 
 // CanCompileToWasmExe reports whether `prog` (including transitive file imports)
 // can be compiled into a lightweight Wasm+wazero executable instead of requiring
-// the full Ebitengine/interpreter runtime bundle.
+// the full interpreter runtime bundle.
 func CanCompileToWasmExe(prog *Program) (bool, string) {
+	return canCompileToWasmExe(prog, false)
+}
+
+func canCompileToWasmExe(prog *Program, allowNonWinMedia bool) (bool, string) {
 	if prog == nil {
 		return false, "nil program"
 	}
@@ -153,7 +157,7 @@ func CanCompileToWasmExe(prog *Program) (bool, string) {
 				case "network":
 					return false, fmt.Sprintf("uses %q module", imp.Name)
 				case "screen", "synth":
-					if runtime.GOOS != "windows" {
+					if !allowNonWinMedia && runtime.GOOS != "windows" {
 						return false, fmt.Sprintf("uses %q module (not yet supported in wasm-host on %s)", imp.Name, runtime.GOOS)
 					}
 					if imp.Name == "screen" {

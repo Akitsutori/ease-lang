@@ -34,7 +34,7 @@ func TryRunWasmGUI(source, sourcePath string, out, errOut io.Writer, headlessFra
 	if err != nil {
 		return true, 1, err
 	}
-	if ok, _ := CanCompileToWasmExe(prog); !ok {
+	if ok, _ := canCompileToWasmExe(prog, headlessFrames > 0); !ok {
 		return false, 0, nil
 	}
 	wasmBytes, err := CompileProgramToWasmForHost(source, sourcePath)
