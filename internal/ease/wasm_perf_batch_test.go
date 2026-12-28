@@ -89,7 +89,12 @@ func runWasmWithWazeroBench(t *testing.T, src string, hostCLI bool, runs int) (m
 			NewFunctionBuilder().WithFunc(func() float64 { return 0 }).Export("sys_clock").
 			NewFunctionBuilder().WithFunc(func(uint32, uint32, uint32, uint32, uint32) {}).Export("step_begin").
 			NewFunctionBuilder().WithFunc(func() {}).Export("step_end").
-			NewFunctionBuilder().WithFunc(func(uint32, uint32, uint32, uint32, uint32, uint32, uint32) {}).Export("step_fail")
+			NewFunctionBuilder().WithFunc(func(uint32, uint32, uint32, uint32, uint32, uint32, uint32) {}).Export("step_fail").
+			NewFunctionBuilder().WithFunc(func(ctx context.Context, mod api.Module, kernelIdx, outData, w, h, srcData, argsBuf, _ uint32) {
+			if fn := mod.ExportedFunction("__ease_gp_" + strconv.Itoa(int(kernelIdx))); fn != nil {
+				_, _ = fn.Call(ctx, uint64(outData), uint64(w), uint64(h), 0, uint64(h), uint64(srcData), uint64(argsBuf))
+			}
+		}).Export("grid_proj_dispatch")
 	}
 	if _, instErr := b.Instantiate(ctx); instErr != nil {
 		t.Fatalf("host init failed: %v", instErr)

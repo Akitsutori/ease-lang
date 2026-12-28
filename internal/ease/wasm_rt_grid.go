@@ -191,6 +191,16 @@ func (rt *wasmRuntime) emitGridNew() {
 	c.i32Const(0)
 	c.localSet(8)
 
+	c.localGet(2)
+	c.op(opI64Eqz)
+	c.ifOp(wasmBlockVoid)
+	c.localGet(6)
+	c.i32Const(0)
+	c.localGet(7)
+	c.i32Const(8)
+	c.op(opI32Mul)
+	c.b = append(c.b, 0xFC, 0x0B, 0x00) // memory.fill
+	c.op(opElse)
 	c.block()
 	c.loop()
 	c.localGet(8)
@@ -209,6 +219,7 @@ func (rt *wasmRuntime) emitGridNew() {
 	c.op(opI32Add)
 	c.localSet(8)
 	c.br(0)
+	c.op(opEnd)
 	c.op(opEnd)
 	c.op(opEnd)
 

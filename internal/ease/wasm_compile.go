@@ -96,28 +96,42 @@ type wasmVarSlot struct {
 }
 
 type wasmCompiler struct {
-	prog             *Program
-	source           string
-	filePath         string
-	mod              *wasmModule
-	rt               *wasmRuntime
-	stepTotal        int
-	stepIndex        int
-	records          map[string]*wasmRecordLayout
-	unions           map[string]*wasmUnionLayout
-	unionDecls       map[string]*UnionDecl
-	consts           map[string]*ConstDeclStmt
-	sortedConsts     []*ConstDeclStmt
-	emittedConsts    map[string]bool
-	funcs            map[string]*wasmFuncInfo
-	globals          map[string]wasmVarSlot
-	modules          map[string]*Program
-	loopDepth        int
-	breakDepth       int
-	curFn            *wasmFuncInfo
-	locals           map[string]wasmVarSlot
-	localTypes       []byte
-	reclaimableGrids map[string]bool
+	prog                   *Program
+	source                 string
+	filePath               string
+	mod                    *wasmModule
+	rt                     *wasmRuntime
+	stepTotal              int
+	stepIndex              int
+	records                map[string]*wasmRecordLayout
+	unions                 map[string]*wasmUnionLayout
+	unionDecls             map[string]*UnionDecl
+	consts                 map[string]*ConstDeclStmt
+	sortedConsts           []*ConstDeclStmt
+	emittedConsts          map[string]bool
+	funcs                  map[string]*wasmFuncInfo
+	globals                map[string]wasmVarSlot
+	modules                map[string]*Program
+	loopDepth              int
+	breakDepth             int
+	curFn                  *wasmFuncInfo
+	fnParamBase            uint32
+	locals                 map[string]wasmVarSlot
+	localTypes             []byte
+	reclaimableGrids       map[string]bool
+	ephemeralGrids         map[string]bool
+	allowGlobalGridReclaim bool
+	intLocals              map[string]bool
+	constParams            map[string]float64
+
+	// Non-recursive small-function inliner state
+	inlineDepth      int
+	inlineActive     map[uint32]bool
+	inlinedRetActive bool
+	inlinedRetLocal  uint32
+	inlinedRetType   wasmTypeInfo
+	inParallelKernel bool
+	gridProjCount    int
 
 	// Browser screen-loop state machine
 	hasScreenLoop    bool
@@ -163,6 +177,10 @@ func CompileProgramToWasmForHost(source, filePath string) ([]byte, error) {
 	return compileProgramToWasmWithOpts(source, filePath, true)
 }
 
+func compileParsedProgramToWasmForHost(prog *Program, source, filePath string) ([]byte, error) {
+	return compileParsedProgramToWasmWithOpts(prog, source, filePath, true)
+}
+
 func compileProgramToWasmWithOpts(source, filePath string, allowHostCLI bool) ([]byte, error) {
 	var prog *Program
 	var err error
@@ -174,6 +192,10 @@ func compileProgramToWasmWithOpts(source, filePath string, allowHostCLI bool) ([
 	if err != nil {
 		return nil, err
 	}
+	return compileParsedProgramToWasmWithOpts(prog, source, filePath, allowHostCLI)
+}
+
+func compileParsedProgramToWasmWithOpts(prog *Program, source, filePath string, allowHostCLI bool) ([]byte, error) {
 	if err := validateWasmTargetSupported(prog, source, allowHostCLI); err != nil {
 		return nil, err
 	}

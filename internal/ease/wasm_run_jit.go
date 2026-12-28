@@ -27,17 +27,17 @@ func TryRunWasmGUI(source, sourcePath string, out, errOut io.Writer, headlessFra
 	if runtime.GOOS != "windows" && headlessFrames <= 0 {
 		return false, 0, nil
 	}
-	if !programUsesScreen(source, sourcePath) {
-		return false, 0, nil
-	}
 	prog, err := ParseProgramFromFile(source, sourcePath)
 	if err != nil {
-		return true, 1, err
+		return false, 0, nil
+	}
+	if !progUsesScreenParsed(prog) {
+		return false, 0, nil
 	}
 	if ok, _ := canCompileToWasmExe(prog, headlessFrames > 0); !ok {
 		return false, 0, nil
 	}
-	wasmBytes, err := CompileProgramToWasmForHost(source, sourcePath)
+	wasmBytes, err := compileParsedProgramToWasmForHost(prog, source, sourcePath)
 	if err != nil {
 		return false, 0, nil
 	}
@@ -69,6 +69,11 @@ type wasmJITState struct {
 	blitRGBA       []byte
 	ovVerts        []float32
 	fontVerts      []float32
+	rasterTris     []desktop.Mesh3DTri
+	rasterLights   []desktop.Mesh3DLight
+	rt             wazero.Runtime
+	compiledMod    wazero.CompiledModule
+	parWorkers     []api.Module
 	dirty          bool
 	events         []desktop.InputEvent
 	startMono      time.Time
@@ -206,11 +211,16 @@ func (s *wasmJITState) hostRasterMesh(_ context.Context, mod api.Module, ptr, le
 		return
 	}
 
-	tris := make([]desktop.Mesh3DTri, triCount)
+	s.rasterTris = s.rasterTris[:0]
+	if cap(s.rasterTris) < triCount {
+		s.rasterTris = make([]desktop.Mesh3DTri, triCount)
+	} else {
+		s.rasterTris = s.rasterTris[:triCount]
+	}
 	off := 36
 	for i := range triCount {
 		c := parseColor(jitReadStr(mod, jitReadU32(buf, off+36), jitReadU32(buf, off+40)))
-		tris[i] = desktop.Mesh3DTri{
+		s.rasterTris[i] = desktop.Mesh3DTri{
 			A:     desktop.Vec3{X: jitReadF32(buf, off), Y: jitReadF32(buf, off+4), Z: jitReadF32(buf, off+8)},
 			B:     desktop.Vec3{X: jitReadF32(buf, off+12), Y: jitReadF32(buf, off+16), Z: jitReadF32(buf, off+20)},
 			C:     desktop.Vec3{X: jitReadF32(buf, off+24), Y: jitReadF32(buf, off+28), Z: jitReadF32(buf, off+32)},
@@ -218,10 +228,14 @@ func (s *wasmJITState) hostRasterMesh(_ context.Context, mod api.Module, ptr, le
 		}
 		off += 44
 	}
-	lights := make([]desktop.Mesh3DLight, lightCount)
+	if cap(s.rasterLights) < lightCount {
+		s.rasterLights = make([]desktop.Mesh3DLight, lightCount)
+	} else {
+		s.rasterLights = s.rasterLights[:lightCount]
+	}
 	for i := range lightCount {
 		c := parseColor(jitReadStr(mod, jitReadU32(buf, off+16), jitReadU32(buf, off+20)))
-		lights[i] = desktop.Mesh3DLight{
+		s.rasterLights[i] = desktop.Mesh3DLight{
 			Pos:       desktop.Vec3{X: jitReadF32(buf, off), Y: jitReadF32(buf, off+4), Z: jitReadF32(buf, off+8)},
 			R:         float64(c.R) / 255.0,
 			G:         float64(c.G) / 255.0,
@@ -237,7 +251,7 @@ func (s *wasmJITState) hostRasterMesh(_ context.Context, mod api.Module, ptr, le
 		Roll:   jitReadF32(buf, 20),
 		FOVDeg: fov,
 	}
-	s.gl.RasterTriangles(tris, lights, cam)
+	s.gl.RasterTriangles(s.rasterTris, s.rasterLights, cam)
 	s.dirty = true
 }
 
@@ -587,8 +601,114 @@ func (s *wasmJITState) registerEnv(rt wazero.Runtime) error {
 		NewFunctionBuilder().WithFunc(func(uint32, uint32, uint32, uint32, uint32) {}).Export("step_begin").
 		NewFunctionBuilder().WithFunc(func() {}).Export("step_end").
 		NewFunctionBuilder().WithFunc(func(uint32, uint32, uint32, uint32, uint32, uint32, uint32) {}).Export("step_fail").
+		NewFunctionBuilder().WithFunc(s.hostGridProjDispatch).Export("grid_proj_dispatch").
 		Instantiate(s.ctx)
 	return err
+}
+
+func (s *wasmJITState) ensureParWorkers(count int) []api.Module {
+	if s.compiledMod == nil || s.rt == nil {
+		return nil
+	}
+	for len(s.parWorkers) < count {
+		idx := len(s.parWorkers)
+		wMod, err := s.rt.InstantiateModule(s.ctx, s.compiledMod, wazero.NewModuleConfig().WithName(fmt.Sprintf("gp_w%d", idx)))
+		if err != nil {
+			return s.parWorkers
+		}
+		s.parWorkers = append(s.parWorkers, wMod)
+	}
+	return s.parWorkers[:count]
+}
+
+func (s *wasmJITState) hostGridProjDispatch(ctx context.Context, mod api.Module, kernelIdx, outData, w, h, srcData, argsBuf, argsBytes uint32) {
+	fnName := fmt.Sprintf("__ease_gp_%d", kernelIdx)
+	total := uint64(w) * uint64(h)
+	numWorkers := min(runtime.GOMAXPROCS(0), 8)
+	if total < 4096 || h < uint32(numWorkers) || numWorkers <= 1 || s.compiledMod == nil {
+		if fn := mod.ExportedFunction(fnName); fn != nil {
+			_, _ = fn.Call(ctx, uint64(outData), uint64(w), uint64(h), 0, uint64(h), uint64(srcData), uint64(argsBuf))
+		}
+		return
+	}
+	workers := s.ensureParWorkers(numWorkers)
+	if len(workers) < 2 {
+		if fn := mod.ExportedFunction(fnName); fn != nil {
+			_, _ = fn.Call(ctx, uint64(outData), uint64(w), uint64(h), 0, uint64(h), uint64(srcData), uint64(argsBuf))
+		}
+		return
+	}
+
+	mainMem := mod.Memory()
+	mainSize := mainMem.Size()
+	syncLen := mainSize
+	if hpFn := mod.ExportedFunction("ease_heap_ptr"); hpFn != nil {
+		if res, err := hpFn.Call(ctx); err == nil && len(res) > 0 && uint32(res[0]) > 0 && uint32(res[0]) <= mainSize {
+			syncLen = uint32(res[0])
+		}
+	}
+	srcBuf, ok := mainMem.Read(0, syncLen)
+	if !ok {
+		if fn := mod.ExportedFunction(fnName); fn != nil {
+			_, _ = fn.Call(ctx, uint64(outData), uint64(w), uint64(h), 0, uint64(h), uint64(srcData), uint64(argsBuf))
+		}
+		return
+	}
+	rowBytes := uint64(w) * 8
+	needEnd := uint64(outData) + uint64(h)*rowBytes
+	if needEnd > uint64(syncLen) {
+		syncLen = uint32(min(needEnd, uint64(mainSize)))
+	}
+	_ = argsBytes
+
+	var wg sync.WaitGroup
+	nW := len(workers)
+	rowsPer := int(h) / nW
+	type sliceCopy struct {
+		wMem     api.Memory
+		sliceOff uint32
+		sliceLen uint32
+	}
+	results := make([]sliceCopy, nW)
+	for wi := range nW {
+		y0 := uint32(wi * rowsPer)
+		y1 := uint32((wi + 1) * rowsPer)
+		if wi == nW-1 {
+			y1 = h
+		}
+		wMod := workers[wi]
+		wg.Go(func() {
+			wMem := wMod.Memory()
+			if wMem.Size() < syncLen {
+				deltaPages := (syncLen - wMem.Size() + 65535) / 65536
+				if _, ok := wMem.Grow(deltaPages); !ok {
+					return
+				}
+			}
+			_ = wMem.Write(0, srcBuf)
+			wFn := wMod.ExportedFunction(fnName)
+			if wFn == nil {
+				return
+			}
+			if _, err := wFn.Call(ctx, uint64(outData), uint64(w), uint64(h), uint64(y0), uint64(y1), uint64(srcData), uint64(argsBuf)); err != nil {
+				return
+			}
+			results[wi] = sliceCopy{
+				wMem:     wMem,
+				sliceOff: outData + uint32(uint64(y0)*rowBytes),
+				sliceLen: uint32(uint64(y1-y0) * rowBytes),
+			}
+		})
+	}
+	wg.Wait()
+	for _, r := range results {
+		if r.wMem == nil || r.sliceLen == 0 {
+			continue
+		}
+		if outBytes, ok := r.wMem.Read(r.sliceOff, r.sliceLen); ok {
+			_ = mainMem.Write(r.sliceOff, outBytes)
+		}
+	}
 }
 
 func runWasmBytesDesktop(wasmBytes []byte, out, errOut io.Writer, headlessFrames int) (int, error) {
@@ -610,10 +730,16 @@ func runWasmBytesDesktop(wasmBytes []byte, out, errOut io.Writer, headlessFrames
 		}
 	}()
 
+	s.rt = rt
 	if err := s.registerEnv(rt); err != nil {
 		return 1, err
 	}
-	mod, err := rt.Instantiate(ctx, wasmBytes)
+	compiled, err := rt.CompileModule(ctx, wasmBytes)
+	if err != nil {
+		return 1, err
+	}
+	s.compiledMod = compiled
+	mod, err := rt.InstantiateModule(ctx, compiled, wazero.NewModuleConfig())
 	if err != nil {
 		if s.exited {
 			return s.exitCode, nil

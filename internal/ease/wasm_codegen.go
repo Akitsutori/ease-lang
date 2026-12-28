@@ -8,11 +8,7 @@ import (
 )
 
 func (wc *wasmCompiler) allocLocal(t byte) uint32 {
-	base := uint32(0)
-	if wc.curFn != nil {
-		base = uint32(len(wc.curFn.paramTypes))
-	}
-	idx := base + uint32(len(wc.localTypes))
+	idx := wc.fnParamBase + uint32(len(wc.localTypes))
 	wc.localTypes = append(wc.localTypes, t)
 	return idx
 }
@@ -222,9 +218,12 @@ func (wc *wasmCompiler) compileFunctions() error {
 	for _, k := range keys {
 		fi := wc.funcs[k]
 		wc.curFn = fi
+		wc.fnParamBase = uint32(len(fi.paramTypes))
 		wc.locals = make(map[string]wasmVarSlot)
 		wc.localTypes = nil
-		wc.reclaimableGrids = computeReclaimableGrids(fi.decl.Body, fi.decl.Params)
+		wc.reclaimableGrids, wc.ephemeralGrids = computeReclaimableGrids(fi.decl.Body, fi.decl.Params)
+		wc.intLocals = computeIntLocals(fi.decl.Body, fi.decl.Params)
+		wc.constParams = nil
 		for i, p := range fi.decl.Params {
 			wc.locals[p] = wasmVarSlot{isGlobal: false, idx: uint32(i), typ: fi.paramTypes[i]}
 		}
@@ -232,6 +231,7 @@ func (wc *wasmCompiler) compileFunctions() error {
 		if err := wc.emitStmts(&c, fi.decl.Body); err != nil {
 			return err
 		}
+		wc.emitFreeEphemeralGrids(&c)
 		if fi.retType.kind != wkVoid {
 			switch fi.retType.wasmStorageType() {
 			case wasmF64:
@@ -245,9 +245,13 @@ func (wc *wasmCompiler) compileFunctions() error {
 		wc.mod.setFuncBody(fi.fnIdx, wc.localTypes, c.b)
 	}
 	wc.curFn = nil
+	wc.fnParamBase = 0
 	wc.locals = nil
 	wc.localTypes = nil
 	wc.reclaimableGrids = nil
+	wc.ephemeralGrids = nil
+	wc.intLocals = nil
+	wc.constParams = nil
 	return nil
 }
 
@@ -268,6 +272,7 @@ func (wc *wasmCompiler) compileEntryPoints() error {
 
 	// Non-GUI program: run all top-level statements in ease_init(), return 0 (done).
 	wc.curFn = nil
+	wc.fnParamBase = 0
 	wc.locals = nil
 	wc.localTypes = nil
 	var ic wasmCodeBuf
@@ -338,8 +343,9 @@ func checkGridSafeExpr(e Expr, safeIdent bool, aliased map[string]bool) {
 		checkGridSafeExpr(ex.Target, true, aliased)
 	case *CallExpr:
 		isSafeRead := ex.Module == "" && (ex.Callee == "sum" || ex.Callee == "avg" || ex.Callee == "size" || ex.Callee == "count" || ex.Callee == "contains")
+		isScreenBlit := ex.Module == "screen" && ex.Callee == "blit"
 		for i, a := range ex.Args {
-			if isSafeRead && i == 0 {
+			if (isSafeRead && i == 0) || (isScreenBlit && i == 1) {
 				checkGridSafeExpr(a, true, aliased)
 			} else {
 				markExprIdentsAliased(a, aliased)
@@ -354,20 +360,22 @@ func checkGridSafeExpr(e Expr, safeIdent bool, aliased map[string]bool) {
 	}
 }
 
-func computeReclaimableGrids(body []Stmt, params []string) map[string]bool {
+func computeReclaimableGrids(body []Stmt, params []string) (map[string]bool, map[string]bool) {
 	aliased := make(map[string]bool, len(params))
 	for _, p := range params {
 		aliased[p] = true
 	}
 	reassigned := make(map[string]bool)
+	assigned := make(map[string]bool)
 
 	var walkStmts func(stmts []Stmt)
 	walkStmts = func(stmts []Stmt) {
 		for _, st := range stmts {
 			switch s := st.(type) {
 			case *AssignStmt:
+				assigned[s.Name] = true
 				switch s.Value.(type) {
-				case *GridExpr, *BinaryExpr, *ProjectExpr, *UpdateExpr:
+				case *GridExpr, *BinaryExpr, *ProjectExpr, *UpdateExpr, *SwarmLoopExpr, *CallExpr:
 					reassigned[s.Name] = true
 				}
 				checkGridSafeExpr(s.Value, false, aliased)
@@ -402,25 +410,100 @@ func computeReclaimableGrids(body []Stmt, params []string) map[string]bool {
 	}
 	walkStmts(body)
 
-	out := make(map[string]bool)
+	reclaim := make(map[string]bool)
 	for name := range reassigned {
 		if !aliased[name] {
-			out[name] = true
+			reclaim[name] = true
 		}
 	}
-	return out
+	ephemeral := make(map[string]bool)
+	for name := range assigned {
+		if !aliased[name] {
+			ephemeral[name] = true
+		}
+	}
+	return reclaim, ephemeral
+}
+
+func (wc *wasmCompiler) emitFreeEphemeralGrids(c *wasmCodeBuf) {
+	if len(wc.ephemeralGrids) == 0 {
+		return
+	}
+	names := make([]string, 0, len(wc.ephemeralGrids))
+	for name := range wc.ephemeralGrids {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		slot, ok := wc.locals[name]
+		if !ok || slot.isGlobal || slot.typ.kind != wkGrid {
+			continue
+		}
+		c.localGet(slot.idx)
+		c.i32Const(0)
+		c.op(opI32Ne)
+		c.ifOp(wasmBlockVoid)
+		c.localGet(slot.idx)
+		c.call(wc.rt.fnGridFree)
+		c.op(opEnd)
+	}
+}
+
+func computeIntLocals(body []Stmt, params []string) map[string]bool {
+	paramSet := make(map[string]bool, len(params))
+	for _, p := range params {
+		paramSet[p] = true
+	}
+	var assigns []*AssignStmt
+	candidates := make(map[string]bool)
+	walkStmts(body, func(st Stmt) bool {
+		if as, ok := st.(*AssignStmt); ok {
+			assigns = append(assigns, as)
+			if !paramSet[as.Name] && !strings.HasPrefix(as.Name, "it.") && as.Name != "it" {
+				candidates[as.Name] = true
+			}
+		}
+		return true
+	}, nil)
+	var isIntExpr func(e Expr) bool
+	isIntExpr = func(e Expr) bool {
+		switch ex := e.(type) {
+		case *NumberExpr:
+			return ex.Value == float64(int64(ex.Value)) && ex.Value >= -1e15 && ex.Value <= 1e15
+		case *IdentExpr:
+			return candidates[ex.Name]
+		case *UnaryExpr:
+			return ex.Op == "-" && isIntExpr(ex.Right)
+		case *BinaryExpr:
+			return (ex.Op == "+" || ex.Op == "-") && isIntExpr(ex.Left) && isIntExpr(ex.Right)
+		}
+		return false
+	}
+	for changed := true; changed; {
+		changed = false
+		for _, as := range assigns {
+			if candidates[as.Name] && !isIntExpr(as.Value) {
+				delete(candidates, as.Name)
+				changed = true
+			}
+		}
+	}
+	return candidates
 }
 
 func (wc *wasmCompiler) emitAssignVar(c *wasmCodeBuf, name string, valExpr Expr, label string) error {
 	if _, isTake := valExpr.(*TakeExpr); isTake {
 		return nil
 	}
+	if len(wc.constParams) > 0 {
+		delete(wc.constParams, name)
+	}
 	wt := wc.inferExprTypeWithEnv(valExpr, wc.curEnvTypes(), "")
 	if wt.kind == wkVoid {
 		wt = wasmTypeInfo{kind: wkNum}
 	}
 	slot := wc.ensureVar(name, wt)
-	reclaimOld := wt.kind == wkGrid && !slot.isGlobal && wc.reclaimableGrids[name]
+	reclaimOld := wt.kind == wkGrid && (!slot.isGlobal || wc.allowGlobalGridReclaim) && wc.reclaimableGrids[name]
 	if reclaimOld {
 		if ue, ok := valExpr.(*UpdateExpr); ok && ue.Index2 != nil {
 			if id, ok := ue.Target.(*IdentExpr); ok && id.Name == name {
@@ -475,6 +558,38 @@ func (wc *wasmCompiler) emitTopLevelConsts(c *wasmCodeBuf) error {
 	return nil
 }
 
+func (wc *wasmCompiler) emitReturnStmt(c *wasmCodeBuf, s *ReturnStmt) error {
+	if wc.inlinedRetActive {
+		if err := wc.emitExpr(c, s.Value, wc.inlinedRetType); err != nil {
+			return err
+		}
+		c.localSet(wc.inlinedRetLocal)
+		c.br(uint32(wc.breakDepth))
+		return nil
+	}
+	if wc.curFn == nil {
+		return nil
+	}
+	if wc.curFn.retType.kind == wkUnion {
+		if err := wc.emitValueForField(c, s.Value, wc.curFn.retType); err != nil {
+			return err
+		}
+	} else {
+		if err := wc.emitExpr(c, s.Value, wc.curFn.retType); err != nil {
+			return err
+		}
+	}
+	wc.emitValidateReturnValue(c)
+	if len(wc.ephemeralGrids) > 0 {
+		retTmp := wc.allocLocal(wc.curFn.retType.wasmStorageType())
+		c.localSet(retTmp)
+		wc.emitFreeEphemeralGrids(c)
+		c.localGet(retTmp)
+	}
+	c.op(opReturn)
+	return nil
+}
+
 func (wc *wasmCompiler) emitStmt(c *wasmCodeBuf, st Stmt) error {
 	switch s := st.(type) {
 	case *ConstDeclStmt:
@@ -515,21 +630,7 @@ func (wc *wasmCompiler) emitStmt(c *wasmCodeBuf, st Stmt) error {
 		return nil
 
 	case *ReturnStmt:
-		if wc.curFn == nil {
-			return nil
-		}
-		if wc.curFn.retType.kind == wkUnion {
-			if err := wc.emitValueForField(c, s.Value, wc.curFn.retType); err != nil {
-				return err
-			}
-		} else {
-			if err := wc.emitExpr(c, s.Value, wc.curFn.retType); err != nil {
-				return err
-			}
-		}
-		wc.emitValidateReturnValue(c)
-		c.op(opReturn)
-		return nil
+		return wc.emitReturnStmt(c, s)
 
 	case *LoopStopStmt:
 		if wc.loopDepth > 0 {
@@ -791,20 +892,65 @@ func (wc *wasmCompiler) emitForEachGrid(c *wasmCodeBuf, gridLocal uint32, body f
 	return nil
 }
 
+func stmtsUseIdent(stmts []Stmt, name string) bool {
+	used := false
+	walkStmts(stmts, nil, func(e Expr) bool {
+		if id, ok := e.(*IdentExpr); ok && id.Name == name {
+			used = true
+			return false
+		}
+		if fe, ok := e.(*FieldExpr); ok && name == "it.index" && fe.Field == "index" {
+			if id, ok := fe.Target.(*IdentExpr); ok && id.Name == "it" {
+				used = true
+				return false
+			}
+		}
+		return true
+	})
+	return used
+}
+
+func exprUsesIdent(expr Expr, name string) bool {
+	if expr == nil {
+		return false
+	}
+	used := false
+	walkExpr(expr, nil, func(e Expr) bool {
+		if id, ok := e.(*IdentExpr); ok && id.Name == name {
+			used = true
+			return false
+		}
+		if fe, ok := e.(*FieldExpr); ok && name == "it.index" && fe.Field == "index" {
+			if id, ok := fe.Target.(*IdentExpr); ok && id.Name == "it" {
+				used = true
+				return false
+			}
+		}
+		return true
+	})
+	return used
+}
+
 func (wc *wasmCompiler) emitLoopStmt(c *wasmCodeBuf, s *LoopStmt) error {
 	if s.Iterable == nil && stmtsHaveBlockingTake(s.Body) {
 		return nil
 	}
 	if s.Iterable == nil {
-		idxSlot := wc.ensureVar("it.index", wasmTypeInfo{kind: wkNum})
-		// Infinite loop with `-> end`
-		cnt := wc.allocLocal(wasmF64)
-		c.f64Const(1)
-		c.localSet(cnt)
+		useIdx := stmtsUseIdent(s.Body, "it.index")
+		var idxSlot wasmVarSlot
+		var cnt uint32
+		if useIdx {
+			idxSlot = wc.ensureVar("it.index", wasmTypeInfo{kind: wkNum})
+			cnt = wc.allocLocal(wasmF64)
+			c.f64Const(1)
+			c.localSet(cnt)
+		}
 		c.block()
 		c.loop()
-		c.localGet(cnt)
-		wc.emitSetVar(c, idxSlot)
+		if useIdx {
+			c.localGet(cnt)
+			wc.emitSetVar(c, idxSlot)
+		}
 		wc.loopDepth++
 		prevBD := wc.breakDepth
 		wc.breakDepth = 0
@@ -813,10 +959,12 @@ func (wc *wasmCompiler) emitLoopStmt(c *wasmCodeBuf, s *LoopStmt) error {
 		}
 		wc.breakDepth = prevBD
 		wc.loopDepth--
-		c.localGet(cnt)
-		c.f64Const(1)
-		c.op(opF64Add)
-		c.localSet(cnt)
+		if useIdx {
+			c.localGet(cnt)
+			c.f64Const(1)
+			c.op(opF64Add)
+			c.localSet(cnt)
+		}
 		c.br(0)
 		c.op(opEnd)
 		c.op(opEnd)

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -381,6 +382,10 @@ type hostState struct {
 	stepPrefix      string
 	stepStopCh      chan struct{}
 	stepTickWg      sync.WaitGroup
+
+	rt          wazero.Runtime
+	compiledMod wazero.CompiledModule
+	parWorkers  []api.Module
 }
 
 func newHostState(ctx context.Context, canvas *Canvas, mixer *Mixer, host platformHost, headlessFrames int) *hostState {
@@ -445,8 +450,111 @@ func (s *hostState) registerEnvModule(rt wazero.Runtime) error {
 		NewFunctionBuilder().WithFunc(s.hostStepBegin).Export("step_begin").
 		NewFunctionBuilder().WithFunc(s.hostStepEnd).Export("step_end").
 		NewFunctionBuilder().WithFunc(s.hostStepFail).Export("step_fail").
+		NewFunctionBuilder().WithFunc(s.hostGridProjDispatch).Export("grid_proj_dispatch").
 		Instantiate(s.ctx)
 	return err
+}
+
+func (s *hostState) ensureParWorkers(count int) []api.Module {
+	if s.compiledMod == nil || s.rt == nil {
+		return nil
+	}
+	for len(s.parWorkers) < count {
+		idx := len(s.parWorkers)
+		wMod, err := s.rt.InstantiateModule(s.ctx, s.compiledMod, wazero.NewModuleConfig().WithName(fmt.Sprintf("gp_w%d", idx)))
+		if err != nil {
+			return s.parWorkers
+		}
+		s.parWorkers = append(s.parWorkers, wMod)
+	}
+	return s.parWorkers[:count]
+}
+
+func (s *hostState) hostGridProjDispatch(ctx context.Context, mod api.Module, kernelIdx, outData, w, h, srcData, argsBuf, _ uint32) {
+	fnName := fmt.Sprintf("__ease_gp_%d", kernelIdx)
+	total := uint64(w) * uint64(h)
+	numWorkers := min(runtime.GOMAXPROCS(0), 8)
+	if total < 4096 || h < uint32(numWorkers) || numWorkers <= 1 || s.compiledMod == nil {
+		if fn := mod.ExportedFunction(fnName); fn != nil {
+			_, _ = fn.Call(ctx, uint64(outData), uint64(w), uint64(h), 0, uint64(h), uint64(srcData), uint64(argsBuf))
+		}
+		return
+	}
+	workers := s.ensureParWorkers(numWorkers)
+	if len(workers) < 2 {
+		if fn := mod.ExportedFunction(fnName); fn != nil {
+			_, _ = fn.Call(ctx, uint64(outData), uint64(w), uint64(h), 0, uint64(h), uint64(srcData), uint64(argsBuf))
+		}
+		return
+	}
+	mainMem := mod.Memory()
+	mainSize := mainMem.Size()
+	syncLen := mainSize
+	if hpFn := mod.ExportedFunction("ease_heap_ptr"); hpFn != nil {
+		if res, err := hpFn.Call(ctx); err == nil && len(res) > 0 && uint32(res[0]) > 0 && uint32(res[0]) <= mainSize {
+			syncLen = uint32(res[0])
+		}
+	}
+	srcBuf, ok := mainMem.Read(0, syncLen)
+	if !ok {
+		if fn := mod.ExportedFunction(fnName); fn != nil {
+			_, _ = fn.Call(ctx, uint64(outData), uint64(w), uint64(h), 0, uint64(h), uint64(srcData), uint64(argsBuf))
+		}
+		return
+	}
+	rowBytes := uint64(w) * 8
+	needEnd := uint64(outData) + uint64(h)*rowBytes
+	if needEnd > uint64(syncLen) {
+		syncLen = uint32(min(needEnd, uint64(mainSize)))
+	}
+	type sliceCopy struct {
+		wMem     api.Memory
+		sliceOff uint32
+		sliceLen uint32
+	}
+	var wg sync.WaitGroup
+	nW := len(workers)
+	rowsPer := int(h) / nW
+	results := make([]sliceCopy, nW)
+	for wi := range nW {
+		y0 := uint32(wi * rowsPer)
+		y1 := uint32((wi + 1) * rowsPer)
+		if wi == nW-1 {
+			y1 = h
+		}
+		wMod := workers[wi]
+		wg.Go(func() {
+			wMem := wMod.Memory()
+			if wMem.Size() < syncLen {
+				deltaPages := (syncLen - wMem.Size() + 65535) / 65536
+				if _, ok := wMem.Grow(deltaPages); !ok {
+					return
+				}
+			}
+			_ = wMem.Write(0, srcBuf)
+			wFn := wMod.ExportedFunction(fnName)
+			if wFn == nil {
+				return
+			}
+			if _, err := wFn.Call(ctx, uint64(outData), uint64(w), uint64(h), uint64(y0), uint64(y1), uint64(srcData), uint64(argsBuf)); err != nil {
+				return
+			}
+			results[wi] = sliceCopy{
+				wMem:     wMem,
+				sliceOff: outData + uint32(uint64(y0)*rowBytes),
+				sliceLen: uint32(uint64(y1-y0) * rowBytes),
+			}
+		})
+	}
+	wg.Wait()
+	for _, r := range results {
+		if r.wMem == nil || r.sliceLen == 0 {
+			continue
+		}
+		if outBytes, ok := r.wMem.Read(r.sliceOff, r.sliceLen); ok {
+			_ = mainMem.Write(r.sliceOff, outBytes)
+		}
+	}
 }
 
 func run(wasmBytes []byte) (exitCode int, lastErrMsg string) {
@@ -476,13 +584,21 @@ func run(wasmBytes []byte) (exitCode int, lastErrMsg string) {
 	s := newHostState(ctx, canvas, mixer, host, headlessFrames)
 	defer s.stopStepTicker()
 
+	s.rt = rt
 	if err := s.registerEnvModule(rt); err != nil {
 		msg := fmt.Sprintf("Failed to instantiate env host module: %v", err)
 		fmt.Fprintln(os.Stderr, msg)
 		return 1, msg
 	}
 
-	mod, err := rt.Instantiate(ctx, wasmBytes)
+	compiled, err := rt.CompileModule(ctx, wasmBytes)
+	if err != nil {
+		msg := fmt.Sprintf("Failed to compile embedded wasm module: %v", err)
+		fmt.Fprintln(os.Stderr, msg)
+		return 1, msg
+	}
+	s.compiledMod = compiled
+	mod, err := rt.InstantiateModule(ctx, compiled, wazero.NewModuleConfig())
 	if err != nil {
 		if s.hostExited {
 			return s.hostExitCode, s.lastErrMsg

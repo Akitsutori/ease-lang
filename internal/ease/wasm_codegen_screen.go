@@ -188,11 +188,17 @@ func (wc *wasmCompiler) emitDirectLoopScreenApp(initFn, stepFn uint32, preLoop [
 	sc.block() // break target for `-> end` / `-> "..."` inside step
 	wc.loopDepth++
 	wc.breakDepth = 0
+	wc.reclaimableGrids, _ = computeReclaimableGrids(lp.Body, nil)
+	wc.allowGlobalGridReclaim = true
 	for _, st := range lp.Body {
 		if err := wc.emitStepStmt(&sc, st); err != nil {
+			wc.reclaimableGrids = nil
+			wc.allowGlobalGridReclaim = false
 			return err
 		}
 	}
+	wc.reclaimableGrids = nil
+	wc.allowGlobalGridReclaim = false
 	wc.loopDepth--
 	sc.op(opEnd)
 

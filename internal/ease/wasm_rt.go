@@ -28,28 +28,30 @@ type wasmRuntime struct {
 	impF64ToText    uint32
 
 	// CLI / Native host imports (only registered when allowHostCLI is true)
-	impAsk         uint32
-	impLoadFile    uint32
-	impSaveFile    uint32
-	impSysArgs     uint32
-	impSysEnv      uint32
-	impSysRun      uint32
-	impSysRemove   uint32
-	impSysStat     uint32
-	impSysList     uint32
-	impSysMkdir    uint32
-	impSysMove     uint32
-	impSysCopy     uint32
-	impSysAppend   uint32
-	impSysCwd      uint32
-	impSysSleep    uint32
-	impSysExitCode uint32
-	impSysExitMsg  uint32
-	impSysNow      uint32
-	impSysClock    uint32
-	impStepBegin   uint32
-	impStepEnd     uint32
-	impStepFail    uint32
+	impAsk              uint32
+	impLoadFile         uint32
+	impSaveFile         uint32
+	impSysArgs          uint32
+	impSysEnv           uint32
+	impSysRun           uint32
+	impSysRemove        uint32
+	impSysStat          uint32
+	impSysList          uint32
+	impSysMkdir         uint32
+	impSysMove          uint32
+	impSysCopy          uint32
+	impSysAppend        uint32
+	impSysCwd           uint32
+	impSysSleep         uint32
+	impSysExitCode      uint32
+	impSysExitMsg       uint32
+	impSysNow           uint32
+	impSysClock         uint32
+	impStepBegin        uint32
+	impStepEnd          uint32
+	impStepFail         uint32
+	impGridProjDispatch uint32
+	fnHeapPtr           uint32
 
 	// Runtime functions
 	fnAlloc              uint32
@@ -184,6 +186,8 @@ func newWasmRuntime(mod *wasmModule, allowHostCLI bool) *wasmRuntime {
 		rt.impStepBegin = mod.addImportFunc("step_begin", []byte{wasmI32, wasmI32, wasmI32, wasmI32, wasmI32}, nil)
 		rt.impStepEnd = mod.addImportFunc("step_end", nil, nil)
 		rt.impStepFail = mod.addImportFunc("step_fail", []byte{wasmI32, wasmI32, wasmI32, wasmI32, wasmI32, wasmI32, wasmI32}, nil)
+		rt.impGridProjDispatch = mod.addImportFunc("grid_proj_dispatch", []byte{wasmI32, wasmI32, wasmI32, wasmI32, wasmI32, wasmI32, wasmI32}, nil)
+		rt.fnHeapPtr = mod.reserveFunc(nil, []byte{wasmI32})
 	}
 
 	// Globals (heapPtr initialized after static data is finalized).
@@ -286,6 +290,9 @@ func newWasmRuntime(mod *wasmModule, allowHostCLI bool) *wasmRuntime {
 	mod.addExport("memory", wasmKindMem, 0)
 	mod.addExport("ease_alloc", wasmKindFunc, rt.fnAlloc)
 	mod.addExport("ease_list_new", wasmKindFunc, rt.fnListNew)
+	if allowHostCLI {
+		mod.addExport("ease_heap_ptr", wasmKindFunc, rt.fnHeapPtr)
+	}
 
 	return rt
 }
@@ -320,6 +327,11 @@ func (rt *wasmRuntime) emitPanicConst(c *wasmCodeBuf, msg string) {
 
 func (rt *wasmRuntime) emitAllBodies() {
 	rt.emitAlloc()
+	if rt.fnHeapPtr != 0 {
+		var hc wasmCodeBuf
+		hc.globalGet(rt.heapPtrGlobal)
+		rt.mod.setFuncBody(rt.fnHeapPtr, nil, hc.b)
+	}
 	rt.emitMemcpy()
 	rt.emitStrEq()
 	rt.emitStrCmp()

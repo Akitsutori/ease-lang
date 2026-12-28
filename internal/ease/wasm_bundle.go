@@ -301,7 +301,14 @@ func programUsesScreen(source, sourcePath string) bool {
 	} else {
 		prog, err = ParseProgram(source)
 	}
-	if err != nil || prog == nil {
+	if err != nil {
+		return false
+	}
+	return progUsesScreenParsed(prog)
+}
+
+func progUsesScreenParsed(prog *Program) bool {
+	if prog == nil {
 		return false
 	}
 	visited := make(map[*Program]bool)

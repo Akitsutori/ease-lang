@@ -185,6 +185,13 @@ func runCompiledWasmWithAskInput(wasmBytes []byte, askInput string) (stdout stri
 		NewFunctionBuilder().
 		WithFunc(func(_ context.Context, _ api.Module, _, _, _, _, _, _, _ uint32) { noopVoid() }).
 		Export("step_fail").
+		NewFunctionBuilder().
+		WithFunc(func(ctx context.Context, mod api.Module, kernelIdx, outData, w, h, srcData, argsBuf, _ uint32) {
+			if fn := mod.ExportedFunction(fmt.Sprintf("__ease_gp_%d", kernelIdx)); fn != nil {
+				_, _ = fn.Call(ctx, uint64(outData), uint64(w), uint64(h), 0, uint64(h), uint64(srcData), uint64(argsBuf))
+			}
+		}).
+		Export("grid_proj_dispatch").
 		Instantiate(ctx)
 	if err != nil {
 		return "", "", fmt.Errorf("instantiate host env: %w", err)

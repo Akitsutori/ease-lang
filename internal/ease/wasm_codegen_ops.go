@@ -1,5 +1,151 @@
 package ease
 
+import "math"
+
+func (wc *wasmCompiler) isProvenIntExpr(e Expr) bool {
+	if e == nil {
+		return false
+	}
+	switch ex := e.(type) {
+	case *NumberExpr:
+		return ex.Value == float64(int64(ex.Value)) && ex.Value >= -1e15 && ex.Value <= 1e15
+	case *IdentExpr:
+		if wc.intLocals != nil && wc.intLocals[ex.Name] {
+			return true
+		}
+		if wc.constParams != nil {
+			if v, ok := wc.constParams[ex.Name]; ok {
+				return v == float64(int64(v)) && v >= -1e15 && v <= 1e15
+			}
+		}
+	}
+	return false
+}
+
+func evalConstBinaryOp(op string, l, r float64) (float64, bool) {
+	var res float64
+	switch op {
+	case "+":
+		res = l + r
+	case "-":
+		res = l - r
+	case "*":
+		res = l * r
+	case "/":
+		if r == 0 {
+			return 0, false
+		}
+		res = l / r
+	case "%":
+		if r == 0 {
+			return 0, false
+		}
+		res = l - math.Trunc(l/r)*r
+	default:
+		return 0, false
+	}
+	if math.IsNaN(res) || math.IsInf(res, 0) {
+		return 0, false
+	}
+	return res, true
+}
+
+func (wc *wasmCompiler) evalConstMathCall(ex *CallExpr) (float64, bool) {
+	if ex.Module != "" {
+		return 0, false
+	}
+	if len(ex.Args) == 1 {
+		v, ok := wc.evalConstNumExpr(ex.Args[0])
+		if !ok {
+			return 0, false
+		}
+		switch ex.Callee {
+		case "abs":
+			return math.Abs(v), true
+		case "floor":
+			return math.Floor(v), true
+		case "round":
+			return math.RoundToEven(v), true
+		}
+		return 0, false
+	}
+	if len(ex.Args) == 2 && (ex.Callee == "min" || ex.Callee == "max") {
+		a, ok1 := wc.evalConstNumExpr(ex.Args[0])
+		b, ok2 := wc.evalConstNumExpr(ex.Args[1])
+		if !ok1 || !ok2 {
+			return 0, false
+		}
+		if ex.Callee == "min" {
+			return math.Min(a, b), true
+		}
+		return math.Max(a, b), true
+	}
+	return 0, false
+}
+
+func (wc *wasmCompiler) evalConstNumExpr(e Expr) (float64, bool) {
+	if e == nil {
+		return 0, false
+	}
+	switch ex := e.(type) {
+	case *NumberExpr:
+		return ex.Value, true
+	case *IdentExpr:
+		if wc.constParams != nil {
+			if v, ok := wc.constParams[ex.Name]; ok {
+				return v, true
+			}
+		}
+		if cs := wc.consts[ex.Name]; cs != nil {
+			if _, isLocal := wc.locals[ex.Name]; !isLocal {
+				return wc.evalConstNumExpr(cs.Value)
+			}
+		}
+	case *UnaryExpr:
+		if ex.Op == "-" {
+			if v, ok := wc.evalConstNumExpr(ex.Right); ok {
+				return -v, true
+			}
+		}
+	case *BinaryExpr:
+		l, lok := wc.evalConstNumExpr(ex.Left)
+		r, rok := wc.evalConstNumExpr(ex.Right)
+		if lok && rok {
+			return evalConstBinaryOp(ex.Op, l, r)
+		}
+	case *CallExpr:
+		return wc.evalConstMathCall(ex)
+	}
+	return 0, false
+}
+
+func (wc *wasmCompiler) evalConstCondExpr(e Expr) (bool, bool) {
+	be, ok := e.(*BinaryExpr)
+	if !ok {
+		return false, false
+	}
+	l, lok := wc.evalConstNumExpr(be.Left)
+	r, rok := wc.evalConstNumExpr(be.Right)
+	if !lok || !rok {
+		return false, false
+	}
+	switch be.Op {
+	case "<":
+		return l < r, true
+	case "<=":
+		return l <= r, true
+	case ">":
+		return l > r, true
+	case ">=":
+		return l >= r, true
+	case "is", "==":
+		return l == r, true
+	case "is not", "is-not", "!=":
+		return l != r, true
+	}
+	return false, false
+}
+
 func (wc *wasmCompiler) exprAsTypeName(e Expr) (string, bool) {
 	switch ex := e.(type) {
 	case *IdentExpr:
@@ -221,6 +367,22 @@ func (wc *wasmCompiler) emitValueEqualityOp(c *wasmCodeBuf, ex *BinaryExpr, lt w
 }
 
 func (wc *wasmCompiler) emitScalarBinaryOp(c *wasmCodeBuf, ex *BinaryExpr) error {
+	switch ex.Op {
+	case "+", "-", "*", "/", "%":
+		if v, ok := wc.evalConstNumExpr(ex); ok {
+			c.f64Const(v)
+			return nil
+		}
+	case "<", "<=", ">", ">=":
+		if b, ok := wc.evalConstCondExpr(ex); ok {
+			if b {
+				c.i32Const(1)
+			} else {
+				c.i32Const(0)
+			}
+			return nil
+		}
+	}
 	if err := wc.emitExpr(c, ex.Left, wasmTypeInfo{kind: wkNum}); err != nil {
 		return err
 	}
@@ -793,13 +955,7 @@ func (wc *wasmCompiler) emitLookupExpr(c *wasmCodeBuf, ex *LookupExpr, targetTyp
 			return err
 		}
 		c.localSet(idxLocal)
-		c.localGet(idxLocal)
-		c.localGet(idxLocal)
-		c.op(opF64Trunc)
-		c.op(opF64Ne)
-		c.ifOp(wasmBlockVoid)
-		wc.rt.emitPanicConst(c, "Index must be an integer")
-		c.op(opEnd)
+		wc.emitAssertIntIndex(c, ex.Index, idxLocal)
 	}
 
 	resType := targetType
@@ -807,34 +963,58 @@ func (wc *wasmCompiler) emitLookupExpr(c *wasmCodeBuf, ex *LookupExpr, targetTyp
 		resType = wasmTypeInfo{kind: lt.elemKind, name: lt.name}
 	}
 	resWasmType := resType.wasmStorageType()
+	idxI32 := wc.allocLocal(wasmI32)
+	c.localGet(idxLocal)
+	c.op(opI32TruncF64S)
+	c.localSet(idxI32)
+
+	emitInlineSeqLoad := func() {
+		c.localGet(seqLocal)
+		c.memOp(opI32Load, 2, 0)
+		c.localGet(idxI32)
+		c.i32Const(1)
+		c.op(opI32Sub)
+		c.i32Const(8)
+		c.op(opI32Mul)
+		c.op(opI32Add)
+		emitTypedMemLoad(c, resType, 0)
+	}
+	// Single unsigned bounds check: uint32(idxI32 - 1) >= uint32(lenLocal)
+	emitOutOfBoundsCond := func() {
+		c.localGet(idxI32)
+		c.i32Const(1)
+		c.op(opI32Sub)
+		c.localGet(lenLocal)
+		c.op(opI32GeU)
+	}
 	if hasFallback {
-		c.localGet(lenLocal)
-		c.i32Const(0)
-		c.op(opI32LeS)
-		c.localGet(idxLocal)
-		c.f64Const(1)
-		c.op(opF64Lt)
-		c.op(opI32Or)
-		c.localGet(idxLocal)
-		c.localGet(lenLocal)
-		c.op(opF64ConvertI32S)
-		c.op(opF64Gt)
-		c.op(opI32Or)
+		emitOutOfBoundsCond()
 		c.ifOp(resWasmType)
 		if err := emitMiss(resWasmType); err != nil {
 			return err
 		}
 		c.op(opElse)
-		c.localGet(seqLocal)
-		c.localGet(idxLocal)
-		c.call(wc.rt.fnListGet)
-		emitUnboxI64(c, resType)
+		emitInlineSeqLoad()
 		c.op(opEnd)
 		return nil
 	}
-	c.localGet(seqLocal)
-	c.localGet(idxLocal)
-	c.call(wc.rt.fnListGet)
-	emitUnboxI64(c, resType)
+	emitOutOfBoundsCond()
+	c.ifOp(wasmBlockVoid)
+	wc.rt.emitPanicConst(c, "List index out of bounds")
+	c.op(opEnd)
+	emitInlineSeqLoad()
 	return nil
+}
+
+func (wc *wasmCompiler) emitAssertIntIndex(c *wasmCodeBuf, idxExpr Expr, idxLocal uint32) {
+	if wc.isProvenIntExpr(idxExpr) {
+		return
+	}
+	c.localGet(idxLocal)
+	c.localGet(idxLocal)
+	c.op(opF64Trunc)
+	c.op(opF64Ne)
+	c.ifOp(wasmBlockVoid)
+	wc.rt.emitPanicConst(c, "Index must be an integer")
+	c.op(opEnd)
 }

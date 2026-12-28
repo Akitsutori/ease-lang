@@ -693,6 +693,10 @@ func (wc *wasmCompiler) emitBuiltinCall(c *wasmCodeBuf, ex *CallExpr) (bool, err
 }
 
 func (wc *wasmCompiler) emitMathBuiltinCall(c *wasmCodeBuf, ex *CallExpr) error {
+	if v, ok := wc.evalConstNumExpr(ex); ok {
+		c.f64Const(v)
+		return nil
+	}
 	if ex.Callee == "min" || ex.Callee == "max" {
 		if err := wc.emitExpr(c, ex.Args[0], wasmTypeInfo{kind: wkNum}); err != nil {
 			return err
@@ -1193,6 +1197,189 @@ func (wc *wasmCompiler) emitContainsCall(c *wasmCodeBuf, ex *CallExpr) error {
 	}
 }
 
+func isInlineExprSafe(e Expr) bool {
+	if e == nil {
+		return true
+	}
+	ok := true
+	walkExpr(e, nil, func(child Expr) bool {
+		switch child.(type) {
+		case *GridExpr, *ProjectExpr, *SwarmLoopExpr, *TakeExpr:
+			ok = false
+			return false
+		}
+		return true
+	})
+	return ok
+}
+
+func isInlineStmtSafe(st Stmt) bool {
+	switch s := st.(type) {
+	case *AssignStmt:
+		return isInlineExprSafe(s.Value)
+	case *ReturnStmt:
+		return isInlineExprSafe(s.Value)
+	case *CheckGuardStmt:
+		if s.IsEffectBlock || !isInlineExprSafe(s.Cond) {
+			return false
+		}
+		for _, r := range s.Rules {
+			if !isInlineExprSafe(r.Cond) {
+				return false
+			}
+			if r.Action != nil && !isInlineStmtSafe(r.Action) {
+				return false
+			}
+		}
+		for _, b := range s.Body {
+			if !isInlineStmtSafe(b) {
+				return false
+			}
+		}
+		for _, b := range s.ElseBody {
+			if !isInlineStmtSafe(b) {
+				return false
+			}
+		}
+		return true
+	case *LoopStmt:
+		if s.Iterable != nil || len(s.Body) > 32 {
+			return false
+		}
+		for _, b := range s.Body {
+			if !isInlineStmtSafe(b) {
+				return false
+			}
+		}
+		return true
+	case *LoopStopStmt:
+		return true
+	default:
+		return false
+	}
+}
+
+func (wc *wasmCompiler) canInlineFunc(fi *wasmFuncInfo) bool {
+	if fi == nil || fi.decl == nil || wc.inlineDepth >= 3 || wc.inlineActive[fi.fnIdx] {
+		return false
+	}
+	if fi.retType.kind == wkVoid || fi.retType.kind == wkUnion || fi.retType.kind == wkGrid {
+		return false
+	}
+	if fi.decl.ReturnType != "" && fi.decl.ReturnType != "number" && fi.decl.ReturnType != "text" {
+		return false
+	}
+	if len(fi.decl.Body) == 0 || len(fi.decl.Body) > 48 {
+		return false
+	}
+	for _, st := range fi.decl.Body {
+		if !isInlineStmtSafe(st) {
+			return false
+		}
+	}
+	return true
+}
+
+func (wc *wasmCompiler) tryEmitInlinedUserCall(c *wasmCodeBuf, fi *wasmFuncInfo, args []Expr) (bool, error) {
+	if !wc.canInlineFunc(fi) || len(args) != len(fi.decl.Params) {
+		return false, nil
+	}
+	argLocals := make([]uint32, len(args))
+	for i, arg := range args {
+		pt := wasmTypeInfo{kind: wkNum}
+		if i < len(fi.paramTypes) {
+			pt = fi.paramTypes[i]
+		}
+		if err := wc.emitExpr(c, arg, pt); err != nil {
+			return true, err
+		}
+		l := wc.allocLocal(pt.wasmStorageType())
+		c.localSet(l)
+		argLocals[i] = l
+	}
+
+	retLocal := wc.allocLocal(fi.retType.wasmStorageType())
+	if wc.inlineActive == nil {
+		wc.inlineActive = make(map[uint32]bool)
+	}
+	savedLocals := wc.locals
+	savedCurFn := wc.curFn
+	savedBreakDepth := wc.breakDepth
+	savedLoopDepth := wc.loopDepth
+	savedRetActive := wc.inlinedRetActive
+	savedRetLocal := wc.inlinedRetLocal
+	savedRetType := wc.inlinedRetType
+	savedReclaim := wc.reclaimableGrids
+	savedEphemeral := wc.ephemeralGrids
+	savedAllowGlob := wc.allowGlobalGridReclaim
+	savedIntLocals := wc.intLocals
+	savedConstParams := wc.constParams
+
+	reassigned := make(map[string]bool)
+	walkStmts(fi.decl.Body, func(st Stmt) bool {
+		if as, ok := st.(*AssignStmt); ok {
+			reassigned[as.Name] = true
+		}
+		return true
+	}, nil)
+	var constParams map[string]float64
+	inlinedLocals := make(map[string]wasmVarSlot, len(fi.decl.Params)+4)
+	for i, p := range fi.decl.Params {
+		pt := wasmTypeInfo{kind: wkNum}
+		if i < len(fi.paramTypes) {
+			pt = fi.paramTypes[i]
+		}
+		inlinedLocals[p] = wasmVarSlot{isGlobal: false, idx: argLocals[i], typ: pt}
+		if pt.kind == wkNum && !reassigned[p] {
+			if cv, ok := wc.evalConstNumExpr(args[i]); ok {
+				if constParams == nil {
+					constParams = make(map[string]float64)
+				}
+				constParams[p] = cv
+			}
+		}
+	}
+	wc.locals = inlinedLocals
+	wc.curFn = fi
+	wc.breakDepth = 0
+	wc.loopDepth = 0
+	wc.inlinedRetActive = true
+	wc.inlinedRetLocal = retLocal
+	wc.inlinedRetType = fi.retType
+	wc.reclaimableGrids = nil
+	wc.ephemeralGrids = nil
+	wc.allowGlobalGridReclaim = false
+	wc.intLocals = computeIntLocals(fi.decl.Body, fi.decl.Params)
+	wc.constParams = constParams
+	wc.inlineDepth++
+	wc.inlineActive[fi.fnIdx] = true
+
+	c.block()
+	err := wc.emitStmts(c, fi.decl.Body)
+	c.op(opEnd)
+
+	delete(wc.inlineActive, fi.fnIdx)
+	wc.inlineDepth--
+	wc.locals = savedLocals
+	wc.curFn = savedCurFn
+	wc.breakDepth = savedBreakDepth
+	wc.loopDepth = savedLoopDepth
+	wc.inlinedRetActive = savedRetActive
+	wc.inlinedRetLocal = savedRetLocal
+	wc.inlinedRetType = savedRetType
+	wc.reclaimableGrids = savedReclaim
+	wc.ephemeralGrids = savedEphemeral
+	wc.allowGlobalGridReclaim = savedAllowGlob
+	wc.intLocals = savedIntLocals
+	wc.constParams = savedConstParams
+
+	if err != nil {
+		return true, err
+	}
+	c.localGet(retLocal)
+	return true, nil
+}
+
 func (wc *wasmCompiler) emitUserFuncCall(c *wasmCodeBuf, ex *CallExpr) error {
 	key := ex.Callee
 	if ex.Module != "" {
@@ -1204,6 +1391,9 @@ func (wc *wasmCompiler) emitUserFuncCall(c *wasmCodeBuf, ex *CallExpr) error {
 	}
 	if fi == nil {
 		return fmt.Errorf("wasm: unsupported or unknown function %q", key)
+	}
+	if inlined, err := wc.tryEmitInlinedUserCall(c, fi, ex.Args); inlined {
+		return err
 	}
 	for i, arg := range ex.Args {
 		pt := wasmTypeInfo{kind: wkNum}

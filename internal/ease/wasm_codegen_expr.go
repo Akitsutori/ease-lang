@@ -99,6 +99,12 @@ func (wc *wasmCompiler) emitInterpStringExpr(c *wasmCodeBuf, ex *InterpStringExp
 }
 
 func (wc *wasmCompiler) emitIdentExpr(c *wasmCodeBuf, ex *IdentExpr, targetType wasmTypeInfo) error {
+	if targetType.kind == wkNum && wc.constParams != nil {
+		if v, ok := wc.constParams[ex.Name]; ok {
+			c.f64Const(v)
+			return nil
+		}
+	}
 	if s, ok := wc.resolveVar(ex.Name); ok {
 		wc.emitGetVar(c, s)
 		return nil

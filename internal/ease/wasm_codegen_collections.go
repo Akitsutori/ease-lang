@@ -305,6 +305,8 @@ type containerIterInfo struct {
 type containerLoopOpts struct {
 	elemTypeOverride *wasmTypeInfo
 	skipItBind       bool
+	skipGridValLoad  bool
+	skipGridIdxBind  bool
 	beforeLoop       func(info containerIterInfo) error
 }
 
@@ -422,11 +424,13 @@ func (wc *wasmCompiler) emitContainerLoop(c *wasmCodeBuf, targetExpr Expr, lt wa
 
 		valI64 := wc.allocLocal(wasmI64)
 		return wc.emitForEachGrid(c, srcGrid, func(iL, totalL, dataL, xL, yL, wL, hL uint32) error {
-			c.localGet(iL)
-			c.i32Const(1)
-			c.op(opI32Add)
-			c.op(opF64ConvertI32S)
-			wc.emitSetVar(c, idxSlot)
+			if !opts.skipGridIdxBind {
+				c.localGet(iL)
+				c.i32Const(1)
+				c.op(opI32Add)
+				c.op(opF64ConvertI32S)
+				wc.emitSetVar(c, idxSlot)
+			}
 			c.localGet(xL)
 			c.op(opF64ConvertI32S)
 			wc.emitSetVar(c, xSlot)
@@ -434,11 +438,13 @@ func (wc *wasmCompiler) emitContainerLoop(c *wasmCodeBuf, targetExpr Expr, lt wa
 			c.op(opF64ConvertI32S)
 			wc.emitSetVar(c, ySlot)
 
-			emitSlotAddr(c, dataL, iL)
-			c.memOp(opI64Load, 3, 0)
-			c.localTee(valI64)
-			emitUnboxI64(c, elemType)
-			wc.emitSetVar(c, valSlot)
+			if !opts.skipGridValLoad {
+				emitSlotAddr(c, dataL, iL)
+				c.memOp(opI64Load, 3, 0)
+				c.localTee(valI64)
+				emitUnboxI64(c, elemType)
+				wc.emitSetVar(c, valSlot)
+			}
 
 			return body(containerIterInfo{iL: iL, nL: totalL, wL: wL, hL: hL, xL: xL, yL: yL, elemI64L: valI64})
 		})
@@ -583,6 +589,85 @@ func (wc *wasmCompiler) emitProjectExpr(c *wasmCodeBuf, ex *ProjectExpr) error {
 	case wkGrid:
 		outGrid = wc.allocLocal(wasmI32)
 		outData = wc.allocLocal(wasmI32)
+		usesVal := false
+		walkExpr(ex.Body, nil, func(child Expr) bool {
+			if id, ok := child.(*IdentExpr); ok && (id.Name == "it" || id.Name == "it.value") {
+				usesVal = true
+				return false
+			}
+			return true
+		})
+		usesIdx := exprUsesIdent(ex.Body, "it.index")
+		bodyEnv["it.x"] = wasmTypeInfo{kind: wkNum}
+		bodyEnv["it.y"] = wasmTypeInfo{kind: wkNum}
+		bodyEnv["it.index"] = wasmTypeInfo{kind: wkNum}
+		bodyEnv["it.value"] = gridElemType(lt)
+		dstElem := wc.inferExprTypeWithEnv(ex.Body, bodyEnv, "")
+		if dstElem.kind == wkVoid {
+			dstElem.kind = wkNum
+		}
+		if wc.allowHostCLI && !wc.inParallelKernel && dstElem.kind == wkNum {
+			srcGridL := wc.allocLocal(wasmI32)
+			if err := wc.emitExpr(c, ex.Source, lt); err != nil {
+				return err
+			}
+			c.localSet(srcGridL)
+			handled, err := wc.tryEmitParallelGridProject(c, ex, srcGridL, outGrid, outData, gridElemType(lt), dstElem, usesVal, usesIdx)
+			if err != nil {
+				return err
+			}
+			if handled {
+				return nil
+			}
+			// Fallback to sequential loop using already-evaluated srcGridL
+			elemType := gridElemType(lt)
+			xSlot, ySlot, valSlot, idxSlot, restoreIt := wc.pushLoopGridItVars(elemType)
+			defer restoreIt()
+			c.localGet(srcGridL)
+			c.memOp(opI32Load, 2, 4)
+			c.localGet(srcGridL)
+			c.memOp(opI32Load, 2, 8)
+			c.call(wc.rt.fnGridAlloc)
+			c.localTee(outGrid)
+			c.memOp(opI32Load, 2, 0)
+			c.localSet(outData)
+			valI64 := wc.allocLocal(wasmI64)
+			if err := wc.emitForEachGrid(c, srcGridL, func(iL, _, dataL, xL, yL, _, _ uint32) error {
+				if usesIdx {
+					c.localGet(iL)
+					c.i32Const(1)
+					c.op(opI32Add)
+					c.op(opF64ConvertI32S)
+					wc.emitSetVar(c, idxSlot)
+				}
+				c.localGet(xL)
+				c.op(opF64ConvertI32S)
+				wc.emitSetVar(c, xSlot)
+				c.localGet(yL)
+				c.op(opF64ConvertI32S)
+				wc.emitSetVar(c, ySlot)
+				if usesVal {
+					emitSlotAddr(c, dataL, iL)
+					c.memOp(opI64Load, 3, 0)
+					c.localTee(valI64)
+					emitUnboxI64(c, elemType)
+					wc.emitSetVar(c, valSlot)
+				}
+				emitSlotAddr(c, outData, iL)
+				if err := wc.emitExpr(c, ex.Body, dstElem); err != nil {
+					return err
+				}
+				emitBoxToI64(c, dstElem)
+				c.memOp(opI64Store, 3, 0)
+				return nil
+			}); err != nil {
+				return err
+			}
+			c.localGet(outGrid)
+			return nil
+		}
+		opts.skipGridValLoad = !usesVal
+		opts.skipGridIdxBind = !usesIdx
 		opts.beforeLoop = func(info containerIterInfo) error {
 			c.localGet(info.wL)
 			c.localGet(info.hL)

@@ -53,7 +53,7 @@ var cogBaselines = map[string]cogBaseline{
 	"internal/ease/typecheck_unions.go:(*typeValidator).schemasOverlap":              {cog: 83, nest: 3},
 	"internal/ease/values.go:FormatValue":                                            {cog: 79, nest: 4},
 	"internal/ease/wasm_bundle.go:canCompileToWasmExe":                               {cog: 133, nest: 5},
-	"internal/ease/wasm_codegen.go:(*wasmCompiler).emitStmt":                         {cog: 71, nest: 5},
+	"internal/ease/wasm_codegen.go:(*wasmCompiler).emitStmt":                         {cog: 60, nest: 5},
 	"internal/ease/wasm_codegen_match.go:(*wasmCompiler).encodeMatchPattern":         {cog: 63, nest: 6},
 	"internal/ease/wasm_codegen_ops.go:(*wasmCompiler).emitLookupExpr":               {cog: 53, nest: 3},
 	"internal/ease/wasm_codegen_screen.go:(*wasmCompiler).tryCompileScreenApp":       {cog: 91, nest: 5},
