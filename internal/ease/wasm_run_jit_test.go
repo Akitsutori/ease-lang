@@ -28,6 +28,10 @@ func runOuterBoundaryGUITest(t *testing.T, relExample string, frames int, budget
 	if code != 0 {
 		t.Fatalf("expected exit code 0 for %s, got %d (stderr=%s)", relExample, code, errOut.String())
 	}
+	if raceDetectorEnabled {
+		t.Logf("outer-boundary %s (%d frames): %v (wall-clock budget %v skipped under -race)", relExample, frames, elapsed, budget)
+		return elapsed
+	}
 	if elapsed > budget {
 		t.Fatalf("%d frames of %s took %v (outer-boundary budget < %v)", frames, relExample, elapsed, budget)
 	}

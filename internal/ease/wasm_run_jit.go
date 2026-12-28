@@ -621,6 +621,35 @@ func (s *wasmJITState) ensureParWorkers(count int) []api.Module {
 	return s.parWorkers[:count]
 }
 
+type parMemRange struct{ off, len uint32 }
+
+func readParSyncRanges(mainMem api.Memory, outData, outEnd, heapEnd uint32) ([2]parMemRange, [2][]byte, int, bool) {
+	var ranges [2]parMemRange
+	n := 0
+	if outData < heapEnd {
+		if outData > 0 {
+			ranges[n] = parMemRange{0, outData}
+			n++
+		}
+		if outEnd < heapEnd {
+			ranges[n] = parMemRange{outEnd, heapEnd - outEnd}
+			n++
+		}
+	} else {
+		ranges[n] = parMemRange{0, heapEnd}
+		n++
+	}
+	var slices [2][]byte
+	for i := range n {
+		b, ok := mainMem.Read(ranges[i].off, ranges[i].len)
+		if !ok {
+			return ranges, slices, 0, false
+		}
+		slices[i] = b
+	}
+	return ranges, slices, n, true
+}
+
 func (s *wasmJITState) hostGridProjDispatch(ctx context.Context, mod api.Module, kernelIdx, outData, w, h, srcData, argsBuf, argsBytes uint32) {
 	fnName := fmt.Sprintf("__ease_gp_%d", kernelIdx)
 	total := uint64(w) * uint64(h)
@@ -641,23 +670,24 @@ func (s *wasmJITState) hostGridProjDispatch(ctx context.Context, mod api.Module,
 
 	mainMem := mod.Memory()
 	mainSize := mainMem.Size()
-	syncLen := mainSize
+	heapEnd := mainSize
 	if hpFn := mod.ExportedFunction("ease_heap_ptr"); hpFn != nil {
 		if res, err := hpFn.Call(ctx); err == nil && len(res) > 0 && uint32(res[0]) > 0 && uint32(res[0]) <= mainSize {
-			syncLen = uint32(res[0])
+			heapEnd = uint32(res[0])
 		}
 	}
-	srcBuf, ok := mainMem.Read(0, syncLen)
+	rowBytes := uint64(w) * 8
+	gridBytes := uint64(h) * rowBytes
+	outEnd := uint32(min(uint64(outData)+gridBytes, uint64(mainSize)))
+	growLen := max(heapEnd, outEnd)
+
+	// Skip copying the write-only [outData, outEnd) grid buffer into workers.
+	syncRanges, srcSlices, nRanges, ok := readParSyncRanges(mainMem, outData, outEnd, heapEnd)
 	if !ok {
 		if fn := mod.ExportedFunction(fnName); fn != nil {
 			_, _ = fn.Call(ctx, uint64(outData), uint64(w), uint64(h), 0, uint64(h), uint64(srcData), uint64(argsBuf))
 		}
 		return
-	}
-	rowBytes := uint64(w) * 8
-	needEnd := uint64(outData) + uint64(h)*rowBytes
-	if needEnd > uint64(syncLen) {
-		syncLen = uint32(min(needEnd, uint64(mainSize)))
 	}
 	_ = argsBytes
 
@@ -679,13 +709,15 @@ func (s *wasmJITState) hostGridProjDispatch(ctx context.Context, mod api.Module,
 		wMod := workers[wi]
 		wg.Go(func() {
 			wMem := wMod.Memory()
-			if wMem.Size() < syncLen {
-				deltaPages := (syncLen - wMem.Size() + 65535) / 65536
+			if wMem.Size() < growLen {
+				deltaPages := (growLen - wMem.Size() + 65535) / 65536
 				if _, ok := wMem.Grow(deltaPages); !ok {
 					return
 				}
 			}
-			_ = wMem.Write(0, srcBuf)
+			for i := range nRanges {
+				_ = wMem.Write(syncRanges[i].off, srcSlices[i])
+			}
 			wFn := wMod.ExportedFunction(fnName)
 			if wFn == nil {
 				return

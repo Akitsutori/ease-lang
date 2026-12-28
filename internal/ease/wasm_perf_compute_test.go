@@ -168,6 +168,10 @@ func TestWasmComputePerformanceSeparated(t *testing.T) {
 			if p.memBytes > tc.maxMemBytes {
 				t.Fatalf("linear memory %d bytes exceeds bound %d bytes", p.memBytes, tc.maxMemBytes)
 			}
+			if raceDetectorEnabled {
+				t.Logf("skipping wall-clock steady-state budget (%v) under -race", tc.steadyBudget)
+				return
+			}
 			if p.steadyDur > tc.steadyBudget {
 				t.Fatalf("steady-state compute for %d frames took %v (budget < %v)", tc.frames, p.steadyDur, tc.steadyBudget)
 			}
