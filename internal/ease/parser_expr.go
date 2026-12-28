@@ -450,7 +450,7 @@ func (p *Parser) parseCastTargetType() (typeName, mapValType, mapKeyType string,
 	}
 	if p.check(TOK_SEQUENCE_KW) || p.check(TOK_SET_KW) || p.check(TOK_BAG_KW) {
 		tTok := p.advance()
-		if (tTok.Type == TOK_SET_KW || tTok.Type == TOK_BAG_KW) && p.match(TOK_OF) {
+		if p.match(TOK_OF) {
 			elemName, _, _, elemErr := p.parseNestedTypeTarget(
 				fmt.Sprintf("Expected element type ('number', 'text', or a 'def' type) after 'as %s of'", tTok.Lexeme),
 				fmt.Sprintf("Example: xs as %s of number", tTok.Lexeme),

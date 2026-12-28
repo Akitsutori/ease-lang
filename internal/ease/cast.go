@@ -757,6 +757,17 @@ func (ev *Evaluator) castValue(e *CastExpr, targetVal Value, env *Env) (Value, e
 	if strings.HasPrefix(e.TypeName, "bag<") && strings.HasSuffix(e.TypeName, ">") {
 		return ev.castTypedSetOrBag("bag", e.TypeName[4:len(e.TypeName)-1], e, targetVal, env)
 	}
+	if strings.HasPrefix(e.TypeName, "sequence<") && strings.HasSuffix(e.TypeName, ">") {
+		elemType := e.TypeName[9 : len(e.TypeName)-1]
+		if lv, isList := targetVal.(*SequenceValue); isList {
+			return ev.castListValue(lv, elemType, line, col, env)
+		}
+		seqVal, err := ev.castToSequence(targetVal, line, col)
+		if err != nil {
+			return nil, err
+		}
+		return ev.castListValue(seqVal.(*SequenceValue), elemType, line, col, env)
+	}
 
 	if e.MapKeyType != "" && e.MapValType != "" {
 		if e.Fallback != nil {

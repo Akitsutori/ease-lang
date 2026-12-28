@@ -792,12 +792,15 @@ func (v *typeValidator) checkCastMapTarget(ex *CastExpr) error {
 
 func (v *typeValidator) checkCastContainerTarget(ex *CastExpr) (bool, error) {
 	typedSetBagKind, typedSetBagElem, isTypedSetBag := "", "", false
+	typedSeqElem, isTypedSeq := "", false
 	if strings.HasPrefix(ex.TypeName, "set<") && strings.HasSuffix(ex.TypeName, ">") {
 		typedSetBagKind, typedSetBagElem, isTypedSetBag = "set", ex.TypeName[4:len(ex.TypeName)-1], true
 	} else if strings.HasPrefix(ex.TypeName, "bag<") && strings.HasSuffix(ex.TypeName, ">") {
 		typedSetBagKind, typedSetBagElem, isTypedSetBag = "bag", ex.TypeName[4:len(ex.TypeName)-1], true
+	} else if strings.HasPrefix(ex.TypeName, "sequence<") && strings.HasSuffix(ex.TypeName, ">") {
+		typedSeqElem, isTypedSeq = ex.TypeName[9:len(ex.TypeName)-1], true
 	}
-	if ex.TypeName != "set" && ex.TypeName != "bag" && ex.TypeName != "sequence" && !isTypedSetBag {
+	if ex.TypeName != "set" && ex.TypeName != "bag" && ex.TypeName != "sequence" && !isTypedSetBag && !isTypedSeq {
 		return false, nil
 	}
 	displayTarget := ex.TypeName
@@ -805,6 +808,9 @@ func (v *typeValidator) checkCastContainerTarget(ex *CastExpr) (bool, error) {
 	if isTypedSetBag {
 		kindName = typedSetBagKind
 		displayTarget = typedSetBagKind + " of " + typedSetBagElem
+	} else if isTypedSeq {
+		kindName = "sequence"
+		displayTarget = "sequence of " + typedSeqElem
 	}
 	if ex.Fallback != nil {
 		return true, newError(
@@ -824,12 +830,17 @@ func (v *typeValidator) checkCastContainerTarget(ex *CastExpr) (bool, error) {
 			return true, err
 		}
 	}
+	if isTypedSeq {
+		if err := v.validateTypeTarget(typedSeqElem, ex.TypeLine, ex.TypeCol, "as sequence of", false); err != nil {
+			return true, err
+		}
+	}
 	targetSt := v.inferExprTypeState(ex.Target)
-	if ex.TypeName == "sequence" {
-		if targetSt.isGrid() || targetSt.isSequence() {
+	if ex.TypeName == "sequence" || isTypedSeq {
+		if targetSt.isGrid() || targetSt.isSequence() || targetSt.isMap() && isTypedSeq && targetSt.mapKeyType == "" {
 			return true, nil
 		}
-		if !hasConcreteTypeInfo(targetSt) && v.exprDependsOnUnspecializedParam(ex.Target) {
+		if !hasConcreteTypeInfo(targetSt) {
 			return true, nil
 		}
 		if targetSt.isMap() {
@@ -838,7 +849,7 @@ func (v *typeValidator) checkCastContainerTarget(ex *CastExpr) (bool, error) {
 				ex.TypeLine,
 				ex.TypeCol,
 				v.source,
-				"Cannot convert unordered map to 'sequence' with 'as sequence'",
+				fmt.Sprintf("Cannot convert unordered map to '%s' with 'as %s'", displayTarget, displayTarget),
 				"Maps are unordered and cannot be cast with 'as sequence'. Use 'sort <map> by it.value' (or 'by it.key') directly to get an ordered sequence of .key/.value entries.",
 			)
 		}
@@ -847,7 +858,7 @@ func (v *typeValidator) checkCastContainerTarget(ex *CastExpr) (bool, error) {
 			ex.TypeLine,
 			ex.TypeCol,
 			v.source,
-			"Cannot convert container to 'sequence' with 'as sequence'",
+			fmt.Sprintf("Cannot convert container to '%s' with 'as %s'", displayTarget, displayTarget),
 			"Use 'sort <c>' to convert a set or bag into an ordered sequence.",
 		)
 	}
