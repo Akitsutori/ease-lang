@@ -823,7 +823,7 @@ func executeChecksWithWriters(source, label string, traceMode, verbose, jsonMode
 
 func cmdBuild(args []string) int {
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "Usage: ease build <file.ease> [--target exe|wasm|wasm-exe|bundle] [-o <out>]")
+		fmt.Fprintln(os.Stderr, "Usage: ease build <file.ease> [--target web] [-o <out>]")
 		return 2
 	}
 	inputFile := ""
@@ -853,17 +853,17 @@ func cmdBuild(args []string) int {
 		}
 	}
 	if inputFile == "" {
-		fmt.Fprintln(os.Stderr, "Usage: ease build <file.ease> [--target exe|wasm|wasm-exe|bundle] [-o <out>]")
+		fmt.Fprintln(os.Stderr, "Usage: ease build <file.ease> [--target web] [-o <out>]")
 		return 2
 	}
-	if target != "exe" && target != "wasm" && target != "wasm-exe" && target != "bundle" {
-		fmt.Fprintf(os.Stderr, "Unknown build target %q (expected 'exe', 'wasm', 'wasm-exe', or 'bundle')\n", target)
+	if target != "exe" && target != "web" {
+		fmt.Fprintf(os.Stderr, "Unknown build target %q (expected 'web' or omit for standalone executable)\n", target)
 		return 2
 	}
 	if outFile == "" {
 		base := strings.TrimSuffix(filepath.Base(inputFile), filepath.Ext(inputFile))
-		if target == "wasm" {
-			outFile = base + "_wasm"
+		if target == "web" {
+			outFile = base + "_web"
 		} else if runtime.GOOS == "windows" {
 			outFile = base + ".exe"
 		} else {
@@ -876,59 +876,38 @@ func cmdBuild(args []string) int {
 		fmt.Fprintf(os.Stderr, "Cannot read %q: %v\n", inputFile, err)
 		return 1
 	}
-	if err := checkNonEmptySource(string(src)); err != nil {
+	if err = checkNonEmptySource(string(src)); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
-	if target == "wasm" {
-		if err := ease.BuildWasmBundleFromFile(string(src), inputFile, outFile); err != nil {
+	if target == "web" {
+		if err = ease.BuildWasmBundleFromFile(string(src), inputFile, outFile); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			return 1
 		}
-		fmt.Printf("Built WASM bundle in %s (index.html, ease_host.js, app.wasm)\n", outFile)
+		fmt.Printf("Built browser bundle in %s (index.html, ease_host.js, app.wasm)\n", outFile)
 		return 0
 	}
-	if target == "wasm-exe" {
-		prog, err := ease.ParseProgramFromFile(string(src), inputFile)
-		if err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			return 1
-		}
-		if ok, reason := ease.CanCompileToWasmExe(prog); !ok {
-			fmt.Fprintf(os.Stderr, "Cannot build %q with '--target wasm-exe' (%s). Use '--target exe' or '--target bundle' instead.\n", inputFile, reason)
-			return 1
-		}
-		if err := ease.BuildWasmExeFromFile(string(src), inputFile, outFile); err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			return 1
-		}
-		fmt.Printf("Built native executable (wasm-host): %s\n", outFile)
-		return 0
+	prog, err := ease.ParseProgramFromFile(string(src), inputFile)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
 	}
-	reason := "--target bundle"
-	if target == "exe" {
-		prog, err := ease.ParseProgramFromFile(string(src), inputFile)
-		if err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			return 1
+	ok, reason := ease.CanCompileToWasmExe(prog)
+	if ok {
+		buildErr := ease.BuildWasmExeFromFile(string(src), inputFile, outFile)
+		if buildErr == nil {
+			fmt.Printf("Built standalone executable (wazero host): %s\n", outFile)
+			return 0
 		}
-		var ok bool
-		ok, reason = ease.CanCompileToWasmExe(prog)
-		if ok {
-			err := ease.BuildWasmExeFromFile(string(src), inputFile, outFile)
-			if err == nil {
-				fmt.Printf("Built native executable (wasm-host): %s\n", outFile)
-				return 0
-			}
-			reason = fmt.Sprintf("wasm-exe fallback: %v", err)
-			fmt.Fprintf(os.Stderr, "Note: wasm-exe build fell back to full runtime (%v)\n", err)
-		}
+		reason = fmt.Sprintf("wazero fallback: %v", buildErr)
+		fmt.Fprintf(os.Stderr, "Note: wazero build fell back to full runtime (%v)\n", buildErr)
 	}
 	if err := ease.BuildStandaloneExeFromFile("", string(src), inputFile, outFile); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
-	fmt.Printf("Built standalone bundle (%s): %s\n", reason, outFile)
+	fmt.Printf("Built standalone executable (full runtime, %s): %s\n", reason, outFile)
 	return 0
 }
 
@@ -1178,14 +1157,14 @@ func printUsage() {
 	fmt.Println("Ease Programming Language CLI")
 	fmt.Println("")
 	fmt.Println("Usage:")
-	fmt.Println("  ease run <file.ease> [--json] [--ci] [--headless] [--debug] [--debug-port <n>] [--trace] [--sandbox] [--allow-*]")
-	fmt.Println("                                                       Run an Ease program (with optional debug/EFRAME/input port)")
+	fmt.Println("  ease <file.ease> [--json] [--ci] [--headless] [--debug] [--debug-port <n>] [--trace] [--sandbox] [--allow-*]")
+	fmt.Println("                                                       Run an Ease program ('ease run <file.ease>' is also accepted)")
 	fmt.Println("  ease serve <file.ease> [--port <n>] [--watch] [--debug] [--debug-port <n>] [--json]")
 	fmt.Println("                                                       Run a persistent service with hot-reload and opt-in loopback debug port")
 	fmt.Println("  ease check <file.ease> [--json]                      Parse and type-check without executing")
 	fmt.Println("  ease test <file.ease> [--json] [--verbose] [--trace] Run all 'test' assertions")
-	fmt.Println("  ease build <file.ease> [--target exe|wasm|wasm-exe|bundle] [-o <out>]")
-	fmt.Println("                                                       Compile an Ease program into a standalone binary or Wasm bundle")
+	fmt.Println("  ease build <file.ease> [--target web] [-o <out>]")
+	fmt.Println("                                                       Build a standalone executable (default) or browser bundle (--target web)")
 	fmt.Println("  ease ast <file.ease> [--json]                        Inspect parsed defs, functions, checks, and statements")
 	fmt.Println("  ease tokens <file.ease>                              Inspect lexer tokens with line/column positions")
 	fmt.Println("  ease repl                                            Start interactive Ease REPL")

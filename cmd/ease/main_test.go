@@ -300,17 +300,18 @@ func TestBuildRoutingOutputMessages(t *testing.T) {
 	if err != nil {
 		t.Fatalf("build cli default failed: %v\n%s", err, out)
 	}
-	if !strings.Contains(string(out), "Built native executable (wasm-host): "+outWasmExe) {
-		t.Fatalf("expected wasm-host build message, got:\n%s", out)
+	if !strings.Contains(string(out), "Built standalone executable (wazero host): "+outWasmExe) {
+		t.Fatalf("expected wazero host build message, got:\n%s", out)
 	}
 
-	outBundleFlag := filepath.Join(tmpDir, "cli_bundle"+ext)
-	out, err = exec.Command(bin, "build", "--target", "bundle", cliSrc, "-o", outBundleFlag).CombinedOutput()
-	if err != nil {
-		t.Fatalf("build cli --target bundle failed: %v\n%s", err, out)
-	}
-	if !strings.Contains(string(out), "Built standalone bundle (--target bundle): "+outBundleFlag) {
-		t.Fatalf("expected bundle build message, got:\n%s", out)
+	for _, removed := range []string{"bundle", "wasm-exe", "wasm"} {
+		outBad, errBad := exec.Command(bin, "build", "--target", removed, cliSrc, "-o", filepath.Join(tmpDir, "bad_"+removed+ext)).CombinedOutput()
+		if errBad == nil {
+			t.Fatalf("expected removed target %q to fail, got:\n%s", removed, outBad)
+		}
+		if !strings.Contains(string(outBad), "Unknown build target") {
+			t.Fatalf("expected Unknown build target for %q, got:\n%s", removed, outBad)
+		}
 	}
 
 	outBagBundle := filepath.Join(tmpDir, "bag_default"+ext)
@@ -318,8 +319,8 @@ func TestBuildRoutingOutputMessages(t *testing.T) {
 	if err != nil {
 		t.Fatalf("build bag default failed: %v\n%s", err, out)
 	}
-	if !strings.Contains(string(out), "Built standalone bundle (") || !strings.Contains(string(out), "): "+outBagBundle) {
-		t.Fatalf("expected bundle fallback message with reason, got:\n%s", out)
+	if !strings.Contains(string(out), "Built standalone executable (full runtime,") || !strings.Contains(string(out), "): "+outBagBundle) {
+		t.Fatalf("expected full runtime fallback message with reason, got:\n%s", out)
 	}
 }
 

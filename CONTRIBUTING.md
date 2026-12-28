@@ -58,11 +58,11 @@ go run ./tools/ci -race -vscode   # Linux (drop -race on Windows; add -vscode to
 ### CLI Reference
 
 ```text
-ease run <file.ease> [--json] [--ci] [--trace]
+ease <file.ease> [--json] [--ci] [--trace]
 ease serve <file.ease> [--port <n>] [--watch] [--debug] [--debug-port <n>] [--json]
 ease check <file.ease> [--json]
 ease test <file.ease> [--json] [--verbose] [--trace]
-ease build <file.ease> [--target exe|wasm|wasm-exe|bundle] [-o <out>]
+ease build <file.ease> [--target web] [-o <out>]
 ease ast <file.ease> [--json]
 ease tokens <file.ease>
 ease repl
@@ -71,7 +71,7 @@ ease dap
 ease version
 ```
 
-Shorthand: `ease <file.ease>` is equivalent to `ease run <file.ease>`.
+`ease run <file.ease>` is still accepted, though `ease <file.ease>` is the canonical form.
 
 ---
 

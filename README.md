@@ -218,14 +218,17 @@ You do not need frontier-scale models, fine-tuning, or multi-turn repair loops t
 
 ## Compiling Your Own Ease Programs
 
-Download the `ease` standalone binary for Windows or Linux from the [Releases](https://github.com/Akitsutori/ease-lang/releases) page and compile any `.ease` file into a standalone native executable (`--target exe` default, `wasm-exe`, or `bundle`) or a WebAssembly bundle (`--target wasm`).
+Download the `ease` binary for Windows or Linux from the [Releases](https://github.com/Akitsutori/ease-lang/releases) page, run any `.ease` file directly, or build a standalone executable / browser bundle (`--target web`).
 
 ```bash
-# Compile to a standalone executable (default; uses ease.exe on Windows)
+# Run directly (console or window on Windows & Linux)
+ease sample.ease
+
+# Build a standalone executable (uses wazero + WASM internally, falling back to full runtime when needed)
 ease build sample.ease -o sample
 
-# Compile to a browser-ready WebAssembly bundle (index.html, ease_host.js, app.wasm)
-ease build sample.ease --target wasm -o dist
+# Build a browser-ready bundle (index.html, ease_host.js, app.wasm)
+ease build sample.ease --target web -o dist
 ```
 
 You will also find a **VS Code Extension** (`ease-lang-<version>.vsix`) on the releases page providing `ease lsp` (diagnostics, hover, go-to-definition, outline, autocomplete), integrated debugging (`ease dap`), run/test actions, and syntax highlighting — see [`editors/vscode/README.md`](editors/vscode/README.md).

@@ -277,6 +277,12 @@ type Window struct {
 
 // OpenWindow creates and displays a Win32 window with an OpenGL 3.3 Core context.
 func OpenWindow(cfg WindowConfig) *Window {
+	win, _ := OpenWindowErr(cfg)
+	return win
+}
+
+// OpenWindowErr creates and displays a Win32 window with an OpenGL 3.3 Core context.
+func OpenWindowErr(cfg WindowConfig) (*Window, error) {
 	w := max(1, cfg.Width)
 	h := max(1, cfg.Height)
 	title := cfg.Title
@@ -287,7 +293,7 @@ func OpenWindow(cfg WindowConfig) *Window {
 	runtime.LockOSThread()
 	if err := ensureWinClass(); err != nil {
 		runtime.UnlockOSThread()
-		return nil
+		return nil, err
 	}
 
 	rc := rectWin{left: 0, top: 0, right: int32(w), bottom: int32(h)}
@@ -307,7 +313,7 @@ func OpenWindow(cfg WindowConfig) *Window {
 	)
 	if hwnd == 0 {
 		runtime.UnlockOSThread()
-		return nil
+		return nil, errors.New("CreateWindowExW failed")
 	}
 
 	win := &Window{
@@ -331,7 +337,7 @@ func OpenWindow(cfg WindowConfig) *Window {
 	if win.cursorLocked {
 		win.acquireCursorLock()
 	}
-	return win
+	return win, nil
 }
 
 // SetIcons attaches Win32 small/big window icons from decoded images.

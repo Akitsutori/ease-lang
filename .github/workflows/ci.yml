@@ -60,6 +60,77 @@ jobs:
       - name: Run unified CI pipeline
         run: go run ./tools/ci ${{ matrix.race_flag }} ${{ matrix.vscode_flag }} -src-bundle "${{ runner.os == 'Linux' && format('ease_{0}_src.txt', steps.ver.outputs.version) || '' }}" -version "${{ steps.ver.outputs.version }}" -out "${{ matrix.bin }}"
 
+      - name: Linux GUI smoke test (headless error + real Xvfb window)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xvfb x11-utils
+          cat <<'EOF' > /tmp/ease_gui_smoke.ease
+          import screen
+
+          to start _
+            win = screen.Screen with width = 320, height = 200, title = "Mini", fps = 60
+            events = inbox of screen.Event
+            screen:open win events
+            sc = screen.Scene with background = "#ff0000"
+
+            loop
+              st = screen:present win sc
+              if (st.status as text) is "closed"
+                -> stop
+              end
+            end
+
+            close events
+          end
+
+          start 0
+          EOF
+
+          # 1. Without a display, Ease must fail loudly (never silently exit 0).
+          if env -u DISPLAY -u WAYLAND_DISPLAY ./${{ matrix.bin }} /tmp/ease_gui_smoke.ease > /tmp/headless.out 2>&1; then
+            echo "ERROR: ease exited 0 with no display!"
+            cat /tmp/headless.out
+            exit 1
+          fi
+          grep -qiE "DISPLAY|graphical display" /tmp/headless.out
+
+          # 2. Under Xvfb, ease <file.ease> must open a real OpenGL 3.3 window and stay alive.
+          xvfb-run -a -s "-screen 0 640x480x24" bash -c '
+            EASE_DEBUG_GPU=1 ./'"${{ matrix.bin }}"' /tmp/ease_gui_smoke.ease > /tmp/gpu_run.log 2>&1 &
+            PID=$!
+            sleep 1
+            if ! kill -0 "$PID" 2>/dev/null; then
+              echo "ERROR: ease window process exited immediately under Xvfb!"
+              cat /tmp/gpu_run.log
+              exit 1
+            fi
+            cat /tmp/gpu_run.log
+            grep -q "\[ease-gpu\] GLX OpenGL" /tmp/gpu_run.log
+            xwininfo -root -tree | grep -q "Mini"
+            kill "$PID"
+            wait "$PID" || true
+          '
+
+          # 3. Standalone executable from ease build must also open a real OpenGL 3.3 window.
+          ./${{ matrix.bin }} build /tmp/ease_gui_smoke.ease -o /tmp/ease_gui_smoke
+          xvfb-run -a -s "-screen 0 640x480x24" bash -c '
+            EASE_DEBUG_GPU=1 /tmp/ease_gui_smoke > /tmp/gpu_bin.log 2>&1 &
+            PID=$!
+            sleep 1
+            if ! kill -0 "$PID" 2>/dev/null; then
+              echo "ERROR: built standalone executable exited immediately under Xvfb!"
+              cat /tmp/gpu_bin.log
+              exit 1
+            fi
+            cat /tmp/gpu_bin.log
+            grep -q "\[ease-gpu\] GLX OpenGL" /tmp/gpu_bin.log
+            xwininfo -root -tree | grep -q "Mini"
+            kill "$PID"
+            wait "$PID" || true
+          '
+
       - name: Upload built ease binary
         uses: actions/upload-artifact@v4
         with:

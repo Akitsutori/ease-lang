@@ -1,8 +1,12 @@
-//go:build !windows
+//go:build !windows && !linux
 
 package desktop
 
-import "image"
+import (
+	"fmt"
+	"image"
+	"runtime"
+)
 
 // GLRenderer is a stub on non-Windows platforms.
 type GLRenderer struct{}
@@ -46,8 +50,16 @@ func (g *GLRenderer) Close() {}
 // Window is a stub on non-Windows platforms.
 type Window struct{}
 
-// OpenWindow returns nil on non-Windows platforms.
-func OpenWindow(_ WindowConfig) *Window { return nil }
+// OpenWindow returns nil on unsupported desktop platforms.
+func OpenWindow(cfg WindowConfig) *Window {
+	win, _ := OpenWindowErr(cfg)
+	return win
+}
+
+// OpenWindowErr returns a clear error on unsupported desktop platforms.
+func OpenWindowErr(_ WindowConfig) (*Window, error) {
+	return nil, fmt.Errorf("desktop window backend is not available on %s/%s (build for browser with --target web)", runtime.GOOS, runtime.GOARCH)
+}
 
 // SetIcons is a no-op on non-Windows platforms.
 func (w *Window) SetIcons(_ []image.Image) {}

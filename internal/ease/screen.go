@@ -278,7 +278,22 @@ type screenSession struct {
 	stateCh   chan screenFrameState
 	doneCh    chan struct{}
 	exited    chan struct{}
+	openReady chan struct{}
+	openOnce  sync.Once
+	openErr   error
 	closeOnce sync.Once
+}
+
+func (s *screenSession) setOpenResult(err error) {
+	s.openOnce.Do(func() {
+		s.openErr = err
+		close(s.openReady)
+	})
+}
+
+func (s *screenSession) waitOpen() error {
+	<-s.openReady
+	return s.openErr
 }
 
 func renderSessionScene(gl *desktop.GLRenderer, sc screenScene, ovVerts, fontVerts []float32) ([]float32, []float32) {
@@ -302,10 +317,12 @@ func renderSessionScene(gl *desktop.GLRenderer, sc screenScene, ovVerts, fontVer
 func runDesktopSessionLoop(sess *screenSession, cfg screenConfig, events *InboxValue) {
 	defer close(sess.exited)
 	defer func() {
-		_ = recover()
+		if r := recover(); r != nil {
+			sess.setOpenResult(fmt.Errorf("screen session panic: %v", r))
+		}
 	}()
 
-	win := desktop.OpenWindow(desktop.WindowConfig{
+	win, err := desktop.OpenWindowErr(desktop.WindowConfig{
 		Width:        cfg.width,
 		Height:       cfg.height,
 		Title:        cfg.title,
@@ -313,13 +330,18 @@ func runDesktopSessionLoop(sess *screenSession, cfg screenConfig, events *InboxV
 		UnlimitedFPS: cfg.unlimitedFPS,
 		CursorLocked: cfg.cursorLocked,
 	})
-	if win == nil {
+	if err != nil || win == nil {
+		if err == nil {
+			err = fmt.Errorf("failed to open desktop window")
+		}
+		sess.setOpenResult(err)
 		select {
 		case sess.stateCh <- screenFrameState{Status: "closed", Keys: []string{}}:
 		default:
 		}
 		return
 	}
+	sess.setOpenResult(nil)
 	defer win.Close()
 
 	if icons, err := loadWindowIcons(); err == nil {
@@ -381,10 +403,11 @@ func runDesktopSessionLoop(sess *screenSession, cfg screenConfig, events *InboxV
 
 func startScreenSession(cfg screenConfig, events *InboxValue) *screenSession {
 	sess := &screenSession{
-		sceneCh: make(chan screenScene, 1),
-		stateCh: make(chan screenFrameState, 1),
-		doneCh:  make(chan struct{}),
-		exited:  make(chan struct{}),
+		sceneCh:   make(chan screenScene, 1),
+		stateCh:   make(chan screenFrameState, 1),
+		doneCh:    make(chan struct{}),
+		exited:    make(chan struct{}),
+		openReady: make(chan struct{}),
 	}
 	if events != nil {
 		events.AddOnClose(sess.closeAsync)
@@ -723,6 +746,11 @@ func (ev *Evaluator) execScreenOpen(args []Value, line, col int) error {
 	}
 
 	sess := startScreenSession(cfg, events)
+	if err := sess.waitOpen(); err != nil {
+		return newError("RuntimeError", line, col, ev.source,
+			fmt.Sprintf("screen:open failed: %v", err),
+			"Ensure a desktop display is available (DISPLAY/WAYLAND_DISPLAY on Linux) or build for the browser with 'ease build <file.ease> --target web'.")
+	}
 	ev.rt.screenMu.Lock()
 	ev.rt.activeScreen = sess
 	ev.rt.screenMu.Unlock()
@@ -787,12 +815,19 @@ func (ev *Evaluator) execScreenPresent(args []Value, line, col int) (Value, erro
 	cfg := parseScreenConfig(winRec)
 	ev.rt.screenMu.Lock()
 	sess := ev.rt.activeScreen
-	if sess == nil {
-		sess = startScreenSession(cfg, ev.rt.screenEvents)
-		ev.rt.activeScreen = sess
-	}
 	dbg := ev.rt.runDebug
 	ev.rt.screenMu.Unlock()
+	if sess == nil {
+		sess = startScreenSession(cfg, ev.rt.screenEvents)
+		if err := sess.waitOpen(); err != nil {
+			return nil, newError("RuntimeError", line, col, ev.source,
+				fmt.Sprintf("screen:present failed: %v", err),
+				"Ensure a desktop display is available (DISPLAY/WAYLAND_DISPLAY on Linux) or build for the browser with 'ease build <file.ease> --target web'.")
+		}
+		ev.rt.screenMu.Lock()
+		ev.rt.activeScreen = sess
+		ev.rt.screenMu.Unlock()
+	}
 
 	sc := recordToScreenScene(sceneRec)
 	st := sess.present(sc)
@@ -858,16 +893,21 @@ func frameStateToRecordValue(st screenFrameState) *RecordValue {
 	}
 }
 
-func (ev *Evaluator) ensureScreenSession(winRec *RecordValue) *screenSession {
+func (ev *Evaluator) ensureScreenSession(winRec *RecordValue) (*screenSession, error) {
 	cfg := parseScreenConfig(winRec)
 	ev.rt.screenMu.Lock()
 	sess := ev.rt.activeScreen
+	ev.rt.screenMu.Unlock()
 	if sess == nil {
 		sess = startScreenSession(cfg, ev.rt.screenEvents)
+		if err := sess.waitOpen(); err != nil {
+			return nil, err
+		}
+		ev.rt.screenMu.Lock()
 		ev.rt.activeScreen = sess
+		ev.rt.screenMu.Unlock()
 	}
-	ev.rt.screenMu.Unlock()
-	return sess
+	return sess, nil
 }
 
 func (ev *Evaluator) execScreenClear(args []Value, line, col int) error {
@@ -880,7 +920,11 @@ func (ev *Evaluator) execScreenClear(args []Value, line, col int) error {
 		return newError("RuntimeError", line, col, ev.source, "screen:clear requires a text color as second argument", "")
 	}
 	if !ev.headlessScreen {
-		ev.ensureScreenSession(winRec)
+		if _, err := ev.ensureScreenSession(winRec); err != nil {
+			return newError("RuntimeError", line, col, ev.source,
+				fmt.Sprintf("screen:clear failed: %v", err),
+				"Ensure a desktop display is available (DISPLAY/WAYLAND_DISPLAY on Linux) or build for the browser with 'ease build <file.ease> --target web'.")
+		}
 	}
 	ev.rt.screenMu.Lock()
 	ev.rt.pendingScene = screenScene{Background: bgColor}
@@ -895,7 +939,11 @@ func (ev *Evaluator) execScreenDraw(args []Value, line, col int) error {
 		return newError("RuntimeError", line, col, ev.source, "screen:draw requires a screen record as first argument", "")
 	}
 	if !ev.headlessScreen {
-		ev.ensureScreenSession(winRec)
+		if _, err := ev.ensureScreenSession(winRec); err != nil {
+			return newError("RuntimeError", line, col, ev.source,
+				fmt.Sprintf("screen:draw failed: %v", err),
+				"Ensure a desktop display is available (DISPLAY/WAYLAND_DISPLAY on Linux) or build for the browser with 'ease build <file.ease> --target web'.")
+		}
 	}
 	ev.rt.screenMu.Lock()
 	if !ev.rt.hasPendingScene {
@@ -1023,7 +1071,12 @@ func (ev *Evaluator) execScreenShow(args []Value, line, col int) (Value, error) 
 		return frameStateToRecordValue(st), nil
 	}
 
-	sess := ev.ensureScreenSession(winRec)
+	sess, err := ev.ensureScreenSession(winRec)
+	if err != nil {
+		return nil, newError("RuntimeError", line, col, ev.source,
+			fmt.Sprintf("screen:show failed: %v", err),
+			"Ensure a desktop display is available (DISPLAY/WAYLAND_DISPLAY on Linux) or build for the browser with 'ease build <file.ease> --target web'.")
+	}
 	ev.rt.screenMu.Lock()
 	sc := ev.rt.pendingScene
 	if !ev.rt.hasPendingScene {

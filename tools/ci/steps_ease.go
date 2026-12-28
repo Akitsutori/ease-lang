@@ -146,9 +146,9 @@ func (c *ciContext) stepPackagingSmoke() error {
 		"examples/15_image_filters.ease",
 	}
 	for _, wasmEx := range wasmExamples {
-		wasmDir := filepath.Join(tmpDir, strings.TrimSuffix(filepath.Base(wasmEx), ".ease")+"_wasm")
-		fmt.Printf("  -> wasm smoke build: %s\n", wasmEx)
-		if buildErr := runStream(c.easeBin, "build", wasmEx, "--target", "wasm", "-o", wasmDir); buildErr != nil {
+		wasmDir := filepath.Join(tmpDir, strings.TrimSuffix(filepath.Base(wasmEx), ".ease")+"_web")
+		fmt.Printf("  -> web smoke build: %s\n", wasmEx)
+		if buildErr := runStream(c.easeBin, "build", wasmEx, "--target", "web", "-o", wasmDir); buildErr != nil {
 			return buildErr
 		}
 		for _, req := range []string{"index.html", "ease_host.js", "app.wasm"} {
