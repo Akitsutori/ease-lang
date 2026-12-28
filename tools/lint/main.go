@@ -76,6 +76,7 @@ func main() {
 		unusedresult.Analyzer,
 		cogAnalyzer,
 		ifelseAnalyzer,
+		softAnalyzer,
 	)
 
 	multichecker.Main(analyzers...)

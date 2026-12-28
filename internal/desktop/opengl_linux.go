@@ -188,7 +188,7 @@ func goStr(p uintptr) string {
 		return ""
 	}
 	var b []byte
-	for i := uintptr(0); i < 4096; i++ {
+	for i := range uintptr(4096) {
 		ch := *(*byte)(cPtr(p + i))
 		if ch == 0 {
 			break
@@ -630,118 +630,94 @@ type glxWindowBackend struct {
 	wheelY     float64
 }
 
-func openGLXWindow(cfg WindowConfig) (*glxWindowBackend, *linuxGLRenderer, error) {
-	if os.Getenv("DISPLAY") == "" {
-		if wayland := os.Getenv("WAYLAND_DISPLAY"); wayland != "" {
-			return nil, nil, fmt.Errorf("WAYLAND_DISPLAY=%s is set without XWayland DISPLAY", wayland)
-		}
-		return nil, nil, errors.New("DISPLAY is not set")
-	}
+type glxSyms struct {
+	xOpenDisplay             uintptr
+	xDefaultScreen           uintptr
+	xRootWindow              uintptr
+	xCreateColormap          uintptr
+	xCreateWindow            uintptr
+	xStoreName               uintptr
+	xInternAtom              uintptr
+	xSetWMProtocols          uintptr
+	xChangeProperty          uintptr
+	xMapWindow               uintptr
+	xPending                 uintptr
+	xNextEvent               uintptr
+	xFree                    uintptr
+	xDestroyWin              uintptr
+	xFreeColormap            uintptr
+	xCloseDisplay            uintptr
+	xLookupKeysym            uintptr
+	glxChooseFBConfig        uintptr
+	glxGetVisualFromFBConfig uintptr
+	glxGetProcAddrSym        uintptr
+	glxMakeCurrent           uintptr
+	glxSwapBuffers           uintptr
+	glxDestroyContext        uintptr
+	glxCreateNewContext      uintptr
+}
 
+func loadGLXSyms() (glxSyms, error) {
+	var s glxSyms
 	x11Lib, err := purego.Dlopen("libX11.so.6", purego.RTLD_NOW|purego.RTLD_GLOBAL)
 	if err != nil {
-		return nil, nil, fmt.Errorf("dlopen libX11.so.6: %w", err)
+		return s, fmt.Errorf("dlopen libX11.so.6: %w", err)
 	}
 	glLib, err := purego.Dlopen("libGL.so.1", purego.RTLD_NOW|purego.RTLD_GLOBAL)
 	if err != nil {
-		return nil, nil, fmt.Errorf("dlopen libGL.so.1: %w", err)
+		return s, fmt.Errorf("dlopen libGL.so.1: %w", err)
 	}
-
-	sym := func(lib uintptr, name string) (uintptr, error) {
-		addr, e := purego.Dlsym(lib, name)
-		if e != nil || addr == 0 {
-			return 0, fmt.Errorf("dlsym %s: %v", name, e)
+	type entry struct {
+		lib  uintptr
+		name string
+		dst  *uintptr
+		req  bool
+	}
+	entries := []entry{
+		{x11Lib, "XOpenDisplay", &s.xOpenDisplay, true},
+		{x11Lib, "XDefaultScreen", &s.xDefaultScreen, true},
+		{x11Lib, "XRootWindow", &s.xRootWindow, true},
+		{x11Lib, "XCreateColormap", &s.xCreateColormap, true},
+		{x11Lib, "XCreateWindow", &s.xCreateWindow, true},
+		{x11Lib, "XStoreName", &s.xStoreName, false},
+		{x11Lib, "XInternAtom", &s.xInternAtom, true},
+		{x11Lib, "XSetWMProtocols", &s.xSetWMProtocols, false},
+		{x11Lib, "XChangeProperty", &s.xChangeProperty, false},
+		{x11Lib, "XMapWindow", &s.xMapWindow, true},
+		{x11Lib, "XPending", &s.xPending, true},
+		{x11Lib, "XNextEvent", &s.xNextEvent, true},
+		{x11Lib, "XFree", &s.xFree, true},
+		{x11Lib, "XDestroyWindow", &s.xDestroyWin, false},
+		{x11Lib, "XFreeColormap", &s.xFreeColormap, false},
+		{x11Lib, "XCloseDisplay", &s.xCloseDisplay, false},
+		{x11Lib, "XLookupKeysym", &s.xLookupKeysym, false},
+		{glLib, "glXChooseFBConfig", &s.glxChooseFBConfig, true},
+		{glLib, "glXGetVisualFromFBConfig", &s.glxGetVisualFromFBConfig, true},
+		{glLib, "glXMakeCurrent", &s.glxMakeCurrent, true},
+		{glLib, "glXSwapBuffers", &s.glxSwapBuffers, true},
+		{glLib, "glXDestroyContext", &s.glxDestroyContext, false},
+		{glLib, "glXCreateNewContext", &s.glxCreateNewContext, false},
+	}
+	for _, e := range entries {
+		addr, symErr := purego.Dlsym(e.lib, e.name)
+		if (symErr != nil || addr == 0) && e.req {
+			return s, fmt.Errorf("dlsym %s: %v", e.name, symErr)
 		}
-		return addr, nil
+		*e.dst = addr
 	}
-
-	xOpenDisplay, err := sym(x11Lib, "XOpenDisplay")
-	if err != nil {
-		return nil, nil, err
-	}
-	xDefaultScreen, err := sym(x11Lib, "XDefaultScreen")
-	if err != nil {
-		return nil, nil, err
-	}
-	xRootWindow, err := sym(x11Lib, "XRootWindow")
-	if err != nil {
-		return nil, nil, err
-	}
-	xCreateColormap, err := sym(x11Lib, "XCreateColormap")
-	if err != nil {
-		return nil, nil, err
-	}
-	xCreateWindow, err := sym(x11Lib, "XCreateWindow")
-	if err != nil {
-		return nil, nil, err
-	}
-	xStoreName, _ := sym(x11Lib, "XStoreName")
-	xInternAtom, err := sym(x11Lib, "XInternAtom")
-	if err != nil {
-		return nil, nil, err
-	}
-	xSetWMProtocols, _ := sym(x11Lib, "XSetWMProtocols")
-	xChangeProperty, _ := sym(x11Lib, "XChangeProperty")
-	xMapWindow, err := sym(x11Lib, "XMapWindow")
-	if err != nil {
-		return nil, nil, err
-	}
-	xPending, err := sym(x11Lib, "XPending")
-	if err != nil {
-		return nil, nil, err
-	}
-	xNextEvent, err := sym(x11Lib, "XNextEvent")
-	if err != nil {
-		return nil, nil, err
-	}
-	xFree, err := sym(x11Lib, "XFree")
-	if err != nil {
-		return nil, nil, err
-	}
-	xDestroyWin, _ := sym(x11Lib, "XDestroyWindow")
-	xFreeColormap, _ := sym(x11Lib, "XFreeColormap")
-	xCloseDisplay, _ := sym(x11Lib, "XCloseDisplay")
-	xLookupKeysym, _ := sym(x11Lib, "XLookupKeysym")
-
-	glxChooseFBConfig, err := sym(glLib, "glXChooseFBConfig")
-	if err != nil {
-		return nil, nil, err
-	}
-	glxGetVisualFromFBConfig, err := sym(glLib, "glXGetVisualFromFBConfig")
-	if err != nil {
-		return nil, nil, err
-	}
-	glxGetProcAddrSym, err := sym(glLib, "glXGetProcAddressARB")
-	if err != nil {
-		glxGetProcAddrSym, err = sym(glLib, "glXGetProcAddress")
-		if err != nil {
-			return nil, nil, err
+	addr, symErr := purego.Dlsym(glLib, "glXGetProcAddressARB")
+	if symErr != nil || addr == 0 {
+		addr, symErr = purego.Dlsym(glLib, "glXGetProcAddress")
+		if symErr != nil || addr == 0 {
+			return s, fmt.Errorf("dlsym glXGetProcAddress: %v", symErr)
 		}
 	}
-	glxMakeCurrent, err := sym(glLib, "glXMakeCurrent")
-	if err != nil {
-		return nil, nil, err
-	}
-	glxSwapBuffers, err := sym(glLib, "glXSwapBuffers")
-	if err != nil {
-		return nil, nil, err
-	}
-	glxDestroyContext, _ := sym(glLib, "glXDestroyContext")
-	glxCreateNewContext, _ := sym(glLib, "glXCreateNewContext")
+	s.glxGetProcAddrSym = addr
+	return s, nil
+}
 
-	getProcAddr := func(name string) uintptr {
-		addr, _, _ := purego.SyscallN(glxGetProcAddrSym, uintptr(unsafe.Pointer(cStr(name))))
-		return addr
-	}
-
-	dpy, _, _ := purego.SyscallN(xOpenDisplay, 0)
-	if dpy == 0 {
-		return nil, nil, fmt.Errorf("XOpenDisplay(%q) failed", os.Getenv("DISPLAY"))
-	}
-	screen, _, _ := purego.SyscallN(xDefaultScreen, dpy)
-	root, _, _ := purego.SyscallN(xRootWindow, dpy, screen)
-
-	chooseFB := func(samples int32) (uintptr, int32) {
+func chooseGLXFBConfig(s glxSyms, dpy, screen uintptr) (fbc uintptr, msaa bool, err error) {
+	pick := func(samples int32) (uintptr, int32) {
 		attribs := []int32{
 			glxXRenderable, 1,
 			glxDrawableType, glxWindowBit,
@@ -759,115 +735,135 @@ func openGLXWindow(cfg WindowConfig) (*glxWindowBackend, *linuxGLRenderer, error
 		}
 		attribs = append(attribs, 0)
 		var count int32
-		fbcs, _, _ := purego.SyscallN(glxChooseFBConfig, dpy, screen, uintptr(unsafe.Pointer(&attribs[0])), uintptr(unsafe.Pointer(&count)))
+		fbcs, _, _ := purego.SyscallN(s.glxChooseFBConfig, dpy, screen, uintptr(unsafe.Pointer(&attribs[0])), uintptr(unsafe.Pointer(&count)))
 		return fbcs, count
 	}
-
-	msaa := true
-	fbcs, count := chooseFB(4)
+	msaa = true
+	fbcs, count := pick(4)
 	if fbcs == 0 || count <= 0 {
 		msaa = false
-		fbcs, count = chooseFB(0)
+		fbcs, count = pick(0)
 		if fbcs == 0 || count <= 0 {
-			_, _, _ = purego.SyscallN(xCloseDisplay, dpy)
-			return nil, nil, errors.New("glXChooseFBConfig found no matching RGBA double-buffered visual")
+			return 0, false, errors.New("glXChooseFBConfig found no matching RGBA double-buffered visual")
 		}
 	}
-	fbc := *(*uintptr)(cPtr(fbcs))
-	_, _, _ = purego.SyscallN(xFree, fbcs)
+	fbc = *(*uintptr)(cPtr(fbcs))
+	_, _, _ = purego.SyscallN(s.xFree, fbcs)
+	return fbc, msaa, nil
+}
 
-	viPtr, _, _ := purego.SyscallN(glxGetVisualFromFBConfig, dpy, fbc)
+func setX11WindowMeta(s glxSyms, dpy, win uintptr, title string) uintptr {
+	if s.xStoreName != 0 {
+		_, _, _ = purego.SyscallN(s.xStoreName, dpy, win, uintptr(unsafe.Pointer(cStr(title))))
+	}
+	if s.xChangeProperty != 0 {
+		netWMName, _, _ := purego.SyscallN(s.xInternAtom, dpy, uintptr(unsafe.Pointer(cStr("_NET_WM_NAME"))), 0)
+		utf8Str, _, _ := purego.SyscallN(s.xInternAtom, dpy, uintptr(unsafe.Pointer(cStr("UTF8_STRING"))), 0)
+		if netWMName != 0 && utf8Str != 0 {
+			tb := []byte(title)
+			_, _, _ = purego.SyscallN(s.xChangeProperty, dpy, win, netWMName, utf8Str, 8, xlibPropModeReplace, uintptr(unsafe.Pointer(&tb[0])), uintptr(len(tb)))
+		}
+	}
+	wmDelete, _, _ := purego.SyscallN(s.xInternAtom, dpy, uintptr(unsafe.Pointer(cStr("WM_DELETE_WINDOW"))), 0)
+	if s.xSetWMProtocols != 0 && wmDelete != 0 {
+		_, _, _ = purego.SyscallN(s.xSetWMProtocols, dpy, win, uintptr(unsafe.Pointer(&wmDelete)), 1)
+	}
+	return wmDelete
+}
+
+func createGLXContext(s glxSyms, dpy, fbc uintptr, getProcAddr func(string) uintptr) uintptr {
+	var ctx uintptr
+	if createCtxARB := getProcAddr("glXCreateContextAttribsARB"); createCtxARB != 0 {
+		ctxAttribs := []int32{glxContextMajor, 3, glxContextMinor, 3, glxContextProfile, glxCoreProfileBit, 0}
+		ctx, _, _ = purego.SyscallN(createCtxARB, dpy, fbc, 0, 1, uintptr(unsafe.Pointer(&ctxAttribs[0])))
+	}
+	if ctx == 0 && s.glxCreateNewContext != 0 {
+		ctx, _, _ = purego.SyscallN(s.glxCreateNewContext, dpy, fbc, glxRGBABit, 0, 1)
+	}
+	return ctx
+}
+
+func openGLXWindow(cfg WindowConfig) (*glxWindowBackend, *linuxGLRenderer, error) {
+	if os.Getenv("DISPLAY") == "" {
+		if wayland := os.Getenv("WAYLAND_DISPLAY"); wayland != "" {
+			return nil, nil, fmt.Errorf("WAYLAND_DISPLAY=%s is set without XWayland DISPLAY", wayland)
+		}
+		return nil, nil, errors.New("DISPLAY is not set")
+	}
+
+	s, err := loadGLXSyms()
+	if err != nil {
+		return nil, nil, err
+	}
+	getProcAddr := func(name string) uintptr {
+		addr, _, _ := purego.SyscallN(s.glxGetProcAddrSym, uintptr(unsafe.Pointer(cStr(name))))
+		return addr
+	}
+
+	dpy, _, _ := purego.SyscallN(s.xOpenDisplay, 0)
+	if dpy == 0 {
+		return nil, nil, fmt.Errorf("XOpenDisplay(%q) failed", os.Getenv("DISPLAY"))
+	}
+	screen, _, _ := purego.SyscallN(s.xDefaultScreen, dpy)
+	root, _, _ := purego.SyscallN(s.xRootWindow, dpy, screen)
+
+	fbc, msaa, err := chooseGLXFBConfig(s, dpy, screen)
+	if err != nil {
+		_, _, _ = purego.SyscallN(s.xCloseDisplay, dpy)
+		return nil, nil, err
+	}
+	viPtr, _, _ := purego.SyscallN(s.glxGetVisualFromFBConfig, dpy, fbc)
 	if viPtr == 0 {
-		_, _, _ = purego.SyscallN(xCloseDisplay, dpy)
+		_, _, _ = purego.SyscallN(s.xCloseDisplay, dpy)
 		return nil, nil, errors.New("glXGetVisualFromFBConfig returned nil")
 	}
 	vi := *(*xVisualInfo)(cPtr(viPtr))
 
-	cmap, _, _ := purego.SyscallN(xCreateColormap, dpy, root, vi.visual, xlibAllocNone)
-	swa := xSetWindowAttributes{
-		borderPixel: 0,
-		colormap:    cmap,
-		eventMask:   xlibEventMaskDefault,
-	}
-
-	w := max(1, cfg.Width)
-	h := max(1, cfg.Height)
+	cmap, _, _ := purego.SyscallN(s.xCreateColormap, dpy, root, vi.visual, xlibAllocNone)
+	swa := xSetWindowAttributes{borderPixel: 0, colormap: cmap, eventMask: xlibEventMaskDefault}
+	w, h := max(1, cfg.Width), max(1, cfg.Height)
 	title := cfg.Title
 	if title == "" {
 		title = "Ease Window"
 	}
 
 	win, _, _ := purego.SyscallN(
-		xCreateWindow,
-		dpy, root,
-		0, 0, uintptr(w), uintptr(h),
-		0, uintptr(vi.depth),
-		xlibInputOutput,
-		vi.visual,
-		xlibCWBorderPixel|xlibCWColormap|xlibCWEventMask,
-		uintptr(unsafe.Pointer(&swa)),
+		s.xCreateWindow, dpy, root, 0, 0, uintptr(w), uintptr(h),
+		0, uintptr(vi.depth), xlibInputOutput, vi.visual,
+		xlibCWBorderPixel|xlibCWColormap|xlibCWEventMask, uintptr(unsafe.Pointer(&swa)),
 	)
-	_, _, _ = purego.SyscallN(xFree, viPtr)
+	_, _, _ = purego.SyscallN(s.xFree, viPtr)
+	cleanup := func() {
+		if win != 0 {
+			_, _, _ = purego.SyscallN(s.xDestroyWin, dpy, win)
+		}
+		_, _, _ = purego.SyscallN(s.xFreeColormap, dpy, cmap)
+		_, _, _ = purego.SyscallN(s.xCloseDisplay, dpy)
+	}
 	if win == 0 {
-		_, _, _ = purego.SyscallN(xFreeColormap, dpy, cmap)
-		_, _, _ = purego.SyscallN(xCloseDisplay, dpy)
+		cleanup()
 		return nil, nil, errors.New("XCreateWindow failed")
 	}
 
-	if xStoreName != 0 {
-		_, _, _ = purego.SyscallN(xStoreName, dpy, win, uintptr(unsafe.Pointer(cStr(title))))
-	}
-	if xChangeProperty != 0 {
-		netWMName, _, _ := purego.SyscallN(xInternAtom, dpy, uintptr(unsafe.Pointer(cStr("_NET_WM_NAME"))), 0)
-		utf8Str, _, _ := purego.SyscallN(xInternAtom, dpy, uintptr(unsafe.Pointer(cStr("UTF8_STRING"))), 0)
-		if netWMName != 0 && utf8Str != 0 {
-			tb := []byte(title)
-			_, _, _ = purego.SyscallN(xChangeProperty, dpy, win, netWMName, utf8Str, 8, xlibPropModeReplace, uintptr(unsafe.Pointer(&tb[0])), uintptr(len(tb)))
-		}
-	}
-	wmDelete, _, _ := purego.SyscallN(xInternAtom, dpy, uintptr(unsafe.Pointer(cStr("WM_DELETE_WINDOW"))), 0)
-	if xSetWMProtocols != 0 && wmDelete != 0 {
-		_, _, _ = purego.SyscallN(xSetWMProtocols, dpy, win, uintptr(unsafe.Pointer(&wmDelete)), 1)
-	}
+	wmDelete := setX11WindowMeta(s, dpy, win, title)
+	_, _, _ = purego.SyscallN(s.xMapWindow, dpy, win)
 
-	_, _, _ = purego.SyscallN(xMapWindow, dpy, win)
-
-	var ctx uintptr
-	if createCtxARB := getProcAddr("glXCreateContextAttribsARB"); createCtxARB != 0 {
-		ctxAttribs := []int32{
-			glxContextMajor, 3,
-			glxContextMinor, 3,
-			glxContextProfile, glxCoreProfileBit,
-			0,
-		}
-		ctx, _, _ = purego.SyscallN(createCtxARB, dpy, fbc, 0, 1, uintptr(unsafe.Pointer(&ctxAttribs[0])))
-	}
-	if ctx == 0 && glxCreateNewContext != 0 {
-		ctx, _, _ = purego.SyscallN(glxCreateNewContext, dpy, fbc, glxRGBABit, 0, 1)
-	}
+	ctx := createGLXContext(s, dpy, fbc, getProcAddr)
 	if ctx == 0 {
-		_, _, _ = purego.SyscallN(xDestroyWin, dpy, win)
-		_, _, _ = purego.SyscallN(xFreeColormap, dpy, cmap)
-		_, _, _ = purego.SyscallN(xCloseDisplay, dpy)
+		cleanup()
 		return nil, nil, errors.New("failed to create OpenGL 3.3 Core GLX context")
 	}
-
-	ok, _, _ := purego.SyscallN(glxMakeCurrent, dpy, win, ctx)
-	if ok == 0 {
-		_, _, _ = purego.SyscallN(glxDestroyContext, dpy, ctx)
-		_, _, _ = purego.SyscallN(xDestroyWin, dpy, win)
-		_, _, _ = purego.SyscallN(xFreeColormap, dpy, cmap)
-		_, _, _ = purego.SyscallN(xCloseDisplay, dpy)
+	if ok, _, _ := purego.SyscallN(s.glxMakeCurrent, dpy, win, ctx); ok == 0 {
+		_, _, _ = purego.SyscallN(s.glxDestroyContext, dpy, ctx)
+		cleanup()
 		return nil, nil, errors.New("glXMakeCurrent failed")
 	}
 
 	procs, err := loadLinuxGLProcs(getProcAddr)
 	if err != nil {
-		_, _, _ = purego.SyscallN(glxMakeCurrent, dpy, 0, 0)
-		_, _, _ = purego.SyscallN(glxDestroyContext, dpy, ctx)
-		_, _, _ = purego.SyscallN(xDestroyWin, dpy, win)
-		_, _, _ = purego.SyscallN(xFreeColormap, dpy, cmap)
-		_, _, _ = purego.SyscallN(xCloseDisplay, dpy)
+		_, _, _ = purego.SyscallN(s.glxMakeCurrent, dpy, 0, 0)
+		_, _, _ = purego.SyscallN(s.glxDestroyContext, dpy, ctx)
+		cleanup()
 		return nil, nil, err
 	}
 
@@ -877,9 +873,9 @@ func openGLXWindow(cfg WindowConfig) (*glxWindowBackend, *linuxGLRenderer, error
 		dpy:      dpy,
 		win:      win,
 		ctx:      ctx,
-		glxSwap:  glxSwapBuffers,
-		glxMake:  glxMakeCurrent,
-		glxDest:  glxDestroyContext,
+		glxSwap:  s.glxSwapBuffers,
+		glxMake:  s.glxMakeCurrent,
+		glxDest:  s.glxDestroyContext,
 		p:        procs,
 		width:    w,
 		height:   h,
@@ -889,9 +885,7 @@ func openGLXWindow(cfg WindowConfig) (*glxWindowBackend, *linuxGLRenderer, error
 	}
 	if !gl.initPipelines() {
 		gl.Close()
-		_, _, _ = purego.SyscallN(xDestroyWin, dpy, win)
-		_, _, _ = purego.SyscallN(xFreeColormap, dpy, cmap)
-		_, _, _ = purego.SyscallN(xCloseDisplay, dpy)
+		cleanup()
 		return nil, nil, errors.New("failed to compile OpenGL 3.3 Core shaders")
 	}
 	if os.Getenv("EASE_DEBUG_GPU") == "1" {
@@ -903,56 +897,17 @@ func openGLXWindow(cfg WindowConfig) (*glxWindowBackend, *linuxGLRenderer, error
 		win:            win,
 		colormap:       cmap,
 		wmDeleteWindow: wmDelete,
-		xFree:          xFree,
-		xPending:       xPending,
-		xNextEvent:     xNextEvent,
-		xDestroyWin:    xDestroyWin,
-		xFreeColormap:  xFreeColormap,
-		xCloseDisplay:  xCloseDisplay,
-		xLookupKeysym:  xLookupKeysym,
+		xFree:          s.xFree,
+		xPending:       s.xPending,
+		xNextEvent:     s.xNextEvent,
+		xDestroyWin:    s.xDestroyWin,
+		xFreeColormap:  s.xFreeColormap,
+		xCloseDisplay:  s.xCloseDisplay,
+		xLookupKeysym:  s.xLookupKeysym,
 		gl:             gl,
 		heldKeys:       make(map[string]struct{}),
 	}
 	return be, gl, nil
-}
-
-func mapX11Keysym(sym uintptr) string {
-	switch sym {
-	case 0xff51:
-		return "left"
-	case 0xff52:
-		return "up"
-	case 0xff53:
-		return "right"
-	case 0xff54:
-		return "down"
-	case 0x0020:
-		return "space"
-	case 0xff0d:
-		return "enter"
-	case 0xff1b:
-		return "escape"
-	case 0xff08:
-		return "backspace"
-	case 0xff09:
-		return "tab"
-	case 0xffe1, 0xffe2:
-		return "shift"
-	case 0xffe3, 0xffe4:
-		return "ctrl"
-	case 0xffe9, 0xffea:
-		return "alt"
-	}
-	if sym >= 'a' && sym <= 'z' {
-		return string(rune(sym))
-	}
-	if sym >= 'A' && sym <= 'Z' {
-		return string(rune(sym - 'A' + 'a'))
-	}
-	if sym >= '0' && sym <= '9' {
-		return string(rune(sym))
-	}
-	return ""
 }
 
 func (b *glxWindowBackend) addHeldKey(k string) {

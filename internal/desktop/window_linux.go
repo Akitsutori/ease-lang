@@ -14,8 +14,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"strconv"
-	"strings"
 	"sync"
 	"time"
 )
@@ -59,42 +57,11 @@ const (
 	x11ClassInputOut = 1
 )
 
-func x11Pad(n int) int {
-	return (4 - (n % 4)) % 4
-}
-
 func x11WriteString(buf *bytes.Buffer, s string) {
 	buf.WriteString(s)
 	for range x11Pad(len(s)) {
 		buf.WriteByte(0)
 	}
-}
-
-func parseDisplayAddr(display string) (network, address string, displayNum string, err error) {
-	if display == "" {
-		return "", "", "", errors.New("DISPLAY is not set")
-	}
-	if strings.HasPrefix(display, "/") {
-		return "unix", display, "0", nil
-	}
-	colon := strings.LastIndex(display, ":")
-	if colon < 0 {
-		return "", "", "", fmt.Errorf("invalid DISPLAY %q", display)
-	}
-	host := display[:colon]
-	rest := display[colon+1:]
-	if dot := strings.IndexByte(rest, '.'); dot >= 0 {
-		rest = rest[:dot]
-	}
-	num, err := strconv.Atoi(rest)
-	if err != nil || num < 0 {
-		return "", "", "", fmt.Errorf("invalid DISPLAY number in %q", display)
-	}
-	numStr := strconv.Itoa(num)
-	if host == "" || host == "unix" {
-		return "unix", "/tmp/.X11-unix/X" + numStr, numStr, nil
-	}
-	return "tcp", net.JoinHostPort(host, strconv.Itoa(6000+num)), numStr, nil
 }
 
 func readXAuthority(displayNum string) (proto, cookie []byte) {
@@ -194,65 +161,37 @@ func dialX11() (*x11Conn, error) {
 	for range x11Pad(len(authData)) {
 		hs.WriteByte(0)
 	}
-	if _, err := conn.Write(hs.Bytes()); err != nil {
+	if _, err = conn.Write(hs.Bytes()); err != nil {
 		_ = conn.Close()
 		return nil, fmt.Errorf("X11 handshake write failed: %w", err)
 	}
 
 	var hdr [8]byte
-	if _, err := io.ReadFull(conn, hdr[:]); err != nil {
+	if _, err = io.ReadFull(conn, hdr[:]); err != nil {
 		_ = conn.Close()
 		return nil, fmt.Errorf("X11 handshake read failed: %w", err)
 	}
 	addLen := int(binary.LittleEndian.Uint16(hdr[6:8])) * 4
 	body := make([]byte, addLen)
-	if _, err := io.ReadFull(conn, body); err != nil {
+	if _, err = io.ReadFull(conn, body); err != nil {
 		_ = conn.Close()
 		return nil, fmt.Errorf("X11 handshake body failed: %w", err)
 	}
-	if hdr[0] != 1 {
+	info, err := parseX11Handshake(hdr, body)
+	if err != nil {
 		_ = conn.Close()
-		reasonLen := int(hdr[1])
-		if reasonLen > len(body) {
-			reasonLen = len(body)
-		}
-		return nil, fmt.Errorf("X11 connection refused: %s", string(body[:reasonLen]))
+		return nil, err
 	}
-	if len(body) < 32 {
-		_ = conn.Close()
-		return nil, errors.New("X11 handshake response truncated")
-	}
-
-	ridBase := binary.LittleEndian.Uint32(body[4:8])
-	ridMask := binary.LittleEndian.Uint32(body[8:12])
-	maxReq := int(binary.LittleEndian.Uint16(body[18:20])) * 4
-	if maxReq <= 0 {
-		maxReq = 65536
-	}
-	vendorLen := int(binary.LittleEndian.Uint16(body[16:18]))
-	numFormats := int(body[21])
-	minKeycode := body[26]
-	maxKeycode := body[27]
-
-	screenOff := 32 + vendorLen + x11Pad(vendorLen) + numFormats*8
-	if len(body) < screenOff+40 {
-		_ = conn.Close()
-		return nil, errors.New("X11 screen info truncated")
-	}
-	root := binary.LittleEndian.Uint32(body[screenOff : screenOff+4])
-	rootVisual := binary.LittleEndian.Uint32(body[screenOff+32 : screenOff+36])
-	rootDepth := body[screenOff+38]
-
 	xc := &x11Conn{
 		conn:        conn,
-		ridBase:     ridBase,
-		ridMask:     ridMask,
-		root:        root,
-		rootVisual:  rootVisual,
-		rootDepth:   rootDepth,
-		maxReqBytes: maxReq,
-		minKeycode:  minKeycode,
-		maxKeycode:  maxKeycode,
+		ridBase:     info.ridBase,
+		ridMask:     info.ridMask,
+		root:        info.root,
+		rootVisual:  info.rootVisual,
+		rootDepth:   info.rootDepth,
+		maxReqBytes: info.maxReqBytes,
+		minKeycode:  info.minKeycode,
+		maxKeycode:  info.maxKeycode,
 	}
 	xc.loadKeyboardMapping()
 	return xc, nil
@@ -497,14 +436,8 @@ func (x *x11Conn) putImageBGRA(wid, gc uint32, w, h int, bgrx []byte) error {
 		return nil
 	}
 	rowBytes := w * 4
-	maxPayload := x.maxReqBytes - 64
-	if maxPayload < rowBytes {
-		maxPayload = rowBytes
-	}
-	rowsPerChunk := maxPayload / rowBytes
-	if rowsPerChunk < 1 {
-		rowsPerChunk = 1
-	}
+	maxPayload := max(x.maxReqBytes-64, rowBytes)
+	rowsPerChunk := max(maxPayload/rowBytes, 1)
 	for y := 0; y < h; y += rowsPerChunk {
 		ch := rowsPerChunk
 		if y+ch > h {
