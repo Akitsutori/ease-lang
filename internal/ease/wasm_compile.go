@@ -356,7 +356,6 @@ func (wc *wasmCompiler) compile() error {
 	wc.collectDecls()
 	wc.rt.emitAllBodies()
 	wc.emitPresentSceneHelper()
-	wc.emitRasterMeshHelper()
 	wc.emitRenderWorldHelper()
 
 	if err := wc.compileFunctions(); err != nil {
@@ -384,7 +383,7 @@ func isWasmBuiltinHandledStdFunc(modName, fnName string) bool {
 	case "text":
 		return fnName == "detect" || fnName == "decode" || fnName == "recover" || fnName == "extract"
 	case "screen":
-		return fnName == "open" || fnName == "present" || fnName == "clear" || fnName == "draw" || fnName == "blit" || fnName == "raster" || fnName == "render" || fnName == "show" || fnName == "aim" || fnName == "project" || fnName == "box" || fnName == "sphere" || fnName == "cylinder" || fnName == "capsule"
+		return fnName == "open" || fnName == "present" || fnName == "clear" || fnName == "draw" || fnName == "blit" || fnName == "texture" || fnName == "render" || fnName == "show" || fnName == "aim" || fnName == "project" || fnName == "box" || fnName == "sphere" || fnName == "cylinder" || fnName == "capsule"
 	case "random":
 		return fnName == "roll" || fnName == "pick" || fnName == "shuffle"
 	case "synth":

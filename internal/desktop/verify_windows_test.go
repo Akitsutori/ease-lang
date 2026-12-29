@@ -101,25 +101,24 @@ func TestDesktopLiveGPUReadbackAndTelemetry(t *testing.T) {
 		t.Fatalf("expected both bright (%d) and anti-aliased (%d) font pixels", bright, aa)
 	}
 
-	// 4. 3D Z-buffered occlusion (near red triangle occludes far blue triangle)
+	// 4. 3D World3D Z-buffered occlusion (near red box occludes far blue box)
 	g.Clear(RGBA{0, 0, 0, 255})
-	tris := []Mesh3DTri{
-		{
-			A: Vec3{-4, -4, 5}, B: Vec3{4, -4, 5}, C: Vec3{0, 4, 5},
-			Color: RGBA{0, 60, 255, 255},
-		},
-		{
-			A: Vec3{-4, -4, 2}, B: Vec3{4, -4, 2}, C: Vec3{0, 4, 2},
-			Color: RGBA{255, 30, 30, 255},
+	wOcc := &World3D{
+		Cam: Camera3D{Pos: Vec3{0, 0, 0}, FOVDeg: 70},
+		Sun: Sun3D{Dir: Vec3{0, 0, 1}, Color: RGBA{255, 255, 255, 255}, Intensity: 1.2, Shadows: 0},
+		Env: Environment3D{Sky: RGBA{30, 30, 30, 255}, Horizon: RGBA{10, 10, 10, 255}, Ambient: 0.4, Fog: 0, Bloom: 0, Exposure: 1, Tonemap: 1},
+		Props: []Prop3D{
+			{MeshKind: WorldPrimBox, MeshSize: Vec3{6, 6, 0.5}, Pos: Vec3{0, 0, 5}, Scale: Vec3{1, 1, 1}, Material: Material3D{Color: RGBA{0, 60, 255, 255}, Roughness: 0.7, Opacity: 1}},
+			{MeshKind: WorldPrimBox, MeshSize: Vec3{6, 6, 0.5}, Pos: Vec3{0, 0, 2}, Scale: Vec3{1, 1, 1}, Material: Material3D{Color: RGBA{255, 30, 30, 255}, Roughness: 0.7, Opacity: 1}},
 		},
 	}
-	g.RasterTriangles(tris, nil, Camera3D{Pos: Vec3{0, 0, 0}, FOVDeg: 70})
+	g.RenderWorld(wOcc)
 	px, glErr = g.ReadPixelsRGBA(32, 32, 1, 1)
 	if glErr != 0 {
-		t.Fatalf("glGetError after 3D RasterTriangles: %#x", glErr)
+		t.Fatalf("glGetError after 3D RenderWorld: %#x", glErr)
 	}
 	if px[0] <= px[2] {
-		t.Fatalf("expected near red triangle to occlude far blue triangle, got %v", px)
+		t.Fatalf("expected near red box to occlude far blue box, got %v", px)
 	}
 
 	// 5. BlitRGBA readback
@@ -296,6 +295,199 @@ func TestDesktopLiveGPUWorld3D(t *testing.T) {
 	}
 	if len(distinctGrid) < 2 {
 		t.Fatalf("expected grid floor to produce >=2 distinct lit colors, got %d", len(distinctGrid))
+	}
+}
+
+func TestDesktopLiveGPUShadowAndBloom(t *testing.T) {
+	if os.Getenv("EASE_TEST_GL") != "1" {
+		t.Skip("set EASE_TEST_GL=1 to run live Windows OpenGL 3.3 Core GPU verification")
+	}
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+
+	if err := ensureWinClass(); err != nil {
+		t.Fatalf("ensureWinClass failed: %v", err)
+	}
+	hInst, _, _ := procGetModuleHandleW.Call(0)
+	hwnd, _, _ := procCreateWindowExW.Call(
+		0, winClassAtom, uintptr(unsafe.Pointer(utf16Ptr("EaseDesktopPhase3Verify"))),
+		wsOverlapped, 0, 0, 192, 192, 0, 0, hInst, 0,
+	)
+	if hwnd == 0 {
+		t.Fatal("CreateWindowExW failed")
+	}
+	defer func() { _, _, _ = procDestroyWindow.Call(hwnd) }()
+
+	g := NewGLRenderer(hwnd, 128, 128)
+	if g == nil {
+		t.Fatal("NewGLRenderer returned nil")
+	}
+	defer g.Close()
+
+	// 1. Directional Shadow Map verification: floor beneath floating box is darker with Shadows=1 vs Shadows=0.
+	buildShadowWorld := func(shadows uint8) *World3D {
+		return &World3D{
+			Cam: Camera3D{Pos: Vec3{0, 6, -6}, Pitch: -0.78, FOVDeg: 65},
+			Sun: Sun3D{Dir: Vec3{0, -1, 0.05}, Color: RGBA{255, 255, 255, 255}, Intensity: 2.0, Shadows: shadows},
+			Env: Environment3D{Sky: RGBA{30, 35, 45, 255}, Horizon: RGBA{10, 12, 18, 255}, Ambient: 0.15, Fog: 0.0, Bloom: 0.0, Exposure: 1.0, Tonemap: 1},
+			Props: []Prop3D{
+				{
+					MeshKind: WorldPrimBox,
+					MeshSize: Vec3{24, 0.5, 24},
+					Pos:      Vec3{0, -0.25, 0},
+					Scale:    Vec3{1, 1, 1},
+					Material: Material3D{Color: RGBA{200, 200, 200, 255}, Roughness: 0.8, Opacity: 1.0},
+				},
+				{
+					MeshKind: WorldPrimBox,
+					MeshSize: Vec3{3, 0.5, 3},
+					Pos:      Vec3{0, 3.0, 0},
+					Scale:    Vec3{1, 1, 1},
+					Material: Material3D{Color: RGBA{80, 80, 90, 255}, Roughness: 0.8, Opacity: 1.0},
+				},
+			},
+		}
+	}
+	avgRegion := func(px []byte) float64 {
+		sum := 0.0
+		n := 0
+		for i := 0; i < len(px); i += 4 {
+			sum += float64(px[i]) + float64(px[i+1]) + float64(px[i+2])
+			n += 3
+		}
+		return sum / float64(max(1, n))
+	}
+
+	g.Clear(RGBA{0, 0, 0, 255})
+	g.RenderWorld(buildShadowWorld(0))
+	g.FlushAndSwap()
+	unshadowed, err0 := g.ReadPixelsRGBA(56, 48, 16, 16)
+	if err0 != 0 {
+		t.Fatalf("glGetError shadow=none: %#x", err0)
+	}
+
+	g.Clear(RGBA{0, 0, 0, 255})
+	g.RenderWorld(buildShadowWorld(1))
+	g.FlushAndSwap()
+	shadowed, err1 := g.ReadPixelsRGBA(56, 48, 16, 16)
+	if err1 != 0 {
+		t.Fatalf("glGetError shadow=soft: %#x", err1)
+	}
+
+	lumNoSh := avgRegion(unshadowed)
+	lumSh := avgRegion(shadowed)
+	if lumSh >= lumNoSh-10 {
+		t.Fatalf("expected floor beneath floating box to be darker with shadows=soft: none=%.2f soft=%.2f", lumNoSh, lumSh)
+	}
+
+	// 2. HDR Bloom verification: pixels ~4 px outside a bright glowing pillar are brighter with Bloom=0.8 vs Bloom=0.
+	buildBloomWorld := func(bloom float64) *World3D {
+		return &World3D{
+			Cam: Camera3D{Pos: Vec3{0, 0, -8}, FOVDeg: 60},
+			Sun: Sun3D{Dir: Vec3{0, -1, 0}, Color: RGBA{0, 0, 0, 255}, Intensity: 0.0, Shadows: 0},
+			Env: Environment3D{Sky: RGBA{0, 0, 0, 255}, Horizon: RGBA{0, 0, 0, 255}, Ambient: 0.0, Fog: 0.0, Bloom: bloom, Exposure: 1.0, Tonemap: 1},
+			Props: []Prop3D{
+				{
+					MeshKind: WorldPrimBox,
+					MeshSize: Vec3{1.0, 6.0, 1.0},
+					Pos:      Vec3{0, 0, 0},
+					Scale:    Vec3{1, 1, 1},
+					Material: Material3D{Color: RGBA{56, 189, 248, 255}, Emissive: RGBA{56, 189, 248, 255}, Glow: 2.5, Roughness: 0.3, Opacity: 1.0},
+				},
+			},
+		}
+	}
+
+	g.Clear(RGBA{0, 0, 0, 255})
+	g.RenderWorld(buildBloomWorld(0))
+	g.FlushAndSwap()
+	row0, bErr0 := g.ReadPixelsRGBA(0, 64, 128, 1)
+	if bErr0 != 0 {
+		t.Fatalf("glGetError bloom=0: %#x", bErr0)
+	}
+	// Find right silhouette edge of pillar (first lit pixel going left from x=127)
+	edgeX := -1
+	for x := 127; x >= 0; x-- {
+		if row0[x*4+2] > 100 {
+			edgeX = x
+			break
+		}
+	}
+	if edgeX < 0 || edgeX+8 >= 128 {
+		t.Fatalf("could not locate glowing pillar edge in row0 (edgeX=%d)", edgeX)
+	}
+	haloNoBloom := float64(row0[(edgeX+4)*4+2])
+
+	g.Clear(RGBA{0, 0, 0, 255})
+	g.RenderWorld(buildBloomWorld(0.8))
+	g.FlushAndSwap()
+	row1, bErr1 := g.ReadPixelsRGBA(0, 64, 128, 1)
+	if bErr1 != 0 {
+		t.Fatalf("glGetError bloom=0.8: %#x", bErr1)
+	}
+	haloWithBloom := float64(row1[(edgeX+4)*4+2])
+
+	if haloWithBloom <= haloNoBloom+5 {
+		t.Fatalf("expected halo ~4px outside glowing pillar to be brighter with bloom=0.8 (edgeX=%d): bloom0=%.1f bloom0.8=%.1f", edgeX, haloNoBloom, haloWithBloom)
+	}
+}
+
+func TestDesktopLiveGPUTextureAndMultiFont(t *testing.T) {
+	if os.Getenv("EASE_TEST_GL") != "1" {
+		t.Skip("set EASE_TEST_GL=1 to run live GPU texture and multi-font readback test")
+	}
+	win, err := OpenWindowErr(WindowConfig{Width: 128, Height: 128, Title: "Ease GL TexFont Verify", TargetFPS: 60})
+	if err != nil {
+		t.Fatalf("OpenWindowErr failed: %v", err)
+	}
+	defer win.Close()
+	g := win.GL()
+	if g == nil {
+		t.Fatal("expected active OpenGL 3.3 Core renderer")
+	}
+
+	// 1. Procedural 2x2 colored texture (all green) applied to a white Prop3D cube
+	texRGBA := []byte{
+		0, 255, 0, 255, 0, 255, 0, 255,
+		0, 255, 0, 255, 0, 255, 0, 255,
+	}
+	g.UploadTexture(1, texRGBA, 2, 2)
+	g.Clear(RGBA{0, 0, 0, 255})
+	g.RenderWorld(&World3D{
+		Cam: Camera3D{Pos: Vec3{0, 0, -4}, FOVDeg: 60},
+		Sun: Sun3D{Dir: Vec3{0, -0.2, 1}, Color: RGBA{255, 255, 255, 255}, Intensity: 1.5, Shadows: 0},
+		Env: Environment3D{Sky: RGBA{200, 200, 200, 255}, Horizon: RGBA{120, 120, 120, 255}, Ambient: 0.6, Fog: 0, Bloom: 0, Exposure: 1, Tonemap: 1},
+		Props: []Prop3D{
+			{MeshKind: WorldPrimBox, MeshSize: Vec3{3, 3, 1}, Pos: Vec3{0, 0, 0}, Scale: Vec3{1, 1, 1}, Material: Material3D{Color: RGBA{255, 255, 255, 255}, Roughness: 0.6, Opacity: 1, Texture: 1}},
+		},
+	})
+	g.FlushAndSwap()
+	px, glErr := g.ReadPixelsRGBA(64, 64, 1, 1)
+	if glErr != 0 {
+		t.Fatalf("glGetError after procedural texture render: %#x", glErr)
+	}
+	if px[1] <= px[0]+30 || px[1] <= px[2]+30 {
+		t.Fatalf("expected green-textured cube pixel at center, got %v", px)
+	}
+
+	// 2. Multi-font labels: mono, sans, serif
+	for _, fam := range []uint8{FontMono, FontSans, FontSerif} {
+		g.Clear(RGBA{0, 0, 0, 255})
+		g.SetFontVertsFor(fam, AppendFontLabel(nil, g.FontUVsFor(fam), 10, 20, 28, "Ag", RGBA{255, 255, 255, 255}))
+		g.FlushAndSwap()
+		buf, fErr := g.ReadPixelsRGBA(10, 128-64, 64, 48)
+		if fErr != 0 {
+			t.Fatalf("glGetError for font family %d: %#x", fam, fErr)
+		}
+		lit := 0
+		for i := 0; i < len(buf); i += 4 {
+			if buf[i] > 180 {
+				lit++
+			}
+		}
+		if lit == 0 {
+			t.Fatalf("expected non-empty rendered pixels for font family %d", fam)
+		}
 	}
 }
 

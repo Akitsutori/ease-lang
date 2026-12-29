@@ -10,10 +10,6 @@ type Vec3 struct {
 	X, Y, Z float64
 }
 
-func vecSub(a, b Vec3) Vec3 {
-	return Vec3{a.X - b.X, a.Y - b.Y, a.Z - b.Z}
-}
-
 func vecCross(a, b Vec3) Vec3 {
 	return Vec3{
 		a.Y*b.Z - a.Z*b.Y,

@@ -669,7 +669,7 @@ var screenShapeWireSpecs = []shapeWireSpec{
 	{2, "screen.Box", []shapeWireField{{"x", 0}, {"y", 0}, {"width", 0}, {"height", 0}, {"stroke", 0}, {"style", 1}, {"color", 2}, {"alpha", 4}, {"blend", 5}}},
 	{3, "screen.Line", []shapeWireField{{"start", 3}, {"finish", 3}, {"width", 0}, {"color", 2}, {"alpha", 4}, {"blend", 5}}},
 	{4, "screen.Triangle", []shapeWireField{{"start", 3}, {"middle", 3}, {"finish", 3}, {"stroke", 0}, {"style", 1}, {"color", 2}, {"alpha", 4}, {"blend", 5}}},
-	{5, "screen.Label", []shapeWireField{{"x", 0}, {"y", 0}, {"size", 0}, {"content", 2}, {"color", 2}}},
+	{5, "screen.Label", []shapeWireField{{"x", 0}, {"y", 0}, {"size", 0}, {"content", 2}, {"color", 2}, {"font", 6}}},
 }
 
 func emitAdvancePos(c *wasmCodeBuf, posLocal uint32, delta int32) {
@@ -750,6 +750,29 @@ func (wc *wasmCompiler) emitSerializeShape(c *wasmCodeBuf, posLocal, recLocal ui
 			c.memOp(opI64Load, 3, rf.offset)
 			c.i64Const(int64(addStr))
 			c.call(wc.rt.fnStrEq)
+			c.memOp(opI32Store8, 0, 0)
+			emitAdvancePos(c, posLocal, 1)
+		case 6: // font (0="mono", 1="sans", 2="serif")
+			sansStr := wc.mod.internString("sans")
+			serifStr := wc.mod.internString("serif")
+			c.localGet(posLocal)
+			c.localGet(recLocal)
+			c.memOp(opI64Load, 3, rf.offset)
+			c.i64Const(int64(sansStr))
+			c.call(wc.rt.fnStrEq)
+			c.ifOp(wasmI32)
+			c.i32Const(1)
+			c.op(opElse)
+			c.localGet(recLocal)
+			c.memOp(opI64Load, 3, rf.offset)
+			c.i64Const(int64(serifStr))
+			c.call(wc.rt.fnStrEq)
+			c.ifOp(wasmI32)
+			c.i32Const(2)
+			c.op(opElse)
+			c.i32Const(0)
+			c.op(opEnd)
+			c.op(opEnd)
 			c.memOp(opI32Store8, 0, 0)
 			emitAdvancePos(c, posLocal, 1)
 		}
@@ -857,188 +880,4 @@ func emitStorePackedTextRef(c *wasmCodeBuf, dstBuf uint32, dstOff uint32, recLoc
 	c.memOp(opI64Load, 3, recOff)
 	emitUnpackLen(c)
 	c.memOp(opI32Store, 2, dstOff+4)
-}
-
-func (wc *wasmCompiler) emitRasterMeshHelper() {
-	// Packs `screen.Mesh3D` (param 0: i32) and `screen.Camera3D` (param 1: i32) into a
-	// compact binary buffer, preserving heapPtr via frameMarkGlobal around env.raster_mesh:
-	//   Header (36 B): camPos(3×f32), yaw, pitch, roll, fov(4×f32), triCount(u32), lightCount(u32)
-	//   Triangles (triCount × 44 B): start(3×f32), middle(3×f32), finish(3×f32), colorPtr(u32), colorLen(u32)
-	//   Lights (lightCount × 24 B): pos(3×f32), intensity(f32), colorPtr(u32), colorLen(u32)
-	meshLay := wc.records["screen.Mesh3D"]
-	camLay := wc.records["screen.Camera3D"]
-	triLay := wc.records["screen.Triangle3D"]
-	lightLay := wc.records["screen.Light3D"]
-	ptLay := wc.records["screen.Point3D"]
-	if meshLay == nil || camLay == nil || triLay == nil || lightLay == nil || ptLay == nil {
-		wc.mod.setFuncBody(wc.rt.fnRasterMesh, nil, nil)
-		return
-	}
-
-	var c wasmCodeBuf
-	// locals: 2=trisList, 3=lightsList, 4=triCount, 5=lightCount, 6=buf, 7=pos,
-	//         8=i, 9=data, 10=item, 11=ptPtr
-	locals := []byte{
-		wasmI32, wasmI32, wasmI32, wasmI32, wasmI32, wasmI32,
-		wasmI32, wasmI32, wasmI32, wasmI32,
-	}
-
-	c.globalGet(wc.rt.heapPtrGlobal)
-	c.globalSet(wc.rt.frameMarkGlobal)
-
-	// Load trisList (2) and triCount (4)
-	c.localGet(0)
-	c.memOp(opI32Load, 2, meshLay.byName["triangles"].offset)
-	c.localTee(2)
-	c.ifOp(wasmI32)
-	c.localGet(2)
-	c.memOp(opI32Load, 2, 4)
-	c.op(opElse)
-	c.i32Const(0)
-	c.op(opEnd)
-	c.localSet(4)
-
-	// Load lightsList (3) and lightCount (5)
-	c.localGet(0)
-	c.memOp(opI32Load, 2, meshLay.byName["lights"].offset)
-	c.localTee(3)
-	c.ifOp(wasmI32)
-	c.localGet(3)
-	c.memOp(opI32Load, 2, 4)
-	c.op(opElse)
-	c.i32Const(0)
-	c.op(opEnd)
-	c.localSet(5)
-
-	// buf = alloc(36 + triCount*44 + lightCount*24)
-	c.i32Const(36)
-	c.localGet(4)
-	c.i32Const(44)
-	c.op(opI32Mul)
-	c.op(opI32Add)
-	c.localGet(5)
-	c.i32Const(24)
-	c.op(opI32Mul)
-	c.op(opI32Add)
-	c.call(wc.rt.fnAlloc)
-	c.localSet(6)
-
-	// Camera header
-	c.localGet(1)
-	c.memOp(opI32Load, 2, camLay.byName["position"].offset)
-	c.localSet(11)
-	emitStorePoint3DF32(&c, 6, 0, ptLay)
-	emitStoreRecF64AsF32(&c, 6, 12, 1, camLay.byName["yaw"].offset)
-	emitStoreRecF64AsF32(&c, 6, 16, 1, camLay.byName["pitch"].offset)
-	emitStoreRecF64AsF32(&c, 6, 20, 1, camLay.byName["roll"].offset)
-	emitStoreRecF64AsF32(&c, 6, 24, 1, camLay.byName["fov"].offset)
-	c.localGet(6)
-	c.localGet(4)
-	c.memOp(opI32Store, 2, 28)
-	c.localGet(6)
-	c.localGet(5)
-	c.memOp(opI32Store, 2, 32)
-
-	c.localGet(6)
-	c.i32Const(36)
-	c.op(opI32Add)
-	c.localSet(7) // pos
-
-	// Serialize triangles
-	c.localGet(4)
-	c.i32Const(0)
-	c.op(opI32GtS)
-	c.ifOp(wasmBlockVoid)
-	c.localGet(2)
-	c.memOp(opI32Load, 2, 0)
-	c.localSet(9)
-	c.i32Const(0)
-	c.localSet(8)
-	c.block()
-	c.loop()
-	c.localGet(8)
-	c.localGet(4)
-	c.op(opI32GeS)
-	c.brIf()
-
-	c.localGet(9)
-	c.localGet(8)
-	c.i32Const(8)
-	c.op(opI32Mul)
-	c.op(opI32Add)
-	c.memOp(opI32Load, 2, 0)
-	c.localSet(10)
-
-	for vi, field := range []string{"start", "middle", "finish"} {
-		c.localGet(10)
-		c.memOp(opI32Load, 2, triLay.byName[field].offset)
-		c.localSet(11)
-		emitStorePoint3DF32(&c, 7, uint32(vi*12), ptLay)
-	}
-	emitStorePackedTextRef(&c, 7, 36, 10, triLay.byName["color"].offset)
-	emitAdvancePos(&c, 7, 44)
-
-	c.localGet(8)
-	c.i32Const(1)
-	c.op(opI32Add)
-	c.localSet(8)
-	c.br(0)
-	c.op(opEnd)
-	c.op(opEnd)
-	c.op(opEnd)
-
-	// Serialize lights
-	c.localGet(5)
-	c.i32Const(0)
-	c.op(opI32GtS)
-	c.ifOp(wasmBlockVoid)
-	c.localGet(3)
-	c.memOp(opI32Load, 2, 0)
-	c.localSet(9)
-	c.i32Const(0)
-	c.localSet(8)
-	c.block()
-	c.loop()
-	c.localGet(8)
-	c.localGet(5)
-	c.op(opI32GeS)
-	c.brIf()
-
-	c.localGet(9)
-	c.localGet(8)
-	c.i32Const(8)
-	c.op(opI32Mul)
-	c.op(opI32Add)
-	c.memOp(opI32Load, 2, 0)
-	c.localSet(10)
-
-	c.localGet(10)
-	c.memOp(opI32Load, 2, lightLay.byName["position"].offset)
-	c.localSet(11)
-	emitStorePoint3DF32(&c, 7, 0, ptLay)
-	emitStoreRecF64AsF32(&c, 7, 12, 10, lightLay.byName["intensity"].offset)
-	emitStorePackedTextRef(&c, 7, 16, 10, lightLay.byName["color"].offset)
-	emitAdvancePos(&c, 7, 24)
-
-	c.localGet(8)
-	c.i32Const(1)
-	c.op(opI32Add)
-	c.localSet(8)
-	c.br(0)
-	c.op(opEnd)
-	c.op(opEnd)
-	c.op(opEnd)
-
-	// Call env.raster_mesh(buf, pos - buf)
-	c.localGet(6)
-	c.localGet(7)
-	c.localGet(6)
-	c.op(opI32Sub)
-	c.call(wc.rt.impRasterMesh)
-
-	// Reclaim temporary buffer immediately
-	c.globalGet(wc.rt.frameMarkGlobal)
-	c.globalSet(wc.rt.heapPtrGlobal)
-
-	wc.mod.setFuncBody(wc.rt.fnRasterMesh, locals, c.b)
 }

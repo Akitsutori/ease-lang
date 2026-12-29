@@ -643,85 +643,17 @@ func (g *GLRenderer) rasterTri2D(x0, y0, x1, y1, x2, y2, r, gr, b, a float32) {
 	}
 }
 
-// RasterTriangles renders flat-shaded 3D triangles with perspective projection and Z-buffering.
-func (g *GLRenderer) RasterTriangles(tris []Mesh3DTri, lights []Mesh3DLight, cam Camera3D) {
-	if g == nil {
-		return
-	}
-	if g.gpu != nil {
-		g.gpu.RasterTriangles(tris, lights, cam)
-		return
-	}
-	if len(tris) == 0 || g.width <= 0 || g.height <= 0 {
-		return
-	}
-	g.rasterVerts = BuildRasterVertices(tris, lights, g.rasterVerts[:0])
-	fov := cam.FOVDeg
-	if fov <= 0 {
-		fov = 60
-	}
-	f := 1.0 / math.Tan(fov*math.Pi/360.0)
-	aspect := float64(g.width) / float64(g.height)
-	cy, sy := math.Cos(cam.Yaw), math.Sin(cam.Yaw)
-	cp, sp := math.Cos(cam.Pitch), math.Sin(cam.Pitch)
+// FontUVsFor returns normalized glyph metrics for the requested font family.
+func (g *GLRenderer) FontUVsFor(_ uint8) map[rune]GlyphUV {
+	return g.FontUVs()
+}
 
-	project := func(px, py, pz float32) (sx, syOut, zOut float32, ok bool) {
-		dx := float64(px) - cam.Pos.X
-		dy := float64(py) - cam.Pos.Y
-		dz := float64(pz) - cam.Pos.Z
-		rx := dx*cy - dz*sy
-		rz := dx*sy + dz*cy
-		ry := dy*cp - rz*sp
-		rz = dy*sp + rz*cp
-		if rz <= 0.1 {
-			return 0, 0, 0, false
-		}
-		ndcX := (rx * f / aspect) / rz
-		ndcY := (ry * f) / rz
-		sx = float32((ndcX*0.5 + 0.5) * float64(g.width))
-		syOut = float32((0.5 - ndcY*0.5) * float64(g.height))
-		return sx, syOut, float32(rz), true
-	}
+// UploadTexture is a no-op on the Linux software fallback.
+func (g *GLRenderer) UploadTexture(_ uint32, _ []byte, _, _ int) {}
 
-	const stride = 6 // x, y, z, r, g, b
-	for i := 0; i+stride*3 <= len(g.rasterVerts); i += stride * 3 {
-		v0 := g.rasterVerts[i : i+stride]
-		v1 := g.rasterVerts[i+stride : i+stride*2]
-		v2 := g.rasterVerts[i+stride*2 : i+stride*3]
-		x0, y0, z0, ok0 := project(v0[0], v0[1], v0[2])
-		x1, y1, z1, ok1 := project(v1[0], v1[1], v1[2])
-		x2, y2, z2, ok2 := project(v2[0], v2[1], v2[2])
-		if !ok0 || !ok1 || !ok2 {
-			continue
-		}
-		area := edgeFn(x0, y0, x1, y1, x2, y2)
-		if math.Abs(float64(area)) < 1e-4 {
-			continue
-		}
-		minX := max(0, int(math.Floor(float64(min(x0, min(x1, x2))))))
-		maxX := min(g.width-1, int(math.Ceil(float64(max(x0, max(x1, x2))))))
-		minY := max(0, int(math.Floor(float64(min(y0, min(y1, y2))))))
-		maxY := min(g.height-1, int(math.Ceil(float64(max(y0, max(y1, y2))))))
-		invArea := 1 / area
-		r, gr, b := v0[3], v0[4], v0[5]
-		for y := minY; y <= maxY; y++ {
-			py := float32(y) + 0.5
-			for x := minX; x <= maxX; x++ {
-				px := float32(x) + 0.5
-				w0 := edgeFn(x1, y1, x2, y2, px, py) * invArea
-				w1 := edgeFn(x2, y2, x0, y0, px, py) * invArea
-				w2 := 1 - w0 - w1
-				if w0 >= 0 && w1 >= 0 && w2 >= 0 {
-					z := w0*z0 + w1*z1 + w2*z2
-					di := y*g.width + x
-					if z < g.depth[di] {
-						g.depth[di] = z
-						g.blendPixel(x, y, r, gr, b, 1)
-					}
-				}
-			}
-		}
-	}
+// SetFontVertsFor stores font vertices for the requested font family.
+func (g *GLRenderer) SetFontVertsFor(_ uint8, verts []float32) {
+	g.SetFontVerts(verts)
 }
 
 // RenderWorld renders a declarative World3D scene when the GPU renderer is active.

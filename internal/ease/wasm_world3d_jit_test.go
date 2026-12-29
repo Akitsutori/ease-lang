@@ -149,3 +149,28 @@ func TestWasmValidateAllGUIExamplesInWazero(t *testing.T) {
 		})
 	}
 }
+
+func TestWasmValidateTextureAndMultiFont(t *testing.T) {
+	src := `import screen
+
+to run_case
+    win = screen.Screen with width = 320, height = 240, title = "TexFont", fps = 60
+    px = grid 2 2 of number with 16711680
+    h = screen:texture win px
+    cam = screen.Camera3D with position = (screen.Point3D with x = 0, y = 0, z = -4), yaw = 0, pitch = 0, roll = 0, fov = 60
+    mat = screen.Material3D with color = "#ffffff", roughness = 0.5, metalness = 0, texture = h
+    prop = screen.Prop3D with mesh = (screen:box 2 2 2), material = mat
+    w = screen.World3D with camera = cam, props = (sequence prop)
+    screen:clear win "#000000"
+    screen:render win w
+    screen:draw win (screen.Label with x = 10, y = 10, content = "Mono", size = 14, color = "#ffffff", font = "mono")
+    screen:draw win (screen.Label with x = 10, y = 30, content = "Sans", size = 14, color = "#ffffff", font = "sans")
+    screen:draw win (screen.Label with x = 10, y = 50, content = "Serif", size = 14, color = "#ffffff", font = "serif")
+    frame = screen:show win
+    say "done {h} {frame.status}"
+end
+
+run_case
+`
+	assertWasmValidatesInWazero(t, "tex_font", src, "tex_font.ease", 3)
+}

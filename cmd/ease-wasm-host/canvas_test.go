@@ -184,7 +184,7 @@ func TestCanvasBinaryPresentAndDrawShape(t *testing.T) {
 	scene = appendF32(scene, 1.0)
 	scene = append(scene, 0)
 
-	// 5: Label "äöüÄÖÜß—" at (10, 90), size=13, cream
+	// 5: Label "äöüÄÖÜß—" at (10, 90), size=13, cream, font=mono(0)
 	scene = append(scene, 5)
 	scene = appendF64(scene, 10)
 	scene = appendF64(scene, 90)
@@ -193,6 +193,7 @@ func TestCanvasBinaryPresentAndDrawShape(t *testing.T) {
 	scene = appendU32(scene, 17)
 	scene = appendU32(scene, 5)
 	scene = appendU32(scene, 5)
+	scene = append(scene, 0)
 
 	c := NewCanvas(160, 120)
 	if err := c.PresentScene(scene, readStr); err != nil {
@@ -285,7 +286,7 @@ func TestCanvasResizeClampsAndHostAskLimits(t *testing.T) {
 	}
 }
 
-func TestCanvasBlitGridAndRasterMesh(t *testing.T) {
+func TestCanvasBlitGrid(t *testing.T) {
 	// 1. BlitGrid: 2x2 packed RGB scaled to 8x8 with top-down orientation and NaN safety
 	c := NewCanvas(8, 8)
 	c.Clear(rgba{0, 0, 0, 255})
@@ -319,50 +320,6 @@ func TestCanvasBlitGridAndRasterMesh(t *testing.T) {
 
 	// Short buffer must be a safe no-op
 	c.BlitGrid(raw[:8], 2, 2)
-
-	// 2. RasterMesh: centered lit triangle in front of camera (+Z)
-	c2 := NewCanvas(64, 48)
-	c2.Clear(rgba{10, 14, 24, 255})
-	buf := make([]byte, 36+44+24)
-	putF32 := func(off int, v float32) {
-		binary.LittleEndian.PutUint32(buf[off:off+4], math.Float32bits(v))
-	}
-	// Camera at origin looking +Z, fov 70
-	putF32(24, 70)
-	binary.LittleEndian.PutUint32(buf[28:32], 1) // triCount
-	binary.LittleEndian.PutUint32(buf[32:36], 1) // lightCount
-	// Triangle spanning center at z=3
-	putF32(36, -2)
-	putF32(40, -2)
-	putF32(44, 3)
-	putF32(48, 2)
-	putF32(52, -2)
-	putF32(56, 3)
-	putF32(60, 0)
-	putF32(64, 2)
-	putF32(68, 3)
-	binary.LittleEndian.PutUint32(buf[72:76], 1) // color tag "1"
-	binary.LittleEndian.PutUint32(buf[76:80], 1)
-	// Point light in front of triangle
-	putF32(80, 0)
-	putF32(84, 0)
-	putF32(88, 1)
-	putF32(92, 1.5)
-	binary.LittleEndian.PutUint32(buf[96:100], 2) // color tag "2"
-	binary.LittleEndian.PutUint32(buf[100:104], 1)
-
-	c2.RasterMesh(buf, func(ptr, _ uint32) string {
-		if ptr == 1 {
-			return "#00ff88"
-		}
-		return "#ffffff"
-	})
-	mid := c2.pixelAt(32, 24)
-	if mid.G <= 50 {
-		t.Fatalf("expected lit green center pixel from RasterMesh, got %+v", mid)
-	}
-	// Bounds-safe short buffer
-	c2.RasterMesh(buf[:16], func(_, _ uint32) string { return "#ffffff" })
 }
 
 func TestCanvasAdditiveBlend(t *testing.T) {

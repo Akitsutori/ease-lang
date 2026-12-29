@@ -86,16 +86,10 @@ func cloneScreenBlit(b *screenBlit) *screenBlit {
 	}
 	pix := make([]byte, len(b.Pixels))
 	copy(pix, b.Pixels)
-	var depth []float64
-	if len(b.Depth) > 0 {
-		depth = make([]float64, len(b.Depth))
-		copy(depth, b.Depth)
-	}
 	return &screenBlit{
 		Width:  b.Width,
 		Height: b.Height,
 		Pixels: pix,
-		Depth:  depth,
 	}
 }
 
@@ -136,7 +130,6 @@ func newFrameSnapshot(frame int, sc screenScene) *debugFrameSnapshot {
 		snap.Width = cloned.Blit.Width
 		snap.Height = cloned.Blit.Height
 		snap.Pixels = cloned.Blit.Pixels
-		snap.Depth = cloned.Blit.Depth
 	}
 	return snap
 }

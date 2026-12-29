@@ -706,15 +706,11 @@ func (h *windowsPlatformHost) GPUBlitGrid(raw []byte, w, ht int) bool {
 	return true
 }
 
-func (h *windowsPlatformHost) GPURasterMesh(buf []byte, readStr func(ptr, length uint32) string) bool {
+func (h *windowsPlatformHost) GPUUploadTexture(raw []byte, w, ht int) uint32 {
 	if h.gl == nil {
-		return false
+		return 0
 	}
-	h.gl.RasterMesh(buf, readStr)
-	if h.canvas != nil {
-		h.canvas.dirty = true
-	}
-	return true
+	return h.gl.UploadTexture(raw, w, ht)
 }
 
 func (h *windowsPlatformHost) GPURenderWorld(buf []byte, readStr func(ptr, length uint32) string) bool {

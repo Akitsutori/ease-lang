@@ -4,12 +4,22 @@ import (
 	"encoding/binary"
 	"image"
 	"math"
+	"os"
+	"path/filepath"
+	"runtime"
 	"slices"
 
 	"golang.org/x/image/font"
 	"golang.org/x/image/font/gofont/gomono"
+	"golang.org/x/image/font/gofont/goregular"
 	"golang.org/x/image/font/opentype"
 	"golang.org/x/image/math/fixed"
+)
+
+const (
+	fontMono  uint8 = 0
+	fontSans  uint8 = 1
+	fontSerif uint8 = 2
 )
 
 // OpenGL 3.3 Core shaders matching internal/ease/wasm_assets.go (WebGL2) and
@@ -29,47 +39,6 @@ const (
 		"out vec4 outColor;\n" +
 		"void main() {\n" +
 		"  outColor = texture(uTex, vec2(vUV.x, 1.0 - vUV.y));\n" +
-		"}\n\x00"
-
-	glRasterVS = "#version 330 core\n" +
-		"layout(location=0) in vec3 aPos;\n" +
-		"layout(location=1) in vec3 aCol;\n" +
-		"uniform vec3 uCamPos;\n" +
-		"uniform vec2 uYaw;\n" +
-		"uniform vec2 uPitch;\n" +
-		"uniform vec2 uRoll;\n" +
-		"uniform vec2 uScale;\n" +
-		"uniform float uNear;\n" +
-		"uniform float uFar;\n" +
-		"out vec3 vColor;\n" +
-		"out float vCamZ;\n" +
-		"void main() {\n" +
-		"  vec3 d = aPos - uCamPos;\n" +
-		"  float x1 = d.x * uYaw.x - d.z * uYaw.y;\n" +
-		"  float z1 = d.x * uYaw.y + d.z * uYaw.x;\n" +
-		"  float y2 = d.y * uPitch.x - z1 * uPitch.y;\n" +
-		"  float z2 = d.y * uPitch.y + z1 * uPitch.x;\n" +
-		"  float x3 = x1 * uRoll.x - y2 * uRoll.y;\n" +
-		"  float y3 = x1 * uRoll.y + y2 * uRoll.x;\n" +
-		"  float cz = z2;\n" +
-		"  float clipX = x3 * uScale.x;\n" +
-		"  float clipY = y3 * uScale.y;\n" +
-		"  float A = (uFar + uNear) / (uFar - uNear);\n" +
-		"  float B = (-2.0 * uFar * uNear) / (uFar - uNear);\n" +
-		"  gl_Position = vec4(clipX, clipY, A * cz + B, cz);\n" +
-		"  vColor = aCol;\n" +
-		"  vCamZ = cz;\n" +
-		"}\n\x00"
-
-	glRasterFS = "#version 330 core\n" +
-		"in vec3 vColor;\n" +
-		"in float vCamZ;\n" +
-		"out vec4 outColor;\n" +
-		"void main() {\n" +
-		"  float fog = exp(-max(vCamZ, 0.0) * 0.055);\n" +
-		"  vec3 fogCol = vec3(0.04, 0.055, 0.095);\n" +
-		"  vec3 c = min(vec3(1.0), fogCol * (1.0 - fog) + vColor * fog);\n" +
-		"  outColor = vec4(c, 1.0);\n" +
 		"}\n\x00"
 
 	glOverlay2DVS = "#version 330 core\n" +
@@ -149,8 +118,41 @@ func blitGlyphMaskToAtlas(atlas []byte, mask image.Image, maskp image.Point, cur
 	}
 }
 
-func buildTTFFontAtlas(atlas []byte, runes []rune) (map[rune]glyphUV, bool) {
-	ttFont, err := opentype.Parse(gomono.TTF)
+func loadHostSerifTTF() []byte {
+	var paths []string
+	switch runtime.GOOS {
+	case "windows":
+		dir := os.Getenv("WINDIR")
+		if dir == "" {
+			dir = `C:\Windows`
+		}
+		paths = []string{filepath.Join(dir, "Fonts", "georgia.ttf"), filepath.Join(dir, "Fonts", "times.ttf")}
+	case "darwin":
+		paths = []string{"/System/Library/Fonts/Supplemental/Georgia.ttf", "/System/Library/Fonts/Supplemental/Times New Roman.ttf"}
+	default:
+		paths = []string{"/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf", "/usr/share/fonts/truetype/liberation/LiberationSerif-Regular.ttf"}
+	}
+	for _, p := range paths {
+		if data, err := os.ReadFile(p); err == nil && len(data) > 0 {
+			return data
+		}
+	}
+	return goregular.TTF
+}
+
+func hostFontBytes(family uint8) []byte {
+	switch family {
+	case fontSans:
+		return goregular.TTF
+	case fontSerif:
+		return loadHostSerifTTF()
+	default:
+		return gomono.TTF
+	}
+}
+
+func buildTTFFontAtlas(atlas []byte, runes []rune, ttfBytes []byte) (map[rune]glyphUV, bool) {
+	ttFont, err := opentype.Parse(ttfBytes)
 	if err != nil {
 		return nil, false
 	}
@@ -249,17 +251,25 @@ func buildBitmapFontAtlas(atlas []byte, runes []rune) map[rune]glyphUV {
 	return uvs
 }
 
-// buildFontAtlas rasterizes gomono.TTF at 48px into a shelf-packed GL_R8 grayscale atlas
-// for crisp anti-aliased GPU text rendering up to 4K, with bitmap fallback if parsing fails.
+// buildFontAtlas rasterizes gomono.TTF at 48px into a shelf-packed GL_R8 grayscale atlas.
 func buildFontAtlas() ([]byte, map[rune]glyphUV) {
+	return buildFontAtlasFamily(fontMono)
+}
+
+func buildFontAtlasFamily(family uint8) ([]byte, map[rune]glyphUV) {
 	atlas := make([]byte, fontAtlasW*fontAtlasH)
 	runes := make([]rune, 0, len(fontGlyphs))
 	for r := range fontGlyphs {
 		runes = append(runes, r)
 	}
 	slices.Sort(runes)
-	if uvs, ok := buildTTFFontAtlas(atlas, runes); ok {
+	if uvs, ok := buildTTFFontAtlas(atlas, runes, hostFontBytes(family)); ok {
 		return atlas, uvs
+	}
+	if family != fontMono {
+		if uvs, ok := buildTTFFontAtlas(atlas, runes, goregular.TTF); ok {
+			return atlas, uvs
+		}
 	}
 	return atlas, buildBitmapFontAtlas(atlas, runes)
 }
@@ -279,106 +289,6 @@ func unpackBlitRGBA(raw []byte, dst []byte, total int) {
 		dst[pi+2] = byte(rgb & 0xff)
 		dst[pi+3] = 255
 	}
-}
-
-type glRasterHeader struct {
-	camPos             hostVec3
-	yaw, pitch, roll   float64
-	fovDeg             float64
-	triCount, lightCnt int
-	valid              bool
-}
-
-func decodeRasterHeader(buf []byte) glRasterHeader {
-	if len(buf) < 36 {
-		return glRasterHeader{}
-	}
-	fov := readF32LE(buf, 24)
-	if fov <= 1 || fov >= 179 {
-		fov = 70
-	}
-	triCount := int(readU32LE(buf, 28))
-	lightCount := int(readU32LE(buf, 32))
-	if triCount < 0 || lightCount < 0 || 36+triCount*44+lightCount*24 > len(buf) {
-		return glRasterHeader{}
-	}
-	return glRasterHeader{
-		camPos:   hostVec3{readF32LE(buf, 0), readF32LE(buf, 4), readF32LE(buf, 8)},
-		yaw:      readF32LE(buf, 12),
-		pitch:    readF32LE(buf, 16),
-		roll:     readF32LE(buf, 20),
-		fovDeg:   fov,
-		triCount: triCount,
-		lightCnt: lightCount,
-		valid:    true,
-	}
-}
-
-// buildRasterVertexData decodes the emitRasterMeshHelper wire format and computes flat
-// world-space lighting (ambient + sun + up to 16 point lights) matching wasm_assets.go.
-func buildRasterVertexData(buf []byte, hdr glRasterHeader, dst []float32, readStr func(ptr, length uint32) string) []float32 {
-	needed := hdr.triCount * 18
-	if cap(dst) < needed {
-		dst = make([]float32, needed)
-	} else {
-		dst = dst[:needed]
-	}
-	if hdr.triCount == 0 {
-		return dst[:0]
-	}
-
-	maxLights := min(hdr.lightCnt, 16)
-	lights := decodeHostLights(buf, 36+hdr.triCount*44, maxLights, readStr)
-	sunDir := hostVecNorm(hostVec3{0.45, 0.80, 0.35})
-
-	off := 36
-	f := 0
-	var lastCP, lastCL uint32
-	var lastClr rgba
-	hasLastClr := false
-	for range hdr.triCount {
-		a := hostVec3{readF32LE(buf, off), readF32LE(buf, off+4), readF32LE(buf, off+8)}
-		b := hostVec3{readF32LE(buf, off+12), readF32LE(buf, off+16), readF32LE(buf, off+20)}
-		cv := hostVec3{readF32LE(buf, off+24), readF32LE(buf, off+28), readF32LE(buf, off+32)}
-		cp, cl := readU32LE(buf, off+36), readU32LE(buf, off+40)
-		var clr rgba
-		if hasLastClr && cp == lastCP && cl == lastCL {
-			clr = lastClr
-		} else {
-			clr = resolveColor(readStr(cp, cl))
-			lastCP, lastCL, lastClr, hasLastClr = cp, cl, clr, true
-		}
-		off += 44
-
-		baseR, baseG, baseB := float64(clr.R)/255.0, float64(clr.G)/255.0, float64(clr.B)/255.0
-		n := hostVecNorm(hostVecCross(hostVecSub(b, a), hostVecSub(cv, a)))
-		center := hostVec3{(a.x + b.x + cv.x) / 3.0, (a.y + b.y + cv.y) / 3.0, (a.z + b.z + cv.z) / 3.0}
-		ndotl := math.Abs(hostVecDot(n, sunDir))
-		litR := 0.22 + 0.55*ndotl
-		litG := 0.24 + 0.55*ndotl
-		litB := 0.30 + 0.55*ndotl
-		for _, l := range lights {
-			dv := hostVecSub(l.pos, center)
-			d2 := hostVecDot(dv, dv)
-			if d2 < 250.0 {
-				d := math.Sqrt(d2)
-				att := l.intensity / (1.0 + d2*0.18)
-				if d > 1e-5 {
-					lDir := hostVec3{dv.x / d, dv.y / d, dv.z / d}
-					att *= (0.35 + 0.65*math.Abs(hostVecDot(n, lDir)))
-				}
-				litR += l.r * att
-				litG += l.g * att
-				litB += l.b * att
-			}
-		}
-		cr, cg, cb := float32(baseR*litR), float32(baseG*litG), float32(baseB*litB)
-		dst[f], dst[f+1], dst[f+2], dst[f+3], dst[f+4], dst[f+5] = float32(a.x), float32(a.y), float32(a.z), cr, cg, cb
-		dst[f+6], dst[f+7], dst[f+8], dst[f+9], dst[f+10], dst[f+11] = float32(b.x), float32(b.y), float32(b.z), cr, cg, cb
-		dst[f+12], dst[f+13], dst[f+14], dst[f+15], dst[f+16], dst[f+17] = float32(cv.x), float32(cv.y), float32(cv.z), cr, cg, cb
-		f += 18
-	}
-	return dst[:f]
 }
 
 type overlayRun struct {

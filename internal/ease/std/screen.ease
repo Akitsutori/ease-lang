@@ -12,6 +12,7 @@ def WindowStatus = "open" | "closed"
 def Pattern3D    = "solid" | "grid" | "checker" | "noise"
 def ShadowMode   = "soft" | "none"
 def ToneMode     = "aces" | "neutral"
+def FontFamily   = "mono" | "sans" | "serif"
 
 def Point2D
     x = 0
@@ -88,6 +89,7 @@ def Label
     content = ""
     size    = 16
     color   = "#ffffff"
+    font    = "mono"
 end
 
 def Shape    = Circle | Box | Line | Triangle | Label
@@ -123,13 +125,6 @@ def Camera3D
     fov      = 70
 end
 
-def Triangle3D
-    start  = Point3D
-    middle = Point3D
-    finish = Point3D
-    color  = "#ffffff"
-end
-
 def Light3D
     position  = Point3D
     color     = "#ffffff"
@@ -137,10 +132,8 @@ def Light3D
 end
 
 def Mesh3D
-    triangles = sequence of Triangle3D
-    lights    = sequence of Light3D
-    kind      = "custom"
-    size      = Point3D
+    kind = "custom"
+    size = Point3D
 end
 
 def Material3D
@@ -216,10 +209,9 @@ to blit target pixels
     screen_blit target pixels
 end
 
-# Rasterizes a generic 3D triangle mesh with per-pixel Z-buffer, unrestricted
-# yaw/pitch/roll camera, point lighting, and distance fog into the frame buffer.
-to raster target mesh camera
-    screen_raster target mesh camera
+# Uploads a grid of packed RGB colors as a reusable GPU texture and returns a 1-based handle.
+to texture target pixels returns number
+    -> screen_texture target pixels
 end
 
 # Flushes the current frame buffer to the window and returns a typed `screen.FrameState`.
@@ -227,7 +219,7 @@ to show target returns FrameState
     -> screen_show target
 end
 
-# Returns the normalized world-space forward direction of `camera` (same math as screen:raster).
+# Returns the normalized world-space forward direction of `camera` (same math as screen:render).
 to aim camera returns Point3D
     -> screen_aim camera
 end

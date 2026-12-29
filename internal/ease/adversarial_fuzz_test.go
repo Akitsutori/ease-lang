@@ -72,8 +72,8 @@ func runCompiledWasmWithAskInput(wasmBytes []byte, askInput string) (stdout stri
 		WithFunc(func(_ context.Context, _ api.Module, _, _, _ uint32) { noopVoid() }).
 		Export("blit_grid").
 		NewFunctionBuilder().
-		WithFunc(func(_ context.Context, _ api.Module, _, _ uint32) { noopVoid() }).
-		Export("raster_mesh").
+		WithFunc(func(_ context.Context, _ api.Module, _, _, _ uint32) uint32 { return 1 }).
+		Export("upload_texture").
 		NewFunctionBuilder().
 		WithFunc(func(_ context.Context, _ api.Module, _, _ uint32) { noopVoid() }).
 		Export("render_world").

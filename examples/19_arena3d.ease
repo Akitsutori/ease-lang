@@ -129,79 +129,60 @@ def ArenaState
     tick     = 0
 end
 
-# --- 3D Mesh Builders ---
+# --- 3D Scene Builders ---
 to pt x y z returns screen.Point3D
     -> screen.Point3D with x = x, y = y, z = z
 end
 
-to add_quad tris a b c d color returns sequence of screen.Triangle3D
-    out = append tris (screen.Triangle3D with start = a, middle = b, finish = c, color = color)
-    -> append out (screen.Triangle3D with start = a, middle = c, finish = d, color = color)
+to make_box_prop cx cy cz sx sy sz color pattern glow returns screen.Prop3D
+    mat = screen.Material3D with color = color, roughness = 0.55, metalness = 0.15, emissive = color, glow = glow, pattern = pattern
+    -> screen.Prop3D with mesh = (screen:box sx sy sz), material = mat, position = (pt cx cy cz)
 end
 
-to add_box tris cx cy cz sx sy sz color top_color returns sequence of screen.Triangle3D
-    x0 = cx - sx * 0.5
-    x1 = cx + sx * 0.5
-    y0 = cy - sy * 0.5
-    y1 = cy + sy * 0.5
-    z0 = cz - sz * 0.5
-    z1 = cz + sz * 0.5
-
-    out = add_quad tris (pt x0 y1 z0) (pt x1 y1 z0) (pt x1 y1 z1) (pt x0 y1 z1) top_color
-    out = add_quad out  (pt x0 y0 z1) (pt x1 y0 z1) (pt x1 y0 z0) (pt x0 y0 z0) color
-    out = add_quad out  (pt x0 y0 z0) (pt x1 y0 z0) (pt x1 y1 z0) (pt x0 y1 z0) color
-    out = add_quad out  (pt x1 y0 z1) (pt x0 y0 z1) (pt x0 y1 z1) (pt x1 y1 z1) color
-    out = add_quad out  (pt x0 y0 z1) (pt x0 y0 z0) (pt x0 y1 z0) (pt x0 y1 z1) color
-    -> add_quad out     (pt x1 y0 z0) (pt x1 y0 z1) (pt x1 y1 z1) (pt x1 y1 z0) color
+to add_box props cx cy cz sx sy sz color pattern returns sequence of screen.Prop3D
+    -> append props (make_box_prop cx cy cz sx sy sz color pattern 0)
 end
 
-to build_static_arena returns sequence of screen.Triangle3D
-    tris = sequence of screen.Triangle3D
+to add_neon_box props cx cy cz sx sy sz color returns sequence of screen.Prop3D
+    -> append props (make_box_prop cx cy cz sx sy sz color "solid" 1.2)
+end
 
-    # Ground floor (4x4 tiled slate/concrete slabs)
-    loop over range 0 3
-        gz = -9 + it * 6
-        zi = it
-        loop over range 0 3
-            gx = -9 + it * 6
-            col = "#334155"
-            if ((it + zi) % 2) is 0
-                col = "#1e293b"
-            end
-            tris = add_quad tris (pt (gx - 3) 0 (gz - 3)) (pt (gx + 3) 0 (gz - 3)) (pt (gx + 3) 0 (gz + 3)) (pt (gx - 3) 0 (gz + 3)) col
-        end
-    end
+to build_static_arena returns sequence of screen.Prop3D
+    props = sequence of screen.Prop3D
+
+    # Ground floor (crisp neon grid floor)
+    props = add_box props 0 -0.2 0 24.8 0.4 24.8 "#1e293b" "grid"
 
     # Perimeter walls
-    tris = add_box tris 0 3 12.2 24.8 6 0.5 "#1e293b" "#334155"
-    tris = add_box tris 0 3 -12.2 24.8 6 0.5 "#1e293b" "#334155"
-    tris = add_box tris -12.2 3 0 0.5 6 24.8 "#263244" "#334155"
-    tris = add_box tris 12.2 3 0 0.5 6 24.8 "#263244" "#334155"
+    props = add_box props 0 3 12.2 24.8 6 0.5 "#1e293b" "checker"
+    props = add_box props 0 3 -12.2 24.8 6 0.5 "#1e293b" "checker"
+    props = add_box props -12.2 3 0 0.5 6 24.8 "#263244" "checker"
+    props = add_box props 12.2 3 0 0.5 6 24.8 "#263244" "checker"
 
     # 10-step staircase rising from y=0 (z=-4) to y=3.0 (z=6)
     loop over range 0 9
         sy = (it + 1) * 0.30
-        top_col = "#64748b"
+        col = "#64748b"
         if it is 9
-            top_col = "#38bdf8"
+            col = "#38bdf8"
         end
-        tris = add_box tris -6 (sy * 0.5) (-3.5 + it) 3.2 sy 1.0 "#475569" top_col
+        props = add_box props -6 (sy * 0.5) (-3.5 + it) 3.2 sy 1.0 col "solid"
     end
 
     # Upper balconies, bridge & safety railings
-    tris = add_box tris -6 2.85 8.5 10.0 0.3 5.2 "#334155" "#475569"
-    tris = add_box tris  6 2.85 8.5 10.0 0.3 5.2 "#334155" "#475569"
-    tris = add_box tris  0 2.85 8.5  2.4 0.3 2.8 "#0c4a6e" "#38bdf8"
-    tris = add_box tris  6 3.55 6.0  9.6 0.16 0.16 "#0284c7" "#38bdf8"
-    tris = add_box tris  0 3.55 7.2  2.4 0.16 0.16 "#0284c7" "#38bdf8"
+    props = add_box props -6 2.85 8.5 10.0 0.3 5.2 "#334155" "solid"
+    props = add_box props  6 2.85 8.5 10.0 0.3 5.2 "#334155" "solid"
+    props = add_box props  0 2.85 8.5  2.4 0.3 2.8 "#0c4a6e" "solid"
+    props = add_neon_box props  6 3.55 6.0  9.6 0.16 0.16 "#38bdf8"
+    props = add_neon_box props  0 3.55 7.2  2.4 0.16 0.16 "#38bdf8"
 
     # Pillars & neon wall accents
-    tris = add_box tris -4 2.5  0 1.2 5.0 1.2 "#334155" "#f59e0b"
-    tris = add_box tris  4 2.5  0 1.2 5.0 1.2 "#334155" "#f59e0b"
-    tris = add_box tris  4 2.5 -6 1.2 5.0 1.2 "#334155" "#f59e0b"
-    tris = add_box tris -4 2.5 -6 1.2 5.0 1.2 "#334155" "#f59e0b"
-    tris = add_box tris  0 4.8  11.9 18.0 0.3 0.2 "#0284c7" "#38bdf8"
-    -> add_box tris      0 4.8 -11.9 18.0 0.3 0.2 "#b91c1c" "#ef4444"
+    props = add_box props -4 2.5  0 1.2 5.0 1.2 "#334155" "solid"
+    props = add_box props  4 2.5  0 1.2 5.0 1.2 "#334155" "solid"
+    props = add_box props  4 2.5 -6 1.2 5.0 1.2 "#334155" "solid"
+    props = add_box props -4 2.5 -6 1.2 5.0 1.2 "#334155" "solid"
+    props = add_neon_box props  0 4.8  11.9 18.0 0.3 0.2 "#38bdf8"
+    -> add_neon_box props      0 4.8 -11.9 18.0 0.3 0.2 "#ef4444"
 end
 
 def ArenaLights = sequence of screen.Light3D with
@@ -292,15 +273,17 @@ to shoot_targets targets st returns sequence of Target3D
 end
 
 # --- Per-Frame Helpers ---
-to build_frame_mesh static_tris targets tick returns screen.Mesh3D
-    tris = static_tris
+to build_frame_world static_props targets cam tick returns screen.World3D
+    props = static_props
     bob = (sin_approx (tick * 0.08)) * 0.25
     loop over targets
         if it.alive is 1
-            tris = add_box tris it.pos.x (it.pos.y + bob) it.pos.z 0.85 0.85 0.85 it.color "#ffffff"
+            props = add_neon_box props it.pos.x (it.pos.y + bob) it.pos.z 0.85 0.85 0.85 it.color
         end
     end
-    -> screen.Mesh3D with triangles = tris, lights = ArenaLights
+    sun = screen.Sun3D with direction = (pt -0.45 -0.80 -0.35), color = "#fff7ed", intensity = 1.4, shadows = "soft"
+    env = screen.Environment3D with sky = "#0f172a", horizon = "#0a0e18", ambient = 0.3, fog = 0.025, bloom = 0.4, exposure = 1.0, tonemap = "aces"
+    -> screen.World3D with camera = cam, sun = sun, environment = env, props = props, lights = ArenaLights
 end
 
 to draw_hud win st left
@@ -412,15 +395,15 @@ end
 
 to run_arena
     win = screen.Screen with width = WinW, height = WinH, title = "ARENA 3D — Real Stairs, Multi-Floor, 720 Look (Ease)", fps = 60, cursor = "locked"
-    static_tris = build_static_arena
+    static_props = build_static_arena
     targets = init_targets
     st = new_state (system:clock)
 
     loop
-        mesh = build_frame_mesh static_tris targets st.tick
         cam = screen.Camera3D with position = st.pos, yaw = st.look.yaw, pitch = st.look.pitch, roll = st.look.roll, fov = 72
+        world = build_frame_world static_props targets cam st.tick
         screen:clear win "#0a0e18"
-        screen:raster win mesh cam
+        screen:render win world
         draw_hud win st (targets_alive targets)
 
         frame = screen:show win
@@ -442,9 +425,9 @@ to run_arena
     end
 end
 
-test "arena3d stairs, balcony and mesh"
-    tris = build_static_arena
-    expect (size tris) > 200
+test "arena3d stairs, balcony and world"
+    props = build_static_arena
+    expect (size props) >= 20
     expect (floor_height 0 0) is 0
     expect (floor_height -6 -3.5) > 0
     expect (floor_height -6 5.5) is 3

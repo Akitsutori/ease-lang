@@ -214,7 +214,8 @@ const maxSteps = parseInt(process.argv[4], 10);
         const tl = view.getUint32(off, true); off += 4;
         const cp = view.getUint32(off, true); off += 4;
         const cl = view.getUint32(off, true); off += 4;
-        shapes.push({ op: "label", x, y, size, text: readStr(tp, tl), color: readStr(cp, cl) });
+        const font = view.getUint8(off++);
+        shapes.push({ op: "label", x, y, size, text: readStr(tp, tl), color: readStr(cp, cl), font });
       }
     }
     return { bg, count, shapes };
@@ -246,8 +247,9 @@ const maxSteps = parseInt(process.argv[4], 10);
       blit_grid(dataPtr, w, h) {
         draws.push({ blit: true, w, h });
       },
-      raster_mesh(bufPtr, bufLen) {
-        draws.push({ raster: true, bufLen });
+      upload_texture(dataPtr, w, h) {
+        draws.push({ uploadTexture: true, w, h });
+        return 1;
       },
       render_world(bufPtr, bufLen) {
         draws.push({ renderWorld: true, bufLen });

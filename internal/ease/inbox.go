@@ -318,6 +318,8 @@ type runtimeLifecycle struct {
 	screenFrameCount int
 	pendingScene     screenScene
 	hasPendingScene  bool
+	nextTexHandle    uint32
+	pendingTextures  []screenTextureUpload
 	runDebug         *RunDebugServer
 	bgmMu            sync.Mutex
 	bgmCancel        context.CancelFunc

@@ -17,6 +17,12 @@ func NewGLRenderer(_ uintptr, _, _ int) *GLRenderer { return nil }
 // FontUVs returns nil on non-Windows platforms.
 func (g *GLRenderer) FontUVs() map[rune]GlyphUV { return nil }
 
+// FontUVsFor returns nil on non-Windows platforms.
+func (g *GLRenderer) FontUVsFor(_ uint8) map[rune]GlyphUV { return nil }
+
+// UploadTexture is a no-op on non-Windows platforms.
+func (g *GLRenderer) UploadTexture(_ uint32, _ []byte, _, _ int) {}
+
 // Resize is a no-op on non-Windows platforms.
 func (g *GLRenderer) Resize(_, _ int) {}
 
@@ -25,9 +31,6 @@ func (g *GLRenderer) Clear(_ RGBA) {}
 
 // BlitRGBA is a no-op on non-Windows platforms.
 func (g *GLRenderer) BlitRGBA(_ []byte, _, _ int) {}
-
-// RasterTriangles is a no-op on non-Windows platforms.
-func (g *GLRenderer) RasterTriangles(_ []Mesh3DTri, _ []Mesh3DLight, _ Camera3D) {}
 
 // RenderWorld is a no-op on non-Windows platforms.
 func (g *GLRenderer) RenderWorld(_ *World3D) {}
@@ -40,6 +43,9 @@ func (g *GLRenderer) SetOverlayAddRuns(_ []OverlayRun) {}
 
 // SetFontVerts is a no-op on non-Windows platforms.
 func (g *GLRenderer) SetFontVerts(_ []float32) {}
+
+// SetFontVertsFor is a no-op on non-Windows platforms.
+func (g *GLRenderer) SetFontVertsFor(_ uint8, _ []float32) {}
 
 // FlushAndSwap is a no-op on non-Windows platforms.
 func (g *GLRenderer) FlushAndSwap() {}

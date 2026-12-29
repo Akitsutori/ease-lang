@@ -60,7 +60,6 @@ func (s *hostState) hostOpenScreen(_ context.Context, mod api.Module, w, h float
 type gpuScreenHost interface {
 	GPUClear(col rgba) bool
 	GPUBlitGrid(raw []byte, w, h int) bool
-	GPURasterMesh(buf []byte, readStr func(ptr, length uint32) string) bool
 	GPUDrawShape(buf []byte, readStr func(ptr, length uint32) string) bool
 	GPUPresentScene(buf []byte, readStr func(ptr, length uint32) string) bool
 }
@@ -126,20 +125,27 @@ func (s *hostState) hostBlitGrid(_ context.Context, mod api.Module, dataPtr, wid
 	s.canvas.BlitGrid(raw, w, h)
 }
 
-func (s *hostState) hostRasterMesh(_ context.Context, mod api.Module, ptr, length uint32) {
+type gpuTextureHost interface {
+	GPUUploadTexture(raw []byte, w, h int) uint32
+}
+
+func (s *hostState) hostUploadTexture(_ context.Context, mod api.Module, dataPtr, width, height uint32) uint32 {
 	mem := mod.Memory()
-	if mem == nil {
-		return
+	if mem == nil || width == 0 || height == 0 {
+		return 0
 	}
-	buf, ok := mem.Read(ptr, length)
+	w, h := int(width), int(height)
+	if w > maxCanvasPixels/h {
+		return 0
+	}
+	raw, ok := mem.Read(dataPtr, uint32(w*h*8))
 	if !ok {
-		return
+		return 0
 	}
-	readStr := func(p, l uint32) string { return readWasmString(mod, p, l) }
-	if gpu, ok := s.host.(gpuScreenHost); ok && gpu.GPURasterMesh(buf, readStr) {
-		return
+	if gpu, ok := s.host.(gpuTextureHost); ok {
+		return gpu.GPUUploadTexture(raw, w, h)
 	}
-	s.canvas.RasterMesh(buf, readStr)
+	return 0
 }
 
 type gpuWorldHost interface {

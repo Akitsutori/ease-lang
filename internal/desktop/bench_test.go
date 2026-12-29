@@ -40,27 +40,13 @@ func BenchmarkSpreadsheet2DGeometry(b *testing.B) {
 	}
 }
 
-func BenchmarkRasterMeshVertexBuild(b *testing.B) {
-	tris := make([]Mesh3DTri, 1000)
-	for i := range tris {
-		f := float64(i) * 0.01
-		tris[i] = Mesh3DTri{
-			A:     Vec3{f, 0, 3},
-			B:     Vec3{f + 1, 0, 3},
-			C:     Vec3{f, 1, 3},
-			Color: RGBA{56, 189, 248, 255},
-		}
-	}
-	lights := []Mesh3DLight{
-		{Pos: Vec3{0, 4, 2}, R: 1, G: 0.9, B: 0.8, Intensity: 1.5},
-		{Pos: Vec3{5, 2, 5}, R: 0.2, G: 0.8, B: 1.0, Intensity: 1.2},
-	}
-	dst := make([]float32, 0, 1000*18)
-
+func BenchmarkWorld3DPrimitiveBuild(b *testing.B) {
 	b.ReportAllocs()
-	b.ResetTimer()
 	for b.Loop() {
-		dst = BuildRasterVertices(tris, lights, dst)
+		verts := BuildUnitBoxVerts()
+		if len(verts) == 0 {
+			b.Fatal("empty box verts")
+		}
 	}
 }
 

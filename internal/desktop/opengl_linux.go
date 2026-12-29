@@ -324,16 +324,6 @@ func (p *linuxGLProcs) uniform3f(loc uintptr, x, y, z float32) {
 	_, _, _ = purego.SyscallN(p.glUniform3f, loc, uintptr(math.Float32bits(x)), uintptr(math.Float32bits(y)), uintptr(math.Float32bits(z)))
 }
 
-type glRasterUniforms struct {
-	camPos uintptr
-	yaw    uintptr
-	pitch  uintptr
-	roll   uintptr
-	scale  uintptr
-	near   uintptr
-	far    uintptr
-}
-
 type linuxGLRenderer struct {
 	dpy      uintptr
 	win      uintptr
@@ -353,12 +343,6 @@ type linuxGLRenderer struct {
 	blitTex  uint32
 	blitW    int
 	blitH    int
-
-	rasterProg uint32
-	rasterVAO  uint32
-	rasterVBO  uint32
-	rasterU    glRasterUniforms
-	rasterVert []float32
 
 	ovProg    uint32
 	ovVAO     uint32
@@ -384,10 +368,9 @@ type linuxGLRenderer struct {
 
 func (g *linuxGLRenderer) initPipelines() bool {
 	g.blitProg = g.p.linkProgram(glBlitVS, glBlitFS)
-	g.rasterProg = g.p.linkProgram(glRasterVS, glRasterFS)
 	g.ovProg = g.p.linkProgram(glOverlay2DVS, glOverlay2DFS)
 	g.fontProg = g.p.linkProgram(glFontVS, glFontFS)
-	if g.blitProg == 0 || g.rasterProg == 0 || g.ovProg == 0 || g.fontProg == 0 {
+	if g.blitProg == 0 || g.ovProg == 0 || g.fontProg == 0 {
 		return false
 	}
 
@@ -398,24 +381,6 @@ func (g *linuxGLRenderer) initPipelines() bool {
 	_, _, _ = purego.SyscallN(g.p.glTexParameteri, linuxGLTexture2D, linuxGLTextureMagFilter, linuxGLLinear)
 	_, _, _ = purego.SyscallN(g.p.glTexParameteri, linuxGLTexture2D, linuxGLTextureWrapS, linuxGLClampToEdge)
 	_, _, _ = purego.SyscallN(g.p.glTexParameteri, linuxGLTexture2D, linuxGLTextureWrapT, linuxGLClampToEdge)
-
-	_, _, _ = purego.SyscallN(g.p.glGenVertexArrays, 1, uintptr(unsafe.Pointer(&g.rasterVAO)))
-	_, _, _ = purego.SyscallN(g.p.glGenBuffers, 1, uintptr(unsafe.Pointer(&g.rasterVBO)))
-	_, _, _ = purego.SyscallN(g.p.glBindVertexArray, uintptr(g.rasterVAO))
-	_, _, _ = purego.SyscallN(g.p.glBindBuffer, linuxGLArrayBuffer, uintptr(g.rasterVBO))
-	_, _, _ = purego.SyscallN(g.p.glEnableVertexAttrib, 0)
-	_, _, _ = purego.SyscallN(g.p.glVertexAttribPointer, 0, 3, linuxGLFloat, 0, 24, 0)
-	_, _, _ = purego.SyscallN(g.p.glEnableVertexAttrib, 1)
-	_, _, _ = purego.SyscallN(g.p.glVertexAttribPointer, 1, 3, linuxGLFloat, 0, 24, 12)
-	g.rasterU = glRasterUniforms{
-		camPos: g.p.uniformLoc(g.rasterProg, "uCamPos"),
-		yaw:    g.p.uniformLoc(g.rasterProg, "uYaw"),
-		pitch:  g.p.uniformLoc(g.rasterProg, "uPitch"),
-		roll:   g.p.uniformLoc(g.rasterProg, "uRoll"),
-		scale:  g.p.uniformLoc(g.rasterProg, "uScale"),
-		near:   g.p.uniformLoc(g.rasterProg, "uNear"),
-		far:    g.p.uniformLoc(g.rasterProg, "uFar"),
-	}
 
 	_, _, _ = purego.SyscallN(g.p.glGenVertexArrays, 1, uintptr(unsafe.Pointer(&g.ovVAO)))
 	_, _, _ = purego.SyscallN(g.p.glGenBuffers, 1, uintptr(unsafe.Pointer(&g.ovVBO)))
@@ -494,45 +459,6 @@ func (g *linuxGLRenderer) BlitRGBA(rgbaBytes []byte, srcW, srcH int) {
 	_, _, _ = purego.SyscallN(g.p.glBindVertexArray, uintptr(g.blitVAO))
 	_, _, _ = purego.SyscallN(g.p.glDrawArrays, linuxGLTriangles, 0, 3)
 	g.curDraws++
-}
-
-func (g *linuxGLRenderer) RasterTriangles(tris []Mesh3DTri, lights []Mesh3DLight, cam Camera3D) {
-	if len(tris) == 0 {
-		return
-	}
-	g.rasterVert = BuildRasterVertices(tris, lights, g.rasterVert)
-	fov := cam.FOVDeg
-	if fov <= 1 || fov >= 179 {
-		fov = 70
-	}
-	tanHalf := math.Tan((fov * math.Pi / 180.0) * 0.5)
-	scaleY := float32(1.0 / tanHalf)
-	scaleX := scaleY * float32(g.height) / float32(max(1, g.width))
-
-	_, _, _ = purego.SyscallN(g.p.glViewport, 0, 0, uintptr(g.width), uintptr(g.height))
-	_, _, _ = purego.SyscallN(g.p.glEnable, linuxGLDepthTest)
-	_, _, _ = purego.SyscallN(g.p.glDepthFunc, linuxGLLess)
-	_, _, _ = purego.SyscallN(g.p.glDisable, linuxGLCullFace)
-	_, _, _ = purego.SyscallN(g.p.glDisable, linuxGLBlend)
-	if g.msaa {
-		_, _, _ = purego.SyscallN(g.p.glEnable, linuxGLMultisample)
-	}
-	_, _, _ = purego.SyscallN(g.p.glUseProgram, uintptr(g.rasterProg))
-	g.p.uniform3f(g.rasterU.camPos, float32(cam.Pos.X), float32(cam.Pos.Y), float32(cam.Pos.Z))
-	g.p.uniform2f(g.rasterU.yaw, float32(math.Cos(cam.Yaw)), float32(math.Sin(cam.Yaw)))
-	g.p.uniform2f(g.rasterU.pitch, float32(math.Cos(cam.Pitch)), float32(math.Sin(cam.Pitch)))
-	g.p.uniform2f(g.rasterU.roll, float32(math.Cos(cam.Roll)), float32(math.Sin(cam.Roll)))
-	g.p.uniform2f(g.rasterU.scale, scaleX, scaleY)
-	g.p.uniform1f(g.rasterU.near, 0.15)
-	g.p.uniform1f(g.rasterU.far, 1000.0)
-
-	_, _, _ = purego.SyscallN(g.p.glBindVertexArray, uintptr(g.rasterVAO))
-	_, _, _ = purego.SyscallN(g.p.glBindBuffer, linuxGLArrayBuffer, uintptr(g.rasterVBO))
-	_, _, _ = purego.SyscallN(g.p.glBufferData, linuxGLArrayBuffer, uintptr(len(g.rasterVert)*4), uintptr(unsafe.Pointer(&g.rasterVert[0])), linuxGLStreamDraw)
-	vertCount := len(tris) * 3
-	_, _, _ = purego.SyscallN(g.p.glDrawArrays, linuxGLTriangles, 0, uintptr(vertCount))
-	g.curDraws++
-	g.curRasterV += vertCount
 }
 
 func (g *linuxGLRenderer) SetOverlayVerts(v []float32) {

@@ -46,8 +46,6 @@ func TestGLShaderSourceInvariants(t *testing.T) {
 	shaders := map[string]string{
 		"blitVS":      glBlitVS,
 		"blitFS":      glBlitFS,
-		"rasterVS":    glRasterVS,
-		"rasterFS":    glRasterFS,
 		"overlay2DVS": glOverlay2DVS,
 		"overlay2DFS": glOverlay2DFS,
 		"fontVS":      glFontVS,
@@ -64,12 +62,9 @@ func TestGLShaderSourceInvariants(t *testing.T) {
 	if !strings.Contains(glBlitFS, "1.0 - vUV.y") {
 		t.Fatal("glBlitFS must flip V for top-down grid orientation")
 	}
-	if !strings.Contains(glRasterFS, "0.055") || !strings.Contains(glRasterFS, "vec3(0.04, 0.055, 0.095)") {
-		t.Fatal("glRasterFS fog constants must match screen_mesh3d.go and wasm_assets.go")
-	}
 }
 
-func TestGLUnpackBlitRGBAAndRasterWire(t *testing.T) {
+func TestGLUnpackBlitRGBAAndFontQuads(t *testing.T) {
 	// 1. unpackBlitRGBA
 	raw := make([]byte, 3*8)
 	vals := [3]float64{float64(0x112233), math.NaN(), float64(0xaabbcc)}
@@ -85,54 +80,7 @@ func TestGLUnpackBlitRGBAAndRasterWire(t *testing.T) {
 		}
 	}
 
-	// 2. decodeRasterHeader + buildRasterVertexData
-	buf := make([]byte, 36+44+24)
-	putF32 := func(off int, v float32) {
-		binary.LittleEndian.PutUint32(buf[off:off+4], math.Float32bits(v))
-	}
-	putF32(24, 72)
-	binary.LittleEndian.PutUint32(buf[28:32], 1)
-	binary.LittleEndian.PutUint32(buf[32:36], 1)
-	putF32(36, -1)
-	putF32(40, -1)
-	putF32(44, 4)
-	putF32(48, 1)
-	putF32(52, -1)
-	putF32(56, 4)
-	putF32(60, 0)
-	putF32(64, 1)
-	putF32(68, 4)
-	binary.LittleEndian.PutUint32(buf[72:76], 1)
-	binary.LittleEndian.PutUint32(buf[76:80], 1)
-	putF32(80, 0)
-	putF32(84, 0)
-	putF32(88, 2)
-	putF32(92, 1.5)
-	binary.LittleEndian.PutUint32(buf[96:100], 2)
-	binary.LittleEndian.PutUint32(buf[100:104], 1)
-
-	hdr := decodeRasterHeader(buf)
-	if !hdr.valid || hdr.triCount != 1 || hdr.lightCnt != 1 || hdr.fovDeg != 72 {
-		t.Fatalf("unexpected decoded raster header: %+v", hdr)
-	}
-	verts := buildRasterVertexData(buf, hdr, nil, func(ptr, _ uint32) string {
-		if ptr == 1 {
-			return "#00ff88"
-		}
-		return "#ffffff"
-	})
-	if len(verts) != 18 {
-		t.Fatalf("expected 18 floats (1 lit triangle), got %d", len(verts))
-	}
-	if verts[4] <= 0.2 {
-		t.Fatalf("expected lit green channel > 0.2, got %v", verts[4])
-	}
-	// Short header rejected cleanly
-	if decodeRasterHeader(buf[:16]).valid {
-		t.Fatal("expected short buffer to fail decodeRasterHeader")
-	}
-
-	// 3. 2D overlay & font label vertex emission
+	// 2. 2D overlay & font label vertex emission
 	ov := appendOverlayQuad(nil, 10, 20, 30, 40, rgba{255, 128, 0, 255})
 	ov = appendOverlayCircle(ov, 50, 50, 10, true, 2, rgba{0, 200, 255, 255})
 	if len(ov) == 0 || len(ov)%6 != 0 {

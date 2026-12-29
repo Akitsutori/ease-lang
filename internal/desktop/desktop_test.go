@@ -68,12 +68,12 @@ func TestDesktopShaderInvariants(t *testing.T) {
 	shaders := map[string]string{
 		"blitVS":      glBlitVS,
 		"blitFS":      glBlitFS,
-		"rasterVS":    glRasterVS,
-		"rasterFS":    glRasterFS,
 		"overlay2DVS": glOverlay2DVS,
 		"overlay2DFS": glOverlay2DFS,
 		"fontVS":      glFontVS,
 		"fontFS":      glFontFS,
+		"world3DVS":   glWorld3DVS,
+		"world3DFS":   glWorld3DFS,
 	}
 	for name, src := range shaders {
 		if !strings.HasPrefix(src, "#version 330 core\n") {
@@ -95,19 +95,9 @@ func TestDesktop2DAnd3DGeometryBuilders(t *testing.T) {
 		t.Fatalf("invalid 2D overlay vertex float count: %d", len(ov))
 	}
 
-	tris := []Mesh3DTri{{
-		A:     Vec3{-1, -1, 3},
-		B:     Vec3{1, -1, 3},
-		C:     Vec3{0, 1, 3},
-		Color: RGBA{0, 255, 128, 255},
-	}}
-	lights := []Mesh3DLight{{Pos: Vec3{0, 0, 1}, R: 1, G: 1, B: 1, Intensity: 1.5}}
-	verts := BuildRasterVertices(tris, lights, nil)
-	if len(verts) != 18 {
-		t.Fatalf("expected 18 floats, got %d", len(verts))
-	}
-	if verts[4] <= 0.2 {
-		t.Fatalf("expected lit green channel > 0.2, got %v", verts[4])
+	box := BuildUnitBoxVerts()
+	if len(box) == 0 || len(box)%8 != 0 {
+		t.Fatalf("invalid unit box vertex float count: %d", len(box))
 	}
 }
 

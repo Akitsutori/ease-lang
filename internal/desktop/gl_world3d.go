@@ -11,10 +11,93 @@ const (
 )
 
 const (
+	ShadowMapSize = 1024
+
+	glWorldShadowVS = "#version 330 core\n" +
+		"layout(location=0) in vec3 aPos;\n" +
+		"uniform mat4 uLightVP;\n" +
+		"uniform vec3 uObjPos;\n" +
+		"uniform vec3 uObjRot;\n" +
+		"uniform vec3 uObjScale;\n" +
+		"vec3 rotateEuler(vec3 p, vec3 r) {\n" +
+		"  float cx = cos(r.x), sx = sin(r.x);\n" +
+		"  float cy = cos(r.y), sy = sin(r.y);\n" +
+		"  float cz = cos(r.z), sz = sin(r.z);\n" +
+		"  vec3 a = vec3(p.x*cz - p.y*sz, p.x*sz + p.y*cz, p.z);\n" +
+		"  vec3 b = vec3(a.x, a.y*cx - a.z*sx, a.y*sx + a.z*cx);\n" +
+		"  return vec3(b.x*cy + b.z*sy, b.y, -b.x*sy + b.z*cy);\n" +
+		"}\n" +
+		"void main() {\n" +
+		"  vec3 worldP = rotateEuler(aPos * uObjScale, uObjRot) + uObjPos;\n" +
+		"  gl_Position = uLightVP * vec4(worldP, 1.0);\n" +
+		"}\n"
+
+	glWorldShadowFS = "#version 330 core\nvoid main() {}\n"
+
+	glFullscreenVS = "#version 330 core\n" +
+		"out vec2 vUV;\n" +
+		"void main() {\n" +
+		"  vec2 p = vec2((gl_VertexID == 1) ? 3.0 : -1.0, (gl_VertexID == 2) ? 3.0 : -1.0);\n" +
+		"  vUV = p * 0.5 + 0.5;\n" +
+		"  gl_Position = vec4(p, 0.0, 1.0);\n" +
+		"}\n"
+
+	glBloomBrightFS = "#version 330 core\n" +
+		"in vec2 vUV;\n" +
+		"uniform sampler2D uTex;\n" +
+		"out vec4 fragColor;\n" +
+		"void main() {\n" +
+		"  vec3 c = texture(uTex, vUV).rgb;\n" +
+		"  float lum = max(c.r, max(c.g, c.b));\n" +
+		"  float knee = max(lum - 0.9, 0.0);\n" +
+		"  vec3 bright = (lum > 0.0001) ? c * (knee / lum) : vec3(0.0);\n" +
+		"  fragColor = vec4(bright, 1.0);\n" +
+		"}\n"
+
+	glBloomBlurFS = "#version 330 core\n" +
+		"in vec2 vUV;\n" +
+		"uniform sampler2D uTex;\n" +
+		"uniform vec2 uStep;\n" +
+		"out vec4 fragColor;\n" +
+		"void main() {\n" +
+		"  vec3 acc = texture(uTex, vUV).rgb * 0.227027;\n" +
+		"  acc += texture(uTex, vUV + uStep * 1.0).rgb * 0.1945946;\n" +
+		"  acc += texture(uTex, vUV - uStep * 1.0).rgb * 0.1945946;\n" +
+		"  acc += texture(uTex, vUV + uStep * 2.0).rgb * 0.1216216;\n" +
+		"  acc += texture(uTex, vUV - uStep * 2.0).rgb * 0.1216216;\n" +
+		"  acc += texture(uTex, vUV + uStep * 3.0).rgb * 0.054054;\n" +
+		"  acc += texture(uTex, vUV - uStep * 3.0).rgb * 0.054054;\n" +
+		"  acc += texture(uTex, vUV + uStep * 4.0).rgb * 0.016216;\n" +
+		"  acc += texture(uTex, vUV - uStep * 4.0).rgb * 0.016216;\n" +
+		"  fragColor = vec4(acc, 1.0);\n" +
+		"}\n"
+
+	glWorldCompositeFS = "#version 330 core\n" +
+		"in vec2 vUV;\n" +
+		"uniform sampler2D uSceneTex;\n" +
+		"uniform sampler2D uBloomTex;\n" +
+		"uniform float uBloomStrength;\n" +
+		"uniform float uExposure;\n" +
+		"uniform int uTonemap;\n" +
+		"out vec4 fragColor;\n" +
+		"vec3 acesTone(vec3 x) {\n" +
+		"  return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);\n" +
+		"}\n" +
+		"void main() {\n" +
+		"  vec3 hdr = texture(uSceneTex, vUV).rgb;\n" +
+		"  if (uBloomStrength > 0.0) {\n" +
+		"    hdr += texture(uBloomTex, vUV).rgb * uBloomStrength;\n" +
+		"  }\n" +
+		"  hdr *= max(uExposure, 0.05);\n" +
+		"  vec3 col = (uTonemap == 1) ? acesTone(hdr) : clamp(hdr, 0.0, 1.0);\n" +
+		"  fragColor = vec4(col, 1.0);\n" +
+		"}\n"
+
 	glWorld3DVS = "#version 330 core\n" +
 		"layout(location=0) in vec3 aPos;\n" +
 		"layout(location=1) in vec3 aNorm;\n" +
 		"layout(location=2) in vec2 aUV;\n" +
+		"uniform mat4 uLightVP;\n" +
 		"uniform vec3 uObjPos;\n" +
 		"uniform vec3 uObjRot;\n" +
 		"uniform vec3 uObjScale;\n" +
@@ -29,6 +112,7 @@ const (
 		"out vec3 vWorldNorm;\n" +
 		"out vec2 vUV;\n" +
 		"out float vCamZ;\n" +
+		"out vec4 vLightPos;\n" +
 		"vec3 rotateEuler(vec3 p, vec3 r) {\n" +
 		"  float cx = cos(r.x), sx = sin(r.x);\n" +
 		"  float cy = cos(r.y), sy = sin(r.y);\n" +
@@ -54,14 +138,20 @@ const (
 		"  vWorldNorm = worldN;\n" +
 		"  vUV = aUV;\n" +
 		"  vCamZ = z2;\n" +
+		"  vLightPos = uLightVP * vec4(worldP, 1.0);\n" +
 		"  gl_Position = vec4(x3 * uScale.x, y3 * uScale.y, ndcZ, z2);\n" +
-		"}\n"
+		"}\n\x00"
 
 	glWorld3DFS = "#version 330 core\n" +
 		"in vec3 vWorldPos;\n" +
 		"in vec3 vWorldNorm;\n" +
 		"in vec2 vUV;\n" +
 		"in float vCamZ;\n" +
+		"in vec4 vLightPos;\n" +
+		"uniform sampler2D uShadowMap;\n" +
+		"uniform int uHasShadow;\n" +
+		"uniform sampler2D uTex;\n" +
+		"uniform int uHasTex;\n" +
 		"uniform vec3 uCamPos;\n" +
 		"uniform vec3 uBaseColor;\n" +
 		"uniform vec3 uEmissive;\n" +
@@ -88,11 +178,27 @@ const (
 		"  p += dot(p, p + 45.32);\n" +
 		"  return fract(p.x * p.y);\n" +
 		"}\n" +
-		"vec3 acesTone(vec3 x) {\n" +
-		"  return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);\n" +
+		"float calcShadow(float ndl) {\n" +
+		"  if (uHasShadow == 0) return 1.0;\n" +
+		"  vec3 proj = vLightPos.xyz / max(vLightPos.w, 0.0001);\n" +
+		"  proj = proj * 0.5 + 0.5;\n" +
+		"  if (proj.z > 1.0 || proj.x < 0.0 || proj.x > 1.0 || proj.y < 0.0 || proj.y > 1.0) return 1.0;\n" +
+		"  float bias = max(0.004 * (1.0 - ndl), 0.0012);\n" +
+		"  vec2 texel = 1.0 / vec2(textureSize(uShadowMap, 0));\n" +
+		"  float lit = 0.0;\n" +
+		"  for (int x = -1; x <= 1; x++) {\n" +
+		"    for (int y = -1; y <= 1; y++) {\n" +
+		"      float d = texture(uShadowMap, proj.xy + vec2(x, y) * texel).r;\n" +
+		"      lit += (proj.z - bias <= d) ? 1.0 : 0.0;\n" +
+		"    }\n" +
+		"  }\n" +
+		"  return lit / 9.0;\n" +
 		"}\n" +
 		"void main() {\n" +
 		"  vec3 albedo = uBaseColor;\n" +
+		"  if (uHasTex != 0) {\n" +
+		"    albedo *= texture(uTex, vUV).rgb;\n" +
+		"  }\n" +
 		"  vec3 emit = uEmissive * uGlow;\n" +
 		"  if (uPattern == 1) {\n" +
 		"    vec2 g = abs(fract(vWorldPos.xz * 0.5 - 0.5) - 0.5) / max(fwidth(vWorldPos.xz * 0.5), vec2(0.001));\n" +
@@ -119,7 +225,8 @@ const (
 		"  float ndl = max(dot(N, L), 0.0);\n" +
 		"  vec3 H = normalize(L + V);\n" +
 		"  float specPow = pow(max(dot(N, H), 0.0), shin) * (0.25 + 0.75 * (1.0 - rough));\n" +
-		"  lit += (diffAlb * ndl + F0 * specPow) * uSunColor * uSunIntensity;\n" +
+		"  float sh = calcShadow(ndl);\n" +
+		"  lit += (diffAlb * ndl + F0 * specPow) * uSunColor * uSunIntensity * sh;\n" +
 		"  for (int i = 0; i < 16; i++) {\n" +
 		"    if (i >= uLightCount) break;\n" +
 		"    vec3 ld = uLightPosI[i].xyz - vWorldPos;\n" +
@@ -134,12 +241,44 @@ const (
 		"  vec3 col = lit + emit;\n" +
 		"  float fogF = 1.0 - exp(-max(vCamZ, 0.0) * max(uFog, 0.0));\n" +
 		"  col = mix(col, uHorizonColor, clamp(fogF, 0.0, 1.0));\n" +
-		"  col *= max(uExposure, 0.05);\n" +
-		"  if (uTonemap == 1) col = acesTone(col);\n" +
-		"  else col = clamp(col, 0.0, 1.0);\n" +
 		"  fragColor = vec4(col, clamp(uOpacity, 0.0, 1.0));\n" +
-		"}\n"
+		"}\n\x00"
 )
+
+// BuildLightVPMatrix computes a column-major orthographic view-projection matrix
+// centered around the camera XZ position along sunDir for directional shadow mapping.
+func BuildLightVPMatrix(sunDir, camPos Vec3) [16]float32 {
+	f := vecNorm(sunDir)
+	if f.X == 0 && f.Y == 0 && f.Z == 0 {
+		f = vecNorm(Vec3{-0.45, -0.80, -0.35})
+	}
+	target := Vec3{camPos.X, 0, camPos.Z}
+	eye := Vec3{target.X - f.X*25, target.Y - f.Y*25, target.Z - f.Z*25}
+	zAxis := Vec3{-f.X, -f.Y, -f.Z}
+	upRef := Vec3{0, 1, 0}
+	if math.Abs(f.Y) > 0.99 {
+		upRef = Vec3{0, 0, 1}
+	}
+	rAxis := vecNorm(vecCross(upRef, zAxis))
+	uAxis := vecCross(zAxis, rAxis)
+
+	const half = 22.0
+	const near = 1.0
+	const far = 65.0
+	invHalf := 1.0 / half
+	invNF := 1.0 / (far - near)
+
+	tx := -vecDot(rAxis, eye)
+	ty := -vecDot(uAxis, eye)
+	tz := -vecDot(zAxis, eye)
+
+	return [16]float32{
+		float32(rAxis.X * invHalf), float32(uAxis.X * invHalf), float32(-2.0 * zAxis.X * invNF), 0,
+		float32(rAxis.Y * invHalf), float32(uAxis.Y * invHalf), float32(-2.0 * zAxis.Y * invNF), 0,
+		float32(rAxis.Z * invHalf), float32(uAxis.Z * invHalf), float32(-2.0 * zAxis.Z * invNF), 0,
+		float32(tx * invHalf), float32(ty * invHalf), float32(-(2.0*tz + far + near) * invNF), 1,
+	}
+}
 
 func pushPNU(dst []float32, px, py, pz, nx, ny, nz, u, v float32) []float32 {
 	return append(dst, px, py, pz, nx, ny, nz, u, v)

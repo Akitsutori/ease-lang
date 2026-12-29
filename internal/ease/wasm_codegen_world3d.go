@@ -67,6 +67,32 @@ func (wc *wasmCompiler) emitScreenPrimitiveCall(c *wasmCodeBuf, ex *CallExpr) {
 	c.localGet(meshPtr)
 }
 
+func (wc *wasmCompiler) emitScreenTextureCall(c *wasmCodeBuf, ex *CallExpr) error {
+	if len(ex.Args) >= 1 {
+		if err := wc.emitEnsureScreenOpened(c, ex.Args[0]); err != nil {
+			return err
+		}
+	}
+	if len(ex.Args) < 2 {
+		c.f64Const(0)
+		return nil
+	}
+	gt := wc.inferExprTypeWithEnv(ex.Args[1], wc.curEnvTypes(), "")
+	gridL := wc.allocLocal(wasmI32)
+	if err := wc.emitExpr(c, ex.Args[1], gt); err != nil {
+		return err
+	}
+	c.localTee(gridL)
+	c.memOp(opI32Load, 2, 0) // dataPtr
+	c.localGet(gridL)
+	c.memOp(opI32Load, 2, 4) // width
+	c.localGet(gridL)
+	c.memOp(opI32Load, 2, 8) // height
+	c.call(wc.rt.impUploadTex)
+	c.op(opF64ConvertI32S)
+	return nil
+}
+
 func (wc *wasmCompiler) emitScreenRenderCall(c *wasmCodeBuf, ex *CallExpr) error {
 	if len(ex.Args) >= 1 {
 		if err := wc.emitEnsureScreenOpened(c, ex.Args[0]); err != nil {

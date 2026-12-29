@@ -72,33 +72,18 @@ to grand_total cells returns number
     -> s
 end
 
-to add_quad tris a b c d color returns sequence of screen.Triangle3D
-    out = append tris (screen.Triangle3D with start = a, middle = b, finish = c, color = color)
-    -> append out (screen.Triangle3D with start = a, middle = c, finish = d, color = color)
-end
-
 to pt x y z returns screen.Point3D
     -> screen.Point3D with x = x, y = y, z = z
 end
 
-to add_box tris cx cy cz sx sy sz color top_color returns sequence of screen.Triangle3D
-    x0 = cx - sx * 0.5
-    x1 = cx + sx * 0.5
-    y0 = cy - sy * 0.5
-    y1 = cy + sy * 0.5
-    z0 = cz - sz * 0.5
-    z1 = cz + sz * 0.5
-    out = add_quad tris (pt x0 y1 z0) (pt x1 y1 z0) (pt x1 y1 z1) (pt x0 y1 z1) top_color
-    out = add_quad out  (pt x0 y0 z1) (pt x1 y0 z1) (pt x1 y0 z0) (pt x0 y0 z0) color
-    out = add_quad out  (pt x0 y0 z0) (pt x1 y0 z0) (pt x1 y1 z0) (pt x0 y1 z0) color
-    out = add_quad out  (pt x1 y0 z1) (pt x0 y0 z1) (pt x0 y1 z1) (pt x1 y1 z1) color
-    out = add_quad out  (pt x0 y0 z1) (pt x0 y0 z0) (pt x0 y1 z0) (pt x0 y1 z1) color
-    -> add_quad out     (pt x1 y0 z0) (pt x1 y0 z1) (pt x1 y1 z1) (pt x1 y1 z0) color
+to add_bar props cx cy cz sx sy sz color glow pattern returns sequence of screen.Prop3D
+    mat = screen.Material3D with color = color, roughness = 0.35, metalness = 0.25, emissive = color, glow = glow, pattern = pattern
+    -> append props (screen.Prop3D with mesh = (screen:box sx sy sz), material = mat, position = (pt cx cy cz))
 end
 
-to build_chart_mesh st returns screen.Mesh3D
-    tris = sequence of screen.Triangle3D
-    tris = add_box tris 0 -0.1 0 6.8 0.2 10.5 "#1e293b" "#334155"
+to build_chart_world st cam returns screen.World3D
+    props = sequence of screen.Prop3D
+    props = add_bar props 0 -0.1 0 6.8 0.2 10.5 "#1e293b" 0 "grid"
 
     r = 1
     loop
@@ -111,12 +96,12 @@ to build_chart_mesh st returns screen.Mesh3D
             wx = (c - 2.5) * 1.4
             wz = (r - 4.5) * 1.15
             col = "#0284c7"
-            top = "#38bdf8"
+            glow = 0.15
             if c is st.sel_col and r is st.sel_row
-                col = "#d97706"
-                top = "#fde047"
+                col = "#fde047"
+                glow = 0.9
             end
-            tris = add_box tris wx (h * 0.5) wz 0.72 h 0.72 col top
+            props = add_bar props wx (h * 0.5) wz 0.72 h 0.72 col glow "solid"
             c = c + 1
         end
         r = r + 1
@@ -126,7 +111,9 @@ to build_chart_mesh st returns screen.Mesh3D
         position = (pt -3 6 -4), color = "#38bdf8", intensity = 1.6
         position = (pt  4 5  5), color = "#fde047", intensity = 1.1
     end
-    -> screen.Mesh3D with triangles = tris, lights = lights
+    sun = screen.Sun3D with direction = (pt -0.45 -0.80 -0.35), color = "#fff7ed", intensity = 1.3, shadows = "soft"
+    env = screen.Environment3D with sky = "#0f172a", horizon = "#070b14", ambient = 0.3, fog = 0.02, bloom = 0.35, exposure = 1.0, tonemap = "aces"
+    -> screen.World3D with camera = cam, sun = sun, environment = env, props = props, lights = lights
 end
 
 to draw_sheet win st
@@ -215,10 +202,10 @@ to run_studio
     st = SheetState with cells = init_cells
 
     loop
-        mesh = build_chart_mesh st
         cam = screen.Camera3D with position = (pt -4.2 5.2 -9.5), yaw = st.yaw, pitch = st.pitch, roll = 0, fov = 58
+        world = build_chart_world st cam
         screen:clear win "#070b14"
-        screen:raster win mesh cam
+        screen:render win world
         draw_sheet win st
 
         frame = screen:show win
@@ -264,8 +251,9 @@ test "grid studio formulas and 3d bars"
     st = SheetState with cells = cs
     st2 = adjust_selected st 5
     expect (grand_total st2.cells) is 834
-    mesh = build_chart_mesh st2
-    expect (size mesh.triangles) > 300
+    cam = screen.Camera3D with position = (pt -4.2 5.2 -9.5), yaw = st2.yaw, pitch = st2.pitch, roll = 0, fov = 58
+    world = build_chart_world st2 cam
+    expect (size world.props) is (Cols * Rows + 1)
 end
 
 run_studio

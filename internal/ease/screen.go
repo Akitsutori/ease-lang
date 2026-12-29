@@ -107,6 +107,7 @@ type screenLabel struct {
 	Content string
 	Size    float64
 	Color   string
+	Font    uint8
 }
 
 type screenShape struct {
@@ -122,20 +123,13 @@ type screenBlit struct {
 	Width  int
 	Height int
 	Pixels []byte
-	Depth  []float64
-}
-
-type screenMesh3D struct {
-	Tris   []desktop.Mesh3DTri
-	Lights []desktop.Mesh3DLight
-	Cam    desktop.Camera3D
 }
 
 type screenScene struct {
 	Background string
 	Blit       *screenBlit
-	Mesh3D     *screenMesh3D
 	World3D    *desktop.World3D
+	Textures   []screenTextureUpload
 	Circles    []screenCircle
 	Boxes      []screenBox
 	Lines      []screenLine
@@ -289,8 +283,8 @@ func (b *sceneBatch2D) addShape(sh screenShape) {
 	}
 }
 
-func appendScene2D(ov []float32, fv []float32, uvs map[rune]desktop.GlyphUV, sc screenScene) ([]float32, []float32, []desktop.OverlayRun) {
-	b := sceneBatch2D{ov: ov, fv: fv, uvs: uvs}
+func appendSceneOverlay2D(ov []float32, sc screenScene) ([]float32, []desktop.OverlayRun) {
+	b := sceneBatch2D{ov: ov}
 	for _, bx := range sc.Boxes {
 		b.addBox(bx)
 	}
@@ -306,10 +300,7 @@ func appendScene2D(ov []float32, fv []float32, uvs map[rune]desktop.GlyphUV, sc 
 	for _, sh := range sc.Shapes {
 		b.addShape(sh)
 	}
-	for _, lb := range sc.Labels {
-		b.fv = desktop.AppendFontLabel(b.fv, uvs, lb.X, lb.Y, lb.Size, lb.Content, toDesktopRGBA(parseColor(lb.Color)))
-	}
-	return b.ov, b.fv, b.runs
+	return b.ov, b.runs
 }
 
 func emitWindowEvents(events *InboxValue, drained []desktop.InputEvent) {
@@ -347,7 +338,7 @@ func (s *screenSession) waitOpen() error {
 	return s.openErr
 }
 
-func renderSessionScene(gl *desktop.GLRenderer, sc screenScene, ovVerts, fontVerts []float32) ([]float32, []float32) {
+func renderSessionScene(gl *desktop.GLRenderer, sc screenScene, ovVerts []float32, fontVerts [3][]float32) ([]float32, [3][]float32) {
 	if gl == nil {
 		return ovVerts, fontVerts
 	}
@@ -355,17 +346,29 @@ func renderSessionScene(gl *desktop.GLRenderer, sc screenScene, ovVerts, fontVer
 	if sc.Blit != nil && sc.Blit.Width > 0 && sc.Blit.Height > 0 && len(sc.Blit.Pixels) == sc.Blit.Width*sc.Blit.Height*4 {
 		gl.BlitRGBA(sc.Blit.Pixels, sc.Blit.Width, sc.Blit.Height)
 	}
-	if sc.Mesh3D != nil && len(sc.Mesh3D.Tris) > 0 {
-		gl.RasterTriangles(sc.Mesh3D.Tris, sc.Mesh3D.Lights, sc.Mesh3D.Cam)
+	for _, tex := range sc.Textures {
+		gl.UploadTexture(tex.Handle, tex.Pixels, tex.Width, tex.Height)
 	}
 	if sc.World3D != nil {
 		gl.RenderWorld(sc.World3D)
 	}
 	var runs []desktop.OverlayRun
-	ovVerts, fontVerts, runs = appendScene2D(ovVerts[:0], fontVerts[:0], gl.FontUVs(), sc)
+	ovVerts, runs = appendSceneOverlay2D(ovVerts[:0], sc)
+	for i := range fontVerts {
+		fontVerts[i] = fontVerts[i][:0]
+	}
+	for _, lb := range sc.Labels {
+		fam := lb.Font
+		if fam > desktop.FontSerif {
+			fam = desktop.FontMono
+		}
+		fontVerts[fam] = desktop.AppendFontLabel(fontVerts[fam], gl.FontUVsFor(fam), lb.X, lb.Y, lb.Size, lb.Content, toDesktopRGBA(parseColor(lb.Color)))
+	}
 	gl.SetOverlayVerts(ovVerts)
 	gl.SetOverlayAddRuns(runs)
-	gl.SetFontVerts(fontVerts)
+	for fam := range uint8(3) {
+		gl.SetFontVertsFor(fam, fontVerts[fam])
+	}
 	gl.FlushAndSwap()
 	return ovVerts, fontVerts
 }
@@ -405,7 +408,8 @@ func runDesktopSessionLoop(sess *screenSession, cfg screenConfig, events *InboxV
 	}
 
 	gl := win.GL()
-	var ovVerts, fontVerts []float32
+	var ovVerts []float32
+	var fontVerts [3][]float32
 	for {
 		frameStart := time.Now()
 		win.PumpEvents()
@@ -691,6 +695,17 @@ func recordToTriangle(tr *RecordValue) screenTriangle {
 	return t
 }
 
+func parseFontFamilyByte(s string) uint8 {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "sans":
+		return 1
+	case "serif":
+		return 2
+	default:
+		return 0
+	}
+}
+
 func recordToLabel(lb *RecordValue) screenLabel {
 	out := screenLabel{Size: 16, Color: "#ffffff"}
 	if v, ok := lb.Fields["x"].(float64); ok {
@@ -707,6 +722,9 @@ func recordToLabel(lb *RecordValue) screenLabel {
 	}
 	if v, ok := lb.Fields["color"].(string); ok && v != "" {
 		out.Color = v
+	}
+	if v, ok := lb.Fields["font"].(string); ok {
+		out.Font = parseFontFamilyByte(v)
 	}
 	return out
 }
@@ -902,6 +920,12 @@ func (ev *Evaluator) execScreenPresent(args []Value, line, col int) (Value, erro
 	}
 
 	sc := recordToScreenScene(sceneRec)
+	ev.rt.screenMu.Lock()
+	if len(ev.rt.pendingTextures) > 0 {
+		sc.Textures = append(sc.Textures, ev.rt.pendingTextures...)
+		ev.rt.pendingTextures = nil
+	}
+	ev.rt.screenMu.Unlock()
 	st := sess.present(sc)
 	if dbg != nil {
 		dbg.RecordAndWaitFrame(sc)
@@ -1153,6 +1177,10 @@ func (ev *Evaluator) execScreenShow(args []Value, line, col int) (Value, error) 
 	sc := ev.rt.pendingScene
 	if !ev.rt.hasPendingScene {
 		sc = screenScene{Background: "#000000"}
+	}
+	if len(ev.rt.pendingTextures) > 0 {
+		sc.Textures = append(sc.Textures, ev.rt.pendingTextures...)
+		ev.rt.pendingTextures = nil
 	}
 	dbg := ev.rt.runDebug
 	ev.rt.pendingScene = screenScene{Background: "#000000"}

@@ -638,8 +638,8 @@ func (c *Canvas) renderShapeOp(buf []byte, off int, readStr func(ptr, length uin
 			c.StrokeTriangle(x1, y1, x2, y2, x3, y3, stroke, col)
 		}
 		c.additive = false
-	case 5: // label: 3x f64 + 4x u32 = 40 bytes
-		if off+40 > len(buf) {
+	case 5: // label: 3x f64 + 4x u32 + 1x u8 = 41 bytes
+		if off+41 > len(buf) {
 			return off, errors.New("label op truncated")
 		}
 		x := readF64LE(buf, off)
@@ -649,7 +649,7 @@ func (c *Canvas) renderShapeOp(buf []byte, off int, readStr func(ptr, length uin
 		tl := binary.LittleEndian.Uint32(buf[off+28 : off+32])
 		cp := binary.LittleEndian.Uint32(buf[off+32 : off+36])
 		cl := binary.LittleEndian.Uint32(buf[off+36 : off+40])
-		off += 40
+		off += 41
 		text := readStr(tp, tl)
 		col := resolveColor(readStr(cp, cl))
 		c.DrawLabel(x, y, size, text, col)

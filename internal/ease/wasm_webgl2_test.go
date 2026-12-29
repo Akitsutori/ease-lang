@@ -26,18 +26,24 @@ const requiredTokens = [
   "ease-gl-canvas",
   "webgl2",
   "blit_grid",
-  "raster_mesh",
+  "upload_texture",
   "render_world",
   "unpackBlitRGB",
   "worldToCameraVec",
-  "decodeRasterMesh",
   "decodeRenderWorld",
+  "generateMipmap",
+  "sans-serif",
   "resolveColorRGB",
+  "EXT_color_buffer_float",
+  "DEPTH_COMPONENT24",
+  "RGBA16F",
+  "calcShadow",
+  "acesTone",
+  "uBloomStrength",
   "texSubImage2D",
   "gl.LINEAR",
   "gl.disable(gl.CULL_FACE)",
-  "gl.enable(gl.DEPTH_TEST)",
-  "0.055"
+  "gl.enable(gl.DEPTH_TEST)"
 ];
 for (const tok of requiredTokens) {
   if (!src.includes(tok)) {
@@ -64,9 +70,8 @@ function extractFn(name) {
 const helpers = new Function(
   extractFn("unpackBlitRGB") + "\n" +
   extractFn("worldToCameraVec") + "\n" +
-  extractFn("decodeRasterMesh") + "\n" +
   extractFn("decodeRenderWorld") + "\n" +
-  "return { unpackBlitRGB, worldToCameraVec, decodeRasterMesh, decodeRenderWorld };"
+  "return { unpackBlitRGB, worldToCameraVec, decodeRenderWorld };"
 )();
 
 // 1. Verify unpackBlitRGB handles packed RGB and NaN
@@ -91,31 +96,6 @@ const refY = parseFloat(process.argv[4]);
 const refZ = parseFloat(process.argv[5]);
 if (Math.hypot(cam[0] - refX, cam[1] - refY, cam[2] - refZ) > 1e-6) {
   throw new Error("worldToCameraVec mismatch: got " + JSON.stringify(cam) + " want " + [refX, refY, refZ]);
-}
-
-// 3. Verify decodeRasterMesh parses header (36B) + 1 triangle (44B) + 1 light (24B)
-const buf = new ArrayBuffer(36 + 44 + 24);
-const dv = new DataView(buf);
-dv.setFloat32(0, 1, true); dv.setFloat32(4, 2, true); dv.setFloat32(8, 3, true);
-dv.setFloat32(12, 0.5, true); dv.setFloat32(16, -0.2, true); dv.setFloat32(20, 0.1, true);
-dv.setFloat32(24, 72, true);
-dv.setUint32(28, 1, true); dv.setUint32(32, 1, true);
-// Triangle
-dv.setFloat32(36, 0, true); dv.setFloat32(40, 1, true); dv.setFloat32(44, 2, true);
-dv.setFloat32(48, 3, true); dv.setFloat32(52, 4, true); dv.setFloat32(56, 5, true);
-dv.setFloat32(60, 6, true); dv.setFloat32(64, 7, true); dv.setFloat32(68, 8, true);
-dv.setUint32(72, 100, true); dv.setUint32(76, 7, true);
-// Light
-dv.setFloat32(80, 9, true); dv.setFloat32(84, 10, true); dv.setFloat32(88, 11, true);
-dv.setFloat32(92, 2.5, true);
-dv.setUint32(96, 200, true); dv.setUint32(100, 4, true);
-
-const decoded = helpers.decodeRasterMesh(dv, (p, l) => p + ":" + l);
-if (decoded.cam.fov !== 72 || decoded.triangles.length !== 1 || decoded.lights.length !== 1) {
-  throw new Error("decodeRasterMesh header mismatch: " + JSON.stringify(decoded));
-}
-if (decoded.triangles[0].color !== "100:7" || decoded.lights[0].color !== "200:4" || decoded.lights[0].intensity !== 2.5) {
-  throw new Error("decodeRasterMesh body mismatch: " + JSON.stringify(decoded));
 }
 `
 	// Compute Go reference via screen_mesh3d.go's exact worldToCamera
@@ -147,40 +127,24 @@ if (decoded.triangles[0].color !== "100:7" || decoded.lights[0].color !== "200:4
 	}
 }
 
-func TestWasmBlitAndRasterCompileAndEmitWire(t *testing.T) {
-	// 1. Verify screen:blit emits direct blit_grid call with exact width/height
+func TestWasmBlitTextureAndWorldCompile(t *testing.T) {
+	// 1. Verify screen:blit and screen:texture emit valid WASM
 	blitSrc := `import screen
 to start
   win = screen.Screen with width = 320, height = 240, title = "Blit", fps = 60
   g = grid 4 3 of number with 255
+  tex = screen:texture win g
   screen:clear win "#000000"
   screen:blit win g
-  screen:draw win (screen.Label with x = 4, y = 4, content = "hi", size = 12, color = "#fff")
+  screen:draw win (screen.Label with x = 4, y = 4, content = "hi {tex}", size = 12, color = "#fff", font = "sans")
 end
 start
 `
 	if _, err := CompileProgramToWasm(blitSrc, ""); err != nil {
-		t.Fatalf("compile screen:blit failed: %v", err)
+		t.Fatalf("compile screen:blit/texture failed: %v", err)
 	}
 
-	// 2. Verify screen:raster compiles cleanly on both minimal snippet and ARENA 3D
-	rasterSrc := `import screen
-to start
-  win = screen.Screen with width = 640, height = 360, title = "Raster", fps = 60
-  tri = screen.Triangle3D with start = (screen.Point3D with x = -1, y = -1, z = 4), middle = (screen.Point3D with x = 1, y = -1, z = 4), finish = (screen.Point3D with x = 0, y = 1, z = 4), color = "#00ff88"
-  lt = screen.Light3D with position = (screen.Point3D with x = 0, y = 2, z = 2), color = "#ffffff", intensity = 1.5
-  mesh = screen.Mesh3D with triangles = (sequence tri), lights = (sequence lt)
-  cam = screen.Camera3D with position = (screen.Point3D with x = 0, y = 0, z = 0), yaw = 0, pitch = 0, roll = 0, fov = 70
-  screen:clear win "#0a0e18"
-  screen:raster win mesh cam
-end
-start
-`
-	if _, err := CompileProgramToWasm(rasterSrc, ""); err != nil {
-		t.Fatalf("compile screen:raster failed: %v", err)
-	}
-
-	// 3. Verify examples/19_arena3d.ease compiles cleanly to WASM (host target for system:clock)
+	// 2. Verify examples/19_arena3d.ease compiles cleanly to WASM (host target for system:clock)
 	arenaBytes, err := os.ReadFile(filepath.Join("..", "..", "examples", "19_arena3d.ease"))
 	if err != nil {
 		t.Fatalf("read 19_arena3d.ease failed: %v", err)

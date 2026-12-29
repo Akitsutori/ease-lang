@@ -303,8 +303,10 @@ func (wc *wasmCompiler) inferModuleCallTypeWithEnv(ex *CallExpr, env map[string]
 	switch wc.resolveStdModuleName(ex.Module) {
 	case "screen":
 		switch ex.Callee {
-		case "open", "clear", "draw", "blit", "raster", "render":
+		case "open", "clear", "draw", "blit", "render":
 			return wasmTypeInfo{kind: wkVoid}
+		case "texture":
+			return wasmTypeInfo{kind: wkNum}
 		case "present", "show":
 			return wasmTypeInfo{kind: wkRec, name: "screen.FrameState"}
 		case "aim":

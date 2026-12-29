@@ -69,9 +69,8 @@ type wasmJITState struct {
 	blitRGBA       []byte
 	ovVerts        []float32
 	ovRuns         []desktop.OverlayRun
-	fontVerts      []float32
-	rasterTris     []desktop.Mesh3DTri
-	rasterLights   []desktop.Mesh3DLight
+	fontVertsArr   [3][]float32
+	nextTexHandle  uint32
 	rt             wazero.Runtime
 	compiledMod    wazero.CompiledModule
 	parWorkers     []api.Module
@@ -168,7 +167,9 @@ func (s *wasmJITState) hostClearScreen(_ context.Context, mod api.Module, bgPtr,
 	col := parseColor(jitReadStr(mod, bgPtr, bgLen))
 	s.gl.Clear(toDesktopRGBA(col))
 	s.ovVerts = s.ovVerts[:0]
-	s.fontVerts = s.fontVerts[:0]
+	for i := range s.fontVertsArr {
+		s.fontVertsArr[i] = s.fontVertsArr[i][:0]
+	}
 	s.dirty = true
 }
 
@@ -194,66 +195,26 @@ func (s *wasmJITState) hostBlitGrid(_ context.Context, mod api.Module, dataPtr, 
 	s.dirty = true
 }
 
-func (s *wasmJITState) hostRasterMesh(_ context.Context, mod api.Module, ptr, length uint32) {
-	if s.gl == nil || length < 36 {
-		return
+func (s *wasmJITState) hostUploadTexture(_ context.Context, mod api.Module, dataPtr, width, height uint32) uint32 {
+	if s.gl == nil || width == 0 || height == 0 {
+		return 0
 	}
-	buf, ok := mod.Memory().Read(ptr, length)
-	if !ok || len(buf) < 36 {
-		return
+	mem := mod.Memory()
+	w, h := int(width), int(height)
+	if mem == nil || w > maxCanvasPixels/h {
+		return 0
 	}
-	fov := jitReadF32(buf, 24)
-	if fov <= 1 || fov >= 179 {
-		fov = 70
+	raw, ok := mem.Read(dataPtr, uint32(w*h*8))
+	if !ok {
+		return 0
 	}
-	triCount := int(jitReadU32(buf, 28))
-	lightCount := min(int(jitReadU32(buf, 32)), 16)
-	if triCount < 0 || lightCount < 0 || 36+triCount*44+lightCount*24 > len(buf) {
-		return
-	}
-
-	s.rasterTris = s.rasterTris[:0]
-	if cap(s.rasterTris) < triCount {
-		s.rasterTris = make([]desktop.Mesh3DTri, triCount)
-	} else {
-		s.rasterTris = s.rasterTris[:triCount]
-	}
-	off := 36
-	for i := range triCount {
-		c := parseColor(jitReadStr(mod, jitReadU32(buf, off+36), jitReadU32(buf, off+40)))
-		s.rasterTris[i] = desktop.Mesh3DTri{
-			A:     desktop.Vec3{X: jitReadF32(buf, off), Y: jitReadF32(buf, off+4), Z: jitReadF32(buf, off+8)},
-			B:     desktop.Vec3{X: jitReadF32(buf, off+12), Y: jitReadF32(buf, off+16), Z: jitReadF32(buf, off+20)},
-			C:     desktop.Vec3{X: jitReadF32(buf, off+24), Y: jitReadF32(buf, off+28), Z: jitReadF32(buf, off+32)},
-			Color: toDesktopRGBA(c),
-		}
-		off += 44
-	}
-	if cap(s.rasterLights) < lightCount {
-		s.rasterLights = make([]desktop.Mesh3DLight, lightCount)
-	} else {
-		s.rasterLights = s.rasterLights[:lightCount]
-	}
-	for i := range lightCount {
-		c := parseColor(jitReadStr(mod, jitReadU32(buf, off+16), jitReadU32(buf, off+20)))
-		s.rasterLights[i] = desktop.Mesh3DLight{
-			Pos:       desktop.Vec3{X: jitReadF32(buf, off), Y: jitReadF32(buf, off+4), Z: jitReadF32(buf, off+8)},
-			R:         float64(c.R) / 255.0,
-			G:         float64(c.G) / 255.0,
-			B:         float64(c.B) / 255.0,
-			Intensity: jitReadF32(buf, off+12),
-		}
-		off += 24
-	}
-	cam := desktop.Camera3D{
-		Pos:    desktop.Vec3{X: jitReadF32(buf, 0), Y: jitReadF32(buf, 4), Z: jitReadF32(buf, 8)},
-		Yaw:    jitReadF32(buf, 12),
-		Pitch:  jitReadF32(buf, 16),
-		Roll:   jitReadF32(buf, 20),
-		FOVDeg: fov,
-	}
-	s.gl.RasterTriangles(s.rasterTris, s.rasterLights, cam)
-	s.dirty = true
+	total := w * h
+	rgba := make([]byte, total*4)
+	desktop.UnpackBlitRGBA(raw, rgba, total)
+	s.nextTexHandle++
+	handle := s.nextTexHandle
+	s.gl.UploadTexture(handle, rgba, w, h)
+	return handle
 }
 
 func jitReadBlend(buf []byte, off int) (float64, bool) {
@@ -396,13 +357,17 @@ func (s *wasmJITState) enqueueShapeOp(mod api.Module, buf []byte, off int) int {
 		}
 		return off + 70
 	case 5: // label
-		if off+40 > len(buf) {
+		if off+41 > len(buf) {
 			return len(buf)
 		}
 		text := jitReadStr(mod, jitReadU32(buf, off+24), jitReadU32(buf, off+28))
 		col := toDesktopRGBA(parseColor(jitReadStr(mod, jitReadU32(buf, off+32), jitReadU32(buf, off+36))))
-		s.fontVerts = desktop.AppendFontLabel(s.fontVerts, s.gl.FontUVs(), jitReadF64(buf, off), jitReadF64(buf, off+8), jitReadF64(buf, off+16), text, col)
-		return off + 40
+		font := buf[off+40]
+		if font > desktop.FontSerif {
+			font = desktop.FontMono
+		}
+		s.fontVertsArr[font] = desktop.AppendFontLabel(s.fontVertsArr[font], s.gl.FontUVsFor(font), jitReadF64(buf, off), jitReadF64(buf, off+8), jitReadF64(buf, off+16), text, col)
+		return off + 41
 	default:
 		return len(buf)
 	}
@@ -431,7 +396,9 @@ func (s *wasmJITState) hostPresentScene(_ context.Context, mod api.Module, ptr, 
 	s.gl.Clear(toDesktopRGBA(parseColor(jitReadStr(mod, jitReadU32(buf, 0), jitReadU32(buf, 4)))))
 	s.ovVerts = s.ovVerts[:0]
 	s.ovRuns = s.ovRuns[:0]
-	s.fontVerts = s.fontVerts[:0]
+	for i := range s.fontVertsArr {
+		s.fontVertsArr[i] = s.fontVertsArr[i][:0]
+	}
 	count := int(jitReadU32(buf, 8))
 	off := 12
 	for range count {
@@ -444,11 +411,15 @@ func (s *wasmJITState) flushIfDirty() {
 	if s.gl != nil && s.dirty {
 		s.gl.SetOverlayVerts(s.ovVerts)
 		s.gl.SetOverlayAddRuns(s.ovRuns)
-		s.gl.SetFontVerts(s.fontVerts)
+		for fam := range uint8(3) {
+			s.gl.SetFontVertsFor(fam, s.fontVertsArr[fam])
+		}
 		s.gl.FlushAndSwap()
 		s.ovVerts = s.ovVerts[:0]
 		s.ovRuns = s.ovRuns[:0]
-		s.fontVerts = s.fontVerts[:0]
+		for i := range s.fontVertsArr {
+			s.fontVertsArr[i] = s.fontVertsArr[i][:0]
+		}
 		s.dirty = false
 	}
 }
@@ -670,7 +641,7 @@ func (s *wasmJITState) registerEnv(rt wazero.Runtime) error {
 		NewFunctionBuilder().WithFunc(s.hostClearScreen).Export("clear_screen").
 		NewFunctionBuilder().WithFunc(s.hostDrawShape).Export("draw_shape").
 		NewFunctionBuilder().WithFunc(s.hostBlitGrid).Export("blit_grid").
-		NewFunctionBuilder().WithFunc(s.hostRasterMesh).Export("raster_mesh").
+		NewFunctionBuilder().WithFunc(s.hostUploadTexture).Export("upload_texture").
 		NewFunctionBuilder().WithFunc(s.hostRenderWorld).Export("render_world").
 		NewFunctionBuilder().WithFunc(s.hostPollEvent).Export("poll_event").
 		NewFunctionBuilder().WithFunc(s.hostPollKeys).Export("poll_keys").

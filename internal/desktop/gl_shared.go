@@ -4,12 +4,23 @@ import (
 	"encoding/binary"
 	"image"
 	"math"
+	"os"
+	"path/filepath"
+	"runtime"
 	"slices"
 
 	"golang.org/x/image/font"
 	"golang.org/x/image/font/gofont/gomono"
+	"golang.org/x/image/font/gofont/goregular"
 	"golang.org/x/image/font/opentype"
 	"golang.org/x/image/math/fixed"
+)
+
+// Font family indices matching std/screen.ease FontFamily.
+const (
+	FontMono  uint8 = 0
+	FontSans  uint8 = 1
+	FontSerif uint8 = 2
 )
 
 const (
@@ -27,47 +38,6 @@ const (
 		"out vec4 outColor;\n" +
 		"void main() {\n" +
 		"  outColor = texture(uTex, vec2(vUV.x, 1.0 - vUV.y));\n" +
-		"}\n\x00"
-
-	glRasterVS = "#version 330 core\n" +
-		"layout(location=0) in vec3 aPos;\n" +
-		"layout(location=1) in vec3 aCol;\n" +
-		"uniform vec3 uCamPos;\n" +
-		"uniform vec2 uYaw;\n" +
-		"uniform vec2 uPitch;\n" +
-		"uniform vec2 uRoll;\n" +
-		"uniform vec2 uScale;\n" +
-		"uniform float uNear;\n" +
-		"uniform float uFar;\n" +
-		"out vec3 vColor;\n" +
-		"out float vCamZ;\n" +
-		"void main() {\n" +
-		"  vec3 d = aPos - uCamPos;\n" +
-		"  float x1 = d.x * uYaw.x - d.z * uYaw.y;\n" +
-		"  float z1 = d.x * uYaw.y + d.z * uYaw.x;\n" +
-		"  float y2 = d.y * uPitch.x - z1 * uPitch.y;\n" +
-		"  float z2 = d.y * uPitch.y + z1 * uPitch.x;\n" +
-		"  float x3 = x1 * uRoll.x - y2 * uRoll.y;\n" +
-		"  float y3 = x1 * uRoll.y + y2 * uRoll.x;\n" +
-		"  float cz = z2;\n" +
-		"  float clipX = x3 * uScale.x;\n" +
-		"  float clipY = y3 * uScale.y;\n" +
-		"  float A = (uFar + uNear) / (uFar - uNear);\n" +
-		"  float B = (-2.0 * uFar * uNear) / (uFar - uNear);\n" +
-		"  gl_Position = vec4(clipX, clipY, A * cz + B, cz);\n" +
-		"  vColor = aCol;\n" +
-		"  vCamZ = cz;\n" +
-		"}\n\x00"
-
-	glRasterFS = "#version 330 core\n" +
-		"in vec3 vColor;\n" +
-		"in float vCamZ;\n" +
-		"out vec4 outColor;\n" +
-		"void main() {\n" +
-		"  float fog = exp(-max(vCamZ, 0.0) * 0.055);\n" +
-		"  vec3 fogCol = vec3(0.04, 0.055, 0.095);\n" +
-		"  vec3 c = min(vec3(1.0), fogCol * (1.0 - fog) + vColor * fog);\n" +
-		"  outColor = vec4(c, 1.0);\n" +
 		"}\n\x00"
 
 	glOverlay2DVS = "#version 330 core\n" +
@@ -143,8 +113,51 @@ func blitGlyphMaskToAtlas(atlas []byte, mask image.Image, maskp image.Point, cur
 	}
 }
 
-func buildTTFFontAtlas(atlas []byte, runes []rune) (map[rune]GlyphUV, bool) {
-	ttFont, err := opentype.Parse(gomono.TTF)
+func loadSerifTTF() []byte {
+	var candidates []string
+	switch runtime.GOOS {
+	case "windows":
+		windir := os.Getenv("WINDIR")
+		if windir == "" {
+			windir = `C:\Windows`
+		}
+		candidates = []string{
+			filepath.Join(windir, "Fonts", "georgia.ttf"),
+			filepath.Join(windir, "Fonts", "times.ttf"),
+		}
+	case "darwin":
+		candidates = []string{
+			"/System/Library/Fonts/Supplemental/Georgia.ttf",
+			"/System/Library/Fonts/Supplemental/Times New Roman.ttf",
+		}
+	default:
+		candidates = []string{
+			"/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf",
+			"/usr/share/fonts/truetype/liberation/LiberationSerif-Regular.ttf",
+			"/usr/share/fonts/truetype/freefont/FreeSerif.ttf",
+		}
+	}
+	for _, p := range candidates {
+		if data, err := os.ReadFile(p); err == nil && len(data) > 0 {
+			return data
+		}
+	}
+	return goregular.TTF
+}
+
+func fontBytesForFamily(family uint8) []byte {
+	switch family {
+	case FontSans:
+		return goregular.TTF
+	case FontSerif:
+		return loadSerifTTF()
+	default:
+		return gomono.TTF
+	}
+}
+
+func buildTTFFontAtlas(atlas []byte, runes []rune, ttfBytes []byte) (map[rune]GlyphUV, bool) {
+	ttFont, err := opentype.Parse(ttfBytes)
 	if err != nil {
 		return nil, false
 	}
@@ -243,18 +256,28 @@ func buildBitmapFontAtlas(atlas []byte, runes []rune) map[rune]GlyphUV {
 	return uvs
 }
 
-// BuildFontAtlas rasterizes gomono.TTF at 48px into a shelf-packed GL_R8 grayscale atlas.
-func BuildFontAtlas() ([]byte, map[rune]GlyphUV) {
+// BuildFontAtlasFamily rasterizes the requested font family at 48px into a shelf-packed GL_R8 atlas.
+func BuildFontAtlasFamily(family uint8) ([]byte, map[rune]GlyphUV) {
 	atlas := make([]byte, FontAtlasW*FontAtlasH)
 	runes := make([]rune, 0, len(fontGlyphs))
 	for r := range fontGlyphs {
 		runes = append(runes, r)
 	}
 	slices.Sort(runes)
-	if uvs, ok := buildTTFFontAtlas(atlas, runes); ok {
+	if uvs, ok := buildTTFFontAtlas(atlas, runes, fontBytesForFamily(family)); ok {
 		return atlas, uvs
 	}
+	if family != FontMono {
+		if uvs, ok := buildTTFFontAtlas(atlas, runes, goregular.TTF); ok {
+			return atlas, uvs
+		}
+	}
 	return atlas, buildBitmapFontAtlas(atlas, runes)
+}
+
+// BuildFontAtlas rasterizes gomono.TTF at 48px into a shelf-packed GL_R8 grayscale atlas.
+func BuildFontAtlas() ([]byte, map[rune]GlyphUV) {
+	return BuildFontAtlasFamily(FontMono)
 }
 
 // UnpackBlitRGBA unpacks a flat row-major f64 grid of packed RGB values into RGBA8.
@@ -279,54 +302,6 @@ func vecNorm(a Vec3) Vec3 {
 		return Vec3{0, 1, 0}
 	}
 	return Vec3{a.X / l, a.Y / l, a.Z / l}
-}
-
-// BuildRasterVertices computes flat world-space lighting (ambient + sun + up to 16 point lights).
-func BuildRasterVertices(tris []Mesh3DTri, lights []Mesh3DLight, dst []float32) []float32 {
-	needed := len(tris) * 18
-	if cap(dst) < needed {
-		dst = make([]float32, needed)
-	} else {
-		dst = dst[:needed]
-	}
-	if len(tris) == 0 {
-		return dst[:0]
-	}
-	if len(lights) > 16 {
-		lights = lights[:16]
-	}
-	sunDir := vecNorm(Vec3{0.45, 0.80, 0.35})
-	f := 0
-	for _, tr := range tris {
-		baseR, baseG, baseB := float64(tr.Color.R)/255.0, float64(tr.Color.G)/255.0, float64(tr.Color.B)/255.0
-		n := vecNorm(vecCross(vecSub(tr.B, tr.A), vecSub(tr.C, tr.A)))
-		center := Vec3{(tr.A.X + tr.B.X + tr.C.X) / 3.0, (tr.A.Y + tr.B.Y + tr.C.Y) / 3.0, (tr.A.Z + tr.B.Z + tr.C.Z) / 3.0}
-		ndotl := math.Abs(vecDot(n, sunDir))
-		litR := 0.22 + 0.55*ndotl
-		litG := 0.24 + 0.55*ndotl
-		litB := 0.30 + 0.55*ndotl
-		for _, l := range lights {
-			dv := vecSub(l.Pos, center)
-			d2 := vecDot(dv, dv)
-			if d2 < 250.0 {
-				d := math.Sqrt(d2)
-				att := l.Intensity / (1.0 + d2*0.18)
-				if d > 1e-5 {
-					lDir := Vec3{dv.X / d, dv.Y / d, dv.Z / d}
-					att *= (0.35 + 0.65*math.Abs(vecDot(n, lDir)))
-				}
-				litR += l.R * att
-				litG += l.G * att
-				litB += l.B * att
-			}
-		}
-		cr, cg, cb := float32(baseR*litR), float32(baseG*litG), float32(baseB*litB)
-		dst[f], dst[f+1], dst[f+2], dst[f+3], dst[f+4], dst[f+5] = float32(tr.A.X), float32(tr.A.Y), float32(tr.A.Z), cr, cg, cb
-		dst[f+6], dst[f+7], dst[f+8], dst[f+9], dst[f+10], dst[f+11] = float32(tr.B.X), float32(tr.B.Y), float32(tr.B.Z), cr, cg, cb
-		dst[f+12], dst[f+13], dst[f+14], dst[f+15], dst[f+16], dst[f+17] = float32(tr.C.X), float32(tr.C.Y), float32(tr.C.Z), cr, cg, cb
-		f += 18
-	}
-	return dst[:f]
 }
 
 // OverlayRun is a half-open span [Start, End) of overlay vertices drawn with additive blending.

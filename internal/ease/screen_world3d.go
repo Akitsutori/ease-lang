@@ -1,6 +1,66 @@
 package ease
 
-import "ease-lang/internal/desktop"
+import (
+	"math"
+
+	"ease-lang/internal/desktop"
+)
+
+type screenTextureUpload struct {
+	Handle uint32
+	Width  int
+	Height int
+	Pixels []byte
+}
+
+func unpackGridRGBA(gv *GridValue) (int, int, []byte) {
+	w, h := gv.Width, gv.Height
+	pix := make([]byte, w*h*4)
+	i := 0
+	for y := 1; y <= h; y++ {
+		for x := 1; x <= w; x++ {
+			v, _ := gv.At(x, y)
+			rgb := 0
+			if fv, isNum := v.(float64); isNum && !math.IsNaN(fv) {
+				rgb = int(fv)
+			}
+			pix[i] = byte((rgb >> 16) & 0xff)
+			pix[i+1] = byte((rgb >> 8) & 0xff)
+			pix[i+2] = byte(rgb & 0xff)
+			pix[i+3] = 255
+			i += 4
+		}
+	}
+	return w, h, pix
+}
+
+func (ev *Evaluator) execScreenTexture(args []Value, line, col int) (Value, error) {
+	winRec, ok := args[0].(*RecordValue)
+	if !ok {
+		return nil, newError("RuntimeError", line, col, ev.source, "screen:texture requires a Screen record as first argument", "")
+	}
+	gv, ok := args[1].(*GridValue)
+	if !ok || gv == nil || gv.Width <= 0 || gv.Height <= 0 {
+		return nil, newError("RuntimeError", line, col, ev.source, "screen:texture requires a non-empty grid of packed RGB numbers", "")
+	}
+	ev.rt.screenMu.Lock()
+	ev.rt.nextTexHandle++
+	handle := ev.rt.nextTexHandle
+	if !ev.headlessScreen && ev.rt.runDebug == nil {
+		w, h, pix := unpackGridRGBA(gv)
+		ev.rt.pendingTextures = append(ev.rt.pendingTextures, screenTextureUpload{
+			Handle: handle,
+			Width:  w,
+			Height: h,
+			Pixels: pix,
+		})
+		if ev.rt.activeScreen == nil {
+			ev.rt.activeScreen = startScreenSession(parseScreenConfig(winRec), ev.rt.screenEvents)
+		}
+	}
+	ev.rt.screenMu.Unlock()
+	return float64(handle), nil
+}
 
 func parseMeshKindByte(s string) uint8 {
 	switch s {

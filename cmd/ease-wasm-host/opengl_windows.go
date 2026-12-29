@@ -3,7 +3,6 @@
 package main
 
 import (
-	"math"
 	"syscall"
 	"unsafe"
 )
@@ -43,40 +42,42 @@ const (
 	wglSampleBuffersARB = 0x2041
 	wglSamplesARB       = 0x2042
 
-	glDepthTest        = 0x0B71
-	glBlend            = 0x0BE2
-	glCullFace         = 0x0B44
-	glMultisample      = 0x809D
-	glLess             = 0x0201
-	glOne              = 1
-	glSrcAlpha         = 0x0302
-	glOneMinusSrcAlpha = 0x0303
-	glColorBufferBit   = 0x4000
-	glDepthBufferBit   = 0x0100
-	glColor            = 0x1800
-	glTriangles        = 0x0004
-	glTexture2D        = 0x0DE1
-	glTexture0         = 0x84C0
-	glTextureMagFilter = 0x2800
-	glTextureMinFilter = 0x2801
-	glTextureWrapS     = 0x2802
-	glTextureWrapT     = 0x2803
-	glLinear           = 0x2601
-	glNearest          = 0x2600
-	glClampToEdge      = 0x812F
-	glRGBA             = 0x1908
-	glRGBA8            = 0x8058
-	glRed              = 0x1903
-	glR8               = 0x8229
-	glUnsignedByte     = 0x1401
-	glFloat            = 0x1406
-	glArrayBuffer      = 0x8892
-	glStreamDraw       = 0x88E0
-	glVertexShader     = 0x8B31
-	glFragmentShader   = 0x8B30
-	glCompileStatus    = 0x8B81
-	glLinkStatus       = 0x8B82
-	glUnpackAlignment  = 0x0CF5
+	glDepthTest          = 0x0B71
+	glBlend              = 0x0BE2
+	glCullFace           = 0x0B44
+	glMultisample        = 0x809D
+	glLess               = 0x0201
+	glOne                = 1
+	glSrcAlpha           = 0x0302
+	glOneMinusSrcAlpha   = 0x0303
+	glColorBufferBit     = 0x4000
+	glDepthBufferBit     = 0x0100
+	glColor              = 0x1800
+	glTriangles          = 0x0004
+	glTexture2D          = 0x0DE1
+	glTexture0           = 0x84C0
+	glTextureMagFilter   = 0x2800
+	glTextureMinFilter   = 0x2801
+	glTextureWrapS       = 0x2802
+	glTextureWrapT       = 0x2803
+	glLinear             = 0x2601
+	glLinearMipmapLinear = 0x2703
+	glNearest            = 0x2600
+	glClampToEdge        = 0x812F
+	glRepeat             = 0x2901
+	glRGBA               = 0x1908
+	glRGBA8              = 0x8058
+	glRed                = 0x1903
+	glR8                 = 0x8229
+	glUnsignedByte       = 0x1401
+	glFloat              = 0x1406
+	glArrayBuffer        = 0x8892
+	glStreamDraw         = 0x88E0
+	glVertexShader       = 0x8B31
+	glFragmentShader     = 0x8B30
+	glCompileStatus      = 0x8B81
+	glLinkStatus         = 0x8B82
+	glUnpackAlignment    = 0x0CF5
 )
 
 type pixelFormatDescriptor struct {
@@ -109,50 +110,64 @@ type pixelFormatDescriptor struct {
 }
 
 type glProcs struct {
-	glClearBufferfv       uintptr
-	glClear               uintptr
-	glViewport            uintptr
-	glEnable              uintptr
-	glDisable             uintptr
-	glDepthFunc           uintptr
-	glDepthMask           uintptr
-	glBlendFunc           uintptr
-	glDrawArrays          uintptr
-	glGetError            uintptr
-	glPixelStorei         uintptr
-	glGenTextures         uintptr
-	glDeleteTextures      uintptr
-	glBindTexture         uintptr
-	glActiveTexture       uintptr
-	glTexParameteri       uintptr
-	glTexImage2D          uintptr
-	glTexSubImage2D       uintptr
-	glGenBuffers          uintptr
-	glDeleteBuffers       uintptr
-	glBindBuffer          uintptr
-	glBufferData          uintptr
-	glGenVertexArrays     uintptr
-	glDeleteVertexArrays  uintptr
-	glBindVertexArray     uintptr
-	glEnableVertexAttrib  uintptr
-	glVertexAttribPointer uintptr
-	glCreateShader        uintptr
-	glDeleteShader        uintptr
-	glShaderSource        uintptr
-	glCompileShader       uintptr
-	glGetShaderiv         uintptr
-	glCreateProgram       uintptr
-	glDeleteProgram       uintptr
-	glAttachShader        uintptr
-	glLinkProgram         uintptr
-	glGetProgramiv        uintptr
-	glUseProgram          uintptr
-	glGetUniformLocation  uintptr
-	glUniform1i           uintptr
-	glUniform1fv          uintptr
-	glUniform2fv          uintptr
-	glUniform3fv          uintptr
-	glUniform4fv          uintptr
+	glClearBufferfv           uintptr
+	glClear                   uintptr
+	glViewport                uintptr
+	glEnable                  uintptr
+	glDisable                 uintptr
+	glDepthFunc               uintptr
+	glDepthMask               uintptr
+	glBlendFunc               uintptr
+	glDrawArrays              uintptr
+	glGetError                uintptr
+	glPixelStorei             uintptr
+	glGenTextures             uintptr
+	glDeleteTextures          uintptr
+	glBindTexture             uintptr
+	glActiveTexture           uintptr
+	glTexParameteri           uintptr
+	glTexImage2D              uintptr
+	glTexSubImage2D           uintptr
+	glGenerateMipmap          uintptr
+	glGenBuffers              uintptr
+	glDeleteBuffers           uintptr
+	glBindBuffer              uintptr
+	glBufferData              uintptr
+	glGenVertexArrays         uintptr
+	glDeleteVertexArrays      uintptr
+	glBindVertexArray         uintptr
+	glEnableVertexAttrib      uintptr
+	glVertexAttribPointer     uintptr
+	glCreateShader            uintptr
+	glDeleteShader            uintptr
+	glShaderSource            uintptr
+	glCompileShader           uintptr
+	glGetShaderiv             uintptr
+	glCreateProgram           uintptr
+	glDeleteProgram           uintptr
+	glAttachShader            uintptr
+	glLinkProgram             uintptr
+	glGetProgramiv            uintptr
+	glUseProgram              uintptr
+	glGetUniformLocation      uintptr
+	glUniform1i               uintptr
+	glUniform1fv              uintptr
+	glUniform2fv              uintptr
+	glUniform3fv              uintptr
+	glUniform4fv              uintptr
+	glUniformMatrix4fv        uintptr
+	glGenFramebuffers         uintptr
+	glDeleteFramebuffers      uintptr
+	glBindFramebuffer         uintptr
+	glFramebufferTexture2D    uintptr
+	glCheckFramebufferStatus  uintptr
+	glGenRenderbuffers        uintptr
+	glDeleteRenderbuffers     uintptr
+	glBindRenderbuffer        uintptr
+	glRenderbufferStorage     uintptr
+	glFramebufferRenderbuffer uintptr
+	glDrawBuffer              uintptr
+	glReadBuffer              uintptr
 }
 
 func loadGLProc(name string) uintptr {
@@ -171,50 +186,64 @@ func loadGLProc(name string) uintptr {
 
 func loadGLProcs() (glProcs, bool) {
 	p := glProcs{
-		glClearBufferfv:       loadGLProc("glClearBufferfv"),
-		glClear:               loadGLProc("glClear"),
-		glViewport:            loadGLProc("glViewport"),
-		glEnable:              loadGLProc("glEnable"),
-		glDisable:             loadGLProc("glDisable"),
-		glDepthFunc:           loadGLProc("glDepthFunc"),
-		glDepthMask:           loadGLProc("glDepthMask"),
-		glBlendFunc:           loadGLProc("glBlendFunc"),
-		glDrawArrays:          loadGLProc("glDrawArrays"),
-		glGetError:            loadGLProc("glGetError"),
-		glPixelStorei:         loadGLProc("glPixelStorei"),
-		glGenTextures:         loadGLProc("glGenTextures"),
-		glDeleteTextures:      loadGLProc("glDeleteTextures"),
-		glBindTexture:         loadGLProc("glBindTexture"),
-		glActiveTexture:       loadGLProc("glActiveTexture"),
-		glTexParameteri:       loadGLProc("glTexParameteri"),
-		glTexImage2D:          loadGLProc("glTexImage2D"),
-		glTexSubImage2D:       loadGLProc("glTexSubImage2D"),
-		glGenBuffers:          loadGLProc("glGenBuffers"),
-		glDeleteBuffers:       loadGLProc("glDeleteBuffers"),
-		glBindBuffer:          loadGLProc("glBindBuffer"),
-		glBufferData:          loadGLProc("glBufferData"),
-		glGenVertexArrays:     loadGLProc("glGenVertexArrays"),
-		glDeleteVertexArrays:  loadGLProc("glDeleteVertexArrays"),
-		glBindVertexArray:     loadGLProc("glBindVertexArray"),
-		glEnableVertexAttrib:  loadGLProc("glEnableVertexAttribArray"),
-		glVertexAttribPointer: loadGLProc("glVertexAttribPointer"),
-		glCreateShader:        loadGLProc("glCreateShader"),
-		glDeleteShader:        loadGLProc("glDeleteShader"),
-		glShaderSource:        loadGLProc("glShaderSource"),
-		glCompileShader:       loadGLProc("glCompileShader"),
-		glGetShaderiv:         loadGLProc("glGetShaderiv"),
-		glCreateProgram:       loadGLProc("glCreateProgram"),
-		glDeleteProgram:       loadGLProc("glDeleteProgram"),
-		glAttachShader:        loadGLProc("glAttachShader"),
-		glLinkProgram:         loadGLProc("glLinkProgram"),
-		glGetProgramiv:        loadGLProc("glGetProgramiv"),
-		glUseProgram:          loadGLProc("glUseProgram"),
-		glGetUniformLocation:  loadGLProc("glGetUniformLocation"),
-		glUniform1i:           loadGLProc("glUniform1i"),
-		glUniform1fv:          loadGLProc("glUniform1fv"),
-		glUniform2fv:          loadGLProc("glUniform2fv"),
-		glUniform3fv:          loadGLProc("glUniform3fv"),
-		glUniform4fv:          loadGLProc("glUniform4fv"),
+		glClearBufferfv:           loadGLProc("glClearBufferfv"),
+		glClear:                   loadGLProc("glClear"),
+		glViewport:                loadGLProc("glViewport"),
+		glEnable:                  loadGLProc("glEnable"),
+		glDisable:                 loadGLProc("glDisable"),
+		glDepthFunc:               loadGLProc("glDepthFunc"),
+		glDepthMask:               loadGLProc("glDepthMask"),
+		glBlendFunc:               loadGLProc("glBlendFunc"),
+		glDrawArrays:              loadGLProc("glDrawArrays"),
+		glGetError:                loadGLProc("glGetError"),
+		glPixelStorei:             loadGLProc("glPixelStorei"),
+		glGenTextures:             loadGLProc("glGenTextures"),
+		glDeleteTextures:          loadGLProc("glDeleteTextures"),
+		glBindTexture:             loadGLProc("glBindTexture"),
+		glActiveTexture:           loadGLProc("glActiveTexture"),
+		glTexParameteri:           loadGLProc("glTexParameteri"),
+		glTexImage2D:              loadGLProc("glTexImage2D"),
+		glTexSubImage2D:           loadGLProc("glTexSubImage2D"),
+		glGenerateMipmap:          loadGLProc("glGenerateMipmap"),
+		glGenBuffers:              loadGLProc("glGenBuffers"),
+		glDeleteBuffers:           loadGLProc("glDeleteBuffers"),
+		glBindBuffer:              loadGLProc("glBindBuffer"),
+		glBufferData:              loadGLProc("glBufferData"),
+		glGenVertexArrays:         loadGLProc("glGenVertexArrays"),
+		glDeleteVertexArrays:      loadGLProc("glDeleteVertexArrays"),
+		glBindVertexArray:         loadGLProc("glBindVertexArray"),
+		glEnableVertexAttrib:      loadGLProc("glEnableVertexAttribArray"),
+		glVertexAttribPointer:     loadGLProc("glVertexAttribPointer"),
+		glCreateShader:            loadGLProc("glCreateShader"),
+		glDeleteShader:            loadGLProc("glDeleteShader"),
+		glShaderSource:            loadGLProc("glShaderSource"),
+		glCompileShader:           loadGLProc("glCompileShader"),
+		glGetShaderiv:             loadGLProc("glGetShaderiv"),
+		glCreateProgram:           loadGLProc("glCreateProgram"),
+		glDeleteProgram:           loadGLProc("glDeleteProgram"),
+		glAttachShader:            loadGLProc("glAttachShader"),
+		glLinkProgram:             loadGLProc("glLinkProgram"),
+		glGetProgramiv:            loadGLProc("glGetProgramiv"),
+		glUseProgram:              loadGLProc("glUseProgram"),
+		glGetUniformLocation:      loadGLProc("glGetUniformLocation"),
+		glUniform1i:               loadGLProc("glUniform1i"),
+		glUniform1fv:              loadGLProc("glUniform1fv"),
+		glUniform2fv:              loadGLProc("glUniform2fv"),
+		glUniform3fv:              loadGLProc("glUniform3fv"),
+		glUniform4fv:              loadGLProc("glUniform4fv"),
+		glUniformMatrix4fv:        loadGLProc("glUniformMatrix4fv"),
+		glGenFramebuffers:         loadGLProc("glGenFramebuffers"),
+		glDeleteFramebuffers:      loadGLProc("glDeleteFramebuffers"),
+		glBindFramebuffer:         loadGLProc("glBindFramebuffer"),
+		glFramebufferTexture2D:    loadGLProc("glFramebufferTexture2D"),
+		glCheckFramebufferStatus:  loadGLProc("glCheckFramebufferStatus"),
+		glGenRenderbuffers:        loadGLProc("glGenRenderbuffers"),
+		glDeleteRenderbuffers:     loadGLProc("glDeleteRenderbuffers"),
+		glBindRenderbuffer:        loadGLProc("glBindRenderbuffer"),
+		glRenderbufferStorage:     loadGLProc("glRenderbufferStorage"),
+		glFramebufferRenderbuffer: loadGLProc("glFramebufferRenderbuffer"),
+		glDrawBuffer:              loadGLProc("glDrawBuffer"),
+		glReadBuffer:              loadGLProc("glReadBuffer"),
 	}
 	ok := p.glCreateShader != 0 && p.glCreateProgram != 0 && p.glGenVertexArrays != 0 &&
 		p.glGenBuffers != 0 && p.glTexSubImage2D != 0 && p.glUseProgram != 0 &&
@@ -418,10 +447,6 @@ func (p *glProcs) uniformLoc(prog uint32, name string) uintptr {
 	return loc
 }
 
-type glRasterUniforms struct {
-	camPos, yaw, pitch, roll, scale, near, far uintptr
-}
-
 type glRenderer struct {
 	hwnd   uintptr
 	hdc    uintptr
@@ -438,15 +463,12 @@ type glRenderer struct {
 	blitH    int
 	blitRGBA []byte
 
-	rasterProg uint32
-	rasterVAO  uint32
-	rasterVBO  uint32
-	rasterU    glRasterUniforms
-	rasterVert []float32
-
 	worldProg  uint32
 	worldU     hostWorldUniforms
 	worldPrims [5]hostPrimMesh
+	worldPost  hostWorldPost
+	userTex    map[uint32]uint32
+	nextTexID  uint32
 
 	ovProg    uint32
 	ovVAO     uint32
@@ -455,14 +477,14 @@ type glRenderer struct {
 	ovVerts   []float32
 	ovAddRuns []overlayRun
 
-	fontProg   uint32
-	fontVAO    uint32
-	fontVBO    uint32
-	fontTex    uint32
-	fontUView  uintptr
-	fontUAtlas uintptr
-	fontUVs    map[rune]glyphUV
-	fontVerts  []float32
+	fontProg     uint32
+	fontVAO      uint32
+	fontVBO      uint32
+	fontTexs     [3]uint32
+	fontUView    uintptr
+	fontUAtlas   uintptr
+	fontUVsArr   [3]map[rune]glyphUV
+	fontVertsArr [3][]float32
 }
 
 func newGLRenderer(hwnd uintptr, width, height int) *glRenderer {
@@ -503,10 +525,9 @@ func newGLRenderer(hwnd uintptr, width, height int) *glRenderer {
 
 func (g *glRenderer) initPipelines() bool {
 	g.blitProg = g.p.linkProgram(glBlitVS, glBlitFS)
-	g.rasterProg = g.p.linkProgram(glRasterVS, glRasterFS)
 	g.ovProg = g.p.linkProgram(glOverlay2DVS, glOverlay2DFS)
 	g.fontProg = g.p.linkProgram(glFontVS, glFontFS)
-	if g.blitProg == 0 || g.rasterProg == 0 || g.ovProg == 0 || g.fontProg == 0 {
+	if g.blitProg == 0 || g.ovProg == 0 || g.fontProg == 0 {
 		return false
 	}
 
@@ -519,25 +540,6 @@ func (g *glRenderer) initPipelines() bool {
 	_, _, _ = syscall.SyscallN(g.p.glTexParameteri, glTexture2D, glTextureWrapS, glClampToEdge)
 	_, _, _ = syscall.SyscallN(g.p.glTexParameteri, glTexture2D, glTextureWrapT, glClampToEdge)
 
-	// Raster pipeline (stride 24: pos vec3 + col vec3)
-	_, _, _ = syscall.SyscallN(g.p.glGenVertexArrays, 1, uintptr(unsafe.Pointer(&g.rasterVAO)))
-	_, _, _ = syscall.SyscallN(g.p.glGenBuffers, 1, uintptr(unsafe.Pointer(&g.rasterVBO)))
-	_, _, _ = syscall.SyscallN(g.p.glBindVertexArray, uintptr(g.rasterVAO))
-	_, _, _ = syscall.SyscallN(g.p.glBindBuffer, glArrayBuffer, uintptr(g.rasterVBO))
-	_, _, _ = syscall.SyscallN(g.p.glEnableVertexAttrib, 0)
-	_, _, _ = syscall.SyscallN(g.p.glVertexAttribPointer, 0, 3, glFloat, 0, 24, 0)
-	_, _, _ = syscall.SyscallN(g.p.glEnableVertexAttrib, 1)
-	_, _, _ = syscall.SyscallN(g.p.glVertexAttribPointer, 1, 3, glFloat, 0, 24, 12)
-	g.rasterU = glRasterUniforms{
-		camPos: g.p.uniformLoc(g.rasterProg, "uCamPos"),
-		yaw:    g.p.uniformLoc(g.rasterProg, "uYaw"),
-		pitch:  g.p.uniformLoc(g.rasterProg, "uPitch"),
-		roll:   g.p.uniformLoc(g.rasterProg, "uRoll"),
-		scale:  g.p.uniformLoc(g.rasterProg, "uScale"),
-		near:   g.p.uniformLoc(g.rasterProg, "uNear"),
-		far:    g.p.uniformLoc(g.rasterProg, "uFar"),
-	}
-
 	// Overlay 2D pipeline (stride 24: pos vec2 + col vec4)
 	_, _, _ = syscall.SyscallN(g.p.glGenVertexArrays, 1, uintptr(unsafe.Pointer(&g.ovVAO)))
 	_, _, _ = syscall.SyscallN(g.p.glGenBuffers, 1, uintptr(unsafe.Pointer(&g.ovVBO)))
@@ -549,17 +551,7 @@ func (g *glRenderer) initPipelines() bool {
 	_, _, _ = syscall.SyscallN(g.p.glVertexAttribPointer, 1, 4, glFloat, 0, 24, 8)
 	g.ovUView = g.p.uniformLoc(g.ovProg, "uViewport")
 
-	// Font atlas pipeline (1024x512 GL_R8 gomono TrueType @ 48px, GL_LINEAR, stride 32: pos vec2 + uv vec2 + col vec4)
-	atlas, uvs := buildFontAtlas()
-	g.fontUVs = uvs
-	_, _, _ = syscall.SyscallN(g.p.glGenTextures, 1, uintptr(unsafe.Pointer(&g.fontTex)))
-	_, _, _ = syscall.SyscallN(g.p.glBindTexture, glTexture2D, uintptr(g.fontTex))
-	_, _, _ = syscall.SyscallN(g.p.glPixelStorei, glUnpackAlignment, 1)
-	_, _, _ = syscall.SyscallN(g.p.glTexParameteri, glTexture2D, glTextureMinFilter, glLinear)
-	_, _, _ = syscall.SyscallN(g.p.glTexParameteri, glTexture2D, glTextureMagFilter, glLinear)
-	_, _, _ = syscall.SyscallN(g.p.glTexParameteri, glTexture2D, glTextureWrapS, glClampToEdge)
-	_, _, _ = syscall.SyscallN(g.p.glTexParameteri, glTexture2D, glTextureWrapT, glClampToEdge)
-	_, _, _ = syscall.SyscallN(g.p.glTexImage2D, glTexture2D, 0, glR8, fontAtlasW, fontAtlasH, 0, glRed, glUnsignedByte, uintptr(unsafe.Pointer(&atlas[0])))
+	g.ensureFontFamily(fontMono)
 
 	_, _, _ = syscall.SyscallN(g.p.glGenVertexArrays, 1, uintptr(unsafe.Pointer(&g.fontVAO)))
 	_, _, _ = syscall.SyscallN(g.p.glGenBuffers, 1, uintptr(unsafe.Pointer(&g.fontVBO)))
@@ -576,6 +568,27 @@ func (g *glRenderer) initPipelines() bool {
 	g.initWorld3DPipeline()
 	_, _, _ = syscall.SyscallN(g.p.glBindVertexArray, 0)
 	return true
+}
+
+func (g *glRenderer) ensureFontFamily(family uint8) {
+	if family > fontSerif {
+		family = fontMono
+	}
+	if g.fontTexs[family] != 0 {
+		return
+	}
+	atlas, uvs := buildFontAtlasFamily(family)
+	g.fontUVsArr[family] = uvs
+	var tex uint32
+	_, _, _ = syscall.SyscallN(g.p.glGenTextures, 1, uintptr(unsafe.Pointer(&tex)))
+	_, _, _ = syscall.SyscallN(g.p.glBindTexture, glTexture2D, uintptr(tex))
+	_, _, _ = syscall.SyscallN(g.p.glPixelStorei, glUnpackAlignment, 1)
+	_, _, _ = syscall.SyscallN(g.p.glTexParameteri, glTexture2D, glTextureMinFilter, glLinear)
+	_, _, _ = syscall.SyscallN(g.p.glTexParameteri, glTexture2D, glTextureMagFilter, glLinear)
+	_, _, _ = syscall.SyscallN(g.p.glTexParameteri, glTexture2D, glTextureWrapS, glClampToEdge)
+	_, _, _ = syscall.SyscallN(g.p.glTexParameteri, glTexture2D, glTextureWrapT, glClampToEdge)
+	_, _, _ = syscall.SyscallN(g.p.glTexImage2D, glTexture2D, 0, glR8, fontAtlasW, fontAtlasH, 0, glRed, glUnsignedByte, uintptr(unsafe.Pointer(&atlas[0])))
+	g.fontTexs[family] = tex
 }
 
 // Windows x64 ABI passes float32 value args in XMM registers, which syscall.SyscallN does not populate.
@@ -605,7 +618,9 @@ func (g *glRenderer) Clear(col rgba) {
 	_, _, _ = syscall.SyscallN(g.p.glClear, glDepthBufferBit)
 	g.ovVerts = g.ovVerts[:0]
 	g.ovAddRuns = g.ovAddRuns[:0]
-	g.fontVerts = g.fontVerts[:0]
+	for i := range g.fontVertsArr {
+		g.fontVertsArr[i] = g.fontVertsArr[i][:0]
+	}
 }
 
 func (g *glRenderer) BlitGrid(raw []byte, srcW, srcH int) {
@@ -633,37 +648,39 @@ func (g *glRenderer) BlitGrid(raw []byte, srcW, srcH int) {
 	_, _, _ = syscall.SyscallN(g.p.glDrawArrays, glTriangles, 0, 3)
 }
 
-func (g *glRenderer) RasterMesh(buf []byte, readStr func(ptr, length uint32) string) {
-	hdr := decodeRasterHeader(buf)
-	if !hdr.valid || hdr.triCount == 0 {
-		return
+func (g *glRenderer) UploadTexture(raw []byte, w, h int) uint32 {
+	if w < 1 || h < 1 || w > len(raw)/8 || len(raw) < w*h*8 {
+		return 0
 	}
-	g.rasterVert = buildRasterVertexData(buf, hdr, g.rasterVert, readStr)
-	tanHalf := math.Tan((hdr.fovDeg * math.Pi / 180.0) * 0.5)
-	scaleY := float32(1.0 / tanHalf)
-	scaleX := scaleY * float32(g.height) / float32(max(1, g.width))
-
-	_, _, _ = syscall.SyscallN(g.p.glViewport, 0, 0, uintptr(g.width), uintptr(g.height))
-	_, _, _ = syscall.SyscallN(g.p.glEnable, glDepthTest)
-	_, _, _ = syscall.SyscallN(g.p.glDepthFunc, glLess)
-	_, _, _ = syscall.SyscallN(g.p.glDisable, glCullFace)
-	_, _, _ = syscall.SyscallN(g.p.glDisable, glBlend)
-	if g.msaa {
-		_, _, _ = syscall.SyscallN(g.p.glEnable, glMultisample)
+	total := w * h
+	rgba := make([]byte, total*4)
+	unpackBlitRGBA(raw, rgba, total)
+	if g.userTex == nil {
+		g.userTex = make(map[uint32]uint32)
 	}
-	_, _, _ = syscall.SyscallN(g.p.glUseProgram, uintptr(g.rasterProg))
-	g.p.uniform3f(g.rasterU.camPos, float32(hdr.camPos.x), float32(hdr.camPos.y), float32(hdr.camPos.z))
-	g.p.uniform2f(g.rasterU.yaw, float32(math.Cos(hdr.yaw)), float32(math.Sin(hdr.yaw)))
-	g.p.uniform2f(g.rasterU.pitch, float32(math.Cos(hdr.pitch)), float32(math.Sin(hdr.pitch)))
-	g.p.uniform2f(g.rasterU.roll, float32(math.Cos(hdr.roll)), float32(math.Sin(hdr.roll)))
-	g.p.uniform2f(g.rasterU.scale, scaleX, scaleY)
-	g.p.uniform1f(g.rasterU.near, 0.15)
-	g.p.uniform1f(g.rasterU.far, 1000.0)
-
-	_, _, _ = syscall.SyscallN(g.p.glBindVertexArray, uintptr(g.rasterVAO))
-	_, _, _ = syscall.SyscallN(g.p.glBindBuffer, glArrayBuffer, uintptr(g.rasterVBO))
-	_, _, _ = syscall.SyscallN(g.p.glBufferData, glArrayBuffer, uintptr(len(g.rasterVert)*4), uintptr(unsafe.Pointer(&g.rasterVert[0])), glStreamDraw)
-	_, _, _ = syscall.SyscallN(g.p.glDrawArrays, glTriangles, 0, uintptr(hdr.triCount*3))
+	var tex uint32
+	_, _, _ = syscall.SyscallN(g.p.glGenTextures, 1, uintptr(unsafe.Pointer(&tex)))
+	if tex == 0 {
+		return 0
+	}
+	_, _, _ = syscall.SyscallN(g.p.glBindTexture, glTexture2D, uintptr(tex))
+	_, _, _ = syscall.SyscallN(g.p.glPixelStorei, glUnpackAlignment, 4)
+	_, _, _ = syscall.SyscallN(g.p.glTexParameteri, glTexture2D, glTextureWrapS, glRepeat)
+	_, _, _ = syscall.SyscallN(g.p.glTexParameteri, glTexture2D, glTextureWrapT, glRepeat)
+	_, _, _ = syscall.SyscallN(g.p.glTexParameteri, glTexture2D, glTextureMagFilter, glLinear)
+	if g.p.glGenerateMipmap != 0 {
+		_, _, _ = syscall.SyscallN(g.p.glTexParameteri, glTexture2D, glTextureMinFilter, glLinearMipmapLinear)
+	} else {
+		_, _, _ = syscall.SyscallN(g.p.glTexParameteri, glTexture2D, glTextureMinFilter, glLinear)
+	}
+	_, _, _ = syscall.SyscallN(g.p.glTexImage2D, glTexture2D, 0, glRGBA8, uintptr(w), uintptr(h), 0, glRGBA, glUnsignedByte, uintptr(unsafe.Pointer(&rgba[0])))
+	if g.p.glGenerateMipmap != 0 {
+		_, _, _ = syscall.SyscallN(g.p.glGenerateMipmap, glTexture2D)
+	}
+	g.nextTexID++
+	handle := g.nextTexID
+	g.userTex[handle] = tex
+	return handle
 }
 
 func (g *glRenderer) enqueueShapeOp(buf []byte, off int, readStr func(ptr, length uint32) string) int {
@@ -744,14 +761,19 @@ func (g *glRenderer) enqueueShapeOp(buf []byte, off int, readStr func(ptr, lengt
 		}
 		return off + 70
 	case 5: // label
-		if off+40 > len(buf) {
+		if off+41 > len(buf) {
 			return len(buf)
 		}
 		x, y, sz := readF64LE(buf, off), readF64LE(buf, off+8), readF64LE(buf, off+16)
 		text := readStr(readU32LE(buf, off+24), readU32LE(buf, off+28))
 		col := resolveColor(readStr(readU32LE(buf, off+32), readU32LE(buf, off+36)))
-		g.fontVerts = appendFontLabel(g.fontVerts, g.fontUVs, x, y, sz, text, col)
-		return off + 40
+		font := buf[off+40]
+		if font > fontSerif {
+			font = fontMono
+		}
+		g.ensureFontFamily(font)
+		g.fontVertsArr[font] = appendFontLabel(g.fontVertsArr[font], g.fontUVsArr[font], x, y, sz, text, col)
+		return off + 41
 	default:
 		return len(buf)
 	}
@@ -816,7 +838,15 @@ func (g *glRenderer) FlushAndSwap() {
 	_, _, _ = syscall.SyscallN(g.p.glBlendFunc, glSrcAlpha, glOneMinusSrcAlpha)
 
 	g.drawOverlaySpans(len(g.ovVerts) / 6)
-	if len(g.fontVerts) > 0 {
+	for fam := range uint8(3) {
+		fv := g.fontVertsArr[fam]
+		if len(fv) == 0 {
+			continue
+		}
+		g.ensureFontFamily(fam)
+		if g.fontTexs[fam] == 0 {
+			continue
+		}
 		if g.msaa {
 			_, _, _ = syscall.SyscallN(g.p.glDisable, glMultisample)
 		}
@@ -824,15 +854,17 @@ func (g *glRenderer) FlushAndSwap() {
 		g.p.uniform2f(g.fontUView, float32(g.width), float32(g.height))
 		_, _, _ = syscall.SyscallN(g.p.glUniform1i, g.fontUAtlas, 0)
 		_, _, _ = syscall.SyscallN(g.p.glActiveTexture, glTexture0)
-		_, _, _ = syscall.SyscallN(g.p.glBindTexture, glTexture2D, uintptr(g.fontTex))
+		_, _, _ = syscall.SyscallN(g.p.glBindTexture, glTexture2D, uintptr(g.fontTexs[fam]))
 		_, _, _ = syscall.SyscallN(g.p.glBindVertexArray, uintptr(g.fontVAO))
 		_, _, _ = syscall.SyscallN(g.p.glBindBuffer, glArrayBuffer, uintptr(g.fontVBO))
-		_, _, _ = syscall.SyscallN(g.p.glBufferData, glArrayBuffer, uintptr(len(g.fontVerts)*4), uintptr(unsafe.Pointer(&g.fontVerts[0])), glStreamDraw)
-		_, _, _ = syscall.SyscallN(g.p.glDrawArrays, glTriangles, 0, uintptr(len(g.fontVerts)/8))
+		_, _, _ = syscall.SyscallN(g.p.glBufferData, glArrayBuffer, uintptr(len(fv)*4), uintptr(unsafe.Pointer(&fv[0])), glStreamDraw)
+		_, _, _ = syscall.SyscallN(g.p.glDrawArrays, glTriangles, 0, uintptr(len(fv)/8))
 	}
 	g.ovVerts = g.ovVerts[:0]
 	g.ovAddRuns = g.ovAddRuns[:0]
-	g.fontVerts = g.fontVerts[:0]
+	for i := range g.fontVertsArr {
+		g.fontVertsArr[i] = g.fontVertsArr[i][:0]
+	}
 	_, _, _ = procSwapBuffers.Call(g.hdc)
 }
 
@@ -843,10 +875,18 @@ func (g *glRenderer) Close() {
 	if g.blitTex != 0 {
 		_, _, _ = syscall.SyscallN(g.p.glDeleteTextures, 1, uintptr(unsafe.Pointer(&g.blitTex)))
 	}
-	if g.fontTex != 0 {
-		_, _, _ = syscall.SyscallN(g.p.glDeleteTextures, 1, uintptr(unsafe.Pointer(&g.fontTex)))
+	for i := range g.fontTexs {
+		if g.fontTexs[i] != 0 {
+			_, _, _ = syscall.SyscallN(g.p.glDeleteTextures, 1, uintptr(unsafe.Pointer(&g.fontTexs[i])))
+		}
 	}
-	for _, buf := range []*uint32{&g.rasterVBO, &g.ovVBO, &g.fontVBO} {
+	for _, tex := range g.userTex {
+		if tex != 0 {
+			t := tex
+			_, _, _ = syscall.SyscallN(g.p.glDeleteTextures, 1, uintptr(unsafe.Pointer(&t)))
+		}
+	}
+	for _, buf := range []*uint32{&g.ovVBO, &g.fontVBO} {
 		if *buf != 0 {
 			_, _, _ = syscall.SyscallN(g.p.glDeleteBuffers, 1, uintptr(unsafe.Pointer(buf)))
 		}
@@ -859,16 +899,17 @@ func (g *glRenderer) Close() {
 			_, _, _ = syscall.SyscallN(g.p.glDeleteVertexArrays, 1, uintptr(unsafe.Pointer(&g.worldPrims[i].vao)))
 		}
 	}
-	for _, vao := range []*uint32{&g.blitVAO, &g.rasterVAO, &g.ovVAO, &g.fontVAO} {
+	for _, vao := range []*uint32{&g.blitVAO, &g.ovVAO, &g.fontVAO} {
 		if *vao != 0 {
 			_, _, _ = syscall.SyscallN(g.p.glDeleteVertexArrays, 1, uintptr(unsafe.Pointer(vao)))
 		}
 	}
-	for _, prog := range []*uint32{&g.blitProg, &g.rasterProg, &g.worldProg, &g.ovProg, &g.fontProg} {
+	for _, prog := range []*uint32{&g.blitProg, &g.worldProg, &g.ovProg, &g.fontProg} {
 		if *prog != 0 {
 			_, _, _ = syscall.SyscallN(g.p.glDeleteProgram, uintptr(*prog))
 		}
 	}
+	g.closeWorldPost()
 	if g.hglrc != 0 {
 		_, _, _ = procWglMakeCurrent.Call(0, 0)
 		_, _, _ = procWglDeleteContext.Call(g.hglrc)

@@ -73,7 +73,8 @@ func TestGLWindowsContextAndReadPixels(t *testing.T) {
 
 	// 3. Verify font rendering (glUniform2fv + GL_R8 atlas + GL_NEAREST) draws bright white glyph pixels
 	g.Clear(rgba{0, 0, 0, 255})
-	g.fontVerts = appendFontLabel(g.fontVerts, g.fontUVs, 4, 4, 26, "#", rgba{255, 255, 255, 255})
+	g.ensureFontFamily(fontMono)
+	g.fontVertsArr[fontMono] = appendFontLabel(g.fontVertsArr[fontMono], g.fontUVsArr[fontMono], 4, 4, 26, "#", rgba{255, 255, 255, 255})
 	g.FlushAndSwap()
 
 	// Sample the 20x28 region where '#' was drawn (top-left of 64x64 -> bottom-left in glReadPixels Y)
