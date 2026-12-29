@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"ease-lang/internal/desktop"
 )
 
 func TestScreenParseColorHexAndNamed(t *testing.T) {
@@ -231,5 +233,52 @@ end
 	_, err := ParseProgram(badSrc)
 	if err == nil || !strings.Contains(err.Error(), "TypeError") {
 		t.Fatalf("expected TypeError for invalid field st.nonexistent on screen:show result, got: %v", err)
+	}
+}
+
+func TestAppendSceneFontLabelsIncludesShapeLabels(t *testing.T) {
+	sc := screenScene{
+		Shapes: []screenShape{
+			{
+				kind: "label",
+				label: screenLabel{
+					X:       100,
+					Y:       80,
+					Content: "space",
+					Size:    32,
+					Color:   "#ffffff",
+					Font:    desktop.FontMono,
+				},
+			},
+			{
+				kind: "label",
+				label: screenLabel{
+					X:       100,
+					Y:       140,
+					Content: "A",
+					Size:    24,
+					Color:   "#38bdf8",
+					Font:    desktop.FontSans,
+				},
+			},
+		},
+	}
+	uvsFor := func(_ uint8) map[rune]desktop.GlyphUV {
+		return map[rune]desktop.GlyphUV{
+			's': {U0: 0, V0: 0, U1: 0.1, V1: 0.1, W: 0.5, H: 1, Adv: 0.6},
+			'p': {U0: 0, V0: 0, U1: 0.1, V1: 0.1, W: 0.5, H: 1, Adv: 0.6},
+			'a': {U0: 0, V0: 0, U1: 0.1, V1: 0.1, W: 0.5, H: 1, Adv: 0.6},
+			'c': {U0: 0, V0: 0, U1: 0.1, V1: 0.1, W: 0.5, H: 1, Adv: 0.6},
+			'e': {U0: 0, V0: 0, U1: 0.1, V1: 0.1, W: 0.5, H: 1, Adv: 0.6},
+			'A': {U0: 0, V0: 0, U1: 0.1, V1: 0.1, W: 0.5, H: 1, Adv: 0.6},
+		}
+	}
+	var fontVerts [3][]float32
+	fontVerts = appendSceneFontLabels(fontVerts, sc, uvsFor)
+	if len(fontVerts[desktop.FontMono]) != 5*6*8 {
+		t.Fatalf("expected 240 mono font floats for \"space\" in sc.Shapes, got %d", len(fontVerts[desktop.FontMono]))
+	}
+	if len(fontVerts[desktop.FontSans]) != 1*6*8 {
+		t.Fatalf("expected 48 sans font floats for \"A\" in sc.Shapes, got %d", len(fontVerts[desktop.FontSans]))
 	}
 }

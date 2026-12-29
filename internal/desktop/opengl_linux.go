@@ -343,14 +343,14 @@ type linuxGLRenderer struct {
 	ovVerts   []float32
 	ovAddRuns []OverlayRun
 
-	fontProg   uint32
-	fontVAO    uint32
-	fontVBO    uint32
-	fontTex    uint32
-	fontUView  uintptr
-	fontUAtlas uintptr
-	fontUVs    map[rune]GlyphUV
-	fontVerts  []float32
+	fontProg     uint32
+	fontVAO      uint32
+	fontVBO      uint32
+	fontTex      uint32
+	fontUView    uintptr
+	fontUAtlas   uintptr
+	fontUVs      map[rune]GlyphUV
+	fontVertsArr [3][]float32
 
 	frameStart time.Time
 	curDraws   int
@@ -424,7 +424,9 @@ func (g *linuxGLRenderer) Clear(col RGBA) {
 	g.p.clearColor(float32(col.R)/255, float32(col.G)/255, float32(col.B)/255, 1.0)
 	_, _, _ = purego.SyscallN(g.p.glClear, linuxGLColorBufferBit|linuxGLDepthBufferBit)
 	g.ovVerts = g.ovVerts[:0]
-	g.fontVerts = g.fontVerts[:0]
+	for i := range g.fontVertsArr {
+		g.fontVertsArr[i] = g.fontVertsArr[i][:0]
+	}
 }
 
 func (g *linuxGLRenderer) BlitRGBA(rgbaBytes []byte, srcW, srcH int) {
@@ -461,8 +463,11 @@ func (g *linuxGLRenderer) SetOverlayAddRuns(runs []OverlayRun) {
 	g.ovAddRuns = append(g.ovAddRuns[:0], runs...)
 }
 
-func (g *linuxGLRenderer) SetFontVertsFor(_ uint8, v []float32) {
-	g.fontVerts = append(g.fontVerts[:0], v...)
+func (g *linuxGLRenderer) SetFontVertsFor(family uint8, v []float32) {
+	if family > FontSerif {
+		family = FontMono
+	}
+	g.fontVertsArr[family] = append(g.fontVertsArr[family][:0], v...)
 }
 
 func (g *linuxGLRenderer) drawOverlaySpans(ovCount int) {
@@ -509,8 +514,13 @@ func (g *linuxGLRenderer) FlushAndSwap() {
 	g.drawOverlaySpans(ovCount)
 	g.ovAddRuns = g.ovAddRuns[:0]
 
-	fontCount := len(g.fontVerts) / 8
-	if fontCount > 0 {
+	fontCount := 0
+	for fam := range uint8(3) {
+		fv := g.fontVertsArr[fam]
+		vc := len(fv) / 8
+		if vc == 0 {
+			continue
+		}
 		_, _, _ = purego.SyscallN(g.p.glUseProgram, uintptr(g.fontProg))
 		g.p.uniform2f(g.fontUView, float32(g.width), float32(g.height))
 		_, _, _ = purego.SyscallN(g.p.glUniform1i, g.fontUAtlas, 0)
@@ -518,8 +528,9 @@ func (g *linuxGLRenderer) FlushAndSwap() {
 		_, _, _ = purego.SyscallN(g.p.glBindTexture, linuxGLTexture2D, uintptr(g.fontTex))
 		_, _, _ = purego.SyscallN(g.p.glBindVertexArray, uintptr(g.fontVAO))
 		_, _, _ = purego.SyscallN(g.p.glBindBuffer, linuxGLArrayBuffer, uintptr(g.fontVBO))
-		_, _, _ = purego.SyscallN(g.p.glBufferData, linuxGLArrayBuffer, uintptr(len(g.fontVerts)*4), uintptr(unsafe.Pointer(&g.fontVerts[0])), linuxGLStreamDraw)
-		_, _, _ = purego.SyscallN(g.p.glDrawArrays, linuxGLTriangles, 0, uintptr(fontCount))
+		_, _, _ = purego.SyscallN(g.p.glBufferData, linuxGLArrayBuffer, uintptr(len(fv)*4), uintptr(unsafe.Pointer(&fv[0])), linuxGLStreamDraw)
+		_, _, _ = purego.SyscallN(g.p.glDrawArrays, linuxGLTriangles, 0, uintptr(vc))
+		fontCount += vc
 		g.curDraws++
 	}
 

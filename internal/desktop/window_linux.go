@@ -470,20 +470,20 @@ func (x *x11Conn) putImageBGRA(wid, gc uint32, w, h int, bgrx []byte) error {
 // GLRenderer dispatches to the GPU OpenGL 3.3 Core renderer (GLX) or,
 // only when GPU initialization fails, the software X11 framebuffer fallback.
 type GLRenderer struct {
-	gpu        *linuxGLRenderer
-	x          *x11Conn
-	wid        uint32
-	gc         uint32
-	width      int
-	height     int
-	fb         []byte // BGRX byte order for X11 ZPixmap
-	atlas      []byte
-	fontUVs    map[rune]GlyphUV
-	overlay    []float32
-	ovAddRuns  []OverlayRun
-	ovAdditive bool
-	fontVerts  []float32
-	telemetry  FrameTelemetry
+	gpu          *linuxGLRenderer
+	x            *x11Conn
+	wid          uint32
+	gc           uint32
+	width        int
+	height       int
+	fb           []byte // BGRX byte order for X11 ZPixmap
+	atlas        []byte
+	fontUVs      map[rune]GlyphUV
+	overlay      []float32
+	ovAddRuns    []OverlayRun
+	ovAdditive   bool
+	fontVertsArr [3][]float32
+	telemetry    FrameTelemetry
 }
 
 // NewGLRenderer returns nil on Linux without an existing X11 Window.
@@ -649,7 +649,10 @@ func (g *GLRenderer) SetFontVertsFor(family uint8, verts []float32) {
 		g.gpu.SetFontVertsFor(family, verts)
 		return
 	}
-	g.fontVerts = append(g.fontVerts[:0], verts...)
+	if family > FontSerif {
+		family = FontMono
+	}
+	g.fontVertsArr[family] = append(g.fontVertsArr[family][:0], verts...)
 }
 
 // RenderWorld renders a declarative World3D scene when the GPU renderer is active.
@@ -689,17 +692,14 @@ func (g *GLRenderer) SetOverlayAddRuns(runs []OverlayRun) {
 // SetSprites stores textured 2D sprite quads (Linux GL backend support pending).
 func (g *GLRenderer) SetSprites(_ []SpriteQuad) {}
 
-func (g *GLRenderer) drawFontTris() {
-	if len(g.fontVerts) == 0 || len(g.atlas) == 0 {
-		return
-	}
+func (g *GLRenderer) drawFontVerts(fv []float32) {
 	atlasW := float32(FontAtlasW)
 	atlasH := float32(FontAtlasH)
 	const stride = 8
-	for i := 0; i+stride*3 <= len(g.fontVerts); i += stride * 3 {
-		v0 := g.fontVerts[i : i+stride]
-		v1 := g.fontVerts[i+stride : i+stride*2]
-		v2 := g.fontVerts[i+stride*2 : i+stride*3]
+	for i := 0; i+stride*3 <= len(fv); i += stride * 3 {
+		v0 := fv[i : i+stride]
+		v1 := fv[i+stride : i+stride*2]
+		v2 := fv[i+stride*2 : i+stride*3]
 		area := edgeFn(v0[0], v0[1], v1[0], v1[1], v2[0], v2[1])
 		if math.Abs(float64(area)) < 1e-4 {
 			continue
@@ -731,6 +731,22 @@ func (g *GLRenderer) drawFontTris() {
 	}
 }
 
+func (g *GLRenderer) drawFontTris() int {
+	if len(g.atlas) == 0 {
+		return 0
+	}
+	const stride = 8
+	totalVerts := 0
+	for fam := range uint8(3) {
+		fv := g.fontVertsArr[fam]
+		totalVerts += len(fv) / stride
+		if len(fv) > 0 {
+			g.drawFontVerts(fv)
+		}
+	}
+	return totalVerts
+}
+
 // FlushAndSwap composites overlays/text and presents the frame.
 func (g *GLRenderer) FlushAndSwap() {
 	if g == nil {
@@ -757,12 +773,12 @@ func (g *GLRenderer) FlushAndSwap() {
 	}
 	g.ovAdditive = false
 	g.ovAddRuns = g.ovAddRuns[:0]
-	g.drawFontTris()
+	fontVerts := g.drawFontTris()
 	_ = g.x.putImageBGRA(g.wid, g.gc, g.width, g.height, g.fb)
 	g.telemetry = FrameTelemetry{
 		DrawCalls:    1,
 		OverlayVerts: len(g.overlay) / 6,
-		FontVerts:    len(g.fontVerts) / 8,
+		FontVerts:    fontVerts,
 		RasterVerts:  0,
 		LastFrameNs:  time.Since(start).Nanoseconds(),
 	}

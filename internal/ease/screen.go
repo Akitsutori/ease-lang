@@ -365,6 +365,28 @@ func (s *screenSession) waitOpen() error {
 	return s.openErr
 }
 
+func appendSceneFontLabels(fontVerts [3][]float32, sc screenScene, uvsFor func(uint8) map[rune]desktop.GlyphUV) [3][]float32 {
+	for i := range fontVerts {
+		fontVerts[i] = fontVerts[i][:0]
+	}
+	appendLabel := func(lb screenLabel) {
+		fam := lb.Font
+		if fam > desktop.FontSerif {
+			fam = desktop.FontMono
+		}
+		fontVerts[fam] = desktop.AppendFontLabel(fontVerts[fam], uvsFor(fam), lb.X, lb.Y, lb.Size, lb.Content, toDesktopRGBA(parseColor(lb.Color)))
+	}
+	for _, lb := range sc.Labels {
+		appendLabel(lb)
+	}
+	for _, sh := range sc.Shapes {
+		if sh.kind == "label" {
+			appendLabel(sh.label)
+		}
+	}
+	return fontVerts
+}
+
 func renderSessionScene(gl *desktop.GLRenderer, sc screenScene, ovVerts []float32, fontVerts [3][]float32) ([]float32, [3][]float32) {
 	if gl == nil {
 		return ovVerts, fontVerts
@@ -382,16 +404,7 @@ func renderSessionScene(gl *desktop.GLRenderer, sc screenScene, ovVerts []float3
 	var runs []desktop.OverlayRun
 	var sprites []desktop.SpriteQuad
 	ovVerts, runs, sprites = appendSceneOverlay2D(ovVerts[:0], sc)
-	for i := range fontVerts {
-		fontVerts[i] = fontVerts[i][:0]
-	}
-	for _, lb := range sc.Labels {
-		fam := lb.Font
-		if fam > desktop.FontSerif {
-			fam = desktop.FontMono
-		}
-		fontVerts[fam] = desktop.AppendFontLabel(fontVerts[fam], gl.FontUVsFor(fam), lb.X, lb.Y, lb.Size, lb.Content, toDesktopRGBA(parseColor(lb.Color)))
-	}
+	fontVerts = appendSceneFontLabels(fontVerts, sc, gl.FontUVsFor)
 	gl.SetSprites(sprites)
 	gl.SetOverlayVerts(ovVerts)
 	gl.SetOverlayAddRuns(runs)
