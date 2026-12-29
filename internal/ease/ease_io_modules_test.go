@@ -23,26 +23,26 @@ func TestStandaloneBundleRoundTrip(t *testing.T) {
 	}
 
 	programSrc := "to greet who returns text\n  -> \"Hi \" + who\nend\ntest\n  expect greet \"Ease\" is \"Hi Ease\"\nend\nsay greet \"Go\"\n"
-	if err := BuildStandaloneExe(hostPath, programSrc, outPath); err != nil {
-		t.Fatalf("BuildStandaloneExe failed: %v", err)
+	if err := BuildStandaloneExeFromFile(hostPath, programSrc, "", outPath); err != nil {
+		t.Fatalf("BuildStandaloneExeFromFile failed: %v", err)
 	}
 
-	extracted, ok, err := ReadEmbeddedSource(outPath)
+	b, ok, err := ReadEmbeddedBundle(outPath)
 	if err != nil || !ok {
-		t.Fatalf("ReadEmbeddedSource failed: ok=%v err=%v", ok, err)
+		t.Fatalf("ReadEmbeddedBundle failed: ok=%v err=%v", ok, err)
 	}
-	if extracted != programSrc {
+	if extracted := b.Files[b.Entry]; extracted != programSrc {
 		t.Fatalf("extracted source mismatch:\ngot:  %q\nwant: %q", extracted, programSrc)
 	}
 
 	// Re-bundling from an already bundled binary must strip the old trailer cleanly.
 	outPath2 := filepath.Join(tmpDir, "app2.exe")
-	if err := BuildStandaloneExe(outPath, "say 42\n", outPath2); err != nil {
-		t.Fatalf("second BuildStandaloneExe failed: %v", err)
+	if err := BuildStandaloneExeFromFile(outPath, "say 42\n", "", outPath2); err != nil {
+		t.Fatalf("second BuildStandaloneExeFromFile failed: %v", err)
 	}
-	extracted2, ok2, err2 := ReadEmbeddedSource(outPath2)
-	if err2 != nil || !ok2 || extracted2 != "say 42\n" {
-		t.Fatalf("second bundle extraction failed: ok=%v err=%v src=%q", ok2, err2, extracted2)
+	b2, ok2, err2 := ReadEmbeddedBundle(outPath2)
+	if err2 != nil || !ok2 || b2.Files[b2.Entry] != "say 42\n" {
+		t.Fatalf("second bundle extraction failed: ok=%v err=%v bundle=%+v", ok2, err2, b2)
 	}
 }
 
@@ -463,7 +463,6 @@ test "http headers client and server symmetry"
 
     c_custom = network.network with
         url     = %q
-        token   = "base-token"
         headers = map of text by text with
             "User-Agent"    -> "ease-tool/1.0"
             "X-API-Key"     -> "secret-99"
@@ -666,7 +665,6 @@ test "network:request full http_response, merge, PATCH/HEAD, and URL normalizati
         url      = "%s/"
         timeout  = 10
         encoding = "auto"
-        token    = "client-tok"
         headers  = map of text by text with
             "authorization" -> "Bearer old"
             "X-Shared"      -> "base"
@@ -715,17 +713,24 @@ test "network:request full http_response, merge, PATCH/HEAD, and URL normalizati
     expect res_head.body is ""
     expect (get res_head.headers "etag" or "") is '"head-v1"'
 
-    # 5. Client encoding/token/timeout inheritance vs explicit req overrides
+    # 5. Client encoding/timeout inheritance vs explicit req overrides
     res_latin1 = network:request c (network.http_request with method = "GET", path = "/v1/latin1")
     expect res_latin1.body is "© äöüß"
 
-    c_tok = network.network with url = "%s", token = "client-tok"
+    c_tok = network.network with
+        url     = "%s"
+        headers = map of text by text with
+            "Authorization" -> "Bearer client-tok"
+        end
+    end
     req_ovr = network.http_request with
         method   = "GET"
         url      = "%s/v1/override"
-        token    = "req-tok"
         timeout  = 2
         encoding = "utf-8"
+        headers  = map of text by text with
+            "Authorization" -> "Bearer req-tok"
+        end
     end
     res_ovr = network:request c_tok req_ovr
     expect res_ovr.body is "override-auth=Bearer req-tok"

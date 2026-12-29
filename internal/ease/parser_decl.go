@@ -50,10 +50,6 @@ func (p *Parser) collectSignatures(seen map[string]bool, activeStack []string, e
 			if !p.hasArrowBeforeLineEnd(i + 1) {
 				blockDepth++
 			}
-		case TOK_EXPECT:
-			if p.isExpectBlockStart(i + 1) {
-				blockDepth++
-			}
 		case TOK_WITH, TOK_WHERE:
 			if i+1 < len(p.tokens) && p.tokens[i+1].Type == TOK_NEWLINE {
 				blockDepth++
@@ -215,18 +211,6 @@ func (p *Parser) hasArrowBeforeLineEnd(startIdx int) bool {
 		}
 		if p.tokens[k].Type == TOK_ARROW {
 			return true
-		}
-	}
-	return false
-}
-
-func (p *Parser) isExpectBlockStart(startIdx int) bool {
-	for k := startIdx; k < len(p.tokens); k++ {
-		if p.tokens[k].Type == TOK_NEWLINE || p.tokens[k].Type == TOK_EOF {
-			return false
-		}
-		if p.tokens[k].Type == TOK_ARROW {
-			return k+1 < len(p.tokens) && (p.tokens[k+1].Type == TOK_NEWLINE || p.tokens[k+1].Type == TOK_EOF)
 		}
 	}
 	return false
@@ -469,17 +453,6 @@ func (p *Parser) parseFuncDecl() (*FuncDecl, error) {
 
 	var returnType, returnElemType, returnKeyType string
 	var returnTypeLine, returnTypeCol int
-	if p.check(TOK_AS) {
-		asTok := p.current()
-		return nil, newError(
-			"SyntaxError",
-			asTok.Line,
-			asTok.Col,
-			p.source,
-			"Use 'returns <type>' instead of 'as <type>' to declare a function return type",
-			fmt.Sprintf("Write: to %s ... returns <type> (e.g. to %s ... returns number)", nameTok.Lexeme, nameTok.Lexeme),
-		)
-	}
 	if p.match(TOK_RETURNS) {
 		if p.check(TOK_SEQUENCE_KW) || p.check(TOK_SET_KW) || p.check(TOK_BAG_KW) || p.check(TOK_GRID_KW) {
 			cTok := p.advance()
@@ -1576,7 +1549,7 @@ func (p *Parser) parseTestItem() (Stmt, error) {
 	if p.current().Type == TOK_IDENT && p.peekNext().Type == TOK_ASSIGN {
 		return p.parseStmt()
 	}
-	if p.current().Type == TOK_IDENT && (p.current().Lexeme == "check" || p.current().Lexeme == "return") {
+	if p.current().Type == TOK_IDENT && p.current().Lexeme == "return" {
 		return p.parseStmt()
 	}
 
@@ -1646,18 +1619,6 @@ func (p *Parser) parseExpectStmt() (Stmt, error) {
 		return nil, err
 	}
 	line, col := expTok.Line, expTok.Col
-
-	if p.check(TOK_ARROW) {
-		arrowTok := p.current()
-		return nil, newError(
-			"SyntaxError",
-			arrowTok.Line,
-			arrowTok.Col,
-			p.source,
-			"'expect ... -> ... end' error blocks have been removed from Ease",
-			"Model expected failures as explicit 'def' unions/records or 'or <fallback>' and assert the concrete outcome.",
-		)
-	}
 
 	if p.match(TOK_IS) {
 		negated := p.match(TOK_NOT)

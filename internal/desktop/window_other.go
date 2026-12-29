@@ -14,9 +14,6 @@ type GLRenderer struct{}
 // NewGLRenderer returns nil on non-Windows platforms.
 func NewGLRenderer(_ uintptr, _, _ int) *GLRenderer { return nil }
 
-// FontUVs returns nil on non-Windows platforms.
-func (g *GLRenderer) FontUVs() map[rune]GlyphUV { return nil }
-
 // FontUVsFor returns nil on non-Windows platforms.
 func (g *GLRenderer) FontUVsFor(_ uint8) map[rune]GlyphUV { return nil }
 
@@ -40,9 +37,6 @@ func (g *GLRenderer) SetOverlayVerts(_ []float32) {}
 
 // SetOverlayAddRuns is a no-op on non-Windows platforms.
 func (g *GLRenderer) SetOverlayAddRuns(_ []OverlayRun) {}
-
-// SetFontVerts is a no-op on non-Windows platforms.
-func (g *GLRenderer) SetFontVerts(_ []float32) {}
 
 // SetFontVertsFor is a no-op on non-Windows platforms.
 func (g *GLRenderer) SetFontVertsFor(_ uint8, _ []float32) {}

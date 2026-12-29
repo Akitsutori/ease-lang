@@ -297,8 +297,8 @@ func (v *typeValidator) validateTypeTarget(typeName string, line, col int, ctx s
 				line,
 				col,
 				v.source,
-				fmt.Sprintf("Built-in type %q cannot be used with 'list as ... with'", typeName),
-				"Only a 'def <name> ... end' record blueprint can be used with 'list as <name> with'.",
+				fmt.Sprintf("Built-in type %q cannot be used with 'sequence of ... with'", typeName),
+				"Only a 'def <name> ... end' record blueprint can be used with 'sequence of <name> with'.",
 			)
 		}
 		return nil
@@ -329,7 +329,7 @@ func (v *typeValidator) validateTypeTarget(typeName string, line, col int, ctx s
 				line,
 				col,
 				v.source,
-				fmt.Sprintf("Union %q is not a 'def' record blueprint for 'list as ... with'", typeName),
+				fmt.Sprintf("Union %q is not a 'def' record blueprint for 'sequence of ... with'", typeName),
 				fmt.Sprintf("Define a record with 'def %s ... end' to instantiate rows.", typeName),
 			)
 		}

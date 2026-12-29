@@ -604,6 +604,8 @@ to run_window returns text
         title  = "Go with ease"
         fps    = 60
     end
+    events = inbox of screen.Event
+    screen:open win events
 
     pos_x = 400
     state = screen.FrameState with status = "open"
@@ -795,19 +797,6 @@ end
 
 	if _, err := ParseProgram("bad = 'unterminated\n"); err == nil || !strings.Contains(err.Error(), "Unterminated raw string literal") {
 		t.Fatalf("expected Unterminated raw string literal error, got: %v", err)
-	}
-}
-
-func TestErrorBlockRemoved(t *testing.T) {
-	src := `
-test "error block syntax is rejected"
-    expect 10 / 0 ->
-        expect error.message is "Division by zero"
-    end
-end
-`
-	if _, err := RunChecks(src); err == nil || !strings.Contains(err.Error(), "removed from Ease") {
-		t.Fatalf("expected SyntaxError for removed error block, got: %v", err)
 	}
 }
 
@@ -1556,11 +1545,6 @@ start
 			want: "'for' loops were removed; use 'loop over' instead",
 		},
 		{
-			name: "legacy repeat",
-			src:  "to start\n    repeat 3\n        say 1\n    end\nend\n",
-			want: "'repeat' loops were removed; use 'loop over range' instead",
-		},
-		{
 			name: "arrow stop at top level",
 			src:  "to start\n    x = 1\n    if x > 0 -> stop\nend\n",
 			want: "'-> stop' can only be used inside a 'loop', 'loop over', or 'take' block",
@@ -1944,16 +1928,6 @@ end
 			name: "trailing raises expression",
 			src:  "test \"x\"\n    expect 1 / 0 raises \"Division by zero\"\nend\n",
 			want: "SyntaxError",
-		},
-		{
-			name: "legacy top-level check label",
-			src:  "check \"math\"\n    1 is 1\nend\n",
-			want: "'check' was replaced: use 'if' for conditions/guards, or 'expect' for assertions inside 'test' blocks",
-		},
-		{
-			name: "removed expect error block",
-			src:  "test \"x\"\n    expect 10 / 0 ->\n        expect error.type is \"RuntimeError\"\n    end\nend\n",
-			want: "removed from Ease",
 		},
 	}
 	for _, tc := range negCases {
@@ -2485,7 +2459,7 @@ func TestElseAfterSingleLineCheckAndContinueHints(t *testing.T) {
 	}
 
 	contSrc := "to start\n  loop over range 1 3\n    if it is 2\n      continue\n    end\n    say it\n  end\nend\n"
-	wantContHint := "Ease has no 'continue' keyword; wrap the remaining loop body in 'check <inverted_cond> ... end' instead."
+	wantContHint := "Ease has no 'continue' keyword; wrap the remaining loop body in 'if <inverted_cond> ... end' instead."
 	if _, err := ParseProgram(contSrc); err == nil || !strings.Contains(err.Error(), wantContHint) {
 		t.Fatalf("expected hint %q, got: %v", wantContHint, err)
 	}

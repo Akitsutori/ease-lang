@@ -3,7 +3,6 @@
 def network
     url      = ""
     timeout  = 5
-    token    = ""
     encoding = "utf-8"
     headers  = map of text by text
 end
@@ -15,7 +14,6 @@ def http_request
     path     = ""
     body     = ""
     remote   = ""
-    token    = ""
     timeout  = 0
     encoding = ""
     headers  = map of text by text
@@ -77,10 +75,6 @@ to request target req returns http_response
     if effective_url is ""
         effective_url = join_url target.url req.path
     end
-    effective_token = req.token
-    if effective_token is ""
-        effective_token = target.token
-    end
     effective_timeout = req.timeout
     if effective_timeout <= 0
         effective_timeout = target.timeout
@@ -94,7 +88,6 @@ to request target req returns http_response
         method   = req.method
         url      = effective_url
         body     = req.body
-        token    = effective_token
         timeout  = effective_timeout
         encoding = effective_encoding
         headers  = effective_headers
@@ -106,7 +99,6 @@ to fetch target path
     req = http_request with
         method   = "GET"
         url      = join_url target.url path
-        token    = target.token
         timeout  = target.timeout
         encoding = target.encoding
         headers  = target.headers
@@ -129,7 +121,6 @@ to send target path payload
         method   = "POST"
         url      = join_url target.url path
         body     = serialize_payload payload
-        token    = target.token
         timeout  = target.timeout
         encoding = target.encoding
         headers  = target.headers

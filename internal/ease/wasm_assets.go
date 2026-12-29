@@ -65,7 +65,6 @@ const wasmHostJS = `(function () {
   let activeBGM = null;
   let bgmTimer = null;
   let bgmNodes = [];
-  let warnedNoWebGLRaster = false;
 
   // Reusable GPU/2D blit buffers
   let blitRGBA = null;
@@ -204,16 +203,6 @@ const wasmHostJS = `(function () {
       outRGBA[pi + 2] = rgb & 0xff;
       outRGBA[pi + 3] = 255;
     }
-  }
-
-  function worldToCameraVec(dx, dy, dz, cy, sy, cp, sp, cr, sr) {
-    const x1 = dx * cy - dz * sy;
-    const z1 = dx * sy + dz * cy;
-    const y2 = dy * cp - z1 * sp;
-    const z2 = dy * sp + z1 * cp;
-    const x3 = x1 * cr - y2 * sr;
-    const y3 = x1 * sr + y2 * cr;
-    return [x3, y3, z2];
   }
 
   function decodeRenderWorld(dv, readStrFn) {

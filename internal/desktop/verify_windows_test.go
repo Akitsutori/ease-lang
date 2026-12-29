@@ -82,8 +82,8 @@ func TestDesktopLiveGPUReadbackAndTelemetry(t *testing.T) {
 
 	// 3. 48px gomono.TTF GL_LINEAR text readback (bright interior + anti-aliased edges)
 	g.Clear(RGBA{0, 0, 0, 255})
-	fv := AppendFontLabel(nil, g.FontUVs(), 4, 4, 32, "#", RGBA{255, 255, 255, 255})
-	g.SetFontVerts(fv)
+	fv := AppendFontLabel(nil, g.FontUVsFor(FontMono), 4, 4, 32, "#", RGBA{255, 255, 255, 255})
+	g.SetFontVertsFor(FontMono, fv)
 	g.FlushAndSwap()
 	region, glErr := g.ReadPixelsRGBA(4, 64-40, 28, 36)
 	if glErr != 0 {

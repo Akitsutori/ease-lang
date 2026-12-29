@@ -29,13 +29,7 @@ type GlyphUV struct {
 	W, H, Adv      float32
 }
 
-// Mesh3DTri is a single unlit triangle with albedo color.
-type Mesh3DTri struct {
-	A, B, C Vec3
-	Color   RGBA
-}
-
-// Mesh3DLight is a point light source for flat-shaded 3D meshes.
+// Mesh3DLight is a point light source for 3D scenes.
 type Mesh3DLight struct {
 	Pos       Vec3
 	R, G, B   float64

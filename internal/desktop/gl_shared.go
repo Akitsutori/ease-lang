@@ -275,11 +275,6 @@ func BuildFontAtlasFamily(family uint8) ([]byte, map[rune]GlyphUV) {
 	return atlas, buildBitmapFontAtlas(atlas, runes)
 }
 
-// BuildFontAtlas rasterizes gomono.TTF at 48px into a shelf-packed GL_R8 grayscale atlas.
-func BuildFontAtlas() ([]byte, map[rune]GlyphUV) {
-	return BuildFontAtlasFamily(FontMono)
-}
-
 // UnpackBlitRGBA unpacks a flat row-major f64 grid of packed RGB values into RGBA8.
 func UnpackBlitRGBA(raw []byte, dst []byte, total int) {
 	for i := range total {

@@ -171,7 +171,7 @@ func (ev *Evaluator) builtinInclude(args []Value, line, col int) (Value, error) 
 
 func (ev *Evaluator) excludeUnordered(kind string, item Value, res Value, removed bool, line, col int) (Value, error) {
 	if !removed {
-		return nil, newError("RuntimeError", line, col, ev.source, fmt.Sprintf("Cannot 'exclude' %s from %s: element is not present", FormatValue(item), kind), "Check 'if contains <c> <val>' first, or use '<c> where it is not <val>' to filter safely.")
+		return nil, newError("RuntimeError", line, col, ev.source, fmt.Sprintf("Cannot 'exclude' %s from %s: element is not present", FormatValue(item), kind), "Check 'if contains <c> <val>' first, or use 'filter <c> where it is not <val>' to filter safely.")
 	}
 	return res, nil
 }
@@ -636,10 +636,10 @@ func (ev *Evaluator) builtinContains(args []Value, line, col int) (Value, error)
 
 func (ev *Evaluator) sequenceContains(container *SequenceValue, item Value, line, col int) (bool, error) {
 	if container.ElemType != "" && !isAtomicListElemType(container.ElemType, ev.global) {
-		return false, newError("TypeError", line, col, ev.source, fmt.Sprintf("Cannot use 'contains' on sequence of %s; 'contains' only supports text or sequences of atomic values", container.ElemType), "Use 'count (xs where it is ...) > 0' to query record sequences.")
+		return false, newError("TypeError", line, col, ev.source, fmt.Sprintf("Cannot use 'contains' on sequence of %s; 'contains' only supports text or sequences of atomic values", container.ElemType), "Use 'count (filter xs where it is ...) > 0' to query record sequences.")
 	}
 	if !isAtomicValue(item) {
-		return false, newError("TypeError", line, col, ev.source, fmt.Sprintf("Cannot use 'contains' with non-atomic %s", structuredTypeName(item)), "Use 'count (xs where it is ...) > 0' to query record sequences.")
+		return false, newError("TypeError", line, col, ev.source, fmt.Sprintf("Cannot use 'contains' with non-atomic %s", structuredTypeName(item)), "Use 'count (filter xs where it is ...) > 0' to query record sequences.")
 	}
 	if container.ElemType != "" {
 		if !matchesListElemType(item, container.ElemType, ev.global) {
@@ -652,7 +652,7 @@ func (ev *Evaluator) sequenceContains(container *SequenceValue, item Value, line
 		var nonAtomicErr error
 		container.ForEach(func(_ int, el Value) bool {
 			if !isAtomicValue(el) {
-				nonAtomicErr = newError("TypeError", line, col, ev.source, "Cannot use 'contains' on sequence containing non-atomic values", "Use 'count (xs where it is ...) > 0' to query record sequences.")
+				nonAtomicErr = newError("TypeError", line, col, ev.source, "Cannot use 'contains' on sequence containing non-atomic values", "Use 'count (filter xs where it is ...) > 0' to query record sequences.")
 				return false
 			}
 			return true

@@ -181,12 +181,11 @@ func newServerHTTPRequestRecord(id, method, urlStr, path, body, remote string, h
 			"path":     path,
 			"body":     body,
 			"remote":   remote,
-			"token":    "",
 			"timeout":  float64(5),
 			"encoding": "utf-8",
 			"headers":  headers,
 		},
-		Order: []string{"id", "method", "url", "path", "body", "remote", "token", "timeout", "encoding", "headers"},
+		Order: []string{"id", "method", "url", "path", "body", "remote", "timeout", "encoding", "headers"},
 	}
 }
 

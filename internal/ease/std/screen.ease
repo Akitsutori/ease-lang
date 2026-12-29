@@ -92,8 +92,7 @@ def Label
     font    = "mono"
 end
 
-def Shape    = Circle | Box | Line | Triangle | Label
-def Drawable = Circle | Box | Line | Triangle | Label
+def Shape = Circle | Box | Line | Triangle | Label
 
 def Scene
     background = "black"

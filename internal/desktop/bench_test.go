@@ -8,7 +8,7 @@ import (
 func BenchmarkBuildFontAtlas(b *testing.B) {
 	b.ReportAllocs()
 	for b.Loop() {
-		atlas, uvs := BuildFontAtlas()
+		atlas, uvs := BuildFontAtlasFamily(FontMono)
 		if len(atlas) == 0 || len(uvs) == 0 {
 			b.Fatal("empty atlas")
 		}
@@ -16,7 +16,7 @@ func BenchmarkBuildFontAtlas(b *testing.B) {
 }
 
 func BenchmarkSpreadsheet2DGeometry(b *testing.B) {
-	_, uvs := BuildFontAtlas()
+	_, uvs := BuildFontAtlasFamily(FontMono)
 	ov := make([]float32, 0, 500*36)
 	fv := make([]float32, 0, 200*8*6*8)
 	colCell := RGBA{30, 41, 59, 255}

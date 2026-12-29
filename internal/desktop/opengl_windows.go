@@ -868,11 +868,6 @@ func (g *GLRenderer) UploadTexture(handle uint32, rgba []byte, width, height int
 	}
 }
 
-// FontUVs returns the packed glyph UV map for the default mono font family.
-func (g *GLRenderer) FontUVs() map[rune]GlyphUV {
-	return g.FontUVsFor(FontMono)
-}
-
 // FontUVsFor returns the packed glyph UV map for the requested font family.
 func (g *GLRenderer) FontUVsFor(family uint8) map[rune]GlyphUV {
 	if family > FontSerif {
@@ -936,11 +931,6 @@ func (g *GLRenderer) SetOverlayVerts(v []float32) {
 // SetOverlayAddRuns sets the additive-blend vertex spans for the current frame.
 func (g *GLRenderer) SetOverlayAddRuns(runs []OverlayRun) {
 	g.ovAddRuns = append(g.ovAddRuns[:0], runs...)
-}
-
-// SetFontVerts sets the default mono font vertex buffer for the current frame.
-func (g *GLRenderer) SetFontVerts(v []float32) {
-	g.SetFontVertsFor(FontMono, v)
 }
 
 // SetFontVertsFor sets the font vertex buffer for the requested font family.

@@ -59,17 +59,6 @@ func (p *Parser) parseQuantifierExpr() (Expr, error) {
 
 func (p *Parser) parseInboxExpr() (Expr, error) {
 	inboxTok := p.advance() // consume `inbox`
-	if p.check(TOK_AS) {
-		cur := p.current()
-		return nil, newError(
-			"SyntaxError",
-			cur.Line,
-			cur.Col,
-			p.source,
-			"Use 'inbox of <type>' instead of 'inbox as <type>'; 'as' is reserved for value conversions",
-			"Example: jobs = inbox of text or chat = inbox of ClientEvent",
-		)
-	}
 	if !p.match(TOK_OF) {
 		cur := p.current()
 		return nil, newError(
@@ -244,17 +233,6 @@ func (p *Parser) parsePostfix() (Expr, error) {
 			}
 			continue
 		}
-		if !p.disallowWhere && p.check(TOK_WHERE) {
-			wTok := p.current()
-			return nil, newError(
-				"SyntaxError",
-				wTok.Line,
-				wTok.Col,
-				p.source,
-				"Bare '<collection> where <cond>' was removed; write 'filter <collection> where <cond>'",
-				"Example: paid = filter orders where it.status is \"paid\"",
-			)
-		}
 		if !p.disallowAs && p.match(TOK_AS) {
 			expr, err = p.parseCastPostfix(expr)
 			if err != nil {
@@ -320,17 +298,6 @@ func (p *Parser) parseFieldPostfix(expr Expr) (Expr, error) {
 }
 
 func (p *Parser) parseWithUpdateEntry(updates []WithFieldUpdate) ([]WithFieldUpdate, error) {
-	if p.check(TOK_NUMBER) || p.check(TOK_LPAREN) || p.check(TOK_DOT) {
-		tok := p.current()
-		return nil, newError(
-			"SyntaxError",
-			tok.Line,
-			tok.Col,
-			p.source,
-			"'<seq> with <pos> = <val>' was replaced by 'update <seq> <pos> <val>'; 'with' is exclusively for 'def' records",
-			"Example: nums = update nums 2 99",
-		)
-	}
 	upd, err := p.parseWithFieldUpdate()
 	if err != nil {
 		return nil, err
@@ -657,16 +624,6 @@ func (p *Parser) parseWithFieldUpdate() (WithFieldUpdate, error) {
 	}
 	if !p.match(TOK_ASSIGN) {
 		tok := p.current()
-		if fieldTok.Lexeme == "append" {
-			return WithFieldUpdate{}, newError(
-				"SyntaxError",
-				fieldTok.Line,
-				fieldTok.Col,
-				p.source,
-				"'append' cannot be used after 'with'",
-				"Use 'xs = append xs <item>' to append to a sequence ('with' only updates named record fields).",
-			)
-		}
 		return WithFieldUpdate{}, newError(
 			"SyntaxError",
 			tok.Line,
@@ -884,17 +841,6 @@ func (p *Parser) parseUpdateExpr() (Expr, error) {
 	}
 
 	updates, err := p.parseWithUpdates("update ... with", "'update' field", updTok.Line, updTok.Col, func(upds []WithFieldUpdate) ([]WithFieldUpdate, error) {
-		if p.check(TOK_DOT) {
-			dotTok := p.current()
-			return nil, newError(
-				"SyntaxError",
-				dotTok.Line,
-				dotTok.Col,
-				p.source,
-				"'update' only updates named record fields; use '<list> with .1 = <val>' for positional list updates",
-				"Write: update <list> with <field> = <val>",
-			)
-		}
 		restoreField := p.withFlags(func(f *parserFlags) { f.disallowWith = false })
 		upd, fieldErr := p.parseWithFieldUpdate()
 		restoreField()
@@ -1009,26 +955,6 @@ func (p *Parser) parsePrimary() (Expr, error) {
 	case TOK_TEXT:
 		return p.parseTextModulePrimary(tok)
 	case TOK_IDENT:
-		if tok.Lexeme == "decode_json" {
-			return nil, newError(
-				"TypeError",
-				tok.Line,
-				tok.Col,
-				p.source,
-				"'decode_json' was removed from Ease",
-				"Use '<text> as json' or 'load <path> as json' instead.",
-			)
-		}
-		if tok.Lexeme == "encode_json" {
-			return nil, newError(
-				"TypeError",
-				tok.Line,
-				tok.Col,
-				p.source,
-				"'encode_json' was removed from Ease",
-				"Use '<value> as json' or 'save <path> <value> as json' instead.",
-			)
-		}
 		if tok.Lexeme == "for" && (p.peekNext().Lexeme == "each" || (p.peekNext().Type == TOK_IDENT && p.pos+2 < len(p.tokens) && p.tokens[p.pos+2].Lexeme == "in")) {
 			return nil, newError(
 				"SyntaxError",
@@ -1038,32 +964,6 @@ func (p *Parser) parsePrimary() (Expr, error) {
 				"'for' loops were removed; use 'loop over' instead",
 				"Write: loop over <iterable> -> <expr> for inline projections.",
 			)
-		}
-		if tok.Lexeme == "at" {
-			parenDepth := 0
-			for k := p.pos + 1; k < len(p.tokens); k++ {
-				t := p.tokens[k]
-				if t.Type == TOK_NEWLINE || t.Type == TOK_EOF {
-					break
-				}
-				if t.Type == TOK_LPAREN {
-					parenDepth++
-				} else if t.Type == TOK_RPAREN {
-					if parenDepth == 0 {
-						break
-					}
-					parenDepth--
-				} else if parenDepth == 0 && t.Type == TOK_IDENT && t.Lexeme == "in" {
-					return nil, newError(
-						"SyntaxError",
-						tok.Line,
-						tok.Col,
-						p.source,
-						"'at <pos> in <target>' was replaced by 'get <target> <pos>'",
-						"Example: get nums 2 or get row \"Name\" or \"\"",
-					)
-				}
-			}
 		}
 		p.advance()
 		return &IdentExpr{Line: tok.Line, Col: tok.Col, Name: tok.Lexeme}, nil
@@ -1256,18 +1156,6 @@ func (p *Parser) parseLookupExpr() (Expr, error) {
 
 	startTok := p.advance() // consume `first`, `last`, or `get`
 	kind := startTok.Lexeme
-	if (kind == "first" || kind == "last") && p.check(TOK_IDENT) && p.current().Lexeme == "in" &&
-		p.peekNext().Type != TOK_NEWLINE && p.peekNext().Type != TOK_EOF && p.peekNext().Type != TOK_RPAREN {
-		inTok := p.current()
-		return nil, newError(
-			"SyntaxError",
-			inTok.Line,
-			inTok.Col,
-			p.source,
-			fmt.Sprintf("Use '%s <target>' instead of '%s in <target>'", kind, kind),
-			fmt.Sprintf("Example: %s xs", kind),
-		)
-	}
 
 	prevWhere := p.disallowWhere
 	prevWith := p.disallowWith
@@ -1354,17 +1242,6 @@ func (p *Parser) parseLookupExpr() (Expr, error) {
 func (p *Parser) parseTypedOrInlineSequence() (Expr, error) {
 	cTok := p.advance() // consume `sequence`, `set`, or `bag`
 	cKind := cTok.Lexeme
-	if p.check(TOK_AS) {
-		asTok := p.current()
-		return nil, newError(
-			"SyntaxError",
-			asTok.Line,
-			asTok.Col,
-			p.source,
-			fmt.Sprintf("Use '%s of <type>' instead of '%s as <type>'; 'as' is reserved for value conversions", cKind, cKind),
-			fmt.Sprintf("Example: %s of number or %s of User with ... end", cKind, cKind),
-		)
-	}
 	if p.match(TOK_OF) {
 		typeName, typeLine, typeCol, err := p.parseTypeTarget(
 			fmt.Sprintf("Expected element type ('number', 'text', or a 'def' record) after '%s of'", cKind),
@@ -1474,9 +1351,8 @@ func (p *Parser) parseTypedOrInlineSequence() (Expr, error) {
 	}
 	return &SequenceExpr{
 		Line: cTok.Line, Col: cTok.Col,
-		Kind:        cKind,
-		Elements:    elems,
-		Homogeneous: true,
+		Kind:     cKind,
+		Elements: elems,
 	}, nil
 }
 
@@ -1548,17 +1424,6 @@ func (p *Parser) parseNestedTypeTarget(errMsg, hint string) (string, int, int, e
 }
 
 func (p *Parser) parseMapTypeSpec(ctx string) (valType, keyType string, valLine, valCol, keyLine, keyCol int, err error) {
-	if p.check(TOK_AS) {
-		asTok := p.current()
-		return "", "", 0, 0, 0, 0, newError(
-			"SyntaxError",
-			asTok.Line,
-			asTok.Col,
-			p.source,
-			"Use 'map of <Val> by <Key>' instead of 'map as ...'; 'as' is reserved for value conversions",
-			"Example: map of number by text",
-		)
-	}
 	if !p.match(TOK_OF) {
 		tok := p.current()
 		msg := fmt.Sprintf("Expected 'of <Val> by <Key>' after 'map', got %q", tok.Lexeme)
@@ -1595,43 +1460,6 @@ func (p *Parser) parseMapTypeSpec(ctx string) (valType, keyType string, valLine,
 		return "", "", 0, 0, 0, 0, err
 	}
 	return valType, keyType, valLine, valCol, keyLine, keyCol, nil
-}
-
-func isMapBlockEntryStart(tokens []Token, idx int) bool {
-	for idx < len(tokens) && tokens[idx].Type == TOK_NEWLINE {
-		idx++
-	}
-	if idx >= len(tokens) {
-		return false
-	}
-	first := tokens[idx]
-	switch first.Type {
-	case TOK_EOF, TOK_END, TOK_ELSE, TOK_ARROW,
-		TOK_TO, TOK_DEF, TOK_TEST, TOK_STEP, TOK_IMPORT,
-		TOK_SAY, TOK_LOOP, TOK_SWARM,
-		TOK_IF, TOK_EXPECT, TOK_MATCH, TOK_SPAWN:
-		return false
-	}
-	if first.Type == TOK_IDENT && idx+1 < len(tokens) && tokens[idx+1].Type == TOK_ASSIGN {
-		return false
-	}
-	parenDepth := 0
-	for k := idx; k < len(tokens); k++ {
-		t := tokens[k].Type
-		if t == TOK_NEWLINE || t == TOK_EOF {
-			break
-		}
-		if t == TOK_LPAREN {
-			parenDepth++
-		} else if t == TOK_RPAREN {
-			if parenDepth > 0 {
-				parenDepth--
-			}
-		} else if parenDepth == 0 && t == TOK_ARROW {
-			return true
-		}
-	}
-	return false
 }
 
 func (p *Parser) parseUnaryArg() (Expr, error) {
@@ -1732,24 +1560,6 @@ func (p *Parser) parseMapExpr() (Expr, error) {
 		)
 	}
 
-	// Reject deprecated populated map literal without `with` (while keeping empty maps in match arms, def fields, call args, and single-line `with`).
-	if !p.isSingleLineBlockDisallowed(mapTok) &&
-		p.check(TOK_NEWLINE) && isMapBlockEntryStart(p.tokens, p.pos) {
-		tok := p.tokens[p.pos]
-		for idx := p.pos; idx < len(p.tokens) && p.tokens[idx].Type == TOK_NEWLINE; idx++ {
-			if idx+1 < len(p.tokens) {
-				tok = p.tokens[idx+1]
-			}
-		}
-		return nil, newError(
-			"SyntaxError",
-			tok.Line,
-			tok.Col,
-			p.source,
-			fmt.Sprintf("Populated map literal 'map of %s by %s' requires 'with' before entries", valType, keyType),
-			fmt.Sprintf("Write:\n  map of %s by %s with\n      key -> value\n  end", valType, keyType),
-		)
-	}
 	return out, nil
 }
 
@@ -1979,17 +1789,6 @@ func (p *Parser) parseGridExpr() (Expr, error) {
 	defer p.exitDepth()
 
 	gridTok := p.advance() // consume `grid`
-	if p.check(TOK_IDENT) && p.current().Lexeme == "width" {
-		tok := p.current()
-		return nil, newError(
-			"SyntaxError",
-			tok.Line,
-			tok.Col,
-			p.source,
-			"'grid width ... height ... of ...' was replaced by 'grid <x> <y> of <Type> [with <val>]'",
-			"Use 'grid 10 20 of number' (default fill) or 'grid w h of number with init_val'.",
-		)
-	}
 	if p.check(TOK_OF) {
 		tok := p.current()
 		return nil, newError(

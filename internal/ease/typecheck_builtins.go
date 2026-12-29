@@ -442,7 +442,7 @@ func (v *typeValidator) checkScreenDrawCall(ex *CallExpr) error {
 			base = base[dot+1:]
 		}
 		switch base {
-		case "Box", "Circle", "Line", "Triangle", "Label", "Shape", "Drawable":
+		case "Box", "Circle", "Line", "Triangle", "Label", "Shape":
 			return true
 		}
 		return false
@@ -475,7 +475,7 @@ func (v *typeValidator) checkScreenDrawCall(ex *CallExpr) error {
 			ex.Col,
 			v.source,
 			fmt.Sprintf("screen:draw requires a list of drawables, got list of %s", dSt.listElemType),
-			"Pass a list of screen.Box, circle, line, triangle, label, or screen.Drawable.",
+			"Pass a sequence of screen.Box, circle, line, triangle, label, or screen.Shape.",
 		)
 	}
 	return nil

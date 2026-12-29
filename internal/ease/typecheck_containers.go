@@ -719,17 +719,7 @@ func (v *typeValidator) checkSortTargetKind(ex *SortByExpr, targetSt varTypeStat
 			ex.Col,
 			v.source,
 			"'sort ... by' requires a list",
-			"Write: sort <list> by <key1> [, <key2> ...]",
-		)
-	}
-	if targetSt.listElemType == "list" {
-		return newError(
-			"TypeError",
-			ex.Line,
-			ex.Col,
-			v.source,
-			"Cannot sort a list of lists",
-			"Sort a list of records, maps, numbers, or text.",
+			"Write: sort <sequence> by <key1> [, <key2> ...]",
 		)
 	}
 	return nil

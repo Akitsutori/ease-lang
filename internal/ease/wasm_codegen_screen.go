@@ -842,7 +842,7 @@ func (wc *wasmCompiler) emitDrawShapeItem(c *wasmCodeBuf, itemLocal uint32, item
 }
 
 func emitStorePoint3DF32(c *wasmCodeBuf, dstBuf uint32, dstOff uint32, ptLay *wasmRecordLayout) {
-	// Reads Point3D* from local 11 (shared across emitRasterMeshHelper and emitRenderWorldHelper).
+	// Reads Point3D* from local 11 (used by emitRenderWorldHelper).
 	const ptPtrLocal uint32 = 11
 	if ptLay == nil {
 		return

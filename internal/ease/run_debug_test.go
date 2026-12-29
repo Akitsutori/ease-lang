@@ -13,20 +13,16 @@ import (
 func TestEncodeEFrameExactPreservesSinglePixelCrack(t *testing.T) {
 	w, h := 10, 4
 	pix := make([]byte, w*h*4)
-	zbuf := make([]float64, w*h)
 	for y := range h {
 		for x := range w {
-			i := y*w + x
-			pi := i * 4
+			pi := (y*w + x) * 4
 			// Solid slate background
 			pix[pi], pix[pi+1], pix[pi+2], pix[pi+3] = 0x1e, 0x29, 0x3b, 255
-			zbuf[i] = 5.0
 		}
 	}
 	// Inject a single 1-pixel crack at (4, 2)
 	ci := (2*w + 4) * 4
 	pix[ci], pix[ci+1], pix[ci+2] = 0xef, 0x44, 0x44
-	zbuf[2*w+4] = 9999999999999999999999999999999.0
 
 	snap := &debugFrameSnapshot{
 		Frame:  1,
@@ -34,7 +30,6 @@ func TestEncodeEFrameExactPreservesSinglePixelCrack(t *testing.T) {
 		Width:  w,
 		Height: h,
 		Pixels: pix,
-		Depth:  zbuf,
 	}
 
 	out := encodeEFrame(snap, nil, eframeOptions{Mode: "exact"})
@@ -61,7 +56,6 @@ func TestEncodeEFrameExactPreservesSinglePixelCrack(t *testing.T) {
 		Width:  w,
 		Height: h,
 		Pixels: pix2,
-		Depth:  zbuf,
 	}
 	diffOut := encodeEFrame(snap2, snap, eframeOptions{Mode: "diff", DiffMode: "exact"})
 	if !strings.Contains(diffOut, "DIFF base=1 cur=2 changed_rows=1/4") {
@@ -78,12 +72,6 @@ func TestEncodeEFrameExactPreservesSinglePixelCrack(t *testing.T) {
 	}
 	if !strings.Contains(cropOut, "#ef4444") {
 		t.Fatalf("crop lost crack pixel:\n%s", cropOut)
-	}
-
-	// Depth mode detects background hole
-	depthOut := encodeEFrame(snap, nil, eframeOptions{Mode: "depth"})
-	if !strings.Contains(depthOut, "inf") {
-		t.Fatalf("depth mode missed inf hole:\n%s", depthOut)
 	}
 }
 

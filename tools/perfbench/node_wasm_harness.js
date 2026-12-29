@@ -79,9 +79,6 @@ function makeEnv(state) {
       log(ptr, len) {
         state.prints.push(readStr(ptr, len));
       },
-      print_line(ptr, len) {
-        state.prints.push(readStr(ptr, len));
-      },
       panic(ptr, len) {
         throw new Error("WASM panic: " + readStr(ptr, len));
       },
@@ -90,7 +87,8 @@ function makeEnv(state) {
       clear_screen() {},
       draw_shape() {},
       blit_grid() {},
-      raster_mesh() {},
+      upload_texture() { return 1; },
+      render_world() {},
       poll_event() { return 0; },
       poll_keys() { return 0; },
       random_int(min, max) {

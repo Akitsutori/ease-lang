@@ -470,29 +470,27 @@ func (x *x11Conn) putImageBGRA(wid, gc uint32, w, h int, bgrx []byte) error {
 // GLRenderer dispatches to the GPU OpenGL 3.3 Core renderer (GLX) or,
 // only when GPU initialization fails, the software X11 framebuffer fallback.
 type GLRenderer struct {
-	gpu         *linuxGLRenderer
-	x           *x11Conn
-	wid         uint32
-	gc          uint32
-	width       int
-	height      int
-	fb          []byte // BGRX byte order for X11 ZPixmap
-	depth       []float32
-	atlas       []byte
-	fontUVs     map[rune]GlyphUV
-	overlay     []float32
-	ovAddRuns   []OverlayRun
-	ovAdditive  bool
-	fontVerts   []float32
-	rasterVerts []float32
-	telemetry   FrameTelemetry
+	gpu        *linuxGLRenderer
+	x          *x11Conn
+	wid        uint32
+	gc         uint32
+	width      int
+	height     int
+	fb         []byte // BGRX byte order for X11 ZPixmap
+	atlas      []byte
+	fontUVs    map[rune]GlyphUV
+	overlay    []float32
+	ovAddRuns  []OverlayRun
+	ovAdditive bool
+	fontVerts  []float32
+	telemetry  FrameTelemetry
 }
 
 // NewGLRenderer returns nil on Linux without an existing X11 Window.
 func NewGLRenderer(_ uintptr, _, _ int) *GLRenderer { return nil }
 
 func newLinuxRenderer(x *x11Conn, wid, gc uint32, w, h int) *GLRenderer {
-	atlas, uvs := BuildFontAtlas()
+	atlas, uvs := BuildFontAtlasFamily(FontMono)
 	r := &GLRenderer{
 		x:       x,
 		wid:     wid,
@@ -502,17 +500,6 @@ func newLinuxRenderer(x *x11Conn, wid, gc uint32, w, h int) *GLRenderer {
 	}
 	r.Resize(w, h)
 	return r
-}
-
-// FontUVs returns normalized glyph metrics for the shared font atlas.
-func (g *GLRenderer) FontUVs() map[rune]GlyphUV {
-	if g == nil {
-		return nil
-	}
-	if g.gpu != nil {
-		return g.gpu.FontUVs()
-	}
-	return g.fontUVs
 }
 
 // Resize reallocates the software framebuffer or updates the GPU viewport.
@@ -536,10 +523,9 @@ func (g *GLRenderer) Resize(w, h int) {
 	g.width = w
 	g.height = h
 	g.fb = make([]byte, w*h*4)
-	g.depth = make([]float32, w*h)
 }
 
-// Clear fills the framebuffer with a solid color and resets depth.
+// Clear fills the framebuffer with a solid color.
 func (g *GLRenderer) Clear(c RGBA) {
 	if g == nil {
 		return
@@ -557,9 +543,6 @@ func (g *GLRenderer) Clear(c RGBA) {
 		fb[i+1] = c.G
 		fb[i+2] = c.R
 		fb[i+3] = 255
-	}
-	for i := range g.depth {
-		g.depth[i] = math.MaxFloat32
 	}
 }
 
@@ -645,15 +628,28 @@ func (g *GLRenderer) rasterTri2D(x0, y0, x1, y1, x2, y2, r, gr, b, a float32) {
 
 // FontUVsFor returns normalized glyph metrics for the requested font family.
 func (g *GLRenderer) FontUVsFor(_ uint8) map[rune]GlyphUV {
-	return g.FontUVs()
+	if g == nil {
+		return nil
+	}
+	if g.gpu != nil {
+		return g.gpu.FontUVsFor(FontMono)
+	}
+	return g.fontUVs
 }
 
 // UploadTexture is a no-op on the Linux software fallback.
 func (g *GLRenderer) UploadTexture(_ uint32, _ []byte, _, _ int) {}
 
 // SetFontVertsFor stores font vertices for the requested font family.
-func (g *GLRenderer) SetFontVertsFor(_ uint8, verts []float32) {
-	g.SetFontVerts(verts)
+func (g *GLRenderer) SetFontVertsFor(family uint8, verts []float32) {
+	if g == nil {
+		return
+	}
+	if g.gpu != nil {
+		g.gpu.SetFontVertsFor(family, verts)
+		return
+	}
+	g.fontVerts = append(g.fontVerts[:0], verts...)
 }
 
 // RenderWorld renders a declarative World3D scene when the GPU renderer is active.
@@ -688,18 +684,6 @@ func (g *GLRenderer) SetOverlayAddRuns(runs []OverlayRun) {
 		return
 	}
 	g.ovAddRuns = append(g.ovAddRuns[:0], runs...)
-}
-
-// SetFontVerts stores textured glyph quad vertices to composite during FlushAndSwap.
-func (g *GLRenderer) SetFontVerts(verts []float32) {
-	if g == nil {
-		return
-	}
-	if g.gpu != nil {
-		g.gpu.SetFontVerts(verts)
-		return
-	}
-	g.fontVerts = append(g.fontVerts[:0], verts...)
 }
 
 func (g *GLRenderer) drawFontTris() {
@@ -776,7 +760,7 @@ func (g *GLRenderer) FlushAndSwap() {
 		DrawCalls:    1,
 		OverlayVerts: len(g.overlay) / 6,
 		FontVerts:    len(g.fontVerts) / 8,
-		RasterVerts:  len(g.rasterVerts) / 6,
+		RasterVerts:  0,
 		LastFrameNs:  time.Since(start).Nanoseconds(),
 	}
 }

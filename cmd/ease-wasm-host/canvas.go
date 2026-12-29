@@ -108,7 +108,6 @@ type Canvas struct {
 	Width    int
 	Height   int
 	Pixels   []byte
-	zbuf     []float64
 	blitR    []float64
 	blitG    []float64
 	blitB    []float64
@@ -657,6 +656,93 @@ func (c *Canvas) renderShapeOp(buf []byte, off int, readStr func(ptr, length uin
 		return off, errors.New("unknown shape opcode")
 	}
 	return off, nil
+}
+
+func readF32LE(b []byte, off int) float64 {
+	return float64(math.Float32frombits(binary.LittleEndian.Uint32(b[off : off+4])))
+}
+
+func readU32LE(b []byte, off int) uint32 {
+	return binary.LittleEndian.Uint32(b[off : off+4])
+}
+
+// BlitGrid unpacks a flat row-major f64 grid of packed RGB values (r*65536 + g*256 + b,
+// ignoring NaN) and scales it with bilinear interpolation into the top-down BGRA framebuffer.
+func (c *Canvas) BlitGrid(raw []byte, srcW, srcH int) {
+	if c == nil || srcW < 1 || srcH < 1 || c.Width < 1 || c.Height < 1 {
+		return
+	}
+	totalSrc := srcW * srcH
+	if srcW > len(raw)/8 || len(raw) < totalSrc*8 {
+		return
+	}
+	if len(c.blitR) < totalSrc {
+		c.blitR = make([]float64, totalSrc)
+		c.blitG = make([]float64, totalSrc)
+		c.blitB = make([]float64, totalSrc)
+	}
+	for i := range totalSrc {
+		fv := math.Float64frombits(binary.LittleEndian.Uint64(raw[i*8 : i*8+8]))
+		rgb := 0
+		if !math.IsNaN(fv) {
+			rgb = int(fv)
+		}
+		c.blitR[i] = float64((rgb >> 16) & 0xff)
+		c.blitG[i] = float64((rgb >> 8) & 0xff)
+		c.blitB[i] = float64(rgb & 0xff)
+	}
+
+	dstW, dstH := c.Width, c.Height
+	x0s := make([]int, dstW)
+	x1s := make([]int, dstW)
+	txs := make([]float64, dstW)
+	for dx := range dstW {
+		fx := (float64(dx)+0.5)*float64(srcW)/float64(dstW) - 0.5
+		if fx < 0 {
+			fx = 0
+		} else if fx > float64(srcW-1) {
+			fx = float64(srcW - 1)
+		}
+		x0 := int(fx)
+		x1 := min(srcW-1, x0+1)
+		x0s[dx] = x0
+		x1s[dx] = x1
+		txs[dx] = fx - float64(x0)
+	}
+
+	for dy := range dstH {
+		fy := (float64(dy)+0.5)*float64(srcH)/float64(dstH) - 0.5
+		if fy < 0 {
+			fy = 0
+		} else if fy > float64(srcH-1) {
+			fy = float64(srcH - 1)
+		}
+		y0 := int(fy)
+		y1 := min(srcH-1, y0+1)
+		ty := fy - float64(y0)
+		ity := 1.0 - ty
+		row0 := y0 * srcW
+		row1 := y1 * srcW
+		dstRow := dy * dstW * 4
+		for dx := range dstW {
+			x0, x1, tx := x0s[dx], x1s[dx], txs[dx]
+			itx := 1.0 - tx
+			w00 := itx * ity
+			w10 := tx * ity
+			w01 := itx * ty
+			w11 := tx * ty
+			i00, i10, i01, i11 := row0+x0, row0+x1, row1+x0, row1+x1
+			r := c.blitR[i00]*w00 + c.blitR[i10]*w10 + c.blitR[i01]*w01 + c.blitR[i11]*w11
+			g := c.blitG[i00]*w00 + c.blitG[i10]*w10 + c.blitG[i01]*w01 + c.blitG[i11]*w11
+			b := c.blitB[i00]*w00 + c.blitB[i10]*w10 + c.blitB[i01]*w01 + c.blitB[i11]*w11
+			pi := dstRow + dx*4
+			c.Pixels[pi] = byte(b)
+			c.Pixels[pi+1] = byte(g)
+			c.Pixels[pi+2] = byte(r)
+			c.Pixels[pi+3] = 255
+		}
+	}
+	c.dirty = true
 }
 
 // PresentScene decodes a serialized `screen.scene` buffer and renders it to the canvas.

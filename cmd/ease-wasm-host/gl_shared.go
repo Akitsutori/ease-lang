@@ -22,8 +22,7 @@ const (
 	fontSerif uint8 = 2
 )
 
-// OpenGL 3.3 Core shaders matching internal/ease/wasm_assets.go (WebGL2) and
-// internal/ease/screen_mesh3d.go identically.
+// OpenGL 3.3 Core shaders matching internal/ease/wasm_assets.go (WebGL2).
 const (
 	glBlitVS = "#version 330 core\n" +
 		"out vec2 vUV;\n" +
@@ -249,11 +248,6 @@ func buildBitmapFontAtlas(atlas []byte, runes []rune) map[rune]glyphUV {
 		}
 	}
 	return uvs
-}
-
-// buildFontAtlas rasterizes gomono.TTF at 48px into a shelf-packed GL_R8 grayscale atlas.
-func buildFontAtlas() ([]byte, map[rune]glyphUV) {
-	return buildFontAtlasFamily(fontMono)
 }
 
 func buildFontAtlasFamily(family uint8) ([]byte, map[rune]glyphUV) {

@@ -282,7 +282,7 @@ func extractTrailingClauseWords(prefix string) string {
 	for {
 		trimmed := strings.TrimLeft(clause, " \t")
 		changed := false
-		for _, kw := range []string{"if ", "else if ", "check ", "expect ", "say ", "where ", "and ", "or "} {
+		for _, kw := range []string{"if ", "expect ", "say ", "where ", "and ", "or "} {
 			if strings.HasPrefix(trimmed, kw) {
 				clause = trimmed[len(kw):]
 				changed = true
@@ -460,9 +460,6 @@ func enrichScopeFromLiveLines(sc *lspScopeInfo, prog *Program, liveLines []strin
 		case trimmed == "loop":
 			sc.itHasIndex = true
 			return
-		case strings.HasPrefix(trimmed, "take "):
-			setLiveIt(strings.TrimSpace(trimmed[len("take "):]), true)
-			return
 		case strings.HasPrefix(trimmed, "filter ") && strings.HasSuffix(trimmed, " where"):
 			target := strings.TrimSpace(trimmed[len("filter ") : len(trimmed)-len(" where")])
 			setLiveIt(target, false)
@@ -474,13 +471,13 @@ func enrichScopeFromLiveLines(sc *lspScopeInfo, prog *Program, liveLines []strin
 }
 
 func isBlockOpeningHeader(trimmed string) bool {
-	if trimmed == "loop" || trimmed == "test" || trimmed == "check" {
+	if trimmed == "loop" || trimmed == "test" {
 		return true
 	}
 	if (strings.HasPrefix(trimmed, "loop ") || strings.HasPrefix(trimmed, "to ") || strings.HasPrefix(trimmed, "if ")) && !strings.Contains(trimmed, "->") {
 		return true
 	}
-	for _, prefix := range []string{"def ", "test ", "take ", "check "} {
+	for _, prefix := range []string{"def ", "test "} {
 		if strings.HasPrefix(trimmed, prefix) {
 			return true
 		}

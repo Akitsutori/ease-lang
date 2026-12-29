@@ -54,20 +54,7 @@ func findWasmHostRepoRoot() (string, error) {
 }
 
 func stripWasmExeTrailer(data []byte) []byte {
-	trailerSize := 8 + len(wasmExeMagic)
-	if len(data) < trailerSize {
-		return data
-	}
-	magicStart := len(data) - len(wasmExeMagic)
-	if string(data[magicStart:]) != wasmExeMagic {
-		return data
-	}
-	lenStart := magicStart - 8
-	wasmLen := binary.LittleEndian.Uint64(data[lenStart:magicStart])
-	if wasmLen <= uint64(lenStart) {
-		return data[:lenStart-int(wasmLen)]
-	}
-	return data
+	return stripBundleBytes(data)
 }
 
 func gunzipBytes(data []byte) ([]byte, error) {

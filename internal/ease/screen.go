@@ -868,19 +868,7 @@ func (ev *Evaluator) execScreenPresent(args []Value, line, col int) (Value, erro
 			return frameStateToRecordValue(dbg.NextHeadlessFrameState(events)), nil
 		}
 
-		if events == nil {
-			// Legacy headless simulation for scenes without an event inbox.
-			st := screenFrameState{Status: "open", Keys: []string{}}
-			if frame == 1 {
-				st.Key = "right"
-				st.Keys = []string{"right"}
-			} else {
-				st.Status = "closed"
-			}
-			return frameStateToRecordValue(st), nil
-		}
-
-		if events.IsClosed() || ev.rt.isAborted() {
+		if events == nil || events.IsClosed() || ev.rt.isAborted() {
 			return frameStateToRecordValue(screenFrameState{Status: "closed", Keys: []string{}}), nil
 		}
 

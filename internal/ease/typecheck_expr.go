@@ -282,7 +282,7 @@ func (v *typeValidator) checkContainsCall(ex *CallExpr) error {
 				ex.Col,
 				v.source,
 				fmt.Sprintf("Cannot use 'contains' on list of %s; 'contains' only supports text or lists of atomic values", cSt.listElemType),
-				"Use 'count (xs where it is ...) > 0' to query record lists.",
+				"Use 'count (filter xs where it is ...) > 0' to query record sequences.",
 			)
 		}
 		if (cSt.listElemType == "number" || cSt.listElemType == "text") && iSt.exactBaseType != "" && iSt.exactBaseType != cSt.listElemType {
@@ -310,7 +310,7 @@ func (v *typeValidator) checkContainsCall(ex *CallExpr) error {
 			ex.Col,
 			v.source,
 			fmt.Sprintf("Cannot use 'contains' with non-atomic %s", got),
-			"Use 'count (xs where it is ...) > 0' to query record lists.",
+			"Use 'count (filter xs where it is ...) > 0' to query record sequences.",
 		)
 	}
 	if uVars := v.unionVariantsForTypeState(iSt); len(uVars) > 0 {
@@ -322,7 +322,7 @@ func (v *typeValidator) checkContainsCall(ex *CallExpr) error {
 					ex.Col,
 					v.source,
 					fmt.Sprintf("Cannot use 'contains' with non-atomic %s", vr.display()),
-					"Use 'count (xs where it is ...) > 0' to query record lists.",
+					"Use 'count (filter xs where it is ...) > 0' to query record sequences.",
 				)
 			}
 		}
@@ -334,7 +334,7 @@ func (v *typeValidator) isAtomicElemType(elemType string) bool {
 	switch elemType {
 	case "", "number", "text":
 		return true
-	case "sequence", "list", "map", "inbox":
+	case "sequence", "map", "inbox":
 		return false
 	default:
 		if v.defs[elemType] != nil {
@@ -722,26 +722,6 @@ func (v *typeValidator) checkIdentExpr(ex *IdentExpr) error {
 	if err := v.checkIdentScopeIsolation(ex); err != nil {
 		return err
 	}
-	if ex.Name == "decode_json" {
-		return newError(
-			"TypeError",
-			ex.Line,
-			ex.Col,
-			v.source,
-			"'decode_json' was removed from Ease",
-			"Use '<text> as json' instead (e.g. 'data = raw as json').",
-		)
-	}
-	if ex.Name == "encode_json" {
-		return newError(
-			"TypeError",
-			ex.Line,
-			ex.Col,
-			v.source,
-			"'encode_json' was removed from Ease",
-			"Use '<value> as json' instead (e.g. 'raw = user as json').",
-		)
-	}
 	if ex.Name == "continue" {
 		if _, ok := v.lookupVar("continue"); !ok {
 			return newError(
@@ -750,7 +730,7 @@ func (v *typeValidator) checkIdentExpr(ex *IdentExpr) error {
 				ex.Col,
 				v.source,
 				`Unknown variable "continue"`,
-				"Ease has no 'continue' keyword; wrap the remaining loop body in 'check <inverted_cond> ... end' instead.",
+				"Ease has no 'continue' keyword; wrap the remaining loop body in 'if <inverted_cond> ... end' instead.",
 			)
 		}
 	}

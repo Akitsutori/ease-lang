@@ -13,18 +13,6 @@ const (
 
 type glyphBitmap [glyphBitmapH]uint8
 
-// MeasureTextWidth returns the rendered pixel width of text at the given font size.
-func MeasureTextWidth(text string, size float64) float64 {
-	if size <= 0 {
-		return 0
-	}
-	count := 0
-	for range text {
-		count++
-	}
-	return float64(count) * size * (fontCellW / fontCellH)
-}
-
 func lookupGlyph(r rune) glyphBitmap {
 	if g, ok := fontGlyphs[r]; ok {
 		return g

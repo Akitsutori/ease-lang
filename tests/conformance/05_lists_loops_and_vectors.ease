@@ -1,5 +1,5 @@
 # wasm-parity
-# Conformance 05: lists, typed record lists, 1-based indexing, with .idx, vectors, loop forms
+# Conformance 05: sequences, typed record sequences, 1-based indexing, update, vectors, loop forms
 
 def Item
     id = 0

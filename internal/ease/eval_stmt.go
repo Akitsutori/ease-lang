@@ -380,7 +380,7 @@ func (ev *Evaluator) execCheckGuardStmt(s *CheckGuardStmt, env *Env) (Value, *re
 			return ev.execStmt(rule.Action, NewEnv(env))
 		}
 	}
-	return ev.execOptionalBlock(s.ElseBody, NewEnv(env))
+	return nil, nil, nil
 }
 
 // EvalExpr evaluates a single expression node inside `env`.

@@ -1,11 +1,9 @@
 package ease
 
 import (
-	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"testing"
 )
 
@@ -29,7 +27,6 @@ const requiredTokens = [
   "upload_texture",
   "render_world",
   "unpackBlitRGB",
-  "worldToCameraVec",
   "decodeRenderWorld",
   "generateMipmap",
   "sans-serif",
@@ -69,9 +66,8 @@ function extractFn(name) {
 
 const helpers = new Function(
   extractFn("unpackBlitRGB") + "\n" +
-  extractFn("worldToCameraVec") + "\n" +
   extractFn("decodeRenderWorld") + "\n" +
-  "return { unpackBlitRGB, worldToCameraVec, decodeRenderWorld };"
+  "return { unpackBlitRGB, decodeRenderWorld };"
 )();
 
 // 1. Verify unpackBlitRGB handles packed RGB and NaN
@@ -83,30 +79,7 @@ for (let i = 0; i < 8; i++) {
     throw new Error("unpackBlitRGB mismatch at " + i + ": got " + rgba[i] + " want " + expected[i]);
   }
 }
-
-// 2. Verify worldToCameraVec matches screen_mesh3d.go's exact yaw->pitch->roll order
-const dx = 1.5, dy = -2.0, dz = 4.25;
-const yaw = 0.4, pitch = -0.25, roll = 0.15;
-const cy = Math.cos(yaw), sy = Math.sin(yaw);
-const cp = Math.cos(pitch), sp = Math.sin(pitch);
-const cr = Math.cos(roll), sr = Math.sin(roll);
-const cam = helpers.worldToCameraVec(dx, dy, dz, cy, sy, cp, sp, cr, sr);
-const refX = parseFloat(process.argv[3]);
-const refY = parseFloat(process.argv[4]);
-const refZ = parseFloat(process.argv[5]);
-if (Math.hypot(cam[0] - refX, cam[1] - refY, cam[2] - refZ) > 1e-6) {
-  throw new Error("worldToCameraVec mismatch: got " + JSON.stringify(cam) + " want " + [refX, refY, refZ]);
-}
 `
-	// Compute Go reference via screen_mesh3d.go's exact worldToCamera
-	ref := worldToCamera(
-		meshVec3{1.5, -2.0, 4.25},
-		meshVec3{0, 0, 0},
-		math.Cos(0.4), math.Sin(0.4),
-		math.Cos(-0.25), math.Sin(-0.25),
-		math.Cos(0.15), math.Sin(0.15),
-	)
-
 	dir := t.TempDir()
 	jsPath := filepath.Join(dir, "ease_host.js")
 	testPath := filepath.Join(dir, "test.js")
@@ -116,12 +89,7 @@ if (Math.hypot(cam[0] - refX, cam[1] - refY, cam[2] - refZ) > 1e-6) {
 	if wErr := os.WriteFile(testPath, []byte(script), 0o644); wErr != nil {
 		t.Fatal(wErr)
 	}
-	out, runErr := exec.Command(
-		nodePath, testPath, jsPath,
-		strconv.FormatFloat(ref.x, 'g', -1, 64),
-		strconv.FormatFloat(ref.y, 'g', -1, 64),
-		strconv.FormatFloat(ref.z, 'g', -1, 64),
-	).CombinedOutput()
+	out, runErr := exec.Command(nodePath, testPath, jsPath).CombinedOutput()
 	if runErr != nil {
 		t.Fatalf("JS WebGL2 helper test failed: %v\n%s", runErr, string(out))
 	}

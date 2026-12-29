@@ -196,12 +196,10 @@ type CheckRule struct {
 }
 
 // CheckGuardStmt represents:
-//   - single-line: `check cond -> action`
-//   - verdict block: `check\n  cond -> action\n  [else ...]\nend` (`IsBlock == true && !IsEffectBlock`)
-//   - effect block: `check cond\n  stmts...\n  [else\n  stmts...]\nend` (`IsBlock == true && IsEffectBlock`)
+//   - single-line: `if cond -> action`
+//   - effect block: `if cond\n  stmts...\n  [else\n  stmts...]\nend` (`IsEffectBlock == true`)
 type CheckGuardStmt struct {
 	posInfo
-	IsBlock       bool
 	IsEffectBlock bool
 	Cond          Expr
 	Body          []Stmt
@@ -320,9 +318,8 @@ func (*IdentExpr) exprNode() {}
 
 type SequenceExpr struct {
 	posInfo
-	Kind        string // "", "sequence", "set", "bag"
-	Elements    []Expr
-	Homogeneous bool
+	Kind     string // "", "sequence", "set", "bag"
+	Elements []Expr
 }
 
 func (s *SequenceExpr) ContainerKind() string {

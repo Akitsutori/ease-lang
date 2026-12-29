@@ -26,25 +26,6 @@ func (v *typeValidator) stmtAlwaysReturnsExpr(stmts []Stmt) bool {
 		if st.IsEffectBlock {
 			return len(st.ElseBody) > 0 && v.stmtAlwaysReturnsExpr(st.Body) && v.stmtAlwaysReturnsExpr(st.ElseBody)
 		}
-		if len(st.ElseBody) > 0 {
-			if !v.stmtAlwaysReturnsExpr(st.ElseBody) {
-				return false
-			}
-			for _, r := range st.Rules {
-				if r.Action == nil || !v.stmtAlwaysReturnsExpr([]Stmt{r.Action}) {
-					return false
-				}
-			}
-			return true
-		}
-		if len(st.Rules) >= 2 {
-			for _, r := range st.Rules {
-				if r.Action == nil || !v.stmtAlwaysReturnsExpr([]Stmt{r.Action}) {
-					return false
-				}
-			}
-			return true
-		}
 		return false
 	default:
 		return false
@@ -735,14 +716,6 @@ func (v *typeValidator) evalStaticTypeCheckCond(cond Expr) (bool, bool) {
 				matched = false
 				decided = true
 			}
-		case "list":
-			if targetSt.listElemType != "" {
-				matched = true
-				decided = true
-			} else if targetSt.exactBaseType != "" || targetSt.exactRecord != "" || targetSt.isMap() || targetSt.inboxElemType != "" {
-				matched = false
-				decided = true
-			}
 		}
 		if decided {
 			if c.Negated {
@@ -854,20 +827,12 @@ func (v *typeValidator) checkCheckGuardStmt(st *CheckGuardStmt, inFunction bool)
 		}
 	}
 
-	if len(st.ElseBody) > 0 {
-		if err := v.checkStmts(st.ElseBody, inFunction); err != nil {
-			v.popScope()
-			return err
-		}
-	}
 	v.popScope()
 
-	// Narrow post-check outer scope when early-exiting guards rule out cases.
-	if len(st.ElseBody) == 0 {
-		for _, r := range st.Rules {
-			if v.stmtAlwaysExitsStmt(r.Action, inFunction) {
-				v.applyCondNarrowing(v.scope, r.Cond, false)
-			}
+	// Narrow post-if outer scope when early-exiting guards rule out cases.
+	for _, r := range st.Rules {
+		if v.stmtAlwaysExitsStmt(r.Action, inFunction) {
+			v.applyCondNarrowing(v.scope, r.Cond, false)
 		}
 	}
 
@@ -1133,12 +1098,6 @@ func (v *typeValidator) applyTypeCheckNarrowing(scope *typeScope, c *TypeCheckEx
 		next.exactBaseType = c.TypeName
 		next.listElemType = ""
 		next.containerKind = ""
-		scope.vars[id.Name] = next
-	case "list":
-		next.exactRecord = ""
-		next.exactNonRecord = true
-		next.unionName = ""
-		next.exactBaseType = ""
 		scope.vars[id.Name] = next
 	case "grid", "sequence", "set", "bag", "map":
 		next.exactRecord = ""

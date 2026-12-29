@@ -19,13 +19,12 @@ type debugFrameSnapshot struct {
 	Scene  screenScene
 	Width  int
 	Height int
-	Pixels []byte    // RGBA, len == Width*Height*4
-	Depth  []float64 // optional Z-buffer, len == Width*Height
+	Pixels []byte // RGBA, len == Width*Height*4
 }
 
 type eframeOptions struct {
-	Mode      string // "exact", "q16", "depth", "diff"
-	DiffMode  string // underlying quantization for diff: "exact", "q16", "depth"
+	Mode      string // "exact", "q16", "diff"
+	DiffMode  string // underlying quantization for diff: "exact", "q16"
 	OutW      int    // optional target width (0 = native)
 	OutH      int    // optional target height (0 = native)
 	CropX     int
@@ -65,19 +64,6 @@ func pixelKeyColor(r, g, b byte, mode string) string {
 		b = quantizeByte(b, 16)
 	}
 	return fmt.Sprintf("#%02x%02x%02x", r, g, b)
-}
-
-func depthKey(z float64) string {
-	if math.IsNaN(z) || math.IsInf(z, 0) || z >= 1e30 {
-		return "inf"
-	}
-	if z < 0 {
-		return "neg"
-	}
-	// Logarithmic buckets give high precision nearby and compact far distances.
-	b := int(math.Round(math.Log2(1.0+z) * 6.0))
-	b = max(0, min(b, 99))
-	return fmt.Sprintf("z%02d", b)
 }
 
 func cloneScreenBlit(b *screenBlit) *screenBlit {
@@ -138,7 +124,6 @@ type sampledFrame struct {
 	w      int
 	h      int
 	pixels []byte
-	depth  []float64
 }
 
 func sampleSnapshot(snap *debugFrameSnapshot, opts eframeOptions) sampledFrame {
@@ -161,10 +146,6 @@ func sampleSnapshot(snap *debugFrameSnapshot, opts eframeOptions) sampledFrame {
 		oh = max(1, int(math.Round(float64(snap.Height)*float64(ow)/float64(snap.Width))))
 	}
 	pix := make([]byte, ow*oh*4)
-	var depth []float64
-	if len(snap.Depth) == snap.Width*snap.Height {
-		depth = make([]float64, ow*oh)
-	}
 	for y := 0; y < oh; y++ {
 		sy := sy0 + (y*sh)/oh
 		for x := 0; x < ow; x++ {
@@ -177,17 +158,14 @@ func sampleSnapshot(snap *debugFrameSnapshot, opts eframeOptions) sampledFrame {
 			pix[di+1] = snap.Pixels[si+1]
 			pix[di+2] = snap.Pixels[si+2]
 			pix[di+3] = snap.Pixels[si+3]
-			if depth != nil {
-				depth[dstIdx] = snap.Depth[srcIdx]
-			}
 		}
 	}
-	return sampledFrame{w: ow, h: oh, pixels: pix, depth: depth}
+	return sampledFrame{w: ow, h: oh, pixels: pix}
 }
 
-func computeFrameMetrics(snap, prev *debugFrameSnapshot) (bgPct, diffPct float64, zMin, zMax float64, nanCount int, hasDepth bool) {
+func computeFrameMetrics(snap, prev *debugFrameSnapshot) (bgPct, diffPct float64) {
 	if snap == nil || snap.Width <= 0 || snap.Height <= 0 {
-		return 0, 0, 0, 0, 0, false
+		return 0, 0
 	}
 	total := snap.Width * snap.Height
 	bg := parseColor(snap.Scene.Background)
@@ -210,46 +188,13 @@ func computeFrameMetrics(snap, prev *debugFrameSnapshot) (bgPct, diffPct float64
 		}
 		diffPct = float64(diffCount) * 100.0 / float64(total)
 	}
-
-	if len(snap.Depth) == total {
-		hasDepth = true
-		zMin = math.MaxFloat64
-		zMax = 0
-		for _, z := range snap.Depth {
-			if math.IsNaN(z) || math.IsInf(z, 0) {
-				nanCount++
-				continue
-			}
-			if z >= 1e30 {
-				continue
-			}
-			if z < zMin {
-				zMin = z
-			}
-			if z > zMax {
-				zMax = z
-			}
-		}
-		if zMin == math.MaxFloat64 {
-			zMin = 0
-		}
-	}
-	return bgPct, diffPct, zMin, zMax, nanCount, hasDepth
+	return bgPct, diffPct
 }
 
 func buildRowTokens(sf sampledFrame, y int, mode string) []string {
 	tokens := make([]string, sf.w)
 	for x := 0; x < sf.w; x++ {
-		idx := y*sf.w + x
-		if mode == "depth" {
-			if sf.depth != nil {
-				tokens[x] = depthKey(sf.depth[idx])
-			} else {
-				tokens[x] = "inf"
-			}
-			continue
-		}
-		pi := idx * 4
+		pi := (y*sf.w + x) * 4
 		tokens[x] = pixelKeyColor(sf.pixels[pi], sf.pixels[pi+1], sf.pixels[pi+2], mode)
 	}
 	return tokens
@@ -362,7 +307,7 @@ func encodeEFrame(snap, prev *debugFrameSnapshot, opts eframeOptions) string {
 	}
 
 	var out strings.Builder
-	bgPct, diffPct, zMin, zMax, nanCount, hasDepth := computeFrameMetrics(snap, prev)
+	bgPct, diffPct := computeFrameMetrics(snap, prev)
 
 	if snap.Width <= 0 || snap.Height <= 0 {
 		fmt.Fprintf(&out, "EFRAME 0x0 frame=%d mode=%s (no pixel buffer)\n%s\nEND",
@@ -378,11 +323,7 @@ func encodeEFrame(snap, prev *debugFrameSnapshot, opts eframeOptions) string {
 		fmt.Fprintf(&out, "EFRAME %dx%d frame=%d mode=%s src=%dx%d\n",
 			sf.w, sf.h, snap.Frame, mode, snap.Width, snap.Height)
 	}
-	if hasDepth {
-		fmt.Fprintf(&out, "M bg=%.1f%% diff=%.1f%% zmin=%.2f zmax=%.2f nan=%d\n", bgPct, diffPct, zMin, zMax, nanCount)
-	} else {
-		fmt.Fprintf(&out, "M bg=%.1f%% diff=%.1f%% depth=none\n", bgPct, diffPct)
-	}
+	fmt.Fprintf(&out, "M bg=%.1f%% diff=%.1f%%\n", bgPct, diffPct)
 
 	if mode == "diff" && prev != nil && prev.Width == snap.Width && prev.Height == snap.Height {
 		pf := sampleSnapshot(prev, opts)

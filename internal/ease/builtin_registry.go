@@ -54,7 +54,7 @@ var builtinRegistry = map[string]builtinSpec{
 	"min":      {Arity: 2, Sig: "min <a> <b>", Desc: "Return the smaller of two numbers.", Capability: CapPure},
 	"max":      {Arity: 2, Sig: "max <a> <b>", Desc: "Return the larger of two numbers.", Capability: CapPure},
 	"type":     {Arity: 1, Sig: "type <value>", Desc: "Return the runtime type name of `<value>` as `text`.", Capability: CapPure},
-	"fields":   {Arity: 1, Sig: "fields <record_or_map>", Desc: "Return the field/key names of a record or map as `list<text>`.", Capability: CapPure},
+	"fields":   {Arity: 1, Sig: "fields <record_or_map>", Desc: "Return the field/key names of a record or map as `sequence<text>`.", Capability: CapPure},
 	"put":      {Arity: 2, Sig: "put <inbox> <value>", Desc: "Send a value into a typed `inbox` (`void` statement).", IsVoid: true, Capability: CapPure},
 	"close":    {Arity: 1, Sig: "close <inbox>", Desc: "Close an `inbox` idempotently (`void` statement).", IsVoid: true, Capability: CapPure},
 

@@ -1743,7 +1743,6 @@ func TestOneBasedIndexingAndListWithUpdates(t *testing.T) {
 		wantSub string
 	}{
 		{"xs = sequence 10, 20\nsay xs.0\n", "Dot-index access like '.1' or '.(i)' was removed from Ease"},
-		{"xs = sequence 10, 20\nys = xs with .0 = 99\n", "'<seq> with <pos> = <val>' was replaced by 'update <seq> <pos> <val>'"},
 		{"def p\n  x = 0\nend\nxs = sequence of p with\n  .1 = 5\nend\n", "Expected field name after 'with'"},
 	}
 	for _, tc := range badSyntax {
@@ -1945,11 +1944,6 @@ end
 			wantSub: "'screen:open' does not return a value",
 		},
 		{
-			name:    "fail removed with migration hint",
-			src:     "fail \"boom\"\n",
-			wantSub: "'fail' was removed; return an explicit error union/record with '-> ...' instead.",
-		},
-		{
 			name:    "multiline swarm block rejected",
 			src:     "xs = swarm over range 1 3\n  say it\nend\n",
 			wantSub: "Multi-line 'swarm over ... end' blocks are not supported",
@@ -2048,16 +2042,6 @@ end
 		src     string
 		wantSub string
 	}{
-		{
-			name:    "decode_json removed migration hint",
-			src:     "x = decode_json '{}'\n",
-			wantSub: "'decode_json' was removed from Ease",
-		},
-		{
-			name:    "encode_json removed migration hint",
-			src:     "def u\n  id = 1\nend\nx = encode_json u\n",
-			wantSub: "'encode_json' was removed from Ease",
-		},
 		{
 			name:    "bare number rejected by as json",
 			src:     "x = 42 as json\n",
@@ -2319,7 +2303,7 @@ end
 		{
 			name: "record_list_rejected_with_where_hint",
 			src:  "def User\n  name = \"\"\nend\nusers = sequence of User\nu = User with name = \"Aria\"\nif contains users u\n  say \"ok\"\nend\n",
-			want: "Use 'count (xs where it is ...) > 0' to query record lists",
+			want: "Use 'count (filter xs where it is ...) > 0' to query record sequences",
 		},
 		{
 			name: "record_in_mixed_scalar_union_rejected",
@@ -2928,11 +2912,6 @@ end
 			wantSubs: []string{"SyntaxError", "Assignments are not allowed after '->'", "omit '->' on the 'if <cond>' header"},
 		},
 		{
-			name:     "item3 with append confusion",
-			src:      "xs = sequence 1, 2\nys = xs with append 3\n",
-			wantSubs: []string{"SyntaxError", "'append' cannot be used after 'with'", "xs = append xs <item>"},
-		},
-		{
 			name:     "item4 list as number with x = 0",
 			src:      "xs = sequence of number with\n  x = 0\nend\n",
 			wantSubs: []string{"TypeError", `Built-in type "number" cannot be used with 'sequence of ... with'`},
@@ -2971,11 +2950,6 @@ end
 			name:     "item6 missing comma in single-line record with",
 			src:      "import screen\nwin = screen.Screen with title = \"A\" width = 800\n",
 			wantSubs: []string{"SyntaxError", "Missing ',' before 'width =' in single-line 'with'"},
-		},
-		{
-			name:     "item6 positional with on list rejected",
-			src:      "xs = sequence 1, 2\nys = xs with 1 = 10\n",
-			wantSubs: []string{"SyntaxError", "'<seq> with <pos> = <val>' was replaced by 'update <seq> <pos> <val>'"},
 		},
 		{
 			name:     "item6 missing comma in list as record with row",
@@ -3090,11 +3064,6 @@ end
 			name:     "bare record list with rejected",
 			src:      "def p\n  x = 0\nend\nxs = sequence of p\nys = xs with x = 1\n",
 			wantSubs: []string{"TypeError", "Cannot use 'with' on sequence"},
-		},
-		{
-			name:     "positional .1 rejected inside update",
-			src:      "def p\n  x = 0\nend\nxs = sequence of p\nys = update xs with .1 = p\n",
-			wantSubs: []string{"SyntaxError", "'update' only updates named record fields"},
 		},
 		{
 			name:     "update on non-list rejected",

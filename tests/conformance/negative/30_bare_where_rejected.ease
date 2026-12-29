@@ -1,6 +1,0 @@
-# expect: SyntaxError: Bare '<collection> where <cond>' was removed
-to run_case
-    xs = sequence 1, 2, 3
-    ys = xs where it > 1
-    say size ys
-end

@@ -8,7 +8,7 @@ import (
 )
 
 func TestDesktopFontAtlasPrintableASCIIAndAA(t *testing.T) {
-	atlas, uvs := BuildFontAtlas()
+	atlas, uvs := BuildFontAtlasFamily(FontMono)
 	if len(atlas) != FontAtlasW*FontAtlasH {
 		t.Fatalf("expected atlas size %d, got %d", FontAtlasW*FontAtlasH, len(atlas))
 	}

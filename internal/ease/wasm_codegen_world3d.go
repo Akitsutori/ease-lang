@@ -63,7 +63,6 @@ func (wc *wasmCompiler) emitScreenPrimitiveCall(c *wasmCodeBuf, ex *CallExpr) {
 	c.localGet(meshPtr)
 	c.localGet(ptPtr)
 	c.memOp(opI32Store, 2, meshLay.byName["size"].offset)
-	// triangles & lights left as 0 (empty list ptr)
 	c.localGet(meshPtr)
 }
 

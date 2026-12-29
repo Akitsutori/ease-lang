@@ -227,9 +227,6 @@ const maxSteps = parseInt(process.argv[4], 10);
       log(ptr, len) {
         prints.push(readStr(ptr, len));
       },
-      print_line(ptr, len) {
-        prints.push(readStr(ptr, len));
-      },
       panic(ptr, len) {
         throw new Error("WASM panic: " + readStr(ptr, len));
       },

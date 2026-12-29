@@ -10,10 +10,7 @@ import (
 	"strings"
 )
 
-const (
-	bundleMagic   = "EASE_BUNDLE_V1"
-	bundleMagicV2 = "EASE_BUNDLE_V2"
-)
+const bundleMagicV2 = "EASE_BUNDLE_V2"
 
 // EmbeddedBundle describes a self-contained Ease program and any bundled file modules.
 type EmbeddedBundle struct {
@@ -21,18 +18,8 @@ type EmbeddedBundle struct {
 	Files map[string]string `json:"files"`
 }
 
-// ReadEmbeddedSource checks whether `exePath` (or the current executable if empty)
-// carries an appended Ease source bundle and returns the entry source.
-func ReadEmbeddedSource(exePath string) (string, bool, error) {
-	bundle, ok, err := ReadEmbeddedBundle(exePath)
-	if err != nil || !ok {
-		return "", ok, err
-	}
-	return bundle.Files[bundle.Entry], true, nil
-}
-
 // ReadEmbeddedBundle checks whether `exePath` (or the current executable if empty)
-// carries a V1 single-file or V2 multi-file Ease bundle.
+// carries an EASE_BUNDLE_V2 multi-file Ease bundle.
 func ReadEmbeddedBundle(exePath string) (*EmbeddedBundle, bool, error) {
 	if exePath == "" {
 		var err error
@@ -54,12 +41,6 @@ func ReadEmbeddedBundle(exePath string) (*EmbeddedBundle, bool, error) {
 			return nil, false, errors.New("invalid embedded bundle: missing entry or files")
 		}
 		return &b, true, nil
-	}
-	if src, ok := extractBundleBytes(data, bundleMagic); ok {
-		return &EmbeddedBundle{
-			Entry: "main.ease",
-			Files: map[string]string{"main.ease": string(src)},
-		}, true, nil
 	}
 	return nil, false, nil
 }
@@ -83,7 +64,7 @@ func extractBundleBytes(data []byte, magic string) ([]byte, bool) {
 }
 
 func stripBundleBytes(data []byte) []byte {
-	for _, magic := range []string{bundleMagicV2, bundleMagic, wasmExeMagic} {
+	for _, magic := range []string{bundleMagicV2, wasmExeMagic} {
 		trailerSize := 8 + len(magic)
 		if len(data) < trailerSize {
 			continue
@@ -99,12 +80,6 @@ func stripBundleBytes(data []byte) []byte {
 		}
 	}
 	return data
-}
-
-// BuildStandaloneExe compiles `source` into a self-contained native executable
-// at `outExePath` using `baseExePath` (typically the running `ease` binary) as the runtime host.
-func BuildStandaloneExe(baseExePath, source, outExePath string) error {
-	return BuildStandaloneExeFromFile(baseExePath, source, "", outExePath)
 }
 
 // BuildStandaloneExeFromFile compiles `source` (resolved relative to `sourcePath`) and any
@@ -140,21 +115,15 @@ func BuildStandaloneExeFromFile(baseExePath, source, sourcePath, outExePath stri
 		return fmt.Errorf("create output directory: %w", mkErr)
 	}
 
-	var payload []byte
-	magic := bundleMagic
-	if hasFileImports(prog) {
-		bundle, bErr := buildMultiFileBundle(source, sourcePath, prog)
-		if bErr != nil {
-			return bErr
-		}
-		payload, err = json.Marshal(bundle)
-		if err != nil {
-			return fmt.Errorf("encode embedded bundle: %w", err)
-		}
-		magic = bundleMagicV2
-	} else {
-		payload = []byte(source)
+	bundle, bErr := buildMultiFileBundle(source, sourcePath, prog)
+	if bErr != nil {
+		return bErr
 	}
+	payload, err := json.Marshal(bundle)
+	if err != nil {
+		return fmt.Errorf("encode embedded bundle: %w", err)
+	}
+	magic := bundleMagicV2
 
 	var lenBuf [8]byte
 	binary.LittleEndian.PutUint64(lenBuf[:], uint64(len(payload)))
@@ -169,15 +138,6 @@ func BuildStandaloneExeFromFile(baseExePath, source, sourcePath, outExePath stri
 		return fmt.Errorf("write standalone exe %q: %w", outExePath, err)
 	}
 	return nil
-}
-
-func hasFileImports(prog *Program) bool {
-	for _, imp := range prog.Imports {
-		if imp.IsFileImport {
-			return true
-		}
-	}
-	return false
 }
 
 func buildMultiFileBundle(entrySource, entryPath string, entryProg *Program) (*EmbeddedBundle, error) {

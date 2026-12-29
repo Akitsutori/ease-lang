@@ -3,7 +3,7 @@ import synth
 import system
 
 # ARENA 3D — Multi-Floor 3D World with Real Stairs, Balcony, Bridge & Free 720° Camera
-# Built 100% in Ease on top of the generic `screen:raster` Z-buffered 3D primitive!
+# Built 100% in Ease on top of `screen:render` (World3D + PBR-lite + shadows + HDR bloom)!
 # Controls:
 #   Mouse (locked)   : Free 3D look (Yaw + Pitch, unrestricted!)
 #   W A S D          : Move & strafe (automatically climbs the 3D stairs!)

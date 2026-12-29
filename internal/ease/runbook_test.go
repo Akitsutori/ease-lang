@@ -276,11 +276,6 @@ func TestRunbookNegativeMatrix(t *testing.T) {
 			want: "cannot be nested inside control-flow blocks",
 		},
 		{
-			name: "expect error block removed",
-			src:  "test \"t1\"\n  expect 1 / 0 ->\n    expect error.type is \"RuntimeError\"\n  end\nend\n",
-			want: "removed from Ease",
-		},
-		{
 			name: "step inside to rejected",
 			src:  "to f\n  step \"nested\"\n    say 1\n  end\nend\n",
 			want: "Nested 'step' blocks are not allowed",

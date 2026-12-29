@@ -96,8 +96,6 @@ func runCLI() (exitCode int) {
 	case "help", "--help", "-h":
 		printUsage()
 		return 0
-	case "--ci":
-		return cmdRun(os.Args[1:])
 	default:
 		// Convenience: allow `ease.exe program.ease` directly.
 		if strings.HasSuffix(cmd, ".ease") {
@@ -400,7 +398,7 @@ func parseRunArgs(args []string, errOut io.Writer) (runConfig, int) {
 			}
 			cfg.debugEnabled = true
 			cfg.debugPort = dp
-		case "--trace", "-v":
+		case "--trace":
 			cfg.traceMode = true
 		case "--json":
 			cfg.jsonMode = true
@@ -832,11 +830,9 @@ func cmdBuild(args []string) int {
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
 		switch {
-		case (arg == "-o" || arg == "--out") && i+1 < len(args):
+		case arg == "-o" && i+1 < len(args):
 			outFile = args[i+1]
 			i++
-		case strings.HasPrefix(arg, "--out="):
-			outFile = strings.TrimPrefix(arg, "--out=")
 		case arg == "--target" && i+1 < len(args):
 			target = args[i+1]
 			i++

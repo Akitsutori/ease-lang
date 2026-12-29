@@ -1,5 +1,0 @@
-# expect: SyntaxError: Use 'sequence of <type>' instead of 'sequence as <type>'
-to run_case
-    xs = sequence as number
-    say size xs
-end

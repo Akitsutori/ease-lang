@@ -355,18 +355,12 @@ func unpackContainerType(t string) (kind, elem string, ok bool) {
 	if _, valType, isMap := unpackMapType(t); isMap {
 		return "map", valType, true
 	}
-	for _, k := range []string{"sequence", "set", "bag", "grid", "inbox", "list"} {
+	for _, k := range []string{"sequence", "set", "bag", "grid", "inbox"} {
 		prefix := k + "<"
 		if strings.HasPrefix(t, prefix) && strings.HasSuffix(t, ">") {
-			if k == "list" {
-				k = "sequence"
-			}
 			return k, t[len(prefix) : len(t)-1], true
 		}
 		if t == k {
-			if k == "list" {
-				k = "sequence"
-			}
 			return k, "", true
 		}
 	}

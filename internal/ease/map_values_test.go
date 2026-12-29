@@ -123,11 +123,6 @@ end
 		wantSub string
 	}{
 		{
-			name:    "deprecated map without with rejected",
-			src:     "to start\n    m = map of number by text\n        \"a\" -> 1\n    end\n    say m\nend\n",
-			wantSub: "requires 'with' before entries",
-		},
-		{
 			name:    "single-line map with rejected",
 			src:     "to start\n    m = map of number by text with \"a\" -> 1\n    say m\nend\n",
 			wantSub: "single-line populated map literals are not allowed",

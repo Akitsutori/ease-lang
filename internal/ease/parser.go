@@ -80,22 +80,12 @@ func checkRemovedKeywordStmt(tok Token, inArrow bool, source string) error {
 		return nil
 	}
 	switch tok.Lexeme {
-	case "fail":
-		return newError("SyntaxError", tok.Line, tok.Col, source, "'fail' has been removed from Ease", "'fail' was removed; return an explicit error union/record with '-> ...' instead.")
-	case "decode_json":
-		return newError("TypeError", tok.Line, tok.Col, source, "'decode_json' was removed from Ease", "Use '<text> as json' or 'load <path> as json' instead.")
-	case "encode_json":
-		return newError("TypeError", tok.Line, tok.Col, source, "'encode_json' was removed from Ease", "Use '<value> as json' or 'save <path> <value> as json' instead.")
 	case "return":
 		hint := "Write '-> <value>' in a value-returning function, or '-> end' in a void 'to' procedure."
 		if inArrow {
 			hint = "Put the return expression directly after '->', or write '-> end' in a void 'to' procedure."
 		}
 		return newError("SyntaxError", tok.Line, tok.Col, source, "Ease has no 'return' keyword: use '-> <value>' to return a value, or '-> end' to exit a void procedure early", hint)
-	case "check":
-		if !inArrow {
-			return newError("SyntaxError", tok.Line, tok.Col, source, "'check' was replaced: use 'if' for conditions/guards, or 'expect' for assertions inside 'test' blocks", "Replace 'check <cond> -> ...' / 'check <cond> ... end' with 'if', or use 'expect ...' inside 'test ... end'.")
-		}
 	}
 	return nil
 }
@@ -338,7 +328,7 @@ func (p *Parser) expectStmtEnd(context string) error {
 	tok := p.current()
 	hint := "Put each statement on its own line."
 	if tok.Type == TOK_COMMA {
-		hint = "Commas are only used in lists (e.g. list 1, 2, 3), not in function calls or statements."
+		hint = "Commas are only used in sequences (e.g. sequence 1, 2, 3), not in function calls or statements."
 	}
 	hint = minusSpaceHint(tok, hint)
 	return newError(
@@ -484,16 +474,6 @@ func (p *Parser) parseStmt() (Stmt, error) {
 					p.source,
 					"'for' loops were removed; use 'loop over' instead",
 					"Write: loop over <iterable> ... end (or 'loop over <iterable> -> <expr>' for inline projections; access the current item via 'it' and index via 'it.index').",
-				)
-			}
-			if tok.Lexeme == "repeat" {
-				return nil, newError(
-					"SyntaxError",
-					tok.Line,
-					tok.Col,
-					p.source,
-					"'repeat' loops were removed; use 'loop over range' instead",
-					"Write: loop over range 1 N ... end",
 				)
 			}
 		}
@@ -683,16 +663,6 @@ func (p *Parser) parseOverIterable(prefix string, startTok Token) (Expr, error) 
 	}
 	if !p.match(TOK_OVER) {
 		cur := p.current()
-		if prefix == "swarm" && cur.Type == TOK_IDENT && cur.Lexeme == "for" {
-			return nil, newError(
-				"SyntaxError",
-				cur.Line,
-				cur.Col,
-				p.source,
-				"'swarm for each in' was replaced by 'swarm over'",
-				"Write: swarm over <iterable> -> <expr>",
-			)
-		}
 		return nil, newError(
 			"SyntaxError",
 			cur.Line,
@@ -955,7 +925,6 @@ func (p *Parser) parseCheckGuardStmt() (Stmt, error) {
 	}
 	return &CheckGuardStmt{
 		Line: ifTok.Line, Col: ifTok.Col,
-		IsBlock:       true,
 		IsEffectBlock: true,
 		Cond:          cond,
 		Body:          body,

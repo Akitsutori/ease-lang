@@ -150,7 +150,7 @@ valid_lines = filter lines where it is BoxId
 Conditions (`if`/`where`/`expect`; no `bool`/`true`/`false`/`==`/`!=`/`starts with`; `any`/`none` reserved): `is`, `is not`, `contains xs x`, `< <= > >=`, `and`, `or`, `not`, `any <xs> where <c>`, `none <xs> where <c>`. Prefix: `slice s 1 1 is "#"`.
 Prec: 1 `() . : with first/last/get[or]`; 2 `<fn> (a+b) c`; 3 `as[or], -x`; 4 `* / %` (`/` float); 5 `+ -` (same-type); 6 `< <= > >= is is not`; 7 `not, and, or`. Str: `"..."` `\n \r \t \" \\ \{ \}`; `'...'` raw.
 
-Types: `number`, `text`, `<Def>`, `<mod>.<Def>`, `sequence/set/bag/grid/inbox of <T>`, `map of <V> by <K>` (no `sequence of map`). `returns grid of number` (never bare `grid`); no `bag of xs`, `inbox as T`, `to f x as T`. `if x is Variant` narrows; `x is Type` checks type.
+Types: `number`, `text`, `<Def>`, `<mod>.<Def>`, `sequence/set/bag/grid/inbox of <T>`, `map of <V> by <K>` (no `sequence of map`). `returns grid of number` (never bare `grid`); no `bag of xs`. `if x is Variant` narrows; `x is Type` checks type.
 
 Containers (immutable `<var> = <op> ...`):
 `sequence`: `sequence a, b`/`sequence of <T>`. R: `first`/`last`/`get s i [or fb]`/`slice s a b`/`size`/`count`/`sum`/`avg`. W: `append`/`concat`/`update s i v`/`update recs [where c] with f = v`/`sort`. Loop `it`, `it.index`; SIMD `+-*/%`.

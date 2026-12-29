@@ -42,12 +42,10 @@ test "import network, fetch/send interface & form vs. content"
     api = network.network with
         url     = "http://127.0.0.1:1"
         timeout = 1
-        token   = "demo-token"
     end
 
     expect api is network.network
     expect api.timeout is 1
-    expect api.token is "demo-token"
 
     # Offline / unreachable endpoint returns ""
     raw_get  = network:fetch api "/age"

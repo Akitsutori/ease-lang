@@ -78,7 +78,7 @@ func (h *linuxPlatformHost) PresentIfDirty(canvas *Canvas) {
 		gl.Resize(canvas.Width, canvas.Height)
 		gl.BlitRGBA(dst, canvas.Width, canvas.Height)
 		gl.SetOverlayVerts(nil)
-		gl.SetFontVerts(nil)
+		gl.SetFontVertsFor(fontMono, nil)
 		gl.FlushAndSwap()
 	}
 	canvas.ClearDirty()

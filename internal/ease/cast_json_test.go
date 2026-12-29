@@ -82,7 +82,9 @@ test "std/network real HTTP GET/POST & Form/Inhalt"
     api = network.network with
         url     = %q
         timeout = 2
-        token   = "secret-123"
+        headers = map of text by text with
+            "Authorization" -> "Bearer secret-123"
+        end
     end
 
     # GET via network:fetch

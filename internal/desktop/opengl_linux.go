@@ -362,7 +362,6 @@ type linuxGLRenderer struct {
 
 	frameStart time.Time
 	curDraws   int
-	curRasterV int
 	telemetry  FrameTelemetry
 }
 
@@ -392,7 +391,7 @@ func (g *linuxGLRenderer) initPipelines() bool {
 	_, _, _ = purego.SyscallN(g.p.glVertexAttribPointer, 1, 4, linuxGLFloat, 0, 24, 8)
 	g.ovUView = g.p.uniformLoc(g.ovProg, "uViewport")
 
-	atlas, uvs := BuildFontAtlas()
+	atlas, uvs := BuildFontAtlasFamily(FontMono)
 	g.fontUVs = uvs
 	_, _, _ = purego.SyscallN(g.p.glGenTextures, 1, uintptr(unsafe.Pointer(&g.fontTex)))
 	_, _, _ = purego.SyscallN(g.p.glBindTexture, linuxGLTexture2D, uintptr(g.fontTex))
@@ -419,7 +418,7 @@ func (g *linuxGLRenderer) initPipelines() bool {
 	return true
 }
 
-func (g *linuxGLRenderer) FontUVs() map[rune]GlyphUV { return g.fontUVs }
+func (g *linuxGLRenderer) FontUVsFor(_ uint8) map[rune]GlyphUV { return g.fontUVs }
 
 func (g *linuxGLRenderer) Resize(w, h int) {
 	g.width = max(1, w)
@@ -429,7 +428,6 @@ func (g *linuxGLRenderer) Resize(w, h int) {
 func (g *linuxGLRenderer) Clear(col RGBA) {
 	g.frameStart = time.Now()
 	g.curDraws = 0
-	g.curRasterV = 0
 	_, _, _ = purego.SyscallN(g.p.glViewport, 0, 0, uintptr(g.width), uintptr(g.height))
 	g.p.clearColor(float32(col.R)/255, float32(col.G)/255, float32(col.B)/255, 1.0)
 	_, _, _ = purego.SyscallN(g.p.glClear, linuxGLColorBufferBit|linuxGLDepthBufferBit)
@@ -471,7 +469,7 @@ func (g *linuxGLRenderer) SetOverlayAddRuns(runs []OverlayRun) {
 	g.ovAddRuns = append(g.ovAddRuns[:0], runs...)
 }
 
-func (g *linuxGLRenderer) SetFontVerts(v []float32) {
+func (g *linuxGLRenderer) SetFontVertsFor(_ uint8, v []float32) {
 	g.fontVerts = append(g.fontVerts[:0], v...)
 }
 
@@ -538,7 +536,7 @@ func (g *linuxGLRenderer) FlushAndSwap() {
 		DrawCalls:    g.curDraws,
 		OverlayVerts: ovCount,
 		FontVerts:    fontCount,
-		RasterVerts:  g.curRasterV,
+		RasterVerts:  0,
 		MSAA:         g.msaa,
 		LastFrameNs:  time.Since(g.frameStart).Nanoseconds(),
 	}

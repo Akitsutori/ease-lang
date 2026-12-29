@@ -1,6 +1,0 @@
-# expect: SyntaxError: Use 'first <target>' instead of 'first in <target>'
-to run_case
-    xs = sequence 1, 2
-    x = first in xs
-    say x
-end

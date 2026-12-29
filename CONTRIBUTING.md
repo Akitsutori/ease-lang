@@ -19,7 +19,7 @@ Ease lives in a single, self-contained Go module:
 ├── editors/vscode/            # VS Code extension (`extension.js`, grammar, `build_vsix.go` packager)
 ├── tools/ci/                  # Unified CI & release pipeline (`gofmt`, `go vet`, `go test`, `.ease` suite, `llms.txt` gate)
 ├── tests/                     # Feature tests (`01`–`19`), `conformance/`, `negative/`, and `benchmark/`
-├── examples/                  # Runnable examples (`00`–`15`, `051_network`, `fibonacci`, `showcase`, `syntax_spec`)
+├── examples/                  # Runnable examples (`00`–`15`, `051_network`, `fibonacci`, `showcase`)
 ├── llms.txt                   # Canonical single-file language specification (checked by CI)
 └── .github/workflows/         # `ci.yml` (Linux `-race` + Windows) and `release.yml`
 ```

@@ -246,11 +246,6 @@ func TestSwarmLoopStaticAndRuntimeErrors(t *testing.T) {
 			wantSub: "Expected 'over' after 'swarm'",
 		},
 		{
-			name:    "legacy swarm for each rejected",
-			src:     "xs = swarm for each in range 1 3 -> it\n",
-			wantSub: "'swarm for each in' was replaced by 'swarm over'",
-		},
-		{
 			name:    "bare swarm loop as function arg rejected",
 			src:     "total = sum swarm over range 1 5 -> it\n",
 			wantSub: "Wrap 'swarm over <seq> -> <expr>' in parentheses",

@@ -359,7 +359,7 @@ func typeCheckMatches(vt wasmTypeInfo, typeName string) bool {
 		return vt.kind == wkCond
 	case "grid":
 		return vt.kind == wkGrid
-	case "sequence", "list":
+	case "sequence":
 		return vt.kind == wkList
 	case "set":
 		return vt.kind == wkSet

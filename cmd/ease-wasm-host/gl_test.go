@@ -8,7 +8,7 @@ import (
 )
 
 func TestGLFontAtlasPacking(t *testing.T) {
-	atlas, uvs := buildFontAtlas()
+	atlas, uvs := buildFontAtlasFamily(fontMono)
 	if len(atlas) != fontAtlasW*fontAtlasH {
 		t.Fatalf("expected atlas size %d, got %d", fontAtlasW*fontAtlasH, len(atlas))
 	}
@@ -86,7 +86,7 @@ func TestGLUnpackBlitRGBAAndFontQuads(t *testing.T) {
 	if len(ov) == 0 || len(ov)%6 != 0 {
 		t.Fatalf("unexpected overlay vertex float count: %d", len(ov))
 	}
-	_, uvs := buildFontAtlas()
+	_, uvs := buildFontAtlasFamily(fontMono)
 	fv := appendFontLabel(nil, uvs, 8, 8, 16, "Ease", rgba{255, 255, 255, 255})
 	if len(fv) != 4*6*8 {
 		t.Fatalf("expected %d font floats for 4 glyphs, got %d", 4*6*8, len(fv))
@@ -94,7 +94,7 @@ func TestGLUnpackBlitRGBAAndFontQuads(t *testing.T) {
 }
 
 func TestGLPrintableASCIIFontAtlasAndQuads(t *testing.T) {
-	atlas, uvs := buildFontAtlas()
+	atlas, uvs := buildFontAtlasFamily(fontMono)
 	type uvEntry struct {
 		r  rune
 		uv glyphUV

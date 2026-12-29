@@ -715,7 +715,6 @@ func (ev *Evaluator) execHTTPCall(reqRec *RecordValue, line, col int) (*RecordVa
 		return ev.newHTTPResponseRecord(0, nil, "", hostErr.Error()), nil
 	}
 	bodyText, _ := reqRec.Fields["body"].(string)
-	token, _ := reqRec.Fields["token"].(string)
 	timeoutSec := 5.0
 	if t, ok := reqRec.Fields["timeout"].(float64); ok {
 		if math.IsNaN(t) || math.IsInf(t, 0) {
@@ -757,9 +756,6 @@ func (ev *Evaluator) execHTTPCall(reqRec *RecordValue, line, col int) (*RecordVa
 	httpReq, err := http.NewRequestWithContext(ctx, method, targetURL, bodyReader)
 	if err != nil {
 		return ev.newHTTPResponseRecord(0, nil, "", err.Error()), nil
-	}
-	if token != "" {
-		httpReq.Header.Set("Authorization", "Bearer "+token)
 	}
 	if bodyText != "" && (method == "POST" || method == "PUT" || method == "PATCH") {
 		trimmed := strings.TrimSpace(bodyText)
@@ -1406,7 +1402,7 @@ func isAtomicListElemType(elemType string, env *Env) bool {
 	switch elemType {
 	case "", "number", "text":
 		return true
-	case "sequence", "list", "map", "inbox":
+	case "sequence", "map", "inbox":
 		return false
 	default:
 		if uVal, ok := lookupUnion(env, elemType); ok {
