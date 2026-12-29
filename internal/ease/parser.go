@@ -837,9 +837,8 @@ func (p *Parser) parseCheckGuardStmt() (Stmt, error) {
 		}
 		return &CheckGuardStmt{
 			Line: ifTok.Line, Col: ifTok.Col,
-			Rules: []CheckRule{
-				{Line: ifTok.Line, Col: ifTok.Col, Cond: cond, Action: action},
-			},
+			Cond:   cond,
+			Action: action,
 		}, nil
 	}
 
@@ -925,10 +924,9 @@ func (p *Parser) parseCheckGuardStmt() (Stmt, error) {
 	}
 	return &CheckGuardStmt{
 		Line: ifTok.Line, Col: ifTok.Col,
-		IsEffectBlock: true,
-		Cond:          cond,
-		Body:          body,
-		ElseBody:      elseBody,
+		Cond:     cond,
+		Body:     body,
+		ElseBody: elseBody,
 	}, nil
 }
 

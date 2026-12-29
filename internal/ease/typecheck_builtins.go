@@ -1114,7 +1114,7 @@ func (v *typeValidator) inferBuiltinCallTypeState(ex *CallExpr) varTypeState {
 		return varTypeState{unionName: "encoding_kind"}
 	case "sys_clock", "size", "count", "floor", "round", "abs", "min", "max", "sum", "avg", "rand_roll":
 		return varTypeState{exactNonRecord: true, exactBaseType: "number"}
-	case "screen_present", "screen_show":
+	case "screen_show":
 		return varTypeState{exactRecord: "FrameState"}
 	case "http_call":
 		return varTypeState{exactRecord: "http_response"}

@@ -156,20 +156,6 @@ func (wc *wasmCompiler) emitScreenModuleCall(c *wasmCodeBuf, ex *CallExpr) (bool
 			}
 		}
 		return true, nil
-	case "present":
-		if len(ex.Args) >= 1 {
-			if err := wc.emitEnsureScreenOpened(c, ex.Args[0]); err != nil {
-				return true, err
-			}
-		}
-		if len(ex.Args) >= 2 {
-			if err := wc.emitExpr(c, ex.Args[1], wasmTypeInfo{kind: wkRec, name: "screen.Scene"}); err != nil {
-				return true, err
-			}
-			c.call(wc.rt.fnPresentScene)
-		}
-		wc.emitBuildFrameStateFromBuf(c)
-		return true, nil
 	case "clear":
 		if len(ex.Args) >= 1 {
 			if err := wc.emitEnsureScreenOpened(c, ex.Args[0]); err != nil {
@@ -1208,16 +1194,8 @@ func isInlineStmtSafe(st Stmt) bool {
 	case *ReturnStmt:
 		return isInlineExprSafe(s.Value)
 	case *CheckGuardStmt:
-		if s.IsEffectBlock || !isInlineExprSafe(s.Cond) {
+		if s.Action == nil || !isInlineExprSafe(s.Cond) || !isInlineStmtSafe(s.Action) {
 			return false
-		}
-		for _, r := range s.Rules {
-			if !isInlineExprSafe(r.Cond) {
-				return false
-			}
-			if r.Action != nil && !isInlineStmtSafe(r.Action) {
-				return false
-			}
 		}
 		for _, b := range s.Body {
 			if !isInlineStmtSafe(b) {

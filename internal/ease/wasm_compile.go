@@ -355,7 +355,6 @@ func (wc *wasmCompiler) compile() error {
 	}
 	wc.collectDecls()
 	wc.rt.emitAllBodies()
-	wc.emitPresentSceneHelper()
 	wc.emitRenderWorldHelper()
 
 	if err := wc.compileFunctions(); err != nil {
@@ -851,11 +850,9 @@ func findFirstReturnExpr(stmts []Stmt) Expr {
 		case *ReturnStmt:
 			return s.Value
 		case *CheckGuardStmt:
-			for _, r := range s.Rules {
-				if r.Action != nil {
-					if e := findFirstReturnExpr([]Stmt{r.Action}); e != nil {
-						return e
-					}
+			if s.Action != nil {
+				if e := findFirstReturnExpr([]Stmt{s.Action}); e != nil {
+					return e
 				}
 			}
 			if e := findFirstReturnExpr(s.Body); e != nil {
@@ -1018,19 +1015,14 @@ func (wc *wasmCompiler) walkScopedStmts(stmts []Stmt, env map[string]wasmTypeInf
 			if !wc.walkScopedExpr(s.Cond, env, onExpr) {
 				return false
 			}
-			for _, r := range s.Rules {
-				if !wc.walkScopedExpr(r.Cond, env, onExpr) {
-					return false
+			if s.Action != nil {
+				rEnv := env
+				if varName, recName, ok := wc.extractUnionRecordNarrowInEnv(s.Cond, env); ok {
+					rEnv = cloneTypeEnv(env, 1)
+					rEnv[varName] = wasmTypeInfo{kind: wkRec, name: recName}
 				}
-				if r.Action != nil {
-					rEnv := env
-					if varName, recName, ok := wc.extractUnionRecordNarrowInEnv(r.Cond, env); ok {
-						rEnv = cloneTypeEnv(env, 1)
-						rEnv[varName] = wasmTypeInfo{kind: wkRec, name: recName}
-					}
-					if !wc.walkScopedStmts([]Stmt{r.Action}, rEnv, onExpr) {
-						return false
-					}
+				if !wc.walkScopedStmts([]Stmt{s.Action}, rEnv, onExpr) {
+					return false
 				}
 			}
 			bodyEnv := cloneTypeEnv(env, 2)
@@ -1571,182 +1563,4 @@ func (wc *wasmCompiler) unionWasmType(name string) wasmTypeInfo {
 		return wasmTypeInfo{kind: wkNum}
 	}
 	return wasmTypeInfo{kind: wkUnion, name: name}
-}
-
-func (wc *wasmCompiler) emitPresentSceneHelper() {
-	// Serializes `screen.Scene` (param 0: i32 ptr) into binary Display-List format,
-	// preserving heapPtr via frameMarkGlobal around env.present_scene!
-	sceneLay := wc.records["screen.Scene"]
-	if sceneLay == nil {
-		wc.mod.setFuncBody(wc.rt.fnPresentScene, nil, nil)
-		return
-	}
-	var c wasmCodeBuf
-	// locals: 1=bg(i64), 2=circles(i32), 3=boxes(i32), 4=lines(i32), 5=tris(i32), 6=labels(i32), 7=shapes(i32),
-	// 8=total(i32), 9=buf(i32), 10=pos(i32), 11=i(i32), 12=n(i32), 13=item(i32), 14=data(i32), 15=tag(i32), 16=payload(i32)
-	locals := []byte{
-		wasmI64, wasmI32, wasmI32, wasmI32, wasmI32, wasmI32, wasmI32,
-		wasmI32, wasmI32, wasmI32, wasmI32, wasmI32, wasmI32, wasmI32, wasmI32, wasmI32,
-	}
-
-	// Save frameMark = heapPtr BEFORE temporary display-list allocation
-	c.globalGet(wc.rt.heapPtrGlobal)
-	c.globalSet(wc.rt.frameMarkGlobal)
-
-	loadFieldPtr := func(fieldName string, dstLocal uint32) {
-		rf := sceneLay.byName[fieldName]
-		c.localGet(0)
-		c.memOp(opI32Load, 2, rf.offset)
-		c.localSet(dstLocal)
-	}
-	// background: i64
-	bgF := sceneLay.byName["background"]
-	c.localGet(0)
-	c.memOp(opI64Load, 3, bgF.offset)
-	c.localSet(1)
-
-	loadFieldPtr("circles", 2)
-	loadFieldPtr("boxes", 3)
-	loadFieldPtr("lines", 4)
-	loadFieldPtr("triangles", 5)
-	loadFieldPtr("labels", 6)
-	loadFieldPtr("shapes", 7)
-
-	// total = len(circles)+len(boxes)+len(lines)+len(triangles)+len(labels)+len(shapes)
-	c.i32Const(0)
-	for _, lIdx := range []uint32{2, 3, 4, 5, 6, 7} {
-		c.localGet(lIdx)
-		c.ifOp(wasmI32)
-		c.localGet(lIdx)
-		c.memOp(opI32Load, 2, 4)
-		c.op(opElse)
-		c.i32Const(0)
-		c.op(opEnd)
-		c.op(opI32Add)
-	}
-	c.localTee(8)
-
-	// buf = alloc(12 + total * 80)
-	c.i32Const(80)
-	c.op(opI32Mul)
-	c.i32Const(12)
-	c.op(opI32Add)
-	c.call(wc.rt.fnAlloc)
-	c.localTee(9)
-
-	// Header: bgPtr @0, bgLen @4, count @8
-	c.localGet(1)
-	emitUnpackPtr(&c)
-	c.memOp(opI32Store, 2, 0)
-	c.localGet(9)
-	c.localGet(1)
-	emitUnpackLen(&c)
-	c.memOp(opI32Store, 2, 4)
-	c.localGet(9)
-	c.localGet(8)
-	c.memOp(opI32Store, 2, 8)
-
-	c.localGet(9)
-	c.i32Const(12)
-	c.op(opI32Add)
-	c.localSet(10) // pos
-
-	emitListLoop := func(listLocal uint32, spec shapeWireSpec) {
-		c.localGet(listLocal)
-		c.ifOp(wasmBlockVoid)
-		c.localGet(listLocal)
-		c.memOp(opI32Load, 2, 4)
-		c.localSet(12)
-		c.localGet(listLocal)
-		c.memOp(opI32Load, 2, 0)
-		c.localSet(14)
-		c.i32Const(0)
-		c.localSet(11)
-		c.block()
-		c.loop()
-		c.localGet(11)
-		c.localGet(12)
-		c.op(opI32GeS)
-		c.brIf()
-		c.localGet(14)
-		c.localGet(11)
-		c.i32Const(8)
-		c.op(opI32Mul)
-		c.op(opI32Add)
-		c.memOp(opI32Load, 2, 0)
-		c.localSet(13)
-		wc.emitSerializeShape(&c, 10, 13, spec)
-		c.localGet(11)
-		c.i32Const(1)
-		c.op(opI32Add)
-		c.localSet(11)
-		c.br(0)
-		c.op(opEnd)
-		c.op(opEnd)
-		c.op(opEnd)
-	}
-
-	emitListLoop(2, screenShapeWireSpecs[0])
-	emitListLoop(3, screenShapeWireSpecs[1])
-	emitListLoop(4, screenShapeWireSpecs[2])
-	emitListLoop(5, screenShapeWireSpecs[3])
-
-	// shapes: list<screen.Shape> (tagged union [tag: i32 @0, payload: i32 @8])
-	c.localGet(7)
-	c.ifOp(wasmBlockVoid)
-	c.localGet(7)
-	c.memOp(opI32Load, 2, 4)
-	c.localSet(12)
-	c.localGet(7)
-	c.memOp(opI32Load, 2, 0)
-	c.localSet(14)
-	c.i32Const(0)
-	c.localSet(11)
-	c.block()
-	c.loop()
-	c.localGet(11)
-	c.localGet(12)
-	c.op(opI32GeS)
-	c.brIf()
-	c.localGet(14)
-	c.localGet(11)
-	c.i32Const(8)
-	c.op(opI32Mul)
-	c.op(opI32Add)
-	c.memOp(opI32Load, 2, 0)
-	c.localTee(16)
-	c.memOp(opI32Load, 2, 0)
-	c.localSet(15) // tag 1..5
-	c.localGet(16)
-	c.memOp(opI32Load, 2, 8)
-	c.localSet(13) // payload record ptr
-
-	wc.emitDispatchShapeUnion(&c, 15, func(spec shapeWireSpec) {
-		wc.emitSerializeShape(&c, 10, 13, spec)
-	})
-
-	c.localGet(11)
-	c.i32Const(1)
-	c.op(opI32Add)
-	c.localSet(11)
-	c.br(0)
-	c.op(opEnd)
-	c.op(opEnd)
-	c.op(opEnd)
-
-	// Render sc.labels AFTER sc.shapes so HUD and overlay text always appear on top.
-	emitListLoop(6, screenShapeWireSpecs[4])
-
-	// Call env.present_scene(buf, pos - buf)
-	c.localGet(9)
-	c.localGet(10)
-	c.localGet(9)
-	c.op(opI32Sub)
-	c.call(wc.rt.impPresentScene)
-
-	// Restore heapPtr = frameMark immediately after JS has read the buffer!
-	c.globalGet(wc.rt.frameMarkGlobal)
-	c.globalSet(wc.rt.heapPtrGlobal)
-
-	wc.mod.setFuncBody(wc.rt.fnPresentScene, locals, c.b)
 }

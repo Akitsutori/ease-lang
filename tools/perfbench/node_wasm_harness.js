@@ -83,7 +83,6 @@ function makeEnv(state) {
         throw new Error("WASM panic: " + readStr(ptr, len));
       },
       open_screen() {},
-      present_scene() {},
       clear_screen() {},
       draw_shape() {},
       blit_grid() {},

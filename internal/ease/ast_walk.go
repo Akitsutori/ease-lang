@@ -56,13 +56,8 @@ func walkCheckGuardStmt(s *CheckGuardStmt, onStmt func(Stmt) bool, onExpr func(E
 	if !walkExpr(s.Cond, onStmt, onExpr) {
 		return false
 	}
-	for _, r := range s.Rules {
-		if !walkExpr(r.Cond, onStmt, onExpr) {
-			return false
-		}
-		if r.Action != nil && !walkStmt(r.Action, onStmt, onExpr) {
-			return false
-		}
+	if s.Action != nil && !walkStmt(s.Action, onStmt, onExpr) {
+		return false
 	}
 	return walkStmts(s.Body, onStmt, onExpr) && walkStmts(s.ElseBody, onStmt, onExpr)
 }

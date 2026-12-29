@@ -783,20 +783,6 @@ func (g *glRenderer) DrawShape(buf []byte, readStr func(ptr, length uint32) stri
 	g.enqueueShapeOp(buf, 0, readStr)
 }
 
-func (g *glRenderer) PresentScene(buf []byte, readStr func(ptr, length uint32) string) {
-	if len(buf) < 12 {
-		return
-	}
-	bg := resolveColor(readStr(readU32LE(buf, 0), readU32LE(buf, 4)))
-	count := int(readU32LE(buf, 8))
-	g.Clear(bg)
-	off := 12
-	for range count {
-		off = g.enqueueShapeOp(buf, off, readStr)
-	}
-	g.FlushAndSwap()
-}
-
 func (g *glRenderer) drawOverlaySpans(ovVertCount int) {
 	if ovVertCount <= 0 {
 		return

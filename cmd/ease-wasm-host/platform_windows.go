@@ -735,17 +735,6 @@ func (h *windowsPlatformHost) GPUDrawShape(buf []byte, readStr func(ptr, length 
 	return true
 }
 
-func (h *windowsPlatformHost) GPUPresentScene(buf []byte, readStr func(ptr, length uint32) string) bool {
-	if h.gl == nil {
-		return false
-	}
-	h.gl.PresentScene(buf, readStr)
-	if h.canvas != nil {
-		h.canvas.ClearDirty()
-	}
-	return true
-}
-
 func (h *windowsPlatformHost) PumpEvents() {
 	if h.hwnd == 0 {
 		return

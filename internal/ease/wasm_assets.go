@@ -775,34 +775,6 @@ const wasmHostJS = `(function () {
       document.title = readStr(titlePtr, titleLen) || "Ease App";
       targetFps = (typeof fps === "number" && fps > 0) ? fps : 60;
     },
-    present_scene(ptr, len) {
-      if (!wasmMemory || !ctx) return;
-      const dv = new DataView(wasmMemory.buffer, ptr >>> 0, len >>> 0);
-      let off = 0;
-      const bgPtr = dv.getUint32(off, true); off += 4;
-      const bgLen = dv.getUint32(off, true); off += 4;
-      const count = dv.getUint32(off, true); off += 4;
-      const bgStr = readStr(bgPtr, bgLen);
-      const bg = resolveColor(bgStr);
-      if (gl) {
-        const [r, g, b] = resolveColorRGB(bgStr);
-        gl.clearColor(r, g, b, 1.0);
-        gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-        ctx.clearRect(0, 0, canvas.width, canvas.height);
-      } else {
-        ctx.fillStyle = bg;
-        ctx.fillRect(0, 0, canvas.width, canvas.height);
-      }
-
-      const dbgShapes = debugMode ? [] : null;
-      for (let i = 0; i < count; i++) {
-        off = renderShapeOp(dv, off, dbgShapes);
-      }
-      frameCount++;
-      if (debugMode && frameStateEl) {
-        frameStateEl.textContent = JSON.stringify({ frame: frameCount, background: bg, shapes: dbgShapes, queuedEvents: eventQueue.length }, null, 2);
-      }
-    },
     clear_screen(bgPtr, bgLen) {
       if (!wasmMemory) return;
       const bgStr = readStr(bgPtr, bgLen);

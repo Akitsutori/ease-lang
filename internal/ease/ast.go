@@ -177,34 +177,23 @@ func stmtsHaveReturn(stmts []Stmt) bool {
 			if stmtsHaveReturn(st.Body) || stmtsHaveReturn(st.ElseBody) {
 				return true
 			}
-			for _, r := range st.Rules {
-				if r.Action != nil && stmtsHaveReturn([]Stmt{r.Action}) {
-					return true
-				}
+			if st.Action != nil && stmtsHaveReturn([]Stmt{st.Action}) {
+				return true
 			}
 		}
 	}
 	return false
 }
 
-// CheckRule is a single `cond -> action` line inside a single-line `check` or `check ... end` verdict block.
-type CheckRule struct {
-	Line   int
-	Col    int
-	Cond   Expr
-	Action Stmt
-}
-
 // CheckGuardStmt represents:
-//   - single-line: `if cond -> action`
-//   - effect block: `if cond\n  stmts...\n  [else\n  stmts...]\nend` (`IsEffectBlock == true`)
+//   - single-line: `if cond -> action` (`Action != nil`)
+//   - multi-line block: `if cond\n  stmts...\n  [else\n  stmts...]\nend` (`Action == nil`)
 type CheckGuardStmt struct {
 	posInfo
-	IsEffectBlock bool
-	Cond          Expr
-	Body          []Stmt
-	Rules         []CheckRule
-	ElseBody      []Stmt
+	Cond     Expr
+	Action   Stmt   // non-nil for single-line `if cond -> action`
+	Body     []Stmt // multi-line block body
+	ElseBody []Stmt // optional multi-line `else` body
 }
 
 func (*CheckGuardStmt) stmtNode() {}

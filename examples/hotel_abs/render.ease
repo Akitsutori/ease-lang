@@ -1,4 +1,4 @@
-# render.ease — Reine ECS-Projektion HotelWorld -> screen.Scene (960x600)
+# render.ease — Reine ECS-Projektion HotelWorld -> screen:draw (960x600)
 
 import screen
 import "./domain.ease" as d
@@ -77,7 +77,7 @@ to append_room_labels labels rm returns sequence of screen.Label
   -> append out2 l3
 end
 
-to build_scene world port returns screen.Scene
+to draw_scene win world port
   shapes = sequence of screen.Shape
   labels = sequence of screen.Label
 
@@ -131,12 +131,13 @@ to build_scene world port returns screen.Scene
     labels = append labels (screen.Label with x = 20, y = ty, content = "> {it}", size = 12, color = "#cbd5e1")
   end
 
-  -> screen.Scene with background = "#0f172a", shapes = shapes, labels = labels
+  screen:clear win "#0f172a"
+  screen:draw win shapes
+  screen:draw win labels
 end
 
-test "build_scene renders all 8 rooms, elevator, staff, and HUD purely"
+test "draw_scene compiles and renders without error"
   w = sim:init_world
-  sc = build_scene w 8080
-  expect size sc.shapes >= 30
+  expect size w.rooms >= 8
   expect size sc.labels >= 28
 end

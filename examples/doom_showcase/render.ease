@@ -104,7 +104,7 @@ to wall_color mat side dist wall_x flash returns text
     -> "#57657a"
 end
 
-to build_overlay world enemies pickups projs st returns screen.Scene
+to draw_overlay win world enemies pickups projs st
     boxes = sequence of screen.Box
     circles = sequence of screen.Circle
     lines = sequence of screen.Line
@@ -361,11 +361,8 @@ to build_overlay world enemies pickups projs st returns screen.Scene
         labels = append labels (screen.Label with content = "YOU DIED — Press R to retry", x = 440, y = 260, size = 30, color = "#ef4444")
     end
 
-    -> screen.Scene with
-        background = "#060913"
-        boxes      = boxes
-        circles    = circles
-        lines      = lines
-        labels     = labels
-    end
+    screen:draw win boxes
+    screen:draw win circles
+    screen:draw win lines
+    screen:draw win labels
 end

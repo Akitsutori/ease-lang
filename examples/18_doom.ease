@@ -403,7 +403,7 @@ to fire_shot world enemies st returns sequence of Enemy
 end
 
 # --- Scene Builder ---
-to build_scene world enemies st returns screen.Scene
+to draw_scene win world enemies st
     boxes = sequence of screen.Box
     circles = sequence of screen.Circle
     labels = sequence of screen.Label
@@ -545,12 +545,10 @@ to build_scene world enemies st returns screen.Scene
         labels = append labels (screen.Label with content = "STAGE CLEAR! Press R to restart", x = 195, y = 180, size = 26, color = "#4ade80")
     end
 
-    -> screen.Scene with
-        background = "#020617"
-        boxes      = boxes
-        circles    = circles
-        labels     = labels
-    end
+    screen:clear win "#020617"
+    screen:draw win boxes
+    screen:draw win circles
+    screen:draw win labels
 end
 
 to run_doom
@@ -561,8 +559,8 @@ to run_doom
     st = new_state t0
 
     loop
-        sc = build_scene world enemies st
-        frame = screen:present win sc
+        draw_scene win world enemies st
+        frame = screen:show win
         if frame.status is "closed" -> stop
         if frame.key is "escape" -> stop
 

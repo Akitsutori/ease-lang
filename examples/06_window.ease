@@ -29,17 +29,10 @@ to run_window returns text
         moved = move_x pos_x state.key
         pos_x = clamp_x moved 30 770
 
-        current = screen.Scene with
-            background = "slate"
-            circles = sequence of screen.Circle with
-                x = pos_x, y = 300, size = 35, color = "amber", style = "solid"
-            end
-            boxes = sequence of screen.Box with
-                x = 120, y = 500, width = 560, height = 24, color = "emerald", style = "solid"
-            end
-        end
-
-        state = screen:present win current
+        screen:clear win "slate"
+        screen:draw win (screen.Circle with x = pos_x, y = 300, size = 35, color = "amber", style = "solid")
+        screen:draw win (screen.Box with x = 120, y = 500, width = 560, height = 24, color = "emerald", style = "solid")
+        state = screen:show win
     end
 
     -> "Fertig"

@@ -73,8 +73,9 @@ to run_alpha returns text
     loop over range 1 10
         if (st.status as text) is "closed" -> "done"
         c = screen.Circle with x = 50, y = 60, size = 12, color = "#ff0000", style = "solid", alpha = 0.5, blend = "add"
-        sc = screen.Scene with background = "#000000", circles = (sequence c)
-        st = screen:present win sc
+        screen:clear win "#000000"
+        screen:draw win c
+        st = screen:show win
     end
     -> "done"
 end
@@ -92,23 +93,28 @@ start
 	}
 	events := `[{"kind": 1, "key": "", "x": 0, "y": 0}]`
 	res := runWasmInNode(t, wasmBytes, events, 5)
-	if len(res.Scenes) == 0 {
-		t.Fatalf("expected at least 1 scene")
+	var circle struct {
+		Op    string  `json:"op"`
+		Alpha float64 `json:"alpha"`
+		Blend int     `json:"blend"`
 	}
-	var scene struct {
-		Shapes []struct {
-			Op    string  `json:"op"`
-			Alpha float64 `json:"alpha"`
-			Blend int     `json:"blend"`
-		} `json:"shapes"`
+	found := false
+	for _, raw := range res.Draws {
+		var probe struct {
+			Op any `json:"op"`
+		}
+		if err := json.Unmarshal(raw, &probe); err == nil && probe.Op == "circle" {
+			if err := json.Unmarshal(raw, &circle); err != nil {
+				t.Fatalf("decode circle: %v", err)
+			}
+			found = true
+			break
+		}
 	}
-	if err := json.Unmarshal(res.Scenes[0], &scene); err != nil {
-		t.Fatalf("decode scene: %v", err)
+	if !found {
+		t.Fatalf("expected at least 1 circle draw op, got %+v", res.Draws)
 	}
-	if len(scene.Shapes) != 1 || scene.Shapes[0].Op != "circle" {
-		t.Fatalf("expected 1 circle, got %+v", scene.Shapes)
-	}
-	if scene.Shapes[0].Alpha != 0.5 || scene.Shapes[0].Blend != 1 {
-		t.Fatalf("expected alpha=0.5 blend=1, got %+v", scene.Shapes[0])
+	if circle.Alpha != 0.5 || circle.Blend != 1 {
+		t.Fatalf("expected alpha=0.5 blend=1, got %+v", circle)
 	}
 }

@@ -190,13 +190,9 @@ to run_doom
 
     loop
         fb = r:build_sky_floor_blit st
-        ov = r:build_overlay world enemies pickups projs st
         screen:clear win "#060913"
         screen:blit win fb
-        screen:draw win ov.boxes
-        screen:draw win ov.circles
-        screen:draw win ov.lines
-        screen:draw win ov.labels
+        r:draw_overlay win world enemies pickups projs st
         frame = screen:show win
         if frame.status is "closed" -> stop
         if frame.key is "escape" -> stop

@@ -127,11 +127,6 @@ func (ev *Evaluator) callBuiltin(name string, args []Value, line, col int) (Valu
 			return nil, true, newError("RuntimeError", line, col, ev.source, "screen_open takes 2 arguments (screen, events)", "")
 		}
 		err = ev.execScreenOpen(args, line, col)
-	case "screen_present":
-		if len(args) != 2 {
-			return nil, true, newError("RuntimeError", line, col, ev.source, "screen_present takes 2 arguments (screen, scene)", "")
-		}
-		v, err = ev.execScreenPresent(args, line, col)
 	case "screen_clear":
 		if len(args) != 2 {
 			return nil, true, newError("RuntimeError", line, col, ev.source, "screen_clear takes 2 arguments (screen, color)", "")

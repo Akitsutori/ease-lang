@@ -1521,7 +1521,7 @@ func (p *Parser) parseTestItem() (Stmt, error) {
 		if err != nil {
 			return nil, err
 		}
-		if chk, ok := stmt.(*CheckGuardStmt); ok && !chk.IsEffectBlock {
+		if chk, ok := stmt.(*CheckGuardStmt); ok && chk.Action != nil {
 			return nil, newError(
 				"SyntaxError",
 				tok.Line,

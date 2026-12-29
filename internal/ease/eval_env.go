@@ -317,12 +317,10 @@ func collectAssignedNames(stmts []Stmt) map[string]bool {
 			case *LoopStmt:
 				walk(s.Body)
 			case *CheckGuardStmt:
-				walk(s.Body)
-				for _, r := range s.Rules {
-					if r.Action != nil {
-						walk([]Stmt{r.Action})
-					}
+				if s.Action != nil {
+					walk([]Stmt{s.Action})
 				}
+				walk(s.Body)
 				walk(s.ElseBody)
 			}
 		}

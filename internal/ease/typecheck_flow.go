@@ -23,7 +23,7 @@ func (v *typeValidator) stmtAlwaysReturnsExpr(stmts []Stmt) bool {
 	last := stmts[len(stmts)-1]
 	switch st := last.(type) {
 	case *CheckGuardStmt:
-		if st.IsEffectBlock {
+		if st.Action == nil {
 			return len(st.ElseBody) > 0 && v.stmtAlwaysReturnsExpr(st.Body) && v.stmtAlwaysReturnsExpr(st.ElseBody)
 		}
 		return false
@@ -38,15 +38,13 @@ func (v *typeValidator) findFirstReturn(stmts []Stmt) (int, int, bool) {
 		case *ReturnStmt:
 			return st.Line, st.Col, true
 		case *CheckGuardStmt:
+			if st.Action != nil {
+				if line, col, ok := v.findFirstReturn([]Stmt{st.Action}); ok {
+					return line, col, true
+				}
+			}
 			if line, col, ok := v.findFirstReturn(st.Body); ok {
 				return line, col, true
-			}
-			for _, r := range st.Rules {
-				if r.Action != nil {
-					if line, col, ok := v.findFirstReturn([]Stmt{r.Action}); ok {
-						return line, col, true
-					}
-				}
 			}
 			if line, col, ok := v.findFirstReturn(st.ElseBody); ok {
 				return line, col, true
@@ -259,18 +257,10 @@ func hasLoopExit(stmts []Stmt, inFunction, directLoop bool) bool {
 				return true
 			}
 		case *CheckGuardStmt:
-			if hasLoopExit(st.Body, inFunction, directLoop) {
+			if st.Action != nil && hasLoopExit([]Stmt{st.Action}, inFunction, directLoop) {
 				return true
 			}
-			for _, r := range st.Rules {
-				if r.Action == nil {
-					continue
-				}
-				if hasLoopExit([]Stmt{r.Action}, inFunction, directLoop) {
-					return true
-				}
-			}
-			if hasLoopExit(st.ElseBody, inFunction, directLoop) {
+			if hasLoopExit(st.Body, inFunction, directLoop) || hasLoopExit(st.ElseBody, inFunction, directLoop) {
 				return true
 			}
 		case *LoopStmt:
@@ -728,25 +718,21 @@ func (v *typeValidator) evalStaticTypeCheckCond(cond Expr) (bool, bool) {
 }
 
 func (v *typeValidator) checkGuardAlwaysExitsStatically(st *CheckGuardStmt, inFunction bool) bool {
-	if st.IsEffectBlock {
-		if known, res := v.evalStaticTypeCheckCond(st.Cond); known {
-			if res {
-				return v.stmtAlwaysExitsBlock(st.Body, inFunction)
-			}
-			return len(st.ElseBody) > 0 && v.stmtAlwaysExitsBlock(st.ElseBody, inFunction)
-		}
+	known, res := v.evalStaticTypeCheckCond(st.Cond)
+	if !known {
 		return false
 	}
-	for _, r := range st.Rules {
-		if known, res := v.evalStaticTypeCheckCond(r.Cond); known && res {
-			return v.stmtAlwaysExitsStmt(r.Action, inFunction)
-		}
+	if st.Action != nil {
+		return res && v.stmtAlwaysExitsStmt(st.Action, inFunction)
 	}
-	return false
+	if res {
+		return v.stmtAlwaysExitsBlock(st.Body, inFunction)
+	}
+	return len(st.ElseBody) > 0 && v.stmtAlwaysExitsBlock(st.ElseBody, inFunction)
 }
 
 func (v *typeValidator) checkCheckGuardStmt(st *CheckGuardStmt, inFunction bool) error {
-	if st.IsEffectBlock {
+	if st.Action == nil {
 		if err := v.checkExpr(st.Cond); err != nil {
 			return err
 		}
@@ -793,49 +779,27 @@ func (v *typeValidator) checkCheckGuardStmt(st *CheckGuardStmt, inFunction bool)
 		return nil
 	}
 
-	inCheckScope := v.pushScope()
-	for _, r := range st.Rules {
-		if err := v.checkExpr(r.Cond); err != nil {
-			v.popScope()
-			return err
-		}
-		if err := v.checkMustBeCondition(r.Cond, "if"); err != nil {
-			v.popScope()
-			return err
-		}
-		if r.Action != nil {
-			if v.callSpecDepth > 0 {
-				if known, res := v.evalStaticTypeCheckCond(r.Cond); known && !res {
-					continue
-				}
-			}
-			actionScope := v.pushScope()
-			v.applyCondNarrowing(actionScope, r.Cond, true)
-			err := v.checkStmt(r.Action, inFunction)
-			v.popScope()
-			if err != nil {
-				v.popScope()
-				return err
-			}
-			if v.callSpecDepth > 0 {
-				if known, res := v.evalStaticTypeCheckCond(r.Cond); known && res && v.stmtAlwaysExitsStmt(r.Action, inFunction) {
-					v.popScope()
-					return nil
-				}
-			}
-			v.applyCondNarrowing(inCheckScope, r.Cond, false)
+	if err := v.checkExpr(st.Cond); err != nil {
+		return err
+	}
+	if err := v.checkMustBeCondition(st.Cond, "if"); err != nil {
+		return err
+	}
+	if v.callSpecDepth > 0 {
+		if known, res := v.evalStaticTypeCheckCond(st.Cond); known && !res {
+			return nil
 		}
 	}
-
+	actionScope := v.pushScope()
+	v.applyCondNarrowing(actionScope, st.Cond, true)
+	err := v.checkStmt(st.Action, inFunction)
 	v.popScope()
-
-	// Narrow post-if outer scope when early-exiting guards rule out cases.
-	for _, r := range st.Rules {
-		if v.stmtAlwaysExitsStmt(r.Action, inFunction) {
-			v.applyCondNarrowing(v.scope, r.Cond, false)
-		}
+	if err != nil {
+		return err
 	}
-
+	if v.stmtAlwaysExitsStmt(st.Action, inFunction) {
+		v.applyCondNarrowing(v.scope, st.Cond, false)
+	}
 	return nil
 }
 
@@ -1223,15 +1187,13 @@ func (v *typeValidator) checkUnusedLocals(stmts []Stmt, params []string) error {
 					return err
 				}
 			case *CheckGuardStmt:
+				if st.Action != nil {
+					if err := checkDecls([]Stmt{st.Action}, true); err != nil {
+						return err
+					}
+				}
 				if err := checkDecls(st.Body, true); err != nil {
 					return err
-				}
-				for _, r := range st.Rules {
-					if r.Action != nil {
-						if err := checkDecls([]Stmt{r.Action}, true); err != nil {
-							return err
-						}
-					}
 				}
 				if err := checkDecls(st.ElseBody, true); err != nil {
 					return err

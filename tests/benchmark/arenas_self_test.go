@@ -406,7 +406,7 @@ to roll_and_pick sides items returns RollResult
     -> RollResult with rolled = r, chosen = c, shuffled = shuf, badge = b
 end
 
-to build_preview_scene title_text returns screen.Scene
+to draw_preview_scene win title_text
     bx = screen.Box with x = 10, y = 10, width = 40, height = 20, color = pal.Theme.accent, style = "solid"
     cr = screen.Circle with x = 80, y = 40, size = 12, color = pal.Theme.accent, style = "solid"
     p0 = screen.Point2D with x = 0, y = 0
@@ -417,15 +417,20 @@ to build_preview_scene title_text returns screen.Scene
     tc = screen.Point2D with x = 100, y = 60
     tr = screen.Triangle with start = ta, middle = tb, finish = tc, color = pal.Theme.accent, style = "solid"
     lb = screen.Label with x = 10, y = 150, content = title_text, size = 16, color = "#FFFFFF"
-    -> screen.Scene with background = pal.Theme.bg, boxes = (sequence bx), circles = (sequence cr), lines = (sequence ln), triangles = (sequence tr), labels = (sequence lb)
+    screen:clear win pal.Theme.bg
+    screen:draw win bx
+    screen:draw win cr
+    screen:draw win ln
+    screen:draw win tr
+    screen:draw win lb
 end
 
 to render_preview_frame title_text returns text
     cfg = screen.Screen with title = title_text, width = 320, height = 200, fps = 60
     events = inbox of screen.Event
     screen:open cfg events
-    sc = build_preview_scene title_text
-    st = screen:present cfg sc
+    draw_preview_scene cfg title_text
+    st = screen:show cfg
     close events
     -> st.status as text
 end

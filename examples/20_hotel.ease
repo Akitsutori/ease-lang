@@ -108,11 +108,13 @@ to draw_room_label room idx returns screen.Label
   -> screen.Label with x = x, y = 160, content = "{room.id}: {room.state}", size = 14, color = "#ffffff"
 end
 
-to build_scene rooms returns screen.Scene
+to draw_scene win rooms
   ordered = sort rooms by it.key
   shapes = loop over ordered -> draw_room it.value it.index
   labels = loop over ordered -> draw_room_label it.value it.index
-  -> screen.Scene with background = "#0f172a", shapes = shapes, labels = labels
+  screen:clear win "#0f172a"
+  screen:draw win shapes
+  screen:draw win labels
 end
 
 # --- Multi-Agenten (nur Daten über Inboxes, kein screen-Handle) ---
@@ -153,8 +155,8 @@ to start
   loop
     ev = take bus or "tick"
     rooms = apply_event rooms ev
-    sc = build_scene rooms
-    st = screen:present win sc
+    draw_scene win rooms
+    st = screen:show win
     if st.status is "closed"
       close bus
       close win_events
@@ -193,11 +195,9 @@ test "room_color matches closed RoomState"
   expect room_color "maintenance" is "#64748b"
 end
 
-test "scene projection is pure"
+test "initial rooms map has two free rooms"
   rooms = initial_rooms
-  sc = build_scene rooms
-  expect size sc.shapes is 2
-  expect size sc.labels is 2
+  expect size rooms is 2
 end
 
 start

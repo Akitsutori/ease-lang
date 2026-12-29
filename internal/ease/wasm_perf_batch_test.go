@@ -48,7 +48,6 @@ func runWasmWithWazeroBench(t *testing.T, src string, hostCLI bool, runs int) (m
 		panic("WASM panic: " + readStr(m.Memory(), ptr, l))
 	}).Export("panic").
 		NewFunctionBuilder().WithFunc(func(float64, float64, uint32, uint32, float64, uint32) {}).Export("open_screen").
-		NewFunctionBuilder().WithFunc(func(uint32, uint32) {}).Export("present_scene").
 		NewFunctionBuilder().WithFunc(func(uint32, uint32) {}).Export("clear_screen").
 		NewFunctionBuilder().WithFunc(func(uint32, uint32) {}).Export("draw_shape").
 		NewFunctionBuilder().WithFunc(func(uint32, uint32, uint32) {}).Export("blit_grid").
@@ -345,7 +344,6 @@ start
 		panicked = true
 	}).Export("panic").
 		NewFunctionBuilder().WithFunc(func(float64, float64, uint32, uint32, float64, uint32) {}).Export("open_screen").
-		NewFunctionBuilder().WithFunc(func(uint32, uint32) {}).Export("present_scene").
 		NewFunctionBuilder().WithFunc(func(uint32, uint32) {}).Export("clear_screen").
 		NewFunctionBuilder().WithFunc(func(uint32, uint32) {}).Export("draw_shape").
 		NewFunctionBuilder().WithFunc(func(uint32, uint32, uint32) {}).Export("blit_grid").

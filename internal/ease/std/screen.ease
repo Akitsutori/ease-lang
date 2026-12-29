@@ -94,16 +94,6 @@ end
 
 def Shape = Circle | Box | Line | Triangle | Label
 
-def Scene
-    background = "black"
-    circles    = sequence of Circle
-    boxes      = sequence of Box
-    lines      = sequence of Line
-    triangles  = sequence of Triangle
-    labels     = sequence of Label
-    shapes     = sequence of Shape
-end
-
 def FrameState
     status     = WindowStatus
     key        = ""
@@ -183,12 +173,6 @@ end
 # Closing `events` from Ease closes the window cleanly on the next tick.
 to open target events
     screen_open target events
-end
-
-# Presents a Scene to the window, renders 1 frame,
-# and returns a typed `screen.FrameState`.
-to present target current_scene returns FrameState
-    -> screen_present target current_scene
 end
 
 # Clears the window frame buffer with `bg_color` (opening the window lazily on first frame).

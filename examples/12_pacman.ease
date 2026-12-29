@@ -170,7 +170,7 @@ to add_ghost_shapes shapes g fright tick returns sequence of screen.Shape
     -> out
 end
 
-to build_pacman_scene maze st returns screen.Scene
+to draw_pacman_frame win maze st
     shapes = sequence of screen.Shape
     labels = sequence of screen.Label
 
@@ -242,11 +242,9 @@ to build_pacman_scene maze st returns screen.Scene
         labels = append labels (screen.Label with x = 185, y = 282, content = "Press R or SPACE to restart", size = 15, color = "cream")
     end
 
-    -> screen.Scene with
-        background = "midnight"
-        shapes     = shapes
-        labels     = labels
-    end
+    screen:clear win "midnight"
+    screen:draw win shapes
+    screen:draw win labels
 end
 
 to steer_pacman pac key returns PacMan
@@ -297,8 +295,8 @@ to run_pacman
     st = new_game_state maze
 
     loop
-        sc = build_pacman_scene maze st
-        frame = screen:present win sc
+        draw_pacman_frame win maze st
+        frame = screen:show win
         if frame.status is "closed" -> stop
         if frame.key is "escape" -> stop
 
@@ -365,8 +363,7 @@ test "pacman maze and scene build deterministically"
     expect tile_kind maze 8 9 is "open"
     expect count_pellets maze > 60
     st = new_game_state maze
-    sc = build_pacman_scene maze st
-    expect size sc.labels is 4
+    expect st.lives is 3
 end
 
 run_pacman

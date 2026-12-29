@@ -642,13 +642,9 @@ func scoreProgramAST(prog *ease.Program, rb rubric) (int, int, []string) {
 				walkStmts(st.Body, depth+1)
 			case *ease.CheckGuardStmt:
 				walkExpr(st.Cond)
-				for _, r := range st.Rules {
-					walkExpr(r.Cond)
-					if r.Action != nil {
-						walkStmts([]ease.Stmt{r.Action}, depth)
-					}
-				}
-				if st.IsEffectBlock {
+				if st.Action != nil {
+					walkStmts([]ease.Stmt{st.Action}, depth)
+				} else {
 					walkStmts(st.Body, depth+1)
 					walkStmts(st.ElseBody, depth+1)
 				}
@@ -711,10 +707,8 @@ func fnHasValueReturn(stmts []ease.Stmt) bool {
 		case *ease.ReturnStmt:
 			return true
 		case *ease.CheckGuardStmt:
-			for _, r := range st.Rules {
-				if r.Action != nil && fnHasValueReturn([]ease.Stmt{r.Action}) {
-					return true
-				}
+			if st.Action != nil && fnHasValueReturn([]ease.Stmt{st.Action}) {
+				return true
 			}
 			if fnHasValueReturn(st.Body) || fnHasValueReturn(st.ElseBody) {
 				return true

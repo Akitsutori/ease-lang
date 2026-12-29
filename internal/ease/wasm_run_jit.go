@@ -385,28 +385,6 @@ func (s *wasmJITState) hostDrawShape(_ context.Context, mod api.Module, ptr, len
 	s.dirty = true
 }
 
-func (s *wasmJITState) hostPresentScene(_ context.Context, mod api.Module, ptr, length uint32) {
-	if s.gl == nil || length < 12 {
-		return
-	}
-	buf, ok := mod.Memory().Read(ptr, length)
-	if !ok || len(buf) < 12 {
-		return
-	}
-	s.gl.Clear(toDesktopRGBA(parseColor(jitReadStr(mod, jitReadU32(buf, 0), jitReadU32(buf, 4)))))
-	s.ovVerts = s.ovVerts[:0]
-	s.ovRuns = s.ovRuns[:0]
-	for i := range s.fontVertsArr {
-		s.fontVertsArr[i] = s.fontVertsArr[i][:0]
-	}
-	count := int(jitReadU32(buf, 8))
-	off := 12
-	for range count {
-		off = s.enqueueShapeOp(mod, buf, off)
-	}
-	s.flushIfDirty()
-}
-
 func (s *wasmJITState) flushIfDirty() {
 	if s.gl != nil && s.dirty {
 		s.gl.SetOverlayVerts(s.ovVerts)
@@ -637,7 +615,6 @@ func (s *wasmJITState) registerEnv(rt wazero.Runtime) error {
 		return uint32(len(b))
 	}).Export("f64_to_text").
 		NewFunctionBuilder().WithFunc(s.hostOpenScreen).Export("open_screen").
-		NewFunctionBuilder().WithFunc(s.hostPresentScene).Export("present_scene").
 		NewFunctionBuilder().WithFunc(s.hostClearScreen).Export("clear_screen").
 		NewFunctionBuilder().WithFunc(s.hostDrawShape).Export("draw_shape").
 		NewFunctionBuilder().WithFunc(s.hostBlitGrid).Export("blit_grid").

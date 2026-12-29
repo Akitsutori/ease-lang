@@ -420,7 +420,7 @@ func (r *testRunner) runStmts(items []Stmt, env *Env) {
 			r.contextLines = r.contextLines[:len(r.contextLines)-1]
 
 		case *CheckGuardStmt:
-			if !c.IsEffectBlock {
+			if c.Action != nil {
 				r.recordFail(c.Line, "", "Single-line 'if' is not used in 'test'; use 'expect ...' for assertions.")
 				return
 			}

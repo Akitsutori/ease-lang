@@ -9,13 +9,6 @@ test "14_game_scene_synth_random_roll_pick_shuffle"
 end
 
 test "14_game_scene_synth_random_scene_and_synth"
-    sc = build_preview_scene "Arena14"
-    expect sc.background is "#0A192F"
-    expect size sc.labels >= 1
-    expect (first sc.labels).content is "Arena14"
-    geom_count = (size sc.boxes) + (size sc.circles) + (size sc.lines) + (size sc.triangles) + (size sc.shapes)
-    expect geom_count >= 4
-
     status = render_preview_frame "Arena14"
     expect (status is "open") or (status is "closed")
 

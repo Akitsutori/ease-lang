@@ -12,21 +12,20 @@ type wasmRuntime struct {
 	gridFreeHeadGlobal uint32
 
 	// Host imports (env.*)
-	impLog          uint32
-	impPanic        uint32
-	impOpenScreen   uint32
-	impPresentScene uint32
-	impClearScreen  uint32
-	impDrawShape    uint32
-	impBlitGrid     uint32
-	impUploadTex    uint32
-	impRenderWorld  uint32
-	impPollEvent    uint32
-	impPollKeys     uint32
-	impRandomInt    uint32
-	impPlayMelody   uint32
-	impStopMelody   uint32
-	impF64ToText    uint32
+	impLog         uint32
+	impPanic       uint32
+	impOpenScreen  uint32
+	impClearScreen uint32
+	impDrawShape   uint32
+	impBlitGrid    uint32
+	impUploadTex   uint32
+	impRenderWorld uint32
+	impPollEvent   uint32
+	impPollKeys    uint32
+	impRandomInt   uint32
+	impPlayMelody  uint32
+	impStopMelody  uint32
+	impF64ToText   uint32
 
 	// CLI / Native host imports (only registered when allowHostCLI is true)
 	impAsk              uint32
@@ -142,7 +141,6 @@ type wasmRuntime struct {
 	fnCheckNumBounds     uint32
 	fnMatchDomainPatAt   uint32
 	fnMatchDomainPattern uint32
-	fnPresentScene       uint32
 	fnRenderWorld        uint32
 	fnCamTrig            uint32
 }
@@ -154,7 +152,6 @@ func newWasmRuntime(mod *wasmModule, allowHostCLI bool) *wasmRuntime {
 	rt.impLog = mod.addImportFunc("log", []byte{wasmI32, wasmI32}, nil)
 	rt.impPanic = mod.addImportFunc("panic", []byte{wasmI32, wasmI32}, nil)
 	rt.impOpenScreen = mod.addImportFunc("open_screen", []byte{wasmF64, wasmF64, wasmI32, wasmI32, wasmF64, wasmI32}, nil)
-	rt.impPresentScene = mod.addImportFunc("present_scene", []byte{wasmI32, wasmI32}, nil)
 	rt.impClearScreen = mod.addImportFunc("clear_screen", []byte{wasmI32, wasmI32}, nil)
 	rt.impDrawShape = mod.addImportFunc("draw_shape", []byte{wasmI32, wasmI32}, nil)
 	rt.impBlitGrid = mod.addImportFunc("blit_grid", []byte{wasmI32, wasmI32, wasmI32}, nil)
@@ -286,7 +283,6 @@ func newWasmRuntime(mod *wasmModule, allowHostCLI bool) *wasmRuntime {
 	rt.fnCheckNumBounds = mod.reserveFunc([]byte{wasmF64, wasmI32}, []byte{wasmI32})
 	rt.fnMatchDomainPatAt = mod.reserveFunc([]byte{wasmI32, wasmI32, wasmI32, wasmI32, wasmI32, wasmI32, wasmI32}, []byte{wasmI32})
 	rt.fnMatchDomainPattern = mod.reserveFunc([]byte{wasmI64, wasmI32}, []byte{wasmI32})
-	rt.fnPresentScene = mod.reserveFunc([]byte{wasmI32}, nil)
 	rt.fnRenderWorld = mod.reserveFunc([]byte{wasmI32}, nil)
 	rt.fnCamTrig = mod.reserveFunc([]byte{wasmF64, wasmI32}, []byte{wasmF64})
 

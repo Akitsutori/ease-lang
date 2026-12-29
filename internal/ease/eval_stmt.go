@@ -88,7 +88,7 @@ func (ev *Evaluator) traceStmt(stmt Stmt, line int) {
 	case *SayStmt:
 		ev.logTrace("line %d: say ...", line)
 	case *CheckGuardStmt:
-		ev.logTrace("line %d: if guard (%d rule(s))", line, len(s.Rules))
+		ev.logTrace("line %d: if guard", line)
 	case *LoopStmt:
 		ev.logTrace("line %d: loop ...", line)
 	case *SpawnStmt:
@@ -352,35 +352,24 @@ func (ev *Evaluator) collectLoopItems(iterable Expr, iterVal Value) ([]Value, bo
 }
 
 func (ev *Evaluator) execCheckGuardStmt(s *CheckGuardStmt, env *Env) (Value, *reportSignal, error) {
-	if s.IsEffectBlock {
-		condVal, err := ev.EvalExpr(s.Cond, env)
-		if err != nil {
-			return nil, nil, err
-		}
-		condBool, ok := condVal.(bool)
-		if !ok {
-			return nil, nil, newError("RuntimeError", s.Line, s.Col, ev.source, fmt.Sprintf("Check condition must be a condition, got %s", TypeName(condVal)), "")
-		}
-		if condBool {
-			return ev.execOptionalBlock(s.Body, NewEnv(env))
-		}
-		return ev.execOptionalBlock(s.ElseBody, NewEnv(env))
+	condVal, err := ev.EvalExpr(s.Cond, env)
+	if err != nil {
+		return nil, nil, err
 	}
-
-	for _, rule := range s.Rules {
-		condVal, err := ev.EvalExpr(rule.Cond, env)
-		if err != nil {
-			return nil, nil, err
-		}
-		condBool, ok := condVal.(bool)
-		if !ok {
-			return nil, nil, newError("RuntimeError", rule.Line, rule.Col, ev.source, fmt.Sprintf("Check condition must be a condition, got %s", TypeName(condVal)), "")
-		}
-		if condBool {
-			return ev.execStmt(rule.Action, NewEnv(env))
-		}
+	condBool, ok := condVal.(bool)
+	if !ok {
+		return nil, nil, newError("RuntimeError", s.Line, s.Col, ev.source, fmt.Sprintf("If condition must be a condition, got %s", TypeName(condVal)), "")
 	}
-	return nil, nil, nil
+	if s.Action != nil {
+		if condBool {
+			return ev.execStmt(s.Action, NewEnv(env))
+		}
+		return nil, nil, nil
+	}
+	if condBool {
+		return ev.execOptionalBlock(s.Body, NewEnv(env))
+	}
+	return ev.execOptionalBlock(s.ElseBody, NewEnv(env))
 }
 
 // EvalExpr evaluates a single expression node inside `env`.

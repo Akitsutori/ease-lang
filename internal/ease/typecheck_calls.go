@@ -430,7 +430,7 @@ func (v *typeValidator) inferFuncReturnState(modName string, fn *FuncDecl, argSt
 			case *ReturnStmt:
 				retStates = append(retStates, targetV.inferExprTypeState(st.Value))
 			case *CheckGuardStmt:
-				if st.IsEffectBlock {
+				if st.Action == nil {
 					bScope := targetV.pushScope()
 					targetV.applyCondNarrowing(bScope, st.Cond, true)
 					walkStmts(st.Body)
@@ -444,18 +444,11 @@ func (v *typeValidator) inferFuncReturnState(modName string, fn *FuncDecl, argSt
 						targetV.applyCondNarrowing(targetV.scope, st.Cond, false)
 					}
 				} else {
-					for _, r := range st.Rules {
-						if r.Action != nil {
-							aScope := targetV.pushScope()
-							targetV.applyCondNarrowing(aScope, r.Cond, true)
-							walkStmts([]Stmt{r.Action})
-							targetV.popScope()
-						}
-						targetV.applyCondNarrowing(targetV.scope, r.Cond, false)
-					}
-					if len(st.ElseBody) > 0 {
-						walkStmts(st.ElseBody)
-					}
+					aScope := targetV.pushScope()
+					targetV.applyCondNarrowing(aScope, st.Cond, true)
+					walkStmts([]Stmt{st.Action})
+					targetV.popScope()
+					targetV.applyCondNarrowing(targetV.scope, st.Cond, false)
 				}
 			}
 		}

@@ -390,11 +390,8 @@ func computeReclaimableGrids(body []Stmt, params []string) (map[string]bool, map
 				walkStmts(s.Body)
 			case *CheckGuardStmt:
 				markExprIdentsAliased(s.Cond, aliased)
-				for _, r := range s.Rules {
-					markExprIdentsAliased(r.Cond, aliased)
-					if r.Action != nil {
-						walkStmts([]Stmt{r.Action})
-					}
+				if s.Action != nil {
+					walkStmts([]Stmt{s.Action})
 				}
 				walkStmts(s.Body)
 				walkStmts(s.ElseBody)
@@ -668,12 +665,16 @@ func (wc *wasmCompiler) emitStmt(c *wasmCodeBuf, st Stmt) error {
 			}
 			return emit()
 		}
-		if s.IsEffectBlock {
-			if err := wc.emitExpr(c, s.Cond, wasmTypeInfo{kind: wkCond}); err != nil {
+		if err := wc.emitExpr(c, s.Cond, wasmTypeInfo{kind: wkCond}); err != nil {
+			return err
+		}
+		c.ifOp(wasmBlockVoid)
+		wc.breakDepth++
+		if s.Action != nil {
+			if err := emitBranchBody(s.Cond, func() error { return wc.emitStmt(c, s.Action) }); err != nil {
 				return err
 			}
-			c.ifOp(wasmBlockVoid)
-			wc.breakDepth++
+		} else {
 			if err := emitBranchBody(s.Cond, func() error { return wc.emitStmts(c, s.Body) }); err != nil {
 				return err
 			}
@@ -683,25 +684,10 @@ func (wc *wasmCompiler) emitStmt(c *wasmCodeBuf, st Stmt) error {
 					return err
 				}
 			}
-			wc.breakDepth--
-			c.op(opEnd)
-			return nil
 		}
-		for _, r := range s.Rules {
-			if err := wc.emitExpr(c, r.Cond, wasmTypeInfo{kind: wkCond}); err != nil {
-				return err
-			}
-			c.ifOp(wasmBlockVoid)
-			wc.breakDepth++
-			if r.Action != nil {
-				if err := emitBranchBody(r.Cond, func() error { return wc.emitStmt(c, r.Action) }); err != nil {
-					return err
-				}
-			}
-			wc.breakDepth--
-			c.op(opEnd)
-		}
-		return wc.emitStmts(c, s.ElseBody)
+		wc.breakDepth--
+		c.op(opEnd)
+		return nil
 
 	case *LoopStmt:
 		return wc.emitLoopStmt(c, s)

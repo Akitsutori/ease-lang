@@ -53,76 +53,13 @@ func TestScreenParseConfigFPSModes(t *testing.T) {
 	}
 }
 
-func TestScreenSceneConversionAllShapesAndPainterOrder(t *testing.T) {
-	src := `import screen
-
-step "scene"
-    c = screen.Circle with x = 10, y = 20, size = 15, color = "#ffaa00", style = "outline", stroke = 3
-    b = screen.Box with x = 5, y = 6, width = 80, height = 40, color = "slate", style = "outline", stroke = 4
-    ln = screen.Line with start = (screen.Point2D with x = 1, y = 2), finish = (screen.Point2D with x = 30, y = 40), width = 5, color = "gold"
-    tr = screen.Triangle with start = (screen.Point2D with x = 10, y = 10), middle = (screen.Point2D with x = 20, y = 30), finish = (screen.Point2D with x = 30, y = 10), color = "crimson", style = "solid"
-    lb = screen.Label with x = 12, y = 14, content = "Room 13", size = 18, color = "cream"
-
-    mixed = sequence of screen.Shape
-    mixed = append mixed c
-    mixed = append mixed tr
-    mixed = append mixed lb
-
-    sc = screen.Scene with
-        background = "#0f172a"
-        circles    = sequence c
-        boxes      = sequence b
-        lines      = sequence ln
-        triangles  = sequence tr
-        labels     = sequence lb
-        shapes     = mixed
-    end
-end
-`
-	prog, err := ParseProgram(src)
-	if err != nil {
-		t.Fatalf("ParseProgram failed: %v", err)
-	}
-	ev := NewEvaluator(src, prog, &bytes.Buffer{})
-	defer ev.Close()
-	if _, err := ev.ExecStatements(prog.Body, ev.global); err != nil {
-		t.Fatalf("ExecStatements failed: %v", err)
-	}
-	scVal, ok := ev.global.Lookup("sc")
-	if !ok {
-		t.Fatalf("missing 'sc' variable")
-	}
-	sc := recordToScreenScene(scVal.(*RecordValue))
-	if sc.Background != "#0f172a" {
-		t.Fatalf("unexpected background %q", sc.Background)
-	}
-	if len(sc.Circles) != 1 || sc.Circles[0].Filled || sc.Circles[0].Stroke != 3 {
-		t.Fatalf("unexpected circles: %+v", sc.Circles)
-	}
-	if len(sc.Boxes) != 1 || sc.Boxes[0].Filled || sc.Boxes[0].Stroke != 4 {
-		t.Fatalf("unexpected boxes: %+v", sc.Boxes)
-	}
-	if len(sc.Lines) != 1 || sc.Lines[0].Width != 5 || sc.Lines[0].Color != "gold" {
-		t.Fatalf("unexpected lines: %+v", sc.Lines)
-	}
-	if len(sc.Triangles) != 1 || !sc.Triangles[0].Filled || sc.Triangles[0].X2 != 20 {
-		t.Fatalf("unexpected triangles: %+v", sc.Triangles)
-	}
-	if len(sc.Labels) != 1 || sc.Labels[0].Content != "Room 13" || sc.Labels[0].Size != 18 {
-		t.Fatalf("unexpected labels: %+v", sc.Labels)
-	}
-	if len(sc.Shapes) != 3 || sc.Shapes[0].kind != "circle" || sc.Shapes[1].kind != "triangle" || sc.Shapes[2].kind != "label" {
-		t.Fatalf("unexpected mixed shapes order: %+v", sc.Shapes)
-	}
-}
-
 func TestScreenHeadlessEventsInboxAndEarlyClose(t *testing.T) {
 	src := `import screen
 
 to render_loop win
     loop
-        sc = screen.Scene with background = "midnight"
-        st = screen:present win sc
+        screen:clear win "midnight"
+        st = screen:show win
         if st.status is "closed" -> stop
     end
 end
@@ -154,7 +91,7 @@ start
 		t.Fatalf("expected events %s, got %q", want, strings.TrimSpace(out.String()))
 	}
 
-	// Closing `events` from Ease stops screen:present immediately with status = "closed".
+	// Closing `events` from Ease stops screen:show immediately with status = "closed".
 	earlyCloseSrc := `import screen
 
 to start
@@ -163,7 +100,8 @@ to start
     screen:open win events
     close events
 
-    st = screen:present win (screen.Scene)
+    screen:clear win "black"
+    st = screen:show win
     say st.status
 end
 
@@ -200,7 +138,8 @@ to start
     events = inbox of screen.Event
     screen:open win events
 
-    st = screen:present win (screen.Scene)
+    screen:clear win "black"
+    st = screen:show win
     say "{st.status}:{st.key}:{size st.keys}:{first st.keys}"
 end
 
@@ -267,11 +206,11 @@ func TestParseScreenConfigClampsOversizedDimensions(t *testing.T) {
 	}
 }
 
-func TestScreenPresentTypedFrameState(t *testing.T) {
+func TestScreenShowTypedFrameState(t *testing.T) {
 	okSrc := `import screen
 
-to check_frame win sc returns text
-    st = screen:present win sc
+to check_frame win returns text
+    st = screen:show win
     if st.status is "closed"
         -> "closed"
     end
@@ -279,18 +218,18 @@ to check_frame win sc returns text
 end
 `
 	if _, err := ParseProgram(okSrc); err != nil {
-		t.Fatalf("expected valid typed screen:present program, got error: %v", err)
+		t.Fatalf("expected valid typed screen:show program, got error: %v", err)
 	}
 
 	badSrc := `import screen
 
-to check_bad win sc returns text
-    st = screen:present win sc
+to check_bad win returns text
+    st = screen:show win
     -> "{st.nonexistent}"
 end
 `
 	_, err := ParseProgram(badSrc)
 	if err == nil || !strings.Contains(err.Error(), "TypeError") {
-		t.Fatalf("expected TypeError for invalid field st.nonexistent on screen:present result, got: %v", err)
+		t.Fatalf("expected TypeError for invalid field st.nonexistent on screen:show result, got: %v", err)
 	}
 }

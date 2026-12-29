@@ -47,9 +47,6 @@ func runWasmInProcess(wasmBytes []byte) (stdout string, trapped bool, err error)
 		Export("open_screen").
 		NewFunctionBuilder().
 		WithFunc(func(_ context.Context, _ api.Module, _, _ uint32) { noopVoid() }).
-		Export("present_scene").
-		NewFunctionBuilder().
-		WithFunc(func(_ context.Context, _ api.Module, _, _ uint32) { noopVoid() }).
 		Export("clear_screen").
 		NewFunctionBuilder().
 		WithFunc(func(_ context.Context, _ api.Module, _, _ uint32) { noopVoid() }).

@@ -418,7 +418,6 @@ func (s *hostState) registerEnvModule(rt wazero.Runtime) error {
 		NewFunctionBuilder().WithFunc(s.hostF64ToText).Export("f64_to_text").
 		NewFunctionBuilder().WithFunc(s.hostPanic).Export("panic").
 		NewFunctionBuilder().WithFunc(s.hostOpenScreen).Export("open_screen").
-		NewFunctionBuilder().WithFunc(s.hostPresentScene).Export("present_scene").
 		NewFunctionBuilder().WithFunc(s.hostClearScreen).Export("clear_screen").
 		NewFunctionBuilder().WithFunc(s.hostDrawShape).Export("draw_shape").
 		NewFunctionBuilder().WithFunc(s.hostBlitGrid).Export("blit_grid").

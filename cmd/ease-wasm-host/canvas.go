@@ -745,26 +745,6 @@ func (c *Canvas) BlitGrid(raw []byte, srcW, srcH int) {
 	c.dirty = true
 }
 
-// PresentScene decodes a serialized `screen.scene` buffer and renders it to the canvas.
-func (c *Canvas) PresentScene(buf []byte, readStr func(ptr, length uint32) string) error {
-	if len(buf) < 12 {
-		return errors.New("present_scene buffer too short")
-	}
-	bgPtr := binary.LittleEndian.Uint32(buf[0:4])
-	bgLen := binary.LittleEndian.Uint32(buf[4:8])
-	count := binary.LittleEndian.Uint32(buf[8:12])
-	c.Clear(resolveColor(readStr(bgPtr, bgLen)))
-	off := 12
-	for range count {
-		var err error
-		off, err = c.renderShapeOp(buf, off, readStr)
-		if err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 // DrawShape decodes a single serialized shape op and draws it onto the canvas.
 func (c *Canvas) DrawShape(buf []byte, readStr func(ptr, length uint32) string) error {
 	_, err := c.renderShapeOp(buf, 0, readStr)

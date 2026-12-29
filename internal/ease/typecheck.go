@@ -777,13 +777,10 @@ func (v *typeValidator) inferFuncUnionParams(fn *FuncDecl, fnScope *typeScope) {
 				if st.Cond != nil {
 					collectFromExpr(st.Cond)
 				}
-				collectFromStmts(st.Body)
-				for _, r := range st.Rules {
-					collectFromExpr(r.Cond)
-					if r.Action != nil {
-						collectFromStmts([]Stmt{r.Action})
-					}
+				if st.Action != nil {
+					collectFromStmts([]Stmt{st.Action})
 				}
+				collectFromStmts(st.Body)
 				collectFromStmts(st.ElseBody)
 			case *ReturnStmt:
 				collectFromExpr(st.Value)

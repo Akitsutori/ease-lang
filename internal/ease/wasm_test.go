@@ -231,15 +231,17 @@ const maxSteps = parseInt(process.argv[4], 10);
         throw new Error("WASM panic: " + readStr(ptr, len));
       },
       open_screen(w, h, tptr, tlen, fpsMode) {},
-      present_scene(ptr, len) {
-        scenes.push(decodeScene(ptr, len));
-      },
       clear_screen(bgPtr, bgLen) {
         draws.push({ clear: readStr(bgPtr, bgLen) });
       },
       draw_shape(ptr, len) {
         const dv = new DataView(memory.buffer, ptr >>> 0, len >>> 0);
-        draws.push({ op: dv.getUint8(0) });
+        const op = dv.getUint8(0);
+        if (op === 1 && len >= 47) {
+          draws.push({ op: "circle", alpha: dv.getFloat32(42, true), blend: dv.getUint8(46) });
+        } else {
+          draws.push({ op });
+        }
       },
       blit_grid(dataPtr, w, h) {
         draws.push({ blit: true, w, h });
@@ -491,19 +493,8 @@ func TestWasmGolden06Window(t *testing.T) {
 		{"kind": 1, "key": "", "x": 0, "y": 0}
 	]`
 	res := runWasmInNode(t, wasmBytes, events, 10)
-	if len(res.Scenes) < 2 {
-		t.Fatalf("expected at least 2 rendered scenes from 06_window.ease, got %d (prints: %v)", len(res.Scenes), res.Prints)
-	}
-	var firstScene struct {
-		Bg     string            `json:"bg"`
-		Count  int               `json:"count"`
-		Shapes []json.RawMessage `json:"shapes"`
-	}
-	if err := json.Unmarshal(res.Scenes[0], &firstScene); err != nil {
-		t.Fatalf("failed to decode 06_window scene: %v", err)
-	}
-	if firstScene.Count == 0 || len(firstScene.Shapes) != firstScene.Count {
-		t.Fatalf("expected non-empty shapes in 06_window scene, got count=%d shapes=%d", firstScene.Count, len(firstScene.Shapes))
+	if len(res.Draws) < 2 {
+		t.Fatalf("expected at least 2 draw ops from 06_window.ease, got %d (prints: %v)", len(res.Draws), res.Prints)
 	}
 	if len(res.Steps) == 0 || res.Steps[len(res.Steps)-1] != 0 {
 		t.Fatalf("expected 06_window.ease to terminate on escape event; steps=%v", res.Steps)
@@ -528,19 +519,8 @@ func TestWasmGolden08HauntedHotel(t *testing.T) {
 		{"kind": 1, "key": "", "x": 0, "y": 0}
 	]`
 	res := runWasmInNode(t, wasmBytes, events, 10)
-	if len(res.Scenes) == 0 {
-		t.Fatalf("expected at least 1 rendered scene from 08_haunted_hotel.ease, got 0 (prints: %v)", res.Prints)
-	}
-	var hotelScene struct {
-		Bg     string            `json:"bg"`
-		Count  int               `json:"count"`
-		Shapes []json.RawMessage `json:"shapes"`
-	}
-	if err := json.Unmarshal(res.Scenes[0], &hotelScene); err != nil {
-		t.Fatalf("failed to decode 08_haunted_hotel scene: %v", err)
-	}
-	if hotelScene.Bg != "midnight" || hotelScene.Count != 16 {
-		t.Fatalf("expected midnight bg and 16 display items (14 shapes + 2 labels), got bg=%q count=%d", hotelScene.Bg, hotelScene.Count)
+	if len(res.Draws) < 16 {
+		t.Fatalf("expected at least 16 draw ops from 08_haunted_hotel.ease, got %d (prints: %v)", len(res.Draws), res.Prints)
 	}
 	if len(res.Steps) == 0 || res.Steps[len(res.Steps)-1] != 0 {
 		t.Fatalf("expected 08_haunted_hotel.ease to terminate on close event; steps=%v", res.Steps)
@@ -580,39 +560,24 @@ func TestWasmGolden12Pacman(t *testing.T) {
 		{"kind": 2, "key": "down", "x": 0, "y": 0}
 	]`
 	res := runWasmInNode(t, wasmBytes, events, 25)
-	if len(res.Scenes) != 25 {
-		t.Fatalf("expected 25 rendered frames from 12_pacman.ease, got %d", len(res.Scenes))
-	}
-	var scene struct {
-		Bg     string `json:"bg"`
-		Count  int    `json:"count"`
-		Shapes []struct {
-			Op   string `json:"op"`
-			Text string `json:"text"`
-		} `json:"shapes"`
-	}
-	if err := json.Unmarshal(res.Scenes[24], &scene); err != nil {
-		t.Fatalf("failed to decode 12_pacman scene: %v", err)
-	}
-	if scene.Bg != "midnight" || scene.Count < 100 {
-		t.Fatalf("expected midnight bg and rich Pac-Man scene (>100 items), got bg=%q count=%d", scene.Bg, scene.Count)
-	}
-	labelCount := 0
-	hasTitle := false
-	for _, sh := range scene.Shapes {
-		if sh.Op == "label" {
-			labelCount++
-			if sh.Text == "PAC-MAN" {
-				hasTitle = true
-			}
+	clears := 0
+	for _, raw := range res.Draws {
+		var probe struct {
+			Clear string `json:"clear"`
+		}
+		if err := json.Unmarshal(raw, &probe); err == nil && probe.Clear == "midnight" {
+			clears++
 		}
 	}
-	if labelCount < 4 || !hasTitle {
-		t.Fatalf("expected >=4 0x05 label opcodes including 'PAC-MAN', got labelCount=%d hasTitle=%v", labelCount, hasTitle)
+	if clears != 25 || len(res.Draws) < 25*100 {
+		t.Fatalf("expected 25 midnight frames and >2500 draw ops from 12_pacman.ease, got clears=%d draws=%d", clears, len(res.Draws))
 	}
-	// Ensure labels are serialized AFTER shapes so HUD text renders on top.
-	if scene.Shapes[len(scene.Shapes)-1].Op != "label" {
-		t.Fatalf("expected labels to be serialized after shapes, last op was %q", scene.Shapes[len(scene.Shapes)-1].Op)
+	// Ensure final draw op of the last frame is a label (opcode 5) so HUD text renders on top.
+	var lastDraw struct {
+		Op int `json:"op"`
+	}
+	if err := json.Unmarshal(res.Draws[len(res.Draws)-1], &lastDraw); err != nil || lastDraw.Op != 5 {
+		t.Fatalf("expected labels to be drawn after shapes (op=5), last op was %d", lastDraw.Op)
 	}
 }
 
@@ -724,8 +689,8 @@ to start
     synth:play bgm
 
     loop
-        sc = screen.Scene with background = "#0f172a"
-        st = screen:present win sc
+        screen:clear win "#0f172a"
+        st = screen:show win
         if st.status is "closed" -> stop
         spawn synth:play sfx
         has_left = "no"

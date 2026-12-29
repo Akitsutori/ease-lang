@@ -126,78 +126,88 @@ func TestCanvasBinaryPresentAndDrawShape(t *testing.T) {
 		return append(b, tmp[:]...)
 	}
 
-	// Build a present_scene buffer with 5 ops (one of each opcode 1..5).
-	var scene []byte
-	scene = appendU32(scene, 1) // bgPtr ("midnight")
-	scene = appendU32(scene, 8) // bgLen
-	scene = appendU32(scene, 5) // count = 5
+	// Build 5 individual draw_shape ops (one of each opcode 1..5).
+	var ops [][]byte
 
 	// 1: Circle solid at (30, 30), r=10, amber
-	scene = append(scene, 1)
-	scene = appendF64(scene, 30)
-	scene = appendF64(scene, 30)
-	scene = appendF64(scene, 10)
-	scene = appendF64(scene, 1)
-	scene = append(scene, 1)
-	scene = appendU32(scene, 2)
-	scene = appendU32(scene, 5)
-	scene = appendF32(scene, 1.0)
-	scene = append(scene, 0)
+	var op1 []byte
+	op1 = append(op1, 1)
+	op1 = appendF64(op1, 30)
+	op1 = appendF64(op1, 30)
+	op1 = appendF64(op1, 10)
+	op1 = appendF64(op1, 1)
+	op1 = append(op1, 1)
+	op1 = appendU32(op1, 2)
+	op1 = appendU32(op1, 5)
+	op1 = appendF32(op1, 1.0)
+	op1 = append(op1, 0)
+	ops = append(ops, op1)
 
 	// 2: Box solid at (60, 20, 20, 20), emerald
-	scene = append(scene, 2)
-	scene = appendF64(scene, 60)
-	scene = appendF64(scene, 20)
-	scene = appendF64(scene, 20)
-	scene = appendF64(scene, 20)
-	scene = appendF64(scene, 1)
-	scene = append(scene, 1)
-	scene = appendU32(scene, 3)
-	scene = appendU32(scene, 7)
-	scene = appendF32(scene, 1.0)
-	scene = append(scene, 0)
+	var op2 []byte
+	op2 = append(op2, 2)
+	op2 = appendF64(op2, 60)
+	op2 = appendF64(op2, 20)
+	op2 = appendF64(op2, 20)
+	op2 = appendF64(op2, 20)
+	op2 = appendF64(op2, 1)
+	op2 = append(op2, 1)
+	op2 = appendU32(op2, 3)
+	op2 = appendU32(op2, 7)
+	op2 = appendF32(op2, 1.0)
+	op2 = append(op2, 0)
+	ops = append(ops, op2)
 
 	// 3: Line (10, 70) -> (90, 70), w=4, silver
-	scene = append(scene, 3)
-	scene = appendF64(scene, 10)
-	scene = appendF64(scene, 70)
-	scene = appendF64(scene, 90)
-	scene = appendF64(scene, 70)
-	scene = appendF64(scene, 4)
-	scene = appendU32(scene, 4)
-	scene = appendU32(scene, 6)
-	scene = appendF32(scene, 1.0)
-	scene = append(scene, 0)
+	var op3 []byte
+	op3 = append(op3, 3)
+	op3 = appendF64(op3, 10)
+	op3 = appendF64(op3, 70)
+	op3 = appendF64(op3, 90)
+	op3 = appendF64(op3, 70)
+	op3 = appendF64(op3, 4)
+	op3 = appendU32(op3, 4)
+	op3 = appendU32(op3, 6)
+	op3 = appendF32(op3, 1.0)
+	op3 = append(op3, 0)
+	ops = append(ops, op3)
 
 	// 4: Triangle solid (100,10)-(120,40)-(80,40), crimson
-	scene = append(scene, 4)
-	scene = appendF64(scene, 100)
-	scene = appendF64(scene, 10)
-	scene = appendF64(scene, 120)
-	scene = appendF64(scene, 40)
-	scene = appendF64(scene, 80)
-	scene = appendF64(scene, 40)
-	scene = appendF64(scene, 1)
-	scene = append(scene, 1)
-	scene = appendU32(scene, 6)
-	scene = appendU32(scene, 7)
-	scene = appendF32(scene, 1.0)
-	scene = append(scene, 0)
+	var op4 []byte
+	op4 = append(op4, 4)
+	op4 = appendF64(op4, 100)
+	op4 = appendF64(op4, 10)
+	op4 = appendF64(op4, 120)
+	op4 = appendF64(op4, 40)
+	op4 = appendF64(op4, 80)
+	op4 = appendF64(op4, 40)
+	op4 = appendF64(op4, 1)
+	op4 = append(op4, 1)
+	op4 = appendU32(op4, 6)
+	op4 = appendU32(op4, 7)
+	op4 = appendF32(op4, 1.0)
+	op4 = append(op4, 0)
+	ops = append(ops, op4)
 
 	// 5: Label "äöüÄÖÜß—" at (10, 90), size=13, cream, font=mono(0)
-	scene = append(scene, 5)
-	scene = appendF64(scene, 10)
-	scene = appendF64(scene, 90)
-	scene = appendF64(scene, 13)
-	scene = appendU32(scene, 7)
-	scene = appendU32(scene, 17)
-	scene = appendU32(scene, 5)
-	scene = appendU32(scene, 5)
-	scene = append(scene, 0)
+	var op5 []byte
+	op5 = append(op5, 5)
+	op5 = appendF64(op5, 10)
+	op5 = appendF64(op5, 90)
+	op5 = appendF64(op5, 13)
+	op5 = appendU32(op5, 7)
+	op5 = appendU32(op5, 17)
+	op5 = appendU32(op5, 5)
+	op5 = appendU32(op5, 5)
+	op5 = append(op5, 0)
+	ops = append(ops, op5)
 
 	c := NewCanvas(160, 120)
-	if err := c.PresentScene(scene, readStr); err != nil {
-		t.Fatalf("PresentScene failed: %v", err)
+	c.Clear(resolveColor("midnight"))
+	for _, op := range ops {
+		if err := c.DrawShape(op, readStr); err != nil {
+			t.Fatalf("DrawShape failed: %v", err)
+		}
 	}
 	if got := c.pixelAt(30, 30); got != resolveColor("amber") {
 		t.Errorf("circle pixel (30,30) = %+v, want amber", got)
@@ -346,25 +356,19 @@ func TestCanvasAdditiveBlend(t *testing.T) {
 		return append(b, 1)
 	}
 
-	buildScene := func(circles int) []byte {
-		var b []byte
-		b = appendU32(b, 1)
-		b = appendU32(b, 5)
-		b = appendU32(b, uint32(circles))
-		for range circles {
-			b = appendAddCircle(b)
-		}
-		return b
-	}
-
+	circleOp := appendAddCircle(nil)
 	c := NewCanvas(40, 40)
-	if err := c.PresentScene(buildScene(1), readStr); err != nil {
-		t.Fatalf("PresentScene(1) failed: %v", err)
+	c.Clear(resolveColor("black"))
+	if err := c.DrawShape(circleOp, readStr); err != nil {
+		t.Fatalf("DrawShape(1) failed: %v", err)
 	}
 	p1 := c.pixelAt(20, 20)
 
-	if err := c.PresentScene(buildScene(2), readStr); err != nil {
-		t.Fatalf("PresentScene(2) failed: %v", err)
+	c.Clear(resolveColor("black"))
+	for range 2 {
+		if err := c.DrawShape(circleOp, readStr); err != nil {
+			t.Fatalf("DrawShape(2) failed: %v", err)
+		}
 	}
 	p2 := c.pixelAt(20, 20)
 

@@ -69,8 +69,8 @@ to start
 
   loop
     world = step_world_bus world world_bus cleaning_jobs repair_jobs log_bus 8
-    sc = render:build_scene world port
-    st = screen:present win sc
+    render:draw_scene win world port
+    st = screen:show win
 
     if st.key is "r"
       agents:enqueue_rush_wave arrivals world.tick_num

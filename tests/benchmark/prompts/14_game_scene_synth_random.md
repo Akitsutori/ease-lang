@@ -18,13 +18,13 @@ Implement four top-level functions:
    - `shuffled` (`list` of `text`): a shuffled copy of `items` containing the same number of elements.
    - `badge` (`text`): the string produced by calling `make_label_text` from `./palette.ease` with `chosen` and `rolled`.
 
-2. `build_preview_scene title_text` -> returns a 2D window scene.
+2. `draw_preview_scene win title_text` -> clears the window and draws a 2D scene (`screen:clear` + `screen:draw`).
    - Set its background to `theme.bg` from `./palette.ease`.
    - Include at least one box, one circle, one line, and one triangle (colored with `theme.accent` or other valid hex colors), plus at least one text label whose content is `title_text`.
 
 3. `render_preview_frame title_text` -> returns `text`.
    - Open a `320` x `200` window at `60` FPS with title `title_text`.
-   - Present the scene from `build_preview_scene title_text` for one frame without blocking in an infinite loop.
+   - Call `draw_preview_scene cfg title_text` and `screen:show cfg` for one frame without blocking in an infinite loop.
    - Return `"open"` if the window opened, or `"closed"` if headless/unavailable.
 
 4. `play_chime tempo` -> returns `number`.

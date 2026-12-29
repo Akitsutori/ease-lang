@@ -116,7 +116,7 @@ to apply_frame state frame returns GameState
     -> state with cursor_x = frame.mouse_x, cursor_y = frame.mouse_y, held = size frame.keys, zoom = zoom, button = button, run = run
 end
 
-to build_scene state returns screen.Scene
+to draw_scene win state
     player = screen.Box with x = state.px, y = state.py, width = 20, height = 20, color = "#00FF00", style = "solid"
     cursor = screen.Circle with x = state.cursor_x, y = state.cursor_y, size = 4 * state.zoom, color = "#FFFFFF", style = "outline"
     from_pt = screen.Point2D with x = state.px, y = state.py
@@ -125,7 +125,12 @@ to build_scene state returns screen.Scene
     tip = screen.Point2D with x = state.px + 10, y = state.py - 10
     arrow = screen.Triangle with start = from_pt, middle = tip, finish = to_pt, color = "#FF0000", style = "outline"
     hud = screen.Label with x = 4, y = 4, content = "clicks:{state.clicks}", size = 16, color = "#FFFFFF"
-    -> screen.Scene with background = "#101820", boxes = (sequence player), circles = (sequence cursor), lines = (sequence aim), triangles = (sequence arrow), labels = (sequence hud)
+    screen:clear win "#101820"
+    screen:draw win player
+    screen:draw win cursor
+    screen:draw win aim
+    screen:draw win arrow
+    screen:draw win hud
 end
 
 to deal_round names sides returns Round

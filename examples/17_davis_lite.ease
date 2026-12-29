@@ -124,7 +124,7 @@ to step_camera st mx my now_ms returns ViewState
     -> st with cam_x = nx, cam_y = ny, tick = st.tick + 1, hover_c = hc, hover_r = hr, fps = cur_fps, fps_frames = frames, fps_t0 = t0
 end
 
-to build_scene edits st returns screen.Scene
+to draw_scene win edits st
     boxes = sequence of screen.Box
     labels = sequence of screen.Label
 
@@ -185,11 +185,9 @@ to build_scene edits st returns screen.Scene
     boxes = append boxes (screen.Box with x = 0, y = foot_y, width = WIN_W, height = FOOTER_H, color = "#0f172a", style = "solid")
     labels = append labels (screen.Label with content = "Mouse Wheel / Arrows / WAS: Virtual Scroll  |  M: Scale x2  |  D: Scale /2  |  R: Reset  |  Esc: Quit", x = 18, y = foot_y + 18, size = 13, color = "#94a3b8")
 
-    -> screen.Scene with
-        background = "#020617"
-        boxes      = boxes
-        labels     = labels
-    end
+    screen:clear win "#020617"
+    screen:draw win boxes
+    screen:draw win labels
 end
 
 to run_davis
@@ -199,8 +197,8 @@ to run_davis
     st = ViewState with target_x = 0, target_y = 0, cam_x = 0, cam_y = 0, scale = 1, transforms = 0, tick = 0, hover_c = 0, hover_r = 0, fps = 0, fps_frames = 0, fps_t0 = t0
 
     loop
-        sc = build_scene edits st
-        frame = screen:present win sc
+        draw_scene win edits st
+        frame = screen:show win
         if frame.status is "closed" -> stop
         if frame.key is "escape" -> stop
 

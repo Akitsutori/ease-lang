@@ -67,7 +67,6 @@ var builtinRegistry = map[string]builtinSpec{
 	"net_serve_tcp":     {Arity: 2, InternalHint: "network:serve_tcp", Capability: CapNet},
 	"net_send":          {Arity: 2, InternalHint: "network:tcp_send", IsVoid: true, VoidLabel: "network:tcp_send", Capability: CapNet},
 	"screen_open":       {Arity: 2, InternalHint: "screen:open", IsVoid: true, VoidLabel: "screen:open", Capability: CapMedia},
-	"screen_present":    {Arity: 2, InternalHint: "screen:present", Capability: CapMedia},
 	"screen_clear":      {Arity: 2, InternalHint: "screen:clear", IsVoid: true, VoidLabel: "screen:clear", Capability: CapMedia},
 	"screen_draw":       {Arity: 2, InternalHint: "screen:draw", IsVoid: true, VoidLabel: "screen:draw", Capability: CapMedia},
 	"screen_blit":       {Arity: 2, InternalHint: "screen:blit", IsVoid: true, VoidLabel: "screen:blit", Capability: CapMedia},

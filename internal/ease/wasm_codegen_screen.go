@@ -268,9 +268,9 @@ func (wc *wasmCompiler) emitSpawnTakeScreenApp(initFn, stepFn uint32, preOpenStm
 	wc.emitSetVar(&sc, evRecSlot)
 	// Execute take loop body (check close/escape -> activeGlobal = 0)
 	for _, st := range takeBody {
-		if cg, ok := st.(*CheckGuardStmt); ok && len(cg.Rules) == 1 {
-			if _, isStop := cg.Rules[0].Action.(*LoopStopStmt); isStop {
-				if err := wc.emitExpr(&sc, cg.Rules[0].Cond, wasmTypeInfo{kind: wkCond}); err != nil {
+		if cg, ok := st.(*CheckGuardStmt); ok && cg.Action != nil {
+			if _, isStop := cg.Action.(*LoopStopStmt); isStop {
+				if err := wc.emitExpr(&sc, cg.Cond, wasmTypeInfo{kind: wkCond}); err != nil {
 					return err
 				}
 				sc.ifOp(wasmBlockVoid)
@@ -337,19 +337,17 @@ func (wc *wasmCompiler) emitStepStmt(c *wasmCodeBuf, st Stmt) error {
 		c.br(0)
 		return nil
 	}
-	if cg, ok := st.(*CheckGuardStmt); ok && len(cg.Rules) == 1 {
-		if cg.Rules[0].Action != nil {
-			_, isStop := cg.Rules[0].Action.(*LoopStopStmt)
-			_, isRet := cg.Rules[0].Action.(*ReturnStmt)
-			if isStop || isRet {
-				_ = wc.emitExpr(c, cg.Rules[0].Cond, wasmTypeInfo{kind: wkCond})
-				c.ifOp(wasmBlockVoid)
-				c.i32Const(0)
-				c.globalSet(wc.activeGlobal)
-				c.br(1)
-				c.op(opEnd)
-				return nil
-			}
+	if cg, ok := st.(*CheckGuardStmt); ok && cg.Action != nil {
+		_, isStop := cg.Action.(*LoopStopStmt)
+		_, isRet := cg.Action.(*ReturnStmt)
+		if isStop || isRet {
+			_ = wc.emitExpr(c, cg.Cond, wasmTypeInfo{kind: wkCond})
+			c.ifOp(wasmBlockVoid)
+			c.i32Const(0)
+			c.globalSet(wc.activeGlobal)
+			c.br(1)
+			c.op(opEnd)
+			return nil
 		}
 	}
 	return wc.emitStmt(c, st)

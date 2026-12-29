@@ -61,24 +61,6 @@ type gpuScreenHost interface {
 	GPUClear(col rgba) bool
 	GPUBlitGrid(raw []byte, w, h int) bool
 	GPUDrawShape(buf []byte, readStr func(ptr, length uint32) string) bool
-	GPUPresentScene(buf []byte, readStr func(ptr, length uint32) string) bool
-}
-
-func (s *hostState) hostPresentScene(_ context.Context, mod api.Module, ptr, length uint32) {
-	mem := mod.Memory()
-	if mem == nil {
-		return
-	}
-	buf, ok := mem.Read(ptr, length)
-	if !ok {
-		return
-	}
-	readStr := func(p, l uint32) string { return readWasmString(mod, p, l) }
-	if gpu, ok := s.host.(gpuScreenHost); ok && gpu.GPUPresentScene(buf, readStr) {
-		return
-	}
-	_ = s.canvas.PresentScene(buf, readStr)
-	s.host.PresentIfDirty(s.canvas)
 }
 
 func (s *hostState) hostClearScreen(_ context.Context, mod api.Module, bgPtr, bgLen uint32) {
