@@ -658,14 +658,6 @@ func (c *Canvas) renderShapeOp(buf []byte, off int, readStr func(ptr, length uin
 	return off, nil
 }
 
-func readF32LE(b []byte, off int) float64 {
-	return float64(math.Float32frombits(binary.LittleEndian.Uint32(b[off : off+4])))
-}
-
-func readU32LE(b []byte, off int) uint32 {
-	return binary.LittleEndian.Uint32(b[off : off+4])
-}
-
 // BlitGrid unpacks a flat row-major f64 grid of packed RGB values (r*65536 + g*256 + b,
 // ignoring NaN) and scales it with bilinear interpolation into the top-down BGRA framebuffer.
 func (c *Canvas) BlitGrid(raw []byte, srcW, srcH int) {

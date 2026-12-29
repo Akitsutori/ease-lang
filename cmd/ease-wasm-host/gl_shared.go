@@ -285,22 +285,6 @@ func unpackBlitRGBA(raw []byte, dst []byte, total int) {
 	}
 }
 
-type overlayRun struct {
-	start int
-	end   int
-}
-
-func appendAddRun(runs []overlayRun, start, end int) []overlayRun {
-	if end <= start {
-		return runs
-	}
-	if n := len(runs); n > 0 && runs[n-1].end == start {
-		runs[n-1].end = end
-		return runs
-	}
-	return append(runs, overlayRun{start: start, end: end})
-}
-
 func applyAlpha(col rgba, alpha float64) rgba {
 	if !(alpha > 0) {
 		alpha = 0

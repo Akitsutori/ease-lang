@@ -22,6 +22,101 @@ const (
 	glFramebufferOK     = 0x8CD5
 	glDrawBufferNoneVal = 0
 	bloomLevels         = 4
+
+	glWorldShadowVS = "#version 330 core\n" +
+		"layout(location=0) in vec3 aPos;\n" +
+		"layout(location=1) in vec3 aNorm;\n" +
+		"uniform mat4 uLightVP;\n" +
+		"uniform vec3 uObjPos;\n" +
+		"uniform vec3 uObjRot;\n" +
+		"uniform vec3 uObjScale;\n" +
+		"uniform int uIsTorus;\n" +
+		"vec3 rotateEuler(vec3 p, vec3 r) {\n" +
+		"  float cx = cos(r.x), sx = sin(r.x);\n" +
+		"  float cy = cos(r.y), sy = sin(r.y);\n" +
+		"  float cz = cos(r.z), sz = sin(r.z);\n" +
+		"  vec3 a = vec3(p.x*cz - p.y*sz, p.x*sz + p.y*cz, p.z);\n" +
+		"  vec3 b = vec3(a.x, a.y*cx - a.z*sx, a.y*sx + a.z*cx);\n" +
+		"  return vec3(b.x*cy + b.z*sy, b.y, -b.x*sy + b.z*cy);\n" +
+		"}\n" +
+		"void main() {\n" +
+		"  vec3 scaled = (uIsTorus != 0) ? (aPos * uObjScale.x + aNorm * uObjScale.y) : (aPos * uObjScale);\n" +
+		"  vec3 worldP = rotateEuler(scaled, uObjRot) + uObjPos;\n" +
+		"  gl_Position = uLightVP * vec4(worldP, 1.0);\n" +
+		"}\n"
+
+	glWorldShadowFS = "#version 330 core\nvoid main() {}\n"
+
+	glFullscreenVS = "#version 330 core\n" +
+		"out vec2 vUV;\n" +
+		"void main() {\n" +
+		"  vec2 p = vec2((gl_VertexID == 1) ? 3.0 : -1.0, (gl_VertexID == 2) ? 3.0 : -1.0);\n" +
+		"  vUV = p * 0.5 + 0.5;\n" +
+		"  gl_Position = vec4(p, 0.0, 1.0);\n" +
+		"}\n"
+
+	glBloomBrightFS = "#version 330 core\n" +
+		"in vec2 vUV;\n" +
+		"uniform sampler2D uTex;\n" +
+		"out vec4 fragColor;\n" +
+		"void main() {\n" +
+		"  vec3 c = texture(uTex, vUV).rgb;\n" +
+		"  float lum = max(c.r, max(c.g, c.b));\n" +
+		"  float knee = max(lum - 0.85, 0.0);\n" +
+		"  vec3 bright = (lum > 0.0001) ? c * (knee / lum) : vec3(0.0);\n" +
+		"  fragColor = vec4(bright, 1.0);\n" +
+		"}\n"
+
+	glBloomDownFS = "#version 330 core\n" +
+		"in vec2 vUV;\n" +
+		"uniform sampler2D uTex;\n" +
+		"uniform vec2 uStep;\n" +
+		"out vec4 fragColor;\n" +
+		"void main() {\n" +
+		"  vec3 c = texture(uTex, vUV).rgb * 0.25;\n" +
+		"  c += texture(uTex, vUV + vec2(-uStep.x, -uStep.y)).rgb * 0.1875;\n" +
+		"  c += texture(uTex, vUV + vec2( uStep.x, -uStep.y)).rgb * 0.1875;\n" +
+		"  c += texture(uTex, vUV + vec2(-uStep.x,  uStep.y)).rgb * 0.1875;\n" +
+		"  c += texture(uTex, vUV + vec2( uStep.x,  uStep.y)).rgb * 0.1875;\n" +
+		"  fragColor = vec4(c, 1.0);\n" +
+		"}\n"
+
+	glBloomUpFS = "#version 330 core\n" +
+		"in vec2 vUV;\n" +
+		"uniform sampler2D uTex;\n" +
+		"uniform vec2 uStep;\n" +
+		"out vec4 fragColor;\n" +
+		"void main() {\n" +
+		"  vec3 c = texture(uTex, vUV).rgb * 4.0;\n" +
+		"  c += (texture(uTex, vUV + vec2(-uStep.x, 0.0)).rgb + texture(uTex, vUV + vec2(uStep.x, 0.0)).rgb) * 2.0;\n" +
+		"  c += (texture(uTex, vUV + vec2(0.0, -uStep.y)).rgb + texture(uTex, vUV + vec2(0.0, uStep.y)).rgb) * 2.0;\n" +
+		"  c += texture(uTex, vUV + vec2(-uStep.x, -uStep.y)).rgb;\n" +
+		"  c += texture(uTex, vUV + vec2( uStep.x, -uStep.y)).rgb;\n" +
+		"  c += texture(uTex, vUV + vec2(-uStep.x,  uStep.y)).rgb;\n" +
+		"  c += texture(uTex, vUV + vec2( uStep.x,  uStep.y)).rgb;\n" +
+		"  fragColor = vec4(c / 16.0, 1.0);\n" +
+		"}\n"
+
+	glWorldCompositeFS = "#version 330 core\n" +
+		"in vec2 vUV;\n" +
+		"uniform sampler2D uSceneTex;\n" +
+		"uniform sampler2D uBloomTex;\n" +
+		"uniform float uBloomStrength;\n" +
+		"uniform float uExposure;\n" +
+		"uniform int uTonemap;\n" +
+		"out vec4 fragColor;\n" +
+		"vec3 acesTone(vec3 x) {\n" +
+		"  return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);\n" +
+		"}\n" +
+		"void main() {\n" +
+		"  vec3 hdr = texture(uSceneTex, vUV).rgb;\n" +
+		"  if (uBloomStrength > 0.0) {\n" +
+		"    hdr += texture(uBloomTex, vUV).rgb * uBloomStrength;\n" +
+		"  }\n" +
+		"  hdr *= max(uExposure, 0.05);\n" +
+		"  vec3 col = (uTonemap == 1) ? acesTone(hdr) : clamp(hdr, 0.0, 1.0);\n" +
+		"  fragColor = vec4(col, 1.0);\n" +
+		"}\n"
 )
 
 type glWorldPostState struct {
