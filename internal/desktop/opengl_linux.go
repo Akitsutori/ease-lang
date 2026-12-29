@@ -312,16 +312,8 @@ func (p *linuxGLProcs) clearColor(r, g, b, a float32) {
 	_, _, _ = purego.SyscallN(p.glClearColor, uintptr(math.Float32bits(r)), uintptr(math.Float32bits(g)), uintptr(math.Float32bits(b)), uintptr(math.Float32bits(a)))
 }
 
-func (p *linuxGLProcs) uniform1f(loc uintptr, v float32) {
-	_, _, _ = purego.SyscallN(p.glUniform1f, loc, uintptr(math.Float32bits(v)))
-}
-
 func (p *linuxGLProcs) uniform2f(loc uintptr, x, y float32) {
 	_, _, _ = purego.SyscallN(p.glUniform2f, loc, uintptr(math.Float32bits(x)), uintptr(math.Float32bits(y)))
-}
-
-func (p *linuxGLProcs) uniform3f(loc uintptr, x, y, z float32) {
-	_, _, _ = purego.SyscallN(p.glUniform3f, loc, uintptr(math.Float32bits(x)), uintptr(math.Float32bits(y)), uintptr(math.Float32bits(z)))
 }
 
 type linuxGLRenderer struct {
