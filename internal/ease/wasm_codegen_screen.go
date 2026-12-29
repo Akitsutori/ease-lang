@@ -818,7 +818,9 @@ func (wc *wasmCompiler) emitDrawShapeItem(c *wasmCodeBuf, itemLocal uint32, item
 	c.globalSet(wc.rt.heapPtrGlobal)
 }
 
-func emitStorePoint3DF32(c *wasmCodeBuf, dstBuf uint32, dstOff uint32, ptPtrLocal uint32, ptLay *wasmRecordLayout) {
+func emitStorePoint3DF32(c *wasmCodeBuf, dstBuf uint32, dstOff uint32, ptLay *wasmRecordLayout) {
+	// Reads Point3D* from local 11 (shared across emitRasterMeshHelper and emitRenderWorldHelper).
+	const ptPtrLocal uint32 = 11
 	if ptLay == nil {
 		return
 	}
@@ -925,7 +927,7 @@ func (wc *wasmCompiler) emitRasterMeshHelper() {
 	c.localGet(1)
 	c.memOp(opI32Load, 2, camLay.byName["position"].offset)
 	c.localSet(11)
-	emitStorePoint3DF32(&c, 6, 0, 11, ptLay)
+	emitStorePoint3DF32(&c, 6, 0, ptLay)
 	emitStoreRecF64AsF32(&c, 6, 12, 1, camLay.byName["yaw"].offset)
 	emitStoreRecF64AsF32(&c, 6, 16, 1, camLay.byName["pitch"].offset)
 	emitStoreRecF64AsF32(&c, 6, 20, 1, camLay.byName["roll"].offset)
@@ -971,7 +973,7 @@ func (wc *wasmCompiler) emitRasterMeshHelper() {
 		c.localGet(10)
 		c.memOp(opI32Load, 2, triLay.byName[field].offset)
 		c.localSet(11)
-		emitStorePoint3DF32(&c, 7, uint32(vi*12), 11, ptLay)
+		emitStorePoint3DF32(&c, 7, uint32(vi*12), ptLay)
 	}
 	emitStorePackedTextRef(&c, 7, 36, 10, triLay.byName["color"].offset)
 	emitAdvancePos(&c, 7, 44)
@@ -1013,7 +1015,7 @@ func (wc *wasmCompiler) emitRasterMeshHelper() {
 	c.localGet(10)
 	c.memOp(opI32Load, 2, lightLay.byName["position"].offset)
 	c.localSet(11)
-	emitStorePoint3DF32(&c, 7, 0, 11, ptLay)
+	emitStorePoint3DF32(&c, 7, 0, ptLay)
 	emitStoreRecF64AsF32(&c, 7, 12, 10, lightLay.byName["intensity"].offset)
 	emitStorePackedTextRef(&c, 7, 16, 10, lightLay.byName["color"].offset)
 	emitAdvancePos(&c, 7, 24)

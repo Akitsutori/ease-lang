@@ -249,6 +249,9 @@ const maxSteps = parseInt(process.argv[4], 10);
       raster_mesh(bufPtr, bufLen) {
         draws.push({ raster: true, bufLen });
       },
+      render_world(bufPtr, bufLen) {
+        draws.push({ renderWorld: true, bufLen });
+      },
       poll_event(bufPtr) {
         if (evIdx >= events.length) return 0;
         const ev = events[evIdx++];

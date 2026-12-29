@@ -115,6 +115,7 @@ type glProcs struct {
 	glEnable              uintptr
 	glDisable             uintptr
 	glDepthFunc           uintptr
+	glDepthMask           uintptr
 	glBlendFunc           uintptr
 	glDrawArrays          uintptr
 	glGetError            uintptr
@@ -151,6 +152,7 @@ type glProcs struct {
 	glUniform1fv          uintptr
 	glUniform2fv          uintptr
 	glUniform3fv          uintptr
+	glUniform4fv          uintptr
 }
 
 func loadGLProc(name string) uintptr {
@@ -175,6 +177,7 @@ func loadGLProcs() (glProcs, bool) {
 		glEnable:              loadGLProc("glEnable"),
 		glDisable:             loadGLProc("glDisable"),
 		glDepthFunc:           loadGLProc("glDepthFunc"),
+		glDepthMask:           loadGLProc("glDepthMask"),
 		glBlendFunc:           loadGLProc("glBlendFunc"),
 		glDrawArrays:          loadGLProc("glDrawArrays"),
 		glGetError:            loadGLProc("glGetError"),
@@ -211,6 +214,7 @@ func loadGLProcs() (glProcs, bool) {
 		glUniform1fv:          loadGLProc("glUniform1fv"),
 		glUniform2fv:          loadGLProc("glUniform2fv"),
 		glUniform3fv:          loadGLProc("glUniform3fv"),
+		glUniform4fv:          loadGLProc("glUniform4fv"),
 	}
 	ok := p.glCreateShader != 0 && p.glCreateProgram != 0 && p.glGenVertexArrays != 0 &&
 		p.glGenBuffers != 0 && p.glTexSubImage2D != 0 && p.glUseProgram != 0 &&
@@ -440,6 +444,10 @@ type glRenderer struct {
 	rasterU    glRasterUniforms
 	rasterVert []float32
 
+	worldProg  uint32
+	worldU     hostWorldUniforms
+	worldPrims [5]hostPrimMesh
+
 	ovProg    uint32
 	ovVAO     uint32
 	ovVBO     uint32
@@ -565,6 +573,7 @@ func (g *glRenderer) initPipelines() bool {
 	_, _, _ = syscall.SyscallN(g.p.glVertexAttribPointer, 2, 4, glFloat, 0, 32, 16)
 	g.fontUView = g.p.uniformLoc(g.fontProg, "uViewport")
 	g.fontUAtlas = g.p.uniformLoc(g.fontProg, "uAtlas")
+	g.initWorld3DPipeline()
 	_, _, _ = syscall.SyscallN(g.p.glBindVertexArray, 0)
 	return true
 }
@@ -842,12 +851,20 @@ func (g *glRenderer) Close() {
 			_, _, _ = syscall.SyscallN(g.p.glDeleteBuffers, 1, uintptr(unsafe.Pointer(buf)))
 		}
 	}
+	for i := range g.worldPrims {
+		if g.worldPrims[i].vbo != 0 {
+			_, _, _ = syscall.SyscallN(g.p.glDeleteBuffers, 1, uintptr(unsafe.Pointer(&g.worldPrims[i].vbo)))
+		}
+		if g.worldPrims[i].vao != 0 {
+			_, _, _ = syscall.SyscallN(g.p.glDeleteVertexArrays, 1, uintptr(unsafe.Pointer(&g.worldPrims[i].vao)))
+		}
+	}
 	for _, vao := range []*uint32{&g.blitVAO, &g.rasterVAO, &g.ovVAO, &g.fontVAO} {
 		if *vao != 0 {
 			_, _, _ = syscall.SyscallN(g.p.glDeleteVertexArrays, 1, uintptr(unsafe.Pointer(vao)))
 		}
 	}
-	for _, prog := range []*uint32{&g.blitProg, &g.rasterProg, &g.ovProg, &g.fontProg} {
+	for _, prog := range []*uint32{&g.blitProg, &g.rasterProg, &g.worldProg, &g.ovProg, &g.fontProg} {
 		if *prog != 0 {
 			_, _, _ = syscall.SyscallN(g.p.glDeleteProgram, uintptr(*prog))
 		}

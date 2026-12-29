@@ -71,6 +71,7 @@ const (
 	glFloat            = 0x1406
 	glArrayBuffer      = 0x8892
 	glStreamDraw       = 0x88E0
+	glStaticDraw       = 0x88E4
 	glVertexShader     = 0x8B31
 	glFragmentShader   = 0x8B30
 	glCompileStatus    = 0x8B81
@@ -114,6 +115,7 @@ type glProcs struct {
 	glEnable              uintptr
 	glDisable             uintptr
 	glDepthFunc           uintptr
+	glDepthMask           uintptr
 	glBlendFunc           uintptr
 	glDrawArrays          uintptr
 	glReadPixels          uintptr
@@ -151,6 +153,7 @@ type glProcs struct {
 	glUniform1fv          uintptr
 	glUniform2fv          uintptr
 	glUniform3fv          uintptr
+	glUniform4fv          uintptr
 }
 
 func loadGLProc(name string) uintptr {
@@ -174,6 +177,7 @@ func loadGLProcs() (glProcs, bool) {
 		glEnable:              loadGLProc("glEnable"),
 		glDisable:             loadGLProc("glDisable"),
 		glDepthFunc:           loadGLProc("glDepthFunc"),
+		glDepthMask:           loadGLProc("glDepthMask"),
 		glBlendFunc:           loadGLProc("glBlendFunc"),
 		glDrawArrays:          loadGLProc("glDrawArrays"),
 		glReadPixels:          loadGLProc("glReadPixels"),
@@ -211,6 +215,7 @@ func loadGLProcs() (glProcs, bool) {
 		glUniform1fv:          loadGLProc("glUniform1fv"),
 		glUniform2fv:          loadGLProc("glUniform2fv"),
 		glUniform3fv:          loadGLProc("glUniform3fv"),
+		glUniform4fv:          loadGLProc("glUniform4fv"),
 	}
 	ok := p.glCreateShader != 0 && p.glCreateProgram != 0 && p.glGenVertexArrays != 0 &&
 		p.glGenBuffers != 0 && p.glTexSubImage2D != 0 && p.glUseProgram != 0 &&
@@ -432,6 +437,23 @@ type glRasterUniforms struct {
 	camPos, yaw, pitch, roll, scale, near, far uintptr
 }
 
+type glWorldUniforms struct {
+	objPos, objRot, objScale                   uintptr
+	camPos, yaw, pitch, roll, scale, near, far uintptr
+	baseColor, emissive, glow, roughness       uintptr
+	metalness, opacity, pattern                uintptr
+	sunDir, sunColor, sunIntensity             uintptr
+	skyColor, horizonColor, ambient, fog       uintptr
+	exposure, tonemap, lightCount              uintptr
+	lightPosI, lightCol                        uintptr
+}
+
+type glPrimMesh struct {
+	vao   uint32
+	vbo   uint32
+	count int32
+}
+
 // GLRenderer renders 2D/3D Ease scenes via pure-Go OpenGL 3.3 Core.
 type GLRenderer struct {
 	hwnd   uintptr
@@ -453,6 +475,10 @@ type GLRenderer struct {
 	rasterVBO  uint32
 	rasterU    glRasterUniforms
 	rasterVert []float32
+
+	worldProg  uint32
+	worldU     glWorldUniforms
+	worldPrims [5]glPrimMesh // indexed by WorldPrim* (1..4)
 
 	ovProg    uint32
 	ovVAO     uint32
@@ -581,8 +607,173 @@ func (g *GLRenderer) initPipelines() bool {
 	_, _, _ = syscall.SyscallN(g.p.glVertexAttribPointer, 2, 4, glFloat, 0, 32, 16)
 	g.fontUView = g.p.uniformLoc(g.fontProg, "uViewport")
 	g.fontUAtlas = g.p.uniformLoc(g.fontProg, "uAtlas")
+	g.initWorld3DPipeline()
 	_, _, _ = syscall.SyscallN(g.p.glBindVertexArray, 0)
 	return true
+}
+
+func (g *GLRenderer) initWorld3DPipeline() {
+	g.worldProg = g.p.linkProgram(glWorld3DVS, glWorld3DFS)
+	if g.worldProg == 0 {
+		return
+	}
+	u := func(name string) uintptr { return g.p.uniformLoc(g.worldProg, name) }
+	g.worldU = glWorldUniforms{
+		objPos:       u("uObjPos"),
+		objRot:       u("uObjRot"),
+		objScale:     u("uObjScale"),
+		camPos:       u("uCamPos"),
+		yaw:          u("uYaw"),
+		pitch:        u("uPitch"),
+		roll:         u("uRoll"),
+		scale:        u("uScale"),
+		near:         u("uNear"),
+		far:          u("uFar"),
+		baseColor:    u("uBaseColor"),
+		emissive:     u("uEmissive"),
+		glow:         u("uGlow"),
+		roughness:    u("uRoughness"),
+		metalness:    u("uMetalness"),
+		opacity:      u("uOpacity"),
+		pattern:      u("uPattern"),
+		sunDir:       u("uSunDir"),
+		sunColor:     u("uSunColor"),
+		sunIntensity: u("uSunIntensity"),
+		skyColor:     u("uSkyColor"),
+		horizonColor: u("uHorizonColor"),
+		ambient:      u("uAmbient"),
+		fog:          u("uFog"),
+		exposure:     u("uExposure"),
+		tonemap:      u("uTonemap"),
+		lightCount:   u("uLightCount"),
+		lightPosI:    u("uLightPosI[0]"),
+		lightCol:     u("uLightCol[0]"),
+	}
+	upload := func(kind uint8, verts []float32) {
+		var pm glPrimMesh
+		pm.count = int32(len(verts) / 8)
+		_, _, _ = syscall.SyscallN(g.p.glGenVertexArrays, 1, uintptr(unsafe.Pointer(&pm.vao)))
+		_, _, _ = syscall.SyscallN(g.p.glGenBuffers, 1, uintptr(unsafe.Pointer(&pm.vbo)))
+		_, _, _ = syscall.SyscallN(g.p.glBindVertexArray, uintptr(pm.vao))
+		_, _, _ = syscall.SyscallN(g.p.glBindBuffer, glArrayBuffer, uintptr(pm.vbo))
+		_, _, _ = syscall.SyscallN(g.p.glBufferData, glArrayBuffer, uintptr(len(verts)*4), uintptr(unsafe.Pointer(&verts[0])), glStaticDraw)
+		_, _, _ = syscall.SyscallN(g.p.glEnableVertexAttrib, 0)
+		_, _, _ = syscall.SyscallN(g.p.glVertexAttribPointer, 0, 3, glFloat, 0, 32, 0)
+		_, _, _ = syscall.SyscallN(g.p.glEnableVertexAttrib, 1)
+		_, _, _ = syscall.SyscallN(g.p.glVertexAttribPointer, 1, 3, glFloat, 0, 32, 12)
+		_, _, _ = syscall.SyscallN(g.p.glEnableVertexAttrib, 2)
+		_, _, _ = syscall.SyscallN(g.p.glVertexAttribPointer, 2, 2, glFloat, 0, 32, 24)
+		g.worldPrims[kind] = pm
+	}
+	upload(WorldPrimBox, BuildUnitBoxVerts())
+	upload(WorldPrimSphere, BuildUnitSphereVerts(24, 14))
+	upload(WorldPrimCylinder, BuildUnitCylinderVerts(24))
+	upload(WorldPrimCapsule, BuildUnitCapsuleVerts(24, 8))
+}
+
+func (g *GLRenderer) drawWorldProp(prop Prop3D) {
+	if prop.MeshKind == 0 || int(prop.MeshKind) >= len(g.worldPrims) {
+		return
+	}
+	pm := g.worldPrims[prop.MeshKind]
+	if pm.vao == 0 || pm.count <= 0 {
+		return
+	}
+	sx := prop.MeshSize.X * prop.Scale.X
+	sy := prop.MeshSize.Y * prop.Scale.Y
+	sz := prop.MeshSize.Z * prop.Scale.Z
+	if prop.MeshKind == WorldPrimCapsule {
+		sy *= 0.5
+	}
+	g.p.uniform3f(g.worldU.objPos, float32(prop.Pos.X), float32(prop.Pos.Y), float32(prop.Pos.Z))
+	g.p.uniform3f(g.worldU.objRot, float32(prop.Rot.X), float32(prop.Rot.Y), float32(prop.Rot.Z))
+	g.p.uniform3f(g.worldU.objScale, float32(sx), float32(sy), float32(sz))
+	g.p.uniform3f(g.worldU.baseColor, float32(prop.Material.Color.R)/255, float32(prop.Material.Color.G)/255, float32(prop.Material.Color.B)/255)
+	g.p.uniform3f(g.worldU.emissive, float32(prop.Material.Emissive.R)/255, float32(prop.Material.Emissive.G)/255, float32(prop.Material.Emissive.B)/255)
+	g.p.uniform1f(g.worldU.glow, float32(prop.Material.Glow))
+	g.p.uniform1f(g.worldU.roughness, float32(prop.Material.Roughness))
+	g.p.uniform1f(g.worldU.metalness, float32(prop.Material.Metalness))
+	g.p.uniform1f(g.worldU.opacity, float32(prop.Material.Opacity))
+	_, _, _ = syscall.SyscallN(g.p.glUniform1i, g.worldU.pattern, uintptr(prop.Material.Pattern))
+	_, _, _ = syscall.SyscallN(g.p.glBindVertexArray, uintptr(pm.vao))
+	_, _, _ = syscall.SyscallN(g.p.glDrawArrays, glTriangles, 0, uintptr(pm.count))
+	g.curDraws++
+	g.curRasterV += int(pm.count)
+}
+
+// RenderWorld renders a declarative World3D scene using cached GPU primitives and PBR-lite materials.
+func (g *GLRenderer) RenderWorld(w *World3D) {
+	if g == nil || w == nil || g.worldProg == 0 || len(w.Props) == 0 {
+		return
+	}
+	fovDeg := w.Cam.FOVDeg
+	if fovDeg <= 1 || fovDeg >= 179 {
+		fovDeg = 70
+	}
+	tanHalf := math.Tan((fovDeg * math.Pi / 180.0) * 0.5)
+	scaleY := float32(1.0 / tanHalf)
+	scaleX := scaleY * (float32(g.height) / float32(max(1, g.width)))
+
+	_, _, _ = syscall.SyscallN(g.p.glViewport, 0, 0, uintptr(g.width), uintptr(g.height))
+	_, _, _ = syscall.SyscallN(g.p.glEnable, glDepthTest)
+	_, _, _ = syscall.SyscallN(g.p.glDepthFunc, glLess)
+	_, _, _ = syscall.SyscallN(g.p.glDisable, glCullFace)
+	_, _, _ = syscall.SyscallN(g.p.glUseProgram, uintptr(g.worldProg))
+
+	g.p.uniform3f(g.worldU.camPos, float32(w.Cam.Pos.X), float32(w.Cam.Pos.Y), float32(w.Cam.Pos.Z))
+	g.p.uniform2f(g.worldU.yaw, float32(math.Cos(w.Cam.Yaw)), float32(math.Sin(w.Cam.Yaw)))
+	g.p.uniform2f(g.worldU.pitch, float32(math.Cos(w.Cam.Pitch)), float32(math.Sin(w.Cam.Pitch)))
+	g.p.uniform2f(g.worldU.roll, float32(math.Cos(w.Cam.Roll)), float32(math.Sin(w.Cam.Roll)))
+	g.p.uniform2f(g.worldU.scale, scaleX, scaleY)
+	g.p.uniform1f(g.worldU.near, 0.15)
+	g.p.uniform1f(g.worldU.far, 1000.0)
+
+	g.p.uniform3f(g.worldU.sunDir, float32(w.Sun.Dir.X), float32(w.Sun.Dir.Y), float32(w.Sun.Dir.Z))
+	g.p.uniform3f(g.worldU.sunColor, float32(w.Sun.Color.R)/255, float32(w.Sun.Color.G)/255, float32(w.Sun.Color.B)/255)
+	g.p.uniform1f(g.worldU.sunIntensity, float32(w.Sun.Intensity))
+	g.p.uniform3f(g.worldU.skyColor, float32(w.Env.Sky.R)/255, float32(w.Env.Sky.G)/255, float32(w.Env.Sky.B)/255)
+	g.p.uniform3f(g.worldU.horizonColor, float32(w.Env.Horizon.R)/255, float32(w.Env.Horizon.G)/255, float32(w.Env.Horizon.B)/255)
+	g.p.uniform1f(g.worldU.ambient, float32(w.Env.Ambient))
+	g.p.uniform1f(g.worldU.fog, float32(w.Env.Fog))
+	g.p.uniform1f(g.worldU.exposure, float32(w.Env.Exposure))
+	_, _, _ = syscall.SyscallN(g.p.glUniform1i, g.worldU.tonemap, uintptr(w.Env.Tonemap))
+
+	lc := min(len(w.Lights), 16)
+	_, _, _ = syscall.SyscallN(g.p.glUniform1i, g.worldU.lightCount, uintptr(lc))
+	if lc > 0 && g.p.glUniform4fv != 0 {
+		var lPos [16 * 4]float32
+		var lCol [16 * 3]float32
+		for i := range lc {
+			l := w.Lights[i]
+			lPos[i*4], lPos[i*4+1], lPos[i*4+2], lPos[i*4+3] = float32(l.Pos.X), float32(l.Pos.Y), float32(l.Pos.Z), float32(l.Intensity)
+			lCol[i*3], lCol[i*3+1], lCol[i*3+2] = float32(l.R), float32(l.G), float32(l.B)
+		}
+		_, _, _ = syscall.SyscallN(g.p.glUniform4fv, g.worldU.lightPosI, uintptr(lc), uintptr(unsafe.Pointer(&lPos[0])))
+		_, _, _ = syscall.SyscallN(g.p.glUniform3fv, g.worldU.lightCol, uintptr(lc), uintptr(unsafe.Pointer(&lCol[0])))
+	}
+
+	// Pass 1: opaque props
+	_, _, _ = syscall.SyscallN(g.p.glDisable, glBlend)
+	for _, prop := range w.Props {
+		if prop.Material.Opacity >= 0.999 {
+			g.drawWorldProp(prop)
+		}
+	}
+	// Pass 2: transparent props
+	_, _, _ = syscall.SyscallN(g.p.glEnable, glBlend)
+	_, _, _ = syscall.SyscallN(g.p.glBlendFunc, glSrcAlpha, glOneMinusSrcAlpha)
+	if g.p.glDepthMask != 0 {
+		_, _, _ = syscall.SyscallN(g.p.glDepthMask, 0)
+	}
+	for _, prop := range w.Props {
+		if prop.Material.Opacity < 0.999 && prop.Material.Opacity > 0.001 {
+			g.drawWorldProp(prop)
+		}
+	}
+	if g.p.glDepthMask != 0 {
+		_, _, _ = syscall.SyscallN(g.p.glDepthMask, 1)
+	}
+	_, _, _ = syscall.SyscallN(g.p.glBindVertexArray, 0)
 }
 
 // FontUVs returns the packed glyph UV map for building font vertex buffers.
@@ -805,12 +996,20 @@ func (g *GLRenderer) Close() {
 			_, _, _ = syscall.SyscallN(g.p.glDeleteBuffers, 1, uintptr(unsafe.Pointer(buf)))
 		}
 	}
+	for i := range g.worldPrims {
+		if g.worldPrims[i].vbo != 0 {
+			_, _, _ = syscall.SyscallN(g.p.glDeleteBuffers, 1, uintptr(unsafe.Pointer(&g.worldPrims[i].vbo)))
+		}
+		if g.worldPrims[i].vao != 0 {
+			_, _, _ = syscall.SyscallN(g.p.glDeleteVertexArrays, 1, uintptr(unsafe.Pointer(&g.worldPrims[i].vao)))
+		}
+	}
 	for _, vao := range []*uint32{&g.blitVAO, &g.rasterVAO, &g.ovVAO, &g.fontVAO} {
 		if *vao != 0 {
 			_, _, _ = syscall.SyscallN(g.p.glDeleteVertexArrays, 1, uintptr(unsafe.Pointer(vao)))
 		}
 	}
-	for _, prog := range []*uint32{&g.blitProg, &g.rasterProg, &g.ovProg, &g.fontProg} {
+	for _, prog := range []*uint32{&g.blitProg, &g.rasterProg, &g.worldProg, &g.ovProg, &g.fontProg} {
 		if *prog != 0 {
 			_, _, _ = syscall.SyscallN(g.p.glDeleteProgram, uintptr(*prog))
 		}

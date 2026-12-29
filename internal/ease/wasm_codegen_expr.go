@@ -265,14 +265,25 @@ func (wc *wasmCompiler) emitGridCellField(c *wasmCodeBuf, target Expr, recT wasm
 }
 
 func (wc *wasmCompiler) emitWithExpr(c *wasmCodeBuf, ex *WithExpr) error {
-	baseT := wc.inferExprTypeWithEnv(ex.Base, wc.curEnvTypes(), "")
+	return wc.emitWithExprWithPrefix(c, ex, "")
+}
+
+func (wc *wasmCompiler) emitWithExprWithPrefix(c *wasmCodeBuf, ex *WithExpr, modPrefix string) error {
+	baseT := wc.inferExprTypeWithEnv(ex.Base, wc.curEnvTypes(), modPrefix)
+	if id, ok := ex.Base.(*IdentExpr); ok && modPrefix != "" && wc.records[modPrefix+id.Name] != nil {
+		baseT = wasmTypeInfo{kind: wkRec, name: modPrefix + id.Name}
+	}
 	lay := wc.records[baseT.name]
 	if lay == nil {
 		return fmt.Errorf("wasm: unknown record %q in 'with'", baseT.name)
 	}
 	srcTmp := wc.allocLocal(wasmI32)
 	dstTmp := wc.allocLocal(wasmI32)
-	if err := wc.emitExpr(c, ex.Base, baseT); err != nil {
+	if id, ok := ex.Base.(*IdentExpr); ok && modPrefix != "" && wc.records[modPrefix+id.Name] != nil {
+		if err := wc.emitDefaultRecord(c, wc.records[modPrefix+id.Name]); err != nil {
+			return err
+		}
+	} else if err := wc.emitExpr(c, ex.Base, baseT); err != nil {
 		return err
 	}
 	c.localSet(srcTmp)
@@ -495,8 +506,16 @@ func (wc *wasmCompiler) emitDefaultRecord(c *wasmCodeBuf, lay *wasmRecordLayout)
 			continue
 		}
 		valExpr := rf.def.Default
-		vt := wc.inferExprTypeWithEnv(valExpr, wc.curEnvTypes(), "")
-		if err := wc.emitExpr(c, valExpr, rf.typ); err != nil {
+		modPrefix := ""
+		if idx := strings.IndexByte(lay.name, '.'); idx >= 0 {
+			modPrefix = lay.name[:idx+1]
+		}
+		vt := wc.inferExprTypeWithEnv(valExpr, wc.curEnvTypes(), modPrefix)
+		if wx, ok := valExpr.(*WithExpr); ok && modPrefix != "" {
+			if err := wc.emitWithExprWithPrefix(c, wx, modPrefix); err != nil {
+				return err
+			}
+		} else if err := wc.emitExpr(c, valExpr, rf.typ); err != nil {
 			return err
 		}
 		if rf.typ.wasmStorageType() == wasmI64 && vt.kind == wkNum {

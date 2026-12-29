@@ -135,6 +135,7 @@ type screenScene struct {
 	Background string
 	Blit       *screenBlit
 	Mesh3D     *screenMesh3D
+	World3D    *desktop.World3D
 	Circles    []screenCircle
 	Boxes      []screenBox
 	Lines      []screenLine
@@ -356,6 +357,9 @@ func renderSessionScene(gl *desktop.GLRenderer, sc screenScene, ovVerts, fontVer
 	}
 	if sc.Mesh3D != nil && len(sc.Mesh3D.Tris) > 0 {
 		gl.RasterTriangles(sc.Mesh3D.Tris, sc.Mesh3D.Lights, sc.Mesh3D.Cam)
+	}
+	if sc.World3D != nil {
+		gl.RenderWorld(sc.World3D)
 	}
 	var runs []desktop.OverlayRun
 	ovVerts, fontVerts, runs = appendScene2D(ovVerts[:0], fontVerts[:0], gl.FontUVs(), sc)

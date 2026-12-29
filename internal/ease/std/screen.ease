@@ -9,6 +9,9 @@ def EventKind    = "close" | "key" | "key_down" | "key_up" | "click" | "mouse_do
 def DrawStyle    = "solid" | "outline"
 def BlendMode    = "normal" | "add"
 def WindowStatus = "open" | "closed"
+def Pattern3D    = "solid" | "grid" | "checker" | "noise"
+def ShadowMode   = "soft" | "none"
+def ToneMode     = "aces" | "neutral"
 
 def Point2D
     x = 0
@@ -136,6 +139,52 @@ end
 def Mesh3D
     triangles = sequence of Triangle3D
     lights    = sequence of Light3D
+    kind      = "custom"
+    size      = Point3D
+end
+
+def Material3D
+    color     = "#cbd5e1"
+    roughness = 0.5
+    metalness = 0
+    emissive  = "#000000"
+    glow      = 0
+    opacity   = 1
+    pattern   = "solid"
+    texture   = 0
+end
+
+def Prop3D
+    mesh     = Mesh3D
+    material = Material3D
+    position = Point3D
+    rotation = Point3D
+    scale    = Point3D with x = 1, y = 1, z = 1
+end
+
+def Sun3D
+    direction = Point3D with x = -0.45, y = -0.80, z = -0.35
+    color     = "#fff7ed"
+    intensity = 1.4
+    shadows   = "soft"
+end
+
+def Environment3D
+    sky      = "#0f172a"
+    horizon  = "#1e293b"
+    ambient  = 0.25
+    fog      = 0.02
+    bloom    = 0.35
+    exposure = 1
+    tonemap  = "aces"
+end
+
+def World3D
+    camera      = Camera3D
+    sun         = Sun3D
+    environment = Environment3D
+    props       = sequence of Prop3D
+    lights      = sequence of Light3D
 end
 
 # Opens the window session bound to a user-owned `events = inbox of screen.Event`.
@@ -187,4 +236,29 @@ end
 # Points behind the near plane (camera z <= 0.15) return x = -10000, y = -10000.
 to project camera target point returns Point2D
     -> screen_project camera target point
+end
+
+# Returns a cached box primitive scaled to width `w`, height `h`, depth `d`.
+to box w h d returns Mesh3D
+    -> Mesh3D with kind = "box", size = (Point3D with x = w, y = h, z = d)
+end
+
+# Returns a cached sphere primitive with radius `r`.
+to sphere r returns Mesh3D
+    -> Mesh3D with kind = "sphere", size = (Point3D with x = r, y = r, z = r)
+end
+
+# Returns a cached cylinder primitive with radius `r` and height `h`.
+to cylinder r h returns Mesh3D
+    -> Mesh3D with kind = "cylinder", size = (Point3D with x = r, y = h, z = r)
+end
+
+# Returns a cached capsule primitive with radius `r` and total height `h`.
+to capsule r h returns Mesh3D
+    -> Mesh3D with kind = "capsule", size = (Point3D with x = r, y = h, z = r)
+end
+
+# Renders a declarative World3D scene using cached GPU primitives and PBR-lite materials.
+to render target world
+    screen_render target world
 end

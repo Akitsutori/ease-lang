@@ -142,6 +142,26 @@ func (s *hostState) hostRasterMesh(_ context.Context, mod api.Module, ptr, lengt
 	s.canvas.RasterMesh(buf, readStr)
 }
 
+type gpuWorldHost interface {
+	GPURenderWorld(buf []byte, readStr func(ptr, length uint32) string) bool
+}
+
+func (s *hostState) hostRenderWorld(_ context.Context, mod api.Module, ptr, length uint32) {
+	mem := mod.Memory()
+	if mem == nil || length < 100 {
+		return
+	}
+	buf, ok := mem.Read(ptr, length)
+	if !ok {
+		return
+	}
+	readStr := func(p, l uint32) string { return readWasmString(mod, p, l) }
+	if gpu, ok := s.host.(gpuWorldHost); ok && gpu.GPURenderWorld(buf, readStr) {
+		return
+	}
+	// Graceful CPU fallback: no-op without panicking.
+}
+
 type mouseStateHost interface {
 	MouseState() (x, y float64, down bool)
 }

@@ -1,0 +1,217 @@
+package ease
+
+import "ease-lang/internal/desktop"
+
+func parseMeshKindByte(s string) uint8 {
+	switch s {
+	case "box":
+		return desktop.WorldPrimBox
+	case "sphere":
+		return desktop.WorldPrimSphere
+	case "cylinder":
+		return desktop.WorldPrimCylinder
+	case "capsule":
+		return desktop.WorldPrimCapsule
+	default:
+		return 0
+	}
+}
+
+func parsePatternByte(s string) uint8 {
+	switch s {
+	case "grid":
+		return 1
+	case "checker":
+		return 2
+	case "noise":
+		return 3
+	default:
+		return 0
+	}
+}
+
+func readWorldVec3(rec *RecordValue, key string) desktop.Vec3 {
+	if rec == nil {
+		return desktop.Vec3{}
+	}
+	pr, ok := rec.Fields[key].(*RecordValue)
+	if !ok || pr == nil {
+		return desktop.Vec3{}
+	}
+	x, _ := pr.Fields["x"].(float64)
+	y, _ := pr.Fields["y"].(float64)
+	z, _ := pr.Fields["z"].(float64)
+	return desktop.Vec3{X: x, Y: y, Z: z}
+}
+
+func readWorldRGBA(rec *RecordValue, key string, fallback desktop.RGBA) desktop.RGBA {
+	if rec == nil {
+		return fallback
+	}
+	if cs, ok := rec.Fields[key].(string); ok && cs != "" {
+		return toDesktopRGBA(parseColor(cs))
+	}
+	return fallback
+}
+
+func readWorldFloat(rec *RecordValue, key string, fallback float64) float64 {
+	if rec == nil {
+		return fallback
+	}
+	if v, ok := rec.Fields[key].(float64); ok {
+		return v
+	}
+	return fallback
+}
+
+func readWorldProp(pr *RecordValue) (desktop.Prop3D, bool) {
+	if pr == nil {
+		return desktop.Prop3D{}, false
+	}
+	prop := desktop.Prop3D{
+		Pos:   readWorldVec3(pr, "position"),
+		Rot:   readWorldVec3(pr, "rotation"),
+		Scale: desktop.Vec3{X: 1, Y: 1, Z: 1},
+		Material: desktop.Material3D{
+			Color:     desktop.RGBA{R: 203, G: 213, B: 225, A: 255},
+			Emissive:  desktop.RGBA{R: 0, G: 0, B: 0, A: 255},
+			Roughness: 0.5,
+			Opacity:   1.0,
+		},
+	}
+	if _, hasScale := pr.Fields["scale"].(*RecordValue); hasScale {
+		prop.Scale = readWorldVec3(pr, "scale")
+	}
+	if mr, ok := pr.Fields["mesh"].(*RecordValue); ok && mr != nil {
+		if ks, ok := mr.Fields["kind"].(string); ok {
+			prop.MeshKind = parseMeshKindByte(ks)
+		}
+		prop.MeshSize = readWorldVec3(mr, "size")
+	}
+	if mat, ok := pr.Fields["material"].(*RecordValue); ok && mat != nil {
+		prop.Material.Color = readWorldRGBA(mat, "color", prop.Material.Color)
+		prop.Material.Emissive = readWorldRGBA(mat, "emissive", prop.Material.Emissive)
+		prop.Material.Roughness = readWorldFloat(mat, "roughness", 0.5)
+		prop.Material.Metalness = readWorldFloat(mat, "metalness", 0)
+		prop.Material.Glow = readWorldFloat(mat, "glow", 0)
+		prop.Material.Opacity = readWorldFloat(mat, "opacity", 1.0)
+		if ps, ok := mat.Fields["pattern"].(string); ok {
+			prop.Material.Pattern = parsePatternByte(ps)
+		}
+		if tv, ok := mat.Fields["texture"].(float64); ok && tv > 0 {
+			prop.Material.Texture = uint32(tv)
+		}
+	}
+	return prop, prop.MeshKind > 0
+}
+
+func readWorldLights(lv *SequenceValue) []desktop.Mesh3DLight {
+	if lv == nil {
+		return nil
+	}
+	var lights []desktop.Mesh3DLight
+	lv.ForEach(func(_ int, item Value) bool {
+		lr, ok := item.(*RecordValue)
+		if !ok || lr == nil {
+			return true
+		}
+		c := readWorldRGBA(lr, "color", desktop.RGBA{R: 255, G: 255, B: 255, A: 255})
+		lights = append(lights, desktop.Mesh3DLight{
+			Pos:       readWorldVec3(lr, "position"),
+			R:         float64(c.R) / 255.0,
+			G:         float64(c.G) / 255.0,
+			B:         float64(c.B) / 255.0,
+			Intensity: readWorldFloat(lr, "intensity", 1.0),
+		})
+		return true
+	})
+	return lights
+}
+
+func readWorld3D(worldRec *RecordValue) *desktop.World3D {
+	if worldRec == nil {
+		return nil
+	}
+	w := &desktop.World3D{
+		Cam: desktop.Camera3D{FOVDeg: 70},
+		Sun: desktop.Sun3D{
+			Dir:       desktop.Vec3{X: -0.45, Y: -0.80, Z: -0.35},
+			Color:     desktop.RGBA{R: 255, G: 247, B: 237, A: 255},
+			Intensity: 1.4,
+			Shadows:   1,
+		},
+		Env: desktop.Environment3D{
+			Sky:      desktop.RGBA{R: 15, G: 23, B: 42, A: 255},
+			Horizon:  desktop.RGBA{R: 30, G: 41, B: 59, A: 255},
+			Ambient:  0.25,
+			Fog:      0.02,
+			Bloom:    0.35,
+			Exposure: 1.0,
+			Tonemap:  1,
+		},
+	}
+	if camRec, ok := worldRec.Fields["camera"].(*RecordValue); ok && camRec != nil {
+		w.Cam.Pos = readWorldVec3(camRec, "position")
+		w.Cam.Yaw = readWorldFloat(camRec, "yaw", 0)
+		w.Cam.Pitch = readWorldFloat(camRec, "pitch", 0)
+		w.Cam.Roll = readWorldFloat(camRec, "roll", 0)
+		w.Cam.FOVDeg = readWorldFloat(camRec, "fov", 70)
+	}
+	if sunRec, ok := worldRec.Fields["sun"].(*RecordValue); ok && sunRec != nil {
+		w.Sun.Dir = readWorldVec3(sunRec, "direction")
+		w.Sun.Color = readWorldRGBA(sunRec, "color", w.Sun.Color)
+		w.Sun.Intensity = readWorldFloat(sunRec, "intensity", 1.4)
+		if sh, ok := sunRec.Fields["shadows"].(string); ok && sh == "none" {
+			w.Sun.Shadows = 0
+		}
+	}
+	if envRec, ok := worldRec.Fields["environment"].(*RecordValue); ok && envRec != nil {
+		w.Env.Sky = readWorldRGBA(envRec, "sky", w.Env.Sky)
+		w.Env.Horizon = readWorldRGBA(envRec, "horizon", w.Env.Horizon)
+		w.Env.Ambient = readWorldFloat(envRec, "ambient", 0.25)
+		w.Env.Fog = readWorldFloat(envRec, "fog", 0.02)
+		w.Env.Bloom = readWorldFloat(envRec, "bloom", 0.35)
+		w.Env.Exposure = readWorldFloat(envRec, "exposure", 1.0)
+		if tm, ok := envRec.Fields["tonemap"].(string); ok && tm == "neutral" {
+			w.Env.Tonemap = 0
+		}
+	}
+	if propsSeq, ok := worldRec.Fields["props"].(*SequenceValue); ok && propsSeq != nil {
+		propsSeq.ForEach(func(_ int, item Value) bool {
+			if pr, ok := item.(*RecordValue); ok {
+				if prop, keep := readWorldProp(pr); keep {
+					w.Props = append(w.Props, prop)
+				}
+			}
+			return true
+		})
+	}
+	if lv, ok := worldRec.Fields["lights"].(*SequenceValue); ok {
+		w.Lights = readWorldLights(lv)
+	}
+	return w
+}
+
+func (ev *Evaluator) execScreenRender(args []Value, line, col int) error {
+	winRec, ok1 := args[0].(*RecordValue)
+	worldRec, ok2 := args[1].(*RecordValue)
+	if !ok1 || !ok2 {
+		return newError("RuntimeError", line, col, ev.source, "screen_render expects (Screen, World3D) records", "")
+	}
+	if ev.headlessScreen && ev.rt.runDebug == nil {
+		return nil
+	}
+	if !ev.headlessScreen && ev.rt.runDebug == nil {
+		ev.rt.screenMu.Lock()
+		if !ev.rt.hasPendingScene {
+			ev.rt.pendingScene = screenScene{Background: "#0a0e18"}
+			ev.rt.hasPendingScene = true
+		}
+		ev.rt.pendingScene.World3D = readWorld3D(worldRec)
+		if ev.rt.activeScreen == nil {
+			ev.rt.activeScreen = startScreenSession(parseScreenConfig(winRec), ev.rt.screenEvents)
+		}
+		ev.rt.screenMu.Unlock()
+	}
+	return nil
+}

@@ -189,6 +189,8 @@ func (wc *wasmCompiler) emitScreenModuleCall(c *wasmCodeBuf, ex *CallExpr) (bool
 		return true, wc.emitScreenBlitCall(c, ex)
 	case "raster":
 		return true, wc.emitScreenRasterCall(c, ex)
+	case "render":
+		return true, wc.emitScreenRenderCall(c, ex)
 	case "draw":
 		if len(ex.Args) >= 1 {
 			if err := wc.emitEnsureScreenOpened(c, ex.Args[0]); err != nil {
@@ -211,6 +213,9 @@ func (wc *wasmCompiler) emitScreenModuleCall(c *wasmCodeBuf, ex *CallExpr) (bool
 		return true, nil
 	case "aim", "project":
 		return true, wc.emitScreenCameraCall(c, ex)
+	case "box", "sphere", "cylinder", "capsule":
+		wc.emitScreenPrimitiveCall(c, ex)
+		return true, nil
 	}
 	return false, nil
 }

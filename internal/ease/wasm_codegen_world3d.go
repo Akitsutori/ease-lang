@@ -1,0 +1,404 @@
+package ease
+
+func (wc *wasmCompiler) emitScreenPrimitiveCall(c *wasmCodeBuf, ex *CallExpr) {
+	meshLay := wc.records["screen.Mesh3D"]
+	ptLay := wc.records["screen.Point3D"]
+	if meshLay == nil || ptLay == nil {
+		c.i32Const(0)
+		return
+	}
+	sx := wc.allocLocal(wasmF64)
+	sy := wc.allocLocal(wasmF64)
+	sz := wc.allocLocal(wasmF64)
+	switch ex.Callee {
+	case "box":
+		if len(ex.Args) >= 3 {
+			_ = wc.emitExpr(c, ex.Args[0], wasmTypeInfo{kind: wkNum})
+			c.localSet(sx)
+			_ = wc.emitExpr(c, ex.Args[1], wasmTypeInfo{kind: wkNum})
+			c.localSet(sy)
+			_ = wc.emitExpr(c, ex.Args[2], wasmTypeInfo{kind: wkNum})
+			c.localSet(sz)
+		}
+	case "sphere":
+		if len(ex.Args) >= 1 {
+			_ = wc.emitExpr(c, ex.Args[0], wasmTypeInfo{kind: wkNum})
+			c.localTee(sx)
+			c.localTee(sy)
+			c.localSet(sz)
+		}
+	case "cylinder", "capsule":
+		if len(ex.Args) >= 2 {
+			_ = wc.emitExpr(c, ex.Args[0], wasmTypeInfo{kind: wkNum})
+			c.localTee(sx)
+			c.localSet(sz)
+			_ = wc.emitExpr(c, ex.Args[1], wasmTypeInfo{kind: wkNum})
+			c.localSet(sy)
+		}
+	}
+	ptPtr := wc.allocLocal(wasmI32)
+	c.i32Const(int32(ptLay.size))
+	c.call(wc.rt.fnAlloc)
+	c.localSet(ptPtr)
+	c.localGet(ptPtr)
+	c.localGet(sx)
+	c.memOp(opF64Store, 3, ptLay.byName["x"].offset)
+	c.localGet(ptPtr)
+	c.localGet(sy)
+	c.memOp(opF64Store, 3, ptLay.byName["y"].offset)
+	c.localGet(ptPtr)
+	c.localGet(sz)
+	c.memOp(opF64Store, 3, ptLay.byName["z"].offset)
+
+	meshPtr := wc.allocLocal(wasmI32)
+	c.i32Const(int32(meshLay.size))
+	c.call(wc.rt.fnAlloc)
+	c.localSet(meshPtr)
+	// kind (i64 packed text)
+	kindStr := wc.mod.internString(ex.Callee)
+	c.localGet(meshPtr)
+	c.i64Const(int64(kindStr))
+	c.memOp(opI64Store, 3, meshLay.byName["kind"].offset)
+	// size (Point3D ptr)
+	c.localGet(meshPtr)
+	c.localGet(ptPtr)
+	c.memOp(opI32Store, 2, meshLay.byName["size"].offset)
+	// triangles & lights left as 0 (empty list ptr)
+	c.localGet(meshPtr)
+}
+
+func (wc *wasmCompiler) emitScreenRenderCall(c *wasmCodeBuf, ex *CallExpr) error {
+	if len(ex.Args) >= 1 {
+		if err := wc.emitEnsureScreenOpened(c, ex.Args[0]); err != nil {
+			return err
+		}
+	}
+	if len(ex.Args) < 2 {
+		return nil
+	}
+	if err := wc.emitExpr(c, ex.Args[1], wasmTypeInfo{kind: wkRec, name: "screen.World3D"}); err != nil {
+		return err
+	}
+	c.call(wc.rt.fnRenderWorld)
+	return nil
+}
+
+func (wc *wasmCompiler) emitStoreMeshKindU8(c *wasmCodeBuf, dstBuf, dstOff, meshPtr, kindOff uint32) {
+	// 1=box, 2=sphere, 3=cylinder, 4=capsule, 0=custom
+	cases := []struct {
+		name string
+		code int32
+	}{
+		{"box", 1}, {"sphere", 2}, {"cylinder", 3}, {"capsule", 4},
+	}
+	c.localGet(dstBuf)
+	for _, cs := range cases {
+		lit := wc.mod.internString(cs.name)
+		c.localGet(meshPtr)
+		c.memOp(opI64Load, 3, kindOff)
+		c.i64Const(int64(lit))
+		c.call(wc.rt.fnStrEq)
+		c.ifOp(wasmI32)
+		c.i32Const(cs.code)
+		c.op(opElse)
+	}
+	c.i32Const(0)
+	for range cases {
+		c.op(opEnd)
+	}
+	c.memOp(opI32Store8, 0, dstOff)
+}
+
+func (wc *wasmCompiler) emitStorePatternU8(c *wasmCodeBuf, dstBuf, dstOff, matPtr, patOff uint32) {
+	// 0=solid, 1=grid, 2=checker, 3=noise
+	cases := []struct {
+		name string
+		code int32
+	}{
+		{"grid", 1}, {"checker", 2}, {"noise", 3},
+	}
+	c.localGet(dstBuf)
+	for _, cs := range cases {
+		lit := wc.mod.internString(cs.name)
+		c.localGet(matPtr)
+		c.memOp(opI64Load, 3, patOff)
+		c.i64Const(int64(lit))
+		c.call(wc.rt.fnStrEq)
+		c.ifOp(wasmI32)
+		c.i32Const(cs.code)
+		c.op(opElse)
+	}
+	c.i32Const(0)
+	for range cases {
+		c.op(opEnd)
+	}
+	c.memOp(opI32Store8, 0, dstOff)
+}
+
+func (wc *wasmCompiler) emitStoreStrFlagU8(c *wasmCodeBuf, dstBuf, dstOff, recPtr, fieldOff uint32, trueLit string) {
+	lit := wc.mod.internString(trueLit)
+	c.localGet(dstBuf)
+	c.localGet(recPtr)
+	c.memOp(opI64Load, 3, fieldOff)
+	c.i64Const(int64(lit))
+	c.call(wc.rt.fnStrEq)
+	c.memOp(opI32Store8, 0, dstOff)
+}
+
+func (wc *wasmCompiler) emitRenderWorldHelper() {
+	// Packs `screen.World3D` (param 0: i32) into compact binary buffer for env.render_world:
+	//   Header (100 B): camPos(3xf32), yaw/pitch/roll/fov(4xf32), sunDir(3xf32),
+	//     sunColPtr/Len(2xu32), sunIntensity(f32), sunShadows(u8+3pad),
+	//     skyPtr/Len(2xu32), horizonPtr/Len(2xu32), ambient/fog/bloom/exposure(4xf32),
+	//     tonemap(u8+3pad), propCount(u32), lightCount(u32)
+	//   Props (propCount x 92 B):
+	//     meshKind(u8+3pad), meshSize(3xf32), pos(3xf32), rot(3xf32), scale(3xf32),
+	//     colorPtr/Len(2xu32), emissivePtr/Len(2xu32), roughness/metalness/glow/opacity(4xf32),
+	//     pattern(u8+3pad), texture(u32)
+	//   Lights (lightCount x 24 B): pos(3xf32), intensity(f32), colorPtr/Len(2xu32)
+	worldLay := wc.records["screen.World3D"]
+	camLay := wc.records["screen.Camera3D"]
+	sunLay := wc.records["screen.Sun3D"]
+	envLay := wc.records["screen.Environment3D"]
+	propLay := wc.records["screen.Prop3D"]
+	meshLay := wc.records["screen.Mesh3D"]
+	matLay := wc.records["screen.Material3D"]
+	lightLay := wc.records["screen.Light3D"]
+	ptLay := wc.records["screen.Point3D"]
+	if worldLay == nil || camLay == nil || sunLay == nil || envLay == nil ||
+		propLay == nil || meshLay == nil || matLay == nil || lightLay == nil || ptLay == nil {
+		wc.mod.setFuncBody(wc.rt.fnRenderWorld, nil, nil)
+		return
+	}
+
+	var c wasmCodeBuf
+	// locals:
+	// 1=propsList, 2=lightsList, 3=propCount, 4=lightCount, 5=buf, 6=pos,
+	// 7=i, 8=data, 9=item, 10=subPtr, 11=ptPtr
+	locals := []byte{
+		wasmI32, wasmI32, wasmI32, wasmI32, wasmI32, wasmI32,
+		wasmI32, wasmI32, wasmI32, wasmI32, wasmI32,
+	}
+
+	c.globalGet(wc.rt.heapPtrGlobal)
+	c.globalSet(wc.rt.frameMarkGlobal)
+
+	// Load propsList (1) and propCount (3)
+	c.localGet(0)
+	c.memOp(opI32Load, 2, worldLay.byName["props"].offset)
+	c.localTee(1)
+	c.ifOp(wasmI32)
+	c.localGet(1)
+	c.memOp(opI32Load, 2, 4)
+	c.op(opElse)
+	c.i32Const(0)
+	c.op(opEnd)
+	c.localSet(3)
+
+	// Load lightsList (2) and lightCount (4)
+	c.localGet(0)
+	c.memOp(opI32Load, 2, worldLay.byName["lights"].offset)
+	c.localTee(2)
+	c.ifOp(wasmI32)
+	c.localGet(2)
+	c.memOp(opI32Load, 2, 4)
+	c.op(opElse)
+	c.i32Const(0)
+	c.op(opEnd)
+	c.localSet(4)
+
+	// buf = alloc(100 + propCount*92 + lightCount*24)
+	c.i32Const(100)
+	c.localGet(3)
+	c.i32Const(92)
+	c.op(opI32Mul)
+	c.op(opI32Add)
+	c.localGet(4)
+	c.i32Const(24)
+	c.op(opI32Mul)
+	c.op(opI32Add)
+	c.call(wc.rt.fnAlloc)
+	c.localSet(5)
+
+	// Camera header @0..27
+	c.localGet(0)
+	c.memOp(opI32Load, 2, worldLay.byName["camera"].offset)
+	c.localSet(10)
+	c.localGet(10)
+	c.memOp(opI32Load, 2, camLay.byName["position"].offset)
+	c.localSet(11)
+	emitStorePoint3DF32(&c, 5, 0, ptLay)
+	emitStoreRecF64AsF32(&c, 5, 12, 10, camLay.byName["yaw"].offset)
+	emitStoreRecF64AsF32(&c, 5, 16, 10, camLay.byName["pitch"].offset)
+	emitStoreRecF64AsF32(&c, 5, 20, 10, camLay.byName["roll"].offset)
+	emitStoreRecF64AsF32(&c, 5, 24, 10, camLay.byName["fov"].offset)
+
+	// Sun header @28..55
+	c.localGet(0)
+	c.memOp(opI32Load, 2, worldLay.byName["sun"].offset)
+	c.localSet(10)
+	c.localGet(10)
+	c.memOp(opI32Load, 2, sunLay.byName["direction"].offset)
+	c.localSet(11)
+	emitStorePoint3DF32(&c, 5, 28, ptLay)
+	emitStorePackedTextRef(&c, 5, 40, 10, sunLay.byName["color"].offset)
+	emitStoreRecF64AsF32(&c, 5, 48, 10, sunLay.byName["intensity"].offset)
+	wc.emitStoreStrFlagU8(&c, 5, 52, 10, sunLay.byName["shadows"].offset, "soft")
+
+	// Environment header @56..91
+	c.localGet(0)
+	c.memOp(opI32Load, 2, worldLay.byName["environment"].offset)
+	c.localSet(10)
+	emitStorePackedTextRef(&c, 5, 56, 10, envLay.byName["sky"].offset)
+	emitStorePackedTextRef(&c, 5, 64, 10, envLay.byName["horizon"].offset)
+	emitStoreRecF64AsF32(&c, 5, 72, 10, envLay.byName["ambient"].offset)
+	emitStoreRecF64AsF32(&c, 5, 76, 10, envLay.byName["fog"].offset)
+	emitStoreRecF64AsF32(&c, 5, 80, 10, envLay.byName["bloom"].offset)
+	emitStoreRecF64AsF32(&c, 5, 84, 10, envLay.byName["exposure"].offset)
+	wc.emitStoreStrFlagU8(&c, 5, 88, 10, envLay.byName["tonemap"].offset, "aces")
+
+	// Counts @92, @96
+	c.localGet(5)
+	c.localGet(3)
+	c.memOp(opI32Store, 2, 92)
+	c.localGet(5)
+	c.localGet(4)
+	c.memOp(opI32Store, 2, 96)
+
+	// pos = buf + 100
+	c.localGet(5)
+	c.i32Const(100)
+	c.op(opI32Add)
+	c.localSet(6)
+
+	// Serialize props
+	c.localGet(3)
+	c.i32Const(0)
+	c.op(opI32GtS)
+	c.ifOp(wasmBlockVoid)
+	c.localGet(1)
+	c.memOp(opI32Load, 2, 0)
+	c.localSet(8)
+	c.i32Const(0)
+	c.localSet(7)
+	c.block()
+	c.loop()
+	c.localGet(7)
+	c.localGet(3)
+	c.op(opI32GeS)
+	c.brIf()
+
+	c.localGet(8)
+	c.localGet(7)
+	c.i32Const(8)
+	c.op(opI32Mul)
+	c.op(opI32Add)
+	c.memOp(opI32Load, 2, 0)
+	c.localSet(9)
+
+	// mesh (subPtr = 10)
+	c.localGet(9)
+	c.memOp(opI32Load, 2, propLay.byName["mesh"].offset)
+	c.localSet(10)
+	wc.emitStoreMeshKindU8(&c, 6, 0, 10, meshLay.byName["kind"].offset)
+	c.localGet(10)
+	c.memOp(opI32Load, 2, meshLay.byName["size"].offset)
+	c.localSet(11)
+	emitStorePoint3DF32(&c, 6, 4, ptLay)
+
+	// pos, rot, scale
+	c.localGet(9)
+	c.memOp(opI32Load, 2, propLay.byName["position"].offset)
+	c.localSet(11)
+	emitStorePoint3DF32(&c, 6, 16, ptLay)
+	c.localGet(9)
+	c.memOp(opI32Load, 2, propLay.byName["rotation"].offset)
+	c.localSet(11)
+	emitStorePoint3DF32(&c, 6, 28, ptLay)
+	c.localGet(9)
+	c.memOp(opI32Load, 2, propLay.byName["scale"].offset)
+	c.localSet(11)
+	emitStorePoint3DF32(&c, 6, 40, ptLay)
+
+	// material (subPtr = 10)
+	c.localGet(9)
+	c.memOp(opI32Load, 2, propLay.byName["material"].offset)
+	c.localSet(10)
+	emitStorePackedTextRef(&c, 6, 52, 10, matLay.byName["color"].offset)
+	emitStorePackedTextRef(&c, 6, 60, 10, matLay.byName["emissive"].offset)
+	emitStoreRecF64AsF32(&c, 6, 68, 10, matLay.byName["roughness"].offset)
+	emitStoreRecF64AsF32(&c, 6, 72, 10, matLay.byName["metalness"].offset)
+	emitStoreRecF64AsF32(&c, 6, 76, 10, matLay.byName["glow"].offset)
+	emitStoreRecF64AsF32(&c, 6, 80, 10, matLay.byName["opacity"].offset)
+	wc.emitStorePatternU8(&c, 6, 84, 10, matLay.byName["pattern"].offset)
+	c.localGet(6)
+	c.localGet(10)
+	c.memOp(opF64Load, 3, matLay.byName["texture"].offset)
+	c.op(opI32TruncF64S)
+	c.memOp(opI32Store, 2, 88)
+
+	emitAdvancePos(&c, 6, 92)
+	c.localGet(7)
+	c.i32Const(1)
+	c.op(opI32Add)
+	c.localSet(7)
+	c.br(0)
+	c.op(opEnd)
+	c.op(opEnd)
+	c.op(opEnd)
+
+	// Serialize lights
+	c.localGet(4)
+	c.i32Const(0)
+	c.op(opI32GtS)
+	c.ifOp(wasmBlockVoid)
+	c.localGet(2)
+	c.memOp(opI32Load, 2, 0)
+	c.localSet(8)
+	c.i32Const(0)
+	c.localSet(7)
+	c.block()
+	c.loop()
+	c.localGet(7)
+	c.localGet(4)
+	c.op(opI32GeS)
+	c.brIf()
+
+	c.localGet(8)
+	c.localGet(7)
+	c.i32Const(8)
+	c.op(opI32Mul)
+	c.op(opI32Add)
+	c.memOp(opI32Load, 2, 0)
+	c.localSet(9)
+
+	c.localGet(9)
+	c.memOp(opI32Load, 2, lightLay.byName["position"].offset)
+	c.localSet(11)
+	emitStorePoint3DF32(&c, 6, 0, ptLay)
+	emitStoreRecF64AsF32(&c, 6, 12, 9, lightLay.byName["intensity"].offset)
+	emitStorePackedTextRef(&c, 6, 16, 9, lightLay.byName["color"].offset)
+	emitAdvancePos(&c, 6, 24)
+
+	c.localGet(7)
+	c.i32Const(1)
+	c.op(opI32Add)
+	c.localSet(7)
+	c.br(0)
+	c.op(opEnd)
+	c.op(opEnd)
+	c.op(opEnd)
+
+	// Call env.render_world(buf, pos - buf)
+	c.localGet(5)
+	c.localGet(6)
+	c.localGet(5)
+	c.op(opI32Sub)
+	c.call(wc.rt.impRenderWorld)
+
+	// Reclaim temporary buffer immediately
+	c.globalGet(wc.rt.frameMarkGlobal)
+	c.globalSet(wc.rt.heapPtrGlobal)
+
+	wc.mod.setFuncBody(wc.rt.fnRenderWorld, locals, c.b)
+}

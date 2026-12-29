@@ -260,6 +260,89 @@ func jitReadBlend(buf []byte, off int) (float64, bool) {
 	return jitReadF32(buf, off), buf[off+4] == 1
 }
 
+func (s *wasmJITState) hostRenderWorld(_ context.Context, mod api.Module, ptr, length uint32) {
+	if s.gl == nil || length < 100 {
+		return
+	}
+	buf, ok := mod.Memory().Read(ptr, length)
+	if !ok || len(buf) < 100 {
+		return
+	}
+	propCount := int(jitReadU32(buf, 92))
+	lightCount := int(jitReadU32(buf, 96))
+	need := 100 + propCount*92 + lightCount*24
+	if len(buf) < need {
+		return
+	}
+	fov := jitReadF32(buf, 24)
+	if fov <= 1 || fov >= 179 {
+		fov = 70
+	}
+	w := &desktop.World3D{
+		Cam: desktop.Camera3D{
+			Pos:    desktop.Vec3{X: jitReadF32(buf, 0), Y: jitReadF32(buf, 4), Z: jitReadF32(buf, 8)},
+			Yaw:    jitReadF32(buf, 12),
+			Pitch:  jitReadF32(buf, 16),
+			Roll:   jitReadF32(buf, 20),
+			FOVDeg: fov,
+		},
+		Sun: desktop.Sun3D{
+			Dir:       desktop.Vec3{X: jitReadF32(buf, 28), Y: jitReadF32(buf, 32), Z: jitReadF32(buf, 36)},
+			Color:     toDesktopRGBA(parseColor(jitReadStr(mod, jitReadU32(buf, 40), jitReadU32(buf, 44)))),
+			Intensity: jitReadF32(buf, 48),
+			Shadows:   buf[52],
+		},
+		Env: desktop.Environment3D{
+			Sky:      toDesktopRGBA(parseColor(jitReadStr(mod, jitReadU32(buf, 56), jitReadU32(buf, 60)))),
+			Horizon:  toDesktopRGBA(parseColor(jitReadStr(mod, jitReadU32(buf, 64), jitReadU32(buf, 68)))),
+			Ambient:  jitReadF32(buf, 72),
+			Fog:      jitReadF32(buf, 76),
+			Bloom:    jitReadF32(buf, 80),
+			Exposure: jitReadF32(buf, 84),
+			Tonemap:  buf[88],
+		},
+		Props:  make([]desktop.Prop3D, 0, propCount),
+		Lights: make([]desktop.Mesh3DLight, 0, lightCount),
+	}
+	off := 100
+	for range propCount {
+		kind := buf[off]
+		if kind > 0 {
+			w.Props = append(w.Props, desktop.Prop3D{
+				MeshKind: kind,
+				MeshSize: desktop.Vec3{X: jitReadF32(buf, off+4), Y: jitReadF32(buf, off+8), Z: jitReadF32(buf, off+12)},
+				Pos:      desktop.Vec3{X: jitReadF32(buf, off+16), Y: jitReadF32(buf, off+20), Z: jitReadF32(buf, off+24)},
+				Rot:      desktop.Vec3{X: jitReadF32(buf, off+28), Y: jitReadF32(buf, off+32), Z: jitReadF32(buf, off+36)},
+				Scale:    desktop.Vec3{X: jitReadF32(buf, off+40), Y: jitReadF32(buf, off+44), Z: jitReadF32(buf, off+48)},
+				Material: desktop.Material3D{
+					Color:     toDesktopRGBA(parseColor(jitReadStr(mod, jitReadU32(buf, off+52), jitReadU32(buf, off+56)))),
+					Emissive:  toDesktopRGBA(parseColor(jitReadStr(mod, jitReadU32(buf, off+60), jitReadU32(buf, off+64)))),
+					Roughness: jitReadF32(buf, off+68),
+					Metalness: jitReadF32(buf, off+72),
+					Glow:      jitReadF32(buf, off+76),
+					Opacity:   jitReadF32(buf, off+80),
+					Pattern:   buf[off+84],
+					Texture:   jitReadU32(buf, off+88),
+				},
+			})
+		}
+		off += 92
+	}
+	for range lightCount {
+		c := parseColor(jitReadStr(mod, jitReadU32(buf, off+16), jitReadU32(buf, off+20)))
+		w.Lights = append(w.Lights, desktop.Mesh3DLight{
+			Pos:       desktop.Vec3{X: jitReadF32(buf, off), Y: jitReadF32(buf, off+4), Z: jitReadF32(buf, off+8)},
+			R:         float64(c.R) / 255.0,
+			G:         float64(c.G) / 255.0,
+			B:         float64(c.B) / 255.0,
+			Intensity: jitReadF32(buf, off+12),
+		})
+		off += 24
+	}
+	s.gl.RenderWorld(w)
+	s.dirty = true
+}
+
 func (s *wasmJITState) enqueueShapeOp(mod api.Module, buf []byte, off int) int {
 	if off >= len(buf) {
 		return len(buf)
@@ -588,6 +671,7 @@ func (s *wasmJITState) registerEnv(rt wazero.Runtime) error {
 		NewFunctionBuilder().WithFunc(s.hostDrawShape).Export("draw_shape").
 		NewFunctionBuilder().WithFunc(s.hostBlitGrid).Export("blit_grid").
 		NewFunctionBuilder().WithFunc(s.hostRasterMesh).Export("raster_mesh").
+		NewFunctionBuilder().WithFunc(s.hostRenderWorld).Export("render_world").
 		NewFunctionBuilder().WithFunc(s.hostPollEvent).Export("poll_event").
 		NewFunctionBuilder().WithFunc(s.hostPollKeys).Export("poll_keys").
 		NewFunctionBuilder().WithFunc(func(lo, hi int64) int64 {

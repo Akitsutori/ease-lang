@@ -20,6 +20,7 @@ type wasmRuntime struct {
 	impDrawShape    uint32
 	impBlitGrid     uint32
 	impRasterMesh   uint32
+	impRenderWorld  uint32
 	impPollEvent    uint32
 	impPollKeys     uint32
 	impRandomInt    uint32
@@ -143,6 +144,7 @@ type wasmRuntime struct {
 	fnMatchDomainPattern uint32
 	fnPresentScene       uint32
 	fnRasterMesh         uint32
+	fnRenderWorld        uint32
 	fnCamTrig            uint32
 }
 
@@ -158,6 +160,7 @@ func newWasmRuntime(mod *wasmModule, allowHostCLI bool) *wasmRuntime {
 	rt.impDrawShape = mod.addImportFunc("draw_shape", []byte{wasmI32, wasmI32}, nil)
 	rt.impBlitGrid = mod.addImportFunc("blit_grid", []byte{wasmI32, wasmI32, wasmI32}, nil)
 	rt.impRasterMesh = mod.addImportFunc("raster_mesh", []byte{wasmI32, wasmI32}, nil)
+	rt.impRenderWorld = mod.addImportFunc("render_world", []byte{wasmI32, wasmI32}, nil)
 	rt.impPollEvent = mod.addImportFunc("poll_event", []byte{wasmI32}, []byte{wasmI32})
 	rt.impPollKeys = mod.addImportFunc("poll_keys", []byte{wasmI32, wasmI32}, []byte{wasmI32})
 	rt.impRandomInt = mod.addImportFunc("random_int", []byte{wasmI64, wasmI64}, []byte{wasmI64})
@@ -286,6 +289,7 @@ func newWasmRuntime(mod *wasmModule, allowHostCLI bool) *wasmRuntime {
 	rt.fnMatchDomainPattern = mod.reserveFunc([]byte{wasmI64, wasmI32}, []byte{wasmI32})
 	rt.fnPresentScene = mod.reserveFunc([]byte{wasmI32}, nil)
 	rt.fnRasterMesh = mod.reserveFunc([]byte{wasmI32, wasmI32}, nil)
+	rt.fnRenderWorld = mod.reserveFunc([]byte{wasmI32}, nil)
 	rt.fnCamTrig = mod.reserveFunc([]byte{wasmF64, wasmI32}, []byte{wasmF64})
 
 	// Export ease_alloc, ease_list_new, and memory

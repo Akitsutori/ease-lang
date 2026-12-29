@@ -29,6 +29,9 @@ func (g *GLRenderer) BlitRGBA(_ []byte, _, _ int) {}
 // RasterTriangles is a no-op on non-Windows platforms.
 func (g *GLRenderer) RasterTriangles(_ []Mesh3DTri, _ []Mesh3DLight, _ Camera3D) {}
 
+// RenderWorld is a no-op on non-Windows platforms.
+func (g *GLRenderer) RenderWorld(_ *World3D) {}
+
 // SetOverlayVerts is a no-op on non-Windows platforms.
 func (g *GLRenderer) SetOverlayVerts(_ []float32) {}
 

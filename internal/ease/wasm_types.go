@@ -303,7 +303,7 @@ func (wc *wasmCompiler) inferModuleCallTypeWithEnv(ex *CallExpr, env map[string]
 	switch wc.resolveStdModuleName(ex.Module) {
 	case "screen":
 		switch ex.Callee {
-		case "open", "clear", "draw", "blit", "raster":
+		case "open", "clear", "draw", "blit", "raster", "render":
 			return wasmTypeInfo{kind: wkVoid}
 		case "present", "show":
 			return wasmTypeInfo{kind: wkRec, name: "screen.FrameState"}
@@ -311,6 +311,8 @@ func (wc *wasmCompiler) inferModuleCallTypeWithEnv(ex *CallExpr, env map[string]
 			return wasmTypeInfo{kind: wkRec, name: "screen.Point3D"}
 		case "project":
 			return wasmTypeInfo{kind: wkRec, name: "screen.Point2D"}
+		case "box", "sphere", "cylinder", "capsule":
+			return wasmTypeInfo{kind: wkRec, name: "screen.Mesh3D"}
 		}
 	case "synth":
 		if ex.Callee == "play" || ex.Callee == "stop" {

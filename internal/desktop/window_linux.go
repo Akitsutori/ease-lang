@@ -724,6 +724,16 @@ func (g *GLRenderer) RasterTriangles(tris []Mesh3DTri, lights []Mesh3DLight, cam
 	}
 }
 
+// RenderWorld renders a declarative World3D scene when the GPU renderer is active.
+func (g *GLRenderer) RenderWorld(w *World3D) {
+	if g == nil || w == nil {
+		return
+	}
+	if g.gpu != nil {
+		g.gpu.RenderWorld(w)
+	}
+}
+
 // SetOverlayVerts stores 2D colored triangle vertices to composite during FlushAndSwap.
 func (g *GLRenderer) SetOverlayVerts(verts []float32) {
 	if g == nil {

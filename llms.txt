@@ -9,9 +9,9 @@ TRAP GUARDS
 ✗ `to f x` reassigning `x`  ✓ copy `cur = x` first
 ✗ `raw as number as text`  ✓ two lines
 
-`{ }` interpolation/match only; NO `{ }` blocks/JSON. `:` `<mod>:<fn>` & match widths. `.` fields, `<mod>.<Type>/<const>`, `it.*`, decimals. `|` closed unions. `->` returns, `-> end`/`stop`, 1-line `to`/projections, map/match arms. `[ ]` `;` do not exist.
+`{ }` interp/match only; NO `{ }` blocks/JSON. `:` `<mod>:<fn>` & match widths. `.` fields, `<mod>.<Type>/<const>`, `it.*`, decimals. `|` unions. `->` returns, `-> end`/`stop`, 1-line `to`/proj., map/match arms. No `[ ]` `;`.
 
-Top level allows ONLY `import`, `def`, `to`, `test`, `step`, `say`, and void entry calls (`def` before `to`).
+Top level: ONLY `import`, `def`, `to`, `test`, `step`, `say`, void entry calls (`def` before `to`).
 
 ```ease
 import <mod>
@@ -115,15 +115,15 @@ nxt = loop over g -> next_cell g it
 -> res
 ```
 
-Single-line `with` (commas, no `end`; wrap only after `,`). Every record, incl. `screen.*`/`system.command`, is built with `with` (NEVER `<Rec> a b`). Parenthesize `sequence ...` and nested `with` inside `with`:
+Single-line `with` (commas, no `end`; wrap after `,`). Build every record (incl. `screen.*`/`system.command`) with `with` (never `<Rec> a b`); parenthesize `sequence`/`with` values:
 ```ease
 cmd = system.command with program = prog, args = args_list
 r2 = existing with a = 1
 xs2 = update recs [where <cond>] with f = it.f * 2
 ```
-(`with` is record-only; use `update xs pos val` for sequences/grids.)
+(`with` is record-only; use `update xs pos val` for seq/grid.)
 
-Lookups, updates, filter & sort (1-based; NO `xs[1]`, `xs.1`, `first 3 xs`, `first in xs`, `at i in xs`):
+Lookups/filter/sort (1-based; NO `xs[1]`, `xs.1`, `first 3 xs`, `at i in xs`):
 ```ease
 first <xs>
 last <xs>
@@ -133,7 +133,7 @@ update <xs> <pos> <val>
 kept = filter <xs> where <cond>
 ordered = sort <xs> [by <k1>, -<k2>]
 ```
-`filter` re-indexes `it.index` `1..M`. Closed literal unions sort in declaration order (`"urgent"` < `"routine"` < `"low"`), not alphabetical.
+`filter` re-indexes `it.index` `1..M`. Literal unions sort in declaration order, not alpha.
 
 Casts, IO & Conditions:
 ```ease
@@ -147,17 +147,17 @@ system:save out_path rows as csv
 system:save out_path txt as text
 valid_lines = filter lines where it is BoxId
 ```
-Conditions (ONLY in `if`, `where`, `expect`; no `bool`, `true`, `false`, `==`, `!=`, `starts with`; `any`/`none` are NEVER var names): `is`, `is not`, `contains xs x` (fn form), `<`, `<=`, `>`, `>=`, `and`, `or`, `not`, `any <xs> where <cond>`, `none <xs> where <cond>` (short-circuit). Prefix check: `slice s 1 1 is "#"`.
-Precedence: 1 `() . : with first/last/get[or]`; 2 `<fn> (a + b) c`; 3 `as[or], -x`; 4 `* / %` (`/` is float); 5 `+ -` (same-type; mix `"{a}{b}"`); 6 `< <= > >= is is not`; 7 `not, and, or`. Strings: `"..."` escapes `\n \r \t \" \\ \{ \}`; `'...'` raw.
+Conditions (`if`/`where`/`expect`; no `bool`/`true`/`false`/`==`/`!=`/`starts with`; `any`/`none` reserved): `is`, `is not`, `contains xs x`, `< <= > >=`, `and`, `or`, `not`, `any <xs> where <c>`, `none <xs> where <c>`. Prefix: `slice s 1 1 is "#"`.
+Prec: 1 `() . : with first/last/get[or]`; 2 `<fn> (a+b) c`; 3 `as[or], -x`; 4 `* / %` (`/` float); 5 `+ -` (same-type); 6 `< <= > >= is is not`; 7 `not, and, or`. Str: `"..."` `\n \r \t \" \\ \{ \}`; `'...'` raw.
 
-Types: `number`, `text`, `<Def>`, `<mod>.<Def>`, `sequence/set/bag/grid/inbox of <T>`, `map of <V> by <K>` (`sequence of` takes `number`, `text`, or `<Def>`, NEVER `map`). `returns grid of number` (NEVER bare `returns grid`); NO `bag of xs`, `inbox as T`, `to f x as T`. `if x is Variant` narrows; `x is Type` checks type.
+Types: `number`, `text`, `<Def>`, `<mod>.<Def>`, `sequence/set/bag/grid/inbox of <T>`, `map of <V> by <K>` (no `sequence of map`). `returns grid of number` (never bare `grid`); no `bag of xs`, `inbox as T`, `to f x as T`. `if x is Variant` narrows; `x is Type` checks type.
 
-Containers (immutable writes: `<var> = <op> <x> ...`):
-`sequence`: `sequence a, b` or `sequence of <T>`. Read `first`/`last`, `get s i [or fb]`, `slice s a b`, `size`, `count s x`, `sum`, `avg`. Write `append`, `concat`, `update s i v`, `update recs [where c] with f = v`, `sort`. Loop `it`, `it.index`; SIMD `+ - * / %`.
-`set`: `set a, b`, `set of <T>`, `xs as set`. Read `size`, `contains`, `sort s` -> `sequence`. Write `include`, `exclude` (present ONLY), `merge`. Unordered (no `get`/`first`/`append`).
-`bag`: `bag a, b`, `bag of <T>`, `xs as bag`. Read `size`, `count b x`, `contains`, `sum`, `sort b` -> `sequence`. Write `include`, `exclude`, `merge`. Unordered (no `keys`/`append`).
-`map`: `map of <V> by <K>` (empty) or `map of <V> by <K> with ... end`. Read `get m k [or fb]`, `contains`, `size`, `keys m` -> `set`, `m as bag/set` (`sum (m as bag)`). Write `insert m k v` (new ONLY), `update m k v` (existing ONLY), `exclude`, `merge` (disjoint keys), `sort m by -it.value` -> `.key`/`.value` (key order). Loop `it.key`, `it.value`: `loop over m -> ...` yields unordered `bag` (`sort` before `join`; `keys` is `map`-only; no `it.index`, `first m`, `m as sequence`, bare `sort m`).
-`grid`: `grid w h of <T>` (`w`,`h` >= 1; default fill; `with <v>` required for unions/constrained/required types), `grid w h of <T> with ... end`. Convert `xs as grid w h [or fb]`, `g as sequence`. Read `get g x y [or fb]`, `.x`, `.y`, `size`, `count`, `sum`, `avg`. Write `update g x y v`, `loop over`/`swarm over` -> `grid`, `filter` -> `sequence`. Loop `it.x`, `it.y`, `it.value`; SIMD `+ - * / %`. No `json`/`csv`/`sort`.
+Containers (immutable `<var> = <op> ...`):
+`sequence`: `sequence a, b`/`sequence of <T>`. R: `first`/`last`/`get s i [or fb]`/`slice s a b`/`size`/`count`/`sum`/`avg`. W: `append`/`concat`/`update s i v`/`update recs [where c] with f = v`/`sort`. Loop `it`, `it.index`; SIMD `+-*/%`.
+`set`: `set a, b`/`set of <T>`/`xs as set`. R: `size`/`contains`/`sort s`->`sequence`. W: `include`/`exclude` (present only)/`merge`. Unordered.
+`bag`: `bag a, b`/`bag of <T>`/`xs as bag`. R: `size`/`count`/`contains`/`sum`/`sort b`->`sequence`. W: `include`/`exclude`/`merge`. Unordered.
+`map`: `map of <V> by <K> [with ... end]`. R: `get m k [or fb]`/`contains`/`size`/`keys m`->`set`/`m as bag/set`. W: `insert m k v` (new only)/`update m k v` (existing only)/`exclude`/`merge` (disjoint)/`sort m by -it.value`->`.key`/`.value`. Loop `it.key`, `it.value` yields `bag` (`keys` is `map`-only; no `it.index`, `first m`, `m as sequence`, bare `sort m`).
+`grid`: `grid w h of <T> [with ... end]`. Conv: `xs as grid w h [or fb]`, `g as sequence`. R: `get g x y [or fb]`/`.x`/`.y`/`size`/`count`/`sum`/`avg`. W: `update g x y v`, `loop over`/`swarm over`->`grid`, `filter`->`sequence`. Loop `it.x`, `it.y`, `it.value`; SIMD `+-*/%`. No `json`/`csv`/`sort`.
 
 Reserved (FORBIDDEN as var/param/to): Built-ins below + `map, get, first, last, filter, put, close, of, returns, it, for, in, grid`.
 (`def` fields: no `index`; `first`/`last`/`get`/`size`/`map`/`grid` ok.)
@@ -168,7 +168,7 @@ Modules (`<mod>:<fn>`, `<mod>.<Type>`; records use `with`):
 `random`: `roll low high`, `pick seq`, `shuffle seq`.
 `text`: `encoding_kind`, `detect bytes`, `decode bytes enc`, `recover bytes enc marker`, `extract src "{Tag4}"` (pat is text, NEVER a bare def).
 `network`: `http_request` (`method`, `path`, `body`, `headers`), `http_response` (`status`, `headers`, `body`, `error`), `network` (`url`, `timeout`, `encoding`, `headers`; lowercase keys), `request client req` -> `http_response`, `serve_http port inbox` -> port (`as number` to return it), `fetch client path`, `send client path body`, `reply_text`/`reply_html req status body`, `reply_json req status bound_map`, `serve_tcp port inbox` (inbox of `network.tcp_client`: `id`, `remote`, `lines` = inbox of text; `close c.lines` hangs up), `tcp_send conn data`.
-`screen`: `screen.Screen` (`width`, `height`, `title`, `fps`), `screen.Point2D` (`x`, `y`), `screen.Box` (`x`, `y`, `width`, `height`, `color`, `style`), `screen.Circle` (`x`, `y`, `size`, `color`, `style`), `screen.Line` (`start`, `finish` = Point2D; `width`, `color`), `screen.Triangle` (`start`, `middle`, `finish` = Point2D; `color`, `style`), `screen.Label` (`content`, `x`, `y`, `size`, `color`), `screen.Shape`, `screen.Scene` (`background`, `boxes`, `circles`, `lines`, `triangles`, `labels`, `shapes`). `style` (`"solid"|"outline"`) required. Circle/Box/Line/Triangle: optional `alpha` (0..1), `blend` (`"normal"|"add"`). `screen:aim cam` -> Point3D; `screen:project cam win p` -> Point2D (behind: -10000). `screen.Event` (`kind`: `"close"|"key"|"key_down"|"key_up"|"click"|"mouse_down"|"mouse_up"|"move"|"wheel"`, `key`, `x`, `y`), `screen.FrameState` (`status`, `key`, `keys`, `mouse_x`, `mouse_y`, `mouse_down`, `wheel_x`, `wheel_y`), `screen:present win scene` -> `FrameState`.
+`screen`: `screen.Screen` (`width`, `height`, `title`, `fps`), `screen.Point2D` (`x`, `y`), `screen.Box` (`x`, `y`, `width`, `height`, `color`, `style`), `screen.Circle` (`x`, `y`, `size`, `color`, `style`), `screen.Line` (`start`, `finish` = Point2D; `width`, `color`), `screen.Triangle` (`start`, `middle`, `finish` = Point2D; `color`, `style`), `screen.Label` (`content`, `x`, `y`, `size`, `color`), `screen.Shape`, `screen.Scene` (`background`, `boxes`, `circles`, `lines`, `triangles`, `labels`, `shapes`). `style` (`"solid"|"outline"`) req; opt `alpha` (0..1), `blend` (`"normal"|"add"`). 3D: `screen:aim cam`->Point3D, `screen:project cam win p`->Point2D (behind:-10000), `screen:box w h d`/`sphere r`/`cylinder r h`/`capsule r h`->Mesh3D, `screen:render win world` (`World3D`: `camera`, `sun`, `environment`, `props`, `lights`; `Prop3D`: `mesh`, `material`, `position`, `rotation`, `scale`; `Material3D`: `color`, `roughness`, `metalness`, `emissive`, `glow`, `opacity`, `pattern` `"solid"|"grid"|"checker"|"noise"`, `texture`; `Sun3D`/`Environment3D`). `screen.Event` (`kind`: `"close"|"key"|"key_down"|"key_up"|"click"|"mouse_down"|"mouse_up"|"move"|"wheel"`, `key`, `x`, `y`), `screen.FrameState` (`status`, `key`, `keys`, `mouse_x`, `mouse_y`, `mouse_down`, `wheel_x`, `wheel_y`), `screen:present win scene`->`FrameState`.
 `screen:open` is void; close via `close events`; `st.status` is `"open"`/`"closed"` (`st.status as text`).
 ```ease
 win = screen.Screen with width = 320, height = 200, title = "t", fps = 60

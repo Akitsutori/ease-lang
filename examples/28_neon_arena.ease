@@ -1,0 +1,177 @@
+import screen
+import synth
+
+# ==============================================================================
+# Neon Arena 3D — Cached Primitives, PBR-lite Materials & screen:aim/project HUD
+#   ease test examples/28_neon_arena.ease
+#   ease run examples/28_neon_arena.ease
+#   ease build examples/28_neon_arena.ease --target web -o dist_arena
+# ==============================================================================
+
+def Target
+    x      = 0
+    y      = 1.2
+    z      = 10
+    hp     = 100
+    max_hp = 100
+    color  = "#f43f5e"
+end
+
+def ArenaState
+    cam_x = 0
+    cam_y = 1.8
+    cam_z = -8
+    yaw   = 0
+    pitch = 0
+    score = 0
+    targets = sequence of Target
+end
+
+def hit_sfx = synth.melody with notes = (sequence "A5/16", "E6/16"), bpm = 220, wave = "triangle", volume = 40, repeat = "once"
+
+to ray_hits_target origin_x origin_y origin_z dir_x dir_y dir_z t radius returns number
+    dx = t.x - origin_x
+    dy = t.y - origin_y
+    dz = t.z - origin_z
+    proj = dx * dir_x + dy * dir_y + dz * dir_z
+    if proj <= 0 -> 0
+    cx = origin_x + dir_x * proj - t.x
+    cy = origin_y + dir_y * proj - t.y
+    cz = origin_z + dir_z * proj - t.z
+    dist2 = cx * cx + cy * cy + cz * cz
+    if dist2 <= radius * radius -> 1
+    -> 0
+end
+
+to fire_hitscan state returns ArenaState
+    cam = screen.Camera3D with position = (screen.Point3D with x = state.cam_x, y = state.cam_y, z = state.cam_z), yaw = state.yaw, pitch = state.pitch, roll = 0, fov = 70
+    fwd = screen:aim cam
+    gained = 0
+    updated = sequence of Target
+    loop over state.targets
+        hit = ray_hits_target state.cam_x state.cam_y state.cam_z fwd.x fwd.y fwd.z it 1.0
+        if hit is 1 and it.hp > 0
+            gained = gained + 10
+            updated = append updated (Target with x = it.x, y = it.y, z = it.z, hp = it.hp - 25, max_hp = it.max_hp, color = it.color)
+        else
+            updated = append updated it
+        end
+    end
+    if gained > 0
+        synth:play hit_sfx
+    end
+    -> ArenaState with cam_x = state.cam_x, cam_y = state.cam_y, cam_z = state.cam_z, yaw = state.yaw, pitch = state.pitch, score = state.score + gained, targets = updated
+end
+
+to build_initial_arena returns ArenaState
+    ts = sequence of Target with
+        x = -4.5, y = 1.4, z = 8, hp = 100, max_hp = 100, color = "#f43f5e"
+        x = 0, y = 1.4, z = 11, hp = 100, max_hp = 100, color = "#22d3ee"
+        x = 4.5, y = 1.4, z = 8, hp = 100, max_hp = 100, color = "#a78bfa"
+    end
+    -> ArenaState with targets = ts
+end
+
+to build_world state returns screen.World3D
+    cam = screen.Camera3D with position = (screen.Point3D with x = state.cam_x, y = state.cam_y, z = state.cam_z), yaw = state.yaw, pitch = state.pitch, roll = 0, fov = 70
+    floor_mat = screen.Material3D with color = "#0f172a", roughness = 0.35, metalness = 0.25, emissive = "#0891b2", glow = 0.85, pattern = "grid"
+    pillar_mat = screen.Material3D with color = "#475569", roughness = 0.22, metalness = 0.85, pattern = "noise"
+    floor_prop = screen.Prop3D with mesh = (screen:box 36 0.5 36), material = floor_mat, position = (screen.Point3D with x = 0, y = -0.25, z = 6)
+    pillar_l = screen.Prop3D with mesh = (screen:cylinder 0.8 7), material = pillar_mat, position = (screen.Point3D with x = -9, y = 3.5, z = 12)
+    pillar_r = screen.Prop3D with mesh = (screen:cylinder 0.8 7), material = pillar_mat, position = (screen.Point3D with x = 9, y = 3.5, z = 12)
+    orb = screen.Prop3D with mesh = (screen:sphere 1.1), material = (screen.Material3D with color = "#38bdf8", roughness = 0.12, metalness = 0.9, emissive = "#0284c7", glow = 1.1), position = (screen.Point3D with x = 0, y = 5.0, z = 14)
+
+    props = sequence floor_prop, pillar_l, pillar_r, orb
+    loop over state.targets
+        if it.hp > 0
+            t_mat = screen.Material3D with color = it.color, roughness = 0.25, metalness = 0.15, emissive = it.color, glow = 0.95
+            tp = screen.Prop3D with mesh = (screen:capsule 0.6 2.6), material = t_mat, position = (screen.Point3D with x = it.x, y = it.y, z = it.z)
+            props = append props tp
+        end
+    end
+
+    lights = sequence of screen.Light3D with
+        position = (screen.Point3D with x = -6, y = 4, z = 6), color = "#22d3ee", intensity = 4.0
+        position = (screen.Point3D with x = 6, y = 4, z = 6), color = "#f472b6", intensity = 4.0
+    end
+    sun = screen.Sun3D with direction = (screen.Point3D with x = -0.45, y = -0.80, z = -0.35), color = "#fff7ed", intensity = 1.35, shadows = "soft"
+    env = screen.Environment3D with sky = "#090d1f", horizon = "#1e1b4b", ambient = 0.28, fog = 0.025, bloom = 0.4, exposure = 1.05, tonemap = "aces"
+    -> screen.World3D with camera = cam, sun = sun, environment = env, props = props, lights = lights
+end
+
+to draw_hud win state
+    cam = screen.Camera3D with position = (screen.Point3D with x = state.cam_x, y = state.cam_y, z = state.cam_z), yaw = state.yaw, pitch = state.pitch, roll = 0, fov = 70
+    loop over state.targets
+        if it.hp > 0
+            p = screen:project cam win (screen.Point3D with x = it.x, y = it.y + 1.8, z = it.z)
+            if p.x > -5000
+                ratio = it.hp / it.max_hp
+                bg_bar = screen.Box with x = p.x - 24, y = p.y - 4, width = 48, height = 7, color = "#0f172a", style = "solid", alpha = 0.8
+                fg_bar = screen.Box with x = p.x - 23, y = p.y - 3, width = 46 * ratio, height = 5, color = it.color, style = "solid", alpha = 0.95, blend = "add"
+                screen:draw win bg_bar
+                screen:draw win fg_bar
+            end
+        end
+    end
+    cx = win.width * 0.5
+    cy = win.height * 0.5
+    cross_h = screen.Line with start = (screen.Point2D with x = cx - 9, y = cy), finish = (screen.Point2D with x = cx + 9, y = cy), width = 2, color = "#22d3ee", alpha = 0.85, blend = "add"
+    cross_v = screen.Line with start = (screen.Point2D with x = cx, y = cy - 9), finish = (screen.Point2D with x = cx, y = cy + 9), width = 2, color = "#22d3ee", alpha = 0.85, blend = "add"
+    hud = screen.Label with x = 20, y = 18, content = "NEON ARENA 3D   SCORE: {state.score}   [A/D] AIM   [SPACE] FIRE", size = 15, color = "#e2e8f0"
+    screen:draw win cross_h
+    screen:draw win cross_v
+    screen:draw win hud
+end
+
+to run_arena
+    win = screen.Screen with width = 800, height = 600, title = "Ease Neon Arena 3D", fps = 60
+    state = build_initial_arena
+
+    loop
+        w = build_world state
+        screen:clear win "#090d1f"
+        screen:render win w
+        draw_hud win state
+        frame = screen:show win
+        if frame.status is "closed" or contains frame.keys "escape" -> stop
+        if contains frame.keys "left" or contains frame.keys "a"
+            state = ArenaState with cam_x = state.cam_x, cam_y = state.cam_y, cam_z = state.cam_z, yaw = state.yaw - 0.03, pitch = state.pitch, score = state.score, targets = state.targets
+        end
+        if contains frame.keys "right" or contains frame.keys "d"
+            state = ArenaState with cam_x = state.cam_x, cam_y = state.cam_y, cam_z = state.cam_z, yaw = state.yaw + 0.03, pitch = state.pitch, score = state.score, targets = state.targets
+        end
+        if contains frame.keys "space"
+            state = fire_hitscan state
+        end
+    end
+end
+
+test "Neon Arena 3D primitives, hitscan aim, and screen projection"
+    b = screen:box 4 2 6
+    expect b.kind is "box"
+    expect b.size.x is 4
+    expect b.size.y is 2
+    expect b.size.z is 6
+
+    cap = screen:capsule 0.6 2.6
+    expect cap.kind is "capsule"
+    expect cap.size.x is 0.6
+    expect cap.size.y is 2.6
+
+    st0 = build_initial_arena
+    expect size st0.targets is 3
+    w0 = build_world st0
+    expect size w0.props is 7
+
+    t_center = Target with x = 0, y = 1.8, z = 10, hp = 100, max_hp = 100
+    expect ray_hits_target 0 1.8 -8 0 0 1 t_center 1.0 is 1
+    expect ray_hits_target 0 1.8 -8 1 0 0 t_center 1.0 is 0
+
+    win = screen.Screen with width = 800, height = 600, title = "t", fps = 60
+    cam = screen.Camera3D with position = (screen.Point3D with x = 0, y = 0, z = 0), yaw = 0, pitch = 0, roll = 0, fov = 70
+    p = screen:project cam win (screen.Point3D with x = 0, y = 0, z = 12)
+    expect p.x is 400
+    expect p.y is 300
+end
+
+run_arena

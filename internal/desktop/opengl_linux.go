@@ -539,6 +539,8 @@ func (g *linuxGLRenderer) SetOverlayVerts(v []float32) {
 	g.ovVerts = append(g.ovVerts[:0], v...)
 }
 
+func (g *linuxGLRenderer) RenderWorld(_ *World3D) {}
+
 func (g *linuxGLRenderer) SetOverlayAddRuns(runs []OverlayRun) {
 	g.ovAddRuns = append(g.ovAddRuns[:0], runs...)
 }

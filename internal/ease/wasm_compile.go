@@ -357,6 +357,7 @@ func (wc *wasmCompiler) compile() error {
 	wc.rt.emitAllBodies()
 	wc.emitPresentSceneHelper()
 	wc.emitRasterMeshHelper()
+	wc.emitRenderWorldHelper()
 
 	if err := wc.compileFunctions(); err != nil {
 		return err
@@ -383,7 +384,7 @@ func isWasmBuiltinHandledStdFunc(modName, fnName string) bool {
 	case "text":
 		return fnName == "detect" || fnName == "decode" || fnName == "recover" || fnName == "extract"
 	case "screen":
-		return fnName == "open" || fnName == "present" || fnName == "clear" || fnName == "draw" || fnName == "blit" || fnName == "raster" || fnName == "show" || fnName == "aim" || fnName == "project"
+		return fnName == "open" || fnName == "present" || fnName == "clear" || fnName == "draw" || fnName == "blit" || fnName == "raster" || fnName == "render" || fnName == "show" || fnName == "aim" || fnName == "project" || fnName == "box" || fnName == "sphere" || fnName == "cylinder" || fnName == "capsule"
 	case "random":
 		return fnName == "roll" || fnName == "pick" || fnName == "shuffle"
 	case "synth":
@@ -508,10 +509,14 @@ func (wc *wasmCompiler) registerDef(name string, d *DefDecl) {
 		byName: make(map[string]wasmRecordField, len(d.Fields)),
 		decl:   d,
 	}
+	modPrefix := ""
+	if dot := strings.LastIndex(name, "."); dot > 0 {
+		modPrefix = name[:dot+1]
+	}
 	var off uint32
 	for i := range d.Fields {
 		f := &d.Fields[i]
-		ft := wc.inferStaticExprType(f.Default, "")
+		ft := wc.inferStaticExprType(f.Default, modPrefix)
 		switch ft.kind {
 		case wkUnion:
 			if ul := wc.unions[ft.name]; ul != nil && len(ul.variants) > 0 {
@@ -531,9 +536,13 @@ func (wc *wasmCompiler) registerDef(name string, d *DefDecl) {
 				}
 			}
 		case wkVoid:
-			if id, ok := f.Default.(*IdentExpr); ok {
-				if dot := strings.LastIndex(name, "."); dot > 0 {
-					qualU := name[:dot+1] + id.Name
+			baseExpr := f.Default
+			if wx, ok := baseExpr.(*WithExpr); ok {
+				baseExpr = wx.Base
+			}
+			if id, ok := baseExpr.(*IdentExpr); ok {
+				if modPrefix != "" {
+					qualU := modPrefix + id.Name
 					if wc.unions[qualU] != nil {
 						ft = wasmTypeInfo{kind: wkText}
 					} else if wc.records[qualU] != nil {

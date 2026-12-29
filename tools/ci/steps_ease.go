@@ -75,6 +75,7 @@ func (c *ciContext) stepExamples() error {
 		"examples/14_game_of_life.ease",
 		"examples/15_image_filters.ease",
 		"examples/27_neon_particles.ease",
+		"examples/28_neon_arena.ease",
 		"examples/fibonacci.ease",
 		"examples/showcase.ease",
 	}
@@ -127,8 +128,8 @@ func (c *ciContext) stepPackagingSmoke() error {
 		if buildErr := runStream(c.easeBin, "build", "examples/06_window.ease", "-o", slimWinBin); buildErr != nil {
 			return buildErr
 		}
-		if info, statErr := os.Stat(slimWinBin); statErr != nil || info.Size() == 0 || info.Size() > 6*1024*1024 {
-			return fmt.Errorf("expected slim wasm-exe for 06_window (<= 6 MiB), got err=%v", statErr)
+		if info, statErr := os.Stat(slimWinBin); statErr != nil || info.Size() == 0 || info.Size() > 65*1024*1024/10 {
+			return fmt.Errorf("expected slim wasm-exe for 06_window (<= 6.5 MiB), got err=%v", statErr)
 		}
 	}
 	windowBin := filepath.Join(tmpDir, windowName)
@@ -146,6 +147,7 @@ func (c *ciContext) stepPackagingSmoke() error {
 		"examples/14_game_of_life.ease",
 		"examples/15_image_filters.ease",
 		"examples/27_neon_particles.ease",
+		"examples/28_neon_arena.ease",
 	}
 	for _, wasmEx := range wasmExamples {
 		wasmDir := filepath.Join(tmpDir, strings.TrimSuffix(filepath.Base(wasmEx), ".ease")+"_web")

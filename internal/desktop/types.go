@@ -53,6 +53,56 @@ type Camera3D struct {
 	FOVDeg           float64
 }
 
+// Sun3D describes the directional key light in a World3D scene.
+type Sun3D struct {
+	Dir       Vec3
+	Color     RGBA
+	Intensity float64
+	Shadows   uint8
+}
+
+// Environment3D describes sky, horizon, ambient, fog, bloom, exposure, and tonemapping.
+type Environment3D struct {
+	Sky      RGBA
+	Horizon  RGBA
+	Ambient  float64
+	Fog      float64
+	Bloom    float64
+	Exposure float64
+	Tonemap  uint8
+}
+
+// Material3D describes PBR-lite surface properties and optional procedural pattern.
+type Material3D struct {
+	Color     RGBA
+	Emissive  RGBA
+	Roughness float64
+	Metalness float64
+	Glow      float64
+	Opacity   float64
+	Pattern   uint8
+	Texture   uint32
+}
+
+// Prop3D is a single cached-primitive instance inside a World3D scene.
+type Prop3D struct {
+	MeshKind uint8 // 1=box, 2=sphere, 3=cylinder, 4=capsule
+	MeshSize Vec3
+	Pos      Vec3
+	Rot      Vec3
+	Scale    Vec3
+	Material Material3D
+}
+
+// World3D is a complete declarative 3D scene rendered via RenderWorld.
+type World3D struct {
+	Cam    Camera3D
+	Sun    Sun3D
+	Env    Environment3D
+	Props  []Prop3D
+	Lights []Mesh3DLight
+}
+
 // FrameTelemetry captures per-frame GPU draw statistics for runtime verification.
 type FrameTelemetry struct {
 	DrawCalls    int

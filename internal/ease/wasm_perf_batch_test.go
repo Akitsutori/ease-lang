@@ -53,6 +53,7 @@ func runWasmWithWazeroBench(t *testing.T, src string, hostCLI bool, runs int) (m
 		NewFunctionBuilder().WithFunc(func(uint32, uint32) {}).Export("draw_shape").
 		NewFunctionBuilder().WithFunc(func(uint32, uint32, uint32) {}).Export("blit_grid").
 		NewFunctionBuilder().WithFunc(func(uint32, uint32) {}).Export("raster_mesh").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32) {}).Export("render_world").
 		NewFunctionBuilder().WithFunc(func(uint32) uint32 { return 0 }).Export("poll_event").
 		NewFunctionBuilder().WithFunc(func(uint32, uint32) uint32 { return 0 }).Export("poll_keys").
 		NewFunctionBuilder().WithFunc(func(min, max int64) int64 { return (min + max) / 2 }).Export("random_int").
@@ -349,6 +350,7 @@ start
 		NewFunctionBuilder().WithFunc(func(uint32, uint32) {}).Export("draw_shape").
 		NewFunctionBuilder().WithFunc(func(uint32, uint32, uint32) {}).Export("blit_grid").
 		NewFunctionBuilder().WithFunc(func(uint32, uint32) {}).Export("raster_mesh").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32) {}).Export("render_world").
 		NewFunctionBuilder().WithFunc(func(uint32) uint32 { return 0 }).Export("poll_event").
 		NewFunctionBuilder().WithFunc(func(uint32, uint32) uint32 { return 0 }).Export("poll_keys").
 		NewFunctionBuilder().WithFunc(func(min, max int64) int64 { return min }).Export("random_int").

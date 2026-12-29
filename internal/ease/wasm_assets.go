@@ -253,6 +253,200 @@ const wasmHostJS = `(function () {
     return { cam: { x: camX, y: camY, z: camZ, yaw, pitch, roll, fov }, triangles, lights };
   }
 
+  function decodeRenderWorld(dv, readStrFn) {
+    if (dv.byteLength < 100) return null;
+    const cam = {
+      x: dv.getFloat32(0, true), y: dv.getFloat32(4, true), z: dv.getFloat32(8, true),
+      yaw: dv.getFloat32(12, true), pitch: dv.getFloat32(16, true),
+      roll: dv.getFloat32(20, true), fov: dv.getFloat32(24, true),
+    };
+    const sun = {
+      dir: [dv.getFloat32(28, true), dv.getFloat32(32, true), dv.getFloat32(36, true)],
+      color: readStrFn(dv.getUint32(40, true), dv.getUint32(44, true)),
+      intensity: dv.getFloat32(48, true),
+      shadows: dv.getUint8(52),
+    };
+    const env = {
+      sky: readStrFn(dv.getUint32(56, true), dv.getUint32(60, true)),
+      horizon: readStrFn(dv.getUint32(64, true), dv.getUint32(68, true)),
+      ambient: dv.getFloat32(72, true),
+      fog: dv.getFloat32(76, true),
+      bloom: dv.getFloat32(80, true),
+      exposure: dv.getFloat32(84, true),
+      tonemap: dv.getUint8(88),
+    };
+    const propCount = dv.getUint32(92, true);
+    const lightCount = dv.getUint32(96, true);
+    if (dv.byteLength < 100 + propCount * 92 + lightCount * 24) return null;
+    let off = 100;
+    const props = new Array(propCount);
+    for (let i = 0; i < propCount; i++) {
+      props[i] = {
+        meshKind: dv.getUint8(off),
+        meshSize: [dv.getFloat32(off + 4, true), dv.getFloat32(off + 8, true), dv.getFloat32(off + 12, true)],
+        pos: [dv.getFloat32(off + 16, true), dv.getFloat32(off + 20, true), dv.getFloat32(off + 24, true)],
+        rot: [dv.getFloat32(off + 28, true), dv.getFloat32(off + 32, true), dv.getFloat32(off + 36, true)],
+        scale: [dv.getFloat32(off + 40, true), dv.getFloat32(off + 44, true), dv.getFloat32(off + 48, true)],
+        color: readStrFn(dv.getUint32(off + 52, true), dv.getUint32(off + 56, true)),
+        emissive: readStrFn(dv.getUint32(off + 60, true), dv.getUint32(off + 64, true)),
+        roughness: dv.getFloat32(off + 68, true),
+        metalness: dv.getFloat32(off + 72, true),
+        glow: dv.getFloat32(off + 76, true),
+        opacity: dv.getFloat32(off + 80, true),
+        pattern: dv.getUint8(off + 84),
+        texture: dv.getUint32(off + 88, true),
+      };
+      off += 92;
+    }
+    const lights = new Array(lightCount);
+    for (let i = 0; i < lightCount; i++) {
+      lights[i] = {
+        pos: [dv.getFloat32(off, true), dv.getFloat32(off + 4, true), dv.getFloat32(off + 8, true)],
+        intensity: dv.getFloat32(off + 12, true),
+        color: readStrFn(dv.getUint32(off + 16, true), dv.getUint32(off + 20, true)),
+      };
+      off += 24;
+    }
+    return { cam, sun, env, props, lights };
+  }
+
+  let worldProg = null, worldU = null, worldPrims = [null, null, null, null, null], warnedNoWebGLWorld = false;
+  function pushPNU(a, px, py, pz, nx, ny, nz, u, v) { a.push(px, py, pz, nx, ny, nz, u, v); }
+  function pushQuadPNU(a, p0, p1, p2, p3, n) {
+    pushPNU(a, p0[0], p0[1], p0[2], n[0], n[1], n[2], 0, 0);
+    pushPNU(a, p1[0], p1[1], p1[2], n[0], n[1], n[2], 1, 0);
+    pushPNU(a, p2[0], p2[1], p2[2], n[0], n[1], n[2], 1, 1);
+    pushPNU(a, p0[0], p0[1], p0[2], n[0], n[1], n[2], 0, 0);
+    pushPNU(a, p2[0], p2[1], p2[2], n[0], n[1], n[2], 1, 1);
+    pushPNU(a, p3[0], p3[1], p3[2], n[0], n[1], n[2], 0, 1);
+  }
+  function buildUnitBoxJS() {
+    const v = [];
+    pushQuadPNU(v, [-0.5,-0.5, 0.5], [ 0.5,-0.5, 0.5], [ 0.5, 0.5, 0.5], [-0.5, 0.5, 0.5], [ 0, 0, 1]);
+    pushQuadPNU(v, [ 0.5,-0.5,-0.5], [-0.5,-0.5,-0.5], [-0.5, 0.5,-0.5], [ 0.5, 0.5,-0.5], [ 0, 0,-1]);
+    pushQuadPNU(v, [ 0.5,-0.5, 0.5], [ 0.5,-0.5,-0.5], [ 0.5, 0.5,-0.5], [ 0.5, 0.5, 0.5], [ 1, 0, 0]);
+    pushQuadPNU(v, [-0.5,-0.5,-0.5], [-0.5,-0.5, 0.5], [-0.5, 0.5, 0.5], [-0.5, 0.5,-0.5], [-1, 0, 0]);
+    pushQuadPNU(v, [-0.5, 0.5, 0.5], [ 0.5, 0.5, 0.5], [ 0.5, 0.5,-0.5], [-0.5, 0.5,-0.5], [ 0, 1, 0]);
+    pushQuadPNU(v, [-0.5,-0.5,-0.5], [ 0.5,-0.5,-0.5], [ 0.5,-0.5, 0.5], [-0.5,-0.5, 0.5], [ 0,-1, 0]);
+    return new Float32Array(v);
+  }
+  function buildUnitSphereJS(segs, rings) {
+    const v = [];
+    for (let r = 0; r < rings; r++) {
+      const t0 = r / rings, t1 = (r + 1) / rings;
+      const y0 = Math.cos(t0 * Math.PI), sr0 = Math.sin(t0 * Math.PI);
+      const y1 = Math.cos(t1 * Math.PI), sr1 = Math.sin(t1 * Math.PI);
+      for (let s = 0; s < segs; s++) {
+        const u0 = s / segs, u1 = (s + 1) / segs;
+        const c0 = Math.cos(u0 * 2 * Math.PI), sn0 = Math.sin(u0 * 2 * Math.PI);
+        const c1 = Math.cos(u1 * 2 * Math.PI), sn1 = Math.sin(u1 * 2 * Math.PI);
+        const a = [sr0*c0, y0, sr0*sn0], b = [sr0*c1, y0, sr0*sn1], c = [sr1*c1, y1, sr1*sn1], d = [sr1*c0, y1, sr1*sn0];
+        pushPNU(v, a[0], a[1], a[2], a[0], a[1], a[2], u0, t0);
+        pushPNU(v, c[0], c[1], c[2], c[0], c[1], c[2], u1, t1);
+        pushPNU(v, b[0], b[1], b[2], b[0], b[1], b[2], u1, t0);
+        pushPNU(v, a[0], a[1], a[2], a[0], a[1], a[2], u0, t0);
+        pushPNU(v, d[0], d[1], d[2], d[0], d[1], d[2], u0, t1);
+        pushPNU(v, c[0], c[1], c[2], c[0], c[1], c[2], u1, t1);
+      }
+    }
+    return new Float32Array(v);
+  }
+  function buildUnitCylinderJS(segs) {
+    const v = [];
+    for (let s = 0; s < segs; s++) {
+      const u0 = s / segs, u1 = (s + 1) / segs;
+      const c0 = Math.cos(u0 * 2 * Math.PI), s0 = Math.sin(u0 * 2 * Math.PI);
+      const c1 = Math.cos(u1 * 2 * Math.PI), s1 = Math.sin(u1 * 2 * Math.PI);
+      pushPNU(v, c0,-0.5,s0, c0,0,s0, u0,0); pushPNU(v, c1, 0.5,s1, c1,0,s1, u1,1); pushPNU(v, c1,-0.5,s1, c1,0,s1, u1,0);
+      pushPNU(v, c0,-0.5,s0, c0,0,s0, u0,0); pushPNU(v, c0, 0.5,s0, c0,0,s0, u0,1); pushPNU(v, c1, 0.5,s1, c1,0,s1, u1,1);
+      pushPNU(v, 0, 0.5,0, 0, 1,0, 0.5,0.5); pushPNU(v, c0, 0.5,s0, 0, 1,0, 0.5+0.5*c0,0.5+0.5*s0); pushPNU(v, c1, 0.5,s1, 0, 1,0, 0.5+0.5*c1,0.5+0.5*s1);
+      pushPNU(v, 0,-0.5,0, 0,-1,0, 0.5,0.5); pushPNU(v, c1,-0.5,s1, 0,-1,0, 0.5+0.5*c1,0.5+0.5*s1); pushPNU(v, c0,-0.5,s0, 0,-1,0, 0.5+0.5*c0,0.5+0.5*s0);
+    }
+    return new Float32Array(v);
+  }
+  function buildUnitCapsuleJS(segs, rings) {
+    const v = [], bh = 0.5;
+    for (let s = 0; s < segs; s++) {
+      const u0 = s / segs, u1 = (s + 1) / segs;
+      const c0 = Math.cos(u0 * 2 * Math.PI), s0 = Math.sin(u0 * 2 * Math.PI);
+      const c1 = Math.cos(u1 * 2 * Math.PI), s1 = Math.sin(u1 * 2 * Math.PI);
+      pushPNU(v, c0,-bh,s0, c0,0,s0, u0,0.25); pushPNU(v, c1, bh,s1, c1,0,s1, u1,0.75); pushPNU(v, c1,-bh,s1, c1,0,s1, u1,0.25);
+      pushPNU(v, c0,-bh,s0, c0,0,s0, u0,0.25); pushPNU(v, c0, bh,s0, c0,0,s0, u0,0.75); pushPNU(v, c1, bh,s1, c1,0,s1, u1,0.75);
+    }
+    for (const sign of [1, -1]) {
+      for (let r = 0; r < rings; r++) {
+        const t0 = r / rings, t1 = (r + 1) / rings;
+        const y0 = sign * Math.sin(t0 * Math.PI * 0.5), sr0 = Math.cos(t0 * Math.PI * 0.5);
+        const y1 = sign * Math.sin(t1 * Math.PI * 0.5), sr1 = Math.cos(t1 * Math.PI * 0.5);
+        for (let s = 0; s < segs; s++) {
+          const u0 = s / segs, u1 = (s + 1) / segs;
+          const c0 = Math.cos(u0 * 2 * Math.PI), s0 = Math.sin(u0 * 2 * Math.PI);
+          const c1 = Math.cos(u1 * 2 * Math.PI), s1 = Math.sin(u1 * 2 * Math.PI);
+          const py0 = sign * bh + y0, py1 = sign * bh + y1;
+          pushPNU(v, sr0*c0,py0,sr0*s0, sr0*c0,y0,sr0*s0, u0,t0); pushPNU(v, sr1*c1,py1,sr1*s1, sr1*c1,y1,sr1*s1, u1,t1); pushPNU(v, sr0*c1,py0,sr0*s1, sr0*c1,y0,sr0*s1, u1,t0);
+          pushPNU(v, sr0*c0,py0,sr0*s0, sr0*c0,y0,sr0*s0, u0,t0); pushPNU(v, sr1*c0,py1,sr1*s0, sr1*c0,y1,sr1*s0, u0,t1); pushPNU(v, sr1*c1,py1,sr1*s1, sr1*c1,y1,sr1*s1, u1,t1);
+        }
+      }
+    }
+    return new Float32Array(v);
+  }
+  function ensureWorldPipeline() {
+    if (worldProg) return true;
+    const vs = "#version 300 es\n" +
+      "layout(location=0) in vec3 aPos;\nlayout(location=1) in vec3 aNorm;\nlayout(location=2) in vec2 aUV;\n" +
+      "uniform vec3 uObjPos, uObjRot, uObjScale, uCamPos;\nuniform vec2 uYaw, uPitch, uRoll, uScale;\nuniform float uNear, uFar;\n" +
+      "out vec3 vWorldPos, vWorldNorm;\nout vec2 vUV;\nout float vCamZ;\n" +
+      "vec3 rotE(vec3 p, vec3 r){float cx=cos(r.x),sx=sin(r.x),cy=cos(r.y),sy=sin(r.y),cz=cos(r.z),sz=sin(r.z);vec3 a=vec3(p.x*cz-p.y*sz,p.x*sz+p.y*cz,p.z);vec3 b=vec3(a.x,a.y*cx-a.z*sx,a.y*sx+a.z*cx);return vec3(b.x*cy+b.z*sy,b.y,-b.x*sy+b.z*cy);}\n" +
+      "void main(){vec3 wp=rotE(aPos*uObjScale,uObjRot)+uObjPos;vec3 invS=1.0/max(abs(uObjScale),vec3(0.0001));vec3 wn=normalize(rotE(aNorm*invS,uObjRot));vec3 d=wp-uCamPos;float x1=d.x*uYaw.x-d.z*uYaw.y;float z1=d.x*uYaw.y+d.z*uYaw.x;float y2=d.y*uPitch.x-z1*uPitch.y;float z2=d.y*uPitch.y+z1*uPitch.x;float x3=x1*uRoll.x-y2*uRoll.y;float y3=x1*uRoll.y+y2*uRoll.x;float ndcZ=((uFar+uNear)*z2-2.0*uFar*uNear)/(uFar-uNear);vWorldPos=wp;vWorldNorm=wn;vUV=aUV;vCamZ=z2;gl_Position=vec4(x3*uScale.x,y3*uScale.y,ndcZ,z2);}\n";
+    const fs = "#version 300 es\nprecision highp float;\n" +
+      "in vec3 vWorldPos, vWorldNorm;\nin vec2 vUV;\nin float vCamZ;\n" +
+      "uniform vec3 uCamPos, uBaseColor, uEmissive, uSunDir, uSunColor, uSkyColor, uHorizonColor;\n" +
+      "uniform float uGlow, uRoughness, uMetalness, uOpacity, uSunIntensity, uAmbient, uFog, uExposure;\n" +
+      "uniform int uPattern, uTonemap, uLightCount;\nuniform vec4 uLightPosI[16];\nuniform vec3 uLightCol[16];\nout vec4 fragColor;\n" +
+      "float h21(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}\n" +
+      "vec3 aces(vec3 x){return clamp((x*(2.51*x+0.03))/(x*(2.43*x+0.59)+0.14),0.0,1.0);}\n" +
+      "void main(){vec3 alb=uBaseColor;vec3 em=uEmissive*uGlow;\n" +
+      "if(uPattern==1){vec2 g=abs(fract(vWorldPos.xz*0.5-0.5)-0.5)/max(fwidth(vWorldPos.xz*0.5),vec2(0.001));float ln=1.0-min(min(g.x,g.y),1.0);alb=mix(alb*0.55,alb*1.45+vec3(0.08,0.28,0.36),ln);em+=ln*(uEmissive*max(uGlow,0.6)+vec3(0.02,0.16,0.24));}\n" +
+      "else if(uPattern==2){float c=mod(floor(vWorldPos.x*1.5)+floor(vWorldPos.z*1.5),2.0);alb*=mix(0.62,1.18,c);}\n" +
+      "else if(uPattern==3){float n=h21(floor(vUV*24.0+vWorldPos.xz*2.0));alb*=mix(0.82,1.18,n);}\n" +
+      "vec3 N=normalize(vWorldNorm),V=normalize(uCamPos-vWorldPos);\nfloat r=clamp(uRoughness,0.05,1.0),m=clamp(uMetalness,0.0,1.0);\nfloat sh=mix(128.0,4.0,r*r);vec3 F0=mix(vec3(0.04),alb,m),da=alb*(1.0-m);\n" +
+      "vec3 lit=da*mix(uHorizonColor,uSkyColor,0.5*N.y+0.5)*(uAmbient*2.0);\nvec3 L=normalize(-uSunDir),H=normalize(L+V);\nfloat sp=pow(max(dot(N,H),0.0),sh)*(0.25+0.75*(1.0-r));\nlit+=(da*max(dot(N,L),0.0)+F0*sp)*uSunColor*uSunIntensity;\n" +
+      "for(int i=0;i<16;i++){if(i>=uLightCount)break;vec3 ld=uLightPosI[i].xyz-vWorldPos;float d2=dot(ld,ld);float att=uLightPosI[i].w/(1.0+d2*0.14);vec3 pl=ld*inversesqrt(max(d2,0.0001));vec3 ph=normalize(pl+V);float ps=pow(max(dot(N,ph),0.0),sh)*(0.2+0.8*(1.0-r));lit+=(da*max(dot(N,pl),0.0)+F0*ps)*uLightCol[i]*att;}\n" +
+      "vec3 col=mix(lit+em,uHorizonColor,clamp(1.0-exp(-max(vCamZ,0.0)*max(uFog,0.0)),0.0,1.0))*max(uExposure,0.05);\ncol=(uTonemap==1)?aces(col):clamp(col,0.0,1.0);\nfragColor=vec4(col,clamp(uOpacity,0.0,1.0));}\n";
+    worldProg = linkProgram(vs, fs);
+    if (!worldProg) return false;
+    const u = (n) => gl.getUniformLocation(worldProg, n);
+    worldU = {
+      objPos: u("uObjPos"), objRot: u("uObjRot"), objScale: u("uObjScale"),
+      camPos: u("uCamPos"), yaw: u("uYaw"), pitch: u("uPitch"), roll: u("uRoll"),
+      scale: u("uScale"), near: u("uNear"), far: u("uFar"),
+      baseColor: u("uBaseColor"), emissive: u("uEmissive"), glow: u("uGlow"),
+      roughness: u("uRoughness"), metalness: u("uMetalness"), opacity: u("uOpacity"),
+      pattern: u("uPattern"), sunDir: u("uSunDir"), sunColor: u("uSunColor"),
+      sunIntensity: u("uSunIntensity"), skyColor: u("uSkyColor"), horizonColor: u("uHorizonColor"),
+      ambient: u("uAmbient"), fog: u("uFog"), exposure: u("uExposure"),
+      tonemap: u("uTonemap"), lightCount: u("uLightCount"),
+      lightPosI: u("uLightPosI[0]"), lightCol: u("uLightCol[0]"),
+    };
+    const up = (kind, data) => {
+      const vao = gl.createVertexArray();
+      const vbo = gl.createBuffer();
+      gl.bindVertexArray(vao);
+      gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+      gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
+      gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 32, 0);
+      gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 32, 12);
+      gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 2, gl.FLOAT, false, 32, 24);
+      worldPrims[kind] = { vao, count: data.length / 8 };
+    };
+    up(1, buildUnitBoxJS());
+    up(2, buildUnitSphereJS(24, 14));
+    up(3, buildUnitCylinderJS(24));
+    up(4, buildUnitCapsuleJS(24, 8));
+    gl.bindVertexArray(null);
+    return true;
+  }
+
   function compileShader(type, src) {
     const sh = gl.createShader(type);
     gl.shaderSource(sh, src);
@@ -774,6 +968,78 @@ const wasmHostJS = `(function () {
       gl.bindBuffer(gl.ARRAY_BUFFER, rasterVBO);
       gl.bufferData(gl.ARRAY_BUFFER, rasterVertData.subarray(0, f), gl.STREAM_DRAW);
       gl.drawArrays(gl.TRIANGLES, 0, triCount * 3);
+      gl.bindVertexArray(null);
+    },
+    render_world(bufPtr, bufLen) {
+      if (!wasmMemory || bufLen < 100) return;
+      if (!gl || !ensureWorldPipeline()) {
+        if (!warnedNoWebGLWorld) {
+          warnedNoWebGLWorld = true;
+          console.warn("screen:render requires WebGL2; skipping 3D world on Canvas 2D fallback.");
+        }
+        return;
+      }
+      const dv = new DataView(wasmMemory.buffer, bufPtr >>> 0, bufLen >>> 0);
+      const w = decodeRenderWorld(dv, readStr);
+      if (!w || w.props.length === 0) return;
+      const fov = (w.cam.fov > 1 && w.cam.fov < 179) ? w.cam.fov : 70;
+      const fbW = glCanvas.width || 1, fbH = glCanvas.height || 1;
+      const scaleY = 1.0 / Math.tan((fov * Math.PI / 180) * 0.5);
+      const scaleX = scaleY * (fbH / fbW);
+      gl.viewport(0, 0, fbW, fbH);
+      gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LESS); gl.disable(gl.CULL_FACE);
+      gl.useProgram(worldProg);
+      gl.uniform3f(worldU.camPos, w.cam.x, w.cam.y, w.cam.z);
+      gl.uniform2f(worldU.yaw, Math.cos(w.cam.yaw), Math.sin(w.cam.yaw));
+      gl.uniform2f(worldU.pitch, Math.cos(w.cam.pitch), Math.sin(w.cam.pitch));
+      gl.uniform2f(worldU.roll, Math.cos(w.cam.roll), Math.sin(w.cam.roll));
+      gl.uniform2f(worldU.scale, scaleX, scaleY);
+      gl.uniform1f(worldU.near, 0.15); gl.uniform1f(worldU.far, 1000.0);
+      const sc = resolveColorRGB(w.sun.color), sky = resolveColorRGB(w.env.sky), hor = resolveColorRGB(w.env.horizon);
+      gl.uniform3f(worldU.sunDir, w.sun.dir[0], w.sun.dir[1], w.sun.dir[2]);
+      gl.uniform3f(worldU.sunColor, sc[0], sc[1], sc[2]);
+      gl.uniform1f(worldU.sunIntensity, w.sun.intensity);
+      gl.uniform3f(worldU.skyColor, sky[0], sky[1], sky[2]);
+      gl.uniform3f(worldU.horizonColor, hor[0], hor[1], hor[2]);
+      gl.uniform1f(worldU.ambient, w.env.ambient);
+      gl.uniform1f(worldU.fog, w.env.fog);
+      gl.uniform1f(worldU.exposure, w.env.exposure);
+      gl.uniform1i(worldU.tonemap, w.env.tonemap);
+      const lc = Math.min(w.lights.length, 16);
+      gl.uniform1i(worldU.lightCount, lc);
+      if (lc > 0) {
+        const lp = new Float32Array(lc * 4), lcol = new Float32Array(lc * 3);
+        for (let i = 0; i < lc; i++) {
+          const l = w.lights[i], lr = resolveColorRGB(l.color);
+          lp[i*4]=l.pos[0]; lp[i*4+1]=l.pos[1]; lp[i*4+2]=l.pos[2]; lp[i*4+3]=l.intensity;
+          lcol[i*3]=lr[0]; lcol[i*3+1]=lr[1]; lcol[i*3+2]=lr[2];
+        }
+        gl.uniform4fv(worldU.lightPosI, lp);
+        gl.uniform3fv(worldU.lightCol, lcol);
+      }
+      const drawProp = (p) => {
+        const pm = worldPrims[p.meshKind];
+        if (!pm) return;
+        const sx = p.meshSize[0]*p.scale[0], sy = p.meshSize[1]*p.scale[1]*(p.meshKind===4?0.5:1), sz = p.meshSize[2]*p.scale[2];
+        const bc = resolveColorRGB(p.color), ec = resolveColorRGB(p.emissive);
+        gl.uniform3f(worldU.objPos, p.pos[0], p.pos[1], p.pos[2]);
+        gl.uniform3f(worldU.objRot, p.rot[0], p.rot[1], p.rot[2]);
+        gl.uniform3f(worldU.objScale, sx, sy, sz);
+        gl.uniform3f(worldU.baseColor, bc[0], bc[1], bc[2]);
+        gl.uniform3f(worldU.emissive, ec[0], ec[1], ec[2]);
+        gl.uniform1f(worldU.roughness, p.roughness);
+        gl.uniform1f(worldU.metalness, p.metalness);
+        gl.uniform1f(worldU.glow, p.glow);
+        gl.uniform1f(worldU.opacity, p.opacity);
+        gl.uniform1i(worldU.pattern, p.pattern);
+        gl.bindVertexArray(pm.vao);
+        gl.drawArrays(gl.TRIANGLES, 0, pm.count);
+      };
+      gl.disable(gl.BLEND);
+      for (const p of w.props) if (p.opacity >= 0.999) drawProp(p);
+      gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false);
+      for (const p of w.props) if (p.opacity < 0.999 && p.opacity > 0.001) drawProp(p);
+      gl.depthMask(true);
       gl.bindVertexArray(null);
     },
     draw_shape(ptr, len) {

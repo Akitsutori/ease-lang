@@ -206,6 +206,99 @@ func TestDesktopLiveGPUAdditiveBlend(t *testing.T) {
 	}
 }
 
+func TestDesktopLiveGPUWorld3D(t *testing.T) {
+	if os.Getenv("EASE_TEST_GL") != "1" {
+		t.Skip("set EASE_TEST_GL=1 to run live Windows OpenGL 3.3 Core GPU verification")
+	}
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+
+	if err := ensureWinClass(); err != nil {
+		t.Fatalf("ensureWinClass failed: %v", err)
+	}
+	hInst, _, _ := procGetModuleHandleW.Call(0)
+	hwnd, _, _ := procCreateWindowExW.Call(
+		0, winClassAtom, uintptr(unsafe.Pointer(utf16Ptr("EaseDesktopWorld3DVerify"))),
+		wsOverlapped, 0, 0, 160, 160, 0, 0, hInst, 0,
+	)
+	if hwnd == 0 {
+		t.Fatal("CreateWindowExW failed")
+	}
+	defer func() { _, _, _ = procDestroyWindow.Call(hwnd) }()
+
+	g := NewGLRenderer(hwnd, 96, 96)
+	if g == nil {
+		t.Fatal("NewGLRenderer returned nil")
+	}
+	defer g.Close()
+
+	// 1. Shiny sphere (roughness = 0.1) produces non-uniform lit pixels (shading/specular gradient)
+	g.Clear(RGBA{0, 0, 0, 255})
+	sphereWorld := &World3D{
+		Cam: Camera3D{Pos: Vec3{0, 0, -4}, FOVDeg: 60},
+		Sun: Sun3D{Dir: Vec3{-0.5, -0.7, 0.5}, Color: RGBA{255, 255, 255, 255}, Intensity: 1.8, Shadows: 1},
+		Env: Environment3D{Sky: RGBA{40, 60, 100, 255}, Horizon: RGBA{10, 15, 25, 255}, Ambient: 0.25, Fog: 0.0, Exposure: 1.0, Tonemap: 1},
+		Props: []Prop3D{
+			{
+				MeshKind: WorldPrimSphere,
+				MeshSize: Vec3{1.5, 1.5, 1.5},
+				Pos:      Vec3{0, 0, 0},
+				Scale:    Vec3{1, 1, 1},
+				Material: Material3D{Color: RGBA{200, 220, 255, 255}, Roughness: 0.1, Metalness: 0.6, Opacity: 1.0},
+			},
+		},
+	}
+	g.RenderWorld(sphereWorld)
+	g.FlushAndSwap()
+	spherePixels, glErr := g.ReadPixelsRGBA(24, 24, 48, 48)
+	if glErr != 0 {
+		t.Fatalf("glGetError after shiny sphere RenderWorld: %#x", glErr)
+	}
+	distinctSphere := map[[3]uint8]bool{}
+	for i := 0; i < len(spherePixels); i += 4 {
+		c := [3]uint8{spherePixels[i], spherePixels[i+1], spherePixels[i+2]}
+		if c[0] > 0 || c[1] > 0 || c[2] > 0 {
+			distinctSphere[c] = true
+		}
+	}
+	if len(distinctSphere) < 4 {
+		t.Fatalf("expected shiny sphere to produce shading/specular gradient (>=4 distinct lit colors), got %d", len(distinctSphere))
+	}
+
+	// 2. Floor with pattern = "grid" produces at least 2 distinct pixel colors
+	g.Clear(RGBA{0, 0, 0, 255})
+	gridWorld := &World3D{
+		Cam: Camera3D{Pos: Vec3{0, 4, -6}, Pitch: -0.45, FOVDeg: 65},
+		Sun: Sun3D{Dir: Vec3{-0.45, -0.8, -0.35}, Color: RGBA{255, 247, 237, 255}, Intensity: 1.4, Shadows: 1},
+		Env: Environment3D{Sky: RGBA{15, 23, 42, 255}, Horizon: RGBA{30, 41, 59, 255}, Ambient: 0.3, Fog: 0.01, Exposure: 1.0, Tonemap: 1},
+		Props: []Prop3D{
+			{
+				MeshKind: WorldPrimBox,
+				MeshSize: Vec3{30, 0.5, 30},
+				Pos:      Vec3{0, -0.25, 4},
+				Scale:    Vec3{1, 1, 1},
+				Material: Material3D{Color: RGBA{30, 60, 100, 255}, Emissive: RGBA{8, 145, 178, 255}, Glow: 0.9, Roughness: 0.4, Opacity: 1.0, Pattern: 1},
+			},
+		},
+	}
+	g.RenderWorld(gridWorld)
+	g.FlushAndSwap()
+	gridPixels, glErr := g.ReadPixelsRGBA(16, 8, 64, 48)
+	if glErr != 0 {
+		t.Fatalf("glGetError after grid floor RenderWorld: %#x", glErr)
+	}
+	distinctGrid := map[[3]uint8]bool{}
+	for i := 0; i < len(gridPixels); i += 4 {
+		c := [3]uint8{gridPixels[i], gridPixels[i+1], gridPixels[i+2]}
+		if c[0] > 0 || c[1] > 0 || c[2] > 0 {
+			distinctGrid[c] = true
+		}
+	}
+	if len(distinctGrid) < 2 {
+		t.Fatalf("expected grid floor to produce >=2 distinct lit colors, got %d", len(distinctGrid))
+	}
+}
+
 func TestDesktopCreateHICONFromImage(t *testing.T) {
 	img := image.NewNRGBA(image.Rect(0, 0, 32, 32))
 	for y := range 32 {

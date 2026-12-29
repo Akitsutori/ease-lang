@@ -27,9 +27,11 @@ const requiredTokens = [
   "webgl2",
   "blit_grid",
   "raster_mesh",
+  "render_world",
   "unpackBlitRGB",
   "worldToCameraVec",
   "decodeRasterMesh",
+  "decodeRenderWorld",
   "resolveColorRGB",
   "texSubImage2D",
   "gl.LINEAR",
@@ -63,7 +65,8 @@ const helpers = new Function(
   extractFn("unpackBlitRGB") + "\n" +
   extractFn("worldToCameraVec") + "\n" +
   extractFn("decodeRasterMesh") + "\n" +
-  "return { unpackBlitRGB, worldToCameraVec, decodeRasterMesh };"
+  extractFn("decodeRenderWorld") + "\n" +
+  "return { unpackBlitRGB, worldToCameraVec, decodeRasterMesh, decodeRenderWorld };"
 )();
 
 // 1. Verify unpackBlitRGB handles packed RGB and NaN
@@ -193,5 +196,89 @@ start
 	}
 	if _, cErr := CompileProgramToWasm(string(fluidBytes), filepath.Join("..", "..", "examples", "25_ink_fluid.ease")); cErr != nil {
 		t.Fatalf("compile 25_ink_fluid.ease to WASM failed: %v", cErr)
+	}
+
+	// 5. Verify examples/28_neon_arena.ease compiles cleanly to browser WASM
+	neonArenaPath := filepath.Join("..", "..", "examples", "28_neon_arena.ease")
+	neonArenaBytes, err := os.ReadFile(neonArenaPath)
+	if err != nil {
+		t.Fatalf("read 28_neon_arena.ease failed: %v", err)
+	}
+	if _, cErr := CompileProgramToWasm(string(neonArenaBytes), neonArenaPath); cErr != nil {
+		t.Fatalf("compile 28_neon_arena.ease to WASM failed: %v", cErr)
+	}
+}
+
+func TestDecodeRenderWorldOffsetsJS(t *testing.T) {
+	nodePath, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not found on PATH")
+	}
+	script := `
+const fs = require("fs");
+const src = fs.readFileSync(process.argv[2], "utf8");
+function extractFn(name) {
+  const start = src.indexOf("function " + name + "(");
+  if (start < 0) throw new Error("function not found: " + name);
+  let depth = 0;
+  let i = src.indexOf("{", start);
+  for (; i < src.length; i++) {
+    if (src[i] === "{") depth++;
+    else if (src[i] === "}") {
+      depth--;
+      if (depth === 0) return src.slice(start, i + 1);
+    }
+  }
+  throw new Error("unterminated function: " + name);
+}
+const { decodeRenderWorld } = new Function(extractFn("decodeRenderWorld") + "\nreturn { decodeRenderWorld };")();
+const buf = new ArrayBuffer(100 + 92 + 24);
+const dv = new DataView(buf);
+const strs = { 1: "#fff7ed", 2: "#090d1f", 3: "#1e1b4b", 4: "#22d3ee", 5: "#000000", 6: "#f472b6" };
+const readStr = (p, l) => strs[p] || "";
+// Camera
+dv.setFloat32(0, 1, true); dv.setFloat32(4, 2, true); dv.setFloat32(8, -8, true);
+dv.setFloat32(24, 70, true);
+// Sun
+dv.setFloat32(28, -0.45, true); dv.setFloat32(32, -0.8, true); dv.setFloat32(36, -0.35, true);
+dv.setUint32(40, 1, true); dv.setUint32(44, 7, true);
+dv.setFloat32(48, 1.4, true); dv.setUint8(52, 1);
+// Env
+dv.setUint32(56, 2, true); dv.setUint32(60, 7, true);
+dv.setUint32(64, 3, true); dv.setUint32(68, 7, true);
+dv.setFloat32(72, 0.25, true); dv.setFloat32(76, 0.02, true);
+dv.setFloat32(80, 0.35, true); dv.setFloat32(84, 1.0, true);
+dv.setUint8(88, 1);
+// Counts
+dv.setUint32(92, 1, true); dv.setUint32(96, 1, true);
+// Prop @100
+dv.setUint8(100, 4); // capsule
+dv.setFloat32(104, 0.6, true); dv.setFloat32(108, 2.6, true); dv.setFloat32(112, 0.6, true);
+dv.setFloat32(116, 3, true); dv.setFloat32(120, 1.4, true); dv.setFloat32(124, 10, true);
+dv.setFloat32(140, 1, true); dv.setFloat32(144, 1, true); dv.setFloat32(148, 1, true);
+dv.setUint32(152, 4, true); dv.setUint32(156, 7, true);
+dv.setUint32(160, 5, true); dv.setUint32(164, 7, true);
+dv.setFloat32(168, 0.2, true); dv.setFloat32(172, 0.8, true);
+dv.setFloat32(176, 1.2, true); dv.setFloat32(180, 0.9, true);
+dv.setUint8(184, 1); // grid
+dv.setUint32(188, 7, true);
+// Light @192
+dv.setFloat32(192, -6, true); dv.setFloat32(196, 4, true); dv.setFloat32(200, 6, true);
+dv.setFloat32(204, 4.0, true);
+dv.setUint32(208, 6, true); dv.setUint32(212, 7, true);
+
+const w = decodeRenderWorld(dv, readStr);
+if (!w || w.props.length !== 1 || w.lights.length !== 1) throw new Error("bad counts");
+if (w.cam.fov !== 70 || w.sun.shadows !== 1 || w.env.tonemap !== 1) throw new Error("bad header");
+const p = w.props[0];
+if (p.meshKind !== 4 || p.pattern !== 1 || p.texture !== 7 || p.color !== "#22d3ee") throw new Error("bad prop: " + JSON.stringify(p));
+if (w.lights[0].color !== "#f472b6" || w.lights[0].intensity !== 4.0) throw new Error("bad light");
+`
+	tmpJS := filepath.Join(t.TempDir(), "world_check.js")
+	if err := os.WriteFile(tmpJS, []byte(script), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command(nodePath, tmpJS, "wasm_assets.go").CombinedOutput(); err != nil {
+		t.Fatalf("node decodeRenderWorld check failed: %v\n%s", err, string(out))
 	}
 }

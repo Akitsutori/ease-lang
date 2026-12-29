@@ -717,6 +717,17 @@ func (h *windowsPlatformHost) GPURasterMesh(buf []byte, readStr func(ptr, length
 	return true
 }
 
+func (h *windowsPlatformHost) GPURenderWorld(buf []byte, readStr func(ptr, length uint32) string) bool {
+	if h.gl == nil {
+		return false
+	}
+	h.gl.RenderWorld(buf, readStr)
+	if h.canvas != nil {
+		h.canvas.dirty = true
+	}
+	return true
+}
+
 func (h *windowsPlatformHost) GPUDrawShape(buf []byte, readStr func(ptr, length uint32) string) bool {
 	if h.gl == nil {
 		return false
