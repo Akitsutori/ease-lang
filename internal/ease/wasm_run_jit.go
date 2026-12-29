@@ -69,6 +69,7 @@ type wasmJITState struct {
 	blitRGBA       []byte
 	ovVerts        []float32
 	ovRuns         []desktop.OverlayRun
+	sprites        []desktop.SpriteQuad
 	fontVertsArr   [3][]float32
 	nextTexHandle  uint32
 	rt             wazero.Runtime
@@ -214,6 +215,38 @@ func (s *wasmJITState) hostUploadTexture(_ context.Context, mod api.Module, data
 	s.nextTexHandle++
 	handle := s.nextTexHandle
 	s.gl.UploadTexture(handle, rgba, w, h)
+	return handle
+}
+
+func (s *wasmJITState) hostUploadImageBytes(_ context.Context, mod api.Module, dataPtr, count uint32) uint32 {
+	if count == 0 {
+		return 0
+	}
+	mem := mod.Memory()
+	if mem == nil {
+		return 0
+	}
+	rawF64, ok := mem.Read(dataPtr, count*8)
+	if !ok {
+		return 0
+	}
+	raw := make([]byte, count)
+	for i := range count {
+		fv := math.Float64frombits(binary.LittleEndian.Uint64(rawF64[i*8 : i*8+8]))
+		if math.IsNaN(fv) || math.IsInf(fv, 0) || fv < 0 || fv > 255 {
+			return 0
+		}
+		raw[i] = byte(int(fv))
+	}
+	w, h, rgba, err := desktop.DecodeImageBytesRGBA(raw)
+	if err != nil {
+		return 0
+	}
+	s.nextTexHandle++
+	handle := s.nextTexHandle
+	if s.gl != nil {
+		s.gl.UploadTexture(handle, rgba, w, h)
+	}
 	return handle
 }
 
@@ -369,6 +402,22 @@ func (s *wasmJITState) enqueueShapeOp(mod api.Module, buf []byte, off int) int {
 		}
 		s.fontVertsArr[font] = desktop.AppendFontLabel(s.fontVertsArr[font], s.gl.FontUVsFor(font), jitReadF64(buf, off), jitReadF64(buf, off+8), jitReadF64(buf, off+16), text, col)
 		return off + 41
+	case 6: // sprite: x,y,w,h (4xf32) + tex(u32) + frame,frames(2xu16) + alpha(f32) + blend(u8) = 29 bytes
+		if off+29 > len(buf) {
+			return len(buf)
+		}
+		s.sprites = append(s.sprites, desktop.SpriteQuad{
+			X:       float32(jitReadF32(buf, off)),
+			Y:       float32(jitReadF32(buf, off+4)),
+			Width:   float32(jitReadF32(buf, off+8)),
+			Height:  float32(jitReadF32(buf, off+12)),
+			Texture: jitReadU32(buf, off+16),
+			Frame:   binary.LittleEndian.Uint16(buf[off+20 : off+22]),
+			Frames:  binary.LittleEndian.Uint16(buf[off+22 : off+24]),
+			Alpha:   float32(jitReadF32(buf, off+24)),
+			Add:     buf[off+28] == 1,
+		})
+		return off + 29
 	default:
 		return len(buf)
 	}
@@ -388,12 +437,14 @@ func (s *wasmJITState) hostDrawShape(_ context.Context, mod api.Module, ptr, len
 
 func (s *wasmJITState) flushIfDirty() {
 	if s.gl != nil && s.dirty {
+		s.gl.SetSprites(s.sprites)
 		s.gl.SetOverlayVerts(s.ovVerts)
 		s.gl.SetOverlayAddRuns(s.ovRuns)
 		for fam := range uint8(3) {
 			s.gl.SetFontVertsFor(fam, s.fontVertsArr[fam])
 		}
 		s.gl.FlushAndSwap()
+		s.sprites = s.sprites[:0]
 		s.ovVerts = s.ovVerts[:0]
 		s.ovRuns = s.ovRuns[:0]
 		for i := range s.fontVertsArr {
@@ -628,6 +679,7 @@ func (s *wasmJITState) registerEnv(rt wazero.Runtime) error {
 		NewFunctionBuilder().WithFunc(s.hostDrawShape).Export("draw_shape").
 		NewFunctionBuilder().WithFunc(s.hostBlitGrid).Export("blit_grid").
 		NewFunctionBuilder().WithFunc(s.hostUploadTexture).Export("upload_texture").
+		NewFunctionBuilder().WithFunc(s.hostUploadImageBytes).Export("upload_image_bytes").
 		NewFunctionBuilder().WithFunc(s.hostRenderWorld).Export("render_world").
 		NewFunctionBuilder().WithFunc(s.hostPollEvent).Export("poll_event").
 		NewFunctionBuilder().WithFunc(s.hostPollKeys).Export("poll_keys").

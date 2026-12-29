@@ -76,6 +76,8 @@ func (c *ciContext) stepExamples() error {
 		"examples/15_image_filters.ease",
 		"examples/27_neon_particles.ease",
 		"examples/28_neon_arena.ease",
+		"examples/29_sprite_runner.ease",
+		"examples/30_textured_gallery.ease",
 		"examples/fibonacci.ease",
 		"examples/showcase.ease",
 	}
@@ -148,6 +150,8 @@ func (c *ciContext) stepPackagingSmoke() error {
 		"examples/15_image_filters.ease",
 		"examples/27_neon_particles.ease",
 		"examples/28_neon_arena.ease",
+		"examples/29_sprite_runner.ease",
+		"examples/30_textured_gallery.ease",
 	}
 	for _, wasmEx := range wasmExamples {
 		wasmDir := filepath.Join(tmpDir, strings.TrimSuffix(filepath.Base(wasmEx), ".ease")+"_web")

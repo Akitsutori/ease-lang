@@ -92,7 +92,19 @@ def Label
     font    = "mono"
 end
 
-def Shape = Circle | Box | Line | Triangle | Label
+def Sprite
+    x       = 0
+    y       = 0
+    width   = 64
+    height  = 64
+    texture = 0
+    frame   = 1
+    frames  = 1
+    alpha   = 1
+    blend   = "normal"
+end
+
+def Shape = Circle | Box | Line | Triangle | Label | Sprite
 
 def FrameState
     status     = WindowStatus
@@ -193,9 +205,9 @@ to blit target pixels
     screen_blit target pixels
 end
 
-# Uploads a grid of packed RGB colors as a reusable GPU texture and returns a 1-based handle.
-to texture target pixels returns number
-    -> screen_texture target pixels
+# Uploads a grid of packed RGB colors or a PNG/JPEG byte sequence as a reusable GPU texture and returns a 1-based handle.
+to texture target source returns number
+    -> screen_texture target source
 end
 
 # Flushes the current frame buffer to the window and returns a typed `screen.FrameState`.

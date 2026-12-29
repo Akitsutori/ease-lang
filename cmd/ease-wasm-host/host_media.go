@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/binary"
 	"fmt"
 	"math"
 	"math/rand/v2"
@@ -112,6 +113,10 @@ type gpuTextureHost interface {
 	GPUUploadTexture(raw []byte, w, h int) uint32
 }
 
+type gpuTextureRGBAHost interface {
+	GPUUploadTextureRGBA(rgbaBytes []byte, w, h int) uint32
+}
+
 func (s *hostState) hostUploadTexture(_ context.Context, mod api.Module, dataPtr, width, height uint32) uint32 {
 	mem := mod.Memory()
 	if mem == nil || width == 0 || height == 0 {
@@ -128,7 +133,36 @@ func (s *hostState) hostUploadTexture(_ context.Context, mod api.Module, dataPtr
 	if gpu, ok := s.host.(gpuTextureHost); ok {
 		return gpu.GPUUploadTexture(raw, w, h)
 	}
-	return 0
+	return s.canvas.UploadGridTexture(raw, w, h)
+}
+
+func (s *hostState) hostUploadImageBytes(_ context.Context, mod api.Module, dataPtr, count uint32) uint32 {
+	mem := mod.Memory()
+	if mem == nil || count == 0 {
+		return 0
+	}
+	rawF64, ok := mem.Read(dataPtr, count*8)
+	if !ok {
+		return 0
+	}
+	raw := make([]byte, count)
+	for i := range count {
+		fv := math.Float64frombits(binary.LittleEndian.Uint64(rawF64[i*8 : i*8+8]))
+		if math.IsNaN(fv) || math.IsInf(fv, 0) || fv < 0 || fv > 255 {
+			return 0
+		}
+		raw[i] = byte(int(fv))
+	}
+	w, h, rgbaBytes, err := decodeImageBytesRGBA(raw)
+	if err != nil {
+		return 0
+	}
+	if gpu, ok := s.host.(gpuTextureRGBAHost); ok {
+		if id := gpu.GPUUploadTextureRGBA(rgbaBytes, w, h); id > 0 {
+			return id
+		}
+	}
+	return s.canvas.UploadTextureRGBA(rgbaBytes, w, h)
 }
 
 type gpuWorldHost interface {

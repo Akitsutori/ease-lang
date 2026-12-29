@@ -442,7 +442,7 @@ func (v *typeValidator) checkScreenDrawCall(ex *CallExpr) error {
 			base = base[dot+1:]
 		}
 		switch base {
-		case "Box", "Circle", "Line", "Triangle", "Label", "Shape":
+		case "Box", "Circle", "Line", "Triangle", "Label", "Sprite", "Shape":
 			return true
 		}
 		return false

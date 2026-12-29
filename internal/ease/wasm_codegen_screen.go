@@ -678,6 +678,7 @@ var screenShapeWireSpecs = []shapeWireSpec{
 	{3, "screen.Line", []shapeWireField{{"start", 3}, {"finish", 3}, {"width", 0}, {"color", 2}, {"alpha", 4}, {"blend", 5}}},
 	{4, "screen.Triangle", []shapeWireField{{"start", 3}, {"middle", 3}, {"finish", 3}, {"stroke", 0}, {"style", 1}, {"color", 2}, {"alpha", 4}, {"blend", 5}}},
 	{5, "screen.Label", []shapeWireField{{"x", 0}, {"y", 0}, {"size", 0}, {"content", 2}, {"color", 2}, {"font", 6}}},
+	{6, "screen.Sprite", []shapeWireField{{"x", 4}, {"y", 4}, {"width", 4}, {"height", 4}, {"texture", 7}, {"frame", 8}, {"frames", 8}, {"alpha", 4}, {"blend", 5}}},
 }
 
 func emitAdvancePos(c *wasmCodeBuf, posLocal uint32, delta int32) {
@@ -783,6 +784,20 @@ func (wc *wasmCompiler) emitSerializeShape(c *wasmCodeBuf, posLocal, recLocal ui
 			c.op(opEnd)
 			c.memOp(opI32Store8, 0, 0)
 			emitAdvancePos(c, posLocal, 1)
+		case 7: // u32 (f64 -> i32)
+			c.localGet(posLocal)
+			c.localGet(recLocal)
+			c.memOp(opF64Load, 3, rf.offset)
+			c.op(opI32TruncF64S)
+			c.memOp(opI32Store, 2, 0)
+			emitAdvancePos(c, posLocal, 4)
+		case 8: // u16 (f64 -> i32 -> store16)
+			c.localGet(posLocal)
+			c.localGet(recLocal)
+			c.memOp(opF64Load, 3, rf.offset)
+			c.op(opI32TruncF64S)
+			c.memOp(opI32Store16, 1, 0)
+			emitAdvancePos(c, posLocal, 2)
 		}
 	}
 }

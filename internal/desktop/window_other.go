@@ -38,6 +38,9 @@ func (g *GLRenderer) SetOverlayVerts(_ []float32) {}
 // SetOverlayAddRuns is a no-op on non-Windows platforms.
 func (g *GLRenderer) SetOverlayAddRuns(_ []OverlayRun) {}
 
+// SetSprites is a no-op on non-Windows platforms.
+func (g *GLRenderer) SetSprites(_ []SpriteQuad) {}
+
 // SetFontVertsFor is a no-op on non-Windows platforms.
 func (g *GLRenderer) SetFontVertsFor(_ uint8, _ []float32) {}
 

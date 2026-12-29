@@ -594,3 +594,55 @@ func TestDesktopCreateHICONFromImage(t *testing.T) {
 	}
 	DestroyHICON(hicon)
 }
+
+func TestDesktopLiveSpriteFrameSlicing(t *testing.T) {
+	if os.Getenv("EASE_TEST_GL") != "1" {
+		t.Skip("set EASE_TEST_GL=1 to run live Windows OpenGL 3.3 Core GPU verification")
+	}
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+
+	if err := ensureWinClass(); err != nil {
+		t.Fatalf("ensureWinClass failed: %v", err)
+	}
+	hInst, _, _ := procGetModuleHandleW.Call(0)
+	hwnd, _, _ := procCreateWindowExW.Call(
+		0,
+		winClassAtom,
+		uintptr(unsafe.Pointer(utf16Ptr("EaseSpriteVerify"))),
+		wsOverlapped,
+		0, 0, 128, 128,
+		0, 0, hInst, 0,
+	)
+	if hwnd == 0 {
+		t.Fatal("CreateWindowExW failed")
+	}
+	defer func() { _, _, _ = procDestroyWindow.Call(hwnd) }()
+
+	g := NewGLRenderer(hwnd, 64, 64)
+	if g == nil {
+		t.Fatal("NewGLRenderer returned nil")
+	}
+	defer g.Close()
+
+	// 2-frame horizontal texture (2x1): frame 1 = red, frame 2 = green.
+	texRGBA := []byte{
+		255, 0, 0, 255,
+		0, 255, 0, 255,
+	}
+	g.UploadTexture(1, texRGBA, 2, 1)
+	g.Clear(RGBA{0, 0, 0, 255})
+	g.SetSprites([]SpriteQuad{
+		{X: 8, Y: 8, Width: 48, Height: 48, Texture: 1, Frame: 2, Frames: 2, Alpha: 1.0},
+	})
+	g.FlushAndSwap()
+
+	// Sample at exact center of frame 2 (x=32, y=32 -> u=0.75, glY=32) — strictly green (0,255,0,255).
+	px, glErr := g.ReadPixelsRGBA(32, 64-32, 1, 1)
+	if glErr != 0 {
+		t.Fatalf("glGetError after Sprite render: %#x", glErr)
+	}
+	if px[1] < 240 || px[0] > 10 || px[2] > 10 {
+		t.Fatalf("expected green frame-2 sprite pixel at (32,32), got %v", px)
+	}
+}

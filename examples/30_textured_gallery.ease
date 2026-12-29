@@ -1,0 +1,191 @@
+import screen
+
+# ==============================================================================
+# TEXTURED GALLERY 3D — Material3D.texture Showcase
+#   Demonstrates: wrapping reusable GPU textures (screen:texture) onto 3D
+#   walls, floor tiles, pedestals, and rotating monument props via
+#   Material3D.texture inside screen:render (World3D with soft shadows,
+#   HDR bloom, ACES tonemapping, and WASD + mouse camera).
+#
+# Controls:
+#   W A S D / Arrows : Move & strafe
+#   Mouse (locked)   : Look around
+#   Esc              : Quit
+#
+# Run:
+#   ease test examples/30_textured_gallery.ease
+#   ease run examples/30_textured_gallery.ease
+# ==============================================================================
+
+def WinW = 1280
+def WinH = 720
+def RoomHalf = 10.0
+
+to rgb r g b returns number
+    -> (floor r) * 65536 + (floor g) * 256 + (floor b)
+end
+
+# Marble checkerboard floor texture (32x32)
+to make_floor_tex returns grid of number
+    g = grid 32 32 of number
+    loop over g
+        x = it.x - 1
+        y = it.y - 1
+        tile = (floor (x / 8) + floor (y / 8)) % 2
+        vein = ((x * 5 + y * 3) % 13) * 2
+        col = rgb (34 + vein) (42 + vein) (58 + vein)
+        if tile is 0
+            col = rgb (214 - vein) (220 - vein) (230 - vein)
+        end
+        g = update g it.x it.y col
+    end
+    -> g
+end
+
+# Warm architectural brick wall texture (32x32)
+to make_wall_tex returns grid of number
+    g = grid 32 32 of number
+    loop over g
+        x = it.x - 1
+        y = it.y - 1
+        row = floor (y / 8)
+        bx = (x + (row % 2) * 8) % 16
+        by = y % 8
+        col = rgb 48 54 66
+        if not (bx is 0 or by is 0)
+            shade = ((row * 11 + floor (x / 16) * 7) % 18)
+            col = rgb (162 + shade) (118 + shade) (92 + shade)
+        end
+        g = update g it.x it.y col
+    end
+    -> g
+end
+
+# Abstract neon canvas artwork texture (32x32)
+to make_art_tex returns grid of number
+    g = grid 32 32 of number
+    loop over g
+        x = it.x - 1
+        y = it.y - 1
+        dist = abs (x - 16) + abs (y - 16)
+        col = rgb 15 23 42
+        if dist < 15
+            col = rgb 56 189 248
+        end
+        if dist < 10
+            col = rgb 236 72 153
+        end
+        if dist < 5
+            col = rgb 250 204 21
+        end
+        g = update g it.x it.y col
+    end
+    -> g
+end
+
+to clamp_pos v returns number
+    if v < (0 - RoomHalf + 1.2) -> 0 - RoomHalf + 1.2
+    if v > (RoomHalf - 1.2) -> RoomHalf - 1.2
+    -> v
+end
+
+to main
+    win = screen.Screen with width = WinW, height = WinH, title = "Ease 3D Textured Gallery", fps = 60, cursor = "locked"
+    floor_tex = screen:texture win (make_floor_tex)
+    wall_tex = screen:texture win (make_wall_tex)
+    art_tex = screen:texture win (make_art_tex)
+
+    cam_x = 0.0
+    cam_y = 1.9
+    cam_z = -7.0
+    yaw = 0.0
+    pitch = -0.05
+    tick = 0
+    last_mx = -1
+    last_my = -1
+
+    loop
+        screen:clear win "#090d16"
+
+        cam = screen.Camera3D with position = (screen.Point3D with x = cam_x, y = cam_y, z = cam_z), yaw = yaw, pitch = pitch, fov = 68
+        sun = screen.Sun3D with direction = (screen.Point3D with x = -0.35, y = -0.85, z = -0.4), color = "#fff7ed", intensity = 1.45, shadows = "soft"
+        env = screen.Environment3D with sky = "#0f172a", horizon = "#1e293b", ambient = 0.34, fog = 0.02, bloom = 0.32, exposure = 1.05, tonemap = "aces"
+
+        floor_mat = screen.Material3D with color = "#ffffff", roughness = 0.35, metalness = 0.15, texture = floor_tex
+        wall_mat = screen.Material3D with color = "#ffffff", roughness = 0.85, metalness = 0.0, texture = wall_tex
+        pedestal_mat = screen.Material3D with color = "#cbd5e1", roughness = 0.4, metalness = 0.2, texture = floor_tex
+        art_mat = screen.Material3D with color = "#ffffff", emissive = "#1e293b", glow = 0.35, roughness = 0.25, metalness = 0.1, texture = art_tex
+
+        angle = tick * 0.02
+        props = sequence of screen.Prop3D
+        props = append props (screen.Prop3D with mesh = screen:box (RoomHalf * 2) 0.4 (RoomHalf * 2), material = floor_mat, position = (screen.Point3D with x = 0, y = -0.2, z = 0))
+        props = append props (screen.Prop3D with mesh = screen:box (RoomHalf * 2) 6.0 0.4, material = wall_mat, position = (screen.Point3D with x = 0, y = 3.0, z = RoomHalf))
+        props = append props (screen.Prop3D with mesh = screen:box 0.4 6.0 (RoomHalf * 2), material = wall_mat, position = (screen.Point3D with x = 0 - RoomHalf, y = 3.0, z = 0))
+        props = append props (screen.Prop3D with mesh = screen:box 0.4 6.0 (RoomHalf * 2), material = wall_mat, position = (screen.Point3D with x = RoomHalf, y = 3.0, z = 0))
+
+        # Center pedestal and rotating textured monument
+        props = append props (screen.Prop3D with mesh = screen:cylinder 1.4 1.5, material = pedestal_mat, position = (screen.Point3D with x = 0, y = 0.75, z = 1.0))
+        props = append props (screen.Prop3D with mesh = screen:box 1.8 1.8 1.8, material = art_mat, position = (screen.Point3D with x = 0, y = 2.8, z = 1.0), rotation = (screen.Point3D with x = angle * 0.6, y = angle, z = 0))
+
+        # Framed gallery canvases on back wall
+        props = append props (screen.Prop3D with mesh = screen:box 4.2 3.2 0.2, material = art_mat, position = (screen.Point3D with x = -5.2, y = 3.2, z = RoomHalf - 0.35))
+        props = append props (screen.Prop3D with mesh = screen:box 4.2 3.2 0.2, material = art_mat, position = (screen.Point3D with x = 5.2, y = 3.2, z = RoomHalf - 0.35))
+
+        lights = sequence of screen.Light3D
+        lights = append lights (screen.Light3D with position = (screen.Point3D with x = -4.5, y = 4.6, z = 5.0), color = "#38bdf8", intensity = 1.8)
+        lights = append lights (screen.Light3D with position = (screen.Point3D with x = 4.5, y = 4.6, z = 5.0), color = "#f59e0b", intensity = 1.6)
+
+        world = screen.World3D with camera = cam, sun = sun, environment = env, props = props, lights = lights
+        screen:render win world
+
+        screen:draw win (screen.Box with x = 20, y = 18, width = 380, height = 56, color = "#0f172a", style = "solid", alpha = 0.68)
+        screen:draw win (screen.Label with x = 34, y = 26, content = "TEXTURED GALLERY 3D", size = 18, color = "#f8fafc", font = "sans")
+        screen:draw win (screen.Label with x = 34, y = 49, content = "WASD Move  |  Mouse Look  |  Esc Quit", size = 12, color = "#cbd5e1", font = "mono")
+
+        state = screen:show win
+        if state.status is "closed" -> stop
+        if contains state.keys "escape" -> stop
+
+        if last_mx >= 0
+            yaw = yaw + (state.mouse_x - last_mx) * 0.004
+            pitch = max -1.1 (min 1.1 (pitch - (state.mouse_y - last_my) * 0.004))
+        end
+        last_mx = state.mouse_x
+        last_my = state.mouse_y
+
+        fwd = screen:aim cam
+        speed = 0.14
+        if contains state.keys "w" or contains state.keys "up"
+            cam_x = clamp_pos (cam_x + fwd.x * speed)
+            cam_z = clamp_pos (cam_z + fwd.z * speed)
+        end
+        if contains state.keys "s" or contains state.keys "down"
+            cam_x = clamp_pos (cam_x - fwd.x * speed)
+            cam_z = clamp_pos (cam_z - fwd.z * speed)
+        end
+        if contains state.keys "a" or contains state.keys "left"
+            cam_x = clamp_pos (cam_x - fwd.z * speed)
+            cam_z = clamp_pos (cam_z + fwd.x * speed)
+        end
+        if contains state.keys "d" or contains state.keys "right"
+            cam_x = clamp_pos (cam_x + fwd.z * speed)
+            cam_z = clamp_pos (cam_z - fwd.x * speed)
+        end
+
+        tick = tick + 1
+    end
+end
+
+main
+
+test "textured gallery clamp_pos enforces room bounds"
+    expect (clamp_pos -20) is (0 - RoomHalf + 1.2)
+    expect (clamp_pos 0) is 0
+    expect (clamp_pos 20) is (RoomHalf - 1.2)
+end
+
+test "procedural texture grids return expected dimensions"
+    expect (size (make_floor_tex)) is 1024
+    expect (size (make_wall_tex)) is 1024
+    expect (size (make_art_tex)) is 1024
+end

@@ -1,8 +1,13 @@
 package main
 
 import (
+	"bytes"
 	"encoding/binary"
+	"fmt"
 	"image"
+	"image/draw"
+	_ "image/jpeg"
+	_ "image/png"
 	"math"
 	"os"
 	"path/filepath"
@@ -266,6 +271,45 @@ func buildFontAtlasFamily(family uint8) ([]byte, map[rune]glyphUV) {
 		}
 	}
 	return atlas, buildBitmapFontAtlas(atlas, runes)
+}
+
+type spriteQuad struct {
+	x, y, w, h    float32
+	texture       uint32
+	frame, frames uint16
+	alpha         float32
+	add           bool
+}
+
+func spriteUVSlice(frame, frames uint16) (float32, float32) {
+	if frames < 1 {
+		frames = 1
+	}
+	if frame < 1 {
+		frame = 1
+	}
+	if frame > frames {
+		frame = frames
+	}
+	return float32(frame-1) / float32(frames), float32(frame) / float32(frames)
+}
+
+func decodeImageBytesRGBA(raw []byte) (int, int, []byte, error) {
+	if len(raw) == 0 {
+		return 0, 0, nil, fmt.Errorf("empty image bytes")
+	}
+	img, _, err := image.Decode(bytes.NewReader(raw))
+	if err != nil {
+		return 0, 0, nil, err
+	}
+	b := img.Bounds()
+	w, h := b.Dx(), b.Dy()
+	if w <= 0 || h <= 0 || w > maxScreenDim || h > maxScreenDim || w > maxCanvasPixels/h {
+		return 0, 0, nil, fmt.Errorf("image dimensions %dx%d out of range", w, h)
+	}
+	dst := image.NewNRGBA(image.Rect(0, 0, w, h))
+	draw.Draw(dst, dst.Bounds(), img, b.Min, draw.Src)
+	return w, h, dst.Pix, nil
 }
 
 // unpackBlitRGBA unpacks a flat row-major f64 grid of packed RGB values (r*65536 + g*256 + b,

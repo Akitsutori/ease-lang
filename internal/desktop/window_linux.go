@@ -686,6 +686,9 @@ func (g *GLRenderer) SetOverlayAddRuns(runs []OverlayRun) {
 	g.ovAddRuns = append(g.ovAddRuns[:0], runs...)
 }
 
+// SetSprites stores textured 2D sprite quads (Linux GL backend support pending).
+func (g *GLRenderer) SetSprites(_ []SpriteQuad) {}
+
 func (g *GLRenderer) drawFontTris() {
 	if len(g.fontVerts) == 0 || len(g.atlas) == 0 {
 		return

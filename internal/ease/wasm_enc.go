@@ -45,15 +45,16 @@ const (
 	opGlobalGet byte = 0x23
 	opGlobalSet byte = 0x24
 
-	opI32Load   byte = 0x28
-	opI64Load   byte = 0x29
-	opF64Load   byte = 0x2B
-	opI32Load8U byte = 0x2D
-	opI32Store  byte = 0x36
-	opI64Store  byte = 0x37
-	opF32Store  byte = 0x38
-	opF64Store  byte = 0x39
-	opI32Store8 byte = 0x3A
+	opI32Load    byte = 0x28
+	opI64Load    byte = 0x29
+	opF64Load    byte = 0x2B
+	opI32Load8U  byte = 0x2D
+	opI32Store   byte = 0x36
+	opI64Store   byte = 0x37
+	opF32Store   byte = 0x38
+	opF64Store   byte = 0x39
+	opI32Store8  byte = 0x3A
+	opI32Store16 byte = 0x3B
 
 	opMemorySize byte = 0x3F
 	opMemoryGrow byte = 0x40

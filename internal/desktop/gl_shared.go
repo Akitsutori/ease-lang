@@ -1,8 +1,13 @@
 package desktop
 
 import (
+	"bytes"
 	"encoding/binary"
+	"fmt"
 	"image"
+	"image/draw"
+	_ "image/jpeg"
+	_ "image/png"
 	"math"
 	"os"
 	"path/filepath"
@@ -273,6 +278,76 @@ func BuildFontAtlasFamily(family uint8) ([]byte, map[rune]GlyphUV) {
 		}
 	}
 	return atlas, buildBitmapFontAtlas(atlas, runes)
+}
+
+// DecodeImageBytesRGBA decodes raw PNG or JPEG bytes into top-down straight RGBA8 pixels.
+func DecodeImageBytesRGBA(raw []byte) (int, int, []byte, error) {
+	if len(raw) == 0 {
+		return 0, 0, nil, fmt.Errorf("empty image byte sequence")
+	}
+	img, _, err := image.Decode(bytes.NewReader(raw))
+	if err != nil {
+		return 0, 0, nil, fmt.Errorf("invalid PNG/JPEG image bytes: %w", err)
+	}
+	b := img.Bounds()
+	w, h := b.Dx(), b.Dy()
+	if w <= 0 || h <= 0 || w > 8192 || h > 8192 || w > 16_777_216/h {
+		return 0, 0, nil, fmt.Errorf("decoded image dimensions %dx%d out of range", w, h)
+	}
+	dst := image.NewNRGBA(image.Rect(0, 0, w, h))
+	draw.Draw(dst, dst.Bounds(), img, b.Min, draw.Src)
+	return w, h, dst.Pix, nil
+}
+
+// SpriteQuad describes a textured 2D quad with horizontal sprite-sheet UV slicing.
+type SpriteQuad struct {
+	X       float32
+	Y       float32
+	Width   float32
+	Height  float32
+	Texture uint32
+	Frame   uint16
+	Frames  uint16
+	Alpha   float32
+	Add     bool
+}
+
+// SpriteUVSlice computes horizontal [u0, u1] coordinates for 1-based frame in frames.
+func SpriteUVSlice(frame, frames uint16) (float32, float32) {
+	if frames < 1 {
+		frames = 1
+	}
+	if frame < 1 {
+		frame = 1
+	}
+	if frame > frames {
+		frame = frames
+	}
+	return float32(frame-1) / float32(frames), float32(frame) / float32(frames)
+}
+
+// AppendSpriteQuad appends 6 vertices (8 float32 each: x, y, u, v, r, g, b, a) for a sprite quad.
+func AppendSpriteQuad(dst []float32, sp SpriteQuad) []float32 {
+	if sp.Width <= 0 || sp.Height <= 0 {
+		return dst
+	}
+	a := sp.Alpha
+	if !(a > 0) {
+		a = 0
+	} else if a > 1 {
+		a = 1
+	}
+	u0, u1 := SpriteUVSlice(sp.Frame, sp.Frames)
+	x0, y0 := sp.X, sp.Y
+	x1, y1 := sp.X+sp.Width, sp.Y+sp.Height
+	return append(dst,
+		x0, y0, u0, 0, 1, 1, 1, a,
+		x1, y0, u1, 0, 1, 1, 1, a,
+		x1, y1, u1, 1, 1, 1, 1, a,
+		x0, y0, u0, 0, 1, 1, 1, a,
+		x1, y1, u1, 1, 1, 1, 1, a,
+		x0, y1, u0, 1, 1, 1, 1, a,
+	)
 }
 
 // UnpackBlitRGBA unpacks a flat row-major f64 grid of packed RGB values into RGBA8.

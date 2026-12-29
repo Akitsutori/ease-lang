@@ -103,16 +103,93 @@ func resolveColor(raw string) rgba {
 	return rgba{0xff, 0xff, 0xff, 0xff}
 }
 
+type canvasTex struct {
+	w, h int
+	rgba []byte
+}
+
 // Canvas is a top-down 32-bit BGRA software framebuffer compatible with Win32 StretchDIBits.
 type Canvas struct {
-	Width    int
-	Height   int
-	Pixels   []byte
-	blitR    []float64
-	blitG    []float64
-	blitB    []float64
-	dirty    bool
-	additive bool
+	Width     int
+	Height    int
+	Pixels    []byte
+	blitR     []float64
+	blitG     []float64
+	blitB     []float64
+	textures  map[uint32]canvasTex
+	nextTexID uint32
+	dirty     bool
+	additive  bool
+}
+
+// UploadTextureRGBA stores a top-down RGBA8 texture for CPU Sprite rendering.
+func (c *Canvas) UploadTextureRGBA(rgbaBytes []byte, w, h int) uint32 {
+	if c == nil || w < 1 || h < 1 || len(rgbaBytes) < w*h*4 {
+		return 0
+	}
+	if c.textures == nil {
+		c.textures = make(map[uint32]canvasTex)
+	}
+	cp := make([]byte, w*h*4)
+	copy(cp, rgbaBytes[:w*h*4])
+	c.nextTexID++
+	c.textures[c.nextTexID] = canvasTex{w: w, h: h, rgba: cp}
+	return c.nextTexID
+}
+
+// UploadGridTexture unpacks an f64 packed RGB grid and stores it for CPU Sprite rendering.
+func (c *Canvas) UploadGridTexture(raw []byte, w, h int) uint32 {
+	if c == nil || w < 1 || h < 1 || w > len(raw)/8 || len(raw) < w*h*8 {
+		return 0
+	}
+	buf := make([]byte, w*h*4)
+	unpackBlitRGBA(raw, buf, w*h)
+	return c.UploadTextureRGBA(buf, w, h)
+}
+
+// DrawSprite draws a textured quad with horizontal sprite-sheet slicing using nearest sampling.
+func (c *Canvas) DrawSprite(sp spriteQuad) {
+	if c == nil || sp.w <= 0 || sp.h <= 0 || sp.texture == 0 || c.textures == nil {
+		return
+	}
+	tex, ok := c.textures[sp.texture]
+	if !ok || tex.w < 1 || tex.h < 1 || len(tex.rgba) < tex.w*tex.h*4 {
+		return
+	}
+	a := sp.alpha
+	if !(a > 0) {
+		a = 0
+	} else if a > 1 {
+		a = 1
+	}
+	if a <= 0 {
+		return
+	}
+	u0, u1 := spriteUVSlice(sp.frame, sp.frames)
+	x0 := clampNonNeg(int(math.Floor(float64(sp.x))), c.Width)
+	y0 := clampNonNeg(int(math.Floor(float64(sp.y))), c.Height)
+	x1 := clampNonNeg(int(math.Ceil(float64(sp.x+sp.w))), c.Width)
+	y1 := clampNonNeg(int(math.Ceil(float64(sp.y+sp.h))), c.Height)
+	c.additive = sp.add
+	for py := y0; py < y1; py++ {
+		v := (float32(py) + 0.5 - sp.y) / sp.h
+		sy := min(tex.h-1, max(0, int(v*float32(tex.h))))
+		for px := x0; px < x1; px++ {
+			t := (float32(px) + 0.5 - sp.x) / sp.w
+			u := u0 + t*(u1-u0)
+			sx := min(tex.w-1, max(0, int(u*float32(tex.w))))
+			si := (sy*tex.w + sx) * 4
+			col := rgba{
+				R: tex.rgba[si],
+				G: tex.rgba[si+1],
+				B: tex.rgba[si+2],
+				A: uint8(math.Round(float64(tex.rgba[si+3]) * float64(a))),
+			}
+			c.blendPixel(px, py, col)
+		}
+	}
+	c.additive = false
+	c.dirty = true
 }
 
 func NewCanvas(width, height int) *Canvas {
@@ -652,6 +729,23 @@ func (c *Canvas) renderShapeOp(buf []byte, off int, readStr func(ptr, length uin
 		text := readStr(tp, tl)
 		col := resolveColor(readStr(cp, cl))
 		c.DrawLabel(x, y, size, text, col)
+	case 6: // sprite: 4xf32 + u32 + 2xu16 + f32 + u8 = 29 bytes
+		if off+29 > len(buf) {
+			return off, errors.New("sprite op truncated")
+		}
+		sp := spriteQuad{
+			x:       math.Float32frombits(binary.LittleEndian.Uint32(buf[off : off+4])),
+			y:       math.Float32frombits(binary.LittleEndian.Uint32(buf[off+4 : off+8])),
+			w:       math.Float32frombits(binary.LittleEndian.Uint32(buf[off+8 : off+12])),
+			h:       math.Float32frombits(binary.LittleEndian.Uint32(buf[off+12 : off+16])),
+			texture: binary.LittleEndian.Uint32(buf[off+16 : off+20]),
+			frame:   binary.LittleEndian.Uint16(buf[off+20 : off+22]),
+			frames:  binary.LittleEndian.Uint16(buf[off+22 : off+24]),
+			alpha:   math.Float32frombits(binary.LittleEndian.Uint32(buf[off+24 : off+28])),
+			add:     buf[off+28] == 1,
+		}
+		off += 29
+		c.DrawSprite(sp)
 	default:
 		return off, errors.New("unknown shape opcode")
 	}

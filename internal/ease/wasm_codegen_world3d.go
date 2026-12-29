@@ -85,15 +85,24 @@ func (wc *wasmCompiler) emitScreenTextureCall(c *wasmCodeBuf, ex *CallExpr) erro
 		return nil
 	}
 	gt := wc.inferExprTypeWithEnv(ex.Args[1], wc.curEnvTypes(), "")
-	gridL := wc.allocLocal(wasmI32)
+	srcL := wc.allocLocal(wasmI32)
 	if err := wc.emitExpr(c, ex.Args[1], gt); err != nil {
 		return err
 	}
-	c.localTee(gridL)
+	if gt.kind == wkList {
+		c.localTee(srcL)
+		c.memOp(opI32Load, 2, 0) // dataPtr (f64 bytes)
+		c.localGet(srcL)
+		c.memOp(opI32Load, 2, 4) // count
+		c.call(wc.rt.impUploadImgBytes)
+		c.op(opF64ConvertI32S)
+		return nil
+	}
+	c.localTee(srcL)
 	c.memOp(opI32Load, 2, 0) // dataPtr
-	c.localGet(gridL)
+	c.localGet(srcL)
 	c.memOp(opI32Load, 2, 4) // width
-	c.localGet(gridL)
+	c.localGet(srcL)
 	c.memOp(opI32Load, 2, 8) // height
 	c.call(wc.rt.impUploadTex)
 	c.op(opF64ConvertI32S)

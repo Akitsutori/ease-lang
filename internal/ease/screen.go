@@ -110,6 +110,18 @@ type screenLabel struct {
 	Font    uint8
 }
 
+type screenSprite struct {
+	X       float64
+	Y       float64
+	Width   float64
+	Height  float64
+	Texture uint32
+	Frame   uint16
+	Frames  uint16
+	Alpha   float64
+	Add     bool
+}
+
 type screenShape struct {
 	kind     string
 	circle   screenCircle
@@ -117,6 +129,7 @@ type screenShape struct {
 	line     screenLine
 	triangle screenTriangle
 	label    screenLabel
+	sprite   screenSprite
 }
 
 type screenBlit struct {
@@ -227,10 +240,11 @@ func toDesktopRGBA(c color.RGBA) desktop.RGBA {
 }
 
 type sceneBatch2D struct {
-	ov   []float32
-	fv   []float32
-	runs []desktop.OverlayRun
-	uvs  map[rune]desktop.GlyphUV
+	ov      []float32
+	fv      []float32
+	runs    []desktop.OverlayRun
+	sprites []desktop.SpriteQuad
+	uvs     map[rune]desktop.GlyphUV
 }
 
 func (b *sceneBatch2D) addShapeColor(col string, alpha float64) desktop.RGBA {
@@ -280,10 +294,23 @@ func (b *sceneBatch2D) addShape(sh screenShape) {
 	case "label":
 		lb := sh.label
 		b.fv = desktop.AppendFontLabel(b.fv, b.uvs, lb.X, lb.Y, lb.Size, lb.Content, toDesktopRGBA(parseColor(lb.Color)))
+	case "sprite":
+		sp := sh.sprite
+		b.sprites = append(b.sprites, desktop.SpriteQuad{
+			X:       float32(sp.X),
+			Y:       float32(sp.Y),
+			Width:   float32(sp.Width),
+			Height:  float32(sp.Height),
+			Texture: sp.Texture,
+			Frame:   sp.Frame,
+			Frames:  sp.Frames,
+			Alpha:   float32(sp.Alpha),
+			Add:     sp.Add,
+		})
 	}
 }
 
-func appendSceneOverlay2D(ov []float32, sc screenScene) ([]float32, []desktop.OverlayRun) {
+func appendSceneOverlay2D(ov []float32, sc screenScene) ([]float32, []desktop.OverlayRun, []desktop.SpriteQuad) {
 	b := sceneBatch2D{ov: ov}
 	for _, bx := range sc.Boxes {
 		b.addBox(bx)
@@ -300,7 +327,7 @@ func appendSceneOverlay2D(ov []float32, sc screenScene) ([]float32, []desktop.Ov
 	for _, sh := range sc.Shapes {
 		b.addShape(sh)
 	}
-	return b.ov, b.runs
+	return b.ov, b.runs, b.sprites
 }
 
 func emitWindowEvents(events *InboxValue, drained []desktop.InputEvent) {
@@ -353,7 +380,8 @@ func renderSessionScene(gl *desktop.GLRenderer, sc screenScene, ovVerts []float3
 		gl.RenderWorld(sc.World3D)
 	}
 	var runs []desktop.OverlayRun
-	ovVerts, runs = appendSceneOverlay2D(ovVerts[:0], sc)
+	var sprites []desktop.SpriteQuad
+	ovVerts, runs, sprites = appendSceneOverlay2D(ovVerts[:0], sc)
 	for i := range fontVerts {
 		fontVerts[i] = fontVerts[i][:0]
 	}
@@ -364,6 +392,7 @@ func renderSessionScene(gl *desktop.GLRenderer, sc screenScene, ovVerts []float3
 		}
 		fontVerts[fam] = desktop.AppendFontLabel(fontVerts[fam], gl.FontUVsFor(fam), lb.X, lb.Y, lb.Size, lb.Content, toDesktopRGBA(parseColor(lb.Color)))
 	}
+	gl.SetSprites(sprites)
 	gl.SetOverlayVerts(ovVerts)
 	gl.SetOverlayAddRuns(runs)
 	for fam := range uint8(3) {
@@ -731,6 +760,33 @@ func recordToLabel(lb *RecordValue) screenLabel {
 	return out
 }
 
+func recordToSprite(sr *RecordValue) screenSprite {
+	alpha, add := readBlendFields(sr.Fields)
+	out := screenSprite{Width: 64, Height: 64, Frame: 1, Frames: 1, Alpha: alpha, Add: add}
+	if v, ok := sr.Fields["x"].(float64); ok {
+		out.X = v
+	}
+	if v, ok := sr.Fields["y"].(float64); ok {
+		out.Y = v
+	}
+	if v, ok := sr.Fields["width"].(float64); ok {
+		out.Width = v
+	}
+	if v, ok := sr.Fields["height"].(float64); ok {
+		out.Height = v
+	}
+	if v, ok := sr.Fields["texture"].(float64); ok && v > 0 {
+		out.Texture = uint32(v)
+	}
+	if v, ok := sr.Fields["frame"].(float64); ok && v >= 1 {
+		out.Frame = uint16(v)
+	}
+	if v, ok := sr.Fields["frames"].(float64); ok && v >= 1 {
+		out.Frames = uint16(v)
+	}
+	return out
+}
+
 func (ev *Evaluator) execScreenOpen(args []Value, line, col int) error {
 	winRec, ok := args[0].(*RecordValue)
 	if !ok {
@@ -792,6 +848,8 @@ func appendRecordToScene(sc *screenScene, sr *RecordValue, line, col int, src st
 		sc.Shapes = append(sc.Shapes, screenShape{kind: "triangle", triangle: recordToTriangle(sr)})
 	case "Label":
 		sc.Shapes = append(sc.Shapes, screenShape{kind: "label", label: recordToLabel(sr)})
+	case "Sprite":
+		sc.Shapes = append(sc.Shapes, screenShape{kind: "sprite", sprite: recordToSprite(sr)})
 	default:
 		return newError(
 			"RuntimeError",
@@ -799,7 +857,7 @@ func appendRecordToScene(sc *screenScene, sr *RecordValue, line, col int, src st
 			col,
 			src,
 			fmt.Sprintf("screen:draw cannot draw %s", sr.TypeName),
-			"Pass a screen.box, circle, line, triangle, label, or a list of them.",
+			"Pass a screen.Box, circle, line, triangle, label, sprite, or a list of them.",
 		)
 	}
 	return nil

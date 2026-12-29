@@ -34,20 +34,54 @@ func unpackGridRGBA(gv *GridValue) (int, int, []byte) {
 	return w, h, pix
 }
 
+func unpackByteSequence(seq *SequenceValue) ([]byte, string) {
+	if seq == nil || seq.Len() == 0 {
+		return nil, "screen:texture requires a non-empty grid or PNG/JPEG byte sequence"
+	}
+	raw := make([]byte, seq.Len())
+	for i := 0; i < seq.Len(); i++ {
+		el := seq.At(i)
+		n, ok := el.(float64)
+		if !ok || math.IsNaN(n) || math.IsInf(n, 0) || math.Trunc(n) != n || n < 0 || n > 255 {
+			return nil, "screen:texture byte sequence elements must be integer numbers in 0..255"
+		}
+		raw[i] = byte(int(n))
+	}
+	return raw, ""
+}
+
 func (ev *Evaluator) execScreenTexture(args []Value, line, col int) (Value, error) {
 	winRec, ok := args[0].(*RecordValue)
 	if !ok {
 		return nil, newError("RuntimeError", line, col, ev.source, "screen:texture requires a Screen record as first argument", "")
 	}
-	gv, ok := args[1].(*GridValue)
-	if !ok || gv == nil || gv.Width <= 0 || gv.Height <= 0 {
-		return nil, newError("RuntimeError", line, col, ev.source, "screen:texture requires a non-empty grid of packed RGB numbers", "")
+	var w, h int
+	var pix []byte
+	switch src := args[1].(type) {
+	case *GridValue:
+		if src == nil || src.Width <= 0 || src.Height <= 0 {
+			return nil, newError("RuntimeError", line, col, ev.source, "screen:texture requires a non-empty grid of packed RGB numbers", "")
+		}
+		if !ev.headlessScreen && ev.rt.runDebug == nil {
+			w, h, pix = unpackGridRGBA(src)
+		}
+	case *SequenceValue:
+		raw, errMsg := unpackByteSequence(src)
+		if errMsg != "" {
+			return nil, newError("RuntimeError", line, col, ev.source, errMsg, "")
+		}
+		var err error
+		w, h, pix, err = desktop.DecodeImageBytesRGBA(raw)
+		if err != nil {
+			return nil, newError("RuntimeError", line, col, ev.source, "screen:texture "+err.Error(), "Pass valid PNG or JPEG bytes loaded via system:load path as bytes.")
+		}
+	default:
+		return nil, newError("RuntimeError", line, col, ev.source, "screen:texture requires a non-empty grid of packed RGB numbers or a PNG/JPEG byte sequence", "")
 	}
 	ev.rt.screenMu.Lock()
 	ev.rt.nextTexHandle++
 	handle := ev.rt.nextTexHandle
 	if !ev.headlessScreen && ev.rt.runDebug == nil {
-		w, h, pix := unpackGridRGBA(gv)
 		ev.rt.pendingTextures = append(ev.rt.pendingTextures, screenTextureUpload{
 			Handle: handle,
 			Width:  w,

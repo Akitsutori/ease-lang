@@ -376,6 +376,8 @@ func formatSceneSummary(sc *screenScene) string {
 			tris++
 		case "label":
 			labels = append(labels, sh.label)
+		case "sprite":
+			// Sprite textures are counted inside Shapes.
 		}
 	}
 	fmt.Fprintf(&out, "SCENE bg=%s blit=%s boxes=%d circles=%d lines=%d tris=%d labels=%d",

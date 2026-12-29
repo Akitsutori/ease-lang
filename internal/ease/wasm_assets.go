@@ -79,6 +79,7 @@ const wasmHostJS = `(function () {
 
   // Reusable user GPU textures uploaded via screen:texture
   const userTextures = new Map();
+  const userTexImages = new Map();
   let nextUserTexHandle = 0;
 
   function readStr(ptr, len) {
@@ -768,6 +769,31 @@ const wasmHostJS = `(function () {
       ctx.textBaseline = "top";
       ctx.fillText(text, x, y);
       if (dbgShapes) dbgShapes.push({ type: "label", x, y, size, content: text, color: col, font: fontId === 1 ? "sans" : (fontId === 2 ? "serif" : "mono") });
+    } else if (op === 6) { // sprite: 4xf32 + u32 + 2xu16 + f32 + u8 = 29 bytes
+      const x = dv.getFloat32(off, true); off += 4;
+      const y = dv.getFloat32(off, true); off += 4;
+      const w = dv.getFloat32(off, true); off += 4;
+      const h = dv.getFloat32(off, true); off += 4;
+      const texId = dv.getUint32(off, true); off += 4;
+      let frame = dv.getUint16(off, true); off += 2;
+      let frames = dv.getUint16(off, true); off += 2;
+      let a = dv.getFloat32(off, true); off += 4;
+      const add = dv.getUint8(off) === 1; off += 1;
+      a = a > 0 ? Math.min(a, 1) : 0;
+      if (frames < 1) frames = 1;
+      if (frame < 1) frame = 1;
+      if (frame > frames) frame = frames;
+      const entry = userTexImages.get(texId);
+      if (entry && entry.src && w > 0 && h > 0 && a > 0) {
+        const sw = entry.w / frames;
+        const sx = (frame - 1) * sw;
+        ctx.globalAlpha = a;
+        if (add) ctx.globalCompositeOperation = "lighter";
+        ctx.drawImage(entry.src, sx, 0, sw, entry.h, x, y, w, h);
+        ctx.globalAlpha = 1;
+        ctx.globalCompositeOperation = "source-over";
+      }
+      if (dbgShapes) dbgShapes.push({ type: "sprite", x, y, w, h, texture: texId, frame, frames, alpha: a, blend: add ? "add" : "normal" });
     }
     return off;
   }
@@ -856,23 +882,77 @@ const wasmHostJS = `(function () {
       }
     },
     upload_texture(dataPtr, width, height) {
-      if (!wasmMemory || !gl || width <= 0 || height <= 0) return 0;
+      if (!wasmMemory || width <= 0 || height <= 0) return 0;
       const total = width * height;
       const f64 = new Float64Array(wasmMemory.buffer, dataPtr >>> 0, total);
       const rgba = new Uint8Array(total * 4);
       unpackBlitRGB(f64, rgba, total);
-      const tex = gl.createTexture();
-      if (!tex) return 0;
-      gl.bindTexture(gl.TEXTURE_2D, tex);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, rgba);
-      gl.generateMipmap(gl.TEXTURE_2D);
       nextUserTexHandle += 1;
-      userTextures.set(nextUserTexHandle, tex);
-      return nextUserTexHandle;
+      const handle = nextUserTexHandle;
+      if (typeof document !== "undefined") {
+        const oc = document.createElement("canvas");
+        oc.width = width; oc.height = height;
+        const octx = oc.getContext("2d");
+        if (octx) {
+          const img = octx.createImageData(width, height);
+          img.data.set(rgba);
+          octx.putImageData(img, 0, 0);
+          userTexImages.set(handle, { w: width, h: height, src: oc });
+        }
+      }
+      if (gl) {
+        const tex = gl.createTexture();
+        if (tex) {
+          gl.bindTexture(gl.TEXTURE_2D, tex);
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, rgba);
+          gl.generateMipmap(gl.TEXTURE_2D);
+          userTextures.set(handle, tex);
+        }
+      }
+      return handle;
+    },
+    upload_image_bytes(dataPtr, count) {
+      if (!wasmMemory || count <= 0) return 0;
+      const f64 = new Float64Array(wasmMemory.buffer, dataPtr >>> 0, count);
+      const bytes = new Uint8Array(count);
+      for (let i = 0; i < count; i++) {
+        const v = f64[i];
+        if (!Number.isFinite(v) || v < 0 || v > 255) return 0;
+        bytes[i] = v | 0;
+      }
+      let mime = "";
+      if (bytes.length >= 8 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4E && bytes[3] === 0x47) {
+        mime = "image/png";
+      } else if (bytes.length >= 3 && bytes[0] === 0xFF && bytes[1] === 0xD8 && bytes[2] === 0xFF) {
+        mime = "image/jpeg";
+      } else {
+        return 0;
+      }
+      nextUserTexHandle += 1;
+      const handle = nextUserTexHandle;
+      if (typeof createImageBitmap === "function" && typeof Blob === "function") {
+        createImageBitmap(new Blob([bytes], { type: mime })).then((bmp) => {
+          userTexImages.set(handle, { w: bmp.width, h: bmp.height, src: bmp });
+          if (gl) {
+            const tex = gl.createTexture();
+            if (tex) {
+              gl.bindTexture(gl.TEXTURE_2D, tex);
+              gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
+              gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
+              gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+              gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+              gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, bmp);
+              gl.generateMipmap(gl.TEXTURE_2D);
+              userTextures.set(handle, tex);
+            }
+          }
+        }).catch(() => {});
+      }
+      return handle;
     },
     render_world(bufPtr, bufLen) {
       if (!wasmMemory || bufLen < 100) return;

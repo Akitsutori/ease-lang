@@ -1,0 +1,62 @@
+import screen
+
+# ==============================================================================
+# KEY VIEWER — Live Pressed Key Display
+#   Opens a window and displays the currently pressed key name inside a
+#   centered rectangle. As soon as all keys are released, nothing is shown.
+#
+# Controls:
+#   Any key : Show its name inside the rectangle while held
+#   Esc     : Quit
+#
+# Run:
+#   ease test examples/31_key_viewer.ease
+#   ease run examples/31_key_viewer.ease
+# ==============================================================================
+
+def WinW = 800
+def WinH = 480
+def BoxH = 120
+def FontSize = 42
+
+to key_box_width label returns number
+    w = (size label) * 28 + 80
+    if w < 180 -> 180
+    if w > 640 -> 640
+    -> w
+end
+
+to main
+    win = screen.Screen with width = WinW, height = WinH, title = "Ease Key Viewer", fps = 60
+    screen:clear win "#0f172a"
+
+    loop
+        state = screen:show win
+        if state.status is "closed" -> stop
+        if contains state.keys "escape" -> stop
+
+        screen:clear win "#0f172a"
+
+        if (size state.keys) > 0
+            label = join state.keys " + "
+            box_w = key_box_width label
+            box_x = (WinW - box_w) / 2
+            box_y = (WinH - BoxH) / 2
+
+            screen:draw win (screen.Box with x = box_x, y = box_y, width = box_w, height = BoxH, color = "#1e293b", style = "solid")
+            screen:draw win (screen.Box with x = box_x, y = box_y, width = box_w, height = BoxH, color = "#38bdf8", style = "outline", stroke = 3)
+
+            text_x = box_x + (box_w - (size label) * 25) / 2
+            text_y = box_y + (BoxH - FontSize) / 2
+            screen:draw win (screen.Label with x = text_x, y = text_y, content = label, size = FontSize, color = "#f8fafc", font = "mono")
+        end
+    end
+end
+
+main
+
+test "key_box_width grows with label length and clamps bounds"
+    expect (key_box_width "a") is 180
+    expect (key_box_width "space") is 220
+    expect (key_box_width "left + right + space + shift") is 640
+end

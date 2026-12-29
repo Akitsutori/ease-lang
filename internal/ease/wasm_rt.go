@@ -12,20 +12,21 @@ type wasmRuntime struct {
 	gridFreeHeadGlobal uint32
 
 	// Host imports (env.*)
-	impLog         uint32
-	impPanic       uint32
-	impOpenScreen  uint32
-	impClearScreen uint32
-	impDrawShape   uint32
-	impBlitGrid    uint32
-	impUploadTex   uint32
-	impRenderWorld uint32
-	impPollEvent   uint32
-	impPollKeys    uint32
-	impRandomInt   uint32
-	impPlayMelody  uint32
-	impStopMelody  uint32
-	impF64ToText   uint32
+	impLog            uint32
+	impPanic          uint32
+	impOpenScreen     uint32
+	impClearScreen    uint32
+	impDrawShape      uint32
+	impBlitGrid       uint32
+	impUploadTex      uint32
+	impUploadImgBytes uint32
+	impRenderWorld    uint32
+	impPollEvent      uint32
+	impPollKeys       uint32
+	impRandomInt      uint32
+	impPlayMelody     uint32
+	impStopMelody     uint32
+	impF64ToText      uint32
 
 	// CLI / Native host imports (only registered when allowHostCLI is true)
 	impAsk              uint32
@@ -157,6 +158,7 @@ func newWasmRuntime(mod *wasmModule, allowHostCLI bool) *wasmRuntime {
 	rt.impDrawShape = mod.addImportFunc("draw_shape", []byte{wasmI32, wasmI32}, nil)
 	rt.impBlitGrid = mod.addImportFunc("blit_grid", []byte{wasmI32, wasmI32, wasmI32}, nil)
 	rt.impUploadTex = mod.addImportFunc("upload_texture", []byte{wasmI32, wasmI32, wasmI32}, []byte{wasmI32})
+	rt.impUploadImgBytes = mod.addImportFunc("upload_image_bytes", []byte{wasmI32, wasmI32}, []byte{wasmI32})
 	rt.impRenderWorld = mod.addImportFunc("render_world", []byte{wasmI32, wasmI32}, nil)
 	rt.impPollEvent = mod.addImportFunc("poll_event", []byte{wasmI32}, []byte{wasmI32})
 	rt.impPollKeys = mod.addImportFunc("poll_keys", []byte{wasmI32, wasmI32}, []byte{wasmI32})

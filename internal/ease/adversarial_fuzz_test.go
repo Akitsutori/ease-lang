@@ -72,6 +72,9 @@ func runCompiledWasmWithAskInput(wasmBytes []byte, askInput string) (stdout stri
 		WithFunc(func(_ context.Context, _ api.Module, _, _, _ uint32) uint32 { return 1 }).
 		Export("upload_texture").
 		NewFunctionBuilder().
+		WithFunc(func(uint32, uint32) uint32 { return 1 }).
+		Export("upload_image_bytes").
+		NewFunctionBuilder().
 		WithFunc(func(_ context.Context, _ api.Module, _, _ uint32) { noopVoid() }).
 		Export("render_world").
 		NewFunctionBuilder().

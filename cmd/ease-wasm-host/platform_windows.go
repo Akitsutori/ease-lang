@@ -713,6 +713,13 @@ func (h *windowsPlatformHost) GPUUploadTexture(raw []byte, w, ht int) uint32 {
 	return h.gl.UploadTexture(raw, w, ht)
 }
 
+func (h *windowsPlatformHost) GPUUploadTextureRGBA(rgbaBytes []byte, w, ht int) uint32 {
+	if h.gl == nil {
+		return 0
+	}
+	return h.gl.UploadTextureRGBA(rgbaBytes, w, ht)
+}
+
 func (h *windowsPlatformHost) GPURenderWorld(buf []byte, readStr func(ptr, length uint32) string) bool {
 	if h.gl == nil {
 		return false

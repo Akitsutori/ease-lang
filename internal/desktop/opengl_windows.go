@@ -511,6 +511,14 @@ type GLRenderer struct {
 	ovVerts   []float32
 	ovAddRuns []OverlayRun
 
+	spriteProg  uint32
+	spriteVAO   uint32
+	spriteVBO   uint32
+	spriteUView uintptr
+	spriteUTex  uintptr
+	spriteQuads []SpriteQuad
+	spriteBuf   []float32
+
 	fontProg     uint32
 	fontVAO      uint32
 	fontVBO      uint32
@@ -567,7 +575,8 @@ func (g *GLRenderer) initPipelines() bool {
 	g.blitProg = g.p.linkProgram(glBlitVS, glBlitFS)
 	g.ovProg = g.p.linkProgram(glOverlay2DVS, glOverlay2DFS)
 	g.fontProg = g.p.linkProgram(glFontVS, glFontFS)
-	if g.blitProg == 0 || g.ovProg == 0 || g.fontProg == 0 {
+	g.spriteProg = g.p.linkProgram(glSpriteVS, glSpriteFS)
+	if g.blitProg == 0 || g.ovProg == 0 || g.fontProg == 0 || g.spriteProg == 0 {
 		return false
 	}
 
@@ -603,6 +612,19 @@ func (g *GLRenderer) initPipelines() bool {
 	_, _, _ = syscall.SyscallN(g.p.glVertexAttribPointer, 2, 4, glFloat, 0, 32, 16)
 	g.fontUView = g.p.uniformLoc(g.fontProg, "uViewport")
 	g.fontUAtlas = g.p.uniformLoc(g.fontProg, "uAtlas")
+
+	_, _, _ = syscall.SyscallN(g.p.glGenVertexArrays, 1, uintptr(unsafe.Pointer(&g.spriteVAO)))
+	_, _, _ = syscall.SyscallN(g.p.glGenBuffers, 1, uintptr(unsafe.Pointer(&g.spriteVBO)))
+	_, _, _ = syscall.SyscallN(g.p.glBindVertexArray, uintptr(g.spriteVAO))
+	_, _, _ = syscall.SyscallN(g.p.glBindBuffer, glArrayBuffer, uintptr(g.spriteVBO))
+	_, _, _ = syscall.SyscallN(g.p.glEnableVertexAttrib, 0)
+	_, _, _ = syscall.SyscallN(g.p.glVertexAttribPointer, 0, 2, glFloat, 0, 32, 0)
+	_, _, _ = syscall.SyscallN(g.p.glEnableVertexAttrib, 1)
+	_, _, _ = syscall.SyscallN(g.p.glVertexAttribPointer, 1, 2, glFloat, 0, 32, 8)
+	_, _, _ = syscall.SyscallN(g.p.glEnableVertexAttrib, 2)
+	_, _, _ = syscall.SyscallN(g.p.glVertexAttribPointer, 2, 4, glFloat, 0, 32, 16)
+	g.spriteUView = g.p.uniformLoc(g.spriteProg, "uViewport")
+	g.spriteUTex = g.p.uniformLoc(g.spriteProg, "uTex")
 	g.initWorld3DPipeline()
 	_, _, _ = syscall.SyscallN(g.p.glBindVertexArray, 0)
 	return true
@@ -909,6 +931,7 @@ func (g *GLRenderer) Clear(col RGBA) {
 	_, _, _ = syscall.SyscallN(g.p.glClear, glDepthBufferBit)
 	g.ovVerts = g.ovVerts[:0]
 	g.ovAddRuns = g.ovAddRuns[:0]
+	g.spriteQuads = g.spriteQuads[:0]
 	for i := range g.fontVertsArr {
 		g.fontVertsArr[i] = g.fontVertsArr[i][:0]
 	}
@@ -947,6 +970,73 @@ func (g *GLRenderer) SetOverlayVerts(v []float32) {
 // SetOverlayAddRuns sets the additive-blend vertex spans for the current frame.
 func (g *GLRenderer) SetOverlayAddRuns(runs []OverlayRun) {
 	g.ovAddRuns = append(g.ovAddRuns[:0], runs...)
+}
+
+// SetSprites sets the textured 2D sprite quads for the current frame.
+func (g *GLRenderer) SetSprites(sprites []SpriteQuad) {
+	g.spriteQuads = append(g.spriteQuads[:0], sprites...)
+}
+
+const (
+	glSpriteVS = "#version 330 core\n" +
+		"layout(location=0) in vec2 aPos;\n" +
+		"layout(location=1) in vec2 aUV;\n" +
+		"layout(location=2) in vec4 aCol;\n" +
+		"uniform vec2 uViewport;\n" +
+		"out vec2 vUV;\n" +
+		"out vec4 vCol;\n" +
+		"void main() {\n" +
+		"  float nx = (aPos.x / uViewport.x) * 2.0 - 1.0;\n" +
+		"  float ny = 1.0 - (aPos.y / uViewport.y) * 2.0;\n" +
+		"  gl_Position = vec4(nx, ny, 0.0, 1.0);\n" +
+		"  vUV = aUV;\n" +
+		"  vCol = aCol;\n" +
+		"}\n\x00"
+
+	glSpriteFS = "#version 330 core\n" +
+		"in vec2 vUV;\n" +
+		"in vec4 vCol;\n" +
+		"uniform sampler2D uTex;\n" +
+		"out vec4 outColor;\n" +
+		"void main() {\n" +
+		"  outColor = texture(uTex, vUV) * vCol;\n" +
+		"}\n\x00"
+)
+
+// drawSprites renders queued textured 2D sprites in submission order.
+func (g *GLRenderer) drawSprites() {
+	if len(g.spriteQuads) == 0 || g.spriteProg == 0 || len(g.userTex) == 0 {
+		return
+	}
+	if g.msaa {
+		_, _, _ = syscall.SyscallN(g.p.glDisable, glMultisample)
+	}
+	_, _, _ = syscall.SyscallN(g.p.glUseProgram, uintptr(g.spriteProg))
+	g.p.uniform2f(g.spriteUView, float32(g.width), float32(g.height))
+	_, _, _ = syscall.SyscallN(g.p.glUniform1i, g.spriteUTex, 0)
+	_, _, _ = syscall.SyscallN(g.p.glActiveTexture, glTexture0)
+	_, _, _ = syscall.SyscallN(g.p.glBindVertexArray, uintptr(g.spriteVAO))
+	_, _, _ = syscall.SyscallN(g.p.glBindBuffer, glArrayBuffer, uintptr(g.spriteVBO))
+	for _, sp := range g.spriteQuads {
+		tex := g.userTex[sp.Texture]
+		if tex == 0 {
+			continue
+		}
+		g.spriteBuf = AppendSpriteQuad(g.spriteBuf[:0], sp)
+		if len(g.spriteBuf) == 0 {
+			continue
+		}
+		if sp.Add {
+			_, _, _ = syscall.SyscallN(g.p.glBlendFunc, glSrcAlpha, glOne)
+		} else {
+			_, _, _ = syscall.SyscallN(g.p.glBlendFunc, glSrcAlpha, glOneMinusSrcAlpha)
+		}
+		_, _, _ = syscall.SyscallN(g.p.glBindTexture, glTexture2D, uintptr(tex))
+		_, _, _ = syscall.SyscallN(g.p.glBufferData, glArrayBuffer, uintptr(len(g.spriteBuf)*4), uintptr(unsafe.Pointer(&g.spriteBuf[0])), glStreamDraw)
+		_, _, _ = syscall.SyscallN(g.p.glDrawArrays, glTriangles, 0, 6)
+		g.curDraws++
+	}
+	_, _, _ = syscall.SyscallN(g.p.glBlendFunc, glSrcAlpha, glOneMinusSrcAlpha)
 }
 
 // SetFontVertsFor sets the font vertex buffer for the requested font family.
@@ -1002,6 +1092,7 @@ func (g *GLRenderer) FlushAndSwap() {
 	_, _, _ = syscall.SyscallN(g.p.glEnable, glBlend)
 	_, _, _ = syscall.SyscallN(g.p.glBlendFunc, glSrcAlpha, glOneMinusSrcAlpha)
 
+	g.drawSprites()
 	ovVertCount := len(g.ovVerts) / 6
 	g.drawOverlaySpans(ovVertCount)
 
@@ -1034,6 +1125,7 @@ func (g *GLRenderer) FlushAndSwap() {
 
 	g.ovVerts = g.ovVerts[:0]
 	g.ovAddRuns = g.ovAddRuns[:0]
+	g.spriteQuads = g.spriteQuads[:0]
 	for i := range g.fontVertsArr {
 		g.fontVertsArr[i] = g.fontVertsArr[i][:0]
 	}
@@ -1088,7 +1180,7 @@ func (g *GLRenderer) Close() {
 			_, _, _ = syscall.SyscallN(g.p.glDeleteTextures, 1, uintptr(unsafe.Pointer(&t)))
 		}
 	}
-	for _, buf := range []*uint32{&g.ovVBO, &g.fontVBO} {
+	for _, buf := range []*uint32{&g.ovVBO, &g.fontVBO, &g.spriteVBO} {
 		if *buf != 0 {
 			_, _, _ = syscall.SyscallN(g.p.glDeleteBuffers, 1, uintptr(unsafe.Pointer(buf)))
 		}
@@ -1101,12 +1193,12 @@ func (g *GLRenderer) Close() {
 			_, _, _ = syscall.SyscallN(g.p.glDeleteVertexArrays, 1, uintptr(unsafe.Pointer(&g.worldPrims[i].vao)))
 		}
 	}
-	for _, vao := range []*uint32{&g.blitVAO, &g.ovVAO, &g.fontVAO} {
+	for _, vao := range []*uint32{&g.blitVAO, &g.ovVAO, &g.fontVAO, &g.spriteVAO} {
 		if *vao != 0 {
 			_, _, _ = syscall.SyscallN(g.p.glDeleteVertexArrays, 1, uintptr(unsafe.Pointer(vao)))
 		}
 	}
-	for _, prog := range []*uint32{&g.blitProg, &g.worldProg, &g.ovProg, &g.fontProg} {
+	for _, prog := range []*uint32{&g.blitProg, &g.worldProg, &g.ovProg, &g.fontProg, &g.spriteProg} {
 		if *prog != 0 {
 			_, _, _ = syscall.SyscallN(g.p.glDeleteProgram, uintptr(*prog))
 		}

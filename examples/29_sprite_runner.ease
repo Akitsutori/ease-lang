@@ -1,0 +1,200 @@
+import screen
+
+# ==============================================================================
+# SPRITE RUNNER 2D — Textured Background & Animated Sprite-Sheet Showcase
+#   Demonstrates: screen:texture (procedural grid texture uploaded once to GPU)
+#   and screen.Sprite for both a rich scrolling textured 2D background and a
+#   6-frame horizontal animated character sprite sheet, rendered via the exact
+#   same screen:draw verb as Box, Circle, and Label.
+#
+# Controls:
+#   A / D or Left / Right : Move runner
+#   W / Space / Up        : Jump
+#   Esc                   : Quit
+#
+# Run:
+#   ease test examples/29_sprite_runner.ease
+#   ease run examples/29_sprite_runner.ease
+# ==============================================================================
+
+def WinW = 960
+def WinH = 540
+def GroundY = 420
+def HeroW = 72
+def HeroH = 84
+def HeroFrames = 6
+
+to rgb r g b returns number
+    -> (floor r) * 65536 + (floor g) * 256 + (floor b)
+end
+
+# Build a 160x90 sunset skyline background texture with distant mountains and stars.
+to build_bg_texture returns grid of number
+    sky = grid 160 90 of number
+    loop over sky
+        x = it.x - 1
+        y = it.y - 1
+        band = y / 90
+        r = min 255 (16 + band * 52)
+        g = min 255 (22 + band * 34)
+        b = min 255 (54 + band * 48)
+        col = rgb r g b
+        if band > 0.62 and band < 0.78
+            col = rgb 217 119 6
+        end
+        ridge = 64 + (((x * 13) % 19) - 9) * 0.6
+        if y > ridge and y <= 78
+            col = rgb 36 48 76
+        end
+        if y > 78
+            col = rgb 20 32 48
+        end
+        if y < 40 and ((x * 37 + y * 17) % 197 is 0)
+            col = rgb 248 250 252
+        end
+        sky = update sky it.x it.y col
+    end
+    -> sky
+end
+
+# Build a 96x20 horizontal sprite sheet (6 frames of 16x20 pixels each).
+to build_runner_sheet returns grid of number
+    sheet = grid 96 20 of number
+    bg = rgb 15 23 42
+    loop over sheet
+        x = it.x - 1
+        y = it.y - 1
+        f = floor (x / 16)
+        lx = x % 16
+        ly = y
+        col = bg
+        # Head
+        if lx >= 6 and lx <= 10 and ly >= 2 and ly <= 6
+            col = rgb 254 243 199
+            if lx is 9 and ly is 4
+                col = bg
+            end
+        end
+        # Visor headband
+        if lx >= 6 and lx <= 10 and ly is 3
+            col = rgb 245 158 11
+        end
+        # Torso jacket
+        if lx >= 5 and lx <= 10 and ly >= 7 and ly <= 12
+            col = rgb 6 182 212
+        end
+        # Animated stride offset for legs and arms across frames 0..5
+        stride = abs ((f % 6) - 2.5)
+        left_leg_x = floor (6 + (f % 3))
+        right_leg_x = floor (10 - (f % 3))
+        if ly >= 13 and ly <= 17 and (lx is left_leg_x or lx is left_leg_x + 1)
+            col = rgb 56 189 248
+        end
+        if ly >= 13 and ly <= 17 and (lx is right_leg_x or lx is right_leg_x - 1)
+            col = rgb 14 165 233
+        end
+        if ly is 18 and (lx is left_leg_x or lx is right_leg_x)
+            col = rgb 250 204 21
+        end
+        arm_y = floor (8 + stride * 0.8)
+        if ly is arm_y and (lx is 4 or lx is 11)
+            col = rgb 34 211 238
+        end
+        sheet = update sheet it.x it.y col
+    end
+    -> sheet
+end
+
+to runner_frame tick returns number
+    -> (floor (tick / 8) % HeroFrames) + 1
+end
+
+to clamp_x x returns number
+    if x < 40 -> 40
+    if x > (WinW - HeroW - 40) -> WinW - HeroW - 40
+    -> x
+end
+
+to main
+    win = screen.Screen with width = WinW, height = WinH, title = "Ease 2D Sprite Runner", fps = 60
+    bg_tex = screen:texture win (build_bg_texture)
+    hero_tex = screen:texture win (build_runner_sheet)
+
+    x = 180
+    y = GroundY - HeroH
+    vy = 0
+    tick = 0
+    scroll = 0
+    jumping = 0
+
+    loop
+        screen:clear win "#0f172a"
+
+        # Draw textured background with subtle horizontal parallax tiles.
+        offset = scroll % WinW
+        screen:draw win (screen.Sprite with x = 0 - offset, y = 0, width = WinW, height = WinH, texture = bg_tex, frame = 1, frames = 1)
+        screen:draw win (screen.Sprite with x = WinW - offset, y = 0, width = WinW, height = WinH, texture = bg_tex, frame = 1, frames = 1)
+
+        # Ground strip and glowing lane markers.
+        screen:draw win (screen.Box with x = 0, y = GroundY, width = WinW, height = WinH - GroundY, color = "#1e293b", style = "solid")
+        screen:draw win (screen.Box with x = 0, y = GroundY, width = WinW, height = 4, color = "#38bdf8", style = "solid")
+
+        # Animated 6-frame character sprite.
+        pose = runner_frame tick
+        screen:draw win (screen.Sprite with x = x, y = y, width = HeroW, height = HeroH, texture = hero_tex, frame = pose, frames = HeroFrames)
+
+        # Soft additive aura when airborne.
+        if jumping is 1
+            screen:draw win (screen.Sprite with x = x - 6, y = y - 6, width = HeroW + 12, height = HeroH + 12, texture = hero_tex, frame = pose, frames = HeroFrames, alpha = 0.25, blend = "add")
+        end
+
+        # Crisp HUD overlay.
+        screen:draw win (screen.Box with x = 20, y = 18, width = 360, height = 64, color = "#0f172a", style = "solid", alpha = 0.72)
+        screen:draw win (screen.Label with x = 34, y = 26, content = "SPRITE RUNNER 2D", size = 20, color = "#f8fafc", font = "sans")
+        screen:draw win (screen.Label with x = 34, y = 52, content = "Frame {pose} / {HeroFrames}  |  A/D Move  Space Jump  Esc Quit", size = 13, color = "#cbd5e1", font = "mono")
+
+        state = screen:show win
+        if state.status is "closed" -> stop
+        if contains state.keys "escape" -> stop
+
+        move = 0
+        if contains state.keys "a" or contains state.keys "left"
+            move = move - 1
+        end
+        if contains state.keys "d" or contains state.keys "right"
+            move = move + 1
+        end
+        x = clamp_x (x + move * 5)
+
+        if jumping is 0 and (contains state.keys "space" or contains state.keys "w" or contains state.keys "up")
+            vy = -13.5
+            jumping = 1
+        end
+
+        y = y + vy
+        vy = vy + 0.65
+        if y >= GroundY - HeroH
+            y = GroundY - HeroH
+            vy = 0
+            jumping = 0
+        end
+
+        tick = tick + 1
+        scroll = scroll + 2
+    end
+end
+
+main
+
+test "sprite runner frame wraps 1..6 deterministically"
+    expect (runner_frame 0) is 1
+    expect (runner_frame 8) is 2
+    expect (runner_frame 47) is 6
+    expect (runner_frame 48) is 1
+end
+
+test "sprite runner clamp_x stays inside viewport margins"
+    expect (clamp_x -10) is 40
+    expect (clamp_x 240) is 240
+    expect (clamp_x 999) is (WinW - HeroW - 40)
+end
