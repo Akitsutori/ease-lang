@@ -73,10 +73,10 @@ jobs:
             win = screen.Screen with width = 320, height = 200, title = "Mini", fps = 60
             events = inbox of screen.Event
             screen:open win events
-            sc = screen.Scene with background = "#ff0000"
 
             loop
-              st = screen:present win sc
+              screen:clear win "#ff0000"
+              st = screen:show win
               if (st.status as text) is "closed"
                 -> stop
               end
