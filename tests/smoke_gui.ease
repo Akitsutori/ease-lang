@@ -1,0 +1,29 @@
+import screen
+
+# Real tracked GUI smoke test used by both local tools/ci (`ease test`)
+# and Linux GitHub Actions Xvfb OpenGL 3.3 verification.
+
+to start _
+  win = screen.Screen with width = 320, height = 200, title = "Mini", fps = 60
+  events = inbox of screen.Event
+  screen:open win events
+
+  loop
+    screen:clear win "#ff0000"
+    st = screen:show win
+    if (st.status as text) is "closed"
+      -> stop
+    end
+  end
+
+  close events
+end
+
+test "GUI smoke window configuration is valid"
+  win = screen.Screen with width = 320, height = 200, title = "Mini", fps = 60
+  expect win.width is 320
+  expect win.height is 200
+  expect win.title is "Mini"
+end
+
+start 0

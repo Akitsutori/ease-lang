@@ -34,10 +34,8 @@ jobs:
         with:
           go-version-file: go.mod
 
-      - name: Install gopls & staticcheck
-        run: |
-          go install golang.org/x/tools/gopls@latest
-          go install honnef.co/go/tools/cmd/staticcheck@latest
+      - name: Install gopls
+        run: go install golang.org/x/tools/gopls@latest
 
       - name: Setup Node.js (for WASM parity & JS checks)
         uses: actions/setup-node@v4

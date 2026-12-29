@@ -21,7 +21,7 @@ func (c *ciContext) stepStaticAnalysis() error {
 	if strings.TrimSpace(unformatted) != "" {
 		return fmt.Errorf("unformatted Go files (run gofmt -w):\n%s", unformatted)
 	}
-	if err := runStream("go", "vet", "./..."); err != nil {
+	if err := runCrossOSVetAndBuild(); err != nil {
 		return err
 	}
 	if err := runModTidyDiff(""); err != nil {
@@ -218,31 +218,85 @@ func runGoplsCheck() error {
 	return nil
 }
 
+func withGOOS(baseEnv []string, goos string) []string {
+	out := make([]string, 0, len(baseEnv)+1)
+	for _, kv := range baseEnv {
+		if strings.HasPrefix(kv, "GOOS=") {
+			continue
+		}
+		out = append(out, kv)
+	}
+	return append(out, "GOOS="+goos)
+}
+
+func runCrossOSVetAndBuild() error {
+	for _, goos := range []string{"windows", "linux", "darwin"} {
+		cmd := exec.Command("go", "vet", "./...")
+		cmd.Env = withGOOS(os.Environ(), goos)
+		var out bytes.Buffer
+		cmd.Stdout = &out
+		cmd.Stderr = &out
+		if err := cmd.Run(); err != nil {
+			return fmt.Errorf("go vet (GOOS=%s) failed (%w):\n%s", goos, err, strings.TrimSpace(out.String()))
+		}
+	}
+	tmpDir, err := os.MkdirTemp("", "ease-cross-build-*")
+	if err != nil {
+		return fmt.Errorf("create temp dir for cross-build: %w", err)
+	}
+	defer func() { _ = os.RemoveAll(tmpDir) }()
+	for _, goos := range []string{"windows", "linux"} {
+		outDir := filepath.Join(tmpDir, goos)
+		if mkErr := os.MkdirAll(outDir, 0o755); mkErr != nil {
+			return mkErr
+		}
+		cmd := exec.Command("go", "build", "-o", outDir, "./cmd/ease", "./cmd/ease-wasm-host")
+		cmd.Env = withGOOS(os.Environ(), goos)
+		var out bytes.Buffer
+		cmd.Stdout = &out
+		cmd.Stderr = &out
+		if bErr := cmd.Run(); bErr != nil {
+			return fmt.Errorf("cross-build (GOOS=%s) failed (%w):\n%s", goos, bErr, strings.TrimSpace(out.String()))
+		}
+	}
+	fmt.Println("  cross-OS go vet (windows/linux/darwin) & go build (windows/linux) passed")
+	return nil
+}
+
 func runStaticcheck() error {
-	cacheDir, err := os.MkdirTemp("", "ease-staticcheck-cache-*")
+	tmpDir, err := os.MkdirTemp("", "ease-staticcheck-bin-*")
 	if err != nil {
 		return fmt.Errorf("create temp dir for staticcheck: %w", err)
 	}
-	defer func() { _ = os.RemoveAll(cacheDir) }()
+	defer func() { _ = os.RemoveAll(tmpDir) }()
 
-	scBin, err := findToolBinary("staticcheck")
-	if err != nil {
-		return err
+	scBin := filepath.Join(tmpDir, "staticcheck")
+	if runtime.GOOS == "windows" {
+		scBin += ".exe"
 	}
-	var cmd *exec.Cmd
-	if scBin != "" {
-		cmd = exec.Command(scBin, "-checks=all,-ST*", "./...")
-	} else {
-		cmd = exec.Command("go", "run", "honnef.co/go/tools/cmd/staticcheck@latest", "-checks=all,-ST*", "./...")
+	buildCmd := exec.Command("go", "build", "-C", filepath.Join("tools", "lint"), "-o", scBin, "honnef.co/go/tools/cmd/staticcheck")
+	var buildOut bytes.Buffer
+	buildCmd.Stdout = &buildOut
+	buildCmd.Stderr = &buildOut
+	if bErr := buildCmd.Run(); bErr != nil {
+		return fmt.Errorf("build pinned staticcheck failed (%w):\n%s", bErr, strings.TrimSpace(buildOut.String()))
 	}
-	cmd.Env = isolatedCacheEnv(cacheDir)
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-	if runErr := cmd.Run(); runErr != nil || strings.TrimSpace(stdout.String()) != "" {
-		return fmt.Errorf("staticcheck failed (%w):\n%s\n%s", runErr, strings.TrimSpace(stdout.String()), strings.TrimSpace(stderr.String()))
+
+	for _, goos := range []string{"windows", "linux"} {
+		cacheDir := filepath.Join(tmpDir, "cache-"+goos)
+		if mkErr := os.MkdirAll(cacheDir, 0o755); mkErr != nil {
+			return mkErr
+		}
+		cmd := exec.Command(scBin, "-checks=all,-ST*", "./...")
+		cmd.Env = withGOOS(isolatedCacheEnv(cacheDir), goos)
+		var stdout, stderr bytes.Buffer
+		cmd.Stdout = &stdout
+		cmd.Stderr = &stderr
+		if runErr := cmd.Run(); runErr != nil || strings.TrimSpace(stdout.String()) != "" {
+			return fmt.Errorf("staticcheck (GOOS=%s) failed (%w):\n%s\n%s", goos, runErr, strings.TrimSpace(stdout.String()), strings.TrimSpace(stderr.String()))
+		}
 	}
-	fmt.Println("  staticcheck passed (-checks=all,-ST*)")
+	fmt.Println("  staticcheck passed (-checks=all,-ST*, pinned via tools/lint, windows+linux)")
 	return nil
 }
 
@@ -279,14 +333,17 @@ func runEaseLint() error {
 		}
 		lintPkgs = append(lintPkgs, p)
 	}
-	lintCmd := exec.Command(lintBin, lintPkgs...)
-	var stdout, stderr bytes.Buffer
-	lintCmd.Stdout = &stdout
-	lintCmd.Stderr = &stderr
-	if lErr := lintCmd.Run(); lErr != nil || strings.TrimSpace(stdout.String()) != "" {
-		return fmt.Errorf("tools/lint failed (%w):\n%s\n%s", lErr, strings.TrimSpace(stdout.String()), strings.TrimSpace(stderr.String()))
+	for _, goos := range []string{"windows", "linux"} {
+		lintCmd := exec.Command(lintBin, lintPkgs...)
+		lintCmd.Env = withGOOS(os.Environ(), goos)
+		var stdout, stderr bytes.Buffer
+		lintCmd.Stdout = &stdout
+		lintCmd.Stderr = &stderr
+		if lErr := lintCmd.Run(); lErr != nil || strings.TrimSpace(stdout.String()) != "" {
+			return fmt.Errorf("tools/lint (GOOS=%s) failed (%w):\n%s\n%s", goos, lErr, strings.TrimSpace(stdout.String()), strings.TrimSpace(stderr.String()))
+		}
 	}
-	fmt.Println("  tools/lint passed (SA*/S*/QF*/modernize/unparam/errcheck/nilness/shadow/scannererr/copylock/lostcancel/unusedresult/easecog/easeifelse)")
+	fmt.Println("  tools/lint passed (windows+linux: SA*/S*/QF*/modernize/unparam/errcheck/nilness/shadow/scannererr/copylock/lostcancel/unusedresult/easecog/easeifelse)")
 	return nil
 }
 
