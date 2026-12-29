@@ -124,6 +124,7 @@ type wasmRuntime struct {
 	fnMapFindIdx         uint32
 	fnMapInsert          uint32
 	fnMapUpdate          uint32
+	fnMapUpsert          uint32
 	fnMapExclude         uint32
 	fnMapMerge           uint32
 	fnSetNew             uint32
@@ -266,6 +267,7 @@ func newWasmRuntime(mod *wasmModule, allowHostCLI bool) *wasmRuntime {
 	rt.fnMapFindIdx = mod.reserveFunc([]byte{wasmI32, wasmI64, wasmI32}, []byte{wasmI32})
 	rt.fnMapInsert = mod.reserveFunc([]byte{wasmI32, wasmI64, wasmI64, wasmI32}, []byte{wasmI32})
 	rt.fnMapUpdate = mod.reserveFunc([]byte{wasmI32, wasmI64, wasmI64, wasmI32}, []byte{wasmI32})
+	rt.fnMapUpsert = mod.reserveFunc([]byte{wasmI32, wasmI64, wasmI64, wasmI32}, []byte{wasmI32})
 	rt.fnMapExclude = mod.reserveFunc([]byte{wasmI32, wasmI64, wasmI32}, []byte{wasmI32})
 	rt.fnMapMerge = mod.reserveFunc([]byte{wasmI32, wasmI32, wasmI32}, []byte{wasmI32})
 	rt.fnSetNew = mod.reserveFunc(nil, []byte{wasmI32})

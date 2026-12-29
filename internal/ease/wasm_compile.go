@@ -286,7 +286,7 @@ func validateWasmTargetSupported(prog *Program, source string, allowHostCLI bool
 		}
 		switch ex := e.(type) {
 		case *CallExpr:
-			if ex.Module == "" && (ex.Callee == "insert" || ex.Callee == "keys") {
+			if ex.Module == "" && (ex.Callee == "insert" || ex.Callee == "upsert" || ex.Callee == "keys") {
 				if !allowHostCLI {
 					unsupportedErr = newError(
 						"CompileError",

@@ -1093,7 +1093,7 @@ func lspInferBuiltinCallType(ex *CallExpr, sc *lspScopeInfo) string {
 		return "number"
 	case "range":
 		return "sequence<number>"
-	case "insert":
+	case "insert", "upsert":
 		if len(ex.Args) >= 1 {
 			return lspInferExprType(ex.Args[0], sc)
 		}

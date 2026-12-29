@@ -560,7 +560,7 @@ func (v *typeValidator) checkBuiltinCall(ex *CallExpr) error {
 		if len(ex.Args) == 2 {
 			return v.checkIncludeExcludeBuiltinCall(ex)
 		}
-	case "insert":
+	case "insert", "upsert":
 		if len(ex.Args) == 3 {
 			return v.checkInsertBuiltinCall(ex)
 		}
@@ -757,21 +757,25 @@ func (v *typeValidator) checkInsertBuiltinCall(ex *CallExpr) error {
 	cSt := v.inferExprTypeState(ex.Args[0])
 	if !cSt.isMap() {
 		if hasConcreteTypeInfo(cSt) {
+			hint := "Use 'insert <map> <key> <val>' for maps, 'append' for sequences, or 'include' for sets/bags."
+			if ex.Callee == "upsert" {
+				hint = "Use 'upsert <map> <key> <val>' for maps, 'update' for sequences/grids, 'include' for sets/bags, or 'append' for sequences."
+			}
 			return newError(
 				"TypeError",
 				ex.Line,
 				ex.Col,
 				v.source,
-				fmt.Sprintf("'insert' requires a map as first argument, got %s", v.staticConcreteType(cSt)),
-				"Use 'insert <map> <key> <val>' for maps, 'append' for sequences, or 'include' for sets/bags.",
+				fmt.Sprintf("'%s' requires a map as first argument, got %s", ex.Callee, v.staticConcreteType(cSt)),
+				hint,
 			)
 		}
 		return nil
 	}
-	if err := v.checkTypedElementValue(cSt.mapKeyType, ex.Args[1], "insert key into", "map"); err != nil {
+	if err := v.checkTypedElementValue(cSt.mapKeyType, ex.Args[1], ex.Callee+" key into", "map"); err != nil {
 		return err
 	}
-	return v.checkTypedElementValue(cSt.listElemType, ex.Args[2], "insert value into", "map")
+	return v.checkTypedElementValue(cSt.listElemType, ex.Args[2], ex.Callee+" value into", "map")
 }
 
 func (v *typeValidator) checkKeysBuiltinCall(ex *CallExpr) error {
@@ -1140,7 +1144,7 @@ func (v *typeValidator) inferBuiltinCallTypeState(ex *CallExpr) varTypeState {
 		}
 	case "include", "exclude":
 		return v.inferIncludeExcludeCallTypeState(ex)
-	case "insert", "slice", "rand_shuffle":
+	case "insert", "upsert", "slice", "rand_shuffle":
 		if len(ex.Args) >= 1 {
 			return v.inferExprTypeState(ex.Args[0])
 		}

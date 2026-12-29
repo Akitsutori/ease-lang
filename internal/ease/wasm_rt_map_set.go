@@ -544,6 +544,59 @@ func (rt *wasmRuntime) emitMapOps() {
 		rt.mod.setFuncBody(rt.fnMapUpdate, []byte{wasmI32, wasmI32}, c.b)
 	}
 
+	// 4b. fnMapUpsert(mapPtr: i32, key: i64, val: i64, isTextKey: i32) -> i32
+	// locals: 4=idx, 5=outMap
+	{
+		var c wasmCodeBuf
+		c.localGet(0)
+		c.localGet(1)
+		c.localGet(3)
+		c.call(rt.fnMapFindIdx)
+		c.localTee(4)
+		c.i32Const(0)
+		c.op(opI32LtS)
+		c.ifOp(wasmBlockVoid)
+		// Key absent: delegate to fnMapInsert (preserves htPtr[-4] CoW watermark).
+		c.localGet(0)
+		c.localGet(1)
+		c.localGet(2)
+		c.localGet(3)
+		c.call(rt.fnMapInsert)
+		c.op(opReturn)
+		c.op(opEnd)
+
+		// Key found at idx: CoW-safe update sharing keysList and htPtr.
+		c.i32Const(16)
+		c.call(rt.fnAlloc)
+		c.localTee(5)
+		c.localGet(0)
+		c.memOp(opI32Load, 2, 0)
+		c.memOp(opI32Store, 2, 0)
+
+		c.localGet(5)
+		c.localGet(0)
+		c.memOp(opI32Load, 2, 4)
+		c.localGet(4)
+		c.i32Const(1)
+		c.op(opI32Add)
+		c.op(opF64ConvertI32S)
+		c.localGet(2)
+		c.call(rt.fnListSet)
+		c.memOp(opI32Store, 2, 4)
+
+		c.localGet(5)
+		c.localGet(0)
+		c.memOp(opI32Load, 2, 8)
+		c.memOp(opI32Store, 2, 8)
+		c.localGet(5)
+		c.localGet(0)
+		c.memOp(opI32Load, 2, 12)
+		c.memOp(opI32Store, 2, 12)
+
+		c.localGet(5)
+		rt.mod.setFuncBody(rt.fnMapUpsert, []byte{wasmI32, wasmI32}, c.b)
+	}
+
 	// 5. fnMapExclude(mapPtr: i32, key: i64, isTextKey: i32) -> i32
 	// locals: 3=idx, 4=keysList, 5=valsList, 6=len, 7=newKeys, 8=newVals, 9=i/outMap, 10=newHt, 11=newCap
 	{

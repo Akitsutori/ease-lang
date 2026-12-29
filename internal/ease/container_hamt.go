@@ -813,6 +813,34 @@ func (m *MapValue) Update(key, val Value) (*MapValue, bool) {
 	}, true
 }
 
+func (m *MapValue) Upsert(key, val Value) *MapValue {
+	if m == nil {
+		m = &MapValue{}
+	}
+	kh := HashValue(key)
+	oldVal, exists := hamtGet(m.root, 0, kh, key)
+	newRoot, _, _ := hamtAssoc(m.root, 0, kh, key, val, setWeightFn)
+	if exists {
+		newSum := m.hashSum - mapEntrySig(kh, HashValue(oldVal)) + mapEntrySig(kh, HashValue(val))
+		return &MapValue{
+			KeyType:        m.KeyType,
+			ValType:        m.ValType,
+			ValIsBoolUnion: m.ValIsBoolUnion,
+			count:          m.count,
+			hashSum:        newSum,
+			root:           newRoot,
+		}
+	}
+	return &MapValue{
+		KeyType:        m.KeyType,
+		ValType:        m.ValType,
+		ValIsBoolUnion: m.ValIsBoolUnion,
+		count:          m.count + 1,
+		hashSum:        m.hashSum + mapEntrySig(kh, HashValue(val)),
+		root:           newRoot,
+	}
+}
+
 func (m *MapValue) Exclude(key Value) (*MapValue, bool) {
 	if m == nil || m.count == 0 {
 		return m, false

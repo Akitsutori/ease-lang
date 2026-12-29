@@ -485,13 +485,16 @@ func generateParityProgram(seed []byte) (src string, scenario int) {
 			b.WriteString("mp = map of R1 by PrioKey\n")
 			b.WriteString("mp = insert mp \"routine\" v1\n")
 			b.WriteString("mp = insert mp \"low\" v2\n")
+			if c.intn(2) == 0 {
+				b.WriteString("mp = upsert mp \"routine\" v2\n")
+			}
 			b.WriteString("ranked = sort mp by -it.value\n")
 			b.WriteString("say \"{(first ranked).key}:{(last ranked).key}\"\n")
 		case 1:
 			// Scalar TextPattern key
 			b.WriteString("mp = map of R1 by Inner\n")
 			fmt.Fprintf(&b, "mp = insert mp %q v1\n", validInner)
-			fmt.Fprintf(&b, "mp = insert mp %q v2\n", strings.Repeat(la.s1, rep)+"B")
+			fmt.Fprintf(&b, "mp = upsert mp %q v2\n", strings.Repeat(la.s1, rep)+"B")
 			b.WriteString("ranked = sort mp by -it.value\n")
 			b.WriteString("say \"{(first ranked).key}:{(last ranked).value}\"\n")
 		case 2:

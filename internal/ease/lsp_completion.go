@@ -1271,7 +1271,7 @@ func unionLiteralItems(ctxPrefix string, liveLines []string, lineIdx int, sc *ls
 
 	// 3. 2nd/3rd argument of `include`, `exclude`, `append`, `contains`, `count`, `get`, `insert`, `update`.
 	clause := extractTrailingClauseWords(trimmed)
-	for _, verb := range []string{"insert ", "update "} {
+	for _, verb := range []string{"insert ", "update ", "upsert "} {
 		if strings.HasPrefix(clause, verb) {
 			rest := strings.TrimSpace(clause[len(verb):])
 			parts := strings.Fields(rest)
@@ -1607,7 +1607,7 @@ func typeMatchesVerb(verb, inferredType string) bool {
 		return (isC && kind == "sequence") || inferredType == "text"
 	case "get":
 		return (isC && (kind == "sequence" || kind == "map" || kind == "grid")) || inferredType == "text" || inferredType == "json" || inferredType == "map" || (isC && elem == "map")
-	case "insert", "keys":
+	case "insert", "upsert", "keys":
 		return isC && kind == "map"
 	case "include":
 		return isC && (kind == "set" || kind == "bag")
@@ -1636,7 +1636,7 @@ var containerVerbs = map[string]bool{
 	"size": true, "first": true, "last": true, "get": true,
 	"count": true, "contains": true, "append": true, "concat": true,
 	"include": true, "exclude": true, "merge": true, "insert": true,
-	"keys": true, "filter": true,
+	"upsert": true, "keys": true, "filter": true,
 	"sort": true, "update": true, "sum": true, "avg": true,
 	"slice": true, "join": true, "put": true, "close": true, "take": true,
 }

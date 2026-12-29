@@ -159,13 +159,13 @@ Containers (immutable `<var> = <op> ...`):
 `sequence`: `sequence a, b`/`sequence of <T>`. R: `first`/`last`/`get s i [or fb]`/`slice s a b`/`size`/`count`/`sum`/`avg`. W: `append`/`concat`/`update s i v`/`update recs [where c] with f = v`/`sort`. Loop `it`, `it.index`; SIMD `+-*/%`.
 `set`: `set a, b`/`set of <T>`/`xs as set`. R: `size`/`contains`/`sort s`->`sequence`. W: `include`/`exclude` (present items)/`merge`. Unordered.
 `bag`: `bag a, b`/`bag of <T>`/`xs as bag`. R: `size`/`count`/`contains`/`sum`/`sort b`->`sequence`. W: `include`/`exclude`/`merge`. Unordered.
-`map`: `map of <V> by <K> [with ... end]`. R: `get m k [or fb]`/`contains`/`size`/`keys m`->`set`/`m as bag/set`. W: `insert m k v` (new)/`update m k v` (existing)/`exclude`/`merge` (disjoint)/`sort m by -it.value`->`.key`/`.value`. Loop `it.key`, `it.value` yields `bag`.
+`map`: `map of <V> by <K> [with ... end]`. R: `get m k [or fb]`/`contains`/`size`/`keys m`->`set`/`m as bag/set`. W: `insert m k v` (new)/`update m k v` (existing)/`upsert m k v` (either)/`exclude`/`merge` (disjoint)/`sort m by -it.value`->`.key`/`.value`. Loop `it.key`, `it.value` yields `bag`.
 `grid`: `grid w h of <T> [with ... end]`. Conv: `xs as grid w h [or fb]`, `g as sequence`. R: `get g x y [or fb]`/`.x`/`.y`/`size`/`count`/`sum`/`avg`. W: `update g x y v`, `loop over`/`swarm over`->`grid`, `filter`->`sequence`. Loop `it.x`, `it.y`, `it.value`; SIMD `+-*/%`.
 
 Reserved names (pick distinct var/param/`to` names): built-ins below + `map, get, first, last, filter, put, close, of, returns, it, for, in, grid`.
 (`def` fields accept `first`/`last`/`get`/`size`/`map`/`grid`.)
 
-Built-ins: `say`, `ask "<prompt>"`, `type x` (`"number"`, `"Rec"`), `fields rec`, `abs`, `floor`, `round`, `min a b`, `max a b`, `size` (text: chars), `count`, `range low high` (inclusive), `append`, `concat`, `include`, `exclude`, `merge`, `insert`, `update`, `keys`, `slice s 2 4` (text too; inclusive), `split s sep`, `join xs sep`, `trim`, `upper`, `lower`, `replace`, `contains`, `sum`, `avg`, `sort`.
+Built-ins: `say`, `ask "<prompt>"`, `type x` (`"number"`, `"Rec"`), `fields rec`, `abs`, `floor`, `round`, `min a b`, `max a b`, `size` (text: chars), `count`, `range low high` (inclusive), `append`, `concat`, `include`, `exclude`, `merge`, `insert`, `update`, `upsert`, `keys`, `slice s 2 4` (text too; inclusive), `split s sep`, `join xs sep`, `trim`, `upper`, `lower`, `replace`, `contains`, `sum`, `avg`, `sort`.
 
 Modules (`<mod>:<fn>`, `<mod>.<Type>`; build records with `with`):
 `random`: `roll low high`, `pick seq`, `shuffle seq`.

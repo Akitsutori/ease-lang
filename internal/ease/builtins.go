@@ -86,6 +86,8 @@ func (ev *Evaluator) callBuiltin(name string, args []Value, line, col int) (Valu
 		v, err = ev.builtinExclude(args, line, col)
 	case "insert":
 		v, err = ev.builtinInsert(args, line, col)
+	case "upsert":
+		v, err = ev.builtinUpsert(args, line, col)
 	case "keys":
 		v, err = ev.builtinKeys(args, line, col)
 	case "merge":

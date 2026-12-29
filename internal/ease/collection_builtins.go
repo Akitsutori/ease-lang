@@ -252,6 +252,32 @@ func (ev *Evaluator) builtinInsert(args []Value, line, col int) (Value, error) {
 	return res, nil
 }
 
+func (ev *Evaluator) builtinUpsert(args []Value, line, col int) (Value, error) {
+	if len(args) != 3 {
+		return nil, newError("RuntimeError", line, col, ev.source, "upsert takes 3 arguments (<map> <key> <val>)", "Example: upsert scores \"Ada\" 10")
+	}
+	mv, ok := args[0].(*MapValue)
+	if !ok {
+		return nil, newError("TypeError", line, col, ev.source, fmt.Sprintf("'upsert' requires a map as first argument, got %s", TypeName(args[0])), "Use 'upsert <map> <key> <val>' for maps, 'update' for sequences/grids, 'include' for sets/bags, or 'append' for sequences.")
+	}
+	if err := ev.checkNotConditionValue(args[1], line, col); err != nil {
+		return nil, err
+	}
+	if err := ev.checkNotConditionValue(args[2], line, col); err != nil {
+		return nil, err
+	}
+	if !isHashableRuntimeValue(args[1]) {
+		return nil, newError("TypeError", line, col, ev.source, fmt.Sprintf("Map key must be hashable, got %s", TypeName(args[1])), "Use text, number, or hashable records/unions as map keys.")
+	}
+	if !matchesListElemType(args[1], mv.KeyType, ev.global) {
+		return nil, newError("TypeError", line, col, ev.source, fmt.Sprintf("Map key expected %s, got %s", mv.KeyType, TypeName(args[1])), fmt.Sprintf("Use a key of type %s.", mv.KeyType))
+	}
+	if !matchesListElemType(args[2], mv.ValType, ev.global) {
+		return nil, newError("TypeError", line, col, ev.source, fmt.Sprintf("Map value expected %s, got %s", mv.ValType, TypeName(args[2])), fmt.Sprintf("Use a value of type %s.", mv.ValType))
+	}
+	return mv.Upsert(args[1], args[2]), nil
+}
+
 func (ev *Evaluator) builtinKeys(args []Value, line, col int) (Value, error) {
 	if len(args) != 1 {
 		return nil, newError("RuntimeError", line, col, ev.source, "keys takes 1 argument (<map>)", "Example: keys scores")

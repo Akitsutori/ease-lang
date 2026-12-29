@@ -373,7 +373,7 @@ func (wc *wasmCompiler) inferBuiltinCallTypeWithEnv(ex *CallExpr, env map[string
 		return wasmTypeInfo{kind: wkText}
 	case "close":
 		return wasmTypeInfo{kind: wkVoid}
-	case "insert", "update", "exclude", "merge":
+	case "insert", "update", "upsert", "exclude", "merge":
 		if len(ex.Args) >= 1 {
 			if t := wc.inferExprTypeWithEnv(ex.Args[0], env, modPrefix); t.kind != wkVoid {
 				return t

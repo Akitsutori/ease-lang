@@ -585,7 +585,7 @@ func (wc *wasmCompiler) emitBuiltinCall(c *wasmCodeBuf, ex *CallExpr) (bool, err
 		}
 		c.call(wc.rt.impAsk)
 		return true, nil
-	case "insert", "update":
+	case "insert", "update", "upsert":
 		return true, wc.emitMapInsertUpdateCall(c, ex)
 	case "include":
 		return true, wc.emitIncludeCall(c, ex)
@@ -773,9 +773,12 @@ func (wc *wasmCompiler) emitMapInsertUpdateCall(c *wasmCodeBuf, ex *CallExpr) er
 		return err
 	}
 	c.i32Const(isTextKey)
-	if ex.Callee == "insert" {
+	switch ex.Callee {
+	case "insert":
 		c.call(wc.rt.fnMapInsert)
-	} else {
+	case "upsert":
+		c.call(wc.rt.fnMapUpsert)
+	default:
 		c.call(wc.rt.fnMapUpdate)
 	}
 	return nil
