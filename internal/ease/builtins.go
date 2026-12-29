@@ -157,6 +157,8 @@ func (ev *Evaluator) callBuiltin(name string, args []Value, line, col int) (Valu
 			return nil, true, newError("RuntimeError", line, col, ev.source, "screen_show takes 1 argument (screen)", "")
 		}
 		v, err = ev.execScreenShow(args, line, col)
+	case "screen_aim", "screen_project":
+		return ev.execScreenCamera(name, args, line, col)
 	case "net_serve_http":
 		v, err = ev.execNetServeHTTP(args, line, col)
 	case "net_reply_text":

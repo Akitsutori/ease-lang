@@ -655,7 +655,7 @@ func (wc *wasmCompiler) emitOpenScreenFromExpr(c *wasmCodeBuf, scrExpr Expr) err
 
 type shapeWireField struct {
 	name string
-	kind byte // 0 = f64, 1 = style, 2 = text, 3 = Point2D (nested x, y f64)
+	kind byte // 0 = f64, 1 = style, 2 = text, 3 = Point2D (nested x, y f64), 4 = alpha (f32), 5 = blend (u8: 1="add")
 }
 
 type shapeWireSpec struct {
@@ -665,10 +665,10 @@ type shapeWireSpec struct {
 }
 
 var screenShapeWireSpecs = []shapeWireSpec{
-	{1, "screen.Circle", []shapeWireField{{"x", 0}, {"y", 0}, {"size", 0}, {"stroke", 0}, {"style", 1}, {"color", 2}}},
-	{2, "screen.Box", []shapeWireField{{"x", 0}, {"y", 0}, {"width", 0}, {"height", 0}, {"stroke", 0}, {"style", 1}, {"color", 2}}},
-	{3, "screen.Line", []shapeWireField{{"start", 3}, {"finish", 3}, {"width", 0}, {"color", 2}}},
-	{4, "screen.Triangle", []shapeWireField{{"start", 3}, {"middle", 3}, {"finish", 3}, {"stroke", 0}, {"style", 1}, {"color", 2}}},
+	{1, "screen.Circle", []shapeWireField{{"x", 0}, {"y", 0}, {"size", 0}, {"stroke", 0}, {"style", 1}, {"color", 2}, {"alpha", 4}, {"blend", 5}}},
+	{2, "screen.Box", []shapeWireField{{"x", 0}, {"y", 0}, {"width", 0}, {"height", 0}, {"stroke", 0}, {"style", 1}, {"color", 2}, {"alpha", 4}, {"blend", 5}}},
+	{3, "screen.Line", []shapeWireField{{"start", 3}, {"finish", 3}, {"width", 0}, {"color", 2}, {"alpha", 4}, {"blend", 5}}},
+	{4, "screen.Triangle", []shapeWireField{{"start", 3}, {"middle", 3}, {"finish", 3}, {"stroke", 0}, {"style", 1}, {"color", 2}, {"alpha", 4}, {"blend", 5}}},
 	{5, "screen.Label", []shapeWireField{{"x", 0}, {"y", 0}, {"size", 0}, {"content", 2}, {"color", 2}}},
 }
 
@@ -736,6 +736,22 @@ func (wc *wasmCompiler) emitSerializeShape(c *wasmCodeBuf, posLocal, recLocal ui
 				c.memOp(opF64Store, 3, 0)
 				emitAdvancePos(c, posLocal, 8)
 			}
+		case 4: // alpha (f64 -> f32)
+			c.localGet(posLocal)
+			c.localGet(recLocal)
+			c.memOp(opF64Load, 3, rf.offset)
+			c.op(opF32DemoteF64)
+			c.memOp(opF32Store, 2, 0)
+			emitAdvancePos(c, posLocal, 4)
+		case 5: // blend (1="add", 0="normal")
+			addStr := wc.mod.internString("add")
+			c.localGet(posLocal)
+			c.localGet(recLocal)
+			c.memOp(opI64Load, 3, rf.offset)
+			c.i64Const(int64(addStr))
+			c.call(wc.rt.fnStrEq)
+			c.memOp(opI32Store8, 0, 0)
+			emitAdvancePos(c, posLocal, 1)
 		}
 	}
 }
@@ -757,7 +773,7 @@ func (wc *wasmCompiler) emitDrawShapeItem(c *wasmCodeBuf, itemLocal uint32, item
 	pos := wc.allocLocal(wasmI32)
 	c.globalGet(wc.rt.heapPtrGlobal)
 	c.localSet(mark)
-	c.i32Const(72)
+	c.i32Const(80)
 	c.call(wc.rt.fnAlloc)
 	c.localSet(buf)
 

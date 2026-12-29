@@ -60,6 +60,8 @@ type screenCircle struct {
 	Color  string
 	Filled bool
 	Stroke float64
+	Alpha  float64
+	Add    bool
 }
 
 type screenBox struct {
@@ -70,6 +72,8 @@ type screenBox struct {
 	Color  string
 	Filled bool
 	Stroke float64
+	Alpha  float64
+	Add    bool
 }
 
 type screenLine struct {
@@ -79,6 +83,8 @@ type screenLine struct {
 	Y2    float64
 	Width float64
 	Color string
+	Alpha float64
+	Add   bool
 }
 
 type screenTriangle struct {
@@ -91,6 +97,8 @@ type screenTriangle struct {
 	Color  string
 	Filled bool
 	Stroke float64
+	Alpha  float64
+	Add    bool
 }
 
 type screenLabel struct {
@@ -223,42 +231,84 @@ func toDesktopRGBA(c color.RGBA) desktop.RGBA {
 	return desktop.RGBA{R: c.R, G: c.G, B: c.B, A: c.A}
 }
 
-func appendScene2D(ov []float32, fv []float32, uvs map[rune]desktop.GlyphUV, sc screenScene) ([]float32, []float32) {
-	for _, b := range sc.Boxes {
-		ov = desktop.AppendOverlayBox(ov, float32(b.X), float32(b.Y), float32(b.Width), float32(b.Height), b.Filled, float32(b.Stroke), toDesktopRGBA(parseColor(b.Color)))
+type sceneBatch2D struct {
+	ov   []float32
+	fv   []float32
+	runs []desktop.OverlayRun
+	uvs  map[rune]desktop.GlyphUV
+}
+
+func (b *sceneBatch2D) addShapeColor(col string, alpha float64) desktop.RGBA {
+	return desktop.ApplyAlpha(toDesktopRGBA(parseColor(col)), alpha)
+}
+
+func (b *sceneBatch2D) finishRun(start int, add bool) {
+	if add {
+		b.runs = desktop.AppendAddRun(b.runs, start, len(b.ov)/6)
+	}
+}
+
+func (b *sceneBatch2D) addBox(bx screenBox) {
+	start := len(b.ov) / 6
+	b.ov = desktop.AppendOverlayBox(b.ov, float32(bx.X), float32(bx.Y), float32(bx.Width), float32(bx.Height), bx.Filled, float32(bx.Stroke), b.addShapeColor(bx.Color, bx.Alpha))
+	b.finishRun(start, bx.Add)
+}
+
+func (b *sceneBatch2D) addTriangle(tr screenTriangle) {
+	start := len(b.ov) / 6
+	b.ov = desktop.AppendOverlayTriangle(b.ov, float32(tr.X1), float32(tr.Y1), float32(tr.X2), float32(tr.Y2), float32(tr.X3), float32(tr.Y3), tr.Filled, float32(tr.Stroke), b.addShapeColor(tr.Color, tr.Alpha))
+	b.finishRun(start, tr.Add)
+}
+
+func (b *sceneBatch2D) addLine(l screenLine) {
+	start := len(b.ov) / 6
+	b.ov = desktop.AppendOverlayLine(b.ov, float32(l.X1), float32(l.Y1), float32(l.X2), float32(l.Y2), float32(l.Width), b.addShapeColor(l.Color, l.Alpha))
+	b.finishRun(start, l.Add)
+}
+
+func (b *sceneBatch2D) addCircle(c screenCircle) {
+	start := len(b.ov) / 6
+	b.ov = desktop.AppendOverlayCircle(b.ov, float32(c.X), float32(c.Y), float32(c.Size), c.Filled, float32(c.Stroke), b.addShapeColor(c.Color, c.Alpha))
+	b.finishRun(start, c.Add)
+}
+
+func (b *sceneBatch2D) addShape(sh screenShape) {
+	switch sh.kind {
+	case "box":
+		b.addBox(sh.box)
+	case "triangle":
+		b.addTriangle(sh.triangle)
+	case "line":
+		b.addLine(sh.line)
+	case "circle":
+		b.addCircle(sh.circle)
+	case "label":
+		lb := sh.label
+		b.fv = desktop.AppendFontLabel(b.fv, b.uvs, lb.X, lb.Y, lb.Size, lb.Content, toDesktopRGBA(parseColor(lb.Color)))
+	}
+}
+
+func appendScene2D(ov []float32, fv []float32, uvs map[rune]desktop.GlyphUV, sc screenScene) ([]float32, []float32, []desktop.OverlayRun) {
+	b := sceneBatch2D{ov: ov, fv: fv, uvs: uvs}
+	for _, bx := range sc.Boxes {
+		b.addBox(bx)
 	}
 	for _, tr := range sc.Triangles {
-		ov = desktop.AppendOverlayTriangle(ov, float32(tr.X1), float32(tr.Y1), float32(tr.X2), float32(tr.Y2), float32(tr.X3), float32(tr.Y3), tr.Filled, float32(tr.Stroke), toDesktopRGBA(parseColor(tr.Color)))
+		b.addTriangle(tr)
 	}
 	for _, l := range sc.Lines {
-		ov = desktop.AppendOverlayLine(ov, float32(l.X1), float32(l.Y1), float32(l.X2), float32(l.Y2), float32(l.Width), toDesktopRGBA(parseColor(l.Color)))
+		b.addLine(l)
 	}
 	for _, c := range sc.Circles {
-		ov = desktop.AppendOverlayCircle(ov, float32(c.X), float32(c.Y), float32(c.Size), c.Filled, float32(c.Stroke), toDesktopRGBA(parseColor(c.Color)))
+		b.addCircle(c)
 	}
 	for _, sh := range sc.Shapes {
-		switch sh.kind {
-		case "box":
-			b := sh.box
-			ov = desktop.AppendOverlayBox(ov, float32(b.X), float32(b.Y), float32(b.Width), float32(b.Height), b.Filled, float32(b.Stroke), toDesktopRGBA(parseColor(b.Color)))
-		case "triangle":
-			tr := sh.triangle
-			ov = desktop.AppendOverlayTriangle(ov, float32(tr.X1), float32(tr.Y1), float32(tr.X2), float32(tr.Y2), float32(tr.X3), float32(tr.Y3), tr.Filled, float32(tr.Stroke), toDesktopRGBA(parseColor(tr.Color)))
-		case "line":
-			l := sh.line
-			ov = desktop.AppendOverlayLine(ov, float32(l.X1), float32(l.Y1), float32(l.X2), float32(l.Y2), float32(l.Width), toDesktopRGBA(parseColor(l.Color)))
-		case "circle":
-			c := sh.circle
-			ov = desktop.AppendOverlayCircle(ov, float32(c.X), float32(c.Y), float32(c.Size), c.Filled, float32(c.Stroke), toDesktopRGBA(parseColor(c.Color)))
-		case "label":
-			lb := sh.label
-			fv = desktop.AppendFontLabel(fv, uvs, lb.X, lb.Y, lb.Size, lb.Content, toDesktopRGBA(parseColor(lb.Color)))
-		}
+		b.addShape(sh)
 	}
 	for _, lb := range sc.Labels {
-		fv = desktop.AppendFontLabel(fv, uvs, lb.X, lb.Y, lb.Size, lb.Content, toDesktopRGBA(parseColor(lb.Color)))
+		b.fv = desktop.AppendFontLabel(b.fv, uvs, lb.X, lb.Y, lb.Size, lb.Content, toDesktopRGBA(parseColor(lb.Color)))
 	}
-	return ov, fv
+	return b.ov, b.fv, b.runs
 }
 
 func emitWindowEvents(events *InboxValue, drained []desktop.InputEvent) {
@@ -307,8 +357,10 @@ func renderSessionScene(gl *desktop.GLRenderer, sc screenScene, ovVerts, fontVer
 	if sc.Mesh3D != nil && len(sc.Mesh3D.Tris) > 0 {
 		gl.RasterTriangles(sc.Mesh3D.Tris, sc.Mesh3D.Lights, sc.Mesh3D.Cam)
 	}
-	ovVerts, fontVerts = appendScene2D(ovVerts[:0], fontVerts[:0], gl.FontUVs(), sc)
+	var runs []desktop.OverlayRun
+	ovVerts, fontVerts, runs = appendScene2D(ovVerts[:0], fontVerts[:0], gl.FontUVs(), sc)
 	gl.SetOverlayVerts(ovVerts)
+	gl.SetOverlayAddRuns(runs)
 	gl.SetFontVerts(fontVerts)
 	gl.FlushAndSwap()
 	return ovVerts, fontVerts
@@ -530,8 +582,21 @@ func isFilledField(fields map[string]Value) bool {
 	return true
 }
 
+func readBlendFields(fields map[string]Value) (float64, bool) {
+	alpha := 1.0
+	if a, ok := fields["alpha"].(float64); ok {
+		alpha = a
+	}
+	add := false
+	if b, ok := fields["blend"].(string); ok && b == "add" {
+		add = true
+	}
+	return alpha, add
+}
+
 func recordToCircle(cr *RecordValue) screenCircle {
-	c := screenCircle{Size: 20, Color: "red", Filled: isFilledField(cr.Fields), Stroke: 2}
+	alpha, add := readBlendFields(cr.Fields)
+	c := screenCircle{Size: 20, Color: "red", Filled: isFilledField(cr.Fields), Stroke: 2, Alpha: alpha, Add: add}
 	if v, ok := cr.Fields["x"].(float64); ok {
 		c.X = v
 	}
@@ -551,7 +616,8 @@ func recordToCircle(cr *RecordValue) screenCircle {
 }
 
 func recordToBox(br *RecordValue) screenBox {
-	b := screenBox{Width: 40, Height: 40, Color: "blue", Filled: isFilledField(br.Fields), Stroke: 2}
+	alpha, add := readBlendFields(br.Fields)
+	b := screenBox{Width: 40, Height: 40, Color: "blue", Filled: isFilledField(br.Fields), Stroke: 2, Alpha: alpha, Add: add}
 	if v, ok := br.Fields["x"].(float64); ok {
 		b.X = v
 	}
@@ -583,7 +649,8 @@ func recordPoint2D(fields map[string]Value, key string) (float64, float64, bool)
 }
 
 func recordToLine(lr *RecordValue) screenLine {
-	l := screenLine{X2: 100, Y2: 100, Width: 2, Color: "#ffffff"}
+	alpha, add := readBlendFields(lr.Fields)
+	l := screenLine{X2: 100, Y2: 100, Width: 2, Color: "#ffffff", Alpha: alpha, Add: add}
 	if x, y, ok := recordPoint2D(lr.Fields, "start"); ok {
 		l.X1, l.Y1 = x, y
 	}
@@ -600,7 +667,8 @@ func recordToLine(lr *RecordValue) screenLine {
 }
 
 func recordToTriangle(tr *RecordValue) screenTriangle {
-	t := screenTriangle{X2: 50, Y2: 100, X3: 100, Color: "#ffffff", Filled: isFilledField(tr.Fields), Stroke: 2}
+	alpha, add := readBlendFields(tr.Fields)
+	t := screenTriangle{X2: 50, Y2: 100, X3: 100, Color: "#ffffff", Filled: isFilledField(tr.Fields), Stroke: 2, Alpha: alpha, Add: add}
 	if x, y, ok := recordPoint2D(tr.Fields, "start"); ok {
 		t.X1, t.Y1 = x, y
 	}

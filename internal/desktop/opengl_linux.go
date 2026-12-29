@@ -20,6 +20,7 @@ const (
 	linuxGLColorBufferBit   = 0x00004000
 	linuxGLTriangles        = 0x0004
 	linuxGLLess             = 0x0201
+	linuxGLOne              = 1
 	linuxGLSrcAlpha         = 0x0302
 	linuxGLOneMinusSrcAlpha = 0x0303
 	linuxGLCullFace         = 0x0B44
@@ -359,11 +360,12 @@ type linuxGLRenderer struct {
 	rasterU    glRasterUniforms
 	rasterVert []float32
 
-	ovProg  uint32
-	ovVAO   uint32
-	ovVBO   uint32
-	ovUView uintptr
-	ovVerts []float32
+	ovProg    uint32
+	ovVAO     uint32
+	ovVBO     uint32
+	ovUView   uintptr
+	ovVerts   []float32
+	ovAddRuns []OverlayRun
 
 	fontProg   uint32
 	fontVAO    uint32
@@ -537,8 +539,45 @@ func (g *linuxGLRenderer) SetOverlayVerts(v []float32) {
 	g.ovVerts = append(g.ovVerts[:0], v...)
 }
 
+func (g *linuxGLRenderer) SetOverlayAddRuns(runs []OverlayRun) {
+	g.ovAddRuns = append(g.ovAddRuns[:0], runs...)
+}
+
 func (g *linuxGLRenderer) SetFontVerts(v []float32) {
 	g.fontVerts = append(g.fontVerts[:0], v...)
+}
+
+func (g *linuxGLRenderer) drawOverlaySpans(ovCount int) {
+	if ovCount <= 0 {
+		return
+	}
+	_, _, _ = purego.SyscallN(g.p.glUseProgram, uintptr(g.ovProg))
+	g.p.uniform2f(g.ovUView, float32(g.width), float32(g.height))
+	_, _, _ = purego.SyscallN(g.p.glBindVertexArray, uintptr(g.ovVAO))
+	_, _, _ = purego.SyscallN(g.p.glBindBuffer, linuxGLArrayBuffer, uintptr(g.ovVBO))
+	_, _, _ = purego.SyscallN(g.p.glBufferData, linuxGLArrayBuffer, uintptr(len(g.ovVerts)*4), uintptr(unsafe.Pointer(&g.ovVerts[0])), linuxGLStreamDraw)
+	cursor := 0
+	for _, run := range g.ovAddRuns {
+		s := max(cursor, min(run.Start, ovCount))
+		e := max(s, min(run.End, ovCount))
+		if s > cursor {
+			_, _, _ = purego.SyscallN(g.p.glBlendFunc, linuxGLSrcAlpha, linuxGLOneMinusSrcAlpha)
+			_, _, _ = purego.SyscallN(g.p.glDrawArrays, linuxGLTriangles, uintptr(cursor), uintptr(s-cursor))
+			g.curDraws++
+		}
+		if e > s {
+			_, _, _ = purego.SyscallN(g.p.glBlendFunc, linuxGLSrcAlpha, linuxGLOne)
+			_, _, _ = purego.SyscallN(g.p.glDrawArrays, linuxGLTriangles, uintptr(s), uintptr(e-s))
+			g.curDraws++
+		}
+		cursor = e
+	}
+	if cursor < ovCount {
+		_, _, _ = purego.SyscallN(g.p.glBlendFunc, linuxGLSrcAlpha, linuxGLOneMinusSrcAlpha)
+		_, _, _ = purego.SyscallN(g.p.glDrawArrays, linuxGLTriangles, uintptr(cursor), uintptr(ovCount-cursor))
+		g.curDraws++
+	}
+	_, _, _ = purego.SyscallN(g.p.glBlendFunc, linuxGLSrcAlpha, linuxGLOneMinusSrcAlpha)
 }
 
 func (g *linuxGLRenderer) FlushAndSwap() {
@@ -549,15 +588,8 @@ func (g *linuxGLRenderer) FlushAndSwap() {
 	_, _, _ = purego.SyscallN(g.p.glBlendFunc, linuxGLSrcAlpha, linuxGLOneMinusSrcAlpha)
 
 	ovCount := len(g.ovVerts) / 6
-	if ovCount > 0 {
-		_, _, _ = purego.SyscallN(g.p.glUseProgram, uintptr(g.ovProg))
-		g.p.uniform2f(g.ovUView, float32(g.width), float32(g.height))
-		_, _, _ = purego.SyscallN(g.p.glBindVertexArray, uintptr(g.ovVAO))
-		_, _, _ = purego.SyscallN(g.p.glBindBuffer, linuxGLArrayBuffer, uintptr(g.ovVBO))
-		_, _, _ = purego.SyscallN(g.p.glBufferData, linuxGLArrayBuffer, uintptr(len(g.ovVerts)*4), uintptr(unsafe.Pointer(&g.ovVerts[0])), linuxGLStreamDraw)
-		_, _, _ = purego.SyscallN(g.p.glDrawArrays, linuxGLTriangles, 0, uintptr(ovCount))
-		g.curDraws++
-	}
+	g.drawOverlaySpans(ovCount)
+	g.ovAddRuns = g.ovAddRuns[:0]
 
 	fontCount := len(g.fontVerts) / 8
 	if fontCount > 0 {

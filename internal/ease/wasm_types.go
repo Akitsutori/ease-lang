@@ -307,6 +307,10 @@ func (wc *wasmCompiler) inferModuleCallTypeWithEnv(ex *CallExpr, env map[string]
 			return wasmTypeInfo{kind: wkVoid}
 		case "present", "show":
 			return wasmTypeInfo{kind: wkRec, name: "screen.FrameState"}
+		case "aim":
+			return wasmTypeInfo{kind: wkRec, name: "screen.Point3D"}
+		case "project":
+			return wasmTypeInfo{kind: wkRec, name: "screen.Point2D"}
 		}
 	case "synth":
 		if ex.Callee == "play" || ex.Callee == "stop" {

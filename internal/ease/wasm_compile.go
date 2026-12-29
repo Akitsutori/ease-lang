@@ -383,7 +383,7 @@ func isWasmBuiltinHandledStdFunc(modName, fnName string) bool {
 	case "text":
 		return fnName == "detect" || fnName == "decode" || fnName == "recover" || fnName == "extract"
 	case "screen":
-		return fnName == "open" || fnName == "present" || fnName == "clear" || fnName == "draw" || fnName == "blit" || fnName == "raster" || fnName == "show"
+		return fnName == "open" || fnName == "present" || fnName == "clear" || fnName == "draw" || fnName == "blit" || fnName == "raster" || fnName == "show" || fnName == "aim" || fnName == "project"
 	case "random":
 		return fnName == "roll" || fnName == "pick" || fnName == "shuffle"
 	case "synth":
@@ -1618,8 +1618,8 @@ func (wc *wasmCompiler) emitPresentSceneHelper() {
 	}
 	c.localTee(8)
 
-	// buf = alloc(12 + total * 64)
-	c.i32Const(64)
+	// buf = alloc(12 + total * 80)
+	c.i32Const(80)
 	c.op(opI32Mul)
 	c.i32Const(12)
 	c.op(opI32Add)

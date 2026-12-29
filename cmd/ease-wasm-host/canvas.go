@@ -105,14 +105,15 @@ func resolveColor(raw string) rgba {
 
 // Canvas is a top-down 32-bit BGRA software framebuffer compatible with Win32 StretchDIBits.
 type Canvas struct {
-	Width  int
-	Height int
-	Pixels []byte
-	zbuf   []float64
-	blitR  []float64
-	blitG  []float64
-	blitB  []float64
-	dirty  bool
+	Width    int
+	Height   int
+	Pixels   []byte
+	zbuf     []float64
+	blitR    []float64
+	blitG    []float64
+	blitB    []float64
+	dirty    bool
+	additive bool
 }
 
 func NewCanvas(width, height int) *Canvas {
@@ -176,6 +177,14 @@ func (c *Canvas) blendPixel(x, y int, col rgba) {
 		return
 	}
 	idx := (y*c.Width + x) * 4
+	if c.additive {
+		a := uint32(col.A)
+		c.Pixels[idx] = uint8(min(255, int(c.Pixels[idx])+int(uint32(col.B)*a/255)))
+		c.Pixels[idx+1] = uint8(min(255, int(c.Pixels[idx+1])+int(uint32(col.G)*a/255)))
+		c.Pixels[idx+2] = uint8(min(255, int(c.Pixels[idx+2])+int(uint32(col.R)*a/255)))
+		c.Pixels[idx+3] = 255
+		return
+	}
 	if col.A == 255 {
 		c.Pixels[idx] = col.B
 		c.Pixels[idx+1] = col.G
@@ -533,6 +542,11 @@ func readF64LE(b []byte, off int) float64 {
 	return math.Float64frombits(binary.LittleEndian.Uint64(b[off : off+8]))
 }
 
+func readShapeBlend(buf []byte, off int) (float64, bool) {
+	a := float64(math.Float32frombits(binary.LittleEndian.Uint32(buf[off : off+4])))
+	return a, buf[off+4] == 1
+}
+
 func (c *Canvas) renderShapeOp(buf []byte, off int, readStr func(ptr, length uint32) string) (int, error) {
 	if off >= len(buf) {
 		return off, errors.New("shape op buffer truncated")
@@ -540,8 +554,8 @@ func (c *Canvas) renderShapeOp(buf []byte, off int, readStr func(ptr, length uin
 	op := buf[off]
 	off++
 	switch op {
-	case 1: // circle: 4x f64 + 1x u8 + 2x u32 = 41 bytes
-		if off+41 > len(buf) {
+	case 1: // circle: 4x f64 + 1x u8 + 2x u32 + f32 + u8 = 46 bytes
+		if off+46 > len(buf) {
 			return off, errors.New("circle op truncated")
 		}
 		x := readF64LE(buf, off)
@@ -551,15 +565,18 @@ func (c *Canvas) renderShapeOp(buf []byte, off int, readStr func(ptr, length uin
 		filled := buf[off+32] != 0
 		cp := binary.LittleEndian.Uint32(buf[off+33 : off+37])
 		cl := binary.LittleEndian.Uint32(buf[off+37 : off+41])
-		off += 41
-		col := resolveColor(readStr(cp, cl))
+		alpha, add := readShapeBlend(buf, off+41)
+		off += 46
+		col := applyAlpha(resolveColor(readStr(cp, cl)), alpha)
+		c.additive = add
 		if filled {
 			c.FillCircle(x, y, size, col)
 		} else {
 			c.StrokeCircle(x, y, size, stroke, col)
 		}
-	case 2: // box: 5x f64 + 1x u8 + 2x u32 = 49 bytes
-		if off+49 > len(buf) {
+		c.additive = false
+	case 2: // box: 5x f64 + 1x u8 + 2x u32 + f32 + u8 = 54 bytes
+		if off+54 > len(buf) {
 			return off, errors.New("box op truncated")
 		}
 		x := readF64LE(buf, off)
@@ -570,15 +587,18 @@ func (c *Canvas) renderShapeOp(buf []byte, off int, readStr func(ptr, length uin
 		filled := buf[off+40] != 0
 		cp := binary.LittleEndian.Uint32(buf[off+41 : off+45])
 		cl := binary.LittleEndian.Uint32(buf[off+45 : off+49])
-		off += 49
-		col := resolveColor(readStr(cp, cl))
+		alpha, add := readShapeBlend(buf, off+49)
+		off += 54
+		col := applyAlpha(resolveColor(readStr(cp, cl)), alpha)
+		c.additive = add
 		if filled {
 			c.FillRect(x, y, w, h, col)
 		} else {
 			c.StrokeRect(x, y, w, h, stroke, col)
 		}
-	case 3: // line: 5x f64 + 2x u32 = 48 bytes
-		if off+48 > len(buf) {
+		c.additive = false
+	case 3: // line: 5x f64 + 2x u32 + f32 + u8 = 53 bytes
+		if off+53 > len(buf) {
 			return off, errors.New("line op truncated")
 		}
 		x1 := readF64LE(buf, off)
@@ -588,11 +608,14 @@ func (c *Canvas) renderShapeOp(buf []byte, off int, readStr func(ptr, length uin
 		w := readF64LE(buf, off+32)
 		cp := binary.LittleEndian.Uint32(buf[off+40 : off+44])
 		cl := binary.LittleEndian.Uint32(buf[off+44 : off+48])
-		off += 48
-		col := resolveColor(readStr(cp, cl))
+		alpha, add := readShapeBlend(buf, off+48)
+		off += 53
+		col := applyAlpha(resolveColor(readStr(cp, cl)), alpha)
+		c.additive = add
 		c.DrawLine(x1, y1, x2, y2, w, col)
-	case 4: // triangle: 7x f64 + 1x u8 + 2x u32 = 65 bytes
-		if off+65 > len(buf) {
+		c.additive = false
+	case 4: // triangle: 7x f64 + 1x u8 + 2x u32 + f32 + u8 = 70 bytes
+		if off+70 > len(buf) {
 			return off, errors.New("triangle op truncated")
 		}
 		x1 := readF64LE(buf, off)
@@ -605,13 +628,16 @@ func (c *Canvas) renderShapeOp(buf []byte, off int, readStr func(ptr, length uin
 		filled := buf[off+56] != 0
 		cp := binary.LittleEndian.Uint32(buf[off+57 : off+61])
 		cl := binary.LittleEndian.Uint32(buf[off+61 : off+65])
-		off += 65
-		col := resolveColor(readStr(cp, cl))
+		alpha, add := readShapeBlend(buf, off+65)
+		off += 70
+		col := applyAlpha(resolveColor(readStr(cp, cl)), alpha)
+		c.additive = add
 		if filled {
 			c.FillTriangle(x1, y1, x2, y2, x3, y3, col)
 		} else {
 			c.StrokeTriangle(x1, y1, x2, y2, x3, y3, stroke, col)
 		}
+		c.additive = false
 	case 5: // label: 3x f64 + 4x u32 = 40 bytes
 		if off+40 > len(buf) {
 			return off, errors.New("label op truncated")

@@ -48,6 +48,7 @@ const (
 	glCullFace         = 0x0B44
 	glMultisample      = 0x809D
 	glLess             = 0x0201
+	glOne              = 1
 	glSrcAlpha         = 0x0302
 	glOneMinusSrcAlpha = 0x0303
 	glColorBufferBit   = 0x4000
@@ -439,11 +440,12 @@ type glRenderer struct {
 	rasterU    glRasterUniforms
 	rasterVert []float32
 
-	ovProg  uint32
-	ovVAO   uint32
-	ovVBO   uint32
-	ovUView uintptr
-	ovVerts []float32
+	ovProg    uint32
+	ovVAO     uint32
+	ovVBO     uint32
+	ovUView   uintptr
+	ovVerts   []float32
+	ovAddRuns []overlayRun
 
 	fontProg   uint32
 	fontVAO    uint32
@@ -593,6 +595,7 @@ func (g *glRenderer) Clear(col rgba) {
 	g.p.clearColor(float32(col.R)/255, float32(col.G)/255, float32(col.B)/255, 1.0)
 	_, _, _ = syscall.SyscallN(g.p.glClear, glDepthBufferBit)
 	g.ovVerts = g.ovVerts[:0]
+	g.ovAddRuns = g.ovAddRuns[:0]
 	g.fontVerts = g.fontVerts[:0]
 }
 
@@ -660,23 +663,29 @@ func (g *glRenderer) enqueueShapeOp(buf []byte, off int, readStr func(ptr, lengt
 	}
 	op := buf[off]
 	off++
+	startV := len(g.ovVerts) / 6
 	switch op {
 	case 1: // circle
-		if off+41 > len(buf) {
+		if off+46 > len(buf) {
 			return len(buf)
 		}
 		x, y, sz, stroke := readF64LE(buf, off), readF64LE(buf, off+8), readF64LE(buf, off+16), readF64LE(buf, off+24)
 		filled := buf[off+32] != 0
-		col := resolveColor(readStr(readU32LE(buf, off+33), readU32LE(buf, off+37)))
+		alpha, add := readShapeBlend(buf, off+41)
+		col := applyAlpha(resolveColor(readStr(readU32LE(buf, off+33), readU32LE(buf, off+37))), alpha)
 		g.ovVerts = appendOverlayCircle(g.ovVerts, float32(x), float32(y), float32(sz), filled, float32(stroke), col)
-		return off + 41
+		if add {
+			g.ovAddRuns = appendAddRun(g.ovAddRuns, startV, len(g.ovVerts)/6)
+		}
+		return off + 46
 	case 2: // box
-		if off+49 > len(buf) {
+		if off+54 > len(buf) {
 			return len(buf)
 		}
 		x, y, w, h, stroke := readF64LE(buf, off), readF64LE(buf, off+8), readF64LE(buf, off+16), readF64LE(buf, off+24), readF64LE(buf, off+32)
 		filled := buf[off+40] != 0
-		col := resolveColor(readStr(readU32LE(buf, off+41), readU32LE(buf, off+45)))
+		alpha, add := readShapeBlend(buf, off+49)
+		col := applyAlpha(resolveColor(readStr(readU32LE(buf, off+41), readU32LE(buf, off+45))), alpha)
 		if filled {
 			g.ovVerts = appendOverlayQuad(g.ovVerts, float32(x), float32(y), float32(w), float32(h), col)
 		} else {
@@ -686,17 +695,24 @@ func (g *glRenderer) enqueueShapeOp(buf []byte, off int, readStr func(ptr, lengt
 			g.ovVerts = appendOverlayLine(g.ovVerts, fx+fw, fy+fh, fx, fy+fh, fs, col)
 			g.ovVerts = appendOverlayLine(g.ovVerts, fx, fy+fh, fx, fy, fs, col)
 		}
-		return off + 49
+		if add {
+			g.ovAddRuns = appendAddRun(g.ovAddRuns, startV, len(g.ovVerts)/6)
+		}
+		return off + 54
 	case 3: // line
-		if off+48 > len(buf) {
+		if off+53 > len(buf) {
 			return len(buf)
 		}
 		x1, y1, x2, y2, w := readF64LE(buf, off), readF64LE(buf, off+8), readF64LE(buf, off+16), readF64LE(buf, off+24), readF64LE(buf, off+32)
-		col := resolveColor(readStr(readU32LE(buf, off+40), readU32LE(buf, off+44)))
+		alpha, add := readShapeBlend(buf, off+48)
+		col := applyAlpha(resolveColor(readStr(readU32LE(buf, off+40), readU32LE(buf, off+44))), alpha)
 		g.ovVerts = appendOverlayLine(g.ovVerts, float32(x1), float32(y1), float32(x2), float32(y2), float32(w), col)
-		return off + 48
+		if add {
+			g.ovAddRuns = appendAddRun(g.ovAddRuns, startV, len(g.ovVerts)/6)
+		}
+		return off + 53
 	case 4: // triangle
-		if off+65 > len(buf) {
+		if off+70 > len(buf) {
 			return len(buf)
 		}
 		x1, y1 := readF64LE(buf, off), readF64LE(buf, off+8)
@@ -704,7 +720,8 @@ func (g *glRenderer) enqueueShapeOp(buf []byte, off int, readStr func(ptr, lengt
 		x3, y3 := readF64LE(buf, off+32), readF64LE(buf, off+40)
 		stroke := readF64LE(buf, off+48)
 		filled := buf[off+56] != 0
-		col := resolveColor(readStr(readU32LE(buf, off+57), readU32LE(buf, off+61)))
+		alpha, add := readShapeBlend(buf, off+65)
+		col := applyAlpha(resolveColor(readStr(readU32LE(buf, off+57), readU32LE(buf, off+61))), alpha)
 		if filled {
 			g.ovVerts = appendOverlayTri(g.ovVerts, float32(x1), float32(y1), float32(x2), float32(y2), float32(x3), float32(y3), col)
 		} else {
@@ -713,7 +730,10 @@ func (g *glRenderer) enqueueShapeOp(buf []byte, off int, readStr func(ptr, lengt
 			g.ovVerts = appendOverlayLine(g.ovVerts, float32(x2), float32(y2), float32(x3), float32(y3), fs, col)
 			g.ovVerts = appendOverlayLine(g.ovVerts, float32(x3), float32(y3), float32(x1), float32(y1), fs, col)
 		}
-		return off + 65
+		if add {
+			g.ovAddRuns = appendAddRun(g.ovAddRuns, startV, len(g.ovVerts)/6)
+		}
+		return off + 70
 	case 5: // label
 		if off+40 > len(buf) {
 			return len(buf)
@@ -746,6 +766,39 @@ func (g *glRenderer) PresentScene(buf []byte, readStr func(ptr, length uint32) s
 	g.FlushAndSwap()
 }
 
+func (g *glRenderer) drawOverlaySpans(ovVertCount int) {
+	if ovVertCount <= 0 {
+		return
+	}
+	if g.msaa {
+		_, _, _ = syscall.SyscallN(g.p.glEnable, glMultisample)
+	}
+	_, _, _ = syscall.SyscallN(g.p.glUseProgram, uintptr(g.ovProg))
+	g.p.uniform2f(g.ovUView, float32(g.width), float32(g.height))
+	_, _, _ = syscall.SyscallN(g.p.glBindVertexArray, uintptr(g.ovVAO))
+	_, _, _ = syscall.SyscallN(g.p.glBindBuffer, glArrayBuffer, uintptr(g.ovVBO))
+	_, _, _ = syscall.SyscallN(g.p.glBufferData, glArrayBuffer, uintptr(len(g.ovVerts)*4), uintptr(unsafe.Pointer(&g.ovVerts[0])), glStreamDraw)
+	cursor := 0
+	for _, run := range g.ovAddRuns {
+		s := max(cursor, min(run.start, ovVertCount))
+		e := max(s, min(run.end, ovVertCount))
+		if s > cursor {
+			_, _, _ = syscall.SyscallN(g.p.glBlendFunc, glSrcAlpha, glOneMinusSrcAlpha)
+			_, _, _ = syscall.SyscallN(g.p.glDrawArrays, glTriangles, uintptr(cursor), uintptr(s-cursor))
+		}
+		if e > s {
+			_, _, _ = syscall.SyscallN(g.p.glBlendFunc, glSrcAlpha, glOne)
+			_, _, _ = syscall.SyscallN(g.p.glDrawArrays, glTriangles, uintptr(s), uintptr(e-s))
+		}
+		cursor = e
+	}
+	if cursor < ovVertCount {
+		_, _, _ = syscall.SyscallN(g.p.glBlendFunc, glSrcAlpha, glOneMinusSrcAlpha)
+		_, _, _ = syscall.SyscallN(g.p.glDrawArrays, glTriangles, uintptr(cursor), uintptr(ovVertCount-cursor))
+	}
+	_, _, _ = syscall.SyscallN(g.p.glBlendFunc, glSrcAlpha, glOneMinusSrcAlpha)
+}
+
 func (g *glRenderer) FlushAndSwap() {
 	_, _, _ = syscall.SyscallN(g.p.glViewport, 0, 0, uintptr(g.width), uintptr(g.height))
 	_, _, _ = syscall.SyscallN(g.p.glDisable, glDepthTest)
@@ -753,17 +806,7 @@ func (g *glRenderer) FlushAndSwap() {
 	_, _, _ = syscall.SyscallN(g.p.glEnable, glBlend)
 	_, _, _ = syscall.SyscallN(g.p.glBlendFunc, glSrcAlpha, glOneMinusSrcAlpha)
 
-	if len(g.ovVerts) > 0 {
-		if g.msaa {
-			_, _, _ = syscall.SyscallN(g.p.glEnable, glMultisample)
-		}
-		_, _, _ = syscall.SyscallN(g.p.glUseProgram, uintptr(g.ovProg))
-		g.p.uniform2f(g.ovUView, float32(g.width), float32(g.height))
-		_, _, _ = syscall.SyscallN(g.p.glBindVertexArray, uintptr(g.ovVAO))
-		_, _, _ = syscall.SyscallN(g.p.glBindBuffer, glArrayBuffer, uintptr(g.ovVBO))
-		_, _, _ = syscall.SyscallN(g.p.glBufferData, glArrayBuffer, uintptr(len(g.ovVerts)*4), uintptr(unsafe.Pointer(&g.ovVerts[0])), glStreamDraw)
-		_, _, _ = syscall.SyscallN(g.p.glDrawArrays, glTriangles, 0, uintptr(len(g.ovVerts)/6))
-	}
+	g.drawOverlaySpans(len(g.ovVerts) / 6)
 	if len(g.fontVerts) > 0 {
 		if g.msaa {
 			_, _, _ = syscall.SyscallN(g.p.glDisable, glMultisample)
@@ -779,6 +822,7 @@ func (g *glRenderer) FlushAndSwap() {
 		_, _, _ = syscall.SyscallN(g.p.glDrawArrays, glTriangles, 0, uintptr(len(g.fontVerts)/8))
 	}
 	g.ovVerts = g.ovVerts[:0]
+	g.ovAddRuns = g.ovAddRuns[:0]
 	g.fontVerts = g.fontVerts[:0]
 	_, _, _ = procSwapBuffers.Call(g.hdc)
 }

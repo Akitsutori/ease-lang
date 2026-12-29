@@ -209,6 +209,8 @@ func (wc *wasmCompiler) emitScreenModuleCall(c *wasmCodeBuf, ex *CallExpr) (bool
 		}
 		wc.emitBuildFrameStateFromBuf(c)
 		return true, nil
+	case "aim", "project":
+		return true, wc.emitScreenCameraCall(c, ex)
 	}
 	return false, nil
 }

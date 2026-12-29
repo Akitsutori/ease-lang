@@ -49,6 +49,7 @@ const (
 	glCullFace         = 0x0B44
 	glMultisample      = 0x809D
 	glLess             = 0x0201
+	glOne              = 1
 	glSrcAlpha         = 0x0302
 	glOneMinusSrcAlpha = 0x0303
 	glDepthBufferBit   = 0x0100
@@ -453,11 +454,12 @@ type GLRenderer struct {
 	rasterU    glRasterUniforms
 	rasterVert []float32
 
-	ovProg  uint32
-	ovVAO   uint32
-	ovVBO   uint32
-	ovUView uintptr
-	ovVerts []float32
+	ovProg    uint32
+	ovVAO     uint32
+	ovVBO     uint32
+	ovUView   uintptr
+	ovVerts   []float32
+	ovAddRuns []OverlayRun
 
 	fontProg   uint32
 	fontVAO    uint32
@@ -603,6 +605,7 @@ func (g *GLRenderer) Clear(col RGBA) {
 	g.p.clearColor(float32(col.R)/255, float32(col.G)/255, float32(col.B)/255, 1.0)
 	_, _, _ = syscall.SyscallN(g.p.glClear, glDepthBufferBit)
 	g.ovVerts = g.ovVerts[:0]
+	g.ovAddRuns = g.ovAddRuns[:0]
 	g.fontVerts = g.fontVerts[:0]
 }
 
@@ -676,9 +679,51 @@ func (g *GLRenderer) SetOverlayVerts(v []float32) {
 	g.ovVerts = append(g.ovVerts[:0], v...)
 }
 
+// SetOverlayAddRuns sets the additive-blend vertex spans for the current frame.
+func (g *GLRenderer) SetOverlayAddRuns(runs []OverlayRun) {
+	g.ovAddRuns = append(g.ovAddRuns[:0], runs...)
+}
+
 // SetFontVerts sets the font vertex buffer for the current frame.
 func (g *GLRenderer) SetFontVerts(v []float32) {
 	g.fontVerts = append(g.fontVerts[:0], v...)
+}
+
+func (g *GLRenderer) drawOverlaySpans(ovVertCount int) {
+	if ovVertCount <= 0 {
+		return
+	}
+	if g.msaa {
+		_, _, _ = syscall.SyscallN(g.p.glEnable, glMultisample)
+	}
+	_, _, _ = syscall.SyscallN(g.p.glUseProgram, uintptr(g.ovProg))
+	g.p.uniform2f(g.ovUView, float32(g.width), float32(g.height))
+	_, _, _ = syscall.SyscallN(g.p.glBindVertexArray, uintptr(g.ovVAO))
+	_, _, _ = syscall.SyscallN(g.p.glBindBuffer, glArrayBuffer, uintptr(g.ovVBO))
+	_, _, _ = syscall.SyscallN(g.p.glBufferData, glArrayBuffer, uintptr(len(g.ovVerts)*4), uintptr(unsafe.Pointer(&g.ovVerts[0])), glStreamDraw)
+
+	cursor := 0
+	for _, run := range g.ovAddRuns {
+		s := max(cursor, min(run.Start, ovVertCount))
+		e := max(s, min(run.End, ovVertCount))
+		if s > cursor {
+			_, _, _ = syscall.SyscallN(g.p.glBlendFunc, glSrcAlpha, glOneMinusSrcAlpha)
+			_, _, _ = syscall.SyscallN(g.p.glDrawArrays, glTriangles, uintptr(cursor), uintptr(s-cursor))
+			g.curDraws++
+		}
+		if e > s {
+			_, _, _ = syscall.SyscallN(g.p.glBlendFunc, glSrcAlpha, glOne)
+			_, _, _ = syscall.SyscallN(g.p.glDrawArrays, glTriangles, uintptr(s), uintptr(e-s))
+			g.curDraws++
+		}
+		cursor = e
+	}
+	if cursor < ovVertCount {
+		_, _, _ = syscall.SyscallN(g.p.glBlendFunc, glSrcAlpha, glOneMinusSrcAlpha)
+		_, _, _ = syscall.SyscallN(g.p.glDrawArrays, glTriangles, uintptr(cursor), uintptr(ovVertCount-cursor))
+		g.curDraws++
+	}
+	_, _, _ = syscall.SyscallN(g.p.glBlendFunc, glSrcAlpha, glOneMinusSrcAlpha)
 }
 
 // FlushAndSwap draws batched 2D overlay & font passes and swaps the backbuffer.
@@ -690,18 +735,7 @@ func (g *GLRenderer) FlushAndSwap() {
 	_, _, _ = syscall.SyscallN(g.p.glBlendFunc, glSrcAlpha, glOneMinusSrcAlpha)
 
 	ovVertCount := len(g.ovVerts) / 6
-	if ovVertCount > 0 {
-		if g.msaa {
-			_, _, _ = syscall.SyscallN(g.p.glEnable, glMultisample)
-		}
-		_, _, _ = syscall.SyscallN(g.p.glUseProgram, uintptr(g.ovProg))
-		g.p.uniform2f(g.ovUView, float32(g.width), float32(g.height))
-		_, _, _ = syscall.SyscallN(g.p.glBindVertexArray, uintptr(g.ovVAO))
-		_, _, _ = syscall.SyscallN(g.p.glBindBuffer, glArrayBuffer, uintptr(g.ovVBO))
-		_, _, _ = syscall.SyscallN(g.p.glBufferData, glArrayBuffer, uintptr(len(g.ovVerts)*4), uintptr(unsafe.Pointer(&g.ovVerts[0])), glStreamDraw)
-		_, _, _ = syscall.SyscallN(g.p.glDrawArrays, glTriangles, 0, uintptr(ovVertCount))
-		g.curDraws++
-	}
+	g.drawOverlaySpans(ovVertCount)
 
 	fontVertCount := len(g.fontVerts) / 8
 	if fontVertCount > 0 {
@@ -721,6 +755,7 @@ func (g *GLRenderer) FlushAndSwap() {
 	}
 
 	g.ovVerts = g.ovVerts[:0]
+	g.ovAddRuns = g.ovAddRuns[:0]
 	g.fontVerts = g.fontVerts[:0]
 	_, _, _ = procSwapBuffers.Call(g.hdc)
 

@@ -74,6 +74,7 @@ func (c *ciContext) stepExamples() error {
 		"examples/13_tetris.ease",
 		"examples/14_game_of_life.ease",
 		"examples/15_image_filters.ease",
+		"examples/27_neon_particles.ease",
 		"examples/fibonacci.ease",
 		"examples/showcase.ease",
 	}
@@ -144,6 +145,7 @@ func (c *ciContext) stepPackagingSmoke() error {
 		"examples/13_tetris.ease",
 		"examples/14_game_of_life.ease",
 		"examples/15_image_filters.ease",
+		"examples/27_neon_particles.ease",
 	}
 	for _, wasmEx := range wasmExamples {
 		wasmDir := filepath.Join(tmpDir, strings.TrimSuffix(filepath.Base(wasmEx), ".ease")+"_web")

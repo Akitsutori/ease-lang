@@ -143,6 +143,7 @@ type wasmRuntime struct {
 	fnMatchDomainPattern uint32
 	fnPresentScene       uint32
 	fnRasterMesh         uint32
+	fnCamTrig            uint32
 }
 
 func newWasmRuntime(mod *wasmModule, allowHostCLI bool) *wasmRuntime {
@@ -285,6 +286,7 @@ func newWasmRuntime(mod *wasmModule, allowHostCLI bool) *wasmRuntime {
 	rt.fnMatchDomainPattern = mod.reserveFunc([]byte{wasmI64, wasmI32}, []byte{wasmI32})
 	rt.fnPresentScene = mod.reserveFunc([]byte{wasmI32}, nil)
 	rt.fnRasterMesh = mod.reserveFunc([]byte{wasmI32, wasmI32}, nil)
+	rt.fnCamTrig = mod.reserveFunc([]byte{wasmF64, wasmI32}, []byte{wasmF64})
 
 	// Export ease_alloc, ease_list_new, and memory
 	mod.addExport("memory", wasmKindMem, 0)
@@ -395,6 +397,7 @@ func (rt *wasmRuntime) emitAllBodies() {
 	rt.emitMapOps()
 	rt.emitSetOps()
 	rt.emitMatchOps()
+	rt.emitCamTrig()
 }
 
 func (rt *wasmRuntime) emitAlloc() {

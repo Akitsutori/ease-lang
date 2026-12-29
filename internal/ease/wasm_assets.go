@@ -472,12 +472,19 @@ const wasmHostJS = `(function () {
       const filled = dv.getUint8(off); off += 1;
       const cp = dv.getUint32(off, true); off += 4;
       const cl = dv.getUint32(off, true); off += 4;
+      let a = dv.getFloat32(off, true); off += 4;
+      const add = dv.getUint8(off) === 1; off += 1;
+      a = a > 0 ? Math.min(a, 1) : 0;
       const col = resolveColor(readStr(cp, cl));
+      ctx.globalAlpha = a;
+      if (add) ctx.globalCompositeOperation = "lighter";
       ctx.beginPath();
       ctx.arc(x, y, size, 0, Math.PI * 2);
       if (filled) { ctx.fillStyle = col; ctx.fill(); }
       else { ctx.strokeStyle = col; ctx.lineWidth = stroke; ctx.stroke(); }
-      if (dbgShapes) dbgShapes.push({ type: "circle", x, y, size, color: col, style: filled ? "solid" : "outline" });
+      ctx.globalAlpha = 1;
+      ctx.globalCompositeOperation = "source-over";
+      if (dbgShapes) dbgShapes.push({ type: "circle", x, y, size, color: col, style: filled ? "solid" : "outline", alpha: a, blend: add ? "add" : "normal" });
     } else if (op === 2) { // box
       const x = dv.getFloat64(off, true); off += 8;
       const y = dv.getFloat64(off, true); off += 8;
@@ -487,10 +494,17 @@ const wasmHostJS = `(function () {
       const filled = dv.getUint8(off); off += 1;
       const cp = dv.getUint32(off, true); off += 4;
       const cl = dv.getUint32(off, true); off += 4;
+      let a = dv.getFloat32(off, true); off += 4;
+      const add = dv.getUint8(off) === 1; off += 1;
+      a = a > 0 ? Math.min(a, 1) : 0;
       const col = resolveColor(readStr(cp, cl));
+      ctx.globalAlpha = a;
+      if (add) ctx.globalCompositeOperation = "lighter";
       if (filled) { ctx.fillStyle = col; ctx.fillRect(x, y, w, h); }
       else { ctx.strokeStyle = col; ctx.lineWidth = stroke; ctx.strokeRect(x, y, w, h); }
-      if (dbgShapes) dbgShapes.push({ type: "box", x, y, w, h, color: col, style: filled ? "solid" : "outline" });
+      ctx.globalAlpha = 1;
+      ctx.globalCompositeOperation = "source-over";
+      if (dbgShapes) dbgShapes.push({ type: "box", x, y, w, h, color: col, style: filled ? "solid" : "outline", alpha: a, blend: add ? "add" : "normal" });
     } else if (op === 3) { // line
       const x1 = dv.getFloat64(off, true); off += 8;
       const y1 = dv.getFloat64(off, true); off += 8;
@@ -499,10 +513,17 @@ const wasmHostJS = `(function () {
       const w = dv.getFloat64(off, true); off += 8;
       const cp = dv.getUint32(off, true); off += 4;
       const cl = dv.getUint32(off, true); off += 4;
+      let a = dv.getFloat32(off, true); off += 4;
+      const add = dv.getUint8(off) === 1; off += 1;
+      a = a > 0 ? Math.min(a, 1) : 0;
       const col = resolveColor(readStr(cp, cl));
+      ctx.globalAlpha = a;
+      if (add) ctx.globalCompositeOperation = "lighter";
       ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2);
       ctx.strokeStyle = col; ctx.lineWidth = w; ctx.stroke();
-      if (dbgShapes) dbgShapes.push({ type: "line", x1, y1, x2, y2, color: col });
+      ctx.globalAlpha = 1;
+      ctx.globalCompositeOperation = "source-over";
+      if (dbgShapes) dbgShapes.push({ type: "line", x1, y1, x2, y2, color: col, alpha: a, blend: add ? "add" : "normal" });
     } else if (op === 4) { // triangle
       const x1 = dv.getFloat64(off, true); off += 8;
       const y1 = dv.getFloat64(off, true); off += 8;
@@ -514,11 +535,18 @@ const wasmHostJS = `(function () {
       const filled = dv.getUint8(off); off += 1;
       const cp = dv.getUint32(off, true); off += 4;
       const cl = dv.getUint32(off, true); off += 4;
+      let a = dv.getFloat32(off, true); off += 4;
+      const add = dv.getUint8(off) === 1; off += 1;
+      a = a > 0 ? Math.min(a, 1) : 0;
       const col = resolveColor(readStr(cp, cl));
+      ctx.globalAlpha = a;
+      if (add) ctx.globalCompositeOperation = "lighter";
       ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.lineTo(x3, y3); ctx.closePath();
       if (filled) { ctx.fillStyle = col; ctx.fill(); }
       else { ctx.strokeStyle = col; ctx.lineWidth = stroke; ctx.stroke(); }
-      if (dbgShapes) dbgShapes.push({ type: "triangle", x1, y1, x2, y2, x3, y3, color: col });
+      ctx.globalAlpha = 1;
+      ctx.globalCompositeOperation = "source-over";
+      if (dbgShapes) dbgShapes.push({ type: "triangle", x1, y1, x2, y2, x3, y3, color: col, alpha: a, blend: add ? "add" : "normal" });
     } else if (op === 5) { // label
       const x = dv.getFloat64(off, true); off += 8;
       const y = dv.getFloat64(off, true); off += 8;

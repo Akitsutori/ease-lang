@@ -166,7 +166,9 @@ const maxSteps = parseInt(process.argv[4], 10);
         const filled = view.getUint8(off++);
         const cp = view.getUint32(off, true); off += 4;
         const cl = view.getUint32(off, true); off += 4;
-        shapes.push({ op: "circle", x, y, size, stroke, filled, color: readStr(cp, cl) });
+        const alpha = view.getFloat32(off, true); off += 4;
+        const blend = view.getUint8(off++);
+        shapes.push({ op: "circle", x, y, size, stroke, filled, color: readStr(cp, cl), alpha, blend });
       } else if (op === 2) {
         const x = view.getFloat64(off, true); off += 8;
         const y = view.getFloat64(off, true); off += 8;
@@ -176,7 +178,9 @@ const maxSteps = parseInt(process.argv[4], 10);
         const filled = view.getUint8(off++);
         const cp = view.getUint32(off, true); off += 4;
         const cl = view.getUint32(off, true); off += 4;
-        shapes.push({ op: "box", x, y, w, h, stroke, filled, color: readStr(cp, cl) });
+        const alpha = view.getFloat32(off, true); off += 4;
+        const blend = view.getUint8(off++);
+        shapes.push({ op: "box", x, y, w, h, stroke, filled, color: readStr(cp, cl), alpha, blend });
       } else if (op === 3) {
         const x1 = view.getFloat64(off, true); off += 8;
         const y1 = view.getFloat64(off, true); off += 8;
@@ -185,7 +189,9 @@ const maxSteps = parseInt(process.argv[4], 10);
         const w = view.getFloat64(off, true); off += 8;
         const cp = view.getUint32(off, true); off += 4;
         const cl = view.getUint32(off, true); off += 4;
-        shapes.push({ op: "line", x1, y1, x2, y2, w, color: readStr(cp, cl) });
+        const alpha = view.getFloat32(off, true); off += 4;
+        const blend = view.getUint8(off++);
+        shapes.push({ op: "line", x1, y1, x2, y2, w, color: readStr(cp, cl), alpha, blend });
       } else if (op === 4) {
         const x1 = view.getFloat64(off, true); off += 8;
         const y1 = view.getFloat64(off, true); off += 8;
@@ -197,7 +203,9 @@ const maxSteps = parseInt(process.argv[4], 10);
         const filled = view.getUint8(off++);
         const cp = view.getUint32(off, true); off += 4;
         const cl = view.getUint32(off, true); off += 4;
-        shapes.push({ op: "triangle", x1, y1, x2, y2, x3, y3, stroke, filled, color: readStr(cp, cl) });
+        const alpha = view.getFloat32(off, true); off += 4;
+        const blend = view.getUint8(off++);
+        shapes.push({ op: "triangle", x1, y1, x2, y2, x3, y3, stroke, filled, color: readStr(cp, cl), alpha, blend });
       } else if (op === 5) {
         const x = view.getFloat64(off, true); off += 8;
         const y = view.getFloat64(off, true); off += 8;

@@ -32,6 +32,9 @@ func (g *GLRenderer) RasterTriangles(_ []Mesh3DTri, _ []Mesh3DLight, _ Camera3D)
 // SetOverlayVerts is a no-op on non-Windows platforms.
 func (g *GLRenderer) SetOverlayVerts(_ []float32) {}
 
+// SetOverlayAddRuns is a no-op on non-Windows platforms.
+func (g *GLRenderer) SetOverlayAddRuns(_ []OverlayRun) {}
+
 // SetFontVerts is a no-op on non-Windows platforms.
 func (g *GLRenderer) SetFontVerts(_ []float32) {}
 

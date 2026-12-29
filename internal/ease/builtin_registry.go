@@ -73,6 +73,8 @@ var builtinRegistry = map[string]builtinSpec{
 	"screen_blit":       {Arity: 2, InternalHint: "screen:blit", IsVoid: true, VoidLabel: "screen:blit", Capability: CapMedia},
 	"screen_raster":     {Arity: 3, InternalHint: "screen:raster", IsVoid: true, VoidLabel: "screen:raster", Capability: CapMedia},
 	"screen_show":       {Arity: 1, InternalHint: "screen:show", Capability: CapMedia},
+	"screen_aim":        {Arity: 1, InternalHint: "screen:aim", Capability: CapPure},
+	"screen_project":    {Arity: 3, InternalHint: "screen:project", Capability: CapPure},
 	"rand_roll":         {Arity: 2, InternalHint: "random:roll", Capability: CapPure},
 	"rand_pick":         {Arity: 1, InternalHint: "random:pick", Capability: CapPure},
 	"rand_shuffle":      {Arity: 1, InternalHint: "random:shuffle", Capability: CapPure},

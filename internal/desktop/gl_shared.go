@@ -329,6 +329,35 @@ func BuildRasterVertices(tris []Mesh3DTri, lights []Mesh3DLight, dst []float32) 
 	return dst[:f]
 }
 
+// OverlayRun is a half-open span [Start, End) of overlay vertices drawn with additive blending.
+type OverlayRun struct {
+	Start int
+	End   int
+}
+
+// AppendAddRun records a half-open additive vertex span [start, end), merging adjacent runs.
+func AppendAddRun(runs []OverlayRun, start, end int) []OverlayRun {
+	if end <= start {
+		return runs
+	}
+	if n := len(runs); n > 0 && runs[n-1].End == start {
+		runs[n-1].End = end
+		return runs
+	}
+	return append(runs, OverlayRun{Start: start, End: end})
+}
+
+// ApplyAlpha clamps alpha to [0, 1] (NaN -> 0) and scales col.A accordingly.
+func ApplyAlpha(col RGBA, alpha float64) RGBA {
+	if !(alpha > 0) {
+		alpha = 0
+	} else if alpha > 1 {
+		alpha = 1
+	}
+	col.A = uint8(math.Round(float64(col.A) * alpha))
+	return col
+}
+
 // AppendOverlayTri appends a single 2D colored triangle (6 float32 per vertex).
 func AppendOverlayTri(dst []float32, x1, y1, x2, y2, x3, y3 float32, col RGBA) []float32 {
 	r, g, b, a := float32(col.R)/255, float32(col.G)/255, float32(col.B)/255, float32(col.A)/255

@@ -68,6 +68,7 @@ type wasmJITState struct {
 	targetFPS      float64
 	blitRGBA       []byte
 	ovVerts        []float32
+	ovRuns         []desktop.OverlayRun
 	fontVerts      []float32
 	rasterTris     []desktop.Mesh3DTri
 	rasterLights   []desktop.Mesh3DLight
@@ -255,41 +256,62 @@ func (s *wasmJITState) hostRasterMesh(_ context.Context, mod api.Module, ptr, le
 	s.dirty = true
 }
 
+func jitReadBlend(buf []byte, off int) (float64, bool) {
+	return jitReadF32(buf, off), buf[off+4] == 1
+}
+
 func (s *wasmJITState) enqueueShapeOp(mod api.Module, buf []byte, off int) int {
 	if off >= len(buf) {
 		return len(buf)
 	}
 	op := buf[off]
 	off++
+	startV := len(s.ovVerts) / 6
 	switch op {
 	case 1: // circle
-		if off+41 > len(buf) {
+		if off+46 > len(buf) {
 			return len(buf)
 		}
-		col := toDesktopRGBA(parseColor(jitReadStr(mod, jitReadU32(buf, off+33), jitReadU32(buf, off+37))))
+		alpha, add := jitReadBlend(buf, off+41)
+		col := desktop.ApplyAlpha(toDesktopRGBA(parseColor(jitReadStr(mod, jitReadU32(buf, off+33), jitReadU32(buf, off+37)))), alpha)
 		s.ovVerts = desktop.AppendOverlayCircle(s.ovVerts, float32(jitReadF64(buf, off)), float32(jitReadF64(buf, off+8)), float32(jitReadF64(buf, off+16)), buf[off+32] != 0, float32(jitReadF64(buf, off+24)), col)
-		return off + 41
+		if add {
+			s.ovRuns = desktop.AppendAddRun(s.ovRuns, startV, len(s.ovVerts)/6)
+		}
+		return off + 46
 	case 2: // box
-		if off+49 > len(buf) {
+		if off+54 > len(buf) {
 			return len(buf)
 		}
-		col := toDesktopRGBA(parseColor(jitReadStr(mod, jitReadU32(buf, off+41), jitReadU32(buf, off+45))))
+		alpha, add := jitReadBlend(buf, off+49)
+		col := desktop.ApplyAlpha(toDesktopRGBA(parseColor(jitReadStr(mod, jitReadU32(buf, off+41), jitReadU32(buf, off+45)))), alpha)
 		s.ovVerts = desktop.AppendOverlayBox(s.ovVerts, float32(jitReadF64(buf, off)), float32(jitReadF64(buf, off+8)), float32(jitReadF64(buf, off+16)), float32(jitReadF64(buf, off+24)), buf[off+40] != 0, float32(jitReadF64(buf, off+32)), col)
-		return off + 49
+		if add {
+			s.ovRuns = desktop.AppendAddRun(s.ovRuns, startV, len(s.ovVerts)/6)
+		}
+		return off + 54
 	case 3: // line
-		if off+48 > len(buf) {
+		if off+53 > len(buf) {
 			return len(buf)
 		}
-		col := toDesktopRGBA(parseColor(jitReadStr(mod, jitReadU32(buf, off+40), jitReadU32(buf, off+44))))
+		alpha, add := jitReadBlend(buf, off+48)
+		col := desktop.ApplyAlpha(toDesktopRGBA(parseColor(jitReadStr(mod, jitReadU32(buf, off+40), jitReadU32(buf, off+44)))), alpha)
 		s.ovVerts = desktop.AppendOverlayLine(s.ovVerts, float32(jitReadF64(buf, off)), float32(jitReadF64(buf, off+8)), float32(jitReadF64(buf, off+16)), float32(jitReadF64(buf, off+24)), float32(jitReadF64(buf, off+32)), col)
-		return off + 48
+		if add {
+			s.ovRuns = desktop.AppendAddRun(s.ovRuns, startV, len(s.ovVerts)/6)
+		}
+		return off + 53
 	case 4: // triangle
-		if off+65 > len(buf) {
+		if off+70 > len(buf) {
 			return len(buf)
 		}
-		col := toDesktopRGBA(parseColor(jitReadStr(mod, jitReadU32(buf, off+57), jitReadU32(buf, off+61))))
+		alpha, add := jitReadBlend(buf, off+65)
+		col := desktop.ApplyAlpha(toDesktopRGBA(parseColor(jitReadStr(mod, jitReadU32(buf, off+57), jitReadU32(buf, off+61)))), alpha)
 		s.ovVerts = desktop.AppendOverlayTriangle(s.ovVerts, float32(jitReadF64(buf, off)), float32(jitReadF64(buf, off+8)), float32(jitReadF64(buf, off+16)), float32(jitReadF64(buf, off+24)), float32(jitReadF64(buf, off+32)), float32(jitReadF64(buf, off+40)), buf[off+56] != 0, float32(jitReadF64(buf, off+48)), col)
-		return off + 65
+		if add {
+			s.ovRuns = desktop.AppendAddRun(s.ovRuns, startV, len(s.ovVerts)/6)
+		}
+		return off + 70
 	case 5: // label
 		if off+40 > len(buf) {
 			return len(buf)
@@ -325,6 +347,7 @@ func (s *wasmJITState) hostPresentScene(_ context.Context, mod api.Module, ptr, 
 	}
 	s.gl.Clear(toDesktopRGBA(parseColor(jitReadStr(mod, jitReadU32(buf, 0), jitReadU32(buf, 4)))))
 	s.ovVerts = s.ovVerts[:0]
+	s.ovRuns = s.ovRuns[:0]
 	s.fontVerts = s.fontVerts[:0]
 	count := int(jitReadU32(buf, 8))
 	off := 12
@@ -337,9 +360,11 @@ func (s *wasmJITState) hostPresentScene(_ context.Context, mod api.Module, ptr, 
 func (s *wasmJITState) flushIfDirty() {
 	if s.gl != nil && s.dirty {
 		s.gl.SetOverlayVerts(s.ovVerts)
+		s.gl.SetOverlayAddRuns(s.ovRuns)
 		s.gl.SetFontVerts(s.fontVerts)
 		s.gl.FlushAndSwap()
 		s.ovVerts = s.ovVerts[:0]
+		s.ovRuns = s.ovRuns[:0]
 		s.fontVerts = s.fontVerts[:0]
 		s.dirty = false
 	}

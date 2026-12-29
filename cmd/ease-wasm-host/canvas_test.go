@@ -117,6 +117,9 @@ func TestCanvasBinaryPresentAndDrawShape(t *testing.T) {
 		binary.LittleEndian.PutUint64(tmp[:], math.Float64bits(v))
 		return append(b, tmp[:]...)
 	}
+	appendF32 := func(b []byte, v float32) []byte {
+		return binary.LittleEndian.AppendUint32(b, math.Float32bits(v))
+	}
 	appendU32 := func(b []byte, v uint32) []byte {
 		var tmp [4]byte
 		binary.LittleEndian.PutUint32(tmp[:], v)
@@ -138,6 +141,8 @@ func TestCanvasBinaryPresentAndDrawShape(t *testing.T) {
 	scene = append(scene, 1)
 	scene = appendU32(scene, 2)
 	scene = appendU32(scene, 5)
+	scene = appendF32(scene, 1.0)
+	scene = append(scene, 0)
 
 	// 2: Box solid at (60, 20, 20, 20), emerald
 	scene = append(scene, 2)
@@ -149,6 +154,8 @@ func TestCanvasBinaryPresentAndDrawShape(t *testing.T) {
 	scene = append(scene, 1)
 	scene = appendU32(scene, 3)
 	scene = appendU32(scene, 7)
+	scene = appendF32(scene, 1.0)
+	scene = append(scene, 0)
 
 	// 3: Line (10, 70) -> (90, 70), w=4, silver
 	scene = append(scene, 3)
@@ -159,6 +166,8 @@ func TestCanvasBinaryPresentAndDrawShape(t *testing.T) {
 	scene = appendF64(scene, 4)
 	scene = appendU32(scene, 4)
 	scene = appendU32(scene, 6)
+	scene = appendF32(scene, 1.0)
+	scene = append(scene, 0)
 
 	// 4: Triangle solid (100,10)-(120,40)-(80,40), crimson
 	scene = append(scene, 4)
@@ -172,6 +181,8 @@ func TestCanvasBinaryPresentAndDrawShape(t *testing.T) {
 	scene = append(scene, 1)
 	scene = appendU32(scene, 6)
 	scene = appendU32(scene, 7)
+	scene = appendF32(scene, 1.0)
+	scene = append(scene, 0)
 
 	// 5: Label "äöüÄÖÜß—" at (10, 90), size=13, cream
 	scene = append(scene, 5)
@@ -225,6 +236,8 @@ func TestCanvasBinaryPresentAndDrawShape(t *testing.T) {
 	boxOp = append(boxOp, 1)
 	boxOp = appendU32(boxOp, 2)
 	boxOp = appendU32(boxOp, 5)
+	boxOp = appendF32(boxOp, 1.0)
+	boxOp = append(boxOp, 0)
 	if err := c.DrawShape(boxOp, readStr); err != nil {
 		t.Fatalf("DrawShape failed: %v", err)
 	}
@@ -350,4 +363,60 @@ func TestCanvasBlitGridAndRasterMesh(t *testing.T) {
 	}
 	// Bounds-safe short buffer
 	c2.RasterMesh(buf[:16], func(_, _ uint32) string { return "#ffffff" })
+}
+
+func TestCanvasAdditiveBlend(t *testing.T) {
+	readStr := func(ptr, _ uint32) string {
+		if ptr == 1 {
+			return "black"
+		}
+		return "#ff0000"
+	}
+	appendF64 := func(b []byte, v float64) []byte {
+		return binary.LittleEndian.AppendUint64(b, math.Float64bits(v))
+	}
+	appendF32 := func(b []byte, v float32) []byte {
+		return binary.LittleEndian.AppendUint32(b, math.Float32bits(v))
+	}
+	appendU32 := func(b []byte, v uint32) []byte {
+		return binary.LittleEndian.AppendUint32(b, v)
+	}
+	appendAddCircle := func(b []byte) []byte {
+		b = append(b, 1)
+		b = appendF64(b, 20)
+		b = appendF64(b, 20)
+		b = appendF64(b, 10)
+		b = appendF64(b, 1)
+		b = append(b, 1)
+		b = appendU32(b, 2)
+		b = appendU32(b, 7)
+		b = appendF32(b, 0.5)
+		return append(b, 1)
+	}
+
+	buildScene := func(circles int) []byte {
+		var b []byte
+		b = appendU32(b, 1)
+		b = appendU32(b, 5)
+		b = appendU32(b, uint32(circles))
+		for range circles {
+			b = appendAddCircle(b)
+		}
+		return b
+	}
+
+	c := NewCanvas(40, 40)
+	if err := c.PresentScene(buildScene(1), readStr); err != nil {
+		t.Fatalf("PresentScene(1) failed: %v", err)
+	}
+	p1 := c.pixelAt(20, 20)
+
+	if err := c.PresentScene(buildScene(2), readStr); err != nil {
+		t.Fatalf("PresentScene(2) failed: %v", err)
+	}
+	p2 := c.pixelAt(20, 20)
+
+	if p2.R <= p1.R+60 {
+		t.Fatalf("expected two additive circles to be brighter: p1=%+v p2=%+v", p1, p2)
+	}
 }

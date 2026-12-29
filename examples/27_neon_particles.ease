@@ -1,0 +1,130 @@
+import screen
+
+# ==============================================================================
+# Neon Particle Fountain & Additive Glow — 2D Alpha/Additive Blending Demo
+#   ease test examples/27_neon_particles.ease
+#   ease run examples/27_neon_particles.ease
+#   ease build examples/27_neon_particles.ease --target web -o dist_neon
+# ==============================================================================
+
+def gravity = 0.18
+
+def Particle
+    x        = 400
+    y        = 480
+    vx       = 0
+    vy       = -6
+    life     = 60
+    max_life = 60
+    color    = "#22d3ee"
+end
+
+to clamp01 v returns number
+    if v < 0 -> 0
+    if v > 1 -> 1
+    -> v
+end
+
+to particle_alpha p returns number
+    if p.max_life <= 0 -> 0
+    -> clamp01 (p.life / p.max_life)
+end
+
+to step_particle p returns Particle
+    -> p with x = p.x + p.vx, y = p.y + p.vy, vy = p.vy + gravity, life = p.life - 1
+end
+
+to step_particles ps returns sequence of Particle
+    moved = loop over ps -> step_particle it
+    -> filter moved where it.life > 0
+end
+
+to emitter_color idx returns text
+    slot = idx % 3
+    if slot is 0 -> "#22d3ee"
+    if slot is 1 -> "#f472b6"
+    -> "#a78bfa"
+end
+
+to spawn_particle frame_idx k returns Particle
+    spread = ((frame_idx * 7 + k * 13) % 11) - 5
+    speed_y = -7.5 - ((frame_idx + k * 3) % 4) * 0.7
+    -> Particle with x = 400 + spread * 2, y = 490, vx = spread * 0.55, vy = speed_y, life = 58, max_life = 58, color = emitter_color (frame_idx + k)
+end
+
+to spawn_burst ps frame_idx returns sequence of Particle
+    if size ps > 140 -> ps
+    p1 = spawn_particle frame_idx 0
+    p2 = spawn_particle frame_idx 1
+    -> concat ps (sequence p1, p2)
+end
+
+to draw_neon_frame win ps frame_idx
+    halos = loop over ps -> screen.Circle with x = it.x, y = it.y, size = 14 * (particle_alpha it) + 4, color = it.color, style = "solid", alpha = (particle_alpha it) * 0.32, blend = "add"
+
+    cores = loop over ps -> screen.Circle with x = it.x, y = it.y, size = 4.5 * (particle_alpha it) + 1.5, color = "#ffffff", style = "solid", alpha = particle_alpha it, blend = "add"
+
+    pulse = ((frame_idx % 40) - 20)
+    if pulse < 0
+        pulse = 0 - pulse
+    end
+    laser_a = 0.25 + (pulse / 20) * 0.45
+
+    lasers = sequence of screen.Line with
+        start = (screen.Point2D with x = 120, y = 520), finish = (screen.Point2D with x = 400, y = 490), width = 3, color = "#22d3ee", alpha = laser_a, blend = "add"
+        start = (screen.Point2D with x = 680, y = 520), finish = (screen.Point2D with x = 400, y = 490), width = 3, color = "#f472b6", alpha = laser_a, blend = "add"
+    end
+
+    hud = screen.Label with x = 20, y = 18, content = "NEON PARTICLES: {size ps}   ADDITIVE GLOW + ALPHA", size = 16, color = "#e2e8f0"
+
+    screen:clear win "#060814"
+    screen:draw win lasers
+    screen:draw win halos
+    screen:draw win cores
+    screen:draw win hud
+end
+
+to run_neon
+    win = screen.Screen with width = 800, height = 600, title = "Ease Neon Particles", fps = 60
+    ps = sequence of Particle
+
+    loop
+        ps = spawn_burst ps it.index
+        draw_neon_frame win ps it.index
+        frame = screen:show win
+        if frame.status is "closed" or contains frame.keys "escape" -> stop
+        ps = step_particles ps
+    end
+end
+
+test "Neon particles physics, alpha bounds, and 3D camera helpers"
+    p0 = Particle with x = 400, y = 480, vx = 1.5, vy = -6, life = 60, max_life = 60
+    p1 = step_particle p0
+    expect p1.life is 59
+    expect p1.vy is -5.82
+    expect p1.x is 401.5
+    expect p1.y is 474
+
+    a1 = particle_alpha p1
+    expect a1 > 0
+    expect a1 <= 1
+    expect particle_alpha (Particle with life = -5, max_life = 60) is 0
+    expect particle_alpha (Particle with life = 99, max_life = 60) is 1
+
+    cam = screen.Camera3D with position = (screen.Point3D with x = 0, y = 0, z = 0), yaw = 0, pitch = 0, roll = 0, fov = 70
+    fwd = screen:aim cam
+    expect fwd.x is 0
+    expect fwd.y is 0
+    expect fwd.z is 1
+
+    win = screen.Screen with width = 800, height = 600, title = "t", fps = 60
+    center = screen:project cam win (screen.Point3D with x = 0, y = 0, z = 10)
+    expect center.x is 400
+    expect center.y is 300
+
+    behind = screen:project cam win (screen.Point3D with x = 2, y = 3, z = -5)
+    expect behind.x is -10000
+    expect behind.y is -10000
+end
+
+run_neon

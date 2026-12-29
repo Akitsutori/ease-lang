@@ -481,6 +481,8 @@ type GLRenderer struct {
 	atlas       []byte
 	fontUVs     map[rune]GlyphUV
 	overlay     []float32
+	ovAddRuns   []OverlayRun
+	ovAdditive  bool
 	fontVerts   []float32
 	rasterVerts []float32
 	telemetry   FrameTelemetry
@@ -566,6 +568,13 @@ func (g *GLRenderer) blendPixel(x, y int, r, gr, b, a float32) {
 		return
 	}
 	i := (y*g.width + x) * 4
+	if g.ovAdditive {
+		g.fb[i] = uint8(min(255, int(float32(g.fb[i])+b*255*a)))
+		g.fb[i+1] = uint8(min(255, int(float32(g.fb[i+1])+gr*255*a)))
+		g.fb[i+2] = uint8(min(255, int(float32(g.fb[i+2])+r*255*a)))
+		g.fb[i+3] = 255
+		return
+	}
 	if a >= 0.999 {
 		g.fb[i] = uint8(max(0, min(255, int(b*255))))
 		g.fb[i+1] = uint8(max(0, min(255, int(gr*255))))
@@ -727,6 +736,18 @@ func (g *GLRenderer) SetOverlayVerts(verts []float32) {
 	g.overlay = append(g.overlay[:0], verts...)
 }
 
+// SetOverlayAddRuns stores additive-blend vertex spans to composite during FlushAndSwap.
+func (g *GLRenderer) SetOverlayAddRuns(runs []OverlayRun) {
+	if g == nil {
+		return
+	}
+	if g.gpu != nil {
+		g.gpu.SetOverlayAddRuns(runs)
+		return
+	}
+	g.ovAddRuns = append(g.ovAddRuns[:0], runs...)
+}
+
 // SetFontVerts stores textured glyph quad vertices to composite during FlushAndSwap.
 func (g *GLRenderer) SetFontVerts(verts []float32) {
 	if g == nil {
@@ -792,12 +813,21 @@ func (g *GLRenderer) FlushAndSwap() {
 	}
 	start := time.Now()
 	const stride = 6
-	for i := 0; i+stride*3 <= len(g.overlay); i += stride * 3 {
+	vertCount := len(g.overlay) / stride
+	runIdx := 0
+	for v := 0; v+3 <= vertCount; v += 3 {
+		for runIdx < len(g.ovAddRuns) && g.ovAddRuns[runIdx].End <= v {
+			runIdx++
+		}
+		g.ovAdditive = runIdx < len(g.ovAddRuns) && v >= g.ovAddRuns[runIdx].Start && v < g.ovAddRuns[runIdx].End
+		i := v * stride
 		v0 := g.overlay[i : i+stride]
 		v1 := g.overlay[i+stride : i+stride*2]
 		v2 := g.overlay[i+stride*2 : i+stride*3]
 		g.rasterTri2D(v0[0], v0[1], v1[0], v1[1], v2[0], v2[1], v0[2], v0[3], v0[4], v0[5])
 	}
+	g.ovAdditive = false
+	g.ovAddRuns = g.ovAddRuns[:0]
 	g.drawFontTris()
 	_ = g.x.putImageBGRA(g.wid, g.gc, g.width, g.height, g.fb)
 	g.telemetry = FrameTelemetry{

@@ -141,6 +141,71 @@ func TestDesktopLiveGPUReadbackAndTelemetry(t *testing.T) {
 	}
 }
 
+func TestDesktopLiveGPUAdditiveBlend(t *testing.T) {
+	if os.Getenv("EASE_TEST_GL") != "1" {
+		t.Skip("set EASE_TEST_GL=1 to run live Windows OpenGL 3.3 Core GPU verification")
+	}
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+
+	if err := ensureWinClass(); err != nil {
+		t.Fatalf("ensureWinClass failed: %v", err)
+	}
+	hInst, _, _ := procGetModuleHandleW.Call(0)
+	hwnd, _, _ := procCreateWindowExW.Call(
+		0,
+		winClassAtom,
+		uintptr(unsafe.Pointer(utf16Ptr("EaseDesktopAdditiveVerify"))),
+		wsOverlapped,
+		0, 0, 128, 128,
+		0, 0, hInst, 0,
+	)
+	if hwnd == 0 {
+		t.Fatal("CreateWindowExW failed")
+	}
+	defer func() { _, _, _ = procDestroyWindow.Call(hwnd) }()
+
+	g := NewGLRenderer(hwnd, 64, 64)
+	if g == nil {
+		t.Fatal("NewGLRenderer returned nil")
+	}
+	defer g.Close()
+
+	col := ApplyAlpha(RGBA{255, 0, 0, 255}, 0.5)
+
+	// Frame A: one red circle at alpha=0.5 with additive blend
+	g.Clear(RGBA{0, 0, 0, 255})
+	ovA := AppendOverlayCircle(nil, 32, 32, 16, true, 0, col)
+	runsA := AppendAddRun(nil, 0, len(ovA)/6)
+	g.SetOverlayVerts(ovA)
+	g.SetOverlayAddRuns(runsA)
+	g.FlushAndSwap()
+	pxA, glErr := g.ReadPixelsRGBA(32, 32, 1, 1)
+	if glErr != 0 {
+		t.Fatalf("glGetError after Frame A: %#x", glErr)
+	}
+
+	// Frame B: two overlapping red circles at alpha=0.5 with additive blend
+	g.Clear(RGBA{0, 0, 0, 255})
+	ovB := AppendOverlayCircle(nil, 32, 32, 16, true, 0, col)
+	ovB = AppendOverlayCircle(ovB, 32, 32, 16, true, 0, col)
+	runsB := AppendAddRun(nil, 0, len(ovB)/6)
+	g.SetOverlayVerts(ovB)
+	g.SetOverlayAddRuns(runsB)
+	g.FlushAndSwap()
+	pxB, glErr := g.ReadPixelsRGBA(32, 32, 1, 1)
+	if glErr != 0 {
+		t.Fatalf("glGetError after Frame B: %#x", glErr)
+	}
+
+	if int(pxB[0]) <= int(pxA[0])+60 {
+		t.Fatalf("expected two additive red circles to be brighter than one: frameA=%v frameB=%v", pxA, pxB)
+	}
+	if pxB[1] > 20 || pxB[2] > 20 {
+		t.Fatalf("expected green and blue to stay small in red additive test, got %v", pxB)
+	}
+}
+
 func TestDesktopCreateHICONFromImage(t *testing.T) {
 	img := image.NewNRGBA(image.Rect(0, 0, 32, 32))
 	for y := range 32 {

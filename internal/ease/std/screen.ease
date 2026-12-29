@@ -7,6 +7,7 @@ def FpsMode      = number > 0 | "unlimited"
 def CursorMode   = "normal" | "locked"
 def EventKind    = "close" | "key" | "key_down" | "key_up" | "click" | "mouse_down" | "mouse_up" | "move" | "wheel"
 def DrawStyle    = "solid" | "outline"
+def BlendMode    = "normal" | "add"
 def WindowStatus = "open" | "closed"
 
 def Point2D
@@ -42,6 +43,8 @@ def Circle
     color  = "red"
     style  = DrawStyle
     stroke = 2
+    alpha  = 1
+    blend  = "normal"
 end
 
 def Box
@@ -52,6 +55,8 @@ def Box
     color  = "blue"
     style  = DrawStyle
     stroke = 2
+    alpha  = 1
+    blend  = "normal"
 end
 
 def Line
@@ -59,6 +64,8 @@ def Line
     finish = Point2D
     width  = 2
     color  = "#ffffff"
+    alpha  = 1
+    blend  = "normal"
 end
 
 def Triangle
@@ -68,6 +75,8 @@ def Triangle
     color  = "#ffffff"
     style  = DrawStyle
     stroke = 2
+    alpha  = 1
+    blend  = "normal"
 end
 
 def Label
@@ -167,4 +176,15 @@ end
 # Flushes the current frame buffer to the window and returns a typed `screen.FrameState`.
 to show target returns FrameState
     -> screen_show target
+end
+
+# Returns the normalized world-space forward direction of `camera` (same math as screen:raster).
+to aim camera returns Point3D
+    -> screen_aim camera
+end
+
+# Projects world-space `point` to pixel coordinates on `target` as seen by `camera`.
+# Points behind the near plane (camera z <= 0.15) return x = -10000, y = -10000.
+to project camera target point returns Point2D
+    -> screen_project camera target point
 end

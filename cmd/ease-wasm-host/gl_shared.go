@@ -381,6 +381,32 @@ func buildRasterVertexData(buf []byte, hdr glRasterHeader, dst []float32, readSt
 	return dst[:f]
 }
 
+type overlayRun struct {
+	start int
+	end   int
+}
+
+func appendAddRun(runs []overlayRun, start, end int) []overlayRun {
+	if end <= start {
+		return runs
+	}
+	if n := len(runs); n > 0 && runs[n-1].end == start {
+		runs[n-1].end = end
+		return runs
+	}
+	return append(runs, overlayRun{start: start, end: end})
+}
+
+func applyAlpha(col rgba, alpha float64) rgba {
+	if !(alpha > 0) {
+		alpha = 0
+	} else if alpha > 1 {
+		alpha = 1
+	}
+	col.A = uint8(math.Round(float64(col.A) * alpha))
+	return col
+}
+
 // 2D overlay geometry helpers (x, y, r, g, b, a — 6 float32 per vertex)
 func appendOverlayTri(dst []float32, x1, y1, x2, y2, x3, y3 float32, col rgba) []float32 {
 	r, g, b, a := float32(col.R)/255, float32(col.G)/255, float32(col.B)/255, float32(col.A)/255
