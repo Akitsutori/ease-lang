@@ -72,6 +72,8 @@ func parseMeshKindByte(s string) uint8 {
 		return desktop.WorldPrimCylinder
 	case "capsule":
 		return desktop.WorldPrimCapsule
+	case "torus":
+		return desktop.WorldPrimTorus
 	default:
 		return 0
 	}
@@ -85,6 +87,8 @@ func parsePatternByte(s string) uint8 {
 		return 2
 	case "noise":
 		return 3
+	case "edge":
+		return 4
 	default:
 		return 0
 	}
@@ -157,6 +161,9 @@ func readWorldProp(pr *RecordValue) (desktop.Prop3D, bool) {
 		prop.Material.Opacity = readWorldFloat(mat, "opacity", 1.0)
 		if ps, ok := mat.Fields["pattern"].(string); ok {
 			prop.Material.Pattern = parsePatternByte(ps)
+		}
+		if bs, ok := mat.Fields["blend"].(string); ok && bs == "add" {
+			prop.Material.Blend = 1
 		}
 		if tv, ok := mat.Fields["texture"].(float64); ok && tv > 0 {
 			prop.Material.Texture = uint32(tv)

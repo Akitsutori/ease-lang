@@ -184,15 +184,16 @@ dv.setUint8(88, 1);
 // Counts
 dv.setUint32(92, 1, true); dv.setUint32(96, 1, true);
 // Prop @100
-dv.setUint8(100, 4); // capsule
-dv.setFloat32(104, 0.6, true); dv.setFloat32(108, 2.6, true); dv.setFloat32(112, 0.6, true);
+dv.setUint8(100, 5); // torus
+dv.setFloat32(104, 2.55, true); dv.setFloat32(108, 0.08, true); dv.setFloat32(112, 2.55, true);
 dv.setFloat32(116, 3, true); dv.setFloat32(120, 1.4, true); dv.setFloat32(124, 10, true);
 dv.setFloat32(140, 1, true); dv.setFloat32(144, 1, true); dv.setFloat32(148, 1, true);
 dv.setUint32(152, 4, true); dv.setUint32(156, 7, true);
 dv.setUint32(160, 5, true); dv.setUint32(164, 7, true);
 dv.setFloat32(168, 0.2, true); dv.setFloat32(172, 0.8, true);
 dv.setFloat32(176, 1.2, true); dv.setFloat32(180, 0.9, true);
-dv.setUint8(184, 1); // grid
+dv.setUint8(184, 4); // edge
+dv.setUint8(185, 1); // blend = add
 dv.setUint32(188, 7, true);
 // Light @192
 dv.setFloat32(192, -6, true); dv.setFloat32(196, 4, true); dv.setFloat32(200, 6, true);
@@ -203,7 +204,7 @@ const w = decodeRenderWorld(dv, readStr);
 if (!w || w.props.length !== 1 || w.lights.length !== 1) throw new Error("bad counts");
 if (w.cam.fov !== 70 || w.sun.shadows !== 1 || w.env.tonemap !== 1) throw new Error("bad header");
 const p = w.props[0];
-if (p.meshKind !== 4 || p.pattern !== 1 || p.texture !== 7 || p.color !== "#22d3ee") throw new Error("bad prop: " + JSON.stringify(p));
+if (p.meshKind !== 5 || p.pattern !== 4 || p.blend !== 1 || p.texture !== 7 || p.color !== "#22d3ee") throw new Error("bad prop: " + JSON.stringify(p));
 if (w.lights[0].color !== "#f472b6" || w.lights[0].intensity !== 4.0) throw new Error("bad light");
 `
 	tmpJS := filepath.Join(t.TempDir(), "world_check.js")

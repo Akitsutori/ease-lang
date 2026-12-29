@@ -313,7 +313,7 @@ func (wc *wasmCompiler) inferModuleCallTypeWithEnv(ex *CallExpr, env map[string]
 			return wasmTypeInfo{kind: wkRec, name: "screen.Point3D"}
 		case "project":
 			return wasmTypeInfo{kind: wkRec, name: "screen.Point2D"}
-		case "box", "sphere", "cylinder", "capsule":
+		case "box", "sphere", "cylinder", "capsule", "torus":
 			return wasmTypeInfo{kind: wkRec, name: "screen.Mesh3D"}
 		}
 	case "synth":

@@ -9,7 +9,7 @@ def EventKind    = "close" | "key" | "key_down" | "key_up" | "click" | "mouse_do
 def DrawStyle    = "solid" | "outline"
 def BlendMode    = "normal" | "add"
 def WindowStatus = "open" | "closed"
-def Pattern3D    = "solid" | "grid" | "checker" | "noise"
+def Pattern3D    = "solid" | "grid" | "checker" | "noise" | "edge"
 def ShadowMode   = "soft" | "none"
 def ToneMode     = "aces" | "neutral"
 def FontFamily   = "mono" | "sans" | "serif"
@@ -133,6 +133,7 @@ def Material3D
     glow      = 0
     opacity   = 1
     pattern   = "solid"
+    blend     = "normal"
     texture   = 0
 end
 
@@ -231,6 +232,11 @@ end
 # Returns a cached capsule primitive with radius `r` and total height `h`.
 to capsule r h returns Mesh3D
     -> Mesh3D with kind = "capsule", size = (Point3D with x = r, y = h, z = r)
+end
+
+# Returns a cached torus primitive with major radius `major` and minor tube radius `minor`.
+to torus major minor returns Mesh3D
+    -> Mesh3D with kind = "torus", size = (Point3D with x = major, y = minor, z = major)
 end
 
 # Renders a declarative World3D scene using cached GPU primitives and PBR-lite materials.

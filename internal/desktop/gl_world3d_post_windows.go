@@ -21,19 +21,23 @@ const (
 	glColorBufferBit    = 0x4000
 	glFramebufferOK     = 0x8CD5
 	glDrawBufferNoneVal = 0
+	bloomLevels         = 4
 )
 
 type glWorldPostState struct {
 	shadowProg uint32
-	shadowU    struct{ lightVP, objPos, objRot, objScale uintptr }
+	shadowU    struct{ lightVP, objPos, objRot, objScale, isTorus uintptr }
 	shadowFBO  uint32
 	shadowTex  uint32
 
 	brightProg    uint32
 	brightUTex    uintptr
-	blurProg      uint32
-	blurUTex      uintptr
-	blurUStep     uintptr
+	downProg      uint32
+	downUTex      uintptr
+	downUStep     uintptr
+	upProg        uint32
+	upUTex        uintptr
+	upUStep       uintptr
 	compProg      uint32
 	compUScene    uintptr
 	compUBloom    uintptr
@@ -46,10 +50,10 @@ type glWorldPostState struct {
 	hdrTex      uint32
 	hdrDepthRBO uint32
 	hdrW, hdrH  int
-	bloomFBO    [2]uint32
-	bloomTex    [2]uint32
-	bloomW      int
-	bloomH      int
+	bloomFBO    [bloomLevels]uint32
+	bloomTex    [bloomLevels]uint32
+	bloomW      [bloomLevels]int
+	bloomH      [bloomLevels]int
 }
 
 func (g *GLRenderer) initWorldPost() {
@@ -60,15 +64,21 @@ func (g *GLRenderer) initWorldPost() {
 		ps.shadowU.objPos = g.p.uniformLoc(ps.shadowProg, "uObjPos")
 		ps.shadowU.objRot = g.p.uniformLoc(ps.shadowProg, "uObjRot")
 		ps.shadowU.objScale = g.p.uniformLoc(ps.shadowProg, "uObjScale")
+		ps.shadowU.isTorus = g.p.uniformLoc(ps.shadowProg, "uIsTorus")
 	}
 	ps.brightProg = g.p.linkProgram(glFullscreenVS, glBloomBrightFS)
 	if ps.brightProg != 0 {
 		ps.brightUTex = g.p.uniformLoc(ps.brightProg, "uTex")
 	}
-	ps.blurProg = g.p.linkProgram(glFullscreenVS, glBloomBlurFS)
-	if ps.blurProg != 0 {
-		ps.blurUTex = g.p.uniformLoc(ps.blurProg, "uTex")
-		ps.blurUStep = g.p.uniformLoc(ps.blurProg, "uStep")
+	ps.downProg = g.p.linkProgram(glFullscreenVS, glBloomDownFS)
+	if ps.downProg != 0 {
+		ps.downUTex = g.p.uniformLoc(ps.downProg, "uTex")
+		ps.downUStep = g.p.uniformLoc(ps.downProg, "uStep")
+	}
+	ps.upProg = g.p.linkProgram(glFullscreenVS, glBloomUpFS)
+	if ps.upProg != 0 {
+		ps.upUTex = g.p.uniformLoc(ps.upProg, "uTex")
+		ps.upUStep = g.p.uniformLoc(ps.upProg, "uStep")
 	}
 	ps.compProg = g.p.linkProgram(glFullscreenVS, glWorldCompositeFS)
 	if ps.compProg != 0 {
@@ -116,11 +126,10 @@ func (g *GLRenderer) makeColorTex(w, h int) uint32 {
 
 func (g *GLRenderer) ensureHDRFBOs() bool {
 	ps := &g.worldPost
-	if g.p.glGenFramebuffers == 0 || ps.compProg == 0 || ps.brightProg == 0 || ps.blurProg == 0 {
+	if g.p.glGenFramebuffers == 0 || ps.compProg == 0 || ps.brightProg == 0 || ps.downProg == 0 || ps.upProg == 0 {
 		return false
 	}
 	w, h := max(1, g.width), max(1, g.height)
-	bw, bh := max(1, w/2), max(1, h/2)
 	if ps.hdrFBO != 0 && ps.hdrW == w && ps.hdrH == h {
 		return true
 	}
@@ -140,14 +149,17 @@ func (g *GLRenderer) ensureHDRFBOs() bool {
 		_, _, _ = syscall.SyscallN(g.p.glBindFramebuffer, glFramebuffer, 0)
 		return false
 	}
-	for i := range 2 {
+	lw, lh := w, h
+	for i := range bloomLevels {
+		lw = max(1, lw/2)
+		lh = max(1, lh/2)
+		ps.bloomW[i], ps.bloomH[i] = lw, lh
 		_, _, _ = syscall.SyscallN(g.p.glGenFramebuffers, 1, uintptr(unsafe.Pointer(&ps.bloomFBO[i])))
-		ps.bloomTex[i] = g.makeColorTex(bw, bh)
+		ps.bloomTex[i] = g.makeColorTex(lw, lh)
 		_, _, _ = syscall.SyscallN(g.p.glBindFramebuffer, glFramebuffer, uintptr(ps.bloomFBO[i]))
 		_, _, _ = syscall.SyscallN(g.p.glFramebufferTexture2D, glFramebuffer, glColorAttachment0, glTexture2D, uintptr(ps.bloomTex[i]), 0)
 	}
 	ps.hdrW, ps.hdrH = w, h
-	ps.bloomW, ps.bloomH = bw, bh
 	_, _, _ = syscall.SyscallN(g.p.glBindFramebuffer, glFramebuffer, 0)
 	return true
 }
@@ -166,7 +178,7 @@ func (g *GLRenderer) deleteHDRFBOs() {
 		_, _, _ = syscall.SyscallN(g.p.glDeleteFramebuffers, 1, uintptr(unsafe.Pointer(&ps.hdrFBO)))
 		ps.hdrFBO = 0
 	}
-	for i := range 2 {
+	for i := range bloomLevels {
 		if ps.bloomTex[i] != 0 {
 			_, _, _ = syscall.SyscallN(g.p.glDeleteTextures, 1, uintptr(unsafe.Pointer(&ps.bloomTex[i])))
 			ps.bloomTex[i] = 0
@@ -195,7 +207,7 @@ func (g *GLRenderer) renderShadowPass(w *World3D, lightVP *[16]float32) bool {
 	_, _, _ = syscall.SyscallN(g.p.glUniformMatrix4fv, ps.shadowU.lightVP, 1, 0, uintptr(unsafe.Pointer(&lightVP[0])))
 
 	for _, prop := range w.Props {
-		if prop.Material.Opacity < 0.999 || prop.MeshKind == 0 || int(prop.MeshKind) >= len(g.worldPrims) {
+		if prop.Material.Blend != 0 || prop.Material.Opacity < 0.999 || prop.MeshKind == 0 || int(prop.MeshKind) >= len(g.worldPrims) {
 			continue
 		}
 		pm := g.worldPrims[prop.MeshKind]
@@ -209,6 +221,11 @@ func (g *GLRenderer) renderShadowPass(w *World3D, lightVP *[16]float32) bool {
 		g.p.uniform3f(ps.shadowU.objPos, float32(prop.Pos.X), float32(prop.Pos.Y), float32(prop.Pos.Z))
 		g.p.uniform3f(ps.shadowU.objRot, float32(prop.Rot.X), float32(prop.Rot.Y), float32(prop.Rot.Z))
 		g.p.uniform3f(ps.shadowU.objScale, float32(prop.MeshSize.X*prop.Scale.X), float32(sy), float32(prop.MeshSize.Z*prop.Scale.Z))
+		var isT uintptr
+		if prop.MeshKind == WorldPrimTorus {
+			isT = 1
+		}
+		_, _, _ = syscall.SyscallN(g.p.glUniform1i, ps.shadowU.isTorus, isT)
 		_, _, _ = syscall.SyscallN(g.p.glBindVertexArray, uintptr(pm.vao))
 		_, _, _ = syscall.SyscallN(g.p.glDrawArrays, glTriangles, 0, uintptr(pm.count))
 	}
@@ -224,7 +241,8 @@ func (g *GLRenderer) runBloomAndComposite(w *World3D) {
 
 	bloomAmt := float32(w.Env.Bloom)
 	if bloomAmt > 0 {
-		_, _, _ = syscall.SyscallN(g.p.glViewport, 0, 0, uintptr(ps.bloomW), uintptr(ps.bloomH))
+		// Bright extract -> level 0 (1/2 res)
+		_, _, _ = syscall.SyscallN(g.p.glViewport, 0, 0, uintptr(ps.bloomW[0]), uintptr(ps.bloomH[0]))
 		_, _, _ = syscall.SyscallN(g.p.glBindFramebuffer, glFramebuffer, uintptr(ps.bloomFBO[0]))
 		_, _, _ = syscall.SyscallN(g.p.glUseProgram, uintptr(ps.brightProg))
 		_, _, _ = syscall.SyscallN(g.p.glActiveTexture, glTexture0)
@@ -232,18 +250,30 @@ func (g *GLRenderer) runBloomAndComposite(w *World3D) {
 		_, _, _ = syscall.SyscallN(g.p.glUniform1i, ps.brightUTex, 0)
 		_, _, _ = syscall.SyscallN(g.p.glDrawArrays, glTriangles, 0, 3)
 
-		_, _, _ = syscall.SyscallN(g.p.glUseProgram, uintptr(ps.blurProg))
-		_, _, _ = syscall.SyscallN(g.p.glUniform1i, ps.blurUTex, 0)
-		// Horizontal blur: A -> B
-		_, _, _ = syscall.SyscallN(g.p.glBindFramebuffer, glFramebuffer, uintptr(ps.bloomFBO[1]))
-		_, _, _ = syscall.SyscallN(g.p.glBindTexture, glTexture2D, uintptr(ps.bloomTex[0]))
-		g.p.uniform2f(ps.blurUStep, 1.0/float32(max(1, ps.bloomW)), 0)
-		_, _, _ = syscall.SyscallN(g.p.glDrawArrays, glTriangles, 0, 3)
-		// Vertical blur: B -> A
-		_, _, _ = syscall.SyscallN(g.p.glBindFramebuffer, glFramebuffer, uintptr(ps.bloomFBO[0]))
-		_, _, _ = syscall.SyscallN(g.p.glBindTexture, glTexture2D, uintptr(ps.bloomTex[1]))
-		g.p.uniform2f(ps.blurUStep, 0, 1.0/float32(max(1, ps.bloomH)))
-		_, _, _ = syscall.SyscallN(g.p.glDrawArrays, glTriangles, 0, 3)
+		// Downsample chain: 1/2 -> 1/4 -> 1/8 -> 1/16
+		_, _, _ = syscall.SyscallN(g.p.glUseProgram, uintptr(ps.downProg))
+		_, _, _ = syscall.SyscallN(g.p.glUniform1i, ps.downUTex, 0)
+		for i := 1; i < bloomLevels; i++ {
+			_, _, _ = syscall.SyscallN(g.p.glViewport, 0, 0, uintptr(ps.bloomW[i]), uintptr(ps.bloomH[i]))
+			_, _, _ = syscall.SyscallN(g.p.glBindFramebuffer, glFramebuffer, uintptr(ps.bloomFBO[i]))
+			_, _, _ = syscall.SyscallN(g.p.glBindTexture, glTexture2D, uintptr(ps.bloomTex[i-1]))
+			g.p.uniform2f(ps.downUStep, 0.5/float32(max(1, ps.bloomW[i-1])), 0.5/float32(max(1, ps.bloomH[i-1])))
+			_, _, _ = syscall.SyscallN(g.p.glDrawArrays, glTriangles, 0, 3)
+		}
+
+		// Additive 3x3 tent upsample chain: 1/16 -> 1/8 -> 1/4 -> 1/2
+		_, _, _ = syscall.SyscallN(g.p.glEnable, glBlend)
+		_, _, _ = syscall.SyscallN(g.p.glBlendFunc, glOne, glOne)
+		_, _, _ = syscall.SyscallN(g.p.glUseProgram, uintptr(ps.upProg))
+		_, _, _ = syscall.SyscallN(g.p.glUniform1i, ps.upUTex, 0)
+		for i := bloomLevels - 2; i >= 0; i-- {
+			_, _, _ = syscall.SyscallN(g.p.glViewport, 0, 0, uintptr(ps.bloomW[i]), uintptr(ps.bloomH[i]))
+			_, _, _ = syscall.SyscallN(g.p.glBindFramebuffer, glFramebuffer, uintptr(ps.bloomFBO[i]))
+			_, _, _ = syscall.SyscallN(g.p.glBindTexture, glTexture2D, uintptr(ps.bloomTex[i+1]))
+			g.p.uniform2f(ps.upUStep, 1.0/float32(max(1, ps.bloomW[i+1])), 1.0/float32(max(1, ps.bloomH[i+1])))
+			_, _, _ = syscall.SyscallN(g.p.glDrawArrays, glTriangles, 0, 3)
+		}
+		_, _, _ = syscall.SyscallN(g.p.glDisable, glBlend)
 	}
 
 	_, _, _ = syscall.SyscallN(g.p.glBindFramebuffer, glFramebuffer, 0)
@@ -275,7 +305,7 @@ func (g *GLRenderer) closeWorldPost() {
 	if ps.fsVAO != 0 {
 		_, _, _ = syscall.SyscallN(g.p.glDeleteVertexArrays, 1, uintptr(unsafe.Pointer(&ps.fsVAO)))
 	}
-	for _, prog := range []*uint32{&ps.shadowProg, &ps.brightProg, &ps.blurProg, &ps.compProg} {
+	for _, prog := range []*uint32{&ps.shadowProg, &ps.brightProg, &ps.downProg, &ps.upProg, &ps.compProg} {
 		if *prog != 0 {
 			_, _, _ = syscall.SyscallN(g.p.glDeleteProgram, uintptr(*prog))
 		}

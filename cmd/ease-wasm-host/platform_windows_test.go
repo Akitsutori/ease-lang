@@ -126,3 +126,26 @@ func TestLockedMouseDeltaIgnoresRecenterAndAccumulates720(t *testing.T) {
 		t.Fatalf("expected virtual coords to remain non-negative, got (%v, %v)", mx, my)
 	}
 }
+
+func TestMoveEventCoalescing(t *testing.T) {
+	h := &windowsPlatformHost{}
+	for i := 1; i <= 100; i++ {
+		h.appendMoveEventLocked(float64(i*10), float64(i*5))
+	}
+	if len(h.events) != 1 {
+		t.Fatalf("expected 1 coalesced move event, got %d", len(h.events))
+	}
+	if h.events[0].kind != 4 || h.events[0].x != 1000 || h.events[0].y != 500 {
+		t.Fatalf("unexpected coalesced move event: %+v", h.events[0])
+	}
+	// Non-move events must remain ordered between separate move bursts.
+	h.events = append(h.events, screenEvent{kind: 3, key: "left", x: 1000, y: 500})
+	h.appendMoveEventLocked(1200, 600)
+	h.appendMoveEventLocked(1350, 650)
+	if len(h.events) != 3 {
+		t.Fatalf("expected 3 events (move, click, move), got %d", len(h.events))
+	}
+	if h.events[2].x != 1350 || h.events[2].y != 650 {
+		t.Fatalf("unexpected trailing coalesced move event: %+v", h.events[2])
+	}
+}

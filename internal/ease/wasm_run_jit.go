@@ -283,6 +283,7 @@ func (s *wasmJITState) hostRenderWorld(_ context.Context, mod api.Module, ptr, l
 					Glow:      jitReadF32(buf, off+76),
 					Opacity:   jitReadF32(buf, off+80),
 					Pattern:   buf[off+84],
+					Blend:     buf[off+85],
 					Texture:   jitReadU32(buf, off+88),
 				},
 			})
@@ -431,7 +432,15 @@ func (s *wasmJITState) hostPollEvent(ctx context.Context, mod api.Module, outPtr
 		return 1
 	}
 	s.win.PumpEvents()
-	s.events = append(s.events, s.win.DrainEvents()...)
+	for _, drained := range s.win.DrainEvents() {
+		if drained.Kind == "move" {
+			if n := len(s.events); n > 0 && s.events[n-1].Kind == "move" {
+				s.events[n-1] = drained
+				continue
+			}
+		}
+		s.events = append(s.events, drained)
+	}
 	snap := s.win.Snapshot()
 	mx, my := float64(snap.MouseX), float64(snap.MouseY)
 	md := byte(snap.MouseDown)
@@ -853,8 +862,8 @@ func runWasmBytesDesktop(wasmBytes []byte, out, errOut io.Writer, headlessFrames
 		return 0, nil
 	}
 	stepFn := mod.ExportedFunction("ease_step")
+	var nextFrame time.Time
 	for stepFn != nil {
-		frameStart := time.Now()
 		if s.win != nil {
 			s.win.PumpEvents()
 		}
@@ -873,11 +882,43 @@ func runWasmBytesDesktop(wasmBytes []byte, out, errOut io.Writer, headlessFrames
 			break
 		}
 		if s.headlessFrames == 0 && s.targetFPS > 0 {
-			frameDur := time.Duration(float64(time.Second) / s.targetFPS)
-			if elapsed := time.Since(frameStart); elapsed < frameDur {
-				time.Sleep(frameDur - elapsed)
-			}
+			nextFrame = paceFrameDeadline(nextFrame, s.targetFPS)
+		} else {
+			nextFrame = time.Time{}
 		}
 	}
 	return 0, nil
+}
+
+// paceFrameDeadline waits until the absolute deadline nextFrame using a 4ms
+// Windows scheduler sleep margin plus runtime.Gosched() spin-yield tail, then
+// advances the deadline by frameDur (resetting if behind by > 2*frameDur).
+func paceFrameDeadline(nextFrame time.Time, fps float64) time.Time {
+	return paceFrameDeadlineWith(nextFrame, fps, time.Now, time.Sleep, runtime.Gosched)
+}
+
+func paceFrameDeadlineWith(nextFrame time.Time, fps float64, now func() time.Time, sleep func(time.Duration), yield func()) time.Time {
+	if fps <= 0 {
+		return time.Time{}
+	}
+	frameDur := time.Duration(float64(time.Second) / fps)
+	if nextFrame.IsZero() {
+		nextFrame = now().Add(frameDur)
+	}
+	for {
+		rem := nextFrame.Sub(now())
+		if rem <= 0 {
+			break
+		}
+		if rem > 4*time.Millisecond {
+			sleep(rem - 4*time.Millisecond)
+		} else {
+			yield()
+		}
+	}
+	nextFrame = nextFrame.Add(frameDur)
+	if cur := now(); cur.Sub(nextFrame) > 2*frameDur {
+		nextFrame = cur.Add(frameDur)
+	}
+	return nextFrame
 }

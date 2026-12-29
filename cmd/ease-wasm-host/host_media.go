@@ -6,6 +6,7 @@ import (
 	"math"
 	"math/rand/v2"
 	"os"
+	"runtime"
 	"strconv"
 	"time"
 
@@ -247,10 +248,36 @@ func (s *hostState) hostStopMelody() {
 	s.mixer.StopMelody()
 }
 
+func paceFrameDeadline(nextFrame time.Time, fps float64) time.Time {
+	if fps <= 0 {
+		return time.Time{}
+	}
+	frameDur := time.Duration(float64(time.Second) / fps)
+	if nextFrame.IsZero() {
+		nextFrame = time.Now().Add(frameDur)
+	}
+	for {
+		rem := time.Until(nextFrame)
+		if rem <= 0 {
+			break
+		}
+		if rem > 4*time.Millisecond {
+			time.Sleep(rem - 4*time.Millisecond)
+		} else {
+			runtime.Gosched()
+		}
+	}
+	nextFrame = nextFrame.Add(frameDur)
+	if time.Since(nextFrame) > 2*frameDur {
+		nextFrame = time.Now().Add(frameDur)
+	}
+	return nextFrame
+}
+
 func (s *hostState) runStepLoop(mod api.Module) (int, string, bool) {
 	stepFn := mod.ExportedFunction("ease_step")
+	var nextFrame time.Time
 	for stepFn != nil {
-		frameStart := time.Now()
 		s.host.PumpEvents()
 		sRes, sErr := stepFn.Call(s.ctx)
 		if sErr != nil {
@@ -270,10 +297,9 @@ func (s *hostState) runStepLoop(mod api.Module) (int, string, bool) {
 		}
 		if s.headlessFrames == 0 {
 			if fps := s.host.TargetFps(); fps > 0 {
-				frameDur := time.Duration(float64(time.Second) / fps)
-				if elapsed := time.Since(frameStart); elapsed < frameDur {
-					time.Sleep(frameDur - elapsed)
-				}
+				nextFrame = paceFrameDeadline(nextFrame, fps)
+			} else {
+				nextFrame = time.Time{}
 			}
 		}
 	}

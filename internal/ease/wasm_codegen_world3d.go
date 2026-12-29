@@ -35,6 +35,14 @@ func (wc *wasmCompiler) emitScreenPrimitiveCall(c *wasmCodeBuf, ex *CallExpr) {
 			_ = wc.emitExpr(c, ex.Args[1], wasmTypeInfo{kind: wkNum})
 			c.localSet(sy)
 		}
+	case "torus":
+		if len(ex.Args) >= 2 {
+			_ = wc.emitExpr(c, ex.Args[0], wasmTypeInfo{kind: wkNum})
+			c.localTee(sx)
+			c.localSet(sz)
+			_ = wc.emitExpr(c, ex.Args[1], wasmTypeInfo{kind: wkNum})
+			c.localSet(sy)
+		}
 	}
 	ptPtr := wc.allocLocal(wasmI32)
 	c.i32Const(int32(ptLay.size))
@@ -109,12 +117,12 @@ func (wc *wasmCompiler) emitScreenRenderCall(c *wasmCodeBuf, ex *CallExpr) error
 }
 
 func (wc *wasmCompiler) emitStoreMeshKindU8(c *wasmCodeBuf, dstBuf, dstOff, meshPtr, kindOff uint32) {
-	// 1=box, 2=sphere, 3=cylinder, 4=capsule, 0=custom
+	// 1=box, 2=sphere, 3=cylinder, 4=capsule, 5=torus, 0=custom
 	cases := []struct {
 		name string
 		code int32
 	}{
-		{"box", 1}, {"sphere", 2}, {"cylinder", 3}, {"capsule", 4},
+		{"box", 1}, {"sphere", 2}, {"cylinder", 3}, {"capsule", 4}, {"torus", 5},
 	}
 	c.localGet(dstBuf)
 	for _, cs := range cases {
@@ -135,12 +143,12 @@ func (wc *wasmCompiler) emitStoreMeshKindU8(c *wasmCodeBuf, dstBuf, dstOff, mesh
 }
 
 func (wc *wasmCompiler) emitStorePatternU8(c *wasmCodeBuf, dstBuf, dstOff, matPtr, patOff uint32) {
-	// 0=solid, 1=grid, 2=checker, 3=noise
+	// 0=solid, 1=grid, 2=checker, 3=noise, 4=edge
 	cases := []struct {
 		name string
 		code int32
 	}{
-		{"grid", 1}, {"checker", 2}, {"noise", 3},
+		{"grid", 1}, {"checker", 2}, {"noise", 3}, {"edge", 4},
 	}
 	c.localGet(dstBuf)
 	for _, cs := range cases {
@@ -356,6 +364,7 @@ func (wc *wasmCompiler) emitRenderWorldHelper() {
 	emitStoreRecF64AsF32(&c, 6, 76, 10, matLay.byName["glow"].offset)
 	emitStoreRecF64AsF32(&c, 6, 80, 10, matLay.byName["opacity"].offset)
 	wc.emitStorePatternU8(&c, 6, 84, 10, matLay.byName["pattern"].offset)
+	wc.emitStoreStrFlagU8(&c, 6, 85, 10, matLay.byName["blend"].offset, "add")
 	c.localGet(6)
 	c.localGet(10)
 	c.memOp(opF64Load, 3, matLay.byName["texture"].offset)

@@ -464,16 +464,16 @@ func (p *glProcs) uniform3f(loc uintptr, x, y, z float32) {
 }
 
 type glWorldUniforms struct {
-	lightVP, shadowMap, hasShadow              uintptr
-	tex, hasTex                                uintptr
-	objPos, objRot, objScale                   uintptr
-	camPos, yaw, pitch, roll, scale, near, far uintptr
-	baseColor, emissive, glow, roughness       uintptr
-	metalness, opacity, pattern                uintptr
-	sunDir, sunColor, sunIntensity             uintptr
-	skyColor, horizonColor, ambient, fog       uintptr
-	exposure, tonemap, lightCount              uintptr
-	lightPosI, lightCol                        uintptr
+	lightVP, shadowMap, hasShadow                  uintptr
+	tex, hasTex                                    uintptr
+	objPos, objRot, objScale                       uintptr
+	camPos, yaw, pitch, roll, scale, near, far     uintptr
+	baseColor, emissive, glow, roughness           uintptr
+	metalness, opacity, pattern, additive, isTorus uintptr
+	sunDir, sunColor, sunIntensity                 uintptr
+	skyColor, horizonColor, ambient, fog           uintptr
+	exposure, tonemap, lightCount                  uintptr
+	lightPosI, lightCol                            uintptr
 }
 
 type glPrimMesh struct {
@@ -500,7 +500,7 @@ type GLRenderer struct {
 
 	worldProg  uint32
 	worldU     glWorldUniforms
-	worldPrims [5]glPrimMesh // indexed by WorldPrim* (1..4)
+	worldPrims [6]glPrimMesh // indexed by WorldPrim* (1..5)
 	worldPost  glWorldPostState
 	userTex    map[uint32]uint32
 
@@ -658,6 +658,8 @@ func (g *GLRenderer) initWorld3DPipeline() {
 		metalness:    u("uMetalness"),
 		opacity:      u("uOpacity"),
 		pattern:      u("uPattern"),
+		additive:     u("uAdditive"),
+		isTorus:      u("uIsTorus"),
 		sunDir:       u("uSunDir"),
 		sunColor:     u("uSunColor"),
 		sunIntensity: u("uSunIntensity"),
@@ -691,6 +693,7 @@ func (g *GLRenderer) initWorld3DPipeline() {
 	upload(WorldPrimSphere, BuildUnitSphereVerts(24, 14))
 	upload(WorldPrimCylinder, BuildUnitCylinderVerts(24))
 	upload(WorldPrimCapsule, BuildUnitCapsuleVerts(24, 8))
+	upload(WorldPrimTorus, BuildUnitTorusVerts(32, 16))
 	g.initWorldPost()
 }
 
@@ -718,6 +721,12 @@ func (g *GLRenderer) drawWorldProp(prop Prop3D) {
 	g.p.uniform1f(g.worldU.metalness, float32(prop.Material.Metalness))
 	g.p.uniform1f(g.worldU.opacity, float32(prop.Material.Opacity))
 	_, _, _ = syscall.SyscallN(g.p.glUniform1i, g.worldU.pattern, uintptr(prop.Material.Pattern))
+	_, _, _ = syscall.SyscallN(g.p.glUniform1i, g.worldU.additive, uintptr(prop.Material.Blend))
+	var isT uintptr
+	if prop.MeshKind == WorldPrimTorus {
+		isT = 1
+	}
+	_, _, _ = syscall.SyscallN(g.p.glUniform1i, g.worldU.isTorus, isT)
 	if prop.Material.Texture > 0 {
 		if tex, ok := g.userTex[prop.Material.Texture]; ok && tex != 0 {
 			_, _, _ = syscall.SyscallN(g.p.glActiveTexture, glTexture0)
@@ -809,21 +818,28 @@ func (g *GLRenderer) RenderWorld(w *World3D) {
 		_, _, _ = syscall.SyscallN(g.p.glUniform3fv, g.worldU.lightCol, uintptr(lc), uintptr(unsafe.Pointer(&lCol[0])))
 	}
 
-	// Pass 1: opaque props
+	// Pass 1: opaque props (blend == normal, opacity >= 0.999)
 	_, _, _ = syscall.SyscallN(g.p.glDisable, glBlend)
 	for _, prop := range w.Props {
-		if prop.Material.Opacity >= 0.999 {
+		if prop.Material.Blend == 0 && prop.Material.Opacity >= 0.999 {
 			g.drawWorldProp(prop)
 		}
 	}
-	// Pass 2: transparent props
+	// Pass 2: alpha-blended props (blend == normal, opacity < 0.999)
 	_, _, _ = syscall.SyscallN(g.p.glEnable, glBlend)
 	_, _, _ = syscall.SyscallN(g.p.glBlendFunc, glSrcAlpha, glOneMinusSrcAlpha)
 	if g.p.glDepthMask != 0 {
 		_, _, _ = syscall.SyscallN(g.p.glDepthMask, 0)
 	}
 	for _, prop := range w.Props {
-		if prop.Material.Opacity < 0.999 && prop.Material.Opacity > 0.001 {
+		if prop.Material.Blend == 0 && prop.Material.Opacity < 0.999 && prop.Material.Opacity > 0.001 {
+			g.drawWorldProp(prop)
+		}
+	}
+	// Pass 3: additive volumetric Fresnel props (blend == add)
+	_, _, _ = syscall.SyscallN(g.p.glBlendFunc, glSrcAlpha, glOne)
+	for _, prop := range w.Props {
+		if prop.Material.Blend != 0 && prop.Material.Opacity > 0.001 {
 			g.drawWorldProp(prop)
 		}
 	}

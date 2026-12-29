@@ -426,9 +426,96 @@ func TestDesktopLiveGPUShadowAndBloom(t *testing.T) {
 		t.Fatalf("glGetError bloom=0.8: %#x", bErr1)
 	}
 	haloWithBloom := float64(row1[(edgeX+4)*4+2])
-
 	if haloWithBloom <= haloNoBloom+5 {
 		t.Fatalf("expected halo ~4px outside glowing pillar to be brighter with bloom=0.8 (edgeX=%d): bloom0=%.1f bloom0.8=%.1f", edgeX, haloNoBloom, haloWithBloom)
+	}
+	// 4-level bloom pyramid verification: wide halo ~14 px outside the glowing pillar is also lit.
+	if edgeX+14 < 128 {
+		wideNoBloom := float64(row0[(edgeX+14)*4+2])
+		wideWithBloom := float64(row1[(edgeX+14)*4+2])
+		if wideWithBloom <= wideNoBloom+2 {
+			t.Fatalf("expected 4-level wide bloom halo ~14px outside pillar (edgeX=%d): bloom0=%.1f bloom0.8=%.1f", edgeX, wideNoBloom, wideWithBloom)
+		}
+	}
+
+	// 3. Additive 3D Fresnel beam verification (Material3D.Blend = 1 renders with zero glGetError and brightens overlapping background).
+	beamWorld := &World3D{
+		Cam: Camera3D{Pos: Vec3{0, 0, -6}, FOVDeg: 60},
+		Sun: Sun3D{Dir: Vec3{0, -1, 0}, Color: RGBA{0, 0, 0, 255}, Intensity: 0.0, Shadows: 0},
+		Env: Environment3D{Sky: RGBA{0, 0, 0, 255}, Horizon: RGBA{0, 0, 0, 255}, Ambient: 0.0, Fog: 0.0, Bloom: 0.0, Exposure: 1.0, Tonemap: 1},
+		Props: []Prop3D{
+			{
+				MeshKind: WorldPrimBox,
+				MeshSize: Vec3{6.0, 6.0, 0.5},
+				Pos:      Vec3{0, 0, 2.0},
+				Scale:    Vec3{1, 1, 1},
+				Material: Material3D{Color: RGBA{40, 20, 60, 255}, Roughness: 0.5, Opacity: 1.0},
+			},
+			{
+				MeshKind: WorldPrimCylinder,
+				MeshSize: Vec3{1.5, 5.0, 1.5},
+				Pos:      Vec3{0, 0, 0},
+				Scale:    Vec3{1, 1, 1},
+				Material: Material3D{Color: RGBA{14, 165, 233, 255}, Emissive: RGBA{56, 189, 248, 255}, Glow: 1.8, Opacity: 0.45, Blend: 1},
+			},
+		},
+	}
+	g.Clear(RGBA{0, 0, 0, 255})
+	g.RenderWorld(beamWorld)
+	g.FlushAndSwap()
+	beamPx, beamErr := g.ReadPixelsRGBA(64, 64, 1, 1)
+	if beamErr != 0 {
+		t.Fatalf("glGetError additive 3D Fresnel beam: %#x", beamErr)
+	}
+	if beamPx[2] <= 80 {
+		t.Fatalf("expected additive cyan Fresnel beam to brighten center pixel blue channel, got %v", beamPx)
+	}
+
+	// 4. Torus primitive (WorldPrimTorus = 5) and edge pattern (Pattern = 4) render non-black pixels with zero glGetError.
+	torusWorld := &World3D{
+		Cam: Camera3D{Pos: Vec3{0, 0, -5}, FOVDeg: 60},
+		Sun: Sun3D{Dir: Vec3{0, -1, 0.2}, Color: RGBA{255, 255, 255, 255}, Intensity: 1.0, Shadows: 0},
+		Env: Environment3D{Sky: RGBA{0, 0, 0, 255}, Horizon: RGBA{0, 0, 0, 255}, Ambient: 0.05, Fog: 0.0, Bloom: 0.4, Exposure: 1.0, Tonemap: 1},
+		Props: []Prop3D{
+			{
+				MeshKind: WorldPrimTorus,
+				MeshSize: Vec3{1.8, 0.14, 1.8},
+				Pos:      Vec3{0, 0, 0},
+				Rot:      Vec3{1.57, 0, 0},
+				Scale:    Vec3{1, 1, 1},
+				Material: Material3D{Color: RGBA{240, 171, 252, 255}, Emissive: RGBA{217, 70, 239, 255}, Glow: 2.8, Opacity: 1.0},
+			},
+			{
+				MeshKind: WorldPrimBox,
+				MeshSize: Vec3{1.2, 1.2, 1.2},
+				Pos:      Vec3{0, 0, 0},
+				Scale:    Vec3{1, 1, 1},
+				Material: Material3D{Color: RGBA{7, 11, 24, 255}, Emissive: RGBA{34, 211, 238, 255}, Glow: 2.4, Pattern: 4, Opacity: 1.0},
+			},
+		},
+	}
+	g.Clear(RGBA{0, 0, 0, 255})
+	g.RenderWorld(torusWorld)
+	g.FlushAndSwap()
+	torusImg, torusErr := g.ReadPixelsRGBA(0, 0, 128, 128)
+	if torusErr != 0 {
+		t.Fatalf("glGetError torus+edge render: %#x", torusErr)
+	}
+	var litMag, litCyan int
+	for i := 0; i < len(torusImg); i += 4 {
+		r, gr, b := torusImg[i], torusImg[i+1], torusImg[i+2]
+		if r > 120 && b > 120 && gr < 120 {
+			litMag++
+		}
+		if b > 120 && gr > 120 && r < 100 {
+			litCyan++
+		}
+	}
+	if litMag == 0 {
+		t.Fatal("expected glowing magenta torus pixels, found none")
+	}
+	if litCyan == 0 {
+		t.Fatal("expected glowing cyan pattern=edge crate border pixels, found none")
 	}
 }
 

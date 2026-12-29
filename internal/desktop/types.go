@@ -71,6 +71,7 @@ type Material3D struct {
 	Glow      float64
 	Opacity   float64
 	Pattern   uint8
+	Blend     uint8 // 0=normal, 1=add (volumetric Fresnel)
 	Texture   uint32
 }
 

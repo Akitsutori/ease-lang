@@ -457,7 +457,7 @@ func winWndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) (ret uintptr) 
 				h.evMu.Lock()
 				h.lastMouseX += dx
 				h.lastMouseY += dy
-				h.events = append(h.events, screenEvent{kind: 4, x: h.lastMouseX, y: h.lastMouseY})
+				h.appendMoveEventLocked(h.lastMouseX, h.lastMouseY)
 				h.evMu.Unlock()
 				_, _, _ = procSetCursorPos.Call(uintptr(screenX), uintptr(screenY))
 				return 0
@@ -468,7 +468,7 @@ func winWndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) (ret uintptr) 
 		h.evMu.Lock()
 		h.lastMouseX = x
 		h.lastMouseY = y
-		h.events = append(h.events, screenEvent{kind: 4, x: x, y: y})
+		h.appendMoveEventLocked(x, y)
 		h.evMu.Unlock()
 		return 0
 	case wmMouseWheel:
@@ -748,6 +748,15 @@ func (h *windowsPlatformHost) PumpEvents() {
 		_, _, _ = procTranslateMessage.Call(uintptr(unsafe.Pointer(&msg)))
 		_, _, _ = procDispatchMessageW.Call(uintptr(unsafe.Pointer(&msg)))
 	}
+}
+
+func (h *windowsPlatformHost) appendMoveEventLocked(x, y float64) {
+	if n := len(h.events); n > 0 && h.events[n-1].kind == 4 {
+		h.events[n-1].x = x
+		h.events[n-1].y = y
+		return
+	}
+	h.events = append(h.events, screenEvent{kind: 4, x: x, y: y})
 }
 
 func (h *windowsPlatformHost) PollEvent() (screenEvent, bool) {

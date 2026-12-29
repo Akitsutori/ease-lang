@@ -465,7 +465,7 @@ type glRenderer struct {
 
 	worldProg  uint32
 	worldU     hostWorldUniforms
-	worldPrims [5]hostPrimMesh
+	worldPrims [6]hostPrimMesh
 	worldPost  hostWorldPost
 	userTex    map[uint32]uint32
 	nextTexID  uint32

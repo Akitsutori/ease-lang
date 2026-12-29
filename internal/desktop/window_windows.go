@@ -518,6 +518,15 @@ func (w *Window) handleMouseButton(msg uint32, lParam uintptr) uintptr {
 	return 0
 }
 
+func (w *Window) appendMoveEventLocked(mx, my int) {
+	if n := len(w.events); n > 0 && w.events[n-1].Kind == "move" {
+		w.events[n-1].X = mx
+		w.events[n-1].Y = my
+		return
+	}
+	w.events = append(w.events, InputEvent{Kind: "move", X: mx, Y: my})
+}
+
 func (w *Window) handleMouseMove(hwnd, lParam uintptr) uintptr {
 	ix := int32(int16(lParam & 0xffff))
 	iy := int32(int16((lParam >> 16) & 0xffff))
@@ -531,7 +540,7 @@ func (w *Window) handleMouseMove(hwnd, lParam uintptr) uintptr {
 			w.lastMouseX += dx
 			w.lastMouseY += dy
 			mx, my := int(math.Round(w.lastMouseX)), int(math.Round(w.lastMouseY))
-			w.events = append(w.events, InputEvent{Kind: "move", X: mx, Y: my})
+			w.appendMoveEventLocked(mx, my)
 			w.mu.Unlock()
 			_, _, _ = procSetCursorPos.Call(uintptr(screenX), uintptr(screenY))
 			return 0
@@ -539,7 +548,7 @@ func (w *Window) handleMouseMove(hwnd, lParam uintptr) uintptr {
 	}
 	w.mu.Lock()
 	w.lastMouseX, w.lastMouseY = float64(ix), float64(iy)
-	w.events = append(w.events, InputEvent{Kind: "move", X: int(ix), Y: int(iy)})
+	w.appendMoveEventLocked(int(ix), int(iy))
 	w.mu.Unlock()
 	return 0
 }

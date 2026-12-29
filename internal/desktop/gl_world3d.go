@@ -8,6 +8,7 @@ const (
 	WorldPrimSphere   uint8 = 2
 	WorldPrimCylinder uint8 = 3
 	WorldPrimCapsule  uint8 = 4
+	WorldPrimTorus    uint8 = 5
 )
 
 const (
@@ -15,10 +16,12 @@ const (
 
 	glWorldShadowVS = "#version 330 core\n" +
 		"layout(location=0) in vec3 aPos;\n" +
+		"layout(location=1) in vec3 aNorm;\n" +
 		"uniform mat4 uLightVP;\n" +
 		"uniform vec3 uObjPos;\n" +
 		"uniform vec3 uObjRot;\n" +
 		"uniform vec3 uObjScale;\n" +
+		"uniform int uIsTorus;\n" +
 		"vec3 rotateEuler(vec3 p, vec3 r) {\n" +
 		"  float cx = cos(r.x), sx = sin(r.x);\n" +
 		"  float cy = cos(r.y), sy = sin(r.y);\n" +
@@ -28,7 +31,8 @@ const (
 		"  return vec3(b.x*cy + b.z*sy, b.y, -b.x*sy + b.z*cy);\n" +
 		"}\n" +
 		"void main() {\n" +
-		"  vec3 worldP = rotateEuler(aPos * uObjScale, uObjRot) + uObjPos;\n" +
+		"  vec3 scaled = (uIsTorus != 0) ? (aPos * uObjScale.x + aNorm * uObjScale.y) : (aPos * uObjScale);\n" +
+		"  vec3 worldP = rotateEuler(scaled, uObjRot) + uObjPos;\n" +
 		"  gl_Position = uLightVP * vec4(worldP, 1.0);\n" +
 		"}\n"
 
@@ -49,27 +53,39 @@ const (
 		"void main() {\n" +
 		"  vec3 c = texture(uTex, vUV).rgb;\n" +
 		"  float lum = max(c.r, max(c.g, c.b));\n" +
-		"  float knee = max(lum - 0.9, 0.0);\n" +
+		"  float knee = max(lum - 0.85, 0.0);\n" +
 		"  vec3 bright = (lum > 0.0001) ? c * (knee / lum) : vec3(0.0);\n" +
 		"  fragColor = vec4(bright, 1.0);\n" +
 		"}\n"
 
-	glBloomBlurFS = "#version 330 core\n" +
+	glBloomDownFS = "#version 330 core\n" +
 		"in vec2 vUV;\n" +
 		"uniform sampler2D uTex;\n" +
 		"uniform vec2 uStep;\n" +
 		"out vec4 fragColor;\n" +
 		"void main() {\n" +
-		"  vec3 acc = texture(uTex, vUV).rgb * 0.227027;\n" +
-		"  acc += texture(uTex, vUV + uStep * 1.0).rgb * 0.1945946;\n" +
-		"  acc += texture(uTex, vUV - uStep * 1.0).rgb * 0.1945946;\n" +
-		"  acc += texture(uTex, vUV + uStep * 2.0).rgb * 0.1216216;\n" +
-		"  acc += texture(uTex, vUV - uStep * 2.0).rgb * 0.1216216;\n" +
-		"  acc += texture(uTex, vUV + uStep * 3.0).rgb * 0.054054;\n" +
-		"  acc += texture(uTex, vUV - uStep * 3.0).rgb * 0.054054;\n" +
-		"  acc += texture(uTex, vUV + uStep * 4.0).rgb * 0.016216;\n" +
-		"  acc += texture(uTex, vUV - uStep * 4.0).rgb * 0.016216;\n" +
-		"  fragColor = vec4(acc, 1.0);\n" +
+		"  vec3 c = texture(uTex, vUV).rgb * 0.25;\n" +
+		"  c += texture(uTex, vUV + vec2(-uStep.x, -uStep.y)).rgb * 0.1875;\n" +
+		"  c += texture(uTex, vUV + vec2( uStep.x, -uStep.y)).rgb * 0.1875;\n" +
+		"  c += texture(uTex, vUV + vec2(-uStep.x,  uStep.y)).rgb * 0.1875;\n" +
+		"  c += texture(uTex, vUV + vec2( uStep.x,  uStep.y)).rgb * 0.1875;\n" +
+		"  fragColor = vec4(c, 1.0);\n" +
+		"}\n"
+
+	glBloomUpFS = "#version 330 core\n" +
+		"in vec2 vUV;\n" +
+		"uniform sampler2D uTex;\n" +
+		"uniform vec2 uStep;\n" +
+		"out vec4 fragColor;\n" +
+		"void main() {\n" +
+		"  vec3 c = texture(uTex, vUV).rgb * 4.0;\n" +
+		"  c += (texture(uTex, vUV + vec2(-uStep.x, 0.0)).rgb + texture(uTex, vUV + vec2(uStep.x, 0.0)).rgb) * 2.0;\n" +
+		"  c += (texture(uTex, vUV + vec2(0.0, -uStep.y)).rgb + texture(uTex, vUV + vec2(0.0, uStep.y)).rgb) * 2.0;\n" +
+		"  c += texture(uTex, vUV + vec2(-uStep.x, -uStep.y)).rgb;\n" +
+		"  c += texture(uTex, vUV + vec2( uStep.x, -uStep.y)).rgb;\n" +
+		"  c += texture(uTex, vUV + vec2(-uStep.x,  uStep.y)).rgb;\n" +
+		"  c += texture(uTex, vUV + vec2( uStep.x,  uStep.y)).rgb;\n" +
+		"  fragColor = vec4(c / 16.0, 1.0);\n" +
 		"}\n"
 
 	glWorldCompositeFS = "#version 330 core\n" +
@@ -101,6 +117,7 @@ const (
 		"uniform vec3 uObjPos;\n" +
 		"uniform vec3 uObjRot;\n" +
 		"uniform vec3 uObjScale;\n" +
+		"uniform int uIsTorus;\n" +
 		"uniform vec3 uCamPos;\n" +
 		"uniform vec2 uYaw;\n" +
 		"uniform vec2 uPitch;\n" +
@@ -122,10 +139,10 @@ const (
 		"  return vec3(b.x*cy + b.z*sy, b.y, -b.x*sy + b.z*cy);\n" +
 		"}\n" +
 		"void main() {\n" +
-		"  vec3 scaled = aPos * uObjScale;\n" +
+		"  vec3 scaled = (uIsTorus != 0) ? (aPos * uObjScale.x + aNorm * uObjScale.y) : (aPos * uObjScale);\n" +
 		"  vec3 worldP = rotateEuler(scaled, uObjRot) + uObjPos;\n" +
 		"  vec3 invS = 1.0 / max(abs(uObjScale), vec3(0.0001));\n" +
-		"  vec3 worldN = normalize(rotateEuler(aNorm * invS, uObjRot));\n" +
+		"  vec3 worldN = (uIsTorus != 0) ? normalize(rotateEuler(aNorm, uObjRot)) : normalize(rotateEuler(aNorm * invS, uObjRot));\n" +
 		"  vec3 d = worldP - uCamPos;\n" +
 		"  float x1 = d.x * uYaw.x - d.z * uYaw.y;\n" +
 		"  float z1 = d.x * uYaw.y + d.z * uYaw.x;\n" +
@@ -160,6 +177,7 @@ const (
 		"uniform float uMetalness;\n" +
 		"uniform float uOpacity;\n" +
 		"uniform int uPattern;\n" +
+		"uniform int uAdditive;\n" +
 		"uniform vec3 uSunDir;\n" +
 		"uniform vec3 uSunColor;\n" +
 		"uniform float uSunIntensity;\n" +
@@ -201,19 +219,33 @@ const (
 		"  }\n" +
 		"  vec3 emit = uEmissive * uGlow;\n" +
 		"  if (uPattern == 1) {\n" +
-		"    vec2 g = abs(fract(vWorldPos.xz * 0.5 - 0.5) - 0.5) / max(fwidth(vWorldPos.xz * 0.5), vec2(0.001));\n" +
-		"    float line = 1.0 - min(min(g.x, g.y), 1.0);\n" +
-		"    albedo = mix(albedo * 0.55, albedo * 1.45 + vec3(0.08, 0.28, 0.36), line);\n" +
-		"    emit += line * (uEmissive * max(uGlow, 0.6) + vec3(0.02, 0.16, 0.24));\n" +
+		"    vec2 g = abs(fract(vWorldPos.xz * 0.5 - 0.5) - 0.5);\n" +
+		"    float d = min(g.x, g.y);\n" +
+		"    float fw = max(fwidth(d), 0.002);\n" +
+		"    float line = 1.0 - smoothstep(0.012 - fw, 0.012 + fw, d);\n" +
+		"    emit = uEmissive * uGlow * line;\n" +
 		"  } else if (uPattern == 2) {\n" +
 		"    float c = mod(floor(vWorldPos.x * 1.5) + floor(vWorldPos.z * 1.5), 2.0);\n" +
 		"    albedo *= mix(0.62, 1.18, c);\n" +
 		"  } else if (uPattern == 3) {\n" +
 		"    float n = hash21(floor(vUV * 24.0 + vWorldPos.xz * 2.0));\n" +
 		"    albedo *= mix(0.82, 1.18, n);\n" +
+		"  } else if (uPattern == 4) {\n" +
+		"    float bd = min(min(vUV.x, 1.0 - vUV.x), min(vUV.y, 1.0 - vUV.y));\n" +
+		"    float fw = max(fwidth(bd), 0.0015);\n" +
+		"    float edge = 1.0 - smoothstep(0.018 - fw, 0.018 + fw, bd);\n" +
+		"    albedo = mix(albedo, uEmissive, edge * 0.35);\n" +
+		"    emit = uEmissive * max(uGlow, 1.2) * edge;\n" +
 		"  }\n" +
 		"  vec3 N = normalize(vWorldNorm);\n" +
 		"  vec3 V = normalize(uCamPos - vWorldPos);\n" +
+		"  if (uAdditive != 0) {\n" +
+		"    float fres = pow(abs(dot(N, V)), 1.5);\n" +
+		"    float fogA = exp(-max(vCamZ, 0.0) * max(uFog, 0.0));\n" +
+		"    vec3 beam = uBaseColor + uEmissive * max(uGlow, 1.0);\n" +
+		"    fragColor = vec4(beam * fogA, clamp(uOpacity, 0.0, 1.0) * fres);\n" +
+		"    return;\n" +
+		"  }\n" +
 		"  float rough = clamp(uRoughness, 0.05, 1.0);\n" +
 		"  float metal = clamp(uMetalness, 0.0, 1.0);\n" +
 		"  float shin = mix(128.0, 4.0, rough * rough);\n" +
@@ -409,6 +441,35 @@ func BuildUnitCapsuleVerts(segs, hemiRings int) []float32 {
 				v = pushPNU(v, sr1*c0, py1, sr1*s0, sr1*c0, ny1, sr1*s0, float32(u0), float32(t1))
 				v = pushPNU(v, sr1*c1, py1, sr1*s1, sr1*c1, ny1, sr1*s1, float32(u1), float32(t1))
 			}
+		}
+	}
+	return v
+}
+
+// BuildUnitTorusVerts encodes a unit ring where aPos is the major-circle center
+// (cos u, 0, sin u) and aNorm is the tube normal so the vertex shader computes
+// aPos * major + aNorm * minor for exact circular rings at any radius ratio.
+func BuildUnitTorusVerts(radialSegs, tubularSegs int) []float32 {
+	var v []float32
+	for i := range radialSegs {
+		u0 := float64(i) / float64(radialSegs)
+		u1 := float64(i+1) / float64(radialSegs)
+		cu0, su0 := float32(math.Cos(u0*2*math.Pi)), float32(math.Sin(u0*2*math.Pi))
+		cu1, su1 := float32(math.Cos(u1*2*math.Pi)), float32(math.Sin(u1*2*math.Pi))
+		for j := range tubularSegs {
+			t0 := float64(j) / float64(tubularSegs)
+			t1 := float64(j+1) / float64(tubularSegs)
+			cv0, sv0 := float32(math.Cos(t0*2*math.Pi)), float32(math.Sin(t0*2*math.Pi))
+			cv1, sv1 := float32(math.Cos(t1*2*math.Pi)), float32(math.Sin(t1*2*math.Pi))
+			emit := func(cu, su, cv, sv float32, u, t float64) {
+				v = pushPNU(v, cu, 0, su, cu*cv, sv, su*cv, float32(u), float32(t))
+			}
+			emit(cu0, su0, cv0, sv0, u0, t0)
+			emit(cu1, su1, cv1, sv1, u1, t1)
+			emit(cu1, su1, cv0, sv0, u1, t0)
+			emit(cu0, su0, cv0, sv0, u0, t0)
+			emit(cu0, su0, cv1, sv1, u0, t1)
+			emit(cu1, su1, cv1, sv1, u1, t1)
 		}
 	}
 	return v

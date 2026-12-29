@@ -232,6 +232,31 @@ func compileParsedProgramToWasmWithOpts(prog *Program, source, filePath string, 
 	return mod.emit(), nil
 }
 
+func onlyUsesSystemClock(prog *Program) bool {
+	ok := true
+	usedClock := false
+	walkAllExprs(prog, func(e Expr) {
+		if !ok {
+			return
+		}
+		switch ex := e.(type) {
+		case *CallExpr:
+			if ex.Module == "system" {
+				if ex.Callee == "clock" {
+					usedClock = true
+				} else {
+					ok = false
+				}
+			}
+		case *FieldExpr:
+			if id, isID := ex.Target.(*IdentExpr); isID && id.Name == "system" {
+				ok = false
+			}
+		}
+	})
+	return ok && usedClock
+}
+
 func validateWasmTargetSupported(prog *Program, source string, allowHostCLI bool) error {
 	for _, imp := range prog.Imports {
 		if !imp.IsFileImport {
@@ -248,14 +273,14 @@ func validateWasmTargetSupported(prog *Program, source string, allowHostCLI bool
 			case "testing":
 				continue
 			case "system":
-				if !allowHostCLI {
+				if !allowHostCLI && !onlyUsesSystemClock(prog) {
 					return newError(
 						"CompileError",
 						imp.Line,
 						imp.Col,
 						source,
 						fmt.Sprintf("Module %q is not supported for '--target wasm'", imp.Name),
-						"Browser WASM builds support 'screen', 'random', 'synth', and local './file.ease' modules.",
+						"Browser WASM builds support 'screen', 'random', 'synth', 'system:clock', and local './file.ease' modules.",
 					)
 				}
 			}
@@ -382,7 +407,7 @@ func isWasmBuiltinHandledStdFunc(modName, fnName string) bool {
 	case "text":
 		return fnName == "detect" || fnName == "decode" || fnName == "recover" || fnName == "extract"
 	case "screen":
-		return fnName == "open" || fnName == "present" || fnName == "clear" || fnName == "draw" || fnName == "blit" || fnName == "texture" || fnName == "render" || fnName == "show" || fnName == "aim" || fnName == "project" || fnName == "box" || fnName == "sphere" || fnName == "cylinder" || fnName == "capsule"
+		return fnName == "open" || fnName == "present" || fnName == "clear" || fnName == "draw" || fnName == "blit" || fnName == "texture" || fnName == "render" || fnName == "show" || fnName == "aim" || fnName == "project" || fnName == "box" || fnName == "sphere" || fnName == "cylinder" || fnName == "capsule" || fnName == "torus"
 	case "random":
 		return fnName == "roll" || fnName == "pick" || fnName == "shuffle"
 	case "synth":

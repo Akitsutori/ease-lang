@@ -410,6 +410,7 @@ func runDesktopSessionLoop(sess *screenSession, cfg screenConfig, events *InboxV
 	gl := win.GL()
 	var ovVerts []float32
 	var fontVerts [3][]float32
+	var nextFrame time.Time
 	for {
 		frameStart := time.Now()
 		win.PumpEvents()
@@ -453,10 +454,11 @@ func runDesktopSessionLoop(sess *screenSession, cfg screenConfig, events *InboxV
 			return
 		}
 
+		_ = frameStart
 		if !cfg.unlimitedFPS && cfg.fps > 0 {
-			if elapsed := time.Since(frameStart); elapsed < time.Second/time.Duration(cfg.fps) {
-				time.Sleep(time.Second/time.Duration(cfg.fps) - elapsed)
-			}
+			nextFrame = paceFrameDeadline(nextFrame, float64(cfg.fps))
+		} else {
+			nextFrame = time.Time{}
 		}
 	}
 }

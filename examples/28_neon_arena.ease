@@ -1,177 +1,1267 @@
 import screen
 import synth
+import system
 
 # ==============================================================================
-# Neon Arena 3D — Cached Primitives, PBR-lite Materials & screen:aim/project HUD
+# NEON ARENA 3D — Flagship Playable Showcase
+#   Demonstrates: screen:render (World3D, PBR-lite, grid/checker/noise patterns,
+#   soft directional shadows, HDR bloom, ACES tonemap, screen:texture),
+#   screen:aim, screen:project, 2D alpha/additive blending, and mono/sans/serif
+#   typography — all in pure, readable Ease with zero GLSL.
+#
+# Controls:
+#   Mouse (locked)   : Free 3D look (Yaw + Pitch)
+#   W A S D / Arrows : Move & strafe
+#   Space            : Jump
+#   Left Click / F   : Fire laser tracer (always fires off cooldown)
+#   R                : Reset arena
+#   Esc              : Quit
+#
+# Run:
 #   ease test examples/28_neon_arena.ease
 #   ease run examples/28_neon_arena.ease
-#   ease build examples/28_neon_arena.ease --target web -o dist_arena
+#   ease build --target wasm-exe examples/28_neon_arena.ease
+#   ease build --target wasm examples/28_neon_arena.ease
 # ==============================================================================
 
-def Target
+def WinW = 1280
+def WinH = 720
+def ArenaHalf = 16.0
+def PlayerRadius = 0.75
+def EyeHeight = 1.75
+def MaxRange = 38.0
+def ShotCooldown = 8
+def HitFlashFrames = 3
+def TracerLife = 5
+def SparkMaxLife = 16
+
+def BotPhase = "hunting" | "hit" | "down"
+def BotKind = "drone" | "sentinel" | "warden"
+def NexusPhase = "active" | "hit" | "destroyed"
+def GroundState = "grounded" | "airborne"
+def GamePhase = "playing" | "clear"
+def HitKind = "none" | "bot" | "nexus" | "world"
+
+def NexusX = 0.0
+def NexusY = 4.6
+def NexusZ = 8.0
+def NexusMaxHP = 200
+def EnemyShotSpeed = 0.13
+
+def ShotNoise = synth.melody with
+    notes  = split "G4/16 C4/32" " "
+    bpm    = 280
+    wave   = "noise"
+    volume = 56
+    repeat = "once"
+end
+
+def ShotZap = synth.melody with
+    notes  = split "E6/32 A4/16" " "
+    bpm    = 260
+    wave   = "triangle"
+    volume = 44
+    repeat = "once"
+end
+
+def HitPing = synth.melody with
+    notes  = split "C6/32 G6/16" " "
+    bpm    = 250
+    wave   = "sine"
+    volume = 52
+    repeat = "once"
+end
+
+def BoomNoise = synth.melody with
+    notes  = split "D2/8 A1/4" " "
+    bpm    = 175
+    wave   = "noise"
+    volume = 68
+    repeat = "once"
+end
+
+def BoomTone = synth.melody with
+    notes  = split "C3/16 G2/16 D2/8" " "
+    bpm    = 190
+    wave   = "triangle"
+    volume = 48
+    repeat = "once"
+end
+
+to play_shot_sfx
+    spawn synth:play ShotNoise
+    spawn synth:play ShotZap
+end
+
+to play_hit_sfx
+    spawn synth:play HitPing
+end
+
+to play_boom_sfx
+    spawn synth:play BoomNoise
+    spawn synth:play BoomTone
+end
+
+to play_nexus_hum vol
+    # Deep ambient pulse attenuated by distance and pillar sound occlusion
+    hum = synth.melody with notes = (split "C2/8 G2/8" " "), bpm = 120, wave = "triangle", volume = (clamp (round vol) 4 60), repeat = "once"
+    spawn synth:play hum
+end
+
+to play_enemy_shot_sfx
+    es = synth.melody with notes = (split "D4/16 A3/16" " "), bpm = 240, wave = "square", volume = 26, repeat = "once"
+    spawn synth:play es
+end
+
+# --- Blueprints ---
+def Pillar
     x      = 0
-    y      = 1.2
-    z      = 10
-    hp     = 100
-    max_hp = 100
-    color  = "#f43f5e"
+    z      = 0
+    radius = 1.0
+    height = 6.5
+    kind   = "cylinder"
+    color  = "#334155"
+end
+
+def Bot
+    id        = 1
+    kind      = "drone"
+    base_x    = 0
+    base_z    = 10
+    x         = 0
+    y         = 1.4
+    z         = 10
+    amp_x     = 2.2
+    speed     = 0.03
+    offset    = 0
+    hp        = 100
+    max_hp    = 100
+    phase     = "hunting"
+    hit_flash = 0
+    fire_cd   = 90
+    color     = "#f43f5e"
+end
+
+def EnemyShot
+    x    = 0
+    y    = 1.5
+    z    = 8
+    vx   = 0
+    vy   = 0
+    vz   = -0.1
+    life = 180
+end
+
+def Tracer
+    start  = screen.Point3D
+    finish = screen.Point3D
+    life   = 0
+    color  = "#38bdf8"
+end
+
+def Spark
+    x        = 0
+    y        = 0
+    z        = 0
+    vx       = 0
+    vy       = 0
+    vz       = 0
+    life     = 0
+    max_life = 16
+    color    = "#fde047"
+end
+
+def ShotFlash
+    position = screen.Point3D
+    color    = "#38bdf8"
+    life     = 0
+end
+
+def RayHit
+    kind = "none"
+    dist = 38.0
+    pos  = screen.Point3D
+    bot  = 0
+end
+
+def FpsCounter
+    fps    = 0
+    frames = 0
+    t0     = 0
 end
 
 def ArenaState
-    cam_x = 0
-    cam_y = 1.8
-    cam_z = -8
-    yaw   = 0
-    pitch = 0
-    score = 0
-    targets = sequence of Target
+    pos         = screen.Point3D with x = 0, y = 1.75, z = -11.5
+    yaw         = 0
+    pitch       = 0
+    vy          = 0
+    ground      = "grounded"
+    last_mx     = -1
+    last_my     = -1
+    cooldown    = 0
+    fire_pulse  = 0
+    hit_pulse   = 0
+    hurt_pulse  = 0
+    shield      = 100
+    nexus_hp    = 200
+    nexus_phase = "active"
+    nexus_flash = 0
+    occluded    = 0
+    hum_timer   = 15
+    score       = 0
+    shots       = 0
+    combo       = 0
+    combo_timer = 0
+    tick        = 0
+    game        = "playing"
+    perf        = FpsCounter
+    bots        = sequence of Bot
+    enemy_shots = sequence of EnemyShot
+    tracers     = sequence of Tracer
+    sparks      = sequence of Spark
+    flashes     = sequence of ShotFlash
 end
 
-def hit_sfx = synth.melody with notes = (sequence "A5/16", "E6/16"), bpm = 220, wave = "triangle", volume = 40, repeat = "once"
-
-to ray_hits_target origin_x origin_y origin_z dir_x dir_y dir_z t radius returns number
-    dx = t.x - origin_x
-    dy = t.y - origin_y
-    dz = t.z - origin_z
-    proj = dx * dir_x + dy * dir_y + dz * dir_z
-    if proj <= 0 -> 0
-    cx = origin_x + dir_x * proj - t.x
-    cy = origin_y + dir_y * proj - t.y
-    cz = origin_z + dir_z * proj - t.z
-    dist2 = cx * cx + cy * cy + cz * cz
-    if dist2 <= radius * radius -> 1
-    -> 0
+# --- Pure Helpers ---
+to pt x y z returns screen.Point3D
+    -> screen.Point3D with x = x, y = y, z = z
 end
 
-to fire_hitscan state returns ArenaState
-    cam = screen.Camera3D with position = (screen.Point3D with x = state.cam_x, y = state.cam_y, z = state.cam_z), yaw = state.yaw, pitch = state.pitch, roll = 0, fov = 70
-    fwd = screen:aim cam
-    gained = 0
-    updated = sequence of Target
-    loop over state.targets
-        hit = ray_hits_target state.cam_x state.cam_y state.cam_z fwd.x fwd.y fwd.z it 1.0
-        if hit is 1 and it.hp > 0
-            gained = gained + 10
-            updated = append updated (Target with x = it.x, y = it.y, z = it.z, hp = it.hp - 25, max_hp = it.max_hp, color = it.color)
+to clamp v lo hi returns number
+    -> max lo (min hi v)
+end
+
+to make_cam state returns screen.Camera3D
+    -> screen.Camera3D with position = state.pos, yaw = state.yaw, pitch = state.pitch, roll = 0, fov = 72
+end
+
+to arena_pillars returns sequence of Pillar
+    -> sequence of Pillar with
+        x = -6.5, z =  1.5, radius = 0.95, height = 6.5, kind = "cylinder", color = "#334155"
+        x =  6.5, z =  1.5, radius = 0.95, height = 6.5, kind = "cylinder", color = "#334155"
+        x = -6.5, z = -5.5, radius = 1.05, height = 5.0, kind = "box",      color = "#475569"
+        x =  6.5, z = -5.5, radius = 1.05, height = 5.0, kind = "box",      color = "#475569"
+        x = -9.5, z =  8.5, radius = 0.95, height = 7.0, kind = "cylinder", color = "#334155"
+        x =  9.5, z =  8.5, radius = 0.95, height = 7.0, kind = "cylinder", color = "#334155"
+    end
+end
+
+to init_bots returns sequence of Bot
+    -> sequence of Bot with
+        id = 1, kind = "drone",    base_x = -5.5, base_z =  6.5, x = -5.5, y = 1.85, z =  6.5, amp_x = 2.6, speed = 0.032, offset = 0.0, hp = 100, max_hp = 100, phase = "hunting", fire_cd =  85, color = "#ec4899"
+        id = 2, kind = "warden",   base_x =  0.0, base_z = 11.5, x =  0.0, y = 1.95, z = 11.5, amp_x = 3.8, speed = 0.035, offset = 1.2, hp = 130, max_hp = 130, phase = "hunting", fire_cd = 120, color = "#06b6d4"
+        id = 3, kind = "sentinel", base_x =  5.5, base_z =  6.5, x =  5.5, y = 1.55, z =  6.5, amp_x = 2.6, speed = 0.029, offset = 2.4, hp = 100, max_hp = 100, phase = "hunting", fire_cd =  95, color = "#a855f7"
+        id = 4, kind = "sentinel", base_x = -3.2, base_z =  3.2, x = -3.2, y = 1.55, z =  3.2, amp_x = 2.0, speed = 0.036, offset = 3.7, hp = 100, max_hp = 100, phase = "hunting", fire_cd = 140, color = "#fb923c"
+        id = 5, kind = "drone",    base_x =  3.2, base_z = 13.0, x =  3.2, y = 1.85, z = 13.0, amp_x = 3.2, speed = 0.027, offset = 5.0, hp = 100, max_hp = 100, phase = "hunting", fire_cd = 110, color = "#4ade80"
+    end
+end
+
+to build_emblem_texture returns grid of number
+    # 8x8 packed RGB neon chevron emblem uploaded once via screen:texture
+    base = 12 * 65536 + 24 * 256 + 48
+    cyan = 34 * 65536 + 211 * 256 + 238
+    pink = 244 * 65536 + 63 * 256 + 94
+    g = grid 8 8 of number
+    loop over g
+        c = base
+        edge = 0
+        if it.x is 1 or it.x is 8 or it.y is 1 or it.y is 8
+            edge = 1
+        end
+        if edge is 1
+            c = cyan
         else
-            updated = append updated it
+            if (it.x + it.y) is 9 or it.x is it.y
+                c = pink
+            end
+        end
+        g = update g it.x it.y c
+    end
+    -> g
+end
+
+to new_state t0 returns ArenaState
+    -> ArenaState with
+        pos  = (pt 0 EyeHeight -11.5)
+        perf = (FpsCounter with fps = 0, frames = 0, t0 = t0)
+        bots = init_bots
+    end
+end
+
+to bots_alive bots returns number
+    n = 0
+    loop over bots
+        if it.phase is not "down"
+            n = n + 1
         end
     end
-    if gained > 0
-        synth:play hit_sfx
-    end
-    -> ArenaState with cam_x = state.cam_x, cam_y = state.cam_y, cam_z = state.cam_z, yaw = state.yaw, pitch = state.pitch, score = state.score + gained, targets = updated
+    -> n
 end
 
-to build_initial_arena returns ArenaState
-    ts = sequence of Target with
-        x = -4.5, y = 1.4, z = 8, hp = 100, max_hp = 100, color = "#f43f5e"
-        x = 0, y = 1.4, z = 11, hp = 100, max_hp = 100, color = "#22d3ee"
-        x = 4.5, y = 1.4, z = 8, hp = 100, max_hp = 100, color = "#a78bfa"
-    end
-    -> ArenaState with targets = ts
+to pseudo_wave t returns number
+    # Smooth triangle-like wave in [-1, 1] without trig boilerplate
+    p = t - (floor t)
+    if p < 0.5 -> (p * 4.0) - 1.0
+    -> 3.0 - (p * 4.0)
 end
 
-to build_world state returns screen.World3D
-    cam = screen.Camera3D with position = (screen.Point3D with x = state.cam_x, y = state.cam_y, z = state.cam_z), yaw = state.yaw, pitch = state.pitch, roll = 0, fov = 70
-    floor_mat = screen.Material3D with color = "#0f172a", roughness = 0.35, metalness = 0.25, emissive = "#0891b2", glow = 0.85, pattern = "grid"
-    pillar_mat = screen.Material3D with color = "#475569", roughness = 0.22, metalness = 0.85, pattern = "noise"
-    floor_prop = screen.Prop3D with mesh = (screen:box 36 0.5 36), material = floor_mat, position = (screen.Point3D with x = 0, y = -0.25, z = 6)
-    pillar_l = screen.Prop3D with mesh = (screen:cylinder 0.8 7), material = pillar_mat, position = (screen.Point3D with x = -9, y = 3.5, z = 12)
-    pillar_r = screen.Prop3D with mesh = (screen:cylinder 0.8 7), material = pillar_mat, position = (screen.Point3D with x = 9, y = 3.5, z = 12)
-    orb = screen.Prop3D with mesh = (screen:sphere 1.1), material = (screen.Material3D with color = "#38bdf8", roughness = 0.12, metalness = 0.9, emissive = "#0284c7", glow = 1.1), position = (screen.Point3D with x = 0, y = 5.0, z = 14)
-
-    props = sequence floor_prop, pillar_l, pillar_r, orb
-    loop over state.targets
-        if it.hp > 0
-            t_mat = screen.Material3D with color = it.color, roughness = 0.25, metalness = 0.15, emissive = it.color, glow = 0.95
-            tp = screen.Prop3D with mesh = (screen:capsule 0.6 2.6), material = t_mat, position = (screen.Point3D with x = it.x, y = it.y, z = it.z)
-            props = append props tp
-        end
-    end
-
-    lights = sequence of screen.Light3D with
-        position = (screen.Point3D with x = -6, y = 4, z = 6), color = "#22d3ee", intensity = 4.0
-        position = (screen.Point3D with x = 6, y = 4, z = 6), color = "#f472b6", intensity = 4.0
-    end
-    sun = screen.Sun3D with direction = (screen.Point3D with x = -0.45, y = -0.80, z = -0.35), color = "#fff7ed", intensity = 1.35, shadows = "soft"
-    env = screen.Environment3D with sky = "#090d1f", horizon = "#1e1b4b", ambient = 0.28, fog = 0.025, bloom = 0.4, exposure = 1.05, tonemap = "aces"
-    -> screen.World3D with camera = cam, sun = sun, environment = env, props = props, lights = lights
-end
-
-to draw_hud win state
-    cam = screen.Camera3D with position = (screen.Point3D with x = state.cam_x, y = state.cam_y, z = state.cam_z), yaw = state.yaw, pitch = state.pitch, roll = 0, fov = 70
-    loop over state.targets
-        if it.hp > 0
-            p = screen:project cam win (screen.Point3D with x = it.x, y = it.y + 1.8, z = it.z)
-            if p.x > -5000
-                ratio = it.hp / it.max_hp
-                bg_bar = screen.Box with x = p.x - 24, y = p.y - 4, width = 48, height = 7, color = "#0f172a", style = "solid", alpha = 0.8
-                fg_bar = screen.Box with x = p.x - 23, y = p.y - 3, width = 46 * ratio, height = 5, color = it.color, style = "solid", alpha = 0.95, blend = "add"
-                screen:draw win bg_bar
-                screen:draw win fg_bar
+to resolve_pillar_collision px pz pillars returns screen.Point2D
+    x = clamp px (0 - (ArenaHalf - PlayerRadius)) (ArenaHalf - PlayerRadius)
+    z = clamp pz (0 - (ArenaHalf - PlayerRadius)) (ArenaHalf - PlayerRadius)
+    loop over pillars
+        dx = x - it.x
+        dz = z - it.z
+        min_d = it.radius + PlayerRadius
+        d2 = dx * dx + dz * dz
+        if d2 < min_d * min_d
+            if d2 < 0.0001
+                z = it.z - min_d
+            else
+                # Push smoothly outward along radial direction
+                d = (abs dx) + (abs dz)
+                if d < 0.001
+                    d = 1.0
+                end
+                push = min_d * 1.02
+                nx = dx / d
+                nz = dz / d
+                scale = min_d / (push * 0.98)
+                x = it.x + nx * push * scale
+                z = it.z + nz * push * scale
             end
         end
     end
-    cx = win.width * 0.5
-    cy = win.height * 0.5
-    cross_h = screen.Line with start = (screen.Point2D with x = cx - 9, y = cy), finish = (screen.Point2D with x = cx + 9, y = cy), width = 2, color = "#22d3ee", alpha = 0.85, blend = "add"
-    cross_v = screen.Line with start = (screen.Point2D with x = cx, y = cy - 9), finish = (screen.Point2D with x = cx, y = cy + 9), width = 2, color = "#22d3ee", alpha = 0.85, blend = "add"
-    hud = screen.Label with x = 20, y = 18, content = "NEON ARENA 3D   SCORE: {state.score}   [A/D] AIM   [SPACE] FIRE", size = 15, color = "#e2e8f0"
-    screen:draw win cross_h
-    screen:draw win cross_v
-    screen:draw win hud
+    -> screen.Point2D with x = x, y = z
+end
+
+# --- Hitscan Raycasting ---
+to ray_sphere_dist ox oy oz dx dy dz tx ty tz radius returns number
+    vx = tx - ox
+    vy = ty - oy
+    vz = tz - oz
+    proj = vx * dx + vy * dy + vz * dz
+    if proj <= 0.2 -> MaxRange + 1
+    cx = ox + dx * proj - tx
+    cy = oy + dy * proj - ty
+    cz = oz + dz * proj - tz
+    dist2 = cx * cx + cy * cy + cz * cz
+    if dist2 <= radius * radius -> proj
+    -> MaxRange + 1
+end
+
+to ray_world_dist ox oy oz dx dy dz pillars returns number
+    best = MaxRange
+    if dy < -0.001
+        t = (0 - oy) / dy
+        if t > 0.2 and t < best
+            best = t
+        end
+    end
+    if dx > 0.001
+        t = (ArenaHalf - ox) / dx
+        if t > 0.2 and t < best
+            best = t
+        end
+    end
+    if dx < -0.001
+        t = ((0 - ArenaHalf) - ox) / dx
+        if t > 0.2 and t < best
+            best = t
+        end
+    end
+    if dz > 0.001
+        t = (ArenaHalf - oz) / dz
+        if t > 0.2 and t < best
+            best = t
+        end
+    end
+    if dz < -0.001
+        t = ((0 - ArenaHalf) - oz) / dz
+        if t > 0.2 and t < best
+            best = t
+        end
+    end
+    loop over pillars
+        t = ray_sphere_dist ox oy oz dx dy dz it.x (it.height * 0.45) it.z (it.radius + 0.15)
+        if t < best
+            best = t
+        end
+    end
+    -> best
+end
+
+to nexus_occluded px pz pillars returns number
+    # Returns 1 when a cover pillar blocks the line of sight from player to the Nexus.
+    dx = NexusX - px
+    dz = NexusZ - pz
+    len2 = dx * dx + dz * dz
+    if len2 < 0.01 -> 0
+    loop over pillars
+        t = clamp (((it.x - px) * dx + (it.z - pz) * dz) / len2) 0 1
+        cx = px + dx * t - it.x
+        cz = pz + dz * t - it.z
+        r = it.radius + 0.35
+        if (cx * cx + cz * cz) < (r * r) -> 1
+    end
+    -> 0
+end
+
+to cast_hitscan state pillars returns RayHit
+    cam = make_cam state
+    fwd = screen:aim cam
+    ox = state.pos.x
+    oy = state.pos.y
+    oz = state.pos.z
+    world_d = ray_world_dist ox oy oz fwd.x fwd.y fwd.z pillars
+    best_kind = "world"
+    best_d = world_d
+    best_bot = 0
+    if world_d >= MaxRange
+        best_kind = "none"
+    end
+    if state.nexus_phase is not "destroyed"
+        nd = ray_sphere_dist ox oy oz fwd.x fwd.y fwd.z NexusX NexusY NexusZ 1.55
+        if nd < best_d
+            best_d = nd
+            best_kind = "nexus"
+            best_bot = 0
+        end
+    end
+    loop over state.bots
+        if it.phase is not "down"
+            d = ray_sphere_dist ox oy oz fwd.x fwd.y fwd.z it.x it.y it.z 1.15
+            if d < best_d
+                best_d = d
+                best_kind = "bot"
+                best_bot = it.id
+            end
+        end
+    end
+    impact = pt (ox + fwd.x * best_d) (oy + fwd.y * best_d) (oz + fwd.z * best_d)
+    -> RayHit with kind = best_kind, dist = best_d, pos = impact, bot = best_bot
+end
+
+to spawn_impact_sparks sparks pos color returns sequence of Spark
+    out = sparks
+    loop over range 1 6
+        a = (it - 3.5) * 0.045
+        b = (it % 3 - 1) * 0.04
+        out = append out (Spark with x = pos.x, y = pos.y, z = pos.z, vx = a, vy = 0.045 + b, vz = 0 - a * 0.6, life = SparkMaxLife, max_life = SparkMaxLife, color = color)
+    end
+    -> out
+end
+
+to apply_bot_damage bots target_id returns sequence of Bot
+    out = sequence of Bot
+    loop over bots
+        b = it
+        if b.id is target_id and b.phase is not "down"
+            nhp = max 0 (b.hp - 34)
+            nphase = "hit"
+            if nhp is 0
+                nphase = "down"
+            end
+            b = b with hp = nhp, phase = nphase, hit_flash = HitFlashFrames
+        end
+        out = append out b
+    end
+    -> out
+end
+
+to fire_weapon state pillars returns ArenaState
+    cam = make_cam state
+    fwd = screen:aim cam
+    right_cam = screen.Camera3D with yaw = state.yaw, pitch = 0, roll = 0, fov = 72
+    flat_fwd = screen:aim right_cam
+    # Right vector perpendicular to flat forward (+Z left-handed camera)
+    rx = flat_fwd.z
+    rz = 0 - flat_fwd.x
+    muzzle = pt (state.pos.x + fwd.x * 0.7 + rx * 0.28) (state.pos.y + fwd.y * 0.7 - 0.18) (state.pos.z + fwd.z * 0.7 + rz * 0.28)
+
+    hit = cast_hitscan state pillars
+    tracer_col = "#38bdf8"
+    if hit.kind is "bot" or hit.kind is "nexus"
+        tracer_col = "#fde047"
+    end
+    tracers = append state.tracers (Tracer with start = muzzle, finish = hit.pos, life = TracerLife, color = tracer_col)
+    flashes = append state.flashes (ShotFlash with position = muzzle, color = "#38bdf8", life = 2)
+    flashes = append flashes (ShotFlash with position = hit.pos, color = tracer_col, life = 3)
+
+    bots = state.bots
+    sparks = state.sparks
+    score = state.score
+    combo = state.combo
+    combo_timer = state.combo_timer
+    hit_pulse = state.hit_pulse
+    nexus_hp = state.nexus_hp
+    nexus_phase = state.nexus_phase
+    nexus_flash = state.nexus_flash
+
+    if hit.kind is "bot"
+        before = bots_alive bots
+        bots = apply_bot_damage bots hit.bot
+        after = bots_alive bots
+        sparks = spawn_impact_sparks sparks hit.pos "#fde047"
+        hit_pulse = 6
+        combo = combo + 1
+        combo_timer = 150
+        if after < before
+            score = score + 100 + combo * 15
+            play_boom_sfx
+        else
+            score = score + 25
+            play_hit_sfx
+        end
+    else
+        if hit.kind is "nexus"
+            nexus_hp = max 0 (nexus_hp - 25)
+            nexus_flash = 4
+            hit_pulse = 6
+            sparks = spawn_impact_sparks sparks hit.pos "#f97316"
+            if nexus_hp is 0
+                nexus_phase = "destroyed"
+                score = score + 500
+                play_boom_sfx
+            else
+                nexus_phase = "hit"
+                score = score + 35
+                play_hit_sfx
+            end
+        else
+            if hit.kind is "world"
+                sparks = spawn_impact_sparks sparks hit.pos "#38bdf8"
+            end
+            combo = 0
+            combo_timer = 0
+        end
+    end
+    play_shot_sfx
+
+    game = "playing"
+    if nexus_phase is "destroyed"
+        game = "clear"
+    end
+
+    -> state with
+        bots        = bots
+        nexus_hp    = nexus_hp
+        nexus_phase = nexus_phase
+        nexus_flash = nexus_flash
+        tracers     = tracers
+        sparks      = sparks
+        flashes     = flashes
+        score       = score
+        shots       = state.shots + 1
+        combo       = combo
+        combo_timer = combo_timer
+        cooldown    = ShotCooldown
+        fire_pulse  = 4
+        hit_pulse   = hit_pulse
+        game        = game
+    end
+end
+
+# --- Simulation Step ---
+to update_fps perf now_ms returns FpsCounter
+    frames = perf.frames + 1
+    elapsed = now_ms - perf.t0
+    if elapsed >= 500
+        -> FpsCounter with fps = round (frames * 1000 / elapsed), frames = 0, t0 = now_ms
+    end
+    -> perf with frames = frames
+end
+
+to step_bots bots tick returns sequence of Bot
+    out = sequence of Bot
+    loop over bots
+        b = it
+        if b.phase is not "down"
+            nx = b.base_x + (pseudo_wave (tick * b.speed * 0.14 + b.offset)) * b.amp_x
+            ny = 1.65 + (pseudo_wave (tick * 0.018 + b.offset * 0.5)) * 0.25
+            nflash = max 0 (b.hit_flash - 1)
+            nphase = b.phase
+            if nflash is 0
+                nphase = "hunting"
+            end
+            ncd = max 0 (b.fire_cd - 1)
+            b = b with x = nx, y = ny, hit_flash = nflash, phase = nphase, fire_cd = ncd
+        end
+        out = append out b
+    end
+    -> out
+end
+
+to step_enemy_shots shots ppos pillars returns sequence of EnemyShot
+    out = sequence of EnemyShot
+    loop over shots
+        s = it
+        nx = s.x + s.vx
+        ny = s.y + s.vy
+        nz = s.z + s.vz
+        nlife = s.life - 1
+        blocked = 0
+        if (abs nx) > ArenaHalf or (abs nz) > ArenaHalf or ny < 0.1 or ny > 12.0 or nlife <= 0
+            blocked = 1
+        end
+        # Stop shot against player hitbox (damage handled in step_arena)
+        pdx = nx - ppos.x
+        pdy = ny - ppos.y
+        pdz = nz - ppos.z
+        if (pdx * pdx + pdy * pdy + pdz * pdz) < 0.85
+            blocked = 1
+        end
+        # Stop shot against cover pillars
+        loop over pillars
+            cx = nx - it.x
+            cz = nz - it.z
+            if (cx * cx + cz * cz) < (it.radius * it.radius) and ny < it.height
+                blocked = 1
+            end
+        end
+        if blocked is 0
+            out = append out (s with x = nx, y = ny, z = nz, life = nlife)
+        end
+    end
+    -> out
+end
+
+to step_tracers tracers returns sequence of Tracer
+    out = sequence of Tracer
+    loop over tracers
+        if it.life > 1
+            out = append out (it with life = it.life - 1)
+        end
+    end
+    -> out
+end
+
+to step_sparks sparks returns sequence of Spark
+    out = sequence of Spark
+    loop over sparks
+        if it.life > 1
+            out = append out (it with x = it.x + it.vx, y = it.y + it.vy, z = it.z + it.vz, vy = it.vy - 0.004, life = it.life - 1)
+        end
+    end
+    -> out
+end
+
+to step_flashes flashes returns sequence of ShotFlash
+    out = sequence of ShotFlash
+    loop over flashes
+        if it.life > 1
+            out = append out (it with life = it.life - 1)
+        end
+    end
+    -> out
+end
+
+to approx_sqrt v returns number
+    if v <= 0 -> 0
+    g = v * 0.5
+    if g < 1.0
+        g = 1.0
+    end
+    loop over range 1 5
+        g = 0.5 * (g + v / g)
+    end
+    -> g
+end
+
+to step_arena state frame pillars returns ArenaState
+    yaw = state.yaw
+    pitch = state.pitch
+    if state.last_mx >= 0
+        yaw = yaw + (frame.mouse_x - state.last_mx) * 0.0024
+        pitch = clamp (pitch - (frame.mouse_y - state.last_my) * 0.0024) -1.35 1.35
+    end
+
+    # Horizontal basis derived purely from screen:aim (zero manual trig)
+    flat_cam = screen.Camera3D with yaw = yaw, pitch = 0, roll = 0, fov = 72
+    fwd = screen:aim flat_cam
+    rx = fwd.z
+    rz = 0 - fwd.x
+    spd = 0.14
+
+    px = state.pos.x
+    pz = state.pos.z
+    vy = state.vy
+    ground = state.ground
+
+    loop over frame.keys
+        if it is "w" or it is "up"
+            px = px + fwd.x * spd
+            pz = pz + fwd.z * spd
+        end
+        if it is "s" or it is "down"
+            px = px - fwd.x * spd
+            pz = pz - fwd.z * spd
+        end
+        if it is "a" or it is "left"
+            px = px - rx * spd
+            pz = pz - rz * spd
+        end
+        if it is "d" or it is "right"
+            px = px + rx * spd
+            pz = pz + rz * spd
+        end
+        if it is "space" and ground is "grounded"
+            vy = 0.27
+            ground = "airborne"
+        end
+    end
+
+    resolved = resolve_pillar_collision px pz pillars
+    vy = vy - 0.014
+    py = state.pos.y + vy
+    if py <= EyeHeight
+        py = EyeHeight
+        vy = 0
+        ground = "grounded"
+    end
+
+    next_combo_timer = max 0 (state.combo_timer - 1)
+    next_combo = state.combo
+    if next_combo_timer is 0
+        next_combo = 0
+    end
+
+    ppos = pt resolved.x py resolved.y
+
+    # Check if any existing enemy plasma orb hits the player
+    shield = state.shield
+    hurt_pulse = max 0 (state.hurt_pulse - 1)
+    if (state.tick % 45) is 0 and hurt_pulse is 0 and shield < 100
+        shield = min 100 (shield + 4)
+    end
+    loop over state.enemy_shots
+        pdx = it.x - ppos.x
+        pdy = it.y - ppos.y
+        pdz = it.z - ppos.z
+        if (pdx * pdx + pdy * pdy + pdz * pdz) < 0.85
+            shield = max 0 (shield - 14)
+            hurt_pulse = 10
+        end
+    end
+
+    # Advance bots & let active bots fire slow dodgeable plasma orbs at the player
+    moved_bots = step_bots state.bots (state.tick + 1)
+    next_shots = step_enemy_shots state.enemy_shots ppos pillars
+    next_bots = sequence of Bot
+    loop over moved_bots
+        b = it
+        if b.phase is not "down" and state.nexus_phase is not "destroyed" and b.fire_cd is 0
+            dx = ppos.x - b.x
+            dy = ppos.y - b.y
+            dz = ppos.z - b.z
+            dlen = approx_sqrt (dx * dx + dy * dy + dz * dz)
+            if dlen > 1.0
+                vx = (dx / dlen) * EnemyShotSpeed
+                vy = (dy / dlen) * EnemyShotSpeed
+                vz = (dz / dlen) * EnemyShotSpeed
+                next_shots = append next_shots (EnemyShot with x = b.x + vx * 4, y = b.y + vy * 4, z = b.z + vz * 4, vx = vx, vy = vy, vz = vz, life = 220)
+                play_enemy_shot_sfx
+            end
+            b = b with fire_cd = (135 + (b.id % 3) * 35)
+        end
+        next_bots = append next_bots b
+    end
+
+    # Spatial Nexus hum + pillar sound occlusion
+    occ = nexus_occluded ppos.x ppos.z pillars
+    hum_timer = max 0 (state.hum_timer - 1)
+    if state.nexus_phase is not "destroyed" and hum_timer is 0
+        ndx = NexusX - ppos.x
+        ndz = NexusZ - ppos.z
+        nd = approx_sqrt (ndx * ndx + ndz * ndz)
+        base_vol = clamp (56 - nd * 1.6) 14 54
+        if occ is 1
+            base_vol = base_vol * 0.30
+        end
+        play_nexus_hum base_vol
+        hum_timer = 54
+    end
+
+    nflash = max 0 (state.nexus_flash - 1)
+    nphase = state.nexus_phase
+    if nphase is "hit" and nflash is 0
+        nphase = "active"
+    end
+
+    next = state with
+        pos         = ppos
+        yaw         = yaw
+        pitch       = pitch
+        vy          = vy
+        ground      = ground
+        last_mx     = frame.mouse_x
+        last_my     = frame.mouse_y
+        cooldown    = max 0 (state.cooldown - 1)
+        fire_pulse  = max 0 (state.fire_pulse - 1)
+        hit_pulse   = max 0 (state.hit_pulse - 1)
+        hurt_pulse  = hurt_pulse
+        shield      = shield
+        nexus_phase = nphase
+        nexus_flash = nflash
+        occluded    = occ
+        hum_timer   = hum_timer
+        combo       = next_combo
+        combo_timer = next_combo_timer
+        tick        = state.tick + 1
+        perf        = (update_fps state.perf (system:clock))
+        bots        = next_bots
+        enemy_shots = next_shots
+        tracers     = (step_tracers state.tracers)
+        sparks      = (step_sparks state.sparks)
+        flashes     = (step_flashes state.flashes)
+    end
+
+    if (frame.mouse_down is 1 or frame.key is "f" or contains frame.keys "f") and next.cooldown is 0
+        next = fire_weapon next pillars
+    end
+    -> next
+end
+
+# --- 3D Scene Builder (High-Contrast Dark Cyberpunk Art Direction) ---
+to build_world state pillars emblem_tex returns screen.World3D
+    cam = make_cam state
+
+    floor_mat = screen.Material3D with color = "#0b1224", roughness = 0.20, metalness = 0.72, emissive = "#06b6d4", glow = 1.15, pattern = "grid"
+    wall_mat = screen.Material3D with color = "#11162c", roughness = 0.40, metalness = 0.45, pattern = "checker"
+    sky_bldg_mat = screen.Material3D with color = "#0d1022", roughness = 0.55, metalness = 0.40
+    star_mat = screen.Material3D with color = "#bae6fd", roughness = 0.1, metalness = 0.0, emissive = "#06b6d4", glow = 1.8
+    rail_cyan = screen.Material3D with color = "#06b6d4", roughness = 0.15, metalness = 0.2, emissive = "#06b6d4", glow = 1.8
+    rail_mag = screen.Material3D with color = "#ec4899", roughness = 0.15, metalness = 0.2, emissive = "#ec4899", glow = 1.8
+    ring_mag_mat = screen.Material3D with color = "#ec4899", roughness = 0.12, metalness = 0.2, emissive = "#ec4899", glow = 1.9
+    ring_cyan_mat = screen.Material3D with color = "#06b6d4", roughness = 0.12, metalness = 0.2, emissive = "#06b6d4", glow = 1.9
+    crate_cyan = screen.Material3D with color = "#0f172a", roughness = 0.26, metalness = 0.65, emissive = "#06b6d4", glow = 1.85, pattern = "edge"
+    crate_mag = screen.Material3D with color = "#0f172a", roughness = 0.26, metalness = 0.65, emissive = "#ec4899", glow = 1.85, pattern = "edge"
+    emblem_mat = screen.Material3D with color = "#cbd5e1", roughness = 0.25, metalness = 0.18, emissive = "#06b6d4", glow = 0.85, texture = emblem_tex
+    core_mat = screen.Material3D with color = "#06b6d4", roughness = 0.10, metalness = 0.85, emissive = "#06b6d4", glow = 1.9
+    ped_mat = screen.Material3D with color = "#0f172a", roughness = 0.26, metalness = 0.68, emissive = "#06b6d4", glow = 1.65, pattern = "edge"
+    armor_mat = screen.Material3D with color = "#1e293b", roughness = 0.20, metalness = 0.85, emissive = "#334155", glow = 0.25
+    gun_body = screen.Material3D with color = "#1e293b", roughness = 0.24, metalness = 0.82
+    gun_cyan = screen.Material3D with color = "#06b6d4", roughness = 0.15, metalness = 0.2, emissive = "#06b6d4", glow = 1.4
+    gun_mag = screen.Material3D with color = "#ec4899", roughness = 0.15, metalness = 0.2, emissive = "#ec4899", glow = 1.4
+
+    props = sequence of screen.Prop3D
+    # Pitch-black floor with razor-thin cyan grid + glowing neon accent floor tiles
+    props = append props (screen.Prop3D with mesh = (screen:box 34 0.5 34), material = floor_mat, position = (pt 0 -0.25 0))
+    tile_cyan = screen.Material3D with color = "#06b6d4", roughness = 0.16, metalness = 0.25, emissive = "#06b6d4", glow = 1.35
+    tile_mag = screen.Material3D with color = "#ec4899", roughness = 0.16, metalness = 0.25, emissive = "#ec4899", glow = 1.35
+    tile_mesh = screen:box 1.88 0.03 1.88
+    loop over range -3 3
+        tx = it * 4.0
+        if (it % 2) is 0
+            props = append props (screen.Prop3D with mesh = tile_mesh, material = tile_cyan, position = (pt tx 0.015 -6.0))
+            props = append props (screen.Prop3D with mesh = tile_mesh, material = tile_mag,  position = (pt tx 0.015  6.0))
+        else
+            props = append props (screen.Prop3D with mesh = tile_mesh, material = tile_mag,  position = (pt tx 0.015 -2.0))
+            props = append props (screen.Prop3D with mesh = tile_mesh, material = tile_cyan, position = (pt tx 0.015 10.0))
+        end
+    end
+    props = append props (screen.Prop3D with mesh = (screen:box 34 2.4 0.6), material = wall_mat, position = (pt 0 1.2  ArenaHalf))
+    props = append props (screen.Prop3D with mesh = (screen:box 34 2.4 0.6), material = wall_mat, position = (pt 0 1.2 (0 - ArenaHalf)))
+    props = append props (screen.Prop3D with mesh = (screen:box 0.6 2.4 34), material = wall_mat, position = (pt (0 - ArenaHalf) 1.2 0))
+    props = append props (screen.Prop3D with mesh = (screen:box 0.6 2.4 34), material = wall_mat, position = (pt ArenaHalf 1.2 0))
+
+    # Two thin continuous horizontal neon horizon rails (magenta y=2.6, cyan y=3.8)
+    props = append props (screen.Prop3D with mesh = (screen:box 32.8 0.08 0.09), material = rail_mag,  position = (pt 0 2.6 (ArenaHalf - 0.18)))
+    props = append props (screen.Prop3D with mesh = (screen:box 32.8 0.08 0.09), material = rail_cyan, position = (pt 0 3.8 (ArenaHalf - 0.18)))
+    props = append props (screen.Prop3D with mesh = (screen:box 32.8 0.08 0.09), material = rail_mag,  position = (pt 0 2.6 (0 - (ArenaHalf - 0.18))))
+    props = append props (screen.Prop3D with mesh = (screen:box 32.8 0.08 0.09), material = rail_cyan, position = (pt 0 3.8 (0 - (ArenaHalf - 0.18))))
+    props = append props (screen.Prop3D with mesh = (screen:box 0.09 0.08 32.8), material = rail_mag,  position = (pt (0 - (ArenaHalf - 0.18)) 2.6 0))
+    props = append props (screen.Prop3D with mesh = (screen:box 0.09 0.08 32.8), material = rail_cyan, position = (pt (0 - (ArenaHalf - 0.18)) 3.8 0))
+    props = append props (screen.Prop3D with mesh = (screen:box 0.09 0.08 32.8), material = rail_mag,  position = (pt (ArenaHalf - 0.18) 2.6 0))
+    props = append props (screen.Prop3D with mesh = (screen:box 0.09 0.08 32.8), material = rail_cyan, position = (pt (ArenaHalf - 0.18) 3.8 0))
+
+    # Distant dark skyscraper skyline silhouette with thin neon roofline trims
+    loop over range 1 14
+        ang = it * 0.448
+        dist = 27.0 + (it % 3) * 5.5
+        sf = screen:aim (screen.Camera3D with yaw = ang, pitch = 0, roll = 0, fov = 72)
+        sx = sf.x * dist
+        sz = sf.z * dist
+        bh = 11.0 + (it % 4) * 5.8
+        bw = 3.6 + (it % 3) * 1.4
+        props = append props (screen.Prop3D with mesh = (screen:box bw bh bw), material = sky_bldg_mat, position = (pt sx (bh * 0.5) sz))
+        if (it % 2) is 0
+            props = append props (screen.Prop3D with mesh = (screen:box (bw + 0.12) 0.12 (bw + 0.12)), material = rail_cyan, position = (pt sx (bh - 0.3) sz))
+        else
+            props = append props (screen.Prop3D with mesh = (screen:box (bw + 0.12) 0.12 (bw + 0.12)), material = rail_mag, position = (pt sx (bh - 0.3) sz))
+        end
+    end
+
+    # Floating subtle neon star/dust motes in the dark sky
+    star_mesh = screen:box 0.12 0.12 0.12
+    loop over range 1 16
+        sa = it * 0.39 + state.tick * 0.0005
+        sd = 22.0 + (it % 4) * 3.0
+        sf = screen:aim (screen.Camera3D with yaw = sa, pitch = 0, roll = 0, fov = 72)
+        sy = 8.0 + (it % 5) * 2.2
+        props = append props (screen.Prop3D with mesh = star_mesh, material = star_mat, position = (pt (sf.x * sd) sy (sf.z * sd)))
+    end
+
+    # Procedural texture emblem banner on the north wall
+    props = append props (screen.Prop3D with mesh = (screen:box 5.6 2.8 0.24), material = emblem_mat, position = (pt 0 5.4 (ArenaHalf - 0.45)))
+
+    # Towering central NEXUS Monument with razor-thin counter-rotating torus rings
+    t_spin = state.tick * 0.020
+    core_y = NexusY + (pseudo_wave (state.tick * 0.012)) * 0.25
+    props = append props (screen.Prop3D with mesh = (screen:box 3.6 0.85 3.6), material = ped_mat, position = (pt 0 0.425 NexusZ))
+    if state.nexus_phase is not "destroyed"
+        nc_mat = core_mat
+        if state.nexus_flash > 0
+            nc_mat = screen.Material3D with color = "#ffffff", roughness = 0.08, metalness = 0.3, emissive = "#fef08a", glow = 2.8
+        end
+        props = append props (screen.Prop3D with mesh = (screen:box 1.55 1.55 1.55), material = nc_mat, position = (pt NexusX core_y NexusZ), rotation = (pt (t_spin * 0.7) t_spin 0.78))
+        props = append props (screen.Prop3D with mesh = (screen:torus 4.2 0.06), material = ring_mag_mat, position = (pt NexusX core_y NexusZ), rotation = (pt 0.92 t_spin 0.32))
+        props = append props (screen.Prop3D with mesh = (screen:torus 3.3 0.055), material = ring_cyan_mat, position = (pt NexusX core_y NexusZ), rotation = (pt -0.80 (0 - t_spin * 1.25) 0.48))
+    end
+
+    # Glowing obsidian cover (every face emits a soft neon sheen + razor-thin edge border)
+    panel_cyan = screen.Material3D with color = "#06b6d4", roughness = 0.16, metalness = 0.25, emissive = "#06b6d4", glow = 1.55
+    panel_mag = screen.Material3D with color = "#ec4899", roughness = 0.16, metalness = 0.25, emissive = "#ec4899", glow = 1.55
+    loop over pillars
+        p_mat = crate_cyan
+        pan_mat = panel_cyan
+        if (it.x > 0)
+            p_mat = crate_mag
+            pan_mat = panel_mag
+        end
+        if it.kind is "box"
+            bw = it.radius * 3.0
+            bh = 1.35
+            bd = it.radius * 0.85
+            props = append props (screen.Prop3D with mesh = (screen:box bw bh bd), material = p_mat, position = (pt it.x (bh * 0.5) it.z))
+            props = append props (screen.Prop3D with mesh = (screen:box (bw + 0.03) (bh * 0.68) (bd + 0.03)), material = pan_mat, position = (pt it.x (bh * 0.5) it.z))
+        else
+            ph = it.height * 0.92
+            props = append props (screen.Prop3D with mesh = (screen:box 1.15 ph 1.15), material = p_mat, position = (pt it.x (ph * 0.5) it.z))
+            props = append props (screen.Prop3D with mesh = (screen:box 1.19 (ph * 0.82) 0.88), material = pan_mat, position = (pt it.x (ph * 0.5) it.z))
+            props = append props (screen.Prop3D with mesh = (screen:box 0.88 (ph * 0.82) 1.19), material = pan_mat, position = (pt it.x (ph * 0.5) it.z))
+        end
+    end
+
+    # Three distinct multi-part mechanical bot archetypes (zero pill/capsule shapes!)
+    drone_core = screen:sphere 0.48
+    drone_ring = screen:torus 0.78 0.05
+    eye_mesh = screen:sphere 0.16
+    sent_body = screen:box 0.92 0.72 0.76
+    sent_wing = screen:box 1.55 0.22 0.42
+    sent_barrel = screen:cylinder 0.09 0.88
+    sent_visor = screen:box 0.64 0.14 0.80
+    ward_body = screen:box 0.88 1.25 0.88
+    ward_crown = screen:box 0.56 0.34 0.56
+    ward_ring_a = screen:torus 0.96 0.055
+    ward_ring_b = screen:torus 0.72 0.045
+
+    loop over state.bots
+        if it.phase is not "down"
+            b_core_mat = armor_mat
+            r_col = it.color
+            r_glow = 1.65
+            if it.hit_flash > 0
+                b_core_mat = screen.Material3D with color = "#ffffff", roughness = 0.2, metalness = 0.3, emissive = "#fef08a", glow = 2.6
+                r_col = "#fef08a"
+                r_glow = 2.6
+            end
+            accent_mat = screen.Material3D with color = r_col, roughness = 0.14, metalness = 0.25, emissive = r_col, glow = r_glow
+            if it.kind is "drone"
+                # Recon Ring-Drone: floating sphere eye + tilted rotating stabilizer torus + glowing lens
+                props = append props (screen.Prop3D with mesh = drone_core, material = b_core_mat, position = (pt it.x it.y it.z))
+                props = append props (screen.Prop3D with mesh = eye_mesh, material = accent_mat, position = (pt it.x it.y (it.z - 0.44)))
+                props = append props (screen.Prop3D with mesh = drone_ring, material = accent_mat, position = (pt it.x it.y it.z), rotation = (pt 0.45 (t_spin * 2.4 + it.id) 0.28))
+            else
+                if it.kind is "sentinel"
+                    # Hover Turret: angular armored box + shoulder wings + dual cylinder cannons + visor bar
+                    props = append props (screen.Prop3D with mesh = sent_body, material = b_core_mat, position = (pt it.x it.y it.z))
+                    props = append props (screen.Prop3D with mesh = sent_wing, material = b_core_mat, position = (pt it.x (it.y + 0.12) it.z))
+                    props = append props (screen.Prop3D with mesh = sent_visor, material = accent_mat, position = (pt it.x (it.y + 0.16) (it.z - 0.04)))
+                    props = append props (screen.Prop3D with mesh = sent_barrel, material = accent_mat, position = (pt (it.x - 0.58) (it.y - 0.06) (it.z - 0.48)), rotation = (pt 1.57 0 0))
+                    props = append props (screen.Prop3D with mesh = sent_barrel, material = accent_mat, position = (pt (it.x + 0.58) (it.y - 0.06) (it.z - 0.48)), rotation = (pt 1.57 0 0))
+                else
+                    # Twin-Ring Heavy Warden: armored torso + crown + two counter-rotating torus shield rings
+                    props = append props (screen.Prop3D with mesh = ward_body, material = b_core_mat, position = (pt it.x it.y it.z), rotation = (pt 0 (t_spin * 0.6) 0))
+                    props = append props (screen.Prop3D with mesh = ward_crown, material = accent_mat, position = (pt it.x (it.y + 0.85) it.z), rotation = (pt 0 (0 - t_spin) 0))
+                    props = append props (screen.Prop3D with mesh = ward_ring_a, material = accent_mat, position = (pt it.x (it.y + 0.1) it.z), rotation = (pt 0.85 (t_spin * 1.8) 0.2))
+                    props = append props (screen.Prop3D with mesh = ward_ring_b, material = accent_mat, position = (pt it.x (it.y + 0.1) it.z), rotation = (pt -0.85 (0 - t_spin * 2.2) 0.4))
+                end
+            end
+        end
+    end
+
+    # Slow, bright, dodgeable enemy plasma orbs
+    orb_mesh = screen:sphere 0.24
+    orb_mat = screen.Material3D with color = "#fed7aa", roughness = 0.1, metalness = 0.0, emissive = "#f97316", glow = 2.6
+    loop over state.enemy_shots
+        props = append props (screen.Prop3D with mesh = orb_mesh, material = orb_mat, position = (pt it.x it.y it.z))
+    end
+
+    # Sleek first-person neon weapon viewmodel (angled slightly inward toward crosshair)
+    fwd = screen:aim cam
+    flat_fwd = screen:aim (screen.Camera3D with yaw = state.yaw, pitch = 0, roll = 0, fov = 72)
+    rx = flat_fwd.z
+    rz = 0 - flat_fwd.x
+    kick = state.fire_pulse * 0.022
+    gx = state.pos.x + fwd.x * (0.74 - kick) + rx * 0.29
+    gy = state.pos.y + fwd.y * (0.74 - kick) - 0.22
+    gz = state.pos.z + fwd.z * (0.74 - kick) + rz * 0.29
+    g_rot = pt (0 - state.pitch) (state.yaw - 0.09) 0
+    props = append props (screen.Prop3D with mesh = (screen:box 0.09 0.10 0.54), material = gun_body, position = (pt gx gy gz), rotation = g_rot)
+    props = append props (screen.Prop3D with mesh = (screen:box 0.026 0.018 0.48), material = gun_cyan, position = (pt gx (gy + 0.06) gz), rotation = g_rot)
+    props = append props (screen.Prop3D with mesh = (screen:box 0.102 0.018 0.28), material = gun_mag, position = (pt gx (gy + 0.01) gz), rotation = g_rot)
+
+    # Short-lived 3D laser tracer beads (saturated additive glow + bloom)
+    loop over state.tracers
+        tr = it
+        ratio = tr.life / TracerLife
+        t_mat = screen.Material3D with color = tr.color, roughness = 0.1, metalness = 0.0, emissive = tr.color, glow = 1.9 * ratio, opacity = 0.85, blend = "add"
+        bead = screen:sphere (0.065 + 0.045 * ratio)
+        loop over range 1 8
+            u = it / 9.0
+            bx = tr.start.x + (tr.finish.x - tr.start.x) * u
+            by = tr.start.y + (tr.finish.y - tr.start.y) * u
+            bz = tr.start.z + (tr.finish.z - tr.start.z) * u
+            props = append props (screen.Prop3D with mesh = bead, material = t_mat, position = (pt bx by bz))
+        end
+    end
+
+    # High-contrast cyberpunk point lights + dynamic shot flashes
+    lights = sequence of screen.Light3D with
+        position = (pt -8 4.8  8), color = "#06b6d4", intensity = 5.4
+        position = (pt  8 4.8  8), color = "#ec4899", intensity = 5.4
+        position = (pt  0 5.6  8), color = "#06b6d4", intensity = 4.8
+        position = (pt  0 4.2 -5), color = "#ec4899", intensity = 3.8
+    end
+    loop over state.flashes
+        lights = append lights (screen.Light3D with position = it.position, color = it.color, intensity = 6.0)
+    end
+
+    sun = screen.Sun3D with direction = (pt -0.45 -0.82 -0.35), color = "#c7d2fe", intensity = 0.65, shadows = "soft"
+    env = screen.Environment3D with sky = "#070a18", horizon = "#0f0c24", ambient = 0.18, fog = 0.015, bloom = 0.60, exposure = 1.12, tonemap = "aces"
+    -> screen.World3D with camera = cam, sun = sun, environment = env, props = props, lights = lights
+end
+
+# --- Tactical Cyberpunk HUD (Radar, Status Bars, Multi-Font Telemetry) ---
+to draw_hud win state
+    cam = make_cam state
+
+    # Projected 2D health bars above active bots
+    loop over state.bots
+        if it.phase is not "down"
+            p = screen:project cam win (pt it.x (it.y + 1.85) it.z)
+            if p.x > -5000
+                ratio = it.hp / it.max_hp
+                bar_col = it.color
+                if it.hit_flash > 0
+                    bar_col = "#fef08a"
+                end
+                screen:draw win (screen.Box with x = p.x - 28, y = p.y - 5, width = 56, height = 9, color = "#020617", style = "solid", alpha = 0.72)
+                screen:draw win (screen.Box with x = p.x - 26, y = p.y - 3, width = 52 * ratio, height = 5, color = bar_col, style = "solid", alpha = 0.95, blend = "add")
+            end
+        end
+    end
+
+    # Projected 2D additive impact sparks
+    loop over state.sparks
+        sp = screen:project cam win (pt it.x it.y it.z)
+        if sp.x > -5000
+            a = clamp (it.life / it.max_life) 0 1
+            screen:draw win (screen.Circle with x = sp.x, y = sp.y, size = 4 + 5 * a, color = it.color, style = "solid", alpha = a, blend = "add")
+        end
+    end
+
+    # Dynamic additive crosshair + hit-marker pulse
+    cx = WinW * 0.5
+    cy = WinH * 0.5
+    gap = 6 + state.fire_pulse * 1.5
+    xh_col = "#22d3ee"
+    if state.hit_pulse > 0
+        xh_col = "#fde047"
+    end
+    screen:draw win (screen.Line with start = (screen.Point2D with x = cx - gap - 8, y = cy), finish = (screen.Point2D with x = cx - gap, y = cy), width = 2, color = xh_col, alpha = 0.9, blend = "add")
+    screen:draw win (screen.Line with start = (screen.Point2D with x = cx + gap, y = cy), finish = (screen.Point2D with x = cx + gap + 8, y = cy), width = 2, color = xh_col, alpha = 0.9, blend = "add")
+    screen:draw win (screen.Line with start = (screen.Point2D with x = cx, y = cy - gap - 8), finish = (screen.Point2D with x = cx, y = cy - gap), width = 2, color = xh_col, alpha = 0.9, blend = "add")
+    screen:draw win (screen.Line with start = (screen.Point2D with x = cx, y = cy + gap), finish = (screen.Point2D with x = cx, y = cy + gap + 8), width = 2, color = xh_col, alpha = 0.9, blend = "add")
+    if state.hit_pulse > 0
+        screen:draw win (screen.Line with start = (screen.Point2D with x = cx - 10, y = cy - 10), finish = (screen.Point2D with x = cx - 4, y = cy - 4), width = 2, color = "#fde047", alpha = 0.95, blend = "add")
+        screen:draw win (screen.Line with start = (screen.Point2D with x = cx + 10, y = cy - 10), finish = (screen.Point2D with x = cx + 4, y = cy - 4), width = 2, color = "#fde047", alpha = 0.95, blend = "add")
+        screen:draw win (screen.Line with start = (screen.Point2D with x = cx - 10, y = cy + 10), finish = (screen.Point2D with x = cx - 4, y = cy + 4), width = 2, color = "#fde047", alpha = 0.95, blend = "add")
+        screen:draw win (screen.Line with start = (screen.Point2D with x = cx + 10, y = cy + 10), finish = (screen.Point2D with x = cx + 4, y = cy + 4), width = 2, color = "#fde047", alpha = 0.95, blend = "add")
+    end
+
+    # Projected 2D health bar above the central NEXUS
+    if state.nexus_phase is not "destroyed"
+        np = screen:project cam win (pt NexusX (NexusY + 2.4) NexusZ)
+        if np.x > -5000
+            nratio = state.nexus_hp / NexusMaxHP
+            ncol = "#06b6d4"
+            if state.nexus_flash > 0
+                ncol = "#fef08a"
+            end
+            screen:draw win (screen.Label with x = np.x - 24, y = np.y - 22, content = "NEXUS", size = 12, color = ncol, font = "serif")
+            screen:draw win (screen.Box with x = np.x - 62, y = np.y - 6, width = 124, height = 11, color = "#020617", style = "solid", alpha = 0.78)
+            screen:draw win (screen.Box with x = np.x - 60, y = np.y - 4, width = 120 * nratio, height = 7, color = ncol, style = "solid", alpha = 0.95, blend = "add")
+        end
+    end
+
+    # Red edge flash when hit by an enemy plasma orb
+    if state.hurt_pulse > 0
+        ha = clamp (state.hurt_pulse * 0.03) 0 0.28
+        screen:draw win (screen.Box with x = 0, y = 0, width = WinW, height = WinH, color = "#ef4444", style = "solid", alpha = ha, blend = "add")
+    end
+
+    # Top-left tactical panel (serif title + mono objective + sound occlusion status)
+    alive = bots_alive state.bots
+    screen:draw win (screen.Box with x = 18, y = 16, width = 326, height = 86, color = "#040610", style = "solid", alpha = 0.72)
+    screen:draw win (screen.Box with x = 18, y = 16, width = 326, height = 2, color = "#22d3ee", style = "solid", alpha = 0.9, blend = "add")
+    screen:draw win (screen.Label with x = 30, y = 24, content = "NEON ARENA", size = 22, color = "#38bdf8", font = "serif")
+    screen:draw win (screen.Label with x = 30, y = 54, content = "NEXUS {state.nexus_hp}/{NexusMaxHP}  SCORE {state.score}  BOTS {alive}/5", size = 12, color = "#e2e8f0", font = "mono")
+    occ_txt = "AUDIO: CLEAR"
+    occ_col = "#4ade80"
+    if state.occluded is 1
+        occ_txt = "AUDIO: OCCLUDED"
+        occ_col = "#f59e0b"
+    end
+    screen:draw win (screen.Label with x = 30, y = 74, content = "{occ_txt}  |  DESTROY THE NEXUS", size = 11, color = occ_col, font = "mono")
+
+    # Top-right circular radar minimap (rotated into player forward/right basis)
+    rcx = WinW - 76
+    rcy = 76
+    rrad = 52
+    screen:draw win (screen.Circle with x = rcx, y = rcy, size = rrad, color = "#040610", style = "solid", alpha = 0.75)
+    screen:draw win (screen.Circle with x = rcx, y = rcy, size = rrad, color = "#22d3ee", style = "outline", stroke = 2, alpha = 0.85, blend = "add")
+    screen:draw win (screen.Circle with x = rcx, y = rcy, size = rrad * 0.5, color = "#22d3ee", style = "outline", stroke = 1, alpha = 0.3)
+    screen:draw win (screen.Circle with x = rcx, y = rcy, size = 4, color = "#4ade80", style = "solid", alpha = 0.95, blend = "add")
+    flat_f = screen:aim (screen.Camera3D with yaw = state.yaw, pitch = 0, roll = 0, fov = 72)
+    flat_rx = flat_f.z
+    flat_rz = 0 - flat_f.x
+    loop over state.bots
+        if it.phase is not "down"
+            dx = it.x - state.pos.x
+            dz = it.z - state.pos.z
+            local_fwd = dx * flat_f.x + dz * flat_f.z
+            local_r = dx * flat_rx + dz * flat_rz
+            bx = clamp (rcx + local_r * 2.1) (rcx - rrad + 6) (rcx + rrad - 6)
+            by = clamp (rcy - local_fwd * 2.1) (rcy - rrad + 6) (rcy + rrad - 6)
+            screen:draw win (screen.Circle with x = bx, y = by, size = 4, color = "#e879f9", style = "solid", alpha = 0.95, blend = "add")
+        end
+    end
+    screen:draw win (screen.Label with x = WinW - 118, y = 136, content = "FPS {state.perf.fps}", size = 13, color = "#4ade80", font = "mono")
+
+    # Bottom-left status bars (Shield / Integrity / Dash)
+    screen:draw win (screen.Box with x = 18, y = WinH - 102, width = 224, height = 84, color = "#040610", style = "solid", alpha = 0.72)
+    screen:draw win (screen.Label with x = 30, y = WinH - 94, content = "SHD", size = 11, color = "#38bdf8", font = "mono")
+    screen:draw win (screen.Box with x = 64, y = WinH - 92, width = 160, height = 10, color = "#0f172a", style = "solid", alpha = 0.85)
+    screen:draw win (screen.Box with x = 64, y = WinH - 92, width = (clamp (state.shield * 1.6) 0 160), height = 10, color = "#22d3ee", style = "solid", alpha = 0.9, blend = "add")
+    screen:draw win (screen.Label with x = 30, y = WinH - 72, content = "INT", size = 11, color = "#4ade80", font = "mono")
+    screen:draw win (screen.Box with x = 64, y = WinH - 70, width = 160, height = 10, color = "#0f172a", style = "solid", alpha = 0.85)
+    screen:draw win (screen.Box with x = 64, y = WinH - 70, width = 160, height = 10, color = "#4ade80", style = "solid", alpha = 0.9, blend = "add")
+    screen:draw win (screen.Label with x = 30, y = WinH - 50, content = "DSH", size = 11, color = "#e879f9", font = "mono")
+    screen:draw win (screen.Box with x = 64, y = WinH - 48, width = 160, height = 10, color = "#0f172a", style = "solid", alpha = 0.85)
+    dash_w = 160 - (state.cooldown * 14)
+    screen:draw win (screen.Box with x = 64, y = WinH - 48, width = (clamp dash_w 16 160), height = 10, color = "#e879f9", style = "solid", alpha = 0.9, blend = "add")
+
+    # Bottom-center controls hint inside a dark semi-transparent pill
+    screen:draw win (screen.Box with x = 358, y = WinH - 36, width = 564, height = 26, color = "#040610", style = "solid", alpha = 0.75)
+    screen:draw win (screen.Label with x = 378, y = WinH - 29, content = "WASD: Move  |  Mouse: Look  |  Space: Jump  |  Click / F: Fire  |  R: Reset  |  Esc: Quit", size = 12, color = "#cbd5e1", font = "sans")
+
+    # Bottom-right weapon & ammo/shots card
+    screen:draw win (screen.Box with x = WinW - 222, y = WinH - 76, width = 204, height = 58, color = "#040610", style = "solid", alpha = 0.72)
+    screen:draw win (screen.Box with x = WinW - 222, y = WinH - 76, width = 204, height = 2, color = "#e879f9", style = "solid", alpha = 0.9, blend = "add")
+    screen:draw win (screen.Label with x = WinW - 208, y = WinH - 66, content = "VX-9 PULSE CARBINE", size = 12, color = "#e879f9", font = "sans")
+    screen:draw win (screen.Label with x = WinW - 208, y = WinH - 44, content = "FIRED {state.shots}  COMBO x{state.combo}", size = 14, color = "#e2e8f0", font = "mono")
+
+    if state.game is "clear"
+        screen:draw win (screen.Box with x = 370, y = 275, width = 540, height = 130, color = "#020617", style = "solid", alpha = 0.82)
+        screen:draw win (screen.Label with x = 446, y = 296, content = "NEXUS DESTROYED", size = 38, color = "#4ade80", font = "serif")
+        screen:draw win (screen.Label with x = 468, y = 358, content = "Final Score: {state.score}   —   Press R to play again", size = 16, color = "#e2e8f0", font = "sans")
+    end
 end
 
 to run_arena
-    win = screen.Screen with width = 800, height = 600, title = "Ease Neon Arena 3D", fps = 60
-    state = build_initial_arena
+    win = screen.Screen with width = WinW, height = WinH, title = "Ease — NEON ARENA 3D", fps = 60, cursor = "locked"
+    pillars = arena_pillars
+    emblem_tex = screen:texture win (build_emblem_texture)
+    state = new_state (system:clock)
 
     loop
-        w = build_world state
-        screen:clear win "#090d1f"
+        w = build_world state pillars emblem_tex
+        screen:clear win "#020208"
         screen:render win w
         draw_hud win state
         frame = screen:show win
-        if frame.status is "closed" or contains frame.keys "escape" -> stop
-        if contains frame.keys "left" or contains frame.keys "a"
-            state = ArenaState with cam_x = state.cam_x, cam_y = state.cam_y, cam_z = state.cam_z, yaw = state.yaw - 0.03, pitch = state.pitch, score = state.score, targets = state.targets
-        end
-        if contains frame.keys "right" or contains frame.keys "d"
-            state = ArenaState with cam_x = state.cam_x, cam_y = state.cam_y, cam_z = state.cam_z, yaw = state.yaw + 0.03, pitch = state.pitch, score = state.score, targets = state.targets
-        end
-        if contains frame.keys "space"
-            state = fire_hitscan state
+        if frame.status is "closed" or frame.key is "escape" or contains frame.keys "escape" -> stop
+        if frame.key is "r"
+            state = new_state (system:clock)
+        else
+            state = step_arena state frame pillars
         end
     end
 end
 
-test "Neon Arena 3D primitives, hitscan aim, and screen projection"
-    b = screen:box 4 2 6
-    expect b.kind is "box"
-    expect b.size.x is 4
-    expect b.size.y is 2
-    expect b.size.z is 6
+test "Neon Arena 3D torus, edge crates, hitscan, tracer-on-miss, and collision"
+    pillars = arena_pillars
+    expect size pillars is 6
 
-    cap = screen:capsule 0.6 2.6
-    expect cap.kind is "capsule"
-    expect cap.size.x is 0.6
-    expect cap.size.y is 2.6
+    b0 = screen:box 2 4 6
+    expect b0.kind is "box"
+    expect b0.size.y is 4
 
-    st0 = build_initial_arena
-    expect size st0.targets is 3
-    w0 = build_world st0
-    expect size w0.props is 7
+    ring = screen:torus 2.55 0.08
+    expect ring.kind is "torus"
+    expect ring.size.x is 2.55
+    expect ring.size.y is 0.08
 
-    t_center = Target with x = 0, y = 1.8, z = 10, hp = 100, max_hp = 100
-    expect ray_hits_target 0 1.8 -8 0 0 1 t_center 1.0 is 1
-    expect ray_hits_target 0 1.8 -8 1 0 0 t_center 1.0 is 0
+    # Hitscan hits a directly lined-up bot and transitions phase to "hit" then "down".
+    aimed_bot = Bot with id = 1, base_x = 0, base_z = 10, x = 0, y = EyeHeight, z = 10, hp = 100, max_hp = 100, phase = "hunting"
+    st_hit = ArenaState with pos = (pt 0 EyeHeight 0), yaw = 0, pitch = 0, bots = (sequence aimed_bot)
+    hit_res = cast_hitscan st_hit pillars
+    expect hit_res.kind is "bot"
+    expect hit_res.bot is 1
 
-    win = screen.Screen with width = 800, height = 600, title = "t", fps = 60
-    cam = screen.Camera3D with position = (screen.Point3D with x = 0, y = 0, z = 0), yaw = 0, pitch = 0, roll = 0, fov = 70
-    p = screen:project cam win (screen.Point3D with x = 0, y = 0, z = 12)
-    expect p.x is 400
-    expect p.y is 300
+    st_after_hit = fire_weapon st_hit pillars
+    expect size st_after_hit.tracers is 1
+    expect size st_after_hit.sparks is 6
+    first_bot = first st_after_hit.bots
+    expect first_bot.hp is 66
+    expect first_bot.phase is "hit"
+
+    # Two more shots defeat the bot.
+    st_down = fire_weapon (fire_weapon st_after_hit pillars) pillars
+    expect (first st_down.bots).phase is "down"
+
+    # Nexus sound occlusion: behind pillar (-6.5, 1.5) from Nexus (0, 8) is occluded.
+    expect (nexus_occluded -7.5 0.0 pillars) is 1
+    expect (nexus_occluded 0.0 -10.0 pillars) is 0
+
+    # Hitting the Nexus reduces its HP.
+    st_nx = ArenaState with pos = (pt 0 NexusY 0), yaw = 0, pitch = 0, nexus_hp = 200, nexus_phase = "active"
+    st_nx_hit = fire_weapon st_nx pillars
+    expect st_nx_hit.nexus_hp is 175
+    expect st_nx_hit.nexus_phase is "hit"
+
+    # Firing into open air (miss) still spawns a 3D laser tracer.
+    st_miss = ArenaState with pos = (pt 0 EyeHeight 0), yaw = 1.57, pitch = 0.6, bots = (sequence aimed_bot)
+    st_after_miss = fire_weapon st_miss pillars
+    expect size st_after_miss.tracers is 1
+    expect st_after_miss.combo is 0
+
+    # Arena bounds and pillar collision clamping.
+    clamped = resolve_pillar_collision 99 -99 pillars
+    expect clamped.x < ArenaHalf
+    expect clamped.y > (0 - ArenaHalf)
+    pushed = resolve_pillar_collision -6.5 1.5 pillars
+    expect (abs (pushed.x - -6.5)) + (abs (pushed.y - 1.5)) >= 1.5
+
+    # Procedural texture grid dimensions and screen:project center.
+    tex_grid = build_emblem_texture
+    expect size tex_grid is 64
+    testwin = screen.Screen with width = WinW, height = WinH, title = "t", fps = 60
+    cam = screen.Camera3D with position = (pt 0 0 0), yaw = 0, pitch = 0, roll = 0, fov = 72
+    p = screen:project cam testwin (pt 0 0 12)
+    expect p.x is 640
+    expect p.y is 360
 end
 
 run_arena
