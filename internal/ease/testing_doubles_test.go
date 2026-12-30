@@ -420,7 +420,7 @@ end
 
 	// Line 2 (0-indexed): `import testing` -> hover on `testing`
 	hov := s.hoverForURI(uri, LSPPosition{Line: 2, Character: 8})
-	if hov == nil || !strings.Contains(hov.Contents.Value, "testing:now") {
+	if hov == nil || !strings.Contains(hov.Contents.Value, "Deterministic test doubles") {
 		t.Fatalf("expected hover on 'testing' module, got %+v", hov)
 	}
 

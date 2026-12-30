@@ -507,7 +507,7 @@ start
 		t.Fatalf("unexpected hover for builtin size: %+v", hCount)
 	}
 	hSys := s.hoverForURI(appURI, LSPPosition{Line: 7, Character: 15})
-	if hSys == nil || !strings.Contains(hSys.Contents.Value, "system.arguments") {
+	if hSys == nil || !strings.Contains(hSys.Contents.Value, "Filesystem I/O, CLI arguments") {
 		t.Fatalf("unexpected hover for stdlib system: %+v", hSys)
 	}
 

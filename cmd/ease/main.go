@@ -82,6 +82,8 @@ func runCLI() (exitCode int) {
 		return cmdBuild(os.Args[2:])
 	case "ast":
 		return cmdAst(os.Args[2:])
+	case "doc":
+		return cmdDoc(os.Args[2:])
 	case "tokens":
 		return cmdTokens(os.Args[2:])
 	case "repl":
@@ -974,6 +976,83 @@ func cmdAstWithWriters(args []string, out, errOut io.Writer) int {
 	return 0
 }
 
+func cmdDoc(args []string) int {
+	return cmdDocWithWriters(args, os.Stdout, os.Stderr)
+}
+
+func cmdDocWithWriters(args []string, out, errOut io.Writer) int {
+	jsonMode := false
+	var rest []string
+	for _, a := range args {
+		if a == "--json" {
+			jsonMode = true
+			continue
+		}
+		if strings.HasPrefix(a, "-") {
+			fmt.Fprintf(errOut, "Unknown flag %q for 'ease doc'\n", a)
+			return 2
+		}
+		rest = append(rest, a)
+	}
+
+	writeJSON := func(v any) int {
+		data, err := json.MarshalIndent(v, "", "  ")
+		if err != nil {
+			fmt.Fprintf(errOut, "Failed to encode JSON: %v\n", err)
+			return 1
+		}
+		_, _ = fmt.Fprintln(out, string(data))
+		return 0
+	}
+
+	if len(rest) == 0 {
+		summaries, err := ease.ListStdModuleSummaries()
+		if err != nil {
+			fmt.Fprintf(errOut, "DocError: %v\n", err)
+			return 1
+		}
+		if jsonMode {
+			return writeJSON(summaries)
+		}
+		_, _ = fmt.Fprint(out, ease.RenderDocModuleList(summaries))
+		return 0
+	}
+
+	modName, symName := ease.ParseDocTarget(rest)
+	var mod *ease.ModuleDoc
+	var err error
+	if ease.IsDocFilePath(modName) {
+		mod, err = ease.LoadFileModuleDoc(modName)
+	} else {
+		mod, err = ease.LoadModuleDoc(modName)
+	}
+	if err != nil {
+		fmt.Fprintf(errOut, "DocError: %v\n", err)
+		return 1
+	}
+	if symName == "" {
+		if jsonMode {
+			return writeJSON(mod)
+		}
+		_, _ = fmt.Fprint(out, ease.RenderDocModule(mod))
+		return 0
+	}
+	matches := ease.LookupDocSymbols(mod, symName)
+	if len(matches) == 0 {
+		fmt.Fprintf(errOut, "DocError: symbol %q not found in module %q\n", symName, modName)
+		return 1
+	}
+	if jsonMode {
+		return writeJSON(ease.DocLookupResult{
+			Module:  mod.Name,
+			Symbol:  symName,
+			Matches: matches,
+		})
+	}
+	_, _ = fmt.Fprint(out, ease.RenderDocSymbols(mod.Name, symName, matches))
+	return 0
+}
+
 func cmdTokens(args []string) int {
 	if len(args) == 0 {
 		fmt.Fprintln(os.Stderr, "Usage: ease tokens <file.ease>")
@@ -1162,6 +1241,7 @@ func printUsage() {
 	fmt.Println("  ease build <file.ease> [--target web] [-o <out>]")
 	fmt.Println("                                                       Build a standalone executable (default) or browser bundle (--target web)")
 	fmt.Println("  ease ast <file.ease> [--json]                        Inspect parsed defs, functions, checks, and statements")
+	fmt.Println("  ease doc [<module> [<symbol>]] [--json]              Inspect live API docs for standard modules")
 	fmt.Println("  ease tokens <file.ease>                              Inspect lexer tokens with line/column positions")
 	fmt.Println("  ease repl                                            Start interactive Ease REPL")
 	fmt.Println("  ease lsp                                             Start Language Server (stdio JSON-RPC for editors)")

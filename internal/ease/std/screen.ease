@@ -1,4 +1,4 @@
-# std/screen.ease
+# 2D and 3D windowing, shapes, sprites, procedural/image textures, and input events.
 # Naming conventions:
 #   - Blueprints (def): PascalCase; cohesive field groups are typed records (e.g. Point2D, Point3D)
 #   - Functions (to):   lowercase 1-word verbs
@@ -118,6 +118,7 @@ def FrameState
 end
 
 # Generic 3D primitives (pure data blueprints, no game-specific logic)
+
 def Camera3D
     position = Point3D
     yaw      = 0
@@ -193,7 +194,7 @@ to clear target bg_color
     screen_clear target bg_color
 end
 
-# Draws a single drawable (`Box`, `Circle`, `Line`, `Triangle`, `Label`, `Shape`, `Drawable`)
+# Draws a single drawable (`Box`, `Circle`, `Line`, `Triangle`, `Label`, `Sprite`, `Shape`)
 # or a list of drawables onto the current frame buffer in Painter's Order.
 to draw target item_or_list
     screen_draw target item_or_list

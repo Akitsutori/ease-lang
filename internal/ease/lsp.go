@@ -47,11 +47,12 @@ type LSPDocumentSymbol struct {
 
 // LSPCompletionItem represents one autocomplete suggestion.
 type LSPCompletionItem struct {
-	Label      string `json:"label"`
-	Kind       int    `json:"kind"` // 3=Function, 5=Field, 6=Variable, 9=Module, 13=Enum, 14=Keyword, 20=EnumMember, 21=Constant, 22=Struct
-	Detail     string `json:"detail,omitempty"`
-	SortText   string `json:"sortText,omitempty"`
-	InsertText string `json:"insertText,omitempty"`
+	Label         string `json:"label"`
+	Kind          int    `json:"kind"` // 3=Function, 5=Field, 6=Variable, 9=Module, 13=Enum, 14=Keyword, 20=EnumMember, 21=Constant, 22=Struct
+	Detail        string `json:"detail,omitempty"`
+	Documentation string `json:"documentation,omitempty"`
+	SortText      string `json:"sortText,omitempty"`
+	InsertText    string `json:"insertText,omitempty"`
 }
 
 type lspMessage struct {

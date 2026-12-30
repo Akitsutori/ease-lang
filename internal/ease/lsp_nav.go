@@ -15,16 +15,6 @@ type lspBuiltinDoc struct {
 
 var builtinDocs = buildBuiltinDocs()
 
-var stdModuleDocs = map[string]string{
-	"network": "Standard `network` module: HTTP client (`network:request`, `network:fetch`, `network:send`) and `inbox`-driven HTTP/TCP servers (`network:serve_http`, `network:reply_text`, `network:reply_json`, `network:serve_tcp`, `network:tcp_send`).",
-	"screen":  "Standard `screen` module: 2D/3D window & event loop (`screen.Screen`, `screen:open`, `screen:clear`, `screen:draw`, `screen:render`, `screen:show`).",
-	"random":  "Standard `random` module: goroutine-safe randomness (`random:roll`, `random:pick`, `random:shuffle`).",
-	"synth":   "Standard `synth` module: retro chiptune waveform synthesizer (`synth.melody`, `synth.wave_kind`, `synth:play`).",
-	"system":  "Standard `system` module: CLI arguments (`system.arguments`), environment (`system.environment`), subprocesses (`system:run`, `system.command`), file removal (`system:remove`), and termination (`system:exit`).",
-	"testing": "Standard `testing` module: deterministic test doubles inside `test` blocks (`testing:now`, `testing:clock`, `testing:advance`, `testing:memfs`).",
-	"text":    "Standard `text` module: deterministic byte-level encoding detection (`text.encoding_kind`, `text:detect`), strict decoding (`text:decode`), explicit recovery (`text:recover`), and linear extraction (`text:extract`).",
-}
-
 func splitLinesNormalized(src string) []string {
 	return strings.Split(strings.ReplaceAll(src, "\r\n", "\n"), "\n")
 }
@@ -1390,22 +1380,38 @@ func (s *LSPServer) hoverForURI(uri string, pos LSPPosition) *LSPHover {
 
 	// 1. Qualified `mod:fn` or `mod.Rec`.
 	if tok.qualLeft != "" {
-		if imp, isImp := sc.imports[tok.qualLeft]; isImp {
-			if imp.ModuleProg != nil {
-				if md := hoverFromProgram(imp.ModuleProg, tok.word, tok.qualLeft); md != "" {
+		if imp, isImp := sc.imports[tok.qualLeft]; isImp && imp.ModuleProg != nil {
+			modDoc := BuildModuleDocFromAST(tok.qualLeft, imp.ModuleSource, imp.ModuleProg)
+			if matches := LookupDocSymbols(modDoc, tok.word); len(matches) > 0 {
+				return makeHover(RenderDocSymbolsMarkdown(matches))
+			}
+		}
+		// Qualified record field access via existing LSP type inference (`rec.field`).
+		if tok.qualSep == "." {
+			if recType := lspInferExprType(&IdentExpr{Name: tok.qualLeft}, sc); recType != "" {
+				if md := hoverRecordField(prog, src, sc, recType, tok.word); md != "" {
 					return makeHover(md)
 				}
 			}
 		}
 	}
 
-	// 2. Stdlib module alias.
+	// 1b. Field inside a `with` update block (`rec with field = ...`) using existing LSP type inference.
+	if md := hoverWithField(prog, src, sc, tok); md != "" {
+		return makeHover(md)
+	}
+
+	// 2. Module alias (stdlib or imported file module).
 	if imp, isImp := sc.imports[tok.word]; isImp {
-		if !imp.IsFileImport {
-			if doc, ok := stdModuleDocs[imp.Name]; ok {
-				return makeHover(fmt.Sprintf("**module `%s`**\n\n%s", imp.Name, doc))
+		if imp.ModuleProg != nil {
+			modName := imp.Name
+			if imp.IsFileImport {
+				modName = tok.word
 			}
-		} else {
+			modDoc := BuildModuleDocFromAST(modName, imp.ModuleSource, imp.ModuleProg)
+			return makeHover(RenderDocModuleMarkdown(modDoc))
+		}
+		if imp.IsFileImport {
 			return makeHover(fmt.Sprintf("**module `%s`** (`%s`)", tok.word, imp.Path))
 		}
 	}
@@ -1415,9 +1421,10 @@ func (s *LSPServer) hoverForURI(uri string, pos LSPPosition) *LSPHover {
 		return makeHover(fmt.Sprintf("```ease\n%s\n```\n%s", doc.sig, doc.desc))
 	}
 
-	// 4. Local/imported declaration (`to`, `def`, `union`).
-	if md := hoverFromProgram(prog, tok.word, ""); md != "" {
-		return makeHover(md)
+	// 4. Local/imported declaration (`to`, `def`, `union`, `const`).
+	localDoc := BuildModuleDocFromAST("", src, prog)
+	if matches := LookupDocSymbols(localDoc, tok.word); len(matches) > 0 {
+		return makeHover(RenderDocSymbolsMarkdown(matches))
 	}
 
 	// 5. Function parameter or variable.
@@ -1440,81 +1447,72 @@ func (s *LSPServer) hoverForURI(uri string, pos LSPPosition) *LSPHover {
 	return nil
 }
 
-func hoverFromProgram(prog *Program, name, modPrefix string) string {
-	qual := name
-	if modPrefix != "" {
-		qual = modPrefix + ":" + name
-	}
-	for _, fn := range prog.Functions {
-		if fn.Name == name {
-			sig := "to " + qual
-			if len(fn.Params) > 0 {
-				sig += " " + strings.Join(fn.Params, " ")
-			}
-			if fn.ReturnType != "" {
-				sig += " returns " + formatReturnTypeDisplay(fn.ReturnType, fn.ReturnElemType, fn.ReturnKeyType)
-			}
-			kind := "void procedure"
-			if fn.ReturnType != "" || stmtsHaveReturn(fn.Body) {
-				kind = "returns value (`->`)"
-			}
-			return fmt.Sprintf("```ease\n%s\n```\nFunction (%s)", sig, kind)
+func hoverWithField(prog *Program, src string, sc *lspScopeInfo, tok lspCursorToken) string {
+	var foundBase Expr
+	walkAllExprs(prog, func(e Expr) {
+		if foundBase != nil {
+			return
 		}
-	}
-	for _, d := range prog.Defs {
-		if d.Imported || d.Name != name {
-			continue
-		}
-		var b strings.Builder
-		b.WriteString("```ease\ndef ")
-		if modPrefix != "" {
-			b.WriteString(modPrefix)
-			b.WriteByte('.')
-			b.WriteString(d.Name)
-		} else {
-			b.WriteString(d.Name)
-		}
-		b.WriteString("\n")
-		for _, f := range d.Fields {
-			reqTag := ""
-			if f.Required {
-				reqTag = "  # required"
-			}
-			b.WriteString("    ")
-			b.WriteString(f.Name)
-			if len(f.Allowed) > 0 {
-				opts := make([]string, len(f.Allowed))
-				for i, opt := range f.Allowed {
-					opts[i] = formatExprStub(opt)
+		if we, ok := e.(*WithExpr); ok {
+			for _, u := range we.Updates {
+				if u.Name == tok.word && u.Line == tok.line && u.Col == tok.col {
+					foundBase = we.Base
+					return
 				}
-				b.WriteString(" = ")
-				b.WriteString(strings.Join(opts, " | "))
-			} else if f.Default != nil {
-				b.WriteString(" = ")
-				b.WriteString(formatExprStub(f.Default))
 			}
-			b.WriteString(reqTag)
-			b.WriteByte('\n')
 		}
-		b.WriteString("end\n```")
-		return b.String()
+	})
+	if foundBase == nil {
+		return ""
 	}
-	for _, u := range prog.Unions {
-		if u.Imported || u.Name != name {
+	recType := lspInferExprType(foundBase, sc)
+	if recType == "" {
+		return ""
+	}
+	return hoverRecordField(prog, src, sc, recType, tok.word)
+}
+
+func hoverRecordField(prog *Program, src string, sc *lspScopeInfo, recType, fieldName string) string {
+	modAlias := ""
+	typeName := recType
+	if dot := strings.IndexByte(recType, '.'); dot > 0 {
+		modAlias = recType[:dot]
+		typeName = recType[dot+1:]
+	}
+	var modDoc *ModuleDoc
+	if modAlias != "" {
+		if imp := sc.imports[modAlias]; imp != nil && imp.ModuleProg != nil {
+			modDoc = BuildModuleDocFromAST(modAlias, imp.ModuleSource, imp.ModuleProg)
+		}
+	} else {
+		modDoc = BuildModuleDocFromAST("", src, prog)
+	}
+	if modDoc == nil {
+		return ""
+	}
+	for _, r := range modDoc.Records {
+		if r.Name != typeName {
 			continue
 		}
-		if len(u.Variants) > 0 && len(u.Variants) <= 6 {
-			parts := make([]string, len(u.Variants))
-			for i, vr := range u.Variants {
-				parts[i] = formatExprStub(vr)
+		for _, f := range r.Fields {
+			if f.Name != fieldName {
+				continue
 			}
-			return fmt.Sprintf("```ease\ndef %s = %s\n```", u.Name, strings.Join(parts, " | "))
-		}
-		return fmt.Sprintf("```ease\ndef %s = ... (%d variants)\n```", u.Name, len(u.Variants))
-	}
-	for _, st := range prog.Body {
-		if cs, ok := st.(*ConstDeclStmt); ok && cs.Name == name {
-			return fmt.Sprintf("**constant `%s`**", cs.Name)
+			var b strings.Builder
+			fmt.Fprintf(&b, "```ease\n%s.%s", qualDotName(modDoc.Name, r.Name), f.Name)
+			if len(f.Allowed) > 0 {
+				fmt.Fprintf(&b, " = %s", strings.Join(f.Allowed, " | "))
+			} else if f.Default != "" {
+				fmt.Fprintf(&b, " = %s", f.Default)
+			}
+			if f.Required {
+				b.WriteString("  # required")
+			}
+			b.WriteString("\n```")
+			if f.Doc != "" {
+				fmt.Fprintf(&b, "\n\n%s", f.Doc)
+			}
+			return b.String()
 		}
 	}
 	return ""

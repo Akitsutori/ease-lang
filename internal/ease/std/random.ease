@@ -1,5 +1,4 @@
-# Standard library module: random
-# Random integers, selection, and shuffling for games and simulations.
+# Goroutine-safe random integers, selection, and shuffling for games and simulations.
 
 to roll low high
     -> rand_roll low high

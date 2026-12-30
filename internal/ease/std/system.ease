@@ -1,3 +1,5 @@
+# Filesystem I/O, CLI arguments, environment variables, subprocesses, clocks, and exit.
+
 def ok = 0
 def arguments = sys_args
 def environment = sys_env

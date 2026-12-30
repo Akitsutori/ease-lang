@@ -1,4 +1,4 @@
-# std/network.ease
+# HTTP client, HTTP server, and inbox-driven TCP networking.
 
 def network
     url      = ""

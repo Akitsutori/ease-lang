@@ -1,3 +1,5 @@
+# Deterministic test doubles for clocks and in-memory filesystem inside test blocks.
+
 to now iso
     test_set_now iso
 end

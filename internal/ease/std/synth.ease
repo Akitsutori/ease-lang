@@ -1,4 +1,3 @@
-# Standard library module: synth
 # Minimal waveform synthesizer for melodies, games, and concurrent voices.
 
 def wave_kind = "triangle" | "square" | "sine" | "noise"

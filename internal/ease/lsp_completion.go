@@ -816,8 +816,22 @@ func defFieldItems(d *DefDecl, recType string, imp *ImportDecl, sc *lspScopeInfo
 	if dot := strings.IndexByte(recType, '.'); dot > 0 {
 		modAlias = recType[:dot]
 	}
+	var fieldDocs map[string]string
 	if imp != nil && imp.ModuleProg != nil {
 		modSc = sc.moduleScope(modAlias, imp)
+		modDoc := BuildModuleDocFromAST(modAlias, imp.ModuleSource, imp.ModuleProg)
+		for _, r := range modDoc.Records {
+			if r.Name != d.Name {
+				continue
+			}
+			fieldDocs = make(map[string]string, len(r.Fields))
+			for _, fd := range r.Fields {
+				if fd.Doc != "" {
+					fieldDocs[fd.Name] = fd.Doc
+				}
+			}
+			break
+		}
 	}
 	for _, f := range d.Fields {
 		detail := "field of " + recType
@@ -831,10 +845,11 @@ func defFieldItems(d *DefDecl, recType string, imp *ImportDecl, sc *lspScopeInfo
 			detail = "(required) " + detail
 		}
 		items = append(items, LSPCompletionItem{
-			Label:    f.Name,
-			Kind:     lspKindField,
-			Detail:   detail,
-			SortText: sortPrefix + f.Name,
+			Label:         f.Name,
+			Kind:          lspKindField,
+			Detail:        detail,
+			Documentation: fieldDocs[f.Name],
+			SortText:      sortPrefix + f.Name,
 		})
 	}
 	return items
