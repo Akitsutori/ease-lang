@@ -676,6 +676,7 @@ def Addr
     zip = 10115
 end
 
+# Player record doc
 def Player
     name = "Ada"
     hp = 50
@@ -741,6 +742,9 @@ end
 	if dotMod["Player"].Kind != lspKindStruct || dotMod["Element"].Kind != lspKindEnum || dotMod["max_hp"].Kind != lspKindConstant {
 		t.Fatalf("expected Def/Union/Const in w., got: %+v", dotMod)
 	}
+	if dotMod["Player"].Documentation != "Player record doc" {
+		t.Fatalf("expected Player Documentation in w. completion, got: %+v", dotMod["Player"])
+	}
 	if _, hasFn := dotMod["helper_fn"]; hasFn {
 		t.Fatalf("did not expect to-function helper_fn in w., got: %+v", dotMod)
 	}
@@ -781,6 +785,7 @@ def Vec
     x = 0
 end
 
+# Add two numbers
 to add_nums a b returns number
     -> a + b
 end
@@ -801,6 +806,9 @@ x = c:
 	items := completionLabels(CompletionItemsForURIAt(mainURI, mainSrc, LSPPosition{Line: 2, Character: 6}))
 	if items["add_nums"].Kind != lspKindFunction || !strings.Contains(items["add_nums"].Detail, "returns number") {
 		t.Fatalf("expected add_nums function with return detail, got: %+v", items["add_nums"])
+	}
+	if items["add_nums"].Documentation != "Add two numbers" {
+		t.Fatalf("expected add_nums Documentation in c: completion, got: %+v", items["add_nums"])
 	}
 	if items["ping"].Kind != lspKindFunction {
 		t.Fatalf("expected ping function, got: %+v", items["ping"])

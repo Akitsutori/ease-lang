@@ -463,6 +463,13 @@ async function activate(context) {
           return (res || []).map((item) => {
             const ci = new vscode.CompletionItem(item.label, mapCompletionKind(item.kind));
             if (item.detail) ci.detail = item.detail;
+            if (item.documentation) {
+              if (typeof item.documentation === "string") {
+                ci.documentation = new vscode.MarkdownString(item.documentation);
+              } else if (item.documentation.value) {
+                ci.documentation = new vscode.MarkdownString(item.documentation.value);
+              }
+            }
             if (item.sortText) ci.sortText = item.sortText;
             if (item.insertText) ci.insertText = item.insertText;
             return ci;

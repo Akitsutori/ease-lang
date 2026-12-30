@@ -641,13 +641,21 @@ func moduleFunctionItems(modAlias string, imp *ImportDecl) []LSPCompletionItem {
 	if imp == nil || imp.ModuleProg == nil {
 		return []LSPCompletionItem{}
 	}
+	modDoc := BuildModuleDocFromAST(modAlias, imp.ModuleSource, imp.ModuleProg)
+	fnDocs := make(map[string]string, len(modDoc.Functions))
+	for _, fd := range modDoc.Functions {
+		if fd.Doc != "" {
+			fnDocs[fd.Name] = fd.Doc
+		}
+	}
 	items := make([]LSPCompletionItem, 0, len(imp.ModuleProg.Functions))
 	for _, fn := range imp.ModuleProg.Functions {
 		items = append(items, LSPCompletionItem{
-			Label:    fn.Name,
-			Kind:     lspKindFunction,
-			Detail:   formatFuncSignatureDetail(modAlias, fn),
-			SortText: "0_" + fn.Name,
+			Label:         fn.Name,
+			Kind:          lspKindFunction,
+			Detail:        formatFuncSignatureDetail(modAlias, fn),
+			Documentation: fnDocs[fn.Name],
+			SortText:      "0_" + fn.Name,
 		})
 	}
 	return items
@@ -663,16 +671,36 @@ func dotCompletionItems(recv string, sc *lspScopeInfo) ([]LSPCompletionItem, boo
 			if imp.ModuleProg == nil {
 				return []LSPCompletionItem{}, true
 			}
+			modDoc := BuildModuleDocFromAST(recv, imp.ModuleSource, imp.ModuleProg)
+			recDocs := make(map[string]string, len(modDoc.Records))
+			for _, r := range modDoc.Records {
+				if r.Doc != "" {
+					recDocs[r.Name] = r.Doc
+				}
+			}
+			unionDocs := make(map[string]string, len(modDoc.Unions))
+			for _, u := range modDoc.Unions {
+				if u.Doc != "" {
+					unionDocs[u.Name] = u.Doc
+				}
+			}
+			constDocs := make(map[string]string, len(modDoc.Consts))
+			for _, c := range modDoc.Consts {
+				if c.Doc != "" {
+					constDocs[c.Name] = c.Doc
+				}
+			}
 			var items []LSPCompletionItem
 			for _, d := range imp.ModuleProg.Defs {
 				if d.Imported {
 					continue
 				}
 				items = append(items, LSPCompletionItem{
-					Label:    d.Name,
-					Kind:     lspKindStruct,
-					Detail:   "def " + recv + "." + d.Name,
-					SortText: "0_" + d.Name,
+					Label:         d.Name,
+					Kind:          lspKindStruct,
+					Detail:        "def " + recv + "." + d.Name,
+					Documentation: recDocs[d.Name],
+					SortText:      "0_" + d.Name,
 				})
 			}
 			for _, u := range imp.ModuleProg.Unions {
@@ -680,10 +708,11 @@ func dotCompletionItems(recv string, sc *lspScopeInfo) ([]LSPCompletionItem, boo
 					continue
 				}
 				items = append(items, LSPCompletionItem{
-					Label:    u.Name,
-					Kind:     lspKindEnum,
-					Detail:   "union " + recv + "." + u.Name,
-					SortText: "1_" + u.Name,
+					Label:         u.Name,
+					Kind:          lspKindEnum,
+					Detail:        "union " + recv + "." + u.Name,
+					Documentation: unionDocs[u.Name],
+					SortText:      "1_" + u.Name,
 				})
 			}
 			modSc := sc.moduleScope(recv, imp)
@@ -694,10 +723,11 @@ func dotCompletionItems(recv string, sc *lspScopeInfo) ([]LSPCompletionItem, boo
 						detail = t
 					}
 					items = append(items, LSPCompletionItem{
-						Label:    cs.Name,
-						Kind:     lspKindConstant,
-						Detail:   detail,
-						SortText: "2_" + cs.Name,
+						Label:         cs.Name,
+						Kind:          lspKindConstant,
+						Detail:        detail,
+						Documentation: constDocs[cs.Name],
+						SortText:      "2_" + cs.Name,
 					})
 				}
 			}
