@@ -818,6 +818,28 @@ x = c:
 	}
 }
 
+func TestLSPArchitectureGuard(t *testing.T) {
+	if _, err := os.Stat("lsp_nav.go"); !os.IsNotExist(err) {
+		t.Fatalf("expected lsp_nav.go to be removed, stat err=%v", err)
+	}
+	contractFiles := []string{
+		"lsp_scope.go",
+		"lsp_types.go",
+		"lsp_hover.go",
+		"lsp_navigation.go",
+		"lsp_completion.go",
+	}
+	for _, f := range contractFiles {
+		raw, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatalf("missing required file %s: %v", f, err)
+		}
+		if !strings.HasPrefix(string(raw), "// CONTRACT:") {
+			t.Errorf("%s must start with // CONTRACT: header", f)
+		}
+	}
+}
+
 func TestLSPCompletionNetworkEncodingField(t *testing.T) {
 	dir := t.TempDir()
 	mainPath := filepath.Join(dir, "main.ease")

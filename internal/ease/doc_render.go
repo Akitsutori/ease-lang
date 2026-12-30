@@ -1,3 +1,9 @@
+// CONTRACT: internal/ease/doc_render.go
+// Purpose: Pure text and Markdown formatters for ModuleDoc and DocSymbol values.
+// Forbidden: No I/O, no API parsing, no HTML generation, no hardcoded API descriptions.
+// Depends-On: doc.go.
+// Exports: RenderDocModuleList, RenderDocModule, RenderDocSymbols, RenderDocSymbol, RenderDoc*Markdown.
+
 package ease
 
 import (

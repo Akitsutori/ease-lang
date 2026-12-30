@@ -1,3 +1,9 @@
+// CONTRACT: internal/ease/doc.go
+// Purpose: Dynamic, stateless API documentation model built live from Ease AST, typechecker, and builtinRegistry.
+// Forbidden: No caching, no persistence, no hardcoded stdModuleDocs, no lexer/parser changes.
+// Depends-On: stdlib.go, parser.go, typecheck.go (validateProgramTypesWithMode), builtin_registry.go.
+// Exports: ModuleDoc, DocSymbol, LoadModuleDoc, LoadFileModuleDoc, BuildModuleDocFromAST, LookupDocSymbols.
+
 package ease
 
 import (

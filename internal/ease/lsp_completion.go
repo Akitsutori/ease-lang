@@ -1,3 +1,9 @@
+// CONTRACT: internal/ease/lsp_completion.go
+// Purpose: Position-aware LSP completion candidates for modules, records, fields, and builtins.
+// Forbidden: No duplicate doc extraction, no persistent caches, no AST mutation.
+// Depends-On: doc.go (BuildModuleDocFromAST), lsp_scope.go, lsp_navigation.go, builtin_registry.go.
+// Exports: none (called via CompletionItemsFor* in lsp.go).
+
 package ease
 
 import (
