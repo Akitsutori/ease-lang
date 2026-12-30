@@ -828,6 +828,9 @@ func TestLSPArchitectureGuard(t *testing.T) {
 		"lsp_hover.go",
 		"lsp_navigation.go",
 		"lsp_completion.go",
+		"lsp_completion_context.go",
+		"lsp_completion_members.go",
+		"lsp_completion_types.go",
 	}
 	for _, f := range contractFiles {
 		raw, err := os.ReadFile(f)
