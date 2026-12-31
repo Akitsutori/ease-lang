@@ -230,11 +230,11 @@ const wasmHostJS = `(function () {
     return { pos: [p.pos[0]+rp[0], p.pos[1]+rp[1], p.pos[2]+rp[2]], rot: composeEulerJS(p.rot, c.rot), scale: [c.scale[0]*p.scale[0], c.scale[1]*p.scale[1], c.scale[2]*p.scale[2]] };
   }
   function readPropEntryJS(dv, st, readStrFn) {
-    if (st.off + 136 > dv.byteLength) return null;
+    if (st.off + 144 > dv.byteLength) return null;
     const o = st.off;
     const profLen = dv.getUint32(o + 116, true);
     const holeCount = dv.getUint32(o + 120, true);
-    st.off = o + 136;
+    st.off = o + 144;
     if (st.off + profLen * 8 > dv.byteLength) return null;
     const profile = [];
     for (let i = 0; i < profLen; i++) {
@@ -272,6 +272,7 @@ const wasmHostJS = `(function () {
       roughnessMap: dv.getUint32(o + 124, true),
       metalnessMap: dv.getUint32(o + 128, true),
       normalMap: dv.getUint32(o + 132, true),
+      uvScale: [dv.getFloat32(o + 136, true), dv.getFloat32(o + 140, true)],
       meshRadius: dv.getFloat32(o + 108, true),
       meshSegments: dv.getInt32(o + 112, true),
       meshProfile: profile,
@@ -657,25 +658,64 @@ const wasmHostJS = `(function () {
     return new Float32Array(v);
   }
   let worldPost = null;
-  function buildLightVPJS(sd, cp) {
+  function buildLightVPJS(sd, cp, props) {
+    let minX = 1e9, minY = 1e9, minZ = 1e9, maxX = -1e9, maxY = -1e9, maxZ = -1e9, hasOp = false;
+    for (const p of (props || [])) {
+      if (p.blend || p.opacity < 0.999 || !p.meshKind) continue;
+      let lx0 = -0.5, ly0 = -0.5, lz0 = -0.5, lx1 = 0.5, ly1 = 0.5, lz1 = 0.5;
+      const sx = Math.abs(p.scale[0]), sy = Math.abs(p.scale[1]), sz = Math.abs(p.scale[2]);
+      if (p.meshKind === 1 || p.meshKind === 6) {
+        lx1 = 0.5*Math.abs(p.meshSize[0])*sx; ly1 = 0.5*Math.abs(p.meshSize[1])*sy; lz1 = 0.5*Math.abs(p.meshSize[2])*sz;
+        lx0 = -lx1; ly0 = -ly1; lz0 = -lz1;
+      } else if (p.meshKind === 2 || p.meshKind === 3 || p.meshKind === 4) {
+        lx1 = Math.abs(p.meshSize[0])*sx; lz1 = Math.abs(p.meshSize[2])*sz;
+        ly1 = Math.abs(p.meshSize[1])*sy * (p.meshKind === 3 ? 0.5 : 1) + (p.meshKind === 4 ? Math.abs(p.meshSize[0])*sy : 0);
+        lx0 = -lx1; ly0 = -ly1; lz0 = -lz1;
+      } else if (p.meshKind === 5) {
+        const r = (Math.abs(p.meshSize[0]) + Math.abs(p.meshSize[1])) * Math.max(sx, sz);
+        lx1 = r; lz1 = r; ly1 = Math.abs(p.meshSize[1])*sy; lx0 = -lx1; ly0 = -ly1; lz0 = -lz1;
+      } else if (p.meshKind === 7 && p.meshProfile.length > 0) {
+        let mr = 0; ly0 = ly1 = p.meshProfile[0][1];
+        for (const q of p.meshProfile) { mr = Math.max(mr, Math.abs(q[0])); ly0 = Math.min(ly0, q[1]); ly1 = Math.max(ly1, q[1]); }
+        lx0 = -mr*sx; lx1 = mr*sx; ly0 *= sy; ly1 *= sy; lz0 = -mr*sz; lz1 = mr*sz;
+      } else if (p.meshKind === 8 && p.meshProfile.length > 0) {
+        lx0 = lx1 = p.meshProfile[0][0]; ly0 = ly1 = p.meshProfile[0][1];
+        for (const q of p.meshProfile) { lx0 = Math.min(lx0, q[0]); lx1 = Math.max(lx1, q[0]); ly0 = Math.min(ly0, q[1]); ly1 = Math.max(ly1, q[1]); }
+        lx0 *= sx; lx1 *= sx; ly0 *= sy; ly1 *= sy; lz1 = 0.5*Math.max(0.001, Math.abs(p.meshSize[2]))*sz; lz0 = -lz1;
+      }
+      for (const cx of [lx0, lx1]) for (const cy of [ly0, ly1]) for (const cz of [lz0, lz1]) {
+        const rp = rotEulerJS([cx, cy, cz], p.rot);
+        const wx = p.pos[0] + rp[0], wy = p.pos[1] + rp[1], wz = p.pos[2] + rp[2];
+        minX = Math.min(minX, wx); minY = Math.min(minY, wy); minZ = Math.min(minZ, wz);
+        maxX = Math.max(maxX, wx); maxY = Math.max(maxY, wy); maxZ = Math.max(maxZ, wz);
+        hasOp = true;
+      }
+    }
+    let tx0 = cp[0], ty0 = 0, tz0 = cp[2], half = 22, near = 1, far = 65;
+    if (hasOp) {
+      tx0 = 0.5*(minX+maxX); ty0 = 0.5*(minY+maxY); tz0 = 0.5*(minZ+maxZ);
+      const rad = Math.max(2, Math.min(28, 0.5*Math.hypot(maxX-minX, maxY-minY, maxZ-minZ)));
+      half = rad * 1.1; near = 0.5; far = rad * 5;
+    }
     let fx = sd[0], fy = sd[1], fz = sd[2];
     const ln = Math.hypot(fx, fy, fz);
     if (ln < 1e-6) { fx = -0.45; fy = -0.80; fz = -0.35; const l2 = Math.hypot(fx, fy, fz); fx /= l2; fy /= l2; fz /= l2; }
     else { fx /= ln; fy /= ln; fz /= ln; }
-    const ex = cp[0] - fx * 25, ey = -fy * 25, ez = cp[2] - fz * 25;
+    const dist = 0.5 * (near + far);
+    const ex = tx0 - fx * dist, ey = ty0 - fy * dist, ez = tz0 - fz * dist;
     const zx = -fx, zy = -fy, zz = -fz;
     const upx = 0, upy = Math.abs(fy) > 0.99 ? 0 : 1, upz = Math.abs(fy) > 0.99 ? 1 : 0;
     let rx = upy * zz - upz * zy, ry = upz * zx - upx * zz, rz = upx * zy - upy * zx;
     const rl = Math.hypot(rx, ry, rz) || 1;
     rx /= rl; ry /= rl; rz /= rl;
     const ux = zy * rz - zz * ry, uy = zz * rx - zx * rz, uz = zx * ry - zy * rx;
-    const ih = 1 / 22, inf = 1 / 64;
+    const ih = 1 / half, inf = 1 / (far - near);
     const tx = -(rx * ex + ry * ey + rz * ez), ty = -(ux * ex + uy * ey + uz * ez), tz = -(zx * ex + zy * ey + zz * ez);
     return new Float32Array([
       rx * ih, ux * ih, -2 * zx * inf, 0,
       ry * ih, uy * ih, -2 * zy * inf, 0,
       rz * ih, uz * ih, -2 * zz * inf, 0,
-      tx * ih, ty * ih, -(2 * tz + 66) * inf, 1,
+      tx * ih, ty * ih, -(2 * tz + near + far) * inf, 1,
     ]);
   }
   function makePostColorTex(w, h, useFloat) {
@@ -732,21 +772,21 @@ const wasmHostJS = `(function () {
       "void main(){vec3 sp=(uIsTorus!=0)?(aPos*uObjScale.x+aNorm*uObjScale.y):(aPos*uObjScale);vec3 wp=rotE(sp,uObjRot)+uObjPos;vec3 invS=1.0/max(abs(uObjScale),vec3(0.0001));vec3 wn=(uIsTorus!=0)?normalize(rotE(aNorm,uObjRot)):normalize(rotE(aNorm*invS,uObjRot));vec3 d=wp-uCamPos;float x1=d.x*uYaw.x-d.z*uYaw.y;float z1=d.x*uYaw.y+d.z*uYaw.x;float y2=d.y*uPitch.x+z1*uPitch.y;float z2=-d.y*uPitch.y+z1*uPitch.x;float x3=x1*uRoll.x+y2*uRoll.y;float y3=-x1*uRoll.y+y2*uRoll.x;float depth=-z2;float ndcZ=((uFar+uNear)*depth-2.0*uFar*uNear)/(uFar-uNear);vWorldPos=wp;vWorldNorm=wn;vUV=aUV;vCamZ=depth;vLightPos=uLightVP*vec4(wp,1.0);gl_Position=vec4(x3*uScale.x,y3*uScale.y,ndcZ,depth);}\n";
     const fs = "#version 300 es\nprecision highp float;\n" +
       "in vec3 vWorldPos, vWorldNorm;\nin vec2 vUV;\nin float vCamZ;\nin vec4 vLightPos;\n" +
-      "uniform sampler2D uShadowMap, uTex, uRoughMap, uMetalMap, uNormalMap;\nuniform int uHasShadow, uHasTex, uHasRoughMap, uHasMetalMap, uHasNormalMap;\n" +
+      "uniform sampler2D uShadowMap, uTex, uRoughMap, uMetalMap, uNormalMap;\nuniform int uHasShadow, uHasTex, uHasRoughMap, uHasMetalMap, uHasNormalMap;\nuniform vec2 uUVScale;\n" +
       "uniform vec3 uCamPos, uBaseColor, uEmissive, uSunDir, uSunColor, uSkyColor, uHorizonColor;\n" +
       "uniform float uGlow, uRoughness, uMetalness, uOpacity, uSunIntensity, uAmbient, uFog;\n" +
       "uniform int uPattern, uAdditive, uLightCount;\nuniform vec4 uLightPosI[16];\nuniform vec3 uLightCol[16];\nout vec4 fragColor;\n" +
       "float h21(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}\n" +
       "float calcShadow(float ndl){if(uHasShadow==0)return 1.0;vec3 proj=(vLightPos.xyz/max(vLightPos.w,0.0001))*0.5+0.5;if(proj.z>1.0||proj.x<0.0||proj.x>1.0||proj.y<0.0||proj.y>1.0)return 1.0;float bias=max(0.004*(1.0-ndl),0.0012);vec2 tx=1.0/vec2(textureSize(uShadowMap,0));float s=0.0;for(int x=-1;x<=1;x++)for(int y=-1;y<=1;y++){s+=(proj.z-bias<=texture(uShadowMap,proj.xy+vec2(x,y)*tx).r)?1.0:0.0;}return s/9.0;}\n" +
-      "void main(){vec3 alb=uBaseColor;vec3 em=uEmissive*uGlow;if(uHasTex!=0){alb*=texture(uTex,vUV).rgb;}\n" +
+      "void main(){vec2 uv=vUV*((uUVScale.x==0.0&&uUVScale.y==0.0)?vec2(1.0):uUVScale);vec3 alb=uBaseColor;vec3 em=uEmissive*uGlow;if(uHasTex!=0){alb*=texture(uTex,uv).rgb;}\n" +
       "if(uPattern==1){vec2 g=abs(fract(vWorldPos.xz*0.5-0.5)-0.5);float d=min(g.x,g.y),fw=max(fwidth(d),0.002);em=uEmissive*uGlow*(1.0-smoothstep(0.012-fw,0.012+fw,d));}\n" +
       "else if(uPattern==2){float c=mod(floor(vWorldPos.x*1.5)+floor(vWorldPos.z*1.5),2.0);alb*=mix(0.62,1.18,c);}\n" +
       "else if(uPattern==3){float n=h21(floor(vUV*24.0+vWorldPos.xz*2.0));alb*=mix(0.82,1.18,n);}\n" +
       "else if(uPattern==4){float bd=min(min(vUV.x,1.0-vUV.x),min(vUV.y,1.0-vUV.y)),fw=max(fwidth(bd),0.0015),ed=1.0-smoothstep(0.018-fw,0.018+fw,bd);alb=mix(alb,uEmissive,ed*0.35);em=uEmissive*max(uGlow,1.2)*ed;}\n" +
       "vec3 N=normalize(vWorldNorm),V=normalize(uCamPos-vWorldPos);\n" +
-      "if(uHasNormalMap!=0){vec3 mN=texture(uNormalMap,vUV).xyz*2.0-1.0,dp1=dFdx(vWorldPos),dp2=dFdy(vWorldPos);vec2 d1=dFdx(vUV),d2=dFdy(vUV);vec3 T=cross(dp2,N)*d1.x+cross(N,dp1)*d2.x,B=cross(dp2,N)*d1.y+cross(N,dp1)*d2.y;float mTB=max(dot(T,T),dot(B,B));if(mTB>1e-8){float iv=inversesqrt(mTB);N=normalize(mat3(T*iv,B*iv,N)*mN);}}\n" +
+      "if(uHasNormalMap!=0){vec3 mN=texture(uNormalMap,uv).xyz*2.0-1.0,dp1=dFdx(vWorldPos),dp2=dFdy(vWorldPos);vec2 d1=dFdx(uv),d2=dFdy(uv);vec3 T=cross(dp2,N)*d1.x+cross(N,dp1)*d2.x,B=cross(dp2,N)*d1.y+cross(N,dp1)*d2.y;float mTB=max(dot(T,T),dot(B,B));if(mTB>1e-8){float iv=inversesqrt(mTB);N=normalize(mat3(T*iv,B*iv,N)*mN);}}\n" +
       "if(uAdditive!=0){float fr=pow(abs(dot(N,V)),1.5);float fa=exp(-max(vCamZ,0.0)*max(uFog,0.0));fragColor=vec4((uBaseColor+uEmissive*max(uGlow,1.0))*fa,clamp(uOpacity,0.0,1.0)*fr);return;}\n" +
-      "float r=clamp(uHasRoughMap!=0?texture(uRoughMap,vUV).g:uRoughness,0.05,1.0),m=clamp(uHasMetalMap!=0?texture(uMetalMap,vUV).b:uMetalness,0.0,1.0);\n" + +
+      "float r=clamp(uHasRoughMap!=0?texture(uRoughMap,uv).g:uRoughness,0.05,1.0),m=clamp(uHasMetalMap!=0?texture(uMetalMap,uv).b:uMetalness,0.0,1.0);\n" + +
       "vec3 lit=da*mix(uHorizonColor,uSkyColor,0.5*N.y+0.5)*(uAmbient*2.0);\nvec3 L=normalize(-uSunDir),H=normalize(L+V);float ndl=max(dot(N,L),0.0);\nfloat sp=pow(max(dot(N,H),0.0),sh)*(0.25+0.75*(1.0-r));\nlit+=(da*ndl+F0*sp)*uSunColor*uSunIntensity*calcShadow(ndl);\n" +
       "for(int i=0;i<16;i++){if(i>=uLightCount)break;vec3 ld=uLightPosI[i].xyz-vWorldPos;float d2=dot(ld,ld);float att=uLightPosI[i].w/(1.0+d2*0.14);vec3 pl=ld*inversesqrt(max(d2,0.0001));vec3 ph=normalize(pl+V);float ps=pow(max(dot(N,ph),0.0),sh)*(0.2+0.8*(1.0-r));lit+=(da*max(dot(N,pl),0.0)+F0*ps)*uLightCol[i]*att;}\n" +
       "vec3 col=mix(lit+em,uHorizonColor,clamp(1.0-exp(-max(vCamZ,0.0)*max(uFog,0.0)),0.0,1.0));\nfragColor=vec4(col,clamp(uOpacity,0.0,1.0));}\n";
@@ -758,7 +798,7 @@ const wasmHostJS = `(function () {
       tex: u("uTex"), hasTex: u("uHasTex"),
       roughMap: u("uRoughMap"), hasRoughMap: u("uHasRoughMap"),
       metalMap: u("uMetalMap"), hasMetalMap: u("uHasMetalMap"),
-      normalMap: u("uNormalMap"), hasNormalMap: u("uHasNormalMap"),
+      normalMap: u("uNormalMap"), hasNormalMap: u("uHasNormalMap"), uvScale: u("uUVScale"),
       objPos: u("uObjPos"), objRot: u("uObjRot"), objScale: u("uObjScale"),
       camPos: u("uCamPos"), yaw: u("uYaw"), pitch: u("uPitch"), roll: u("uRoll"),
       scale: u("uScale"), near: u("uNear"), far: u("uFar"),
@@ -779,7 +819,7 @@ const wasmHostJS = `(function () {
     const extFloat = gl.getExtension("EXT_color_buffer_float");
     const shFBO = gl.createFramebuffer(), shTex = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D, shTex);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.DEPTH_COMPONENT24, 1024, 1024, 0, gl.DEPTH_COMPONENT, gl.UNSIGNED_INT, null);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.DEPTH_COMPONENT24, 2048, 2048, 0, gl.DEPTH_COMPONENT, gl.UNSIGNED_INT, null);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
@@ -1305,12 +1345,12 @@ const wasmHostJS = `(function () {
       const scaleY = 1.0 / Math.tan((fov * Math.PI / 180) * 0.5);
       const scaleX = scaleY * (fbH / fbW);
       const sc = resolveColorRGB(w.sun.color), sky = resolveColorRGB(w.env.sky), hor = resolveColorRGB(w.env.horizon);
-      const lightVP = buildLightVPJS(w.sun.dir, [w.cam.x, w.cam.y, w.cam.z]);
+      const lightVP = buildLightVPJS(w.sun.dir, [w.cam.x, w.cam.y, w.cam.z], w.props);
       let hasShadow = 0;
       if (w.sun.shadows !== 0 && w.sun.intensity > 0 && worldPost && worldPost.shFBO && worldPost.shProg) {
         hasShadow = 1;
         gl.bindFramebuffer(gl.FRAMEBUFFER, worldPost.shFBO);
-        gl.viewport(0, 0, 1024, 1024);
+        gl.viewport(0, 0, 2048, 2048);
         gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LESS); gl.disable(gl.BLEND); gl.disable(gl.CULL_FACE);
         gl.clear(gl.DEPTH_BUFFER_BIT);
         gl.useProgram(worldPost.shProg);
@@ -1396,6 +1436,8 @@ const wasmHostJS = `(function () {
             gl.uniform1i(hasU, 0);
           }
         };
+        const uvs = p.uvScale || [1, 1];
+        gl.uniform2f(worldU.uvScale, (uvs[0] === 0 && uvs[1] === 0) ? 1 : uvs[0], (uvs[0] === 0 && uvs[1] === 0) ? 1 : uvs[1]);
         bindSlot(p.texture, 0, worldU.tex, worldU.hasTex);
         bindSlot(p.roughnessMap, 3, worldU.roughMap, worldU.hasRoughMap);
         bindSlot(p.metalnessMap, 4, worldU.metalMap, worldU.hasMetalMap);

@@ -15,7 +15,7 @@ const (
 )
 
 const (
-	ShadowMapSize = 1024
+	ShadowMapSize = 2048
 
 	glWorld3DVS = "#version 330 core\n" +
 		"layout(location=0) in vec3 aPos;\n" +
@@ -84,6 +84,7 @@ const (
 		"uniform int uHasMetalMap;\n" +
 		"uniform sampler2D uNormalMap;\n" +
 		"uniform int uHasNormalMap;\n" +
+		"uniform vec2 uUVScale;\n" +
 		"uniform vec3 uCamPos;\n" +
 		"uniform vec3 uBaseColor;\n" +
 		"uniform vec3 uEmissive;\n" +
@@ -128,9 +129,10 @@ const (
 		"  return lit / 9.0;\n" +
 		"}\n" +
 		"void main() {\n" +
+		"  vec2 uv = vUV * ((uUVScale.x == 0.0 && uUVScale.y == 0.0) ? vec2(1.0) : uUVScale);\n" +
 		"  vec3 albedo = uBaseColor;\n" +
 		"  if (uHasTex != 0) {\n" +
-		"    albedo *= texture(uTex, vUV).rgb;\n" +
+		"    albedo *= texture(uTex, uv).rgb;\n" +
 		"  }\n" +
 		"  vec3 emit = uEmissive * uGlow;\n" +
 		"  if (uPattern == 1) {\n" +
@@ -154,11 +156,11 @@ const (
 		"  }\n" +
 		"  vec3 N = normalize(vWorldNorm);\n" +
 		"  if (uHasNormalMap != 0) {\n" +
-		"    vec3 mapN = texture(uNormalMap, vUV).xyz * 2.0 - 1.0;\n" +
+		"    vec3 mapN = texture(uNormalMap, uv).xyz * 2.0 - 1.0;\n" +
 		"    vec3 dp1 = dFdx(vWorldPos);\n" +
 		"    vec3 dp2 = dFdy(vWorldPos);\n" +
-		"    vec2 duv1 = dFdx(vUV);\n" +
-		"    vec2 duv2 = dFdy(vUV);\n" +
+		"    vec2 duv1 = dFdx(uv);\n" +
+		"    vec2 duv2 = dFdy(uv);\n" +
 		"    vec3 dp2perp = cross(dp2, N);\n" +
 		"    vec3 dp1perp = cross(N, dp1);\n" +
 		"    vec3 T = dp2perp * duv1.x + dp1perp * duv2.x;\n" +
@@ -177,8 +179,8 @@ const (
 		"    fragColor = vec4(beam * fogA, clamp(uOpacity, 0.0, 1.0) * fres);\n" +
 		"    return;\n" +
 		"  }\n" +
-		"  float rough = clamp(uHasRoughMap != 0 ? texture(uRoughMap, vUV).g : uRoughness, 0.05, 1.0);\n" +
-		"  float metal = clamp(uHasMetalMap != 0 ? texture(uMetalMap, vUV).b : uMetalness, 0.0, 1.0);\n" +
+		"  float rough = clamp(uHasRoughMap != 0 ? texture(uRoughMap, uv).g : uRoughness, 0.05, 1.0);\n" +
+		"  float metal = clamp(uHasMetalMap != 0 ? texture(uMetalMap, uv).b : uMetalness, 0.0, 1.0);\n" +
 		"  float shin = mix(128.0, 4.0, rough * rough);\n" +
 		"  vec3 F0 = mix(vec3(0.04), albedo, metal);\n" +
 		"  vec3 diffAlb = albedo * (1.0 - metal);\n" +
@@ -211,12 +213,16 @@ const (
 // BuildLightVPMatrix computes a column-major orthographic view-projection matrix
 // centered around the camera XZ position along sunDir for directional shadow mapping.
 func BuildLightVPMatrix(sunDir, camPos Vec3) [16]float32 {
+	return buildLightVPOrtho(sunDir, Vec3{camPos.X, 0, camPos.Z}, 22.0, 1.0, 65.0)
+}
+
+func buildLightVPOrtho(sunDir, target Vec3, half, near, far float64) [16]float32 {
 	f := vecNorm(sunDir)
 	if f.X == 0 && f.Y == 0 && f.Z == 0 {
 		f = vecNorm(Vec3{-0.45, -0.80, -0.35})
 	}
-	target := Vec3{camPos.X, 0, camPos.Z}
-	eye := Vec3{target.X - f.X*25, target.Y - f.Y*25, target.Z - f.Z*25}
+	dist := (near + far) * 0.5
+	eye := Vec3{target.X - f.X*dist, target.Y - f.Y*dist, target.Z - f.Z*dist}
 	zAxis := Vec3{-f.X, -f.Y, -f.Z}
 	upRef := Vec3{0, 1, 0}
 	if math.Abs(f.Y) > 0.99 {
@@ -224,23 +230,114 @@ func BuildLightVPMatrix(sunDir, camPos Vec3) [16]float32 {
 	}
 	rAxis := vecNorm(vecCross(upRef, zAxis))
 	uAxis := vecCross(zAxis, rAxis)
-
-	const half = 22.0
-	const near = 1.0
-	const far = 65.0
 	invHalf := 1.0 / half
 	invNF := 1.0 / (far - near)
-
 	tx := -vecDot(rAxis, eye)
 	ty := -vecDot(uAxis, eye)
 	tz := -vecDot(zAxis, eye)
-
 	return [16]float32{
 		float32(rAxis.X * invHalf), float32(uAxis.X * invHalf), float32(-2.0 * zAxis.X * invNF), 0,
 		float32(rAxis.Y * invHalf), float32(uAxis.Y * invHalf), float32(-2.0 * zAxis.Y * invNF), 0,
 		float32(rAxis.Z * invHalf), float32(uAxis.Z * invHalf), float32(-2.0 * zAxis.Z * invNF), 0,
 		float32(tx * invHalf), float32(ty * invHalf), float32(-(2.0*tz + far + near) * invNF), 1,
 	}
+}
+
+func propLocalHalfExtents(p Prop3D) (Vec3, Vec3) {
+	sx, sy, sz := math.Abs(p.Scale.X), math.Abs(p.Scale.Y), math.Abs(p.Scale.Z)
+	switch p.MeshKind {
+	case WorldPrimBox, WorldPrimBevel:
+		h := Vec3{0.5 * math.Abs(p.MeshSize.X) * sx, 0.5 * math.Abs(p.MeshSize.Y) * sy, 0.5 * math.Abs(p.MeshSize.Z) * sz}
+		return Vec3{-h.X, -h.Y, -h.Z}, h
+	case WorldPrimSphere, WorldPrimCylinder, WorldPrimCapsule:
+		hy := math.Abs(p.MeshSize.Y) * sy
+		switch p.MeshKind {
+		case WorldPrimCylinder:
+			hy *= 0.5
+		case WorldPrimCapsule:
+			hy = 0.5*hy + math.Abs(p.MeshSize.X)*sy
+		}
+		hx, hz := math.Abs(p.MeshSize.X)*sx, math.Abs(p.MeshSize.Z)*sz
+		return Vec3{-hx, -hy, -hz}, Vec3{hx, hy, hz}
+	case WorldPrimTorus:
+		r := (math.Abs(p.MeshSize.X) + math.Abs(p.MeshSize.Y)) * math.Max(sx, sz)
+		hy := math.Abs(p.MeshSize.Y) * sy
+		return Vec3{-r, -hy, -r}, Vec3{r, hy, r}
+	case WorldPrimLathe:
+		if len(p.MeshProfile) == 0 {
+			return Vec3{-0.5, -0.5, -0.5}, Vec3{0.5, 0.5, 0.5}
+		}
+		maxR, minY, maxY := 0.0, p.MeshProfile[0].Y, p.MeshProfile[0].Y
+		for _, pt := range p.MeshProfile {
+			if r := math.Abs(pt.X); r > maxR {
+				maxR = r
+			}
+			minY, maxY = math.Min(minY, pt.Y), math.Max(maxY, pt.Y)
+		}
+		return Vec3{-maxR * sx, minY * sy, -maxR * sz}, Vec3{maxR * sx, maxY * sy, maxR * sz}
+	case WorldPrimExtrude:
+		if len(p.MeshProfile) == 0 {
+			return Vec3{-0.5, -0.5, -0.5}, Vec3{0.5, 0.5, 0.5}
+		}
+		minX, maxX, minY, maxY := p.MeshProfile[0].X, p.MeshProfile[0].X, p.MeshProfile[0].Y, p.MeshProfile[0].Y
+		for _, pt := range p.MeshProfile[1:] {
+			minX, maxX = math.Min(minX, pt.X), math.Max(maxX, pt.X)
+			minY, maxY = math.Min(minY, pt.Y), math.Max(maxY, pt.Y)
+		}
+		hz := 0.5 * math.Max(0.001, math.Abs(p.MeshSize.Z)) * sz
+		return Vec3{minX * sx, minY * sy, -hz}, Vec3{maxX * sx, maxY * sy, hz}
+	default:
+		return Vec3{-0.5, -0.5, -0.5}, Vec3{0.5, 0.5, 0.5}
+	}
+}
+
+// BuildAutoFitLightVPMatrix fits the directional Sun3D orthographic frustum tightly to all opaque props.
+func BuildAutoFitLightVPMatrix(sunDir, camPos Vec3, props []Prop3D) [16]float32 {
+	var minW, maxW Vec3
+	hasOpaque := false
+	for _, p := range props {
+		if p.Material.Blend != 0 || p.Material.Opacity < 0.999 || p.MeshKind == 0 {
+			continue
+		}
+		lMin, lMax := propLocalHalfExtents(p)
+		for cx := range 2 {
+			x := lMin.X
+			if cx == 1 {
+				x = lMax.X
+			}
+			for cy := range 2 {
+				y := lMin.Y
+				if cy == 1 {
+					y = lMax.Y
+				}
+				for cz := range 2 {
+					z := lMin.Z
+					if cz == 1 {
+						z = lMax.Z
+					}
+					rp := rotateEulerVec3(Vec3{x, y, z}, p.Rot)
+					wp := Vec3{p.Pos.X + rp.X, p.Pos.Y + rp.Y, p.Pos.Z + rp.Z}
+					if !hasOpaque {
+						minW, maxW, hasOpaque = wp, wp, true
+					} else {
+						minW.X, minW.Y, minW.Z = math.Min(minW.X, wp.X), math.Min(minW.Y, wp.Y), math.Min(minW.Z, wp.Z)
+						maxW.X, maxW.Y, maxW.Z = math.Max(maxW.X, wp.X), math.Max(maxW.Y, wp.Y), math.Max(maxW.Z, wp.Z)
+					}
+				}
+			}
+		}
+	}
+	if !hasOpaque {
+		return BuildLightVPMatrix(sunDir, camPos)
+	}
+	center := Vec3{0.5 * (minW.X + maxW.X), 0.5 * (minW.Y + maxW.Y), 0.5 * (minW.Z + maxW.Z)}
+	rad := 0.5 * math.Sqrt((maxW.X-minW.X)*(maxW.X-minW.X)+(maxW.Y-minW.Y)*(maxW.Y-minW.Y)+(maxW.Z-minW.Z)*(maxW.Z-minW.Z))
+	if rad < 2.0 {
+		rad = 2.0
+	} else if rad > 28.0 {
+		rad = 28.0
+	}
+	return buildLightVPOrtho(sunDir, center, rad*1.1, 0.5, rad*5.0)
 }
 
 func pushPNU(dst []float32, px, py, pz, nx, ny, nz, u, v float32) []float32 {

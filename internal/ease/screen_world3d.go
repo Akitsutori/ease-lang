@@ -288,6 +288,15 @@ func readWorldProp(pr *RecordValue) (desktop.Prop3D, bool) {
 		if nv, ok := mat.Fields["normal_map"].(float64); ok && nv > 0 {
 			prop.Material.NormalMap = uint32(nv)
 		}
+		prop.Material.UVScale = desktop.Vec2{X: 1, Y: 1}
+		if uvRec, ok := mat.Fields["uv_scale"].(*RecordValue); ok && uvRec != nil {
+			if ux, ok := uvRec.Fields["x"].(float64); ok {
+				prop.Material.UVScale.X = ux
+			}
+			if uy, ok := uvRec.Fields["y"].(float64); ok {
+				prop.Material.UVScale.Y = uy
+			}
+		}
 	}
 	return prop, prop.MeshKind > 0
 }

@@ -276,17 +276,18 @@ func buildGLTFMeshForProp(p desktop.Prop3D) (desktop.MeshData3D, error) {
 }
 
 type gltfDoc struct {
-	Asset       map[string]string `json:"asset"`
-	Scene       int               `json:"scene"`
-	Scenes      []map[string]any  `json:"scenes"`
-	Nodes       []map[string]any  `json:"nodes"`
-	Meshes      []map[string]any  `json:"meshes"`
-	Materials   []map[string]any  `json:"materials"`
-	Textures    []map[string]any  `json:"textures,omitempty"`
-	Images      []map[string]any  `json:"images,omitempty"`
-	Buffers     []map[string]any  `json:"buffers"`
-	BufferViews []map[string]any  `json:"bufferViews"`
-	Accessors   []map[string]any  `json:"accessors"`
+	Asset          map[string]string `json:"asset"`
+	ExtensionsUsed []string          `json:"extensionsUsed,omitempty"`
+	Scene          int               `json:"scene"`
+	Scenes         []map[string]any  `json:"scenes"`
+	Nodes          []map[string]any  `json:"nodes"`
+	Meshes         []map[string]any  `json:"meshes"`
+	Materials      []map[string]any  `json:"materials"`
+	Textures       []map[string]any  `json:"textures,omitempty"`
+	Images         []map[string]any  `json:"images,omitempty"`
+	Buffers        []map[string]any  `json:"buffers"`
+	BufferViews    []map[string]any  `json:"bufferViews"`
+	Accessors      []map[string]any  `json:"accessors"`
 }
 
 type mrTexKey struct {
@@ -297,12 +298,13 @@ type mrTexKey struct {
 }
 
 type glbEncoder struct {
-	doc        gltfDoc
-	bin        bytes.Buffer
-	texMap     map[uint32]glbTexture
-	texIndex   map[uint32]int
-	mrTexIndex map[mrTexKey]int
-	matIndex   map[desktop.Material3D]int
+	doc                  gltfDoc
+	bin                  bytes.Buffer
+	texMap               map[uint32]glbTexture
+	texIndex             map[uint32]int
+	mrTexIndex           map[mrTexKey]int
+	matIndex             map[desktop.Material3D]int
+	usesTextureTransform bool
 }
 
 func (e *glbEncoder) padBin4() {
@@ -444,11 +446,28 @@ func (e *glbEncoder) internMaterial(mat desktop.Material3D) int {
 		"roughnessFactor": roughFactor,
 		"metallicFactor":  metalFactor,
 	}
+	ux, uy := mat.UVScale.X, mat.UVScale.Y
+	if ux == 0 && uy == 0 {
+		ux, uy = 1, 1
+	}
+	hasUVScale := ux != 1.0 || uy != 1.0
+	addTexInfo := func(texIdx int) map[string]any {
+		info := map[string]any{"index": texIdx}
+		if hasUVScale {
+			info["extensions"] = map[string]any{
+				"KHR_texture_transform": map[string]any{
+					"scale": []float64{ux, uy},
+				},
+			}
+			e.usesTextureTransform = true
+		}
+		return info
+	}
 	if texIdx, ok := e.internTexture(mat.Texture); ok {
-		pbr["baseColorTexture"] = map[string]any{"index": texIdx}
+		pbr["baseColorTexture"] = addTexInfo(texIdx)
 	}
 	if mrIdx, ok := e.internMetallicRoughnessTexture(mat.RoughnessMap, mat.MetalnessMap, mat.Roughness, mat.Metalness); ok {
-		pbr["metallicRoughnessTexture"] = map[string]any{"index": mrIdx}
+		pbr["metallicRoughnessTexture"] = addTexInfo(mrIdx)
 		pbr["roughnessFactor"] = 1.0
 		pbr["metallicFactor"] = 1.0
 	}
@@ -456,7 +475,7 @@ func (e *glbEncoder) internMaterial(mat desktop.Material3D) int {
 		"pbrMetallicRoughness": pbr,
 	}
 	if normIdx, ok := e.internTexture(mat.NormalMap); ok {
-		m["normalTexture"] = map[string]any{"index": normIdx}
+		m["normalTexture"] = addTexInfo(normIdx)
 	}
 	if mat.Name != "" {
 		m["name"] = mat.Name
@@ -595,6 +614,14 @@ func normalizeProp3DF32(p desktop.Prop3D) desktop.Prop3D {
 	p.Material.Metalness = float64(float32(p.Material.Metalness))
 	p.Material.Glow = float64(float32(p.Material.Glow))
 	p.Material.Opacity = float64(float32(p.Material.Opacity))
+	if p.Material.UVScale.X == 0 && p.Material.UVScale.Y == 0 {
+		p.Material.UVScale = desktop.Vec2{X: 1, Y: 1}
+	} else {
+		p.Material.UVScale = desktop.Vec2{
+			X: float64(float32(p.Material.UVScale.X)),
+			Y: float64(float32(p.Material.UVScale.Y)),
+		}
+	}
 	return p
 }
 
@@ -687,6 +714,9 @@ func encodeWorld3DToGLB(scene glbScene, textures map[uint32]glbTexture) ([]byte,
 	enc.doc.Scenes = []map[string]any{{"nodes": rootNodes}}
 	enc.padBin4()
 	enc.doc.Buffers = []map[string]any{{"byteLength": enc.bin.Len()}}
+	if enc.usesTextureTransform {
+		enc.doc.ExtensionsUsed = []string{"KHR_texture_transform"}
+	}
 
 	jsonBytes, err := json.Marshal(enc.doc)
 	if err != nil {

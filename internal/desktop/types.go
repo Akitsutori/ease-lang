@@ -77,6 +77,7 @@ type Material3D struct {
 	RoughnessMap uint32
 	MetalnessMap uint32
 	NormalMap    uint32
+	UVScale      Vec2
 }
 
 // Vec2 is a 2D point in pixel or profile space.

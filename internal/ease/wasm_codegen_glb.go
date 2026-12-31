@@ -45,7 +45,7 @@ func (wc *wasmCompiler) emitMeasureGlbPropsBody(propLay, meshLay, ringLay *wasmR
 	c.brIf()
 
 	c.localGet(7)
-	c.i32Const(136)
+	c.i32Const(144)
 	c.op(opI32Add)
 	c.localSet(7)
 
@@ -359,7 +359,36 @@ func emitPackGlbPropExtra(c *wasmCodeBuf, p glbPropPackLocals) {
 		c.memOp(opI32Store, 2, tf.off)
 	}
 
-	emitAdvancePos(c, posL, 136)
+	// uv_scale.x (@136), uv_scale.y (@140)
+	if uvF, ok := matLay.byName["uv_scale"]; ok {
+		c.localGet(matPtrL)
+		c.memOp(opI32Load, 2, uvF.offset)
+		c.localTee(profDataL)
+		c.ifOp(wasmBlockVoid)
+		emitStoreRecF64AsF32(c, posL, 136, profDataL, pt2Lay.byName["x"].offset)
+		emitStoreRecF64AsF32(c, posL, 140, profDataL, pt2Lay.byName["y"].offset)
+		c.op(opElse)
+		c.localGet(posL)
+		c.f64Const(1.0)
+		c.op(opF32DemoteF64)
+		c.memOp(opF32Store, 2, 136)
+		c.localGet(posL)
+		c.f64Const(1.0)
+		c.op(opF32DemoteF64)
+		c.memOp(opF32Store, 2, 140)
+		c.op(opEnd)
+	} else {
+		c.localGet(posL)
+		c.f64Const(1.0)
+		c.op(opF32DemoteF64)
+		c.memOp(opF32Store, 2, 136)
+		c.localGet(posL)
+		c.f64Const(1.0)
+		c.op(opF32DemoteF64)
+		c.memOp(opF32Store, 2, 140)
+	}
+
+	emitAdvancePos(c, posL, 144)
 
 	emitPackPoint2DList(c, posL, profListL, profLenL, jL, profDataL, pt2PtrL, pt2Lay)
 

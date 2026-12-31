@@ -1137,3 +1137,154 @@ run_pbr
 		t.Fatalf("Go vs WASM GLB mismatch: go=%d wasm=%d", len(goGLB), len(wasmGLB))
 	}
 }
+
+func TestGLBUVScaleTextureTransform(t *testing.T) {
+	t.Setenv("EASE_STD", "")
+	dir := t.TempDir()
+	goPath := filepath.ToSlash(filepath.Join(dir, "uv_go.glb"))
+	wasmPath := filepath.ToSlash(filepath.Join(dir, "uv_wasm.glb"))
+
+	makeSrc := func(outPath string, sx, sy float64) string {
+		return `import screen
+
+to run_uv
+    win = screen.Screen with width = 320, height = 240, title = "uv", fps = 60
+    albedo_g = grid 4 4 of screen.Color with (screen.Color with r = 200, g = 150, b = 100)
+    rough_g = grid 4 4 of screen.Color with (screen.Color with r = 120, g = 120, b = 120)
+    norm_g = screen:normals (grid 4 4 of number with 0.5) 2.0
+    tc = screen:texture win albedo_g
+    tr = screen:texture win rough_g
+    tn = screen:texture win norm_g
+    mat = screen.Material3D with name = "TiledRoof", texture = tc, roughness_map = tr, normal_map = tn, uv_scale = (screen.Point2D with x = ` + strconv.FormatFloat(sx, 'f', -1, 64) + `, y = ` + strconv.FormatFloat(sy, 'f', -1, 64) + `)
+    p = screen.Prop3D with name = "roof", mesh = (screen:box 3.0 0.1 1.0), material = mat
+    w = screen.World3D with props = (sequence p)
+    n = screen:exportGlb w "` + outPath + `"
+    say n
+end
+
+run_uv
+`
+	}
+
+	// 1. uv_scale = (1, 1) -> KHR_texture_transform must be omitted.
+	if _, err := EvalProgramWithOptions(makeSrc(goPath, 1, 1), "", EvalOptions{
+		Out:      &bytes.Buffer{},
+		Headless: true,
+		Policy:   CapabilityPolicy{AllowAllWrite: true},
+	}); err != nil {
+		t.Fatalf("Go eval (1,1) failed: %v", err)
+	}
+	glb1, err := os.ReadFile(goPath)
+	if err != nil {
+		t.Fatalf("read Go GLB (1,1): %v", err)
+	}
+	if bytes.Contains(glb1, []byte("KHR_texture_transform")) {
+		t.Fatal("expected KHR_texture_transform to be omitted when uv_scale is (1, 1)")
+	}
+
+	// 2. uv_scale = (4, 2) -> KHR_texture_transform emitted in extensionsUsed & texture infos, Go == WASM.
+	if _, evalErr := EvalProgramWithOptions(makeSrc(goPath, 4, 2), "", EvalOptions{
+		Out:      &bytes.Buffer{},
+		Headless: true,
+		Policy:   CapabilityPolicy{AllowAllWrite: true},
+	}); evalErr != nil {
+		t.Fatalf("Go eval (4,2) failed: %v", evalErr)
+	}
+	goGLB, err := os.ReadFile(goPath)
+	if err != nil {
+		t.Fatalf("read Go GLB (4,2): %v", err)
+	}
+	validateGLBBytes(t, goGLB)
+	jsonLen := int(binary.LittleEndian.Uint32(goGLB[12:16]))
+	var rawMap map[string]any
+	if unmErr := json.Unmarshal(bytes.TrimRight(goGLB[20:20+jsonLen], " "), &rawMap); unmErr != nil {
+		t.Fatalf("unmarshal gltf json: %v", unmErr)
+	}
+	exts, _ := rawMap["extensionsUsed"].([]any)
+	if len(exts) != 1 || exts[0] != "KHR_texture_transform" {
+		t.Fatalf("expected extensionsUsed=[\"KHR_texture_transform\"], got %v", exts)
+	}
+	m0 := rawMap["materials"].([]any)[0].(map[string]any)
+	pbr := m0["pbrMetallicRoughness"].(map[string]any)
+	for _, texInfo := range []map[string]any{
+		pbr["baseColorTexture"].(map[string]any),
+		pbr["metallicRoughnessTexture"].(map[string]any),
+		m0["normalTexture"].(map[string]any),
+	} {
+		ext := texInfo["extensions"].(map[string]any)["KHR_texture_transform"].(map[string]any)
+		sc := ext["scale"].([]any)
+		if sc[0].(float64) != 4.0 || sc[1].(float64) != 2.0 {
+			t.Fatalf("unexpected KHR_texture_transform scale: %v", sc)
+		}
+	}
+
+	wasmBytes, err := CompileProgramToWasmForHost(makeSrc(wasmPath, 4, 2), "")
+	if err != nil {
+		t.Fatalf("CompileProgramToWasmForHost: %v", err)
+	}
+	ctx := context.Background()
+	rt := wazero.NewRuntime(ctx)
+	defer func() { _ = rt.Close(ctx) }()
+	st := &wasmJITState{ctx: ctx, nextTexHandle: 0}
+	if _, hostErr := rt.NewHostModuleBuilder("env").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32) {}).Export("log").
+		NewFunctionBuilder().WithFunc(func(_ context.Context, m api.Module, p, l uint32) {
+		t.Fatalf("wasm panic: %s", jitReadStr(m, p, l))
+	}).Export("panic").
+		NewFunctionBuilder().WithFunc(func(float64, float64, uint32, uint32, float64, uint32) {}).Export("open_screen").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32) {}).Export("clear_screen").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32) {}).Export("draw_shape").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32, uint32) {}).Export("blit_grid").
+		NewFunctionBuilder().WithFunc(st.hostUploadTexture).Export("upload_texture").
+		NewFunctionBuilder().WithFunc(st.hostUploadRGBA).Export("upload_rgba").
+		NewFunctionBuilder().WithFunc(st.hostUploadImageBytes).Export("upload_image_bytes").
+		NewFunctionBuilder().WithFunc(st.hostExportGlb).Export("export_glb").
+		NewFunctionBuilder().WithFunc(func(uint32, uint64, uint64) uint32 { return 0 }).Export("export_png").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32) {}).Export("render_world").
+		NewFunctionBuilder().WithFunc(func(uint32) uint32 { return 0 }).Export("poll_event").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32) uint32 { return 0 }).Export("poll_keys").
+		NewFunctionBuilder().WithFunc(func(int64, int64) int64 { return 1 }).Export("random_int").
+		NewFunctionBuilder().WithFunc(func(uint32, float64, uint32, uint32, float64, uint32) {}).Export("play_melody").
+		NewFunctionBuilder().WithFunc(func() {}).Export("stop_melody").
+		NewFunctionBuilder().WithFunc(func(float64, uint32, uint32) uint32 { return 0 }).Export("f64_to_text").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32) uint64 { return 0 }).Export("ask").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32, uint32, uint32) uint64 { return 0 }).Export("load_file").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32, uint64, uint32) {}).Export("save_file").
+		NewFunctionBuilder().WithFunc(func() uint32 { return 0 }).Export("sys_args").
+		NewFunctionBuilder().WithFunc(func() uint32 { return 0 }).Export("sys_env").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32) {}).Export("sys_run").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32) {}).Export("sys_remove").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32, uint32) {}).Export("sys_stat").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32) uint32 { return 0 }).Export("sys_list").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32) {}).Export("sys_mkdir").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32, uint32, uint32) {}).Export("sys_move").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32, uint32, uint32) {}).Export("sys_copy").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32, uint32, uint32) {}).Export("sys_append").
+		NewFunctionBuilder().WithFunc(func() uint64 { return 0 }).Export("sys_cwd").
+		NewFunctionBuilder().WithFunc(func(float64) {}).Export("sys_sleep").
+		NewFunctionBuilder().WithFunc(func(float64) {}).Export("sys_exit_code").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32) {}).Export("sys_exit_msg").
+		NewFunctionBuilder().WithFunc(func() int64 { return 0 }).Export("sys_now").
+		NewFunctionBuilder().WithFunc(func() float64 { return 0 }).Export("sys_clock").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32, uint32, uint32, uint32) {}).Export("step_begin").
+		NewFunctionBuilder().WithFunc(func() {}).Export("step_end").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32, uint32, uint32, uint32, uint32, uint32) {}).Export("step_fail").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32, uint32, uint32, uint32, uint32, uint32) {}).Export("grid_proj_dispatch").
+		Instantiate(ctx); hostErr != nil {
+		t.Fatalf("instantiate env: %v", hostErr)
+	}
+	modInst, err := rt.Instantiate(ctx, wasmBytes)
+	if err != nil {
+		t.Fatalf("Instantiate: %v", err)
+	}
+	if _, callErr := modInst.ExportedFunction("ease_init").Call(ctx); callErr != nil {
+		t.Fatalf("ease_init: %v", callErr)
+	}
+	wasmGLB, err := os.ReadFile(wasmPath)
+	if err != nil {
+		t.Fatalf("read WASM GLB: %v", err)
+	}
+	if !bytes.Equal(goGLB, wasmGLB) {
+		t.Fatalf("Go vs WASM GLB mismatch: go=%d wasm=%d", len(goGLB), len(wasmGLB))
+	}
+}

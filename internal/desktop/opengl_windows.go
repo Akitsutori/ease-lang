@@ -469,7 +469,7 @@ type glWorldUniforms struct {
 	tex, hasTex                                    uintptr
 	roughMap, hasRoughMap                          uintptr
 	metalMap, hasMetalMap                          uintptr
-	normalMap, hasNormalMap                        uintptr
+	normalMap, hasNormalMap, uvScale               uintptr
 	objPos, objRot, objScale                       uintptr
 	camPos, yaw, pitch, roll, scale, near, far     uintptr
 	baseColor, emissive, glow, roughness           uintptr
@@ -674,6 +674,7 @@ func (g *GLRenderer) initWorld3DPipeline() {
 		hasMetalMap:  u("uHasMetalMap"),
 		normalMap:    u("uNormalMap"),
 		hasNormalMap: u("uHasNormalMap"),
+		uvScale:      u("uUVScale"),
 		objPos:       u("uObjPos"),
 		objRot:       u("uObjRot"),
 		objScale:     u("uObjScale"),
@@ -819,6 +820,11 @@ func (g *GLRenderer) drawWorldProp(prop Prop3D) {
 		isT = 1
 	}
 	_, _, _ = syscall.SyscallN(g.p.glUniform1i, g.worldU.isTorus, isT)
+	ux, uy := float32(prop.Material.UVScale.X), float32(prop.Material.UVScale.Y)
+	if ux == 0 && uy == 0 {
+		ux, uy = 1, 1
+	}
+	g.p.uniform2f(g.worldU.uvScale, ux, uy)
 	g.bindMaterialTextures(prop.Material)
 	_, _, _ = syscall.SyscallN(g.p.glBindVertexArray, uintptr(pm.vao))
 	_, _, _ = syscall.SyscallN(g.p.glDrawArrays, glTriangles, 0, uintptr(pm.count))
@@ -839,7 +845,7 @@ func (g *GLRenderer) RenderWorld(w *World3D) {
 	scaleY := float32(1.0 / tanHalf)
 	scaleX := scaleY * (float32(g.height) / float32(max(1, g.width)))
 
-	lightVP := BuildLightVPMatrix(w.Sun.Dir, w.Cam.Pos)
+	lightVP := BuildAutoFitLightVPMatrix(w.Sun.Dir, w.Cam.Pos, w.Props)
 	hasShadow := g.renderShadowPass(w, &lightVP)
 	useHDR := g.ensureHDRFBOs()
 	if useHDR {

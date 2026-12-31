@@ -23,7 +23,7 @@ const (
 	glTexture1         = 0x84C1
 	glTexture2         = 0x84C2
 	glFramebufferOK    = 0x8CD5
-	shadowMapSize      = 1024
+	shadowMapSize      = 2048
 
 	wULightVP = iota
 	wUShadowMap
@@ -36,6 +36,7 @@ const (
 	wUHasMetalMap
 	wUNormalMap
 	wUHasNormalMap
+	wUUVScale
 	wUObjPos
 	wUObjRot
 	wUObjScale
@@ -100,25 +101,25 @@ const (
 		"vW=wp;vN=wn;vU=aU;vZ=depth;vL=uLightVP*vec4(wp,1);gl_Position=vec4((x1*uRoll.x+y2*uRoll.y)*uScale.x,(-x1*uRoll.y+y2*uRoll.x)*uScale.y,((uFar+uNear)*depth-2*uFar*uNear)/(uFar-uNear),depth);}"
 
 	hostWorld3DFS = "#version 330 core\nin vec3 vW,vN;in vec2 vU;in float vZ;in vec4 vL;" +
-		"uniform sampler2D uShadowMap,uTex,uRoughMap,uMetalMap,uNormalMap;uniform int uHasShadow,uHasTex,uHasRoughMap,uHasMetalMap,uHasNormalMap;" +
+		"uniform sampler2D uShadowMap,uTex,uRoughMap,uMetalMap,uNormalMap;uniform int uHasShadow,uHasTex,uHasRoughMap,uHasMetalMap,uHasNormalMap;uniform vec2 uUVScale;" +
 		"uniform vec3 uCamPos,uBaseColor,uEmissive,uSunDir,uSunColor,uSkyColor,uHorizonColor;" +
 		"uniform float uGlow,uRoughness,uMetalness,uOpacity,uSunIntensity,uAmbient,uFog,uExposure;" +
 		"uniform int uPattern,uAdditive,uTonemap,uLightCount;uniform vec4 uLightPosI[16];uniform vec3 uLightCol[16];out vec4 frag;" +
 		"float h2(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}" +
 		"float csh(float n){if(uHasShadow==0)return 1;vec3 p=(vL.xyz/max(vL.w,1e-4))*.5+.5;if(p.z>1||p.x<0||p.x>1||p.y<0||p.y>1)return 1;" +
 		"float b=max(.004*(1-n),.0012);vec2 t=1/vec2(textureSize(uShadowMap,0));float s=0;for(int x=-1;x<=1;x++)for(int y=-1;y<=1;y++)s+=p.z-b<=texture(uShadowMap,p.xy+vec2(x,y)*t).r?1:0;return s/9;}" +
-		"void main(){vec3 a=uBaseColor,em=uEmissive*uGlow;if(uHasTex!=0)a*=texture(uTex,vU).rgb;" +
+		"void main(){vec2 uv=vU*((uUVScale.x==0&&uUVScale.y==0)?vec2(1):uUVScale);vec3 a=uBaseColor,em=uEmissive*uGlow;if(uHasTex!=0)a*=texture(uTex,uv).rgb;" +
 		"if(uPattern==1){vec2 g=abs(fract(vW.xz*.5-.5)-.5);float d=min(g.x,g.y),fw=max(fwidth(d),.002);em=uEmissive*uGlow*(1-smoothstep(.012-fw,.012+fw,d));}" +
 		"else if(uPattern==2)a*=mix(.62,1.18,mod(floor(vW.x*1.5)+floor(vW.z*1.5),2));" +
 		"else if(uPattern==3)a*=mix(.82,1.18,h2(floor(vU*24+vW.xz*2)));" +
 		"else if(uPattern==4){float bd=min(min(vU.x,1-vU.x),min(vU.y,1-vU.y)),fw=max(fwidth(bd),.0015),e=1-smoothstep(.018-fw,.018+fw,bd);a=mix(a,uEmissive,e*.35);em=uEmissive*max(uGlow,1.2)*e;}" +
 		"vec3 N=normalize(vN);" +
-		"if(uHasNormalMap!=0){vec3 mN=texture(uNormalMap,vU).xyz*2-1,dp1=dFdx(vW),dp2=dFdy(vW);vec2 d1=dFdx(vU),d2=dFdy(vU);" +
+		"if(uHasNormalMap!=0){vec3 mN=texture(uNormalMap,uv).xyz*2-1,dp1=dFdx(vW),dp2=dFdy(vW);vec2 d1=dFdx(uv),d2=dFdy(uv);" +
 		"vec3 T=cross(dp2,N)*d1.x+cross(N,dp1)*d2.x,B=cross(dp2,N)*d1.y+cross(N,dp1)*d2.y;float mTB=max(dot(T,T),dot(B,B));" +
 		"if(mTB>1e-8){float iv=inversesqrt(mTB);N=normalize(mat3(T*iv,B*iv,N)*mN);}}" +
 		"vec3 V=normalize(uCamPos-vW);" +
 		"if(uAdditive!=0){frag=vec4((uBaseColor+uEmissive*max(uGlow,1))*exp(-max(vZ,0)*max(uFog,0)),clamp(uOpacity,0,1)*pow(abs(dot(N,V)),1.5));return;}" +
-		"float r=clamp(uHasRoughMap!=0?texture(uRoughMap,vU).g:uRoughness,.05,1),m=clamp(uHasMetalMap!=0?texture(uMetalMap,vU).b:uMetalness,0,1),sh=mix(128,4,r*r);" +
+		"float r=clamp(uHasRoughMap!=0?texture(uRoughMap,uv).g:uRoughness,.05,1),m=clamp(uHasMetalMap!=0?texture(uMetalMap,uv).b:uMetalness,0,1),sh=mix(128,4,r*r);" +
 		"vec3 F0=mix(vec3(.04),a,m),da=a*(1-m),lit=da*mix(uHorizonColor,uSkyColor,.5*N.y+.5)*uAmbient*2;" +
 		"vec3 L=normalize(-uSunDir),H=normalize(L+V);float ndl=max(dot(N,L),0);" +
 		"lit+=(da*ndl+F0*pow(max(dot(N,H),0),sh)*(.25+.75*(1-r)))*uSunColor*uSunIntensity*csh(ndl);" +
@@ -129,7 +130,7 @@ const (
 
 var hostWorldUniformNames = [wUCount]string{
 	"uLightVP", "uShadowMap", "uHasShadow", "uTex", "uHasTex",
-	"uRoughMap", "uHasRoughMap", "uMetalMap", "uHasMetalMap", "uNormalMap", "uHasNormalMap",
+	"uRoughMap", "uHasRoughMap", "uMetalMap", "uHasMetalMap", "uNormalMap", "uHasNormalMap", "uUVScale",
 	"uObjPos", "uObjRot", "uObjScale", "uCamPos", "uYaw", "uPitch", "uRoll", "uScale", "uNear", "uFar",
 	"uBaseColor", "uEmissive", "uGlow", "uRoughness", "uMetalness", "uOpacity", "uPattern", "uAdditive", "uIsTorus",
 	"uSunDir", "uSunColor", "uSunIntensity", "uSkyColor", "uHorizonColor", "uAmbient", "uFog",
@@ -227,13 +228,43 @@ func hostBuildUnitCapsule(segs, hemiRings int) []float32 {
 	return v
 }
 
-func hostLightVP(sd, cp [3]float64) [16]float32 {
+func hostAutoFitLightVP(sd, cp [3]float64, props []hostPropEntry) [16]float32 {
+	var mn, mx [3]float64
+	hasOp := false
+	for _, p := range props {
+		if p.blend != 0 || p.opacity < 0.999 || p.kind == 0 {
+			continue
+		}
+		rad := math.Max(math.Abs(p.size.X)*math.Abs(p.scale.X), math.Max(math.Abs(p.size.Y)*math.Abs(p.scale.Y), math.Abs(p.size.Z)*math.Abs(p.scale.Z)))
+		for _, pt := range p.profile {
+			rad = math.Max(rad, math.Max(math.Abs(pt.X), math.Abs(pt.Y))*math.Max(math.Abs(p.scale.X), math.Abs(p.scale.Y)))
+		}
+		if rad < 0.1 {
+			rad = 0.5
+		}
+		c := [3]float64{p.pos.X, p.pos.Y, p.pos.Z}
+		for k := range 3 {
+			if !hasOp {
+				mn[k], mx[k] = c[k]-rad, c[k]+rad
+			} else {
+				mn[k], mx[k] = math.Min(mn[k], c[k]-rad), math.Max(mx[k], c[k]+rad)
+			}
+		}
+		hasOp = true
+	}
+	tgt, half, near, far := [3]float64{cp[0], 0, cp[2]}, 22.0, 1.0, 65.0
+	if hasOp {
+		tgt = [3]float64{0.5 * (mn[0] + mx[0]), 0.5 * (mn[1] + mx[1]), 0.5 * (mn[2] + mx[2])}
+		rad := math.Max(2.0, math.Min(28.0, 0.5*math.Sqrt((mx[0]-mn[0])*(mx[0]-mn[0])+(mx[1]-mn[1])*(mx[1]-mn[1])+(mx[2]-mn[2])*(mx[2]-mn[2]))))
+		half, near, far = rad*1.1, 0.5, rad*5.0
+	}
 	ln := math.Sqrt(sd[0]*sd[0] + sd[1]*sd[1] + sd[2]*sd[2])
 	f := [3]float64{-0.45, -0.8, -0.35}
 	if ln > 1e-6 {
 		f = [3]float64{sd[0] / ln, sd[1] / ln, sd[2] / ln}
 	}
-	eye := [3]float64{cp[0] - f[0]*25, -f[1] * 25, cp[2] - f[2]*25}
+	dist := 0.5 * (near + far)
+	eye := [3]float64{tgt[0] - f[0]*dist, tgt[1] - f[1]*dist, tgt[2] - f[2]*dist}
 	z := [3]float64{-f[0], -f[1], -f[2]}
 	up := [3]float64{0, 1, 0}
 	if math.Abs(f[1]) > 0.99 {
@@ -243,14 +274,14 @@ func hostLightVP(sd, cp [3]float64) [16]float32 {
 	rl := math.Sqrt(r[0]*r[0] + r[1]*r[1] + r[2]*r[2])
 	r = [3]float64{r[0] / rl, r[1] / rl, r[2] / rl}
 	u := [3]float64{z[1]*r[2] - z[2]*r[1], z[2]*r[0] - z[0]*r[2], z[0]*r[1] - z[1]*r[0]}
-	ih, inf := 1.0/22.0, 1.0/64.0
+	ih, inf := 1.0/half, 1.0/(far-near)
 	dot := func(a, b [3]float64) float64 { return a[0]*b[0] + a[1]*b[1] + a[2]*b[2] }
 	tx, ty, tz := -dot(r, eye), -dot(u, eye), -dot(z, eye)
 	return [16]float32{
 		float32(r[0] * ih), float32(u[0] * ih), float32(-2 * z[0] * inf), 0,
 		float32(r[1] * ih), float32(u[1] * ih), float32(-2 * z[1] * inf), 0,
 		float32(r[2] * ih), float32(u[2] * ih), float32(-2 * z[2] * inf), 0,
-		float32(tx * ih), float32(ty * ih), float32(-(2*tz + 66) * inf), 1,
+		float32(tx * ih), float32(ty * ih), float32(-(2*tz + near + far) * inf), 1,
 	}
 }
 
@@ -454,10 +485,11 @@ type hostPropEntry struct {
 	roughMap  uint32
 	metalMap  uint32
 	normalMap uint32
+	uvScale   desktop.Vec2
 }
 
 func readHostPropEntry(buf []byte, off *int) (hostPropEntry, bool) {
-	if *off+136 > len(buf) {
+	if *off+144 > len(buf) {
 		return hostPropEntry{}, false
 	}
 	p := hostPropEntry{
@@ -474,10 +506,11 @@ func readHostPropEntry(buf []byte, off *int) (hostPropEntry, bool) {
 		roughMap:  readU32LE(buf, *off+124),
 		metalMap:  readU32LE(buf, *off+128),
 		normalMap: readU32LE(buf, *off+132),
+		uvScale:   desktop.Vec2{X: readF32LE(buf, *off+136), Y: readF32LE(buf, *off+140)},
 	}
 	profLen := int(readU32LE(buf, *off+116))
 	holeCount := int(readU32LE(buf, *off+120))
-	*off += 136
+	*off += 144
 	if profLen < 0 || holeCount < 0 || *off+profLen*8 > len(buf) {
 		return hostPropEntry{}, false
 	}
@@ -645,6 +678,11 @@ func (g *glRenderer) drawWorldPropBuf(buf []byte, p hostPropEntry, readStr func(
 		isT = 1
 	}
 	_, _, _ = syscall.SyscallN(g.p.glUniform1i, g.worldU[wUIsTorus], isT)
+	ux, uy := float32(p.uvScale.X), float32(p.uvScale.Y)
+	if ux == 0 && uy == 0 {
+		ux, uy = 1, 1
+	}
+	g.p.uniform2f(g.worldU[wUUVScale], ux, uy)
 	g.bindHostMaterialTextures(buf, p)
 	_, _, _ = syscall.SyscallN(g.p.glBindVertexArray, uintptr(pm.vao))
 	_, _, _ = syscall.SyscallN(g.p.glDrawArrays, glTriangles, 0, uintptr(pm.count))
@@ -761,7 +799,7 @@ func (g *glRenderer) RenderWorld(buf []byte, readStr func(ptr, length uint32) st
 	if len(buf) < off+lightCount*24 || len(props) == 0 {
 		return
 	}
-	lvp := hostLightVP([3]float64{readF32LE(buf, 28), readF32LE(buf, 32), readF32LE(buf, 36)}, [3]float64{readF32LE(buf, 0), readF32LE(buf, 4), readF32LE(buf, 8)})
+	lvp := hostAutoFitLightVP([3]float64{readF32LE(buf, 28), readF32LE(buf, 32), readF32LE(buf, 36)}, [3]float64{readF32LE(buf, 0), readF32LE(buf, 4), readF32LE(buf, 8)}, props)
 	hasSh := g.renderShadowPassBuf(buf, props, &lvp)
 	useHDR := g.ensureHDRFBOs()
 	hor := resolveColor(readStr(readU32LE(buf, 64), readU32LE(buf, 68)))

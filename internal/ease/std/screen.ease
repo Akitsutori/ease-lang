@@ -182,6 +182,8 @@ def Material3D
     metalness_map = 0
     # Optional texture handle for tangent-space normal map (generate from heights via screen:normals).
     normal_map    = 0
+    # Optional UV tiling multiplier (default (1, 1); emits KHR_texture_transform in .glb when != (1, 1)).
+    uv_scale      = Point2D with x = 1, y = 1
 end
 
 def Prop3D
