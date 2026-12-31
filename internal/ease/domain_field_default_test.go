@@ -43,6 +43,7 @@ func runEaseWasmStdoutForTest(t *testing.T, src string) string {
 		NewFunctionBuilder().WithFunc(func(uint32, uint32) {}).Export("draw_shape").
 		NewFunctionBuilder().WithFunc(func(uint32, uint32, uint32) {}).Export("blit_grid").
 		NewFunctionBuilder().WithFunc(func(uint32, uint32, uint32) uint32 { return 1 }).Export("upload_texture").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32, uint32) uint32 { return 1 }).Export("upload_rgba").
 		NewFunctionBuilder().WithFunc(func(uint32, uint32) uint32 { return 1 }).Export("upload_image_bytes").
 		NewFunctionBuilder().WithFunc(func(uint32, uint32) {}).Export("render_world").
 		NewFunctionBuilder().WithFunc(func(uint32) uint32 { return 0 }).Export("poll_event").

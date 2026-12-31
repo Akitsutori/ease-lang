@@ -14,6 +14,17 @@ def ShadowMode   = "soft" | "none"
 def ToneMode     = "aces" | "neutral"
 def FontFamily   = "mono" | "sans" | "serif"
 
+# Valid 8-bit color channel intensity (0..255).
+def Channel = number >= 0 and <= 255
+
+# RGBA color with 0..255 channel bounds and opaque alpha default (255).
+def Color
+    r = Channel with 0
+    g = Channel with 0
+    b = Channel with 0
+    a = Channel with 255
+end
+
 def Point2D
     x = 0
     y = 0
@@ -206,7 +217,7 @@ to blit target pixels
     screen_blit target pixels
 end
 
-# Uploads a grid of packed RGB colors or a PNG/JPEG byte sequence as a reusable GPU texture and returns a 1-based handle.
+# Uploads a `grid of Color`, a `grid of number` (packed RGB), or a PNG/JPEG byte sequence as a reusable GPU texture and returns a 1-based handle.
 to texture target source returns number
     -> screen_texture target source
 end

@@ -915,6 +915,38 @@ const wasmHostJS = `(function () {
       }
       return handle;
     },
+    upload_rgba(dataPtr, width, height) {
+      if (!wasmMemory || width <= 0 || height <= 0) return 0;
+      const total = width * height * 4;
+      const rgba = new Uint8Array(wasmMemory.buffer, dataPtr >>> 0, total).slice();
+      nextUserTexHandle += 1;
+      const handle = nextUserTexHandle;
+      if (typeof document !== "undefined") {
+        const oc = document.createElement("canvas");
+        oc.width = width; oc.height = height;
+        const octx = oc.getContext("2d");
+        if (octx) {
+          const img = octx.createImageData(width, height);
+          img.data.set(rgba);
+          octx.putImageData(img, 0, 0);
+          userTexImages.set(handle, { w: width, h: height, src: oc });
+        }
+      }
+      if (gl) {
+        const tex = gl.createTexture();
+        if (tex) {
+          gl.bindTexture(gl.TEXTURE_2D, tex);
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, rgba);
+          gl.generateMipmap(gl.TEXTURE_2D);
+          userTextures.set(handle, tex);
+        }
+      }
+      return handle;
+    },
     upload_image_bytes(dataPtr, count) {
       if (!wasmMemory || count <= 0) return 0;
       const f64 = new Float64Array(wasmMemory.buffer, dataPtr >>> 0, count);

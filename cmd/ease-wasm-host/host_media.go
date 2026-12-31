@@ -136,6 +136,29 @@ func (s *hostState) hostUploadTexture(_ context.Context, mod api.Module, dataPtr
 	return s.canvas.UploadGridTexture(raw, w, h)
 }
 
+func (s *hostState) hostUploadRGBA(_ context.Context, mod api.Module, dataPtr, width, height uint32) uint32 {
+	mem := mod.Memory()
+	if mem == nil || width == 0 || height == 0 {
+		return 0
+	}
+	w, h := int(width), int(height)
+	if w > maxCanvasPixels/h {
+		return 0
+	}
+	raw, ok := mem.Read(dataPtr, uint32(w*h*4))
+	if !ok {
+		return 0
+	}
+	rgba := make([]byte, w*h*4)
+	copy(rgba, raw)
+	if gpu, ok := s.host.(gpuTextureRGBAHost); ok {
+		if id := gpu.GPUUploadTextureRGBA(rgba, w, h); id > 0 {
+			return id
+		}
+	}
+	return s.canvas.UploadTextureRGBA(rgba, w, h)
+}
+
 func (s *hostState) hostUploadImageBytes(_ context.Context, mod api.Module, dataPtr, count uint32) uint32 {
 	mem := mod.Memory()
 	if mem == nil || count == 0 {

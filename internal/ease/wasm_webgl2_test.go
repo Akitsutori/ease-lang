@@ -25,6 +25,7 @@ const requiredTokens = [
   "webgl2",
   "blit_grid",
   "upload_texture",
+  "upload_rgba",
   "upload_image_bytes",
   "render_world",
   "unpackBlitRGB",

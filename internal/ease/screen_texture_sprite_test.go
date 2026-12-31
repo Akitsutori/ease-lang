@@ -187,6 +187,7 @@ main
 	}).Export("draw_shape").
 		NewFunctionBuilder().WithFunc(func(uint32, uint32, uint32) {}).Export("blit_grid").
 		NewFunctionBuilder().WithFunc(func(uint32, uint32, uint32) uint32 { return 0 }).Export("upload_texture").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32, uint32) uint32 { return 0 }).Export("upload_rgba").
 		NewFunctionBuilder().WithFunc(func(_ context.Context, m api.Module, dataPtr, count uint32) uint32 {
 		rawF64, ok := m.Memory().Read(dataPtr, count*8)
 		if !ok {
@@ -229,5 +230,153 @@ main
 	}
 	if gotSprite.Texture != 1 || gotSprite.Frame != 2 || gotSprite.Frames != 2 || !gotSprite.Add || gotSprite.X != 4 || gotSprite.Y != 8 || gotSprite.Width != 16 || gotSprite.Height != 24 || math.Abs(float64(gotSprite.Alpha-0.5)) > 1e-4 {
 		t.Fatalf("unexpected decoded Sprite wire payload: %+v", gotSprite)
+	}
+}
+
+func TestScreenColorGridTextureGoAndWasmParity(t *testing.T) {
+	t.Setenv("EASE_STD", "")
+	src := `import screen
+
+to make_tex returns grid of screen.Color
+    g = grid 2 2 of screen.Color
+    g = update g 1 1 (screen.Color with r = 200, g = 100, b = 50)
+    g = update g 2 1 (screen.Color with r = 10, g = 20, b = 30, a = 128)
+    g = update g 1 2 (screen.Color with r = 255, g = 255, b = 255, a = 0)
+    g = update g 2 2 (screen.Color with r = 40, g = 80, b = 120, a = 200)
+    -> g
+end
+
+to main
+    win = screen.Screen with width = 64, height = 64, title = "color_tex", fps = 60
+    tex = screen:texture win (make_tex)
+    sp = screen.Sprite with x = 0, y = 0, width = 16, height = 16, texture = tex
+    screen:clear win "#000000"
+    screen:draw win sp
+    st = screen:show win
+    say "{st.status}"
+end
+
+main
+`
+	// 1. Verify Go unpackGridRGBA directly
+	prog, err := ParseProgram(src)
+	if err != nil {
+		t.Fatalf("ParseProgram failed: %v", err)
+	}
+	ev := NewEvaluator(src, prog, &bytes.Buffer{})
+	if regErr := ev.RegisterDeclarations(prog); regErr != nil {
+		t.Fatalf("RegisterDeclarations failed: %v", regErr)
+	}
+	if _, ok := ev.global.LookupFunc("make_tex"); !ok {
+		t.Fatal("missing make_tex")
+	}
+	gvVal, err := ev.callFunction("make_tex", nil, 0, 0)
+	if err != nil {
+		t.Fatalf("make_tex failed: %v", err)
+	}
+	gv, ok := gvVal.(*GridValue)
+	if !ok {
+		t.Fatalf("expected *GridValue, got %T", gvVal)
+	}
+	w, h, goRGBA := unpackGridRGBA(gv)
+	wantRGBA := []byte{
+		200, 100, 50, 255,
+		10, 20, 30, 128,
+		255, 255, 255, 0,
+		40, 80, 120, 200,
+	}
+	if w != 2 || h != 2 || !bytes.Equal(goRGBA, wantRGBA) {
+		t.Fatalf("Go unpackGridRGBA mismatch: (%d,%d) %v != %v", w, h, goRGBA, wantRGBA)
+	}
+
+	// 2. Verify WASM upload_rgba receives exact same RGBA8 bytes
+	wasmBytes, err := CompileProgramToWasmForHost(src, "")
+	if err != nil {
+		t.Fatalf("CompileProgramToWasmForHost failed: %v", err)
+	}
+	ctx := context.Background()
+	rt := wazero.NewRuntime(ctx)
+	defer func() { _ = rt.Close(ctx) }()
+
+	var wasmRGBA []byte
+	var wasmW, wasmH uint32
+	_, err = rt.NewHostModuleBuilder("env").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32) {}).Export("log").
+		NewFunctionBuilder().WithFunc(func(_ context.Context, m api.Module, p, l uint32) {
+		b, _ := m.Memory().Read(p, l)
+		t.Fatalf("wasm panic: %s", string(b))
+	}).Export("panic").
+		NewFunctionBuilder().WithFunc(func(float64, float64, uint32, uint32, float64, uint32) {}).Export("open_screen").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32) {}).Export("clear_screen").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32) {}).Export("draw_shape").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32, uint32) {}).Export("blit_grid").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32, uint32) uint32 { return 0 }).Export("upload_texture").
+		NewFunctionBuilder().WithFunc(func(_ context.Context, m api.Module, dataPtr, width, height uint32) uint32 {
+		wasmW, wasmH = width, height
+		b, ok := m.Memory().Read(dataPtr, width*height*4)
+		if !ok {
+			return 0
+		}
+		wasmRGBA = append([]byte(nil), b...)
+		return 1
+	}).Export("upload_rgba").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32) uint32 { return 0 }).Export("upload_image_bytes").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32) {}).Export("render_world").
+		NewFunctionBuilder().WithFunc(func(uint32) uint32 { return 0 }).Export("poll_event").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32) uint32 { return 0 }).Export("poll_keys").
+		NewFunctionBuilder().WithFunc(func(lo, _ int64) int64 { return lo }).Export("random_int").
+		NewFunctionBuilder().WithFunc(func(uint32, float64, uint32, uint32, float64, uint32) {}).Export("play_melody").
+		NewFunctionBuilder().WithFunc(func() {}).Export("stop_melody").
+		NewFunctionBuilder().WithFunc(func(float64, uint32, uint32) uint32 { return 0 }).Export("f64_to_text").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32) uint64 { return 0 }).Export("ask").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32, uint32, uint32) uint64 { return 0 }).Export("load_file").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32, uint64, uint32) {}).Export("save_file").
+		NewFunctionBuilder().WithFunc(func() uint32 { return 0 }).Export("sys_args").
+		NewFunctionBuilder().WithFunc(func() uint32 { return 0 }).Export("sys_env").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32) {}).Export("sys_run").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32) {}).Export("sys_remove").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32, uint32) {}).Export("sys_stat").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32) uint32 { return 0 }).Export("sys_list").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32) {}).Export("sys_mkdir").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32, uint32, uint32) {}).Export("sys_move").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32, uint32, uint32) {}).Export("sys_copy").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32, uint32, uint32) {}).Export("sys_append").
+		NewFunctionBuilder().WithFunc(func() uint64 { return 0 }).Export("sys_cwd").
+		NewFunctionBuilder().WithFunc(func(float64) {}).Export("sys_sleep").
+		NewFunctionBuilder().WithFunc(func(float64) {}).Export("sys_exit_code").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32) {}).Export("sys_exit_msg").
+		NewFunctionBuilder().WithFunc(func() int64 { return 0 }).Export("sys_now").
+		NewFunctionBuilder().WithFunc(func() float64 { return 0 }).Export("sys_clock").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32, uint32, uint32, uint32) {}).Export("step_begin").
+		NewFunctionBuilder().WithFunc(func() {}).Export("step_end").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32, uint32, uint32, uint32, uint32, uint32) {}).Export("step_fail").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32, uint32, uint32, uint32, uint32, uint32) {}).Export("grid_proj_dispatch").
+		Instantiate(ctx)
+	if err != nil {
+		t.Fatalf("instantiate env failed: %v", err)
+	}
+	mod, err := rt.Instantiate(ctx, wasmBytes)
+	if err != nil {
+		t.Fatalf("instantiate wasm failed: %v", err)
+	}
+	if _, err := mod.ExportedFunction("ease_init").Call(ctx); err != nil {
+		t.Fatalf("ease_init failed: %v", err)
+	}
+	if wasmW != 2 || wasmH != 2 || !bytes.Equal(wasmRGBA, wantRGBA) {
+		t.Fatalf("WASM upload_rgba mismatch: (%d,%d) %v != %v", wasmW, wasmH, wasmRGBA, wantRGBA)
+	}
+}
+
+func TestScreenColorChannelDomainNegative(t *testing.T) {
+	t.Setenv("EASE_STD", "")
+	src := `import screen
+to main
+    c = screen.Color with r = 300
+    say "{c.r}"
+end
+main
+`
+	if _, err := ParseProgram(src); err == nil || !strings.Contains(err.Error(), "Channel") {
+		t.Fatalf("expected Channel domain TypeError for r = 300, got %v", err)
 	}
 }

@@ -250,6 +250,10 @@ const maxSteps = parseInt(process.argv[4], 10);
         draws.push({ uploadTexture: true, w, h });
         return 1;
       },
+      upload_rgba(dataPtr, w, h) {
+        draws.push({ uploadRGBA: true, w, h });
+        return 1;
+      },
       upload_image_bytes(dataPtr, count) {
         draws.push({ uploadImageBytes: true, count });
         return 1;

@@ -557,6 +557,23 @@ func TestDesktopLiveGPUTextureAndMultiFont(t *testing.T) {
 		t.Fatalf("expected green-textured cube pixel at center, got %v", px)
 	}
 
+	// 1b. Semi-transparent RGBA texture (a=128) rendered as a Sprite over black
+	semiRGBA := []byte{
+		255, 0, 0, 128, 255, 0, 0, 128,
+		255, 0, 0, 128, 255, 0, 0, 128,
+	}
+	g.UploadTexture(2, semiRGBA, 2, 2)
+	g.Clear(RGBA{0, 0, 0, 255})
+	g.SetSprites([]SpriteQuad{{X: 32, Y: 32, Width: 64, Height: 64, Texture: 2, Frame: 1, Frames: 1, Alpha: 1.0}})
+	g.FlushAndSwap()
+	spx, sErr := g.ReadPixelsRGBA(64, 64, 1, 1)
+	if sErr != 0 {
+		t.Fatalf("glGetError after semi-transparent sprite render: %#x", sErr)
+	}
+	if spx[0] < 90 || spx[0] > 170 || spx[1] > 10 || spx[2] > 10 {
+		t.Fatalf("expected ~50%% blended red sprite pixel (90..170, <=10, <=10), got %v", spx)
+	}
+
 	// 2. Multi-font labels: mono, sans, serif
 	for _, fam := range []uint8{FontMono, FontSans, FontSerif} {
 		g.Clear(RGBA{0, 0, 0, 255})

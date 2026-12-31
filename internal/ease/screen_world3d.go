@@ -13,6 +13,21 @@ type screenTextureUpload struct {
 	Pixels []byte
 }
 
+func clampByte(v Value, fallback byte) byte {
+	fv, ok := v.(float64)
+	if !ok || math.IsNaN(fv) || math.IsInf(fv, 0) {
+		return fallback
+	}
+	iv := int(math.Round(fv))
+	if iv < 0 {
+		return 0
+	}
+	if iv > 255 {
+		return 255
+	}
+	return byte(iv)
+}
+
 func unpackGridRGBA(gv *GridValue) (int, int, []byte) {
 	w, h := gv.Width, gv.Height
 	pix := make([]byte, w*h*4)
@@ -20,6 +35,14 @@ func unpackGridRGBA(gv *GridValue) (int, int, []byte) {
 	for y := 1; y <= h; y++ {
 		for x := 1; x <= w; x++ {
 			v, _ := gv.At(x, y)
+			if rv, isRec := v.(*RecordValue); isRec && rv != nil {
+				pix[i] = clampByte(rv.Fields["r"], 0)
+				pix[i+1] = clampByte(rv.Fields["g"], 0)
+				pix[i+2] = clampByte(rv.Fields["b"], 0)
+				pix[i+3] = clampByte(rv.Fields["a"], 255)
+				i += 4
+				continue
+			}
 			rgb := 0
 			if fv, isNum := v.(float64); isNum && !math.IsNaN(fv) {
 				rgb = int(fv)

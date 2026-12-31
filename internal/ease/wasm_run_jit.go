@@ -218,6 +218,27 @@ func (s *wasmJITState) hostUploadTexture(_ context.Context, mod api.Module, data
 	return handle
 }
 
+func (s *wasmJITState) hostUploadRGBA(_ context.Context, mod api.Module, dataPtr, width, height uint32) uint32 {
+	if s.gl == nil || width == 0 || height == 0 {
+		return 0
+	}
+	mem := mod.Memory()
+	w, h := int(width), int(height)
+	if mem == nil || w > maxCanvasPixels/h {
+		return 0
+	}
+	raw, ok := mem.Read(dataPtr, uint32(w*h*4))
+	if !ok {
+		return 0
+	}
+	rgba := make([]byte, w*h*4)
+	copy(rgba, raw)
+	s.nextTexHandle++
+	handle := s.nextTexHandle
+	s.gl.UploadTexture(handle, rgba, w, h)
+	return handle
+}
+
 func (s *wasmJITState) hostUploadImageBytes(_ context.Context, mod api.Module, dataPtr, count uint32) uint32 {
 	if count == 0 {
 		return 0
@@ -679,6 +700,7 @@ func (s *wasmJITState) registerEnv(rt wazero.Runtime) error {
 		NewFunctionBuilder().WithFunc(s.hostDrawShape).Export("draw_shape").
 		NewFunctionBuilder().WithFunc(s.hostBlitGrid).Export("blit_grid").
 		NewFunctionBuilder().WithFunc(s.hostUploadTexture).Export("upload_texture").
+		NewFunctionBuilder().WithFunc(s.hostUploadRGBA).Export("upload_rgba").
 		NewFunctionBuilder().WithFunc(s.hostUploadImageBytes).Export("upload_image_bytes").
 		NewFunctionBuilder().WithFunc(s.hostRenderWorld).Export("render_world").
 		NewFunctionBuilder().WithFunc(s.hostPollEvent).Export("poll_event").

@@ -87,6 +87,7 @@ function makeEnv(state) {
       draw_shape() {},
       blit_grid() {},
       upload_texture() { return 1; },
+      upload_rgba() { return 1; },
       upload_image_bytes() { return 1; },
       render_world() {},
       poll_event() { return 0; },

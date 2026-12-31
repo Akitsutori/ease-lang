@@ -39,6 +39,19 @@ func (v *typeValidator) checkCallPermissions(ex *CallExpr) error {
 	if ex.Module != "" {
 		return nil
 	}
+	if ex.Callee == "screen_texture" && len(ex.Args) >= 2 {
+		argSt := v.inferExprTypeState(ex.Args[1])
+		if argSt.isGrid() && argSt.listElemType != "" && argSt.listElemType != "any" && argSt.listElemType != "number" && argSt.listElemType != "Color" && !strings.HasSuffix(argSt.listElemType, ".Color") {
+			return newError(
+				"TypeError",
+				ex.Line,
+				ex.Col,
+				v.source,
+				fmt.Sprintf("screen:texture grid must contain numbers or Color records, got grid of %s", argSt.listElemType),
+				"Use 'grid w h of screen.Color' or 'grid w h of number'.",
+			)
+		}
+	}
 	if !v.allowInternalBuiltins {
 		if publicAlt, isInternal := internalBuiltinHint(ex.Callee); isInternal {
 			return newError(
