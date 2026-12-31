@@ -246,7 +246,7 @@ end
 
 to shoot_targets targets st returns sequence of Target3D
     cp = cos_approx st.look.pitch
-    dir = pt ((sin_approx st.look.yaw) * cp) (sin_approx st.look.pitch) ((cos_approx st.look.yaw) * cp)
+    dir = pt (0 - (sin_approx st.look.yaw) * cp) (sin_approx st.look.pitch) (0 - (cos_approx st.look.yaw) * cp)
 
     best_idx = 0
     best_dist = 40
@@ -323,14 +323,14 @@ to step_player st frame returns ArenaState
     pitch = st.look.pitch
     roll = st.look.roll
     if st.last_mx >= 0
-        yaw = yaw + (frame.mouse_x - st.last_mx) * 0.0022
+        yaw = yaw - (frame.mouse_x - st.last_mx) * 0.0022
         pitch = pitch - (frame.mouse_y - st.last_my) * 0.0022
     end
 
-    fwd_x = sin_approx yaw
-    fwd_z = cos_approx yaw
+    fwd_x = 0 - sin_approx yaw
+    fwd_z = 0 - cos_approx yaw
     right_x = cos_approx yaw
-    right_z = 0 - fwd_x
+    right_z = 0 - sin_approx yaw
     spd = 0.075
 
     px = st.pos.x

@@ -317,8 +317,8 @@ to main
         end
 
         # Orbit camera around cabinet center (0, 0.80, 0)
-        cam_x = (0 - sin_approx orbit_yaw) * orbit_dist
-        cam_z = (0 - cos_approx orbit_yaw) * orbit_dist
+        cam_x = (sin_approx orbit_yaw) * orbit_dist
+        cam_z = (cos_approx orbit_yaw) * orbit_dist
         look_pitch = (0.80 - cam_h) / orbit_dist
         cam = screen.Camera3D with position = (pt cam_x cam_h cam_z), yaw = orbit_yaw, pitch = look_pitch, fov = 55
 
@@ -438,8 +438,8 @@ test "camera frames cabinet center and doors inside viewport"
     orbit_yaw = 0.42
     orbit_dist = 2.4
     cam_h = 1.15
-    cam_x = (0 - sin_approx orbit_yaw) * orbit_dist
-    cam_z = (0 - cos_approx orbit_yaw) * orbit_dist
+    cam_x = (sin_approx orbit_yaw) * orbit_dist
+    cam_z = (cos_approx orbit_yaw) * orbit_dist
     look_pitch = (0.80 - cam_h) / orbit_dist
     cam = screen.Camera3D with position = (pt cam_x cam_h cam_z), yaw = orbit_yaw, pitch = look_pitch, fov = 55
 

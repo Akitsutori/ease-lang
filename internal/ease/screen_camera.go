@@ -64,7 +64,7 @@ func camTrig(x float64, wantCos bool) float64 {
 func screenAimVec(yaw, pitch float64) (float64, float64, float64) {
 	sy, cy := camTrig(yaw, false), camTrig(yaw, true)
 	sp, cp := camTrig(pitch, false), camTrig(pitch, true)
-	return sy * cp, sp, cy * cp
+	return -sy * cp, sp, -cy * cp
 }
 
 func screenProjectXY(camPos [3]float64, yaw, pitch, roll, fov, w, h float64, p [3]float64) (float64, float64) {
@@ -80,18 +80,19 @@ func screenProjectXY(camPos [3]float64, yaw, pitch, roll, fov, w, h float64, p [
 	z1 := float64(dx*sy) + float64(dz*cy)
 	y1 := dy
 
-	y2 := float64(y1*cp) - float64(z1*sp)
-	z2 := float64(y1*sp) + float64(z1*cp)
+	y2 := float64(y1*cp) + float64(z1*sp)
+	z2 := -float64(y1*sp) + float64(z1*cp)
 
-	x3 := float64(x1*cr) - float64(y2*sr)
-	y3 := float64(x1*sr) + float64(y2*cr)
+	x3 := float64(x1*cr) + float64(y2*sr)
+	y3 := -float64(x1*sr) + float64(y2*cr)
 
-	if !(z2 > 0.15) {
+	depth := -z2
+	if !(depth > 0.15) {
 		return -10000, -10000
 	}
 	half := ((fov * math.Pi) / 180.0) * 0.5
 	focal := (h * 0.5) / (camTrig(half, false) / camTrig(half, true))
-	return w*0.5 + float64((x3/z2)*focal), h*0.5 - float64((y3/z2)*focal)
+	return w*0.5 + float64((x3/depth)*focal), h*0.5 - float64((y3/depth)*focal)
 }
 
 func readPoint3DArr(rec *RecordValue) [3]float64 {

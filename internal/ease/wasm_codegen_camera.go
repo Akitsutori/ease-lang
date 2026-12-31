@@ -55,9 +55,10 @@ func (wc *wasmCompiler) emitScreenAim(c *wasmCodeBuf, ex *CallExpr) error {
 	c.call(wc.rt.fnAlloc)
 	c.localSet(outPtr)
 
-	// x = sy * cp
+	// x = -sy * cp
 	c.localGet(outPtr)
 	c.localGet(sy)
+	c.op(opF64Neg)
 	c.localGet(cp)
 	c.op(opF64Mul)
 	c.memOp(opF64Store, 3, ptLay.byName["x"].offset)
@@ -67,9 +68,10 @@ func (wc *wasmCompiler) emitScreenAim(c *wasmCodeBuf, ex *CallExpr) error {
 	c.localGet(sp)
 	c.memOp(opF64Store, 3, ptLay.byName["y"].offset)
 
-	// z = cy * cp
+	// z = -cy * cp
 	c.localGet(outPtr)
 	c.localGet(cy)
+	c.op(opF64Neg)
 	c.localGet(cp)
 	c.op(opF64Mul)
 	c.memOp(opF64Store, 3, ptLay.byName["z"].offset)
@@ -214,7 +216,7 @@ func (wc *wasmCompiler) emitScreenProject(c *wasmCodeBuf, ex *CallExpr) error {
 	c.op(opF64Add)
 	c.localSet(z1)
 
-	// y2 = dy*cp - z1*sp; z2 = dy*sp + z1*cp
+	// y2 = dy*cp + z1*sp; z2 = -dy*sp + z1*cp
 	y2 := wc.allocLocal(wasmF64)
 	z2 := wc.allocLocal(wasmF64)
 	c.localGet(dy)
@@ -223,19 +225,19 @@ func (wc *wasmCompiler) emitScreenProject(c *wasmCodeBuf, ex *CallExpr) error {
 	c.localGet(z1)
 	c.localGet(sp)
 	c.op(opF64Mul)
-	c.op(opF64Sub)
+	c.op(opF64Add)
 	c.localSet(y2)
 
-	c.localGet(dy)
-	c.localGet(sp)
-	c.op(opF64Mul)
 	c.localGet(z1)
 	c.localGet(cp)
 	c.op(opF64Mul)
-	c.op(opF64Add)
+	c.localGet(dy)
+	c.localGet(sp)
+	c.op(opF64Mul)
+	c.op(opF64Sub)
 	c.localSet(z2)
 
-	// x3 = x1*cr - y2*sr; y3 = x1*sr + y2*cr
+	// x3 = x1*cr + y2*sr; y3 = -x1*sr + y2*cr
 	x3 := wc.allocLocal(wasmF64)
 	y3 := wc.allocLocal(wasmF64)
 	c.localGet(x1)
@@ -244,17 +246,23 @@ func (wc *wasmCompiler) emitScreenProject(c *wasmCodeBuf, ex *CallExpr) error {
 	c.localGet(y2)
 	c.localGet(sr)
 	c.op(opF64Mul)
-	c.op(opF64Sub)
+	c.op(opF64Add)
 	c.localSet(x3)
 
-	c.localGet(x1)
-	c.localGet(sr)
-	c.op(opF64Mul)
 	c.localGet(y2)
 	c.localGet(cr)
 	c.op(opF64Mul)
-	c.op(opF64Add)
+	c.localGet(x1)
+	c.localGet(sr)
+	c.op(opF64Mul)
+	c.op(opF64Sub)
 	c.localSet(y3)
+
+	// depth = -z2
+	depth := wc.allocLocal(wasmF64)
+	c.localGet(z2)
+	c.op(opF64Neg)
+	c.localSet(depth)
 
 	outPtr := wc.allocLocal(wasmI32)
 	c.i32Const(int32(pt2Lay.size))
@@ -264,7 +272,7 @@ func (wc *wasmCompiler) emitScreenProject(c *wasmCodeBuf, ex *CallExpr) error {
 	half := wc.allocLocal(wasmF64)
 	focal := wc.allocLocal(wasmF64)
 
-	c.localGet(z2)
+	c.localGet(depth)
 	c.f64Const(0.15)
 	c.op(opF64Gt)
 	c.ifOp(wasmBlockVoid)
@@ -292,26 +300,26 @@ func (wc *wasmCompiler) emitScreenProject(c *wasmCodeBuf, ex *CallExpr) error {
 	c.op(opF64Div)
 	c.localSet(focal)
 
-	// out.x = w*0.5 + (x3/z2)*focal
+	// out.x = w*0.5 + (x3/depth)*focal
 	c.localGet(outPtr)
 	c.localGet(w)
 	c.f64Const(0.5)
 	c.op(opF64Mul)
 	c.localGet(x3)
-	c.localGet(z2)
+	c.localGet(depth)
 	c.op(opF64Div)
 	c.localGet(focal)
 	c.op(opF64Mul)
 	c.op(opF64Add)
 	c.memOp(opF64Store, 3, pt2Lay.byName["x"].offset)
 
-	// out.y = h*0.5 - (y3/z2)*focal
+	// out.y = h*0.5 - (y3/depth)*focal
 	c.localGet(outPtr)
 	c.localGet(h)
 	c.f64Const(0.5)
 	c.op(opF64Mul)
 	c.localGet(y3)
-	c.localGet(z2)
+	c.localGet(depth)
 	c.op(opF64Div)
 	c.localGet(focal)
 	c.op(opF64Mul)

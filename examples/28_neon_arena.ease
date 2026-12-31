@@ -473,9 +473,9 @@ to fire_weapon state pillars returns ArenaState
     fwd = screen:aim cam
     right_cam = screen.Camera3D with yaw = state.yaw, pitch = 0, roll = 0, fov = 72
     flat_fwd = screen:aim right_cam
-    # Right vector perpendicular to flat forward (+Z left-handed camera)
-    rx = flat_fwd.z
-    rz = 0 - flat_fwd.x
+    # Right vector perpendicular to flat forward (-Z right-handed camera)
+    rx = 0 - flat_fwd.z
+    rz = flat_fwd.x
     muzzle = pt (state.pos.x + fwd.x * 0.7 + rx * 0.28) (state.pos.y + fwd.y * 0.7 - 0.18) (state.pos.z + fwd.z * 0.7 + rz * 0.28)
 
     hit = cast_hitscan state pillars
@@ -671,7 +671,7 @@ to step_arena state frame pillars returns ArenaState
     yaw = state.yaw
     pitch = state.pitch
     if state.last_mx >= 0
-        yaw = yaw + (frame.mouse_x - state.last_mx) * 0.0024
+        yaw = yaw - (frame.mouse_x - state.last_mx) * 0.0024
         pitch = clamp (pitch - (frame.mouse_y - state.last_my) * 0.0024) -1.35 1.35
     end
 
@@ -1000,8 +1000,8 @@ to build_world state pillars emblem_tex returns screen.World3D
     # Sleek first-person neon weapon viewmodel (angled slightly inward toward crosshair)
     fwd = screen:aim cam
     flat_fwd = screen:aim (screen.Camera3D with yaw = state.yaw, pitch = 0, roll = 0, fov = 72)
-    rx = flat_fwd.z
-    rz = 0 - flat_fwd.x
+    rx = 0 - flat_fwd.z
+    rz = flat_fwd.x
     kick = state.fire_pulse * 0.022
     gx = state.pos.x + fwd.x * (0.74 - kick) + rx * 0.29
     gy = state.pos.y + fwd.y * (0.74 - kick) - 0.22
@@ -1134,8 +1134,8 @@ to draw_hud win state
     screen:draw win (screen.Circle with x = rcx, y = rcy, size = rrad * 0.5, color = "#22d3ee", style = "outline", stroke = 1, alpha = 0.3)
     screen:draw win (screen.Circle with x = rcx, y = rcy, size = 4, color = "#4ade80", style = "solid", alpha = 0.95, blend = "add")
     flat_f = screen:aim (screen.Camera3D with yaw = state.yaw, pitch = 0, roll = 0, fov = 72)
-    flat_rx = flat_f.z
-    flat_rz = 0 - flat_f.x
+    flat_rx = 0 - flat_f.z
+    flat_rz = flat_f.x
     loop over state.bots
         if it.phase is not "down"
             dx = it.x - state.pos.x
@@ -1214,7 +1214,7 @@ test "Neon Arena 3D torus, edge crates, hitscan, tracer-on-miss, and collision"
     expect ring.size.y is 0.08
 
     # Hitscan hits a directly lined-up bot and transitions phase to "hit" then "down".
-    aimed_bot = Bot with id = 1, base_x = 0, base_z = 10, x = 0, y = EyeHeight, z = 10, hp = 100, max_hp = 100, phase = "hunting"
+    aimed_bot = Bot with id = 1, base_x = 0, base_z = -10, x = 0, y = EyeHeight, z = -10, hp = 100, max_hp = 100, phase = "hunting"
     st_hit = ArenaState with pos = (pt 0 EyeHeight 0), yaw = 0, pitch = 0, bots = (sequence aimed_bot)
     hit_res = cast_hitscan st_hit pillars
     expect hit_res.kind is "bot"
@@ -1236,7 +1236,7 @@ test "Neon Arena 3D torus, edge crates, hitscan, tracer-on-miss, and collision"
     expect (nexus_occluded 0.0 -10.0 pillars) is 0
 
     # Hitting the Nexus reduces its HP.
-    st_nx = ArenaState with pos = (pt 0 NexusY 0), yaw = 0, pitch = 0, nexus_hp = 200, nexus_phase = "active"
+    st_nx = ArenaState with pos = (pt 0 NexusY 16), yaw = 0, pitch = 0, nexus_hp = 200, nexus_phase = "active"
     st_nx_hit = fire_weapon st_nx pillars
     expect st_nx_hit.nexus_hp is 175
     expect st_nx_hit.nexus_phase is "hit"
@@ -1259,7 +1259,7 @@ test "Neon Arena 3D torus, edge crates, hitscan, tracer-on-miss, and collision"
     expect size tex_grid is 64
     testwin = screen.Screen with width = WinW, height = WinH, title = "t", fps = 60
     cam = screen.Camera3D with position = (pt 0 0 0), yaw = 0, pitch = 0, roll = 0, fov = 72
-    p = screen:project cam testwin (pt 0 0 12)
+    p = screen:project cam testwin (pt 0 0 -12)
     expect p.x is 640
     expect p.y is 360
 end

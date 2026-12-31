@@ -216,7 +216,7 @@ to build_world door_open_t cab_rot_y wood_tex returns screen.World3D
 
     sun = screen.Sun3D with direction = (pt -0.45 -0.85 0.35), color = "#fff7ed", intensity = 1.45, shadows = "soft"
     env = screen.Environment3D with sky = "#1e293b", horizon = "#334155", ambient = 0.38, fog = 0.015, bloom = 0.22, exposure = 1.05, tonemap = "aces"
-    cam = screen.Camera3D with position = (pt -0.98 1.15 -2.19), yaw = 0.42, pitch = -0.14, fov = 55
+    cam = screen.Camera3D with position = (pt 0.98 1.15 2.19), yaw = 0.42, pitch = -0.14, fov = 55
     -> screen.World3D with camera = cam, sun = sun, environment = env, props = (sequence floor_prop), groups = (sequence cab_group), lights = lights
 end
 
@@ -245,8 +245,8 @@ to main
             door_open_t = max doors_target (door_open_t - 0.04)
         end
 
-        cam_x = (0 - math:sin orbit_yaw) * orbit_dist
-        cam_z = (0 - math:cos orbit_yaw) * orbit_dist
+        cam_x = (math:sin orbit_yaw) * orbit_dist
+        cam_z = (math:cos orbit_yaw) * orbit_dist
         look_pitch = math:atan2 (0.80 - cam_h) orbit_dist
         cam = screen.Camera3D with position = (pt cam_x cam_h cam_z), yaw = orbit_yaw, pitch = look_pitch, fov = 55
 
@@ -352,8 +352,8 @@ test "camera frames rotated cabinet inside viewport"
     orbit_yaw = 0.42
     orbit_dist = 2.4
     cam_h = 1.15
-    cam_x = (0 - math:sin orbit_yaw) * orbit_dist
-    cam_z = (0 - math:cos orbit_yaw) * orbit_dist
+    cam_x = (math:sin orbit_yaw) * orbit_dist
+    cam_z = (math:cos orbit_yaw) * orbit_dist
     look_pitch = math:atan2 (0.80 - cam_h) orbit_dist
     cam = screen.Camera3D with position = (pt cam_x cam_h cam_z), yaw = orbit_yaw, pitch = look_pitch, fov = 55
 

@@ -510,7 +510,7 @@ func (e *glbEncoder) addPropNode(p desktop.Prop3D) int {
 	q := easeEulerToGLTFQuat(p.Rot)
 	node := map[string]any{
 		"mesh":        meshIdx,
-		"translation": []float64{p.Pos.X, p.Pos.Y, -p.Pos.Z},
+		"translation": []float64{p.Pos.X, p.Pos.Y, p.Pos.Z},
 		"rotation":    []float64{q[0], q[1], q[2], q[3]},
 		"scale":       []float64{p.Scale.X, p.Scale.Y, p.Scale.Z},
 	}
@@ -532,7 +532,7 @@ func (e *glbEncoder) addGroupNode(g glbGroup) int {
 		children = append(children, e.addGroupNode(sub))
 	}
 	node := map[string]any{
-		"translation": []float64{g.Pos.X, g.Pos.Y, -g.Pos.Z},
+		"translation": []float64{g.Pos.X, g.Pos.Y, g.Pos.Z},
 		"rotation":    []float64{q[0], q[1], q[2], q[3]},
 		"scale":       []float64{g.Scale.X, g.Scale.Y, g.Scale.Z},
 	}

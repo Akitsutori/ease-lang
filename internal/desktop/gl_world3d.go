@@ -51,17 +51,18 @@ const (
 		"  vec3 d = worldP - uCamPos;\n" +
 		"  float x1 = d.x * uYaw.x - d.z * uYaw.y;\n" +
 		"  float z1 = d.x * uYaw.y + d.z * uYaw.x;\n" +
-		"  float y2 = d.y * uPitch.x - z1 * uPitch.y;\n" +
-		"  float z2 = d.y * uPitch.y + z1 * uPitch.x;\n" +
-		"  float x3 = x1 * uRoll.x - y2 * uRoll.y;\n" +
-		"  float y3 = x1 * uRoll.y + y2 * uRoll.x;\n" +
-		"  float ndcZ = ((uFar + uNear) * z2 - 2.0 * uFar * uNear) / (uFar - uNear);\n" +
+		"  float y2 = d.y * uPitch.x + z1 * uPitch.y;\n" +
+		"  float z2 = -d.y * uPitch.y + z1 * uPitch.x;\n" +
+		"  float x3 = x1 * uRoll.x + y2 * uRoll.y;\n" +
+		"  float y3 = -x1 * uRoll.y + y2 * uRoll.x;\n" +
+		"  float depth = -z2;\n" +
+		"  float ndcZ = ((uFar + uNear) * depth - 2.0 * uFar * uNear) / (uFar - uNear);\n" +
 		"  vWorldPos = worldP;\n" +
 		"  vWorldNorm = worldN;\n" +
 		"  vUV = aUV;\n" +
-		"  vCamZ = z2;\n" +
+		"  vCamZ = depth;\n" +
 		"  vLightPos = uLightVP * vec4(worldP, 1.0);\n" +
-		"  gl_Position = vec4(x3 * uScale.x, y3 * uScale.y, ndcZ, z2);\n" +
+		"  gl_Position = vec4(x3 * uScale.x, y3 * uScale.y, ndcZ, depth);\n" +
 		"}\n\x00"
 
 	glWorld3DFS = "#version 330 core\n" +

@@ -115,14 +115,14 @@ test "Neon particles physics, alpha bounds, and 3D camera helpers"
     fwd = screen:aim cam
     expect fwd.x is 0
     expect fwd.y is 0
-    expect fwd.z is 1
+    expect fwd.z is -1
 
     win = screen.Screen with width = 800, height = 600, title = "t", fps = 60
-    center = screen:project cam win (screen.Point3D with x = 0, y = 0, z = 10)
+    center = screen:project cam win (screen.Point3D with x = 0, y = 0, z = -10)
     expect center.x is 400
     expect center.y is 300
 
-    behind = screen:project cam win (screen.Point3D with x = 2, y = 3, z = -5)
+    behind = screen:project cam win (screen.Point3D with x = 2, y = 3, z = 5)
     expect behind.x is -10000
     expect behind.y is -10000
 end

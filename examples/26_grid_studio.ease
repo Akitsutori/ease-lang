@@ -202,7 +202,7 @@ to run_studio
     st = SheetState with cells = init_cells
 
     loop
-        cam = screen.Camera3D with position = (pt -4.2 5.2 -9.5), yaw = st.yaw, pitch = st.pitch, roll = 0, fov = 58
+        cam = screen.Camera3D with position = (pt -4.2 5.2 9.5), yaw = st.yaw, pitch = st.pitch, roll = 0, fov = 58
         world = build_chart_world st cam
         screen:clear win "#070b14"
         screen:render win world
@@ -251,7 +251,7 @@ test "grid studio formulas and 3d bars"
     st = SheetState with cells = cs
     st2 = adjust_selected st 5
     expect (grand_total st2.cells) is 834
-    cam = screen.Camera3D with position = (pt -4.2 5.2 -9.5), yaw = st2.yaw, pitch = st2.pitch, roll = 0, fov = 58
+    cam = screen.Camera3D with position = (pt -4.2 5.2 9.5), yaw = st2.yaw, pitch = st2.pitch, roll = 0, fov = 58
     world = build_chart_world st2 cam
     expect (size world.props) is (Cols * Rows + 1)
 end

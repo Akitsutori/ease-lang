@@ -1,4 +1,8 @@
 # 2D and 3D windowing, shapes, sprites, procedural/image textures, and input events.
+# 3D coordinate system (right-handed, matching glTF 2.0 / OpenGL / Blender):
+#   - +X right, +Y up, +Z toward viewer (out of screen)
+#   - Camera at yaw = 0, pitch = 0 looks along (0, 0, -1)
+#   - Positive yaw rotates counter-clockwise around +Y (right-hand rule)
 # Naming conventions:
 #   - Blueprints (def): PascalCase; cohesive field groups are typed records (e.g. Point2D, Point3D)
 #   - Functions (to):   lowercase 1-word verbs
@@ -130,6 +134,8 @@ end
 
 # Generic 3D primitives (pure data blueprints, no game-specific logic)
 
+# Right-handed 3D camera (+X right, +Y up, +Z toward viewer).
+# At yaw = 0, pitch = 0 the camera looks along (0, 0, -1); positive yaw rotates CCW around +Y.
 def Camera3D
     position = Point3D
     yaw      = 0
@@ -170,6 +176,7 @@ def Prop3D
 end
 
 # Hierarchical 3D transform node containing local Prop3Ds and child Group3Ds.
+# Uses right-handed coordinates (+X right, +Y up, +Z toward viewer) and R_y * R_x * R_z Euler order.
 def Group3D
     position = Point3D
     rotation = Point3D

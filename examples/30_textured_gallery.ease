@@ -98,7 +98,7 @@ to main
     cam_x = 0.0
     cam_y = 1.9
     cam_z = -7.0
-    yaw = 0.0
+    yaw = 3.14159
     pitch = -0.05
     tick = 0
     last_mx = -1
@@ -147,7 +147,7 @@ to main
         if contains state.keys "escape" -> stop
 
         if last_mx >= 0
-            yaw = yaw + (state.mouse_x - last_mx) * 0.004
+            yaw = yaw - (state.mouse_x - last_mx) * 0.004
             pitch = max -1.1 (min 1.1 (pitch - (state.mouse_y - last_my) * 0.004))
         end
         last_mx = state.mouse_x
@@ -164,12 +164,12 @@ to main
             cam_z = clamp_pos (cam_z - fwd.z * speed)
         end
         if contains state.keys "a" or contains state.keys "left"
-            cam_x = clamp_pos (cam_x - fwd.z * speed)
-            cam_z = clamp_pos (cam_z + fwd.x * speed)
-        end
-        if contains state.keys "d" or contains state.keys "right"
             cam_x = clamp_pos (cam_x + fwd.z * speed)
             cam_z = clamp_pos (cam_z - fwd.x * speed)
+        end
+        if contains state.keys "d" or contains state.keys "right"
+            cam_x = clamp_pos (cam_x - fwd.z * speed)
+            cam_z = clamp_pos (cam_z + fwd.x * speed)
         end
 
         tick = tick + 1

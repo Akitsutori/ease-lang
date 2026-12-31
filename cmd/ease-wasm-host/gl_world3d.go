@@ -87,8 +87,8 @@ const (
 		"return vec3(b.x*cy+b.z*sy,b.y,-b.x*sy+b.z*cy);}" +
 		"void main(){vec3 sp=uIsTorus!=0?aP*uObjScale.x+aN*uObjScale.y:aP*uObjScale;vec3 wp=re(sp,uObjRot)+uObjPos;" +
 		"vec3 wn=uIsTorus!=0?normalize(re(aN,uObjRot)):normalize(re(aN/max(abs(uObjScale),vec3(1e-4)),uObjRot));" +
-		"vec3 d=wp-uCamPos;float x1=d.x*uYaw.x-d.z*uYaw.y,z1=d.x*uYaw.y+d.z*uYaw.x,y2=d.y*uPitch.x-z1*uPitch.y,z2=d.y*uPitch.y+z1*uPitch.x;" +
-		"vW=wp;vN=wn;vU=aU;vZ=z2;vL=uLightVP*vec4(wp,1);gl_Position=vec4((x1*uRoll.x-y2*uRoll.y)*uScale.x,(x1*uRoll.y+y2*uRoll.x)*uScale.y,((uFar+uNear)*z2-2*uFar*uNear)/(uFar-uNear),z2);}"
+		"vec3 d=wp-uCamPos;float x1=d.x*uYaw.x-d.z*uYaw.y,z1=d.x*uYaw.y+d.z*uYaw.x,y2=d.y*uPitch.x+z1*uPitch.y,z2=-d.y*uPitch.y+z1*uPitch.x,depth=-z2;" +
+		"vW=wp;vN=wn;vU=aU;vZ=depth;vL=uLightVP*vec4(wp,1);gl_Position=vec4((x1*uRoll.x+y2*uRoll.y)*uScale.x,(-x1*uRoll.y+y2*uRoll.x)*uScale.y,((uFar+uNear)*depth-2*uFar*uNear)/(uFar-uNear),depth);}"
 
 	hostWorld3DFS = "#version 330 core\nin vec3 vW,vN;in vec2 vU;in float vZ;in vec4 vL;" +
 		"uniform sampler2D uShadowMap,uTex;uniform int uHasShadow,uHasTex;" +

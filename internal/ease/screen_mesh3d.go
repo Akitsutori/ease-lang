@@ -16,13 +16,13 @@ func worldToCamera(p, camPos meshVec3, cy, sy, cp, sp, cr, sr float64) meshVec3 
 	z1 := dx*sy + dz*cy
 	y1 := dy
 
-	// Pitch around X axis
-	y2 := y1*cp - z1*sp
-	z2 := y1*sp + z1*cp
+	// Pitch around X axis (inverse: R_x(-pitch))
+	y2 := y1*cp + z1*sp
+	z2 := -y1*sp + z1*cp
 	x2 := x1
 
-	// Roll around Z axis
-	x3 := x2*cr - y2*sr
-	y3 := x2*sr + y2*cr
+	// Roll around Z axis (inverse: R_z(-roll))
+	x3 := x2*cr + y2*sr
+	y3 := -x2*sr + y2*cr
 	return meshVec3{x3, y3, z2}
 }

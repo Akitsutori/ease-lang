@@ -72,13 +72,13 @@ func TestLoadModuleDocScreenInventoryAndDetails(t *testing.T) {
 		t.Fatalf("Group3D doc must not fall back to empty string defaults:\n%s", renderedGrp)
 	}
 
-	// Section comment above Camera3D is separated by a blank line and must not attach to Camera3D.
+	// Camera3D documents the right-handed 3D coordinate system.
 	camSym, ok := LookupDocSymbol(mod, "Camera3D")
 	if !ok || camSym.Record == nil {
 		t.Fatal("expected Camera3D record in screen")
 	}
-	if camSym.Record.Doc != "" {
-		t.Fatalf("expected empty doc on Camera3D after separating group comment, got %q", camSym.Record.Doc)
+	if !strings.Contains(camSym.Record.Doc, "Right-handed 3D camera") {
+		t.Fatalf("expected right-handed doc on Camera3D, got %q", camSym.Record.Doc)
 	}
 
 	// screen:draw has exact host mapping, capability, and updated comment (Sprite, not Drawable).
