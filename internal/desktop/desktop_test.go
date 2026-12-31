@@ -101,6 +101,109 @@ func TestDesktop2DAnd3DGeometryBuilders(t *testing.T) {
 	}
 }
 
+func TestMesh3DExtrudeAndBevelUVs(t *testing.T) {
+	// 1. Extrude wall UVs must span [0, perimeter] x [0, depth] instead of [0,1]x[0,1]
+	var arc []Vec2
+	const segs = 12
+	for i := 0; i <= segs; i++ {
+		ang := float64(i) / float64(segs) * math.Pi
+		arc = append(arc, Vec2{X: math.Cos(ang) * 0.65, Y: math.Sin(ang) * 0.65})
+	}
+	const depth = 3.36
+	ext := BuildExtrudeMeshData(arc, nil, depth)
+	if len(ext.Indices) == 0 || len(ext.UVs) == 0 {
+		t.Fatal("expected non-empty extrude mesh")
+	}
+	minWallU, maxWallU := math.Inf(1), math.Inf(-1)
+	minWallV, maxWallV := math.Inf(1), math.Inf(-1)
+	wallCount := 0
+	for i := 0; i < len(ext.Normals)/3; i++ {
+		nz := math.Abs(float64(ext.Normals[i*3+2]))
+		if nz < 0.1 {
+			u := float64(ext.UVs[i*2])
+			v := float64(ext.UVs[i*2+1])
+			if u < minWallU {
+				minWallU = u
+			}
+			if u > maxWallU {
+				maxWallU = u
+			}
+			if v < minWallV {
+				minWallV = v
+			}
+			if v > maxWallV {
+				maxWallV = v
+			}
+			wallCount++
+		}
+	}
+	if wallCount == 0 {
+		t.Fatal("expected extrude side wall vertices")
+	}
+	if math.Abs(minWallU) > 1e-4 || maxWallU < 3.0 {
+		t.Fatalf("expected extrude wall U in [0, ~3.34], got [%.3f, %.3f]", minWallU, maxWallU)
+	}
+	if math.Abs(minWallV) > 1e-4 || math.Abs(maxWallV-depth) > 1e-3 {
+		t.Fatalf("expected extrude wall V in [0, %.2f], got [%.3f, %.3f]", depth, minWallV, maxWallV)
+	}
+
+	// 2. Bevel UVs must be meter-proportional on elongated posts (0.055 x 2.00 x 0.055, r=0.005)
+	bev := BuildBevelMeshData(0.055, 2.0, 0.055, 0.005)
+	maxFrontU, maxFrontV := 0.0, 0.0
+	for i := 0; i < len(bev.Normals)/3; i++ {
+		nz := float64(bev.Normals[i*3+2])
+		if nz > 0.99 {
+			u := float64(bev.UVs[i*2])
+			v := float64(bev.UVs[i*2+1])
+			if u > maxFrontU {
+				maxFrontU = u
+			}
+			if v > maxFrontV {
+				maxFrontV = v
+			}
+		}
+	}
+	if math.Abs(maxFrontU-0.045) > 1e-3 || math.Abs(maxFrontV-1.99) > 1e-3 {
+		t.Fatalf("expected proportional bevel front UVs (0.045, 1.99), got (%.4f, %.4f)", maxFrontU, maxFrontV)
+	}
+
+	// 3. Smooth normals on curved extrude wall vs sharp normals on 90-deg rectangle
+	distinctWallNormals := map[[2]int]bool{}
+	for i := 0; i < len(ext.Normals)/3; i++ {
+		if math.Abs(float64(ext.Normals[i*3+2])) < 0.1 {
+			distinctWallNormals[[2]int{int(math.Round(float64(ext.Normals[i*3])*100)), int(math.Round(float64(ext.Normals[i*3+1])*100))}] = true
+		}
+	}
+	if len(distinctWallNormals) <= 2 {
+		t.Fatalf("expected smooth interpolated wall normals on curved extrude arc, got %d", len(distinctWallNormals))
+	}
+	rect := BuildExtrudeMeshData([]Vec2{{-0.5, -0.5}, {0.5, -0.5}, {0.5, 0.5}, {-0.5, 0.5}}, nil, 1.0)
+	for i := 0; i < len(rect.Normals)/3; i++ {
+		nx := math.Abs(float64(rect.Normals[i*3]))
+		ny := math.Abs(float64(rect.Normals[i*3+1]))
+		nz := math.Abs(float64(rect.Normals[i*3+2]))
+		if nz < 0.1 && nx > 0.1 && ny > 0.1 {
+			t.Fatalf("expected sharp axis-aligned normals on 90-deg box extrude, got (%.2f, %.2f, %.2f)", nx, ny, nz)
+		}
+	}
+
+	// 4. Meter-scale cap UVs on extrude semicircle (radius 0.65 -> width ~1.30, height ~0.65)
+	maxCapU, maxCapV := 0.0, 0.0
+	for i := 0; i < len(ext.Normals)/3; i++ {
+		if float64(ext.Normals[i*3+2]) > 0.9 {
+			if u := float64(ext.UVs[i*2]); u > maxCapU {
+				maxCapU = u
+			}
+			if v := float64(ext.UVs[i*2+1]); v > maxCapV {
+				maxCapV = v
+			}
+		}
+	}
+	if math.Abs(maxCapU-1.30) > 0.02 || math.Abs(maxCapV-0.65) > 0.02 {
+		t.Fatalf("expected meter-scale extrude front cap UVs (~1.30, ~0.65), got (%.3f, %.3f)", maxCapU, maxCapV)
+	}
+}
+
 func TestDesktopLockedMouseDelta720(t *testing.T) {
 	const cx, cy = 640, 360
 	if dx, dy, moved := LockedMouseDelta(cx, cy, cx, cy); moved || dx != 0 || dy != 0 {

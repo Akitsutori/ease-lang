@@ -118,6 +118,8 @@ Build recognizable 3D objects from 2–3 `Prop3D` primitives derived from one do
 
 ## 5. Declarative 3D Assets & glTF Export (`.glb`)
 
+> **Standalone 3D Game Assets:** For photorealistic `.glb` props, procedural PBR weathering (`256×256`–`512×512`), and multi-file asset composition, use `skills/ease-3d-assets/SKILL.md` instead of the game-loop recipes above.
+
 * **Right-Handed Coordinate System:** `+X` right, `+Y` up, `+Z` toward viewer; `yaw = 0` looks along `-Z` (1:1 with glTF 2.0, Blender, and Godot).
 * **Hierarchical Composition (`screen.Group3D`):** Use `Group3D` (`name`, `position`, `rotation`, `scale`, `props`, `groups`) for sub-assemblies, hinged doors, and radial repeats — avoid manual `rotate_y` trigonometry.
 * **CAD / Furniture Primitives:**

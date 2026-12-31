@@ -81,6 +81,11 @@ func addOrientedQuad(m *MeshData3D, pts [4][3]float32, n [3]float32) {
 	addOrientedTri(m, [3][3]float32{pts[0], pts[2], pts[3]}, [3][2]float32{{0, 0}, {1, 1}, {0, 1}}, n)
 }
 
+func addOrientedQuadUV(m *MeshData3D, pts [4][3]float32, uvs [4][2]float32, n [3]float32) {
+	addOrientedTri(m, [3][3]float32{pts[0], pts[1], pts[2]}, [3][2]float32{uvs[0], uvs[1], uvs[2]}, n)
+	addOrientedTri(m, [3][3]float32{pts[0], pts[2], pts[3]}, [3][2]float32{uvs[0], uvs[2], uvs[3]}, n)
+}
+
 func normalizeVec3F32(x, y, z float64) [3]float32 {
 	l := math.Sqrt(x*x + y*y + z*z)
 	if l <= 1e-12 {
@@ -118,31 +123,39 @@ func BuildBevelMeshData(w, h, d, radius float64) MeshData3D {
 	r := math.Min(radius, 0.499*minDim)
 	hx, hy, hz := float32(w*0.5), float32(h*0.5), float32(d*0.5)
 	ix, iy, iz := float32(w*0.5-r), float32(h*0.5-r), float32(d*0.5-r)
+	sw, sh, sd := float32(w-2*r), float32(h-2*r), float32(d-2*r)
+	sc := float32(r * math.Sqrt2)
 
 	var m MeshData3D
-	// 6 main faces
-	addOrientedQuad(&m, [4][3]float32{{-ix, -iy, hz}, {ix, -iy, hz}, {ix, iy, hz}, {-ix, iy, hz}}, [3]float32{0, 0, 1})
-	addOrientedQuad(&m, [4][3]float32{{ix, -iy, -hz}, {-ix, -iy, -hz}, {-ix, iy, -hz}, {ix, iy, -hz}}, [3]float32{0, 0, -1})
-	addOrientedQuad(&m, [4][3]float32{{hx, -iy, iz}, {hx, -iy, -iz}, {hx, iy, -iz}, {hx, iy, iz}}, [3]float32{1, 0, 0})
-	addOrientedQuad(&m, [4][3]float32{{-hx, -iy, -iz}, {-hx, -iy, iz}, {-hx, iy, iz}, {-hx, iy, -iz}}, [3]float32{-1, 0, 0})
-	addOrientedQuad(&m, [4][3]float32{{-ix, hy, iz}, {ix, hy, iz}, {ix, hy, -iz}, {-ix, hy, -iz}}, [3]float32{0, 1, 0})
-	addOrientedQuad(&m, [4][3]float32{{-ix, -hy, -iz}, {ix, -hy, -iz}, {ix, -hy, iz}, {-ix, -hy, iz}}, [3]float32{0, -1, 0})
+	// 6 main faces (meter-proportional UVs)
+	uvFront := [4][2]float32{{0, 0}, {sw, 0}, {sw, sh}, {0, sh}}
+	uvSide := [4][2]float32{{0, 0}, {sd, 0}, {sd, sh}, {0, sh}}
+	uvTop := [4][2]float32{{0, 0}, {sw, 0}, {sw, sd}, {0, sd}}
+	addOrientedQuadUV(&m, [4][3]float32{{-ix, -iy, hz}, {ix, -iy, hz}, {ix, iy, hz}, {-ix, iy, hz}}, uvFront, [3]float32{0, 0, 1})
+	addOrientedQuadUV(&m, [4][3]float32{{ix, -iy, -hz}, {-ix, -iy, -hz}, {-ix, iy, -hz}, {ix, iy, -hz}}, uvFront, [3]float32{0, 0, -1})
+	addOrientedQuadUV(&m, [4][3]float32{{hx, -iy, iz}, {hx, -iy, -iz}, {hx, iy, -iz}, {hx, iy, iz}}, uvSide, [3]float32{1, 0, 0})
+	addOrientedQuadUV(&m, [4][3]float32{{-hx, -iy, -iz}, {-hx, -iy, iz}, {-hx, iy, iz}, {-hx, iy, -iz}}, uvSide, [3]float32{-1, 0, 0})
+	addOrientedQuadUV(&m, [4][3]float32{{-ix, hy, iz}, {ix, hy, iz}, {ix, hy, -iz}, {-ix, hy, -iz}}, uvTop, [3]float32{0, 1, 0})
+	addOrientedQuadUV(&m, [4][3]float32{{-ix, -hy, -iz}, {ix, -hy, -iz}, {ix, -hy, iz}, {-ix, -hy, iz}}, uvTop, [3]float32{0, -1, 0})
 
-	// 12 edge chamfers
+	// 12 edge chamfers (meter-proportional UVs)
+	uvChZ := [4][2]float32{{0, 0}, {sd, 0}, {sd, sc}, {0, sc}}
+	uvChY := [4][2]float32{{0, 0}, {sh, 0}, {sh, sc}, {0, sc}}
+	uvChX := [4][2]float32{{0, 0}, {sw, 0}, {sw, sc}, {0, sc}}
 	for _, sx := range []float32{-1, 1} {
 		for _, sy := range []float32{-1, 1} {
 			n := normalizeVec3F32(float64(sx), float64(sy), 0)
-			addOrientedQuad(&m, [4][3]float32{{sx * hx, sy * iy, -iz}, {sx * hx, sy * iy, iz}, {sx * ix, sy * hy, iz}, {sx * ix, sy * hy, -iz}}, n)
+			addOrientedQuadUV(&m, [4][3]float32{{sx * hx, sy * iy, -iz}, {sx * hx, sy * iy, iz}, {sx * ix, sy * hy, iz}, {sx * ix, sy * hy, -iz}}, uvChZ, n)
 		}
 		for _, sz := range []float32{-1, 1} {
 			n := normalizeVec3F32(float64(sx), 0, float64(sz))
-			addOrientedQuad(&m, [4][3]float32{{sx * hx, -iy, sz * iz}, {sx * hx, iy, sz * iz}, {sx * ix, iy, sz * hz}, {sx * ix, -iy, sz * hz}}, n)
+			addOrientedQuadUV(&m, [4][3]float32{{sx * hx, -iy, sz * iz}, {sx * hx, iy, sz * iz}, {sx * ix, iy, sz * hz}, {sx * ix, -iy, sz * hz}}, uvChY, n)
 		}
 	}
 	for _, sy := range []float32{-1, 1} {
 		for _, sz := range []float32{-1, 1} {
 			n := normalizeVec3F32(0, float64(sy), float64(sz))
-			addOrientedQuad(&m, [4][3]float32{{-ix, sy * hy, sz * iz}, {ix, sy * hy, sz * iz}, {ix, sy * iy, sz * hz}, {-ix, sy * iy, sz * hz}}, n)
+			addOrientedQuadUV(&m, [4][3]float32{{-ix, sy * hy, sz * iz}, {ix, sy * hy, sz * iz}, {ix, sy * iy, sz * hz}, {-ix, sy * iy, sz * hz}}, uvChX, n)
 		}
 	}
 
@@ -153,7 +166,7 @@ func BuildBevelMeshData(w, h, d, radius float64) MeshData3D {
 				n := normalizeVec3F32(float64(sx), float64(sy), float64(sz))
 				addOrientedTri(&m,
 					[3][3]float32{{sx * hx, sy * iy, sz * iz}, {sx * ix, sy * hy, sz * iz}, {sx * ix, sy * iy, sz * hz}},
-					[3][2]float32{{0, 0}, {1, 0}, {0.5, 1}}, n,
+					[3][2]float32{{0, 0}, {sc, 0}, {0.5 * sc, sc}}, n,
 				)
 			}
 		}
@@ -570,25 +583,52 @@ func earClip2D(poly []Vec2) [][3]int {
 	return tris
 }
 
-func addExtrudeWallRing(m *MeshData3D, ring []Vec2, hz float32, minX, minY, spanX, spanY float64) {
+func addExtrudeWallRing(m *MeshData3D, ring []Vec2, hz float32, depth float64) {
 	n := len(ring)
+	edgeN := make([][2]float64, n)
+	edgeValid := make([]bool, n)
 	for i := range n {
 		p0 := ring[i]
 		p1 := ring[(i+1)%n]
 		dx, dy := p1.X-p0.X, p1.Y-p0.Y
 		segLen := math.Hypot(dx, dy)
-		if segLen < 1e-9 {
+		if segLen >= 1e-9 {
+			edgeN[i] = [2]float64{dy / segLen, -dx / segLen}
+			edgeValid[i] = true
+		}
+	}
+	smoothCorner := func(a, b int) [3]float32 {
+		na := edgeN[a]
+		if a != b && edgeValid[b] {
+			nb := edgeN[b]
+			if na[0]*nb[0]+na[1]*nb[1] > 0.75 {
+				sx, sy := na[0]+nb[0], na[1]+nb[1]
+				l := math.Hypot(sx, sy)
+				if l > 1e-9 {
+					return [3]float32{float32(sx / l), float32(sy / l), 0}
+				}
+			}
+		}
+		return [3]float32{float32(na[0]), float32(na[1]), 0}
+	}
+	arc := 0.0
+	v0, v1 := float32(0), float32(depth)
+	for i := range n {
+		if !edgeValid[i] {
 			continue
 		}
-		nx, ny := float32(dy/segLen), float32(-dx/segLen)
-		u0 := float32((p0.X - minX) / spanX)
-		u1 := float32((p1.X - minX) / spanX)
-		v0 := float32((p0.Y - minY) / spanY)
-		v1 := float32((p1.Y - minY) / spanY)
-		a := appendMeshVert(m, [3]float32{float32(p0.X), float32(p0.Y), hz}, [3]float32{nx, ny, 0}, [2]float32{u0, v0})
-		b := appendMeshVert(m, [3]float32{float32(p0.X), float32(p0.Y), -hz}, [3]float32{nx, ny, 0}, [2]float32{u0, 1 - v0})
-		c := appendMeshVert(m, [3]float32{float32(p1.X), float32(p1.Y), -hz}, [3]float32{nx, ny, 0}, [2]float32{u1, 1 - v1})
-		d := appendMeshVert(m, [3]float32{float32(p1.X), float32(p1.Y), hz}, [3]float32{nx, ny, 0}, [2]float32{u1, v1})
+		p0 := ring[i]
+		p1 := ring[(i+1)%n]
+		segLen := math.Hypot(p1.X-p0.X, p1.Y-p0.Y)
+		n0 := smoothCorner(i, (i+n-1)%n)
+		n1 := smoothCorner(i, (i+1)%n)
+		u0 := float32(arc)
+		u1 := float32(arc + segLen)
+		arc += segLen
+		a := appendMeshVert(m, [3]float32{float32(p0.X), float32(p0.Y), hz}, n0, [2]float32{u0, v0})
+		b := appendMeshVert(m, [3]float32{float32(p0.X), float32(p0.Y), -hz}, n0, [2]float32{u0, v1})
+		c := appendMeshVert(m, [3]float32{float32(p1.X), float32(p1.Y), -hz}, n1, [2]float32{u1, v1})
+		d := appendMeshVert(m, [3]float32{float32(p1.X), float32(p1.Y), hz}, n1, [2]float32{u1, v0})
 		m.Indices = append(m.Indices, a, b, c, a, c, d)
 	}
 }
@@ -638,7 +678,7 @@ func BuildExtrudeMeshData(outline []Vec2, holes [][]Vec2, depth float64) MeshDat
 	}
 	hz := float32(depth * 0.5)
 	minX, maxX := outer[0].X, outer[0].X
-	minY, maxY := outer[0].Y, outer[0].Y
+	minY := outer[0].Y
 	for _, p := range outer[1:] {
 		if p.X < minX {
 			minX = p.X
@@ -649,30 +689,26 @@ func BuildExtrudeMeshData(outline []Vec2, holes [][]Vec2, depth float64) MeshDat
 		if p.Y < minY {
 			minY = p.Y
 		}
-		if p.Y > maxY {
-			maxY = p.Y
-		}
 	}
-	spanX := math.Max(1e-6, maxX-minX)
-	spanY := math.Max(1e-6, maxY-minY)
 	var m MeshData3D
 	for _, t := range tris {
 		a, b, c := poly[t[0]], poly[t[1]], poly[t[2]]
-		ua, va := float32((a.X-minX)/spanX), float32((a.Y-minY)/spanY)
-		ub, vb := float32((b.X-minX)/spanX), float32((b.Y-minY)/spanY)
-		uc, vc := float32((c.X-minX)/spanX), float32((c.Y-minY)/spanY)
+		ua, va := float32(a.X-minX), float32(a.Y-minY)
+		ub, vb := float32(b.X-minX), float32(b.Y-minY)
+		uc, vc := float32(c.X-minX), float32(c.Y-minY)
 		i0 := appendMeshVert(&m, [3]float32{float32(a.X), float32(a.Y), hz}, [3]float32{0, 0, 1}, [2]float32{ua, va})
 		i1 := appendMeshVert(&m, [3]float32{float32(b.X), float32(b.Y), hz}, [3]float32{0, 0, 1}, [2]float32{ub, vb})
 		i2 := appendMeshVert(&m, [3]float32{float32(c.X), float32(c.Y), hz}, [3]float32{0, 0, 1}, [2]float32{uc, vc})
 		m.Indices = append(m.Indices, i0, i1, i2)
-		j0 := appendMeshVert(&m, [3]float32{float32(a.X), float32(a.Y), -hz}, [3]float32{0, 0, -1}, [2]float32{1 - ua, va})
-		j1 := appendMeshVert(&m, [3]float32{float32(c.X), float32(c.Y), -hz}, [3]float32{0, 0, -1}, [2]float32{1 - uc, vc})
-		j2 := appendMeshVert(&m, [3]float32{float32(b.X), float32(b.Y), -hz}, [3]float32{0, 0, -1}, [2]float32{1 - ub, vb})
+		uaB, ubB, ucB := float32(maxX-a.X), float32(maxX-b.X), float32(maxX-c.X)
+		j0 := appendMeshVert(&m, [3]float32{float32(a.X), float32(a.Y), -hz}, [3]float32{0, 0, -1}, [2]float32{uaB, va})
+		j1 := appendMeshVert(&m, [3]float32{float32(c.X), float32(c.Y), -hz}, [3]float32{0, 0, -1}, [2]float32{ucB, vc})
+		j2 := appendMeshVert(&m, [3]float32{float32(b.X), float32(b.Y), -hz}, [3]float32{0, 0, -1}, [2]float32{ubB, vb})
 		m.Indices = append(m.Indices, j0, j1, j2)
 	}
-	addExtrudeWallRing(&m, outer, hz, minX, minY, spanX, spanY)
+	addExtrudeWallRing(&m, outer, hz, depth)
 	for _, h := range cleanHoles {
-		addExtrudeWallRing(&m, h, hz, minX, minY, spanX, spanY)
+		addExtrudeWallRing(&m, h, hz, depth)
 	}
 	m.MinPos, m.MaxPos = computeMeshBounds3D(m.Positions)
 	return m

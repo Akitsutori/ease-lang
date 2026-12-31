@@ -641,7 +641,12 @@ func (g *glRenderer) RenderWorld(buf []byte, readStr func(ptr, length uint32) st
 	hor := resolveColor(readStr(readU32LE(buf, 64), readU32LE(buf, 68)))
 	if useHDR {
 		_, _, _ = syscall.SyscallN(g.p.glBindFramebuffer, glFramebuffer, uintptr(g.worldPost.hdrFBO))
-		g.p.clearColor(float32(hor.R)/255, float32(hor.G)/255, float32(hor.B)/255, 1)
+		g.p.clearColor(
+			float32(math.Pow(float64(hor.R)/255.0, 2.2)),
+			float32(math.Pow(float64(hor.G)/255.0, 2.2)),
+			float32(math.Pow(float64(hor.B)/255.0, 2.2)),
+			1,
+		)
 		_, _, _ = syscall.SyscallN(g.p.glClear, glDepthBufferBit)
 	}
 	fov := readF32LE(buf, 24)

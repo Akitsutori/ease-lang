@@ -265,11 +265,35 @@ func buildGLTFMeshForProp(p desktop.Prop3D) (desktop.MeshData3D, error) {
 		m := buildGLTFTorusMesh(math.Max(0.001, p.MeshSize.X), math.Max(0.001, p.MeshSize.Y))
 		return desktop.MeshData3D{Positions: m.Positions, Normals: m.Normals, UVs: m.UVs, Indices: m.Indices, MinPos: m.MinPos, MaxPos: m.MaxPos}, nil
 	case desktop.WorldPrimBevel:
-		return desktop.BuildBevelMeshData(p.MeshSize.X, p.MeshSize.Y, p.MeshSize.Z, p.MeshRadius), nil
+		m := desktop.BuildBevelMeshData(p.MeshSize.X, p.MeshSize.Y, p.MeshSize.Z, p.MeshRadius)
+		if p.MeshRadius > 1e-6 {
+			uOff := float32(p.Pos.X*0.73 + p.Pos.Z*0.47)
+			vOff := float32(p.Pos.Y*0.89 + p.Pos.X*0.31 + p.Pos.Z*0.23)
+			for i := 0; i+1 < len(m.UVs); i += 2 {
+				m.UVs[i] += uOff
+				m.UVs[i+1] += vOff
+			}
+		}
+		return m, nil
 	case desktop.WorldPrimLathe:
 		return desktop.BuildLatheMeshData(p.MeshProfile, p.MeshSegments), nil
 	case desktop.WorldPrimExtrude:
-		return desktop.BuildExtrudeMeshData(p.MeshProfile, p.MeshHoles, p.MeshSize.Z), nil
+		m := desktop.BuildExtrudeMeshData(p.MeshProfile, p.MeshHoles, p.MeshSize.Z)
+		wallUOff := float32(p.Pos.Z*0.61 + p.Pos.Y*0.37)
+		wallVOff := float32(p.Pos.X + p.Pos.Z*0.43)
+		capUOff := float32(p.Pos.X*0.67 + p.Pos.Z*0.41)
+		capVOff := float32(p.Pos.Y*0.79 + p.Pos.X*0.53)
+		vertCount := len(m.UVs) / 2
+		for i := range vertCount {
+			if i*3+2 < len(m.Normals) && math.Abs(float64(m.Normals[i*3+2])) < 0.5 {
+				m.UVs[i*2] += wallUOff
+				m.UVs[i*2+1] += wallVOff
+			} else {
+				m.UVs[i*2] += capUOff
+				m.UVs[i*2+1] += capVOff
+			}
+		}
+		return m, nil
 	default:
 		return desktop.MeshData3D{}, fmt.Errorf("unsupported Mesh3D kind %d in glTF export", p.MeshKind)
 	}

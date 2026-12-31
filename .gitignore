@@ -18,6 +18,7 @@ coverage.html
 # Benchmark runtime outputs
 tests/benchmark/submissions/
 tests/benchmark/results/
+tests/benchmark_3d/submissions/*.glb
 # Local workspace files
 /local/
 

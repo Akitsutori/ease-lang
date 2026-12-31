@@ -850,7 +850,12 @@ func (g *GLRenderer) RenderWorld(w *World3D) {
 	useHDR := g.ensureHDRFBOs()
 	if useHDR {
 		_, _, _ = syscall.SyscallN(g.p.glBindFramebuffer, glFramebuffer, uintptr(g.worldPost.hdrFBO))
-		g.p.clearColor(float32(w.Env.Horizon.R)/255, float32(w.Env.Horizon.G)/255, float32(w.Env.Horizon.B)/255, 1.0)
+		g.p.clearColor(
+			float32(math.Pow(float64(w.Env.Horizon.R)/255.0, 2.2)),
+			float32(math.Pow(float64(w.Env.Horizon.G)/255.0, 2.2)),
+			float32(math.Pow(float64(w.Env.Horizon.B)/255.0, 2.2)),
+			1.0,
+		)
 		_, _, _ = syscall.SyscallN(g.p.glClear, glDepthBufferBit)
 	}
 

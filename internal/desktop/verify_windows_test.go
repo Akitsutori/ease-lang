@@ -828,3 +828,67 @@ func TestDesktopLiveSpriteFrameSlicing(t *testing.T) {
 		t.Fatalf("expected green frame-2 sprite pixel at (32,32), got %v", px)
 	}
 }
+
+func TestDesktopLiveGPUProceduralIBL(t *testing.T) {
+	if os.Getenv("EASE_TEST_GL") != "1" {
+		t.Skip("set EASE_TEST_GL=1 to run live Windows OpenGL 3.3 Core GPU verification")
+	}
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+
+	if err := ensureWinClass(); err != nil {
+		t.Fatalf("ensureWinClass failed: %v", err)
+	}
+	hInst, _, _ := procGetModuleHandleW.Call(0)
+	hwnd, _, _ := procCreateWindowExW.Call(
+		0,
+		winClassAtom,
+		uintptr(unsafe.Pointer(utf16Ptr("EaseIBLVerify"))),
+		wsOverlapped,
+		0, 0, 128, 128,
+		0, 0, hInst, 0,
+	)
+	if hwnd == 0 {
+		t.Fatal("CreateWindowExW failed")
+	}
+	defer func() { _, _, _ = procDestroyWindow.Call(hwnd) }()
+
+	g := NewGLRenderer(hwnd, 64, 64)
+	if g == nil {
+		t.Fatal("NewGLRenderer returned nil")
+	}
+	defer g.Close()
+
+	renderMetalSphere := func(sky RGBA) []byte {
+		g.Clear(RGBA{0, 0, 0, 255})
+		g.RenderWorld(&World3D{
+			Cam: Camera3D{Pos: Vec3{0, 0, 2.2}, FOVDeg: 60},
+			Sun: Sun3D{Dir: Vec3{0, -1, 0}, Color: RGBA{255, 255, 255, 255}, Intensity: 0, Shadows: 0},
+			Env: Environment3D{Sky: sky, Horizon: RGBA{20, 20, 20, 255}, Ambient: 0.35, Fog: 0, Bloom: 0, Exposure: 1.0, Tonemap: 1},
+			Props: []Prop3D{
+				{
+					MeshKind: WorldPrimSphere,
+					MeshSize: Vec3{1.0, 1.0, 1.0},
+					Scale:    Vec3{1, 1, 1},
+					Material: Material3D{Color: RGBA{255, 255, 255, 255}, Metalness: 0.9, Roughness: 0.1, Opacity: 1},
+				},
+			},
+		})
+		g.FlushAndSwap()
+		px, glErr := g.ReadPixelsRGBA(32, 46, 1, 1) // upper hemisphere reflecting sky
+		if glErr != 0 {
+			t.Fatalf("glGetError after IBL render: %#x", glErr)
+		}
+		return px
+	}
+
+	bluePx := renderMetalSphere(RGBA{30, 150, 255, 255})
+	if bluePx[2] <= bluePx[0]+40 || bluePx[2] <= 90 {
+		t.Fatalf("expected metallic sphere upper hemisphere to reflect blue sky, got %v", bluePx)
+	}
+
+	redPx := renderMetalSphere(RGBA{255, 40, 30, 255})
+	if redPx[0] <= redPx[2]+40 || redPx[0] <= 90 {
+		t.Fatalf("expected metallic sphere upper hemisphere to reflect red sky, got %v", redPx)
+	}
+}

@@ -42,30 +42,47 @@ const (
 		"uniform vec3 uCamPos,uBaseColor,uEmissive,uSunDir,uSunColor,uSkyColor,uHorizonColor;" +
 		"uniform float uGlow,uRoughness,uMetalness,uOpacity,uSunIntensity,uAmbient,uFog,uExposure;" +
 		"uniform int uPattern,uAdditive,uTonemap,uLightCount;uniform vec4 uLightPosI[16];uniform vec3 uLightCol[16];out vec4 fragColor;" +
+		"const float PI=3.14159265;" +
+		"vec3 toLin(vec3 c){return pow(max(c,vec3(0.0)),vec3(2.2));}" +
 		"float hash21(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}" +
 		"float calcShadow(float ndl){if(uHasShadow==0)return 1.0;vec3 proj=vLightPos.xyz/max(vLightPos.w,0.0001);proj=proj*0.5+0.5;" +
 		"if(proj.z>1.0||proj.x<0.0||proj.x>1.0||proj.y<0.0||proj.y>1.0)return 1.0;float bias=max(0.004*(1.0-ndl),0.0012);" +
 		"vec2 texel=1.0/vec2(textureSize(uShadowMap,0));float lit=0.0;" +
 		"for(int x=-1;x<=1;x++)for(int y=-1;y<=1;y++)lit+=(proj.z-bias<=texture(uShadowMap,proj.xy+vec2(x,y)*texel).r)?1.0:0.0;return lit/9.0;}" +
+		"vec3 fresnelSchlick(float cosT,vec3 F0){return F0+(1.0-F0)*pow(clamp(1.0-cosT,0.0,1.0),5.0);}" +
+		"vec3 fresnelSchlickRough(float cosT,vec3 F0,float rough){return F0+(max(vec3(1.0-rough),F0)-F0)*pow(clamp(1.0-cosT,0.0,1.0),5.0);}" +
+		"vec3 pbrDirect(vec3 N,vec3 V,vec3 L,vec3 albedo,vec3 F0,float rough,float metal){" +
+		"vec3 H=normalize(L+V);float ndl=max(dot(N,L),0.0),ndv=max(dot(N,V),0.001),ndh=max(dot(N,H),0.0),hdv=max(dot(H,V),0.0);" +
+		"float a=rough*rough,a2=a*a,denom=ndh*ndh*(a2-1.0)+1.0;float D=a2/(PI*denom*denom+1e-5);" +
+		"float k=((rough+1.0)*(rough+1.0))/8.0;float G=(ndv/(ndv*(1.0-k)+k))*(ndl/(ndl*(1.0-k)+k));" +
+		"vec3 F=fresnelSchlick(hdv,F0),spec=(D*G*F)/(4.0*ndv*ndl+1e-4),kD=(vec3(1.0)-F)*(1.0-metal);" +
+		"return (kD*albedo/PI+spec)*ndl;}" +
+		"vec3 sampleEnv(vec3 dir,vec3 sky,vec3 hor,vec3 gnd,float rough){" +
+		"float band=mix(0.12,0.75,rough);float up=smoothstep(0.0,band,dir.y),dn=smoothstep(0.0,-band,dir.y);" +
+		"return mix(mix(hor,sky,up),gnd,dn);}" +
 		"void main(){vec2 uv=vUV*((uUVScale.x==0.0&&uUVScale.y==0.0)?vec2(1.0):uUVScale);" +
-		"vec3 albedo=uBaseColor;if(uHasTex!=0)albedo*=texture(uTex,uv).rgb;vec3 emit=uEmissive*uGlow;" +
-		"if(uPattern==1){vec2 g=abs(fract(vWorldPos.xz*0.5-0.5)-0.5);float d=min(g.x,g.y),fw=max(fwidth(d),0.002);emit=uEmissive*uGlow*(1.0-smoothstep(0.012-fw,0.012+fw,d));}" +
-		"else if(uPattern==2)albedo*=mix(0.62,1.18,mod(floor(vWorldPos.x*1.5)+floor(vWorldPos.z*1.5),2.0));" +
-		"else if(uPattern==3)albedo*=mix(0.82,1.18,hash21(floor(vUV*24.0+vWorldPos.xz*2.0)));" +
-		"else if(uPattern==4){float bd=min(min(vUV.x,1.0-vUV.x),min(vUV.y,1.0-vUV.y)),fw=max(fwidth(bd),0.0015),edge=1.0-smoothstep(0.018-fw,0.018+fw,bd);albedo=mix(albedo,uEmissive,edge*0.35);emit=uEmissive*max(uGlow,1.2)*edge;}" +
+		"vec3 albL=toLin(uBaseColor);if(uHasTex!=0)albL*=toLin(texture(uTex,uv).rgb);vec3 emitL=toLin(uEmissive)*uGlow;" +
+		"if(uPattern==1){vec2 g=abs(fract(vWorldPos.xz*0.5-0.5)-0.5);float d=min(g.x,g.y),fw=max(fwidth(d),0.002);emitL=toLin(uEmissive)*uGlow*(1.0-smoothstep(0.012-fw,0.012+fw,d));}" +
+		"else if(uPattern==2)albL*=mix(0.45,1.25,mod(floor(vWorldPos.x*1.5)+floor(vWorldPos.z*1.5),2.0));" +
+		"else if(uPattern==3)albL*=mix(0.70,1.25,hash21(floor(vUV*24.0+vWorldPos.xz*2.0)));" +
+		"else if(uPattern==4){float bd=min(min(vUV.x,1.0-vUV.x),min(vUV.y,1.0-vUV.y)),fw=max(fwidth(bd),0.0015),edge=1.0-smoothstep(0.018-fw,0.018+fw,bd);vec3 emCol=toLin(uEmissive);albL=mix(albL,emCol,edge*0.35);emitL=emCol*max(uGlow,1.2)*edge;}" +
 		"vec3 N=normalize(vWorldNorm);" +
 		"if(uHasNormalMap!=0){vec3 mapN=texture(uNormalMap,uv).xyz*2.0-1.0,dp1=dFdx(vWorldPos),dp2=dFdy(vWorldPos);vec2 duv1=dFdx(uv),duv2=dFdy(uv);" +
 		"vec3 dp2perp=cross(dp2,N),dp1perp=cross(N,dp1),T=dp2perp*duv1.x+dp1perp*duv2.x,B=dp2perp*duv1.y+dp1perp*duv2.y;float maxTB=max(dot(T,T),dot(B,B));" +
 		"if(maxTB>1e-8){float invmax=inversesqrt(maxTB);N=normalize(mat3(T*invmax,B*invmax,N)*mapN);}}" +
 		"vec3 V=normalize(uCamPos-vWorldPos);" +
-		"if(uAdditive!=0){fragColor=vec4((uBaseColor+uEmissive*max(uGlow,1.0))*exp(-max(vCamZ,0.0)*max(uFog,0.0)),clamp(uOpacity,0.0,1.0)*pow(abs(dot(N,V)),1.5));return;}" +
-		"float rough=clamp(uHasRoughMap!=0?texture(uRoughMap,uv).g:uRoughness,0.05,1.0),metal=clamp(uHasMetalMap!=0?texture(uMetalMap,uv).b:uMetalness,0.0,1.0),shin=mix(128.0,4.0,rough*rough);" +
-		"vec3 F0=mix(vec3(0.04),albedo,metal),diffAlb=albedo*(1.0-metal),lit=diffAlb*mix(uHorizonColor,uSkyColor,0.5*N.y+0.5)*(uAmbient*2.0);" +
-		"vec3 L=normalize(-uSunDir),H=normalize(L+V);float ndl=max(dot(N,L),0.0);" +
-		"lit+=(diffAlb*ndl+F0*pow(max(dot(N,H),0.0),shin)*(0.25+0.75*(1.0-rough)))*uSunColor*uSunIntensity*calcShadow(ndl);" +
+		"if(uAdditive!=0){fragColor=vec4((toLin(uBaseColor)+toLin(uEmissive)*max(uGlow,1.0))*exp(-max(vCamZ,0.0)*max(uFog,0.0)),clamp(uOpacity,0.0,1.0)*pow(abs(dot(N,V)),1.5));return;}" +
+		"float rough=clamp(uHasRoughMap!=0?texture(uRoughMap,uv).g:uRoughness,0.05,1.0),metal=clamp(uHasMetalMap!=0?texture(uMetalMap,uv).b:uMetalness,0.0,1.0);" +
+		"vec3 skyL=toLin(uSkyColor),horL=toLin(uHorizonColor),gndL=horL*0.22,F0=mix(vec3(0.04),albL,metal);" +
+		"float ndv=max(dot(N,V),0.001);vec3 R=reflect(-V,N),F_ibl=fresnelSchlickRough(ndv,F0,rough),kD_ibl=(vec3(1.0)-F_ibl)*(1.0-metal);" +
+		"vec3 diffEnv=mix(gndL,mix(horL,skyL,0.5*N.y+0.5),smoothstep(-0.35,0.35,N.y));" +
+		"vec3 specEnv=mix(sampleEnv(R,skyL,horL,gndL,rough),mix(horL,skyL,0.35),rough*rough*0.65);" +
+		"vec3 lit=kD_ibl*albL*diffEnv*(uAmbient*2.2)+F_ibl*specEnv*(1.0-rough*0.55)*max(uAmbient*2.5,0.25);" +
+		"vec3 L=normalize(-uSunDir);float ndl=max(dot(N,L),0.0);" +
+		"lit+=pbrDirect(N,V,L,albL,F0,rough,metal)*toLin(uSunColor)*(uSunIntensity*2.6)*calcShadow(ndl);" +
 		"for(int i=0;i<16;i++){if(i>=uLightCount)break;vec3 ld=uLightPosI[i].xyz-vWorldPos;float d2=dot(ld,ld);vec3 pl=ld*inversesqrt(max(d2,0.0001));" +
-		"lit+=(diffAlb*max(dot(N,pl),0.0)+F0*pow(max(dot(N,normalize(pl+V)),0.0),shin)*(0.2+0.8*(1.0-rough)))*uLightCol[i]*(uLightPosI[i].w/(1.0+d2*0.14));}" +
-		"fragColor=vec4(mix(lit+emit,uHorizonColor,clamp(1.0-exp(-max(vCamZ,0.0)*max(uFog,0.0)),0.0,1.0)),clamp(uOpacity,0.0,1.0));}\n\x00"
+		"lit+=pbrDirect(N,V,pl,albL,F0,rough,metal)*toLin(uLightCol[i])*(uLightPosI[i].w*2.4/(1.0+d2*0.14));}" +
+		"fragColor=vec4(mix(lit+emitL,horL,clamp(1.0-exp(-max(vCamZ,0.0)*max(uFog,0.0)),0.0,1.0)),clamp(uOpacity,0.0,1.0));}\n\x00"
 
 	glWorld3DVS = GLWorld3DVS
 	glWorld3DFS = GLWorld3DFS
@@ -95,9 +112,11 @@ const (
 		"c+=texture(uTex,vUV+vec2(-uStep.x,-uStep.y)).rgb+texture(uTex,vUV+vec2(uStep.x,-uStep.y)).rgb+texture(uTex,vUV+vec2(-uStep.x,uStep.y)).rgb+texture(uTex,vUV+vec2(uStep.x,uStep.y)).rgb;" +
 		"fragColor=vec4(c/16.0,1.0);}\n\x00"
 
-	GLWorldCompositeFS = "#version 330 core\nin vec2 vUV;uniform sampler2D uSceneTex,uBloomTex;uniform float uBloomStrength,uExposure;uniform int uTonemap;out vec4 fragColor;" +
+	GLWorldCompositeFS = "#version 330 core\n" +
+		"in vec2 vUV;uniform sampler2D uSceneTex,uBloomTex;uniform float uBloomStrength,uExposure;uniform int uTonemap;out vec4 fragColor;" +
 		"void main(){vec3 hdr=texture(uSceneTex,vUV).rgb+texture(uBloomTex,vUV).rgb*max(uBloomStrength,0.0);hdr*=max(uExposure,0.05);" +
-		"fragColor=vec4((uTonemap==1)?clamp((hdr*(2.51*hdr+0.03))/(hdr*(2.43*hdr+0.59)+0.14),0.0,1.0):clamp(hdr,0.0,1.0),1.0);}\n\x00"
+		"vec3 mapped=(uTonemap==1)?clamp((hdr*(2.51*hdr+0.03))/(hdr*(2.43*hdr+0.59)+0.14),0.0,1.0):clamp(hdr,0.0,1.0);" +
+		"fragColor=vec4(pow(max(mapped,vec3(0.0)),vec3(1.0/2.2)),1.0);}\n\x00"
 )
 
 // BuildLightVPMatrix computes a column-major orthographic view-projection matrix

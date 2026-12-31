@@ -1,0 +1,395 @@
+import math
+import screen
+import system
+import testing
+import text
+
+# Parametric dimensions (meters, grounded at y = 0)
+def ShelterW    = 3.12
+def ShelterH    = 2.00
+def ShelterD    = 1.12
+def RoofLen     = 3.36
+def RoofRadius  = 0.65
+def RoofScaleY  = 0.72
+def PostSize    = 0.056
+def RailSize    = 0.044
+def BenchY      = 0.44
+def FootPlateH  = 0.0
+
+to pt x y z returns screen.Point3D
+    -> screen.Point3D with x = x, y = y, z = z
+end
+
+to p2 x y returns screen.Point2D
+    -> screen.Point2D with x = x, y = y
+end
+
+to chan v returns screen.Channel
+    -> math:clamp (round v) 0 255
+end
+
+to rgb r g b returns screen.Color
+    -> screen.Color with r = chan r, g = chan g, b = chan b
+end
+
+to gray_col v returns screen.Color
+    c = chan v
+    -> screen.Color with r = c, g = c, b = c
+end
+
+# 4-octave tileable value noise
+to fbm x y px py returns number
+    n1 = math:pnoise x y px py
+    n2 = math:pnoise (x * 2.0 + 3.1) (y * 2.0 + 1.7) (px * 2) (py * 2)
+    n3 = math:pnoise (x * 4.0 + 7.3) (y * 4.0 + 5.9) (px * 4) (py * 4)
+    n4 = math:pnoise (x * 8.0 + 11.7) (y * 8.0 + 9.3) (px * 8) (py * 8)
+    -> n1 * 0.50 + n2 * 0.28 + n3 * 0.14 + n4 * 0.08
+end
+
+# Sharp paint-chipping mask (narrow ramp -> crisp peeled paint edges)
+to chip_mask u v px py thresh returns number
+    n = fbm (u * px) (v * py) px py
+    -> math:clamp ((n - thresh) * 14.0) 0.0 1.0
+end
+
+# Anisotropic vertical rain/grime streaks (high X frequency, low Y frequency)
+to streak_mask u v sx sy returns number
+    n = fbm (u * sx + 1.9) (v * sy + 4.3) sx sy
+    -> math:clamp ((n - 0.48) * 3.5) 0.0 1.0
+end
+
+# Universal 3rd-tier high-frequency surface micro-grain (no sterile smooth areas)
+to micro_grain u v returns number
+    -> fbm (u * 28.0 + 3.3) (v * 28.0 + 7.1) 28 28
+end
+
+to teal_sample u v returns number
+    n1 = fbm (u * 9.0) (v * 9.0) 9 9
+    n2 = fbm (u * 18.0 + 4.7) (v * 18.0 + 2.1) 18 18
+    -> math:clamp (((n1 * 0.65 + n2 * 0.35) - 0.56) * 14.0) 0.0 1.0
+end
+
+to teal_albedo u v returns screen.Color
+    cm = teal_sample u v
+    st = streak_mask u v 20 3
+    grain = fbm (u * 14.0 + 2.4) (v * 14.0 + 1.1) 14 14
+    r = math:lerp 42.0 96.0 cm
+    g = math:lerp 112.0 44.0 cm
+    b = math:lerp 118.0 26.0 cm
+    # Dark oxidized rim right along peeled paint edge
+    if cm > 0.08 and cm < 0.92
+        r = r * 0.55
+        g = g * 0.55
+        b = b * 0.55
+    end
+    dirt = st * 0.32 + (grain - 0.5) * 0.16
+    -> rgb (r * (1.0 - dirt * 0.45)) (g * (1.0 - dirt * 0.45)) (b * (1.0 - dirt * 0.40))
+end
+
+to roof_grime u v returns number
+    # Narrower archwise oxidation streaks along the corrugations instead of round blobs
+    n1 = fbm (u * 10.0 + 1.3) (v * 4.0 + 3.7) 10 4
+    n2 = fbm (u * 20.0 + 5.1) (v * 10.0 + 2.9) 20 10
+    -> math:clamp (((n1 * 0.65 + n2 * 0.35) - 0.57) * 7.5) 0.0 1.0
+end
+
+to roof_albedo u v returns screen.Color
+    gm = roof_grime u v
+    st = streak_mask u v 14 3
+    spangle = fbm (u * 16.0 + 4.1) (v * 16.0 + 2.3) 16 16
+    wave = 0.5 + 0.5 * (math:sin (v * math.tau * 18.0))
+    zinc = 152.0 + spangle * 48.0 + (wave - 0.5) * 20.0
+    dark = math:clamp (gm * 0.62 + st * 0.45) 0.0 1.0
+    r = math:lerp zinc 78.0 dark
+    g = math:lerp (zinc + 3.0) 52.0 dark
+    b = math:lerp (zinc + 8.0) 38.0 dark
+    -> rgb r g b
+end
+
+to seat_wear u v returns number
+    n1 = fbm (u * 8.0 + 2.1) (v * 8.0 + 5.3) 8 8
+    n2 = fbm (u * 18.0 + 6.7) (v * 18.0 + 1.9) 18 18
+    cm = math:clamp (((n1 * 0.60 + n2 * 0.40) - 0.66) * 12.0) 0.0 1.0
+    st = streak_mask u v 14 2
+    -> math:clamp (cm * 0.75 + st * 0.42) 0.0 1.0
+end
+
+to seat_albedo u v returns screen.Color
+    n1 = fbm (u * 8.0 + 2.1) (v * 8.0 + 5.3) 8 8
+    n2 = fbm (u * 18.0 + 6.7) (v * 18.0 + 1.9) 18 18
+    cm = math:clamp (((n1 * 0.60 + n2 * 0.40) - 0.66) * 12.0) 0.0 1.0
+    st = streak_mask u v 14 2
+    mottle = fbm (u * 10.0 + 0.9) (v * 10.0 + 3.4) 10 10
+    r = math:lerp 136.0 66.0 cm
+    g = math:lerp 30.0 24.0 cm
+    b = math:lerp 26.0 18.0 cm
+    if cm > 0.08 and cm < 0.92
+        r = r * 0.60
+        g = g * 0.60
+        b = b * 0.60
+    end
+    scuff = 1.0 - st * 0.45 - (mottle - 0.5) * 0.22
+    -> rgb (r * scuff) (g * scuff) (b * scuff)
+end
+
+to glass_dirt u v returns number
+    st = streak_mask u v 18 2
+    bot = math:clamp ((1.0 - v) * 0.65) 0.0 0.65
+    -> math:clamp (st * 0.70 + bot * 0.55) 0.0 1.0
+end
+
+to glass_albedo u v returns screen.Color
+    gd = glass_dirt u v
+    r = math:lerp 96.0 52.0 gd
+    g = math:lerp 82.0 40.0 gd
+    b = math:lerp 68.0 30.0 gd
+    -> rgb r g b
+end
+
+to make_pbr_mat win mname sz r_clean r_wear m_clean m_wear n_str kind returns screen.Material3D
+    albedo_g = grid sz sz of screen.Color
+    heights  = grid sz sz of number
+    rough_g  = grid sz sz of number
+    metal_g  = grid sz sz of number
+
+    if kind is "teal"
+        albedo_g = swarm over (grid sz sz of screen.Color) -> teal_albedo ((it.x - 1) / sz) ((it.y - 1) / sz)
+        heights  = swarm over (grid sz sz of number) -> (1.0 - (teal_sample ((it.x - 1) / sz) ((it.y - 1) / sz))) * 0.52 + (fbm ((it.x - 1) / sz * 10.0) ((it.y - 1) / sz * 10.0) 10 10) * 0.24 + (micro_grain ((it.x - 1) / sz) ((it.y - 1) / sz)) * 0.24
+        rough_g  = swarm over (grid sz sz of number) -> (math:lerp r_clean r_wear (teal_sample ((it.x - 1) / sz) ((it.y - 1) / sz))) * 255.0
+        metal_g  = swarm over (grid sz sz of number) -> (math:lerp m_clean m_wear (teal_sample ((it.x - 1) / sz) ((it.y - 1) / sz))) * 255.0
+    end
+    if kind is "roof"
+        albedo_g = swarm over (grid sz sz of screen.Color) -> roof_albedo ((it.x - 1) / sz) ((it.y - 1) / sz)
+        heights  = swarm over (grid sz sz of number) -> (0.5 + 0.5 * (math:sin (((it.y - 1) / sz) * math.tau * 18.0))) * 0.58 + (1.0 - (roof_grime ((it.x - 1) / sz) ((it.y - 1) / sz))) * 0.20 + (micro_grain ((it.x - 1) / sz) ((it.y - 1) / sz)) * 0.22
+        rough_g  = swarm over (grid sz sz of number) -> (math:lerp r_clean r_wear (roof_grime ((it.x - 1) / sz) ((it.y - 1) / sz))) * 255.0
+        metal_g  = swarm over (grid sz sz of number) -> (math:lerp m_clean m_wear (roof_grime ((it.x - 1) / sz) ((it.y - 1) / sz))) * 255.0
+    end
+    if kind is "seat"
+        albedo_g = swarm over (grid sz sz of screen.Color) -> seat_albedo ((it.x - 1) / sz) ((it.y - 1) / sz)
+        heights  = swarm over (grid sz sz of number) -> (1.0 - (seat_wear ((it.x - 1) / sz) ((it.y - 1) / sz))) * 0.48 + (fbm ((it.x - 1) / sz * 12.0) ((it.y - 1) / sz * 12.0) 12 12) * 0.24 + (micro_grain ((it.x - 1) / sz) ((it.y - 1) / sz)) * 0.28
+        rough_g  = swarm over (grid sz sz of number) -> (math:lerp r_clean r_wear (seat_wear ((it.x - 1) / sz) ((it.y - 1) / sz))) * 255.0
+        metal_g  = swarm over (grid sz sz of number) -> (math:lerp m_clean m_wear (seat_wear ((it.x - 1) / sz) ((it.y - 1) / sz))) * 255.0
+    end
+    if kind is "glass"
+        albedo_g = swarm over (grid sz sz of screen.Color) -> glass_albedo ((it.x - 1) / sz) ((it.y - 1) / sz)
+        heights  = swarm over (grid sz sz of number) -> (glass_dirt ((it.x - 1) / sz) ((it.y - 1) / sz)) * 0.45 + (micro_grain ((it.x - 1) / sz) ((it.y - 1) / sz)) * 0.35
+        rough_g  = swarm over (grid sz sz of number) -> (math:lerp r_clean r_wear (glass_dirt ((it.x - 1) / sz) ((it.y - 1) / sz))) * 255.0
+        metal_g  = swarm over (grid sz sz of number) -> m_clean * 255.0
+    end
+
+    rough_col = swarm over rough_g -> gray_col it.value
+    metal_col = swarm over metal_g -> gray_col it.value
+    norm_col  = screen:normals heights n_str
+
+    tex_c = screen:texture win albedo_g
+    tex_r = screen:texture win rough_col
+    tex_m = screen:texture win metal_col
+    tex_n = screen:texture win norm_col
+
+    op = 1.0
+    if kind is "glass"
+        op = 0.42
+    end
+    -> screen.Material3D with name = mname, color = "#ffffff", opacity = op, texture = tex_c, roughness_map = tex_r, metalness_map = tex_m, normal_map = tex_n
+end
+
+to make_arch_outline radius thick segs returns sequence of screen.Point2D
+    pts = sequence of screen.Point2D
+    loop over range 0 segs
+        ang = (it / segs) * math.pi
+        pts = append pts (p2 (math:cos ang * radius) (math:sin ang * radius))
+    end
+    r_in = radius - thick
+    loop over range 0 segs
+        ang = ((segs - it) / segs) * math.pi
+        pts = append pts (p2 (math:cos ang * r_in) (math:sin ang * r_in))
+    end
+    -> pts
+end
+
+to make_gable_outline radius segs returns sequence of screen.Point2D
+    pts = sequence of screen.Point2D
+    loop over range 0 segs
+        ang = (it / segs) * math.pi
+        pts = append pts (p2 (math:cos ang * radius) (math:sin ang * radius))
+    end
+    -> pts
+end
+
+to bevel_prop pname w h d rad px py pz mat returns screen.Prop3D
+    -> screen.Prop3D with name = pname, mesh = (screen:bevel w h d rad), position = (pt px py pz), material = mat
+end
+
+to build_frame_group mat returns screen.Group3D
+    ps = sequence of screen.Prop3D
+    half_w = ShelterW * 0.5
+    half_d = ShelterD * 0.5
+    post_h = ShelterH - FootPlateH
+    post_y = FootPlateH + post_h * 0.5
+    bay_x = ShelterW / 3.0 * 0.5
+
+    # 4 Rear posts + 2 side mid posts + 2 front corner posts
+    ps = append ps (bevel_prop "post_rl" PostSize post_h PostSize 0.005 (0 - half_w) post_y (0 - half_d) mat)
+    ps = append ps (bevel_prop "post_rml" 0.050 post_h 0.050 0.005 (0 - bay_x) post_y (0 - half_d) mat)
+    ps = append ps (bevel_prop "post_rmr" 0.050 post_h 0.050 0.005 bay_x post_y (0 - half_d) mat)
+    ps = append ps (bevel_prop "post_rr" PostSize post_h PostSize 0.005 half_w post_y (0 - half_d) mat)
+    ps = append ps (bevel_prop "post_lmid" 0.046 post_h 0.046 0.005 (0 - half_w) post_y 0.0 mat)
+    ps = append ps (bevel_prop "post_lf" PostSize post_h PostSize 0.005 (0 - half_w) post_y half_d mat)
+    ps = append ps (bevel_prop "post_rmid" 0.046 post_h 0.046 0.005 half_w post_y 0.0 mat)
+    ps = append ps (bevel_prop "post_rf" PostSize post_h PostSize 0.005 half_w post_y half_d mat)
+
+    # Rear & side horizontal rails
+    top_y = ShelterH - 0.025
+    ps = append ps (bevel_prop "rail_rear_low" (ShelterW + 0.04) RailSize RailSize 0.004 0 0.30 (0 - half_d) mat)
+    ps = append ps (bevel_prop "rail_rear_mid" (ShelterW + 0.04) RailSize RailSize 0.004 0 1.05 (0 - half_d) mat)
+    ps = append ps (bevel_prop "rail_rear_top" (ShelterW + 0.06) 0.054 0.054 0.005 0 top_y (0 - half_d) mat)
+    ps = append ps (bevel_prop "rail_front_top" (ShelterW + 0.06) 0.054 0.054 0.005 0 top_y half_d mat)
+
+    side_len = ShelterD + 0.04
+    ps = append ps (bevel_prop "rail_left_low" RailSize RailSize side_len 0.004 (0 - half_w) 0.30 0 mat)
+    ps = append ps (bevel_prop "rail_left_mid" RailSize RailSize side_len 0.004 (0 - half_w) 1.05 0 mat)
+    ps = append ps (bevel_prop "rail_left_top" 0.054 0.054 (side_len + 0.02) 0.005 (0 - half_w) top_y 0 mat)
+    ps = append ps (bevel_prop "rail_right_low" RailSize RailSize side_len 0.004 half_w 0.30 0 mat)
+    ps = append ps (bevel_prop "rail_right_mid" RailSize RailSize side_len 0.004 half_w 1.05 0 mat)
+    ps = append ps (bevel_prop "rail_right_top" 0.054 0.054 (side_len + 0.02) 0.005 half_w top_y 0 mat)
+
+    # Bench support beam & 3 grounded legs
+    beam_z = -0.25
+    leg_h = BenchY - 0.030 - FootPlateH
+    leg_y = FootPlateH + leg_h * 0.5
+    ps = append ps (bevel_prop "bench_beam" 2.76 0.050 0.050 0.004 0 (BenchY - 0.030) beam_z mat)
+    ps = append ps (bevel_prop "bench_leg_l" 0.045 leg_h 0.045 0.004 -0.95 leg_y beam_z mat)
+    ps = append ps (bevel_prop "bench_leg_m" 0.045 leg_h 0.045 0.004 0.00 leg_y beam_z mat)
+    ps = append ps (bevel_prop "bench_leg_r" 0.045 leg_h 0.045 0.004 0.95 leg_y beam_z mat)
+
+    # Semicircular gable infill panels
+    gable_pts = make_gable_outline 0.58 18
+    gable_mesh = screen:extrude gable_pts (sequence of screen.Ring2D) 0.024
+    gable_rot = pt 0 (math.pi * 0.5) 0
+    ps = append ps (screen.Prop3D with name = "gable_left", mesh = gable_mesh, position = (pt (0 - half_w) ShelterH 0), rotation = gable_rot, scale = (pt 1 RoofScaleY 1), material = mat)
+    ps = append ps (screen.Prop3D with name = "gable_right", mesh = gable_mesh, position = (pt half_w ShelterH 0), rotation = gable_rot, scale = (pt 1 RoofScaleY 1), material = mat)
+    -> screen.Group3D with name = "frame", props = ps
+end
+
+to build_roof_group mat returns screen.Group3D
+    ps = sequence of screen.Prop3D
+    roof_rot = pt 0 (math.pi * 0.5) 0
+    roof_scale = pt 1 RoofScaleY 1
+
+    # Silky-smooth 36-segment curved arch sheet with 18 waves/m sinusoidal corrugations (clean overhang, no straight eave bar)
+    base_pts = make_arch_outline RoofRadius 0.018 36
+    base_mesh = screen:extrude base_pts (sequence of screen.Ring2D) RoofLen
+    ps = append ps (screen.Prop3D with name = "roof_sheet", mesh = base_mesh, position = (pt 0 (ShelterH - 0.02) 0), rotation = roof_rot, scale = roof_scale, material = mat)
+    -> screen.Group3D with name = "roof", props = ps
+end
+
+to build_glass_group mat returns screen.Group3D
+    ps = sequence of screen.Prop3D
+    half_w = ShelterW * 0.5
+    half_d = ShelterD * 0.5
+    bays = sequence -1.04, 0.0, 1.04
+    loop over range 1 3
+        bx = get bays it
+        ps = append ps (bevel_prop "glass_rear_up_{it}" 0.96 0.86 0.012 0.002 bx 1.51 (0 - half_d) mat)
+        ps = append ps (bevel_prop "glass_rear_lo_{it}" 0.96 0.68 0.012 0.002 bx 0.675 (0 - half_d) mat)
+    end
+    sbays = sequence -0.28, 0.28
+    loop over range 1 2
+        sz = get sbays it
+        ps = append ps (bevel_prop "glass_left_up_{it}" 0.012 0.86 0.50 0.002 (0 - half_w) 1.51 sz mat)
+        ps = append ps (bevel_prop "glass_left_lo_{it}" 0.012 0.68 0.50 0.002 (0 - half_w) 0.675 sz mat)
+        ps = append ps (bevel_prop "glass_right_up_{it}" 0.012 0.86 0.50 0.002 half_w 1.51 sz mat)
+        ps = append ps (bevel_prop "glass_right_lo_{it}" 0.012 0.68 0.50 0.002 half_w 0.675 sz mat)
+    end
+    -> screen.Group3D with name = "glass", props = ps
+end
+
+to build_bench_group mat returns screen.Group3D
+    ps = sequence of screen.Prop3D
+    seat_xs = sequence -1.10, -0.66, -0.22, 0.22, 0.66, 1.10
+    seat_m = screen:bevel 0.40 0.052 0.39 0.014
+    lip_m  = screen:cylinder 0.024 0.38
+    # Tapered trapezoidal backrest (wider at bottom 0.38 m, narrower at top 0.30 m)
+    back_outline = sequence (p2 -0.19 -0.22), (p2 0.19 -0.22), (p2 0.15 0.22), (p2 -0.15 0.22)
+    back_m = screen:extrude back_outline (sequence of screen.Ring2D) 0.038
+
+    loop over range 1 6
+        sx = get seat_xs it
+        ps = append ps (screen.Prop3D with name = "seat_{it}", mesh = seat_m, position = (pt sx BenchY -0.24), rotation = (pt -0.05 0 0), material = mat)
+        ps = append ps (screen.Prop3D with name = "seat_lip_{it}", mesh = lip_m, position = (pt sx (BenchY - 0.01) -0.055), rotation = (pt 0 0 (math.pi * 0.5)), material = mat)
+        if it is not 5
+            tilt_z = 0.0
+            if it is 4
+                tilt_z = -0.10
+            end
+            ps = append ps (screen.Prop3D with name = "backrest_{it}", mesh = back_m, position = (pt sx (BenchY + 0.28) -0.43), rotation = (pt -0.14 0 tilt_z), material = mat)
+        end
+    end
+    -> screen.Group3D with name = "bench", props = ps
+end
+
+to build_hardware_group mat returns screen.Group3D
+    ps = sequence of screen.Prop3D
+    seat_xs = sequence -1.10, -0.66, -0.22, 0.22, 0.66, 1.10
+    loop over range 1 6
+        sx = get seat_xs it
+        ps = append ps (bevel_prop "seat_bracket_{it}" 0.07 0.032 0.26 0.003 sx (BenchY - 0.036) -0.25 mat)
+    end
+
+    # Exposed mounting bracket + 2 bolt heads on seat #5 (missing backrest)
+    ps = append ps (bevel_prop "seat5_bracket" 0.11 0.065 0.024 0.003 0.66 (BenchY + 0.12) -0.45 mat)
+    bolt_m = screen:cylinder 0.010 0.018
+    ps = append ps (screen.Prop3D with name = "seat5_bolt_l", mesh = bolt_m, position = (pt 0.625 (BenchY + 0.12) -0.44), rotation = (pt (math.pi * 0.5) 0 0), material = mat)
+    ps = append ps (screen.Prop3D with name = "seat5_bolt_r", mesh = bolt_m, position = (pt 0.695 (BenchY + 0.12) -0.44), rotation = (pt (math.pi * 0.5) 0 0), material = mat)
+    -> screen.Group3D with name = "hardware", props = ps
+end
+
+to build_shelter_world win tex_sz returns screen.World3D
+    sub_sz    = max 32 (tex_sz / 2)
+    teal_mat  = make_pbr_mat win "TealSteel" tex_sz 0.42 0.94 0.14 0.04 5.5 "teal"
+    roof_mat  = make_pbr_mat win "GalvRoof" tex_sz 0.14 0.88 0.92 0.05 8.0 "roof"
+    seat_mat  = make_pbr_mat win "RedSeat" tex_sz 0.38 0.92 0.06 0.02 5.0 "seat"
+    glass_mat = make_pbr_mat win "WeatheredGlass" sub_sz 0.16 0.84 0.0 0.0 2.4 "glass"
+    iron_mat  = screen.Material3D with name = "DarkRust", color = "#4a3026", roughness = 0.88, metalness = 0.25
+
+    gs = sequence (build_frame_group teal_mat), (build_roof_group roof_mat), (build_glass_group glass_mat), (build_bench_group seat_mat), (build_hardware_group iron_mat)
+    root = screen.Group3D with name = "bus_shelter", groups = gs
+    -> screen.World3D with groups = (sequence root)
+end
+
+to main
+    win = screen.Screen with width = 1280, height = 720, title = "Bus Shelter v2 PBR", fps = 60
+    world = build_shelter_world win 512
+    bytes = screen:exportGlb world "bus_shelter_v2.glb"
+    say "exported bus_shelter_v2.glb ({bytes} bytes)"
+end
+
+main
+
+test "v2 bus shelter GLB has valid structure, 512-ready PBR maps, and 5 semantic groups"
+    testing:memfs
+    win = screen.Screen with width = 320, height = 240, title = "test", fps = 60
+    world = build_shelter_world win 32
+    bytes = screen:exportGlb world "bus_shelter_v2.glb"
+    expect bytes > 1000
+    raw = system:load "bus_shelter_v2.glb" as bytes
+    expect (get raw 1) is 103
+    expect (get raw 2) is 108
+    expect (get raw 3) is 84
+    expect (get raw 4) is 70
+    expect (get raw 5) is 2
+    txt = text:recover raw "utf-8" "?"
+    expect contains txt "TealSteel"
+    expect contains txt "GalvRoof"
+    expect contains txt "RedSeat"
+    expect contains txt "WeatheredGlass"
+    expect contains txt "DarkRust"
+    expect contains txt "metallicRoughnessTexture"
+    expect contains txt "normalTexture"
+    expect contains txt "bus_shelter"
+    expect contains txt "frame"
+    expect contains txt "roof"
+    expect contains txt "glass"
+    expect contains txt "bench"
+    expect contains txt "hardware"
+end
