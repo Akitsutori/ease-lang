@@ -200,15 +200,18 @@ main
 		NewFunctionBuilder().WithFunc(func(uint32, uint64, uint64) uint32 { return 0 }).Export("export_png").
 		NewFunctionBuilder().WithFunc(func(_ context.Context, mod api.Module, ptr, length uint32) {
 		buf, ok := mod.Memory().Read(ptr, length)
-		if !ok || len(buf) < 100 {
+		if !ok || len(buf) < 104 {
 			return
 		}
-		gotCount = int(jitReadU32(buf, 92))
+		w, scene, okDec := jitDecodeWorld3D(mod, buf)
+		if !okDec {
+			return
+		}
+		w.Props = append(w.Props, scene.Props...)
+		flattenGlbGroupsToProps(scene.Groups, desktop.Transform3D{Scale: desktop.Vec3{X: 1, Y: 1, Z: 1}}, &w.Props)
+		gotCount = len(w.Props)
 		if gotCount == 1 {
-			px = jitReadF32(buf, 100+16)
-			py = jitReadF32(buf, 100+20)
-			pz = jitReadF32(buf, 100+24)
-			ry = jitReadF32(buf, 100+32)
+			px, py, pz, ry = w.Props[0].Pos.X, w.Props[0].Pos.Y, w.Props[0].Pos.Z, w.Props[0].Rot.Y
 		}
 	}).Export("render_world").
 		NewFunctionBuilder().WithFunc(func(uint32) uint32 { return 0 }).Export("poll_event").

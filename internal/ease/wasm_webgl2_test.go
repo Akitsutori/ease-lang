@@ -165,8 +165,9 @@ function extractFn(name) {
   }
   throw new Error("unterminated function: " + name);
 }
-const { decodeRenderWorld } = new Function(extractFn("decodeRenderWorld") + "\nreturn { decodeRenderWorld };")();
-const buf = new ArrayBuffer(100 + 92 + 24);
+const fns = ["rotEulerJS", "eulerToMat3JS", "composeEulerJS", "composeXformJS", "readPropEntryJS", "decodeGroupsJS", "decodeRenderWorld"].map(extractFn).join("\n");
+const { decodeRenderWorld } = new Function(fns + "\nreturn { decodeRenderWorld };")();
+const buf = new ArrayBuffer(104 + 120 + 24);
 const dv = new DataView(buf);
 const strs = { 1: "#fff7ed", 2: "#090d1f", 3: "#1e1b4b", 4: "#22d3ee", 5: "#000000", 6: "#f472b6" };
 const readStr = (p, l) => strs[p] || "";
@@ -184,23 +185,23 @@ dv.setFloat32(72, 0.25, true); dv.setFloat32(76, 0.02, true);
 dv.setFloat32(80, 0.35, true); dv.setFloat32(84, 1.0, true);
 dv.setUint8(88, 1);
 // Counts
-dv.setUint32(92, 1, true); dv.setUint32(96, 1, true);
-// Prop @100
-dv.setUint8(100, 5); // torus
-dv.setFloat32(104, 2.55, true); dv.setFloat32(108, 0.08, true); dv.setFloat32(112, 2.55, true);
-dv.setFloat32(116, 3, true); dv.setFloat32(120, 1.4, true); dv.setFloat32(124, 10, true);
-dv.setFloat32(140, 1, true); dv.setFloat32(144, 1, true); dv.setFloat32(148, 1, true);
-dv.setUint32(152, 4, true); dv.setUint32(156, 7, true);
-dv.setUint32(160, 5, true); dv.setUint32(164, 7, true);
-dv.setFloat32(168, 0.2, true); dv.setFloat32(172, 0.8, true);
-dv.setFloat32(176, 1.2, true); dv.setFloat32(180, 0.9, true);
-dv.setUint8(184, 4); // edge
-dv.setUint8(185, 1); // blend = add
-dv.setUint32(188, 7, true);
-// Light @192
-dv.setFloat32(192, -6, true); dv.setFloat32(196, 4, true); dv.setFloat32(200, 6, true);
-dv.setFloat32(204, 4.0, true);
-dv.setUint32(208, 6, true); dv.setUint32(212, 7, true);
+dv.setUint32(92, 1, true); dv.setUint32(96, 0, true); dv.setUint32(100, 1, true);
+// Prop @104 (120 B)
+dv.setUint8(104, 5); // torus
+dv.setFloat32(108, 2.55, true); dv.setFloat32(112, 0.08, true); dv.setFloat32(116, 2.55, true);
+dv.setFloat32(120, 3, true); dv.setFloat32(124, 1.4, true); dv.setFloat32(128, 10, true);
+dv.setFloat32(144, 1, true); dv.setFloat32(148, 1, true); dv.setFloat32(152, 1, true);
+dv.setUint32(156, 4, true); dv.setUint32(160, 7, true);
+dv.setUint32(164, 5, true); dv.setUint32(168, 7, true);
+dv.setFloat32(172, 0.2, true); dv.setFloat32(176, 0.8, true);
+dv.setFloat32(180, 1.2, true); dv.setFloat32(184, 0.9, true);
+dv.setUint8(188, 4); // edge
+dv.setUint8(189, 1); // blend = add
+dv.setUint32(192, 7, true);
+// Light @224
+dv.setFloat32(224, -6, true); dv.setFloat32(228, 4, true); dv.setFloat32(232, 6, true);
+dv.setFloat32(236, 4.0, true);
+dv.setUint32(240, 6, true); dv.setUint32(244, 7, true);
 
 const w = decodeRenderWorld(dv, readStr);
 if (!w || w.props.length !== 1 || w.lights.length !== 1) throw new Error("bad counts");

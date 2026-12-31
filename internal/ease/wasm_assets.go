@@ -206,8 +206,86 @@ const wasmHostJS = `(function () {
     }
   }
 
+  function rotEulerJS(p, r) {
+    const cx = Math.cos(r[0]), sx = Math.sin(r[0]), cy = Math.cos(r[1]), sy = Math.sin(r[1]), cz = Math.cos(r[2]), sz = Math.sin(r[2]);
+    const ax = p[0]*cz - p[1]*sz, ay = p[0]*sz + p[1]*cz, az = p[2];
+    const bx = ax, by = ay*cx - az*sx, bz = ay*sx + az*cx;
+    return [bx*cy + bz*sy, by, -bx*sy + bz*cy];
+  }
+  function eulerToMat3JS(r) {
+    const cx = Math.cos(r[0]), sx = Math.sin(r[0]), cy = Math.cos(r[1]), sy = Math.sin(r[1]), cz = Math.cos(r[2]), sz = Math.sin(r[2]);
+    return [cy*cz + sy*sx*sz, -cy*sz + sy*sx*cz, sy*cx, cx*sz, cx*cz, -sx, -sy*cz + cy*sx*sz, sy*sz + cy*sx*cz, cy*cx];
+  }
+  function composeEulerJS(pr, cr) {
+    if (pr[0]===0 && pr[1]===0 && pr[2]===0) return cr;
+    if (cr[0]===0 && cr[1]===0 && cr[2]===0) return pr;
+    const a = eulerToMat3JS(pr), b = eulerToMat3JS(cr), m = new Array(9);
+    for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) m[r*3+c] = a[r*3]*b[c] + a[r*3+1]*b[3+c] + a[r*3+2]*b[6+c];
+    const rx = Math.asin(Math.max(-1, Math.min(1, -m[5])));
+    if (Math.abs(Math.cos(rx)) > 1e-6) return [rx, Math.atan2(m[2], m[8]), Math.atan2(m[3], m[4])];
+    return [rx, Math.atan2(-m[6], m[0]), 0];
+  }
+  function composeXformJS(p, c) {
+    const rp = rotEulerJS([c.pos[0]*p.scale[0], c.pos[1]*p.scale[1], c.pos[2]*p.scale[2]], p.rot);
+    return { pos: [p.pos[0]+rp[0], p.pos[1]+rp[1], p.pos[2]+rp[2]], rot: composeEulerJS(p.rot, c.rot), scale: [c.scale[0]*p.scale[0], c.scale[1]*p.scale[1], c.scale[2]*p.scale[2]] };
+  }
+  function readPropEntryJS(dv, st, readStrFn) {
+    if (st.off + 120 > dv.byteLength) return null;
+    const o = st.off;
+    const profLen = dv.getUint32(o + 116, true);
+    st.off = o + 120;
+    if (st.off + profLen * 8 > dv.byteLength) return null;
+    const profile = [];
+    for (let i = 0; i < profLen; i++) {
+      profile.push([dv.getFloat32(st.off, true), dv.getFloat32(st.off + 4, true)]);
+      st.off += 8;
+    }
+    return {
+      meshKind: dv.getUint8(o),
+      meshSize: [dv.getFloat32(o + 4, true), dv.getFloat32(o + 8, true), dv.getFloat32(o + 12, true)],
+      pos: [dv.getFloat32(o + 16, true), dv.getFloat32(o + 20, true), dv.getFloat32(o + 24, true)],
+      rot: [dv.getFloat32(o + 28, true), dv.getFloat32(o + 32, true), dv.getFloat32(o + 36, true)],
+      scale: [dv.getFloat32(o + 40, true), dv.getFloat32(o + 44, true), dv.getFloat32(o + 48, true)],
+      color: readStrFn(dv.getUint32(o + 52, true), dv.getUint32(o + 56, true)),
+      emissive: readStrFn(dv.getUint32(o + 60, true), dv.getUint32(o + 64, true)),
+      roughness: dv.getFloat32(o + 68, true),
+      metalness: dv.getFloat32(o + 72, true),
+      glow: dv.getFloat32(o + 76, true),
+      opacity: dv.getFloat32(o + 80, true),
+      pattern: dv.getUint8(o + 84),
+      blend: dv.getUint8(o + 85),
+      texture: dv.getUint32(o + 88, true),
+      meshRadius: dv.getFloat32(o + 108, true),
+      meshSegments: dv.getInt32(o + 112, true),
+      meshProfile: profile,
+    };
+  }
+  function decodeGroupsJS(dv, st, count, parent, readStrFn, out) {
+    for (let i = 0; i < count; i++) {
+      if (st.off + 52 > dv.byteLength) return false;
+      const o = st.off;
+      const gx = composeXformJS(parent, {
+        pos: [dv.getFloat32(o, true), dv.getFloat32(o + 4, true), dv.getFloat32(o + 8, true)],
+        rot: [dv.getFloat32(o + 12, true), dv.getFloat32(o + 16, true), dv.getFloat32(o + 20, true)],
+        scale: [dv.getFloat32(o + 24, true), dv.getFloat32(o + 28, true), dv.getFloat32(o + 32, true)],
+      });
+      const propCnt = dv.getUint32(o + 36, true), subCnt = dv.getUint32(o + 40, true);
+      st.off = o + 52;
+      for (let j = 0; j < propCnt; j++) {
+        const p = readPropEntryJS(dv, st, readStrFn);
+        if (!p) return false;
+        if (p.meshKind > 0) {
+          const px = composeXformJS(gx, { pos: p.pos, rot: p.rot, scale: p.scale });
+          p.pos = px.pos; p.rot = px.rot; p.scale = px.scale;
+          out.push(p);
+        }
+      }
+      if (!decodeGroupsJS(dv, st, subCnt, gx, readStrFn, out)) return false;
+    }
+    return true;
+  }
   function decodeRenderWorld(dv, readStrFn) {
-    if (dv.byteLength < 100) return null;
+    if (dv.byteLength < 104) return null;
     const cam = {
       x: dv.getFloat32(0, true), y: dv.getFloat32(4, true), z: dv.getFloat32(8, true),
       yaw: dv.getFloat32(12, true), pitch: dv.getFloat32(16, true),
@@ -229,29 +307,18 @@ const wasmHostJS = `(function () {
       tonemap: dv.getUint8(88),
     };
     const propCount = dv.getUint32(92, true);
-    const lightCount = dv.getUint32(96, true);
-    if (dv.byteLength < 100 + propCount * 92 + lightCount * 24) return null;
-    let off = 100;
-    const props = new Array(propCount);
+    const groupCount = dv.getUint32(96, true);
+    const lightCount = dv.getUint32(100, true);
+    const st = { off: 104 };
+    const props = [];
     for (let i = 0; i < propCount; i++) {
-      props[i] = {
-        meshKind: dv.getUint8(off),
-        meshSize: [dv.getFloat32(off + 4, true), dv.getFloat32(off + 8, true), dv.getFloat32(off + 12, true)],
-        pos: [dv.getFloat32(off + 16, true), dv.getFloat32(off + 20, true), dv.getFloat32(off + 24, true)],
-        rot: [dv.getFloat32(off + 28, true), dv.getFloat32(off + 32, true), dv.getFloat32(off + 36, true)],
-        scale: [dv.getFloat32(off + 40, true), dv.getFloat32(off + 44, true), dv.getFloat32(off + 48, true)],
-        color: readStrFn(dv.getUint32(off + 52, true), dv.getUint32(off + 56, true)),
-        emissive: readStrFn(dv.getUint32(off + 60, true), dv.getUint32(off + 64, true)),
-        roughness: dv.getFloat32(off + 68, true),
-        metalness: dv.getFloat32(off + 72, true),
-        glow: dv.getFloat32(off + 76, true),
-        opacity: dv.getFloat32(off + 80, true),
-        pattern: dv.getUint8(off + 84),
-        blend: dv.getUint8(off + 85),
-        texture: dv.getUint32(off + 88, true),
-      };
-      off += 92;
+      const p = readPropEntryJS(dv, st, readStrFn);
+      if (!p) return null;
+      if (p.meshKind > 0) props.push(p);
     }
+    if (!decodeGroupsJS(dv, st, groupCount, { pos: [0,0,0], rot: [0,0,0], scale: [1,1,1] }, readStrFn, props)) return null;
+    if (st.off + lightCount * 24 > dv.byteLength) return null;
+    let off = st.off;
     const lights = new Array(lightCount);
     for (let i = 0; i < lightCount; i++) {
       lights[i] = {
@@ -264,7 +331,7 @@ const wasmHostJS = `(function () {
     return { cam, sun, env, props, lights };
   }
 
-  let worldProg = null, worldU = null, worldPrims = [null, null, null, null, null, null], warnedNoWebGLWorld = false;
+  let worldProg = null, worldU = null, worldPrims = [null, null, null, null, null, null], dynWorldPrims = new Map(), warnedNoWebGLWorld = false;
   function pushPNU(a, px, py, pz, nx, ny, nz, u, v) { a.push(px, py, pz, nx, ny, nz, u, v); }
   function pushQuadPNU(a, p0, p1, p2, p3, n) {
     pushPNU(a, p0[0], p0[1], p0[2], n[0], n[1], n[2], 0, 0);
@@ -293,6 +360,115 @@ const wasmHostJS = `(function () {
       }
     }
     return new Float32Array(v);
+  }
+  function norm3JS(x, y, z) { const l = Math.hypot(x, y, z); return l > 1e-12 ? [x/l, y/l, z/l] : [0, 1, 0]; }
+  function pushTriOrientedJS(a, p0, p1, p2, n) {
+    const e1 = [p1[0]-p0[0], p1[1]-p0[1], p1[2]-p0[2]], e2 = [p2[0]-p0[0], p2[1]-p0[1], p2[2]-p0[2]];
+    const cx = e1[1]*e2[2] - e1[2]*e2[1], cy = e1[2]*e2[0] - e1[0]*e2[2], cz = e1[0]*e2[1] - e1[1]*e2[0];
+    if (cx*n[0] + cy*n[1] + cz*n[2] < 0) { const t = p1; p1 = p2; p2 = t; }
+    pushPNU(a, p0[0], p0[1], p0[2], n[0], n[1], n[2], 0, 0);
+    pushPNU(a, p1[0], p1[1], p1[2], n[0], n[1], n[2], 1, 0);
+    pushPNU(a, p2[0], p2[1], p2[2], n[0], n[1], n[2], 0.5, 1);
+  }
+  function pushQuadOrientedJS(a, p0, p1, p2, p3, n) { pushTriOrientedJS(a, p0, p1, p2, n); pushTriOrientedJS(a, p0, p2, p3, n); }
+  function buildBevelVertsJS(w, h, d, radius) {
+    w = Math.max(0.001, w); h = Math.max(0.001, h); d = Math.max(0.001, d);
+    const v = [];
+    if (radius <= 1e-6) {
+      const hx = w*0.5, hy = h*0.5, hz = d*0.5;
+      pushQuadOrientedJS(v, [-hx,-hy,hz],[hx,-hy,hz],[hx,hy,hz],[-hx,hy,hz],[0,0,1]);
+      pushQuadOrientedJS(v, [hx,-hy,-hz],[-hx,-hy,-hz],[-hx,hy,-hz],[hx,hy,-hz],[0,0,-1]);
+      pushQuadOrientedJS(v, [hx,-hy,hz],[hx,-hy,-hz],[hx,hy,-hz],[hx,hy,hz],[1,0,0]);
+      pushQuadOrientedJS(v, [-hx,-hy,-hz],[-hx,-hy,hz],[-hx,hy,hz],[-hx,hy,-hz],[-1,0,0]);
+      pushQuadOrientedJS(v, [-hx,hy,hz],[hx,hy,hz],[hx,hy,-hz],[-hx,hy,-hz],[0,1,0]);
+      pushQuadOrientedJS(v, [-hx,-hy,-hz],[hx,-hy,-hz],[hx,-hy,hz],[-hx,-hy,hz],[0,-1,0]);
+      return new Float32Array(v);
+    }
+    const r = Math.min(radius, 0.499 * Math.min(w, h, d));
+    const hx = w*0.5, hy = h*0.5, hz = d*0.5, ix = hx-r, iy = hy-r, iz = hz-r;
+    pushQuadOrientedJS(v, [-ix,-iy,hz],[ix,-iy,hz],[ix,iy,hz],[-ix,iy,hz],[0,0,1]);
+    pushQuadOrientedJS(v, [ix,-iy,-hz],[-ix,-iy,-hz],[-ix,iy,-hz],[ix,iy,-hz],[0,0,-1]);
+    pushQuadOrientedJS(v, [hx,-iy,iz],[hx,-iy,-iz],[hx,iy,-iz],[hx,iy,iz],[1,0,0]);
+    pushQuadOrientedJS(v, [-hx,-iy,-iz],[-hx,-iy,iz],[-hx,iy,iz],[-hx,iy,-iz],[-1,0,0]);
+    pushQuadOrientedJS(v, [-ix,hy,iz],[ix,hy,iz],[ix,hy,-iz],[-ix,hy,-iz],[0,1,0]);
+    pushQuadOrientedJS(v, [-ix,-hy,-iz],[ix,-hy,-iz],[ix,-hy,iz],[-ix,-hy,iz],[0,-1,0]);
+    for (const sx of [-1, 1]) {
+      for (const sy of [-1, 1]) pushQuadOrientedJS(v, [sx*hx,sy*iy,-iz],[sx*hx,sy*iy,iz],[sx*ix,sy*hy,iz],[sx*ix,sy*hy,-iz], norm3JS(sx,sy,0));
+      for (const sz of [-1, 1]) pushQuadOrientedJS(v, [sx*hx,-iy,sz*iz],[sx*hx,iy,sz*iz],[sx*ix,iy,sz*hz],[sx*ix,-iy,sz*hz], norm3JS(sx,0,sz));
+    }
+    for (const sy of [-1, 1]) for (const sz of [-1, 1]) pushQuadOrientedJS(v, [-ix,sy*hy,sz*iz],[ix,sy*hy,sz*iz],[ix,sy*iy,sz*hz],[-ix,sy*iy,sz*hz], norm3JS(0,sy,sz));
+    for (const sx of [-1, 1]) for (const sy of [-1, 1]) for (const sz of [-1, 1]) pushTriOrientedJS(v, [sx*hx,sy*iy,sz*iz],[sx*ix,sy*hy,sz*iz],[sx*ix,sy*iy,sz*hz], norm3JS(sx,sy,sz));
+    return new Float32Array(v);
+  }
+  function buildLatheVertsJS(profile, segs) {
+    if (!profile || profile.length < 2) return buildBevelVertsJS(0.1, 0.1, 0.1, 0);
+    segs = Math.max(3, Math.min(128, segs > 0 ? segs : 24));
+    let pts = profile.map(p => [Math.max(0, p[0]), p[1]]);
+    if (pts[0][1] > pts[pts.length - 1][1]) pts.reverse();
+    const arc = [0];
+    for (let i = 1; i < pts.length; i++) arc.push(arc[i-1] + Math.hypot(pts[i][0]-pts[i-1][0], pts[i][1]-pts[i-1][1]));
+    const tot = arc[arc.length - 1];
+    const vc = pts.map((_, i) => tot > 1e-9 ? arc[i]/tot : i/(pts.length-1));
+    const norms = pts.map((_, i) => {
+      let nr = 0, ny = 0;
+      if (i > 0) { const dr = pts[i][0]-pts[i-1][0], dy = pts[i][1]-pts[i-1][1], l = Math.hypot(dr, dy); if (l > 1e-9) { nr += dy/l; ny -= dr/l; } }
+      if (i + 1 < pts.length) { const dr = pts[i+1][0]-pts[i][0], dy = pts[i+1][1]-pts[i][1], l = Math.hypot(dr, dy); if (l > 1e-9) { nr += dy/l; ny -= dr/l; } }
+      const l = Math.hypot(nr, ny);
+      return l > 1e-9 ? [nr/l, ny/l] : [0, i === 0 ? -1 : 1];
+    });
+    if (pts[0][0] <= 1e-6) norms[0] = [0, -1];
+    if (pts[pts.length - 1][0] <= 1e-6) norms[pts.length - 1] = [0, 1];
+    const ring = [];
+    for (let i = 0; i < pts.length; i++) {
+      const [r, y] = pts[i], [nr, ny] = norms[i];
+      for (let j = 0; j <= segs; j++) {
+        const u = j / segs, th = u * 2 * Math.PI, ct = Math.cos(th), st = Math.sin(th);
+        const n = r <= 1e-6 ? [0, ny, 0] : norm3JS(nr*ct, ny, -nr*st);
+        ring.push([r*ct, y, -r*st, n[0], n[1], n[2], u, vc[i]]);
+      }
+    }
+    const v = [], cols = segs + 1;
+    const emitV = (vt) => pushPNU(v, vt[0], vt[1], vt[2], vt[3], vt[4], vt[5], vt[6], vt[7]);
+    for (let i = 0; i < pts.length - 1; i++) {
+      for (let j = 0; j < segs; j++) {
+        const a = ring[i*cols+j], b = ring[i*cols+j+1], c = ring[(i+1)*cols+j], d = ring[(i+1)*cols+j+1];
+        emitV(a); emitV(b); emitV(d); emitV(a); emitV(d); emitV(c);
+      }
+    }
+    const addCap = (pt, ny) => {
+      if (pt[0] <= 1e-6) return;
+      for (let j = 0; j < segs; j++) {
+        const th0 = (j/segs)*2*Math.PI, th1 = ((j+1)/segs)*2*Math.PI;
+        const p0 = [0, pt[1], 0], p1 = [pt[0]*Math.cos(th0), pt[1], -pt[0]*Math.sin(th0)], p2 = [pt[0]*Math.cos(th1), pt[1], -pt[0]*Math.sin(th1)];
+        const a = ny > 0 ? p1 : p2, b = ny > 0 ? p2 : p1;
+        pushPNU(v, p0[0], p0[1], p0[2], 0, ny, 0, 0.5, 0.5);
+        pushPNU(v, a[0], a[1], a[2], 0, ny, 0, 0.5, 0.5);
+        pushPNU(v, b[0], b[1], b[2], 0, ny, 0, 0.5, 0.5);
+      }
+    };
+    addCap(pts[0], -1); addCap(pts[pts.length - 1], 1);
+    return new Float32Array(v);
+  }
+  function resolveWorldPropMeshJS(p) {
+    if (p.meshKind === 6 || p.meshKind === 7) {
+      const key = p.meshKind === 6 ? ("b:" + p.meshSize.join(",") + "," + p.meshRadius) : ("l:" + p.meshSegments + ":" + JSON.stringify(p.meshProfile));
+      let pm = dynWorldPrims.get(key);
+      if (!pm) {
+        const data = p.meshKind === 6 ? buildBevelVertsJS(p.meshSize[0], p.meshSize[1], p.meshSize[2], p.meshRadius) : buildLatheVertsJS(p.meshProfile, p.meshSegments);
+        const vao = gl.createVertexArray(), vbo = gl.createBuffer();
+        gl.bindVertexArray(vao); gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+        gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
+        gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 32, 0);
+        gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 32, 12);
+        gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 2, gl.FLOAT, false, 32, 24);
+        pm = { vao, count: data.length / 8 };
+        dynWorldPrims.set(key, pm);
+      }
+      return { pm, scale: p.scale };
+    }
+    const pm = worldPrims[p.meshKind];
+    if (!pm) return null;
+    return { pm, scale: [p.meshSize[0]*p.scale[0], p.meshSize[1]*p.scale[1]*(p.meshKind===4?0.5:1), p.meshSize[2]*p.scale[2]] };
   }
   function buildUnitBoxJS() {
     const v = [];
@@ -1021,8 +1197,9 @@ const wasmHostJS = `(function () {
         gl.uniformMatrix4fv(worldPost.shU.lv, false, lightVP);
         for (const p of w.props) {
           if (p.opacity < 0.999) continue;
-          const pm = worldPrims[p.meshKind]; if (!pm) continue;
-          const sx = p.meshSize[0]*p.scale[0], sy = p.meshSize[1]*p.scale[1]*(p.meshKind===4?0.5:1), sz = p.meshSize[2]*p.scale[2];
+          const res = resolveWorldPropMeshJS(p); if (!res) continue;
+          const pm = res.pm;
+          const [sx, sy, sz] = res.scale;
           gl.uniform3f(worldPost.shU.p, p.pos[0], p.pos[1], p.pos[2]);
           gl.uniform3f(worldPost.shU.r, p.rot[0], p.rot[1], p.rot[2]);
           gl.uniform3f(worldPost.shU.s, sx, sy, sz);
@@ -1071,9 +1248,10 @@ const wasmHostJS = `(function () {
         gl.uniform3fv(worldU.lightCol, lcol);
       }
       const drawProp = (p) => {
-        const pm = worldPrims[p.meshKind];
-        if (!pm) return;
-        const sx = p.meshSize[0]*p.scale[0], sy = p.meshSize[1]*p.scale[1]*(p.meshKind===4?0.5:1), sz = p.meshSize[2]*p.scale[2];
+        const res = resolveWorldPropMeshJS(p);
+        if (!res) return;
+        const pm = res.pm;
+        const [sx, sy, sz] = res.scale;
         const bc = resolveColorRGB(p.color), ec = resolveColorRGB(p.emissive);
         gl.uniform3f(worldU.objPos, p.pos[0], p.pos[1], p.pos[2]);
         gl.uniform3f(worldU.objRot, p.rot[0], p.rot[1], p.rot[2]);

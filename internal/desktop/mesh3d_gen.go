@@ -296,3 +296,62 @@ func BuildLatheMeshData(profile []Vec2, segments int) MeshData3D {
 	m.MinPos, m.MaxPos = computeMeshBounds3D(m.Positions)
 	return m
 }
+
+// Transform3D holds local position, Euler rotation (R_y*R_x*R_z), and scale.
+type Transform3D struct {
+	Pos, Rot, Scale Vec3
+}
+
+func rotateEulerVec3(p, r Vec3) Vec3 {
+	cx, sx := math.Cos(r.X), math.Sin(r.X)
+	cy, sy := math.Cos(r.Y), math.Sin(r.Y)
+	cz, sz := math.Cos(r.Z), math.Sin(r.Z)
+	ax, ay, az := p.X*cz-p.Y*sz, p.X*sz+p.Y*cz, p.Z
+	bx, by, bz := ax, ay*cx-az*sx, ay*sx+az*cx
+	return Vec3{X: bx*cy + bz*sy, Y: by, Z: -bx*sy + bz*cy}
+}
+
+func EulerToMat3(r Vec3) [9]float64 {
+	cx, sx := math.Cos(r.X), math.Sin(r.X)
+	cy, sy := math.Cos(r.Y), math.Sin(r.Y)
+	cz, sz := math.Cos(r.Z), math.Sin(r.Z)
+	return [9]float64{
+		cy*cz + sy*sx*sz, -cy*sz + sy*sx*cz, sy * cx,
+		cx * sz, cx * cz, -sx,
+		-sy*cz + cy*sx*sz, sy*sz + cy*sx*cz, cy * cx,
+	}
+}
+
+func composeEulerAngles(parentRot, childRot Vec3) Vec3 {
+	if parentRot.X == 0 && parentRot.Y == 0 && parentRot.Z == 0 {
+		return childRot
+	}
+	if childRot.X == 0 && childRot.Y == 0 && childRot.Z == 0 {
+		return parentRot
+	}
+	a := EulerToMat3(parentRot)
+	b := EulerToMat3(childRot)
+	var m [9]float64
+	for r := range 3 {
+		for c := range 3 {
+			m[r*3+c] = a[r*3+0]*b[0*3+c] + a[r*3+1]*b[1*3+c] + a[r*3+2]*b[2*3+c]
+		}
+	}
+	negSinX := math.Max(-1.0, math.Min(1.0, -m[5]))
+	rx := math.Asin(negSinX)
+	if math.Abs(math.Cos(rx)) > 1e-6 {
+		return Vec3{X: rx, Y: math.Atan2(m[2], m[8]), Z: math.Atan2(m[3], m[4])}
+	}
+	return Vec3{X: rx, Y: math.Atan2(-m[6], m[0]), Z: 0}
+}
+
+// ComposeTransform3D composes a child Transform3D inside a parent Transform3D.
+func ComposeTransform3D(parent, child Transform3D) Transform3D {
+	scaled := Vec3{X: child.Pos.X * parent.Scale.X, Y: child.Pos.Y * parent.Scale.Y, Z: child.Pos.Z * parent.Scale.Z}
+	rotPos := rotateEulerVec3(scaled, parent.Rot)
+	return Transform3D{
+		Pos:   Vec3{X: parent.Pos.X + rotPos.X, Y: parent.Pos.Y + rotPos.Y, Z: parent.Pos.Z + rotPos.Z},
+		Rot:   composeEulerAngles(parent.Rot, child.Rot),
+		Scale: Vec3{X: child.Scale.X * parent.Scale.X, Y: child.Scale.Y * parent.Scale.Y, Z: child.Scale.Z * parent.Scale.Z},
+	}
+}

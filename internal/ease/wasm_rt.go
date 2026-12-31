@@ -146,7 +146,7 @@ type wasmRuntime struct {
 	fnCheckNumBounds     uint32
 	fnMatchDomainPatAt   uint32
 	fnMatchDomainPattern uint32
-	fnRenderWorld        uint32
+	fnPackWorld3D        uint32
 	fnCountGroupProps    uint32
 	fnComposeXform3D     uint32
 	fnEmitGroupProps     uint32
@@ -305,7 +305,7 @@ func newWasmRuntime(mod *wasmModule, allowHostCLI bool) *wasmRuntime {
 	rt.fnCheckNumBounds = mod.reserveFunc([]byte{wasmF64, wasmI32}, []byte{wasmI32})
 	rt.fnMatchDomainPatAt = mod.reserveFunc([]byte{wasmI32, wasmI32, wasmI32, wasmI32, wasmI32, wasmI32, wasmI32}, []byte{wasmI32})
 	rt.fnMatchDomainPattern = mod.reserveFunc([]byte{wasmI64, wasmI32}, []byte{wasmI32})
-	rt.fnRenderWorld = mod.reserveFunc([]byte{wasmI32}, nil)
+	rt.fnPackWorld3D = mod.reserveFunc([]byte{wasmI32}, []byte{wasmI64})
 	rt.fnCountGroupProps = mod.reserveFunc([]byte{wasmI32}, []byte{wasmI32})
 	rt.fnComposeXform3D = mod.reserveFunc([]byte{wasmI32, wasmI32, wasmI32, wasmI32, wasmI32}, nil)
 	rt.fnEmitGroupProps = mod.reserveFunc([]byte{wasmI32, wasmI32, wasmI32}, nil)

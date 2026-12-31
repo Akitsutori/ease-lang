@@ -291,57 +291,72 @@ func jitReadBlend(buf []byte, off int) (float64, bool) {
 	return jitReadF32(buf, off), buf[off+4] == 1
 }
 
-func (s *wasmJITState) hostRenderWorld(_ context.Context, mod api.Module, ptr, length uint32) {
-	if s.gl == nil || length < 100 {
-		return
+func flattenGlbGroupsToProps(groups []glbGroup, parent desktop.Transform3D, out *[]desktop.Prop3D) {
+	for _, g := range groups {
+		worldX := desktop.ComposeTransform3D(parent, desktop.Transform3D{Pos: g.Pos, Rot: g.Rot, Scale: g.Scale})
+		for _, p := range g.Props {
+			px := desktop.ComposeTransform3D(worldX, desktop.Transform3D{Pos: p.Pos, Rot: p.Rot, Scale: p.Scale})
+			p.Pos, p.Rot, p.Scale = px.Pos, px.Rot, px.Scale
+			*out = append(*out, p)
+		}
+		if len(g.Groups) > 0 {
+			flattenGlbGroupsToProps(g.Groups, worldX, out)
+		}
 	}
-	buf, ok := mod.Memory().Read(ptr, length)
-	if !ok || len(buf) < 100 {
-		return
-	}
-	propCount := int(jitReadU32(buf, 92))
-	lightCount := int(jitReadU32(buf, 96))
-	need := 100 + propCount*92 + lightCount*24
-	if len(buf) < need {
-		return
+}
+
+func jitDecodeWorld3D(mod api.Module, buf []byte) (desktop.World3D, glbScene, bool) {
+	var w desktop.World3D
+	var scene glbScene
+	if len(buf) < 104 {
+		return w, scene, false
 	}
 	fov := jitReadF32(buf, 24)
 	if fov <= 1 || fov >= 179 {
 		fov = 70
 	}
-	w := &desktop.World3D{
-		Cam: desktop.Camera3D{
-			Pos:    desktop.Vec3{X: jitReadF32(buf, 0), Y: jitReadF32(buf, 4), Z: jitReadF32(buf, 8)},
-			Yaw:    jitReadF32(buf, 12),
-			Pitch:  jitReadF32(buf, 16),
-			Roll:   jitReadF32(buf, 20),
-			FOVDeg: fov,
-		},
-		Sun: desktop.Sun3D{
-			Dir:       desktop.Vec3{X: jitReadF32(buf, 28), Y: jitReadF32(buf, 32), Z: jitReadF32(buf, 36)},
-			Color:     toDesktopRGBA(parseColor(jitReadStr(mod, jitReadU32(buf, 40), jitReadU32(buf, 44)))),
-			Intensity: jitReadF32(buf, 48),
-			Shadows:   buf[52],
-		},
-		Env: desktop.Environment3D{
-			Sky:      toDesktopRGBA(parseColor(jitReadStr(mod, jitReadU32(buf, 56), jitReadU32(buf, 60)))),
-			Horizon:  toDesktopRGBA(parseColor(jitReadStr(mod, jitReadU32(buf, 64), jitReadU32(buf, 68)))),
-			Ambient:  jitReadF32(buf, 72),
-			Fog:      jitReadF32(buf, 76),
-			Bloom:    jitReadF32(buf, 80),
-			Exposure: jitReadF32(buf, 84),
-			Tonemap:  buf[88],
-		},
-		Props:  make([]desktop.Prop3D, 0, propCount),
-		Lights: make([]desktop.Mesh3DLight, 0, lightCount),
+	w.Cam = desktop.Camera3D{
+		Pos:    desktop.Vec3{X: jitReadF32(buf, 0), Y: jitReadF32(buf, 4), Z: jitReadF32(buf, 8)},
+		Yaw:    jitReadF32(buf, 12),
+		Pitch:  jitReadF32(buf, 16),
+		Roll:   jitReadF32(buf, 20),
+		FOVDeg: fov,
 	}
-	off := 100
+	w.Sun = desktop.Sun3D{
+		Dir:       desktop.Vec3{X: jitReadF32(buf, 28), Y: jitReadF32(buf, 32), Z: jitReadF32(buf, 36)},
+		Color:     toDesktopRGBA(parseColor(jitReadStr(mod, jitReadU32(buf, 40), jitReadU32(buf, 44)))),
+		Intensity: jitReadF32(buf, 48),
+		Shadows:   buf[52],
+	}
+	w.Env = desktop.Environment3D{
+		Sky:      toDesktopRGBA(parseColor(jitReadStr(mod, jitReadU32(buf, 56), jitReadU32(buf, 60)))),
+		Horizon:  toDesktopRGBA(parseColor(jitReadStr(mod, jitReadU32(buf, 64), jitReadU32(buf, 68)))),
+		Ambient:  jitReadF32(buf, 72),
+		Fog:      jitReadF32(buf, 76),
+		Bloom:    jitReadF32(buf, 80),
+		Exposure: jitReadF32(buf, 84),
+		Tonemap:  buf[88],
+	}
+	propCount := int(jitReadU32(buf, 92))
+	groupCount := int(jitReadU32(buf, 96))
+	lightCount := int(jitReadU32(buf, 100))
+	off := 104
+	scene.Props = make([]desktop.Prop3D, 0, propCount)
 	for range propCount {
-		if prop, keep := jitReadPackedProp3D(mod, buf, off); keep {
-			w.Props = append(w.Props, prop)
+		prop, keep, okProp := jitReadGlbProp(mod, buf, &off)
+		if !okProp {
+			return w, scene, false
 		}
-		off += 92
+		if keep {
+			scene.Props = append(scene.Props, prop)
+		}
 	}
+	groups, okGrp := decodeGlbGroupsFromBuf(mod, buf, &off, groupCount)
+	if !okGrp || off+lightCount*24 > len(buf) {
+		return w, scene, false
+	}
+	scene.Groups = groups
+	w.Lights = make([]desktop.Mesh3DLight, 0, lightCount)
 	for range lightCount {
 		c := parseColor(jitReadStr(mod, jitReadU32(buf, off+16), jitReadU32(buf, off+20)))
 		w.Lights = append(w.Lights, desktop.Mesh3DLight{
@@ -353,7 +368,24 @@ func (s *wasmJITState) hostRenderWorld(_ context.Context, mod api.Module, ptr, l
 		})
 		off += 24
 	}
-	s.gl.RenderWorld(w)
+	return w, scene, true
+}
+
+func (s *wasmJITState) hostRenderWorld(_ context.Context, mod api.Module, ptr, length uint32) {
+	if s.gl == nil || length < 104 {
+		return
+	}
+	buf, ok := mod.Memory().Read(ptr, length)
+	if !ok {
+		return
+	}
+	w, scene, okDec := jitDecodeWorld3D(mod, buf)
+	if !okDec {
+		return
+	}
+	w.Props = append(w.Props, scene.Props...)
+	flattenGlbGroupsToProps(scene.Groups, desktop.Transform3D{Scale: desktop.Vec3{X: 1, Y: 1, Z: 1}}, &w.Props)
+	s.gl.RenderWorld(&w)
 	s.dirty = true
 }
 
@@ -362,6 +394,10 @@ func jitReadPackedProp3D(mod api.Module, buf []byte, off int) (desktop.Prop3D, b
 	if kind == 0 {
 		return desktop.Prop3D{}, false
 	}
+	col := desktop.RGBA{R: 203, G: 213, B: 225, A: 255}
+	if cs := jitReadStr(mod, jitReadU32(buf, off+52), jitReadU32(buf, off+56)); cs != "" {
+		col = toDesktopRGBA(parseColor(cs))
+	}
 	return desktop.Prop3D{
 		MeshKind: kind,
 		MeshSize: desktop.Vec3{X: jitReadF32(buf, off+4), Y: jitReadF32(buf, off+8), Z: jitReadF32(buf, off+12)},
@@ -369,7 +405,7 @@ func jitReadPackedProp3D(mod api.Module, buf []byte, off int) (desktop.Prop3D, b
 		Rot:      desktop.Vec3{X: jitReadF32(buf, off+28), Y: jitReadF32(buf, off+32), Z: jitReadF32(buf, off+36)},
 		Scale:    desktop.Vec3{X: jitReadF32(buf, off+40), Y: jitReadF32(buf, off+44), Z: jitReadF32(buf, off+48)},
 		Material: desktop.Material3D{
-			Color:     toDesktopRGBA(parseColor(jitReadStr(mod, jitReadU32(buf, off+52), jitReadU32(buf, off+56)))),
+			Color:     col,
 			Emissive:  toDesktopRGBA(parseColor(jitReadStr(mod, jitReadU32(buf, off+60), jitReadU32(buf, off+64)))),
 			Roughness: jitReadF32(buf, off+68),
 			Metalness: jitReadF32(buf, off+72),
@@ -462,36 +498,21 @@ func decodeGlbGroupsFromBuf(mod api.Module, buf []byte, off *int, count int) ([]
 func (s *wasmJITState) hostExportGlb(_ context.Context, mod api.Module, ptr, length uint32, pathText uint64) uint32 {
 	pathPtr := uint32(pathText >> 32)
 	pathLen := uint32(pathText)
-	if length < 8 || pathLen == 0 {
+	if length < 104 || pathLen == 0 {
 		return 0
 	}
 	buf, ok := mod.Memory().Read(ptr, length)
-	if !ok || len(buf) < 8 {
+	if !ok {
 		return 0
 	}
 	pathStr := jitReadStr(mod, pathPtr, pathLen)
 	if pathStr == "" {
 		return 0
 	}
-	propCnt := int(jitReadU32(buf, 0))
-	groupCnt := int(jitReadU32(buf, 4))
-	off := 8
-	var scene glbScene
-	scene.Props = make([]desktop.Prop3D, 0, propCnt)
-	for range propCnt {
-		prop, keep, okProp := jitReadGlbProp(mod, buf, &off)
-		if !okProp {
-			return 0
-		}
-		if keep {
-			scene.Props = append(scene.Props, prop)
-		}
-	}
-	groups, ok := decodeGlbGroupsFromBuf(mod, buf, &off, groupCnt)
-	if !ok {
+	_, scene, okDec := jitDecodeWorld3D(mod, buf)
+	if !okDec {
 		return 0
 	}
-	scene.Groups = groups
 	glbBytes, err := encodeWorld3DToGLB(scene, s.texPixels)
 	if err != nil {
 		return 0

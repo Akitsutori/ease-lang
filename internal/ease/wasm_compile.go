@@ -381,8 +381,8 @@ func (wc *wasmCompiler) compile() error {
 	wc.collectDecls()
 	wc.rt.emitAllBodies()
 	wc.emitGroup3DHelpers()
-	wc.emitRenderWorldHelper()
 	wc.emitGlbExportHelpers()
+	wc.emitPackWorld3DHelper()
 
 	if err := wc.compileFunctions(); err != nil {
 		return err

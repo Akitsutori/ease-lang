@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"encoding/json"
+	"fmt"
 	"image"
 	"image/png"
 	"math"
@@ -49,12 +50,7 @@ func srgbToLinear(c uint8) float64 {
 }
 
 func easeEulerToGLTFQuat(r desktop.Vec3) [4]float64 {
-	// Convert Ease left-handed (+Z forward) rotation to glTF right-handed (-Z forward) via S*M*S, S=diag(1,1,-1).
-	m := eulerToMat3(r)
-	m[2] = -m[2]
-	m[5] = -m[5]
-	m[6] = -m[6]
-	m[7] = -m[7]
+	m := desktop.EulerToMat3(r)
 
 	trace := m[0] + m[4] + m[8]
 	var x, y, z, w float64
@@ -252,26 +248,28 @@ func buildGLTFTorusMesh(majR, minR float64) gltfMeshData {
 	return m
 }
 
-func buildGLTFMeshForProp(p desktop.Prop3D) desktop.MeshData3D {
+func buildGLTFMeshForProp(p desktop.Prop3D) (desktop.MeshData3D, error) {
 	switch p.MeshKind {
+	case desktop.WorldPrimBox:
+		return desktop.BuildBoxMeshData(p.MeshSize.X, p.MeshSize.Y, p.MeshSize.Z), nil
 	case desktop.WorldPrimSphere:
 		m := buildGLTFSphereMesh(math.Max(0.001, p.MeshSize.X))
-		return desktop.MeshData3D{Positions: m.Positions, Normals: m.Normals, UVs: m.UVs, Indices: m.Indices, MinPos: m.MinPos, MaxPos: m.MaxPos}
+		return desktop.MeshData3D{Positions: m.Positions, Normals: m.Normals, UVs: m.UVs, Indices: m.Indices, MinPos: m.MinPos, MaxPos: m.MaxPos}, nil
 	case desktop.WorldPrimCylinder:
 		m := buildGLTFCylinderMesh(math.Max(0.001, p.MeshSize.X), math.Max(0.001, p.MeshSize.Y))
-		return desktop.MeshData3D{Positions: m.Positions, Normals: m.Normals, UVs: m.UVs, Indices: m.Indices, MinPos: m.MinPos, MaxPos: m.MaxPos}
+		return desktop.MeshData3D{Positions: m.Positions, Normals: m.Normals, UVs: m.UVs, Indices: m.Indices, MinPos: m.MinPos, MaxPos: m.MaxPos}, nil
 	case desktop.WorldPrimCapsule:
 		m := buildGLTFCapsuleMesh(math.Max(0.001, p.MeshSize.X), math.Max(0.001, p.MeshSize.Y))
-		return desktop.MeshData3D{Positions: m.Positions, Normals: m.Normals, UVs: m.UVs, Indices: m.Indices, MinPos: m.MinPos, MaxPos: m.MaxPos}
+		return desktop.MeshData3D{Positions: m.Positions, Normals: m.Normals, UVs: m.UVs, Indices: m.Indices, MinPos: m.MinPos, MaxPos: m.MaxPos}, nil
 	case desktop.WorldPrimTorus:
 		m := buildGLTFTorusMesh(math.Max(0.001, p.MeshSize.X), math.Max(0.001, p.MeshSize.Y))
-		return desktop.MeshData3D{Positions: m.Positions, Normals: m.Normals, UVs: m.UVs, Indices: m.Indices, MinPos: m.MinPos, MaxPos: m.MaxPos}
+		return desktop.MeshData3D{Positions: m.Positions, Normals: m.Normals, UVs: m.UVs, Indices: m.Indices, MinPos: m.MinPos, MaxPos: m.MaxPos}, nil
 	case desktop.WorldPrimBevel:
-		return desktop.BuildBevelMeshData(p.MeshSize.X, p.MeshSize.Y, p.MeshSize.Z, p.MeshRadius)
+		return desktop.BuildBevelMeshData(p.MeshSize.X, p.MeshSize.Y, p.MeshSize.Z, p.MeshRadius), nil
 	case desktop.WorldPrimLathe:
-		return desktop.BuildLatheMeshData(p.MeshProfile, p.MeshSegments)
+		return desktop.BuildLatheMeshData(p.MeshProfile, p.MeshSegments), nil
 	default:
-		return desktop.BuildBoxMeshData(p.MeshSize.X, p.MeshSize.Y, p.MeshSize.Z)
+		return desktop.MeshData3D{}, fmt.Errorf("unsupported Mesh3D kind %d in glTF export", p.MeshKind)
 	}
 }
 
@@ -409,8 +407,11 @@ func encodeUint32Slice(vals []uint32) []byte {
 	return buf
 }
 
-func (e *glbEncoder) addMesh(p desktop.Prop3D, matIdx int) int {
-	md := buildGLTFMeshForProp(p)
+func (e *glbEncoder) addMesh(p desktop.Prop3D, matIdx int) (int, error) {
+	md, err := buildGLTFMeshForProp(p)
+	if err != nil {
+		return 0, err
+	}
 	vCount := len(md.Positions) / 3
 
 	posBV := e.addBufferView(encodeFloat32Slice(md.Positions), 34962)
@@ -469,7 +470,7 @@ func (e *glbEncoder) addMesh(p desktop.Prop3D, matIdx int) int {
 		meshObj["name"] = p.Name
 	}
 	e.doc.Meshes = append(e.doc.Meshes, meshObj)
-	return meshIdx
+	return meshIdx, nil
 }
 
 func normalizeVec3F32(v desktop.Vec3) desktop.Vec3 {
@@ -500,10 +501,13 @@ func normalizeProp3DF32(p desktop.Prop3D) desktop.Prop3D {
 	return p
 }
 
-func (e *glbEncoder) addPropNode(p desktop.Prop3D) int {
+func (e *glbEncoder) addPropNode(p desktop.Prop3D) (int, error) {
 	p = normalizeProp3DF32(p)
 	matIdx := e.internMaterial(p.Material)
-	meshIdx := e.addMesh(p, matIdx)
+	meshIdx, err := e.addMesh(p, matIdx)
+	if err != nil {
+		return 0, err
+	}
 	q := easeEulerToGLTFQuat(p.Rot)
 	node := map[string]any{
 		"mesh":        meshIdx,
@@ -516,20 +520,28 @@ func (e *glbEncoder) addPropNode(p desktop.Prop3D) int {
 	}
 	idx := len(e.doc.Nodes)
 	e.doc.Nodes = append(e.doc.Nodes, node)
-	return idx
+	return idx, nil
 }
 
-func (e *glbEncoder) addGroupNode(g glbGroup) int {
+func (e *glbEncoder) addGroupNode(g glbGroup) (int, error) {
 	g.Pos = normalizeVec3F32(g.Pos)
 	g.Rot = normalizeVec3F32(g.Rot)
 	g.Scale = normalizeVec3F32(g.Scale)
 	q := easeEulerToGLTFQuat(g.Rot)
 	var children []int
 	for _, p := range g.Props {
-		children = append(children, e.addPropNode(p))
+		id, err := e.addPropNode(p)
+		if err != nil {
+			return 0, err
+		}
+		children = append(children, id)
 	}
 	for _, sub := range g.Groups {
-		children = append(children, e.addGroupNode(sub))
+		id, err := e.addGroupNode(sub)
+		if err != nil {
+			return 0, err
+		}
+		children = append(children, id)
 	}
 	node := map[string]any{
 		"translation": []float64{g.Pos.X, g.Pos.Y, g.Pos.Z},
@@ -544,7 +556,7 @@ func (e *glbEncoder) addGroupNode(g glbGroup) int {
 	}
 	idx := len(e.doc.Nodes)
 	e.doc.Nodes = append(e.doc.Nodes, node)
-	return idx
+	return idx, nil
 }
 
 func encodeWorld3DToGLB(scene glbScene, textures map[uint32]glbTexture) ([]byte, error) {
@@ -559,10 +571,18 @@ func encodeWorld3DToGLB(scene glbScene, textures map[uint32]glbTexture) ([]byte,
 	}
 	var rootNodes []int
 	for _, p := range scene.Props {
-		rootNodes = append(rootNodes, enc.addPropNode(p))
+		id, err := enc.addPropNode(p)
+		if err != nil {
+			return nil, err
+		}
+		rootNodes = append(rootNodes, id)
 	}
 	for _, g := range scene.Groups {
-		rootNodes = append(rootNodes, enc.addGroupNode(g))
+		id, err := enc.addGroupNode(g)
+		if err != nil {
+			return nil, err
+		}
+		rootNodes = append(rootNodes, id)
 	}
 	if rootNodes == nil {
 		rootNodes = []int{}

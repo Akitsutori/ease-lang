@@ -202,7 +202,7 @@ type gpuWorldHost interface {
 
 func (s *hostState) hostRenderWorld(_ context.Context, mod api.Module, ptr, length uint32) {
 	mem := mod.Memory()
-	if mem == nil || length < 100 {
+	if mem == nil || length < 104 {
 		return
 	}
 	buf, ok := mem.Read(ptr, length)

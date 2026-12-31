@@ -501,26 +501,211 @@ func (wc *wasmCompiler) emitGlbGroupsBody(grpLay, ptLay *wasmRecordLayout) {
 	wc.mod.setFuncBody(wc.rt.fnEmitGlbGroups, locals, c.b)
 }
 
+func (wc *wasmCompiler) emitPackWorld3DHeader(c *wasmCodeBuf, worldLay, camLay, sunLay, envLay, ptLay *wasmRecordLayout) {
+	// Writes 92-byte Camera+Sun+Env header into buf (local 5). Uses locals 10 (subPtr), 11 (ptPtr).
+	c.localGet(0)
+	c.memOp(opI32Load, 2, worldLay.byName["camera"].offset)
+	c.localSet(10)
+	c.localGet(10)
+	c.memOp(opI32Load, 2, camLay.byName["position"].offset)
+	c.localSet(11)
+	emitStorePoint3DF32(c, 5, 0, ptLay)
+	emitStoreRecF64AsF32(c, 5, 12, 10, camLay.byName["yaw"].offset)
+	emitStoreRecF64AsF32(c, 5, 16, 10, camLay.byName["pitch"].offset)
+	emitStoreRecF64AsF32(c, 5, 20, 10, camLay.byName["roll"].offset)
+	emitStoreRecF64AsF32(c, 5, 24, 10, camLay.byName["fov"].offset)
+
+	c.localGet(0)
+	c.memOp(opI32Load, 2, worldLay.byName["sun"].offset)
+	c.localSet(10)
+	c.localGet(10)
+	c.memOp(opI32Load, 2, sunLay.byName["direction"].offset)
+	c.localSet(11)
+	emitStorePoint3DF32(c, 5, 28, ptLay)
+	emitStorePackedTextRef(c, 5, 40, 10, sunLay.byName["color"].offset)
+	emitStoreRecF64AsF32(c, 5, 48, 10, sunLay.byName["intensity"].offset)
+	wc.emitStoreStrFlagU8(c, 5, 52, 10, sunLay.byName["shadows"].offset, "soft")
+
+	c.localGet(0)
+	c.memOp(opI32Load, 2, worldLay.byName["environment"].offset)
+	c.localSet(10)
+	emitStorePackedTextRef(c, 5, 56, 10, envLay.byName["sky"].offset)
+	emitStorePackedTextRef(c, 5, 64, 10, envLay.byName["horizon"].offset)
+	emitStoreRecF64AsF32(c, 5, 72, 10, envLay.byName["ambient"].offset)
+	emitStoreRecF64AsF32(c, 5, 76, 10, envLay.byName["fog"].offset)
+	emitStoreRecF64AsF32(c, 5, 80, 10, envLay.byName["bloom"].offset)
+	emitStoreRecF64AsF32(c, 5, 84, 10, envLay.byName["exposure"].offset)
+	wc.emitStoreStrFlagU8(c, 5, 88, 10, envLay.byName["tonemap"].offset, "aces")
+}
+
+func emitPackWorld3DLights(c *wasmCodeBuf, lightLay, ptLay *wasmRecordLayout) {
+	// Serializes lightsList (2) of length lightCount (4) at *curPtr (6). Uses locals 7=i, 8=data, 9=item, 11=ptPtr, 14=pos.
+	c.localGet(4)
+	c.i32Const(0)
+	c.op(opI32GtS)
+	c.ifOp(wasmBlockVoid)
+	c.localGet(6)
+	c.memOp(opI32Load, 2, 0)
+	c.localSet(14)
+	c.localGet(2)
+	c.memOp(opI32Load, 2, 0)
+	c.localSet(8)
+	c.i32Const(0)
+	c.localSet(7)
+	c.block()
+	c.loop()
+	c.localGet(7)
+	c.localGet(4)
+	c.op(opI32GeS)
+	c.brIf()
+	c.localGet(8)
+	c.localGet(7)
+	c.i32Const(8)
+	c.op(opI32Mul)
+	c.op(opI32Add)
+	c.memOp(opI32Load, 2, 0)
+	c.localSet(9)
+	c.localGet(9)
+	c.memOp(opI32Load, 2, lightLay.byName["position"].offset)
+	c.localSet(11)
+	emitStorePoint3DF32(c, 14, 0, ptLay)
+	emitStoreRecF64AsF32(c, 14, 12, 9, lightLay.byName["intensity"].offset)
+	emitStorePackedTextRef(c, 14, 16, 9, lightLay.byName["color"].offset)
+	emitAdvancePos(c, 14, 24)
+	c.localGet(7)
+	c.i32Const(1)
+	c.op(opI32Add)
+	c.localSet(7)
+	c.br(0)
+	c.op(opEnd)
+	c.op(opEnd)
+	c.op(opEnd)
+}
+
+func (wc *wasmCompiler) emitPackWorld3DHelper() {
+	// Packs screen.World3D (param 0) into unified wire buffer -> i64 ((bufPtr << 32) | totalLen).
+	// locals: 1=propsL, 2=lightsL, 3=propCnt, 4=lightCnt, 5=buf, 6=curPtr, 7..11=scratch, 12=groupsL, 13=groupCnt, 14=total
+	worldLay := wc.records["screen.World3D"]
+	camLay := wc.records["screen.Camera3D"]
+	sunLay := wc.records["screen.Sun3D"]
+	envLay := wc.records["screen.Environment3D"]
+	lightLay := wc.records["screen.Light3D"]
+	ptLay := wc.records["screen.Point3D"]
+	if worldLay == nil || camLay == nil || sunLay == nil || envLay == nil || lightLay == nil || ptLay == nil {
+		wc.mod.setFuncBody(wc.rt.fnPackWorld3D, nil, []byte{opI64Const, 0})
+		return
+	}
+	var c wasmCodeBuf
+	c.i32Const(104)
+	c.localSet(14)
+
+	c.localGet(0)
+	c.memOp(opI32Load, 2, worldLay.byName["props"].offset)
+	c.localTee(1)
+	c.ifOp(wasmI32)
+	c.localGet(1)
+	c.memOp(opI32Load, 2, 4)
+	c.op(opElse)
+	c.i32Const(0)
+	c.op(opEnd)
+	c.localSet(3)
+	c.localGet(14)
+	c.localGet(1)
+	c.call(wc.rt.fnMeasureGlbProps)
+	c.op(opI32Add)
+	c.localSet(14)
+
+	c.i32Const(0)
+	c.localSet(13)
+	c.i32Const(0)
+	c.localSet(12)
+	if grpField, ok := worldLay.byName["groups"]; ok {
+		c.localGet(0)
+		c.memOp(opI32Load, 2, grpField.offset)
+		c.localTee(12)
+		c.ifOp(wasmBlockVoid)
+		c.localGet(12)
+		c.memOp(opI32Load, 2, 4)
+		c.localSet(13)
+		c.localGet(14)
+		c.localGet(12)
+		c.call(wc.rt.fnMeasureGlbGroups)
+		c.op(opI32Add)
+		c.localSet(14)
+		c.op(opEnd)
+	}
+
+	c.localGet(0)
+	c.memOp(opI32Load, 2, worldLay.byName["lights"].offset)
+	c.localTee(2)
+	c.ifOp(wasmI32)
+	c.localGet(2)
+	c.memOp(opI32Load, 2, 4)
+	c.op(opElse)
+	c.i32Const(0)
+	c.op(opEnd)
+	c.localSet(4)
+	c.localGet(14)
+	c.localGet(4)
+	c.i32Const(24)
+	c.op(opI32Mul)
+	c.op(opI32Add)
+	c.localSet(14)
+
+	c.localGet(14)
+	c.call(wc.rt.fnAlloc)
+	c.localSet(5)
+	c.i32Const(4)
+	c.call(wc.rt.fnAlloc)
+	c.localSet(6)
+
+	wc.emitPackWorld3DHeader(&c, worldLay, camLay, sunLay, envLay, ptLay)
+	c.localGet(5)
+	c.localGet(3)
+	c.memOp(opI32Store, 2, 92)
+	c.localGet(5)
+	c.localGet(13)
+	c.memOp(opI32Store, 2, 96)
+	c.localGet(5)
+	c.localGet(4)
+	c.memOp(opI32Store, 2, 100)
+
+	c.localGet(6)
+	c.localGet(5)
+	c.i32Const(104)
+	c.op(opI32Add)
+	c.memOp(opI32Store, 2, 0)
+
+	c.localGet(1)
+	c.localGet(6)
+	c.call(wc.rt.fnEmitGlbProps)
+	c.localGet(12)
+	c.localGet(6)
+	c.call(wc.rt.fnEmitGlbGroups)
+	emitPackWorld3DLights(&c, lightLay, ptLay)
+
+	c.localGet(5)
+	c.op(opI64ExtendI32U)
+	c.i64Const(32)
+	c.op(opI64Shl)
+	c.localGet(14)
+	c.op(opI64ExtendI32U)
+	c.op(opI64Or)
+	locals := make([]byte, 14)
+	for i := range locals {
+		locals[i] = wasmI32
+	}
+	wc.mod.setFuncBody(wc.rt.fnPackWorld3D, locals, c.b)
+}
+
 func (wc *wasmCompiler) emitScreenExportGlbCall(c *wasmCodeBuf, ex *CallExpr) error {
 	if len(ex.Args) < 2 {
 		c.f64Const(0)
 		return nil
 	}
-	worldLay := wc.records["screen.World3D"]
-	if worldLay == nil {
-		c.f64Const(0)
-		return nil
-	}
 	worldL := wc.allocLocal(wasmI32)
 	pathL := wc.allocLocal(wasmI64)
-	propsL := wc.allocLocal(wasmI32)
-	propCntL := wc.allocLocal(wasmI32)
-	groupsL := wc.allocLocal(wasmI32)
-	groupCntL := wc.allocLocal(wasmI32)
-	totalL := wc.allocLocal(wasmI32)
-	bufL := wc.allocLocal(wasmI32)
-	curL := wc.allocLocal(wasmI32)
-
+	packedL := wc.allocLocal(wasmI64)
 	if err := wc.emitExpr(c, ex.Args[0], wasmTypeInfo{kind: wkRec, name: "screen.World3D"}); err != nil {
 		return err
 	}
@@ -532,78 +717,17 @@ func (wc *wasmCompiler) emitScreenExportGlbCall(c *wasmCodeBuf, ex *CallExpr) er
 
 	c.globalGet(wc.rt.heapPtrGlobal)
 	c.globalSet(wc.rt.frameMarkGlobal)
-
 	c.localGet(worldL)
-	c.memOp(opI32Load, 2, worldLay.byName["props"].offset)
-	c.localTee(propsL)
-	c.ifOp(wasmI32)
-	c.localGet(propsL)
-	c.memOp(opI32Load, 2, 4)
-	c.op(opElse)
-	c.i32Const(0)
-	c.op(opEnd)
-	c.localSet(propCntL)
-
-	c.i32Const(0)
-	c.localSet(groupCntL)
-	c.i32Const(0)
-	c.localSet(groupsL)
-	c.i32Const(8)
-	c.localGet(propsL)
-	c.call(wc.rt.fnMeasureGlbProps)
-	c.op(opI32Add)
-	c.localSet(totalL)
-
-	if grpField, ok := worldLay.byName["groups"]; ok {
-		c.localGet(worldL)
-		c.memOp(opI32Load, 2, grpField.offset)
-		c.localTee(groupsL)
-		c.ifOp(wasmBlockVoid)
-		c.localGet(groupsL)
-		c.memOp(opI32Load, 2, 4)
-		c.localSet(groupCntL)
-		c.localGet(totalL)
-		c.localGet(groupsL)
-		c.call(wc.rt.fnMeasureGlbGroups)
-		c.op(opI32Add)
-		c.localSet(totalL)
-		c.op(opEnd)
-	}
-
-	c.localGet(totalL)
-	c.call(wc.rt.fnAlloc)
-	c.localSet(bufL)
-	c.i32Const(4)
-	c.call(wc.rt.fnAlloc)
-	c.localSet(curL)
-
-	c.localGet(bufL)
-	c.localGet(propCntL)
-	c.memOp(opI32Store, 2, 0)
-	c.localGet(bufL)
-	c.localGet(groupCntL)
-	c.memOp(opI32Store, 2, 4)
-	c.localGet(curL)
-	c.localGet(bufL)
-	c.i32Const(8)
-	c.op(opI32Add)
-	c.memOp(opI32Store, 2, 0)
-
-	c.localGet(propsL)
-	c.localGet(curL)
-	c.call(wc.rt.fnEmitGlbProps)
-	c.localGet(groupsL)
-	c.localGet(curL)
-	c.call(wc.rt.fnEmitGlbGroups)
-
-	c.localGet(bufL)
-	c.localGet(totalL)
+	c.call(wc.rt.fnPackWorld3D)
+	c.localTee(packedL)
+	emitUnpackPtr(c)
+	c.localGet(packedL)
+	emitUnpackLen(c)
 	c.localGet(pathL)
 	c.call(wc.rt.impExportGlb)
 
 	c.globalGet(wc.rt.frameMarkGlobal)
 	c.globalSet(wc.rt.heapPtrGlobal)
-
 	c.op(opF64ConvertI32S)
 	return nil
 }

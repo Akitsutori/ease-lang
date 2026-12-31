@@ -2,6 +2,7 @@ package ease
 
 import (
 	"bytes"
+	"context"
 	"ease-lang/internal/desktop"
 	"encoding/binary"
 	"encoding/json"
@@ -10,6 +11,9 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/tetratelabs/wazero"
+	"github.com/tetratelabs/wazero/api"
 )
 
 type glbTestDoc struct {
@@ -469,5 +473,184 @@ func TestGLBHollowLatheFlowerpot(t *testing.T) {
 	}
 	if innerChecked == 0 {
 		t.Fatal("expected inner wall vertices to be checked")
+	}
+}
+
+func TestAllScreenMesh3DConstructorsHaveRenderAndExportParity(t *testing.T) {
+	mod, err := LoadModuleDoc("screen")
+	if err != nil {
+		t.Fatalf("LoadModuleDoc(screen) failed: %v", err)
+	}
+	var meshFns []string
+	for _, fn := range mod.Functions {
+		if fn.ReturnType == "Mesh3D" {
+			meshFns = append(meshFns, fn.Name)
+		}
+	}
+	if len(meshFns) < 7 {
+		t.Fatalf("expected at least 7 Mesh3D constructors in screen, got %v", meshFns)
+	}
+
+	samples := map[string]struct {
+		expr string
+		kind uint8
+	}{
+		"box":      {"screen:box 0.8 0.6 0.4", desktop.WorldPrimBox},
+		"sphere":   {"screen:sphere 0.5", desktop.WorldPrimSphere},
+		"cylinder": {"screen:cylinder 0.3 0.9", desktop.WorldPrimCylinder},
+		"capsule":  {"screen:capsule 0.25 0.8", desktop.WorldPrimCapsule},
+		"torus":    {"screen:torus 0.4 0.1", desktop.WorldPrimTorus},
+		"bevel":    {"screen:bevel 0.8 0.5 0.4 0.02", desktop.WorldPrimBevel},
+		"lathe":    {"screen:lathe prof 16", desktop.WorldPrimLathe},
+	}
+
+	dir := t.TempDir()
+	for _, name := range meshFns {
+		spec, ok := samples[name]
+		if !ok {
+			t.Fatalf("Mesh3D constructor screen:%s has no parity test sample — add wire, desktop/WebGL, and glTF support + sample", name)
+		}
+		goPath := filepath.ToSlash(filepath.Join(dir, name+"_go.glb"))
+		wasmPath := filepath.ToSlash(filepath.Join(dir, name+"_wasm.glb"))
+
+		makeSrc := func(outPath string) string {
+			return `import screen
+
+to run_case
+    prof = sequence (screen.Point2D with x = 0, y = 0)
+    prof = append prof (screen.Point2D with x = 0.25, y = 0)
+    prof = append prof (screen.Point2D with x = 0.20, y = 0.5)
+    prof = append prof (screen.Point2D with x = 0, y = 0.5)
+    m = ` + spec.expr + `
+    p = screen.Prop3D with name = "` + name + `", mesh = m
+    w = screen.World3D with props = (sequence p)
+    win = screen.Screen with width = 320, height = 240, title = "parity", fps = 60
+    screen:render win w
+    n = screen:exportGlb w "` + outPath + `"
+    say n
+end
+
+run_case
+`
+		}
+
+		// 1. Go evaluator exportGlb
+		var goOut bytes.Buffer
+		if _, evalErr := EvalProgramWithOptions(makeSrc(goPath), "", EvalOptions{
+			Out:      &goOut,
+			Headless: true,
+			Policy:   CapabilityPolicy{AllowAllWrite: true},
+		}); evalErr != nil {
+			t.Fatalf("[%s] Go EvalProgramWithOptions failed: %v", name, evalErr)
+		}
+		goGLB, readErr := os.ReadFile(goPath)
+		if readErr != nil {
+			t.Fatalf("[%s] read go GLB failed: %v", name, readErr)
+		}
+		doc := validateGLBBytes(t, goGLB)
+		if len(doc.Meshes) != 1 || len(doc.Meshes[0].Primitives) != 1 {
+			t.Fatalf("[%s] expected 1 mesh primitive in GLB, got %+v", name, doc.Meshes)
+		}
+
+		// 2. WASM unified wire format: verify both render_world and export_glb
+		wasmSrc := makeSrc(wasmPath)
+		prog, parseErr := ParseProgramFromFile(wasmSrc, "")
+		if parseErr != nil {
+			t.Fatalf("[%s] ParseProgramFromFile failed: %v", name, parseErr)
+		}
+		wasmBytes, compErr := compileParsedProgramToWasmForHost(prog, wasmSrc, "")
+		if compErr != nil {
+			t.Fatalf("[%s] compileParsedProgramToWasmForHost failed: %v", name, compErr)
+		}
+
+		var gotRenderKind uint8
+		var gotRenderProfileLen int
+		ctx := context.Background()
+		rt := wazero.NewRuntime(ctx)
+		st := &wasmJITState{ctx: ctx, nextTexHandle: 0}
+		_, hostErr := rt.NewHostModuleBuilder("env").
+			NewFunctionBuilder().WithFunc(func(uint32, uint32) {}).Export("log").
+			NewFunctionBuilder().WithFunc(func(_ context.Context, m api.Module, p, l uint32) {
+			t.Fatalf("[%s] wasm panic: %s", name, jitReadStr(m, p, l))
+		}).Export("panic").
+			NewFunctionBuilder().WithFunc(func(float64, float64, uint32, uint32, float64, uint32) {}).Export("open_screen").
+			NewFunctionBuilder().WithFunc(func(uint32, uint32) {}).Export("clear_screen").
+			NewFunctionBuilder().WithFunc(func(uint32, uint32) {}).Export("draw_shape").
+			NewFunctionBuilder().WithFunc(func(uint32, uint32, uint32) {}).Export("blit_grid").
+			NewFunctionBuilder().WithFunc(func(uint32, uint32, uint32) uint32 { return 1 }).Export("upload_texture").
+			NewFunctionBuilder().WithFunc(func(uint32, uint32, uint32) uint32 { return 1 }).Export("upload_rgba").
+			NewFunctionBuilder().WithFunc(func(uint32, uint32) uint32 { return 1 }).Export("upload_image_bytes").
+			NewFunctionBuilder().WithFunc(st.hostExportGlb).Export("export_glb").
+			NewFunctionBuilder().WithFunc(func(uint32, uint64, uint64) uint32 { return 0 }).Export("export_png").
+			NewFunctionBuilder().WithFunc(func(_ context.Context, mod api.Module, ptr, length uint32) {
+			buf, ok := mod.Memory().Read(ptr, length)
+			if !ok {
+				return
+			}
+			_, scene, okDec := jitDecodeWorld3D(mod, buf)
+			if !okDec || len(scene.Props) != 1 {
+				return
+			}
+			gotRenderKind = scene.Props[0].MeshKind
+			gotRenderProfileLen = len(scene.Props[0].MeshProfile)
+		}).Export("render_world").
+			NewFunctionBuilder().WithFunc(func(uint32) uint32 { return 0 }).Export("poll_event").
+			NewFunctionBuilder().WithFunc(func(uint32, uint32) uint32 { return 0 }).Export("poll_keys").
+			NewFunctionBuilder().WithFunc(func(int64, int64) int64 { return 1 }).Export("random_int").
+			NewFunctionBuilder().WithFunc(func(uint32, float64, uint32, uint32, float64, uint32) {}).Export("play_melody").
+			NewFunctionBuilder().WithFunc(func() {}).Export("stop_melody").
+			NewFunctionBuilder().WithFunc(func(float64, uint32, uint32) uint32 { return 0 }).Export("f64_to_text").
+			NewFunctionBuilder().WithFunc(func(uint32, uint32) uint64 { return 0 }).Export("ask").
+			NewFunctionBuilder().WithFunc(func(uint32, uint32, uint32, uint32) uint64 { return 0 }).Export("load_file").
+			NewFunctionBuilder().WithFunc(func(uint32, uint32, uint64, uint32) {}).Export("save_file").
+			NewFunctionBuilder().WithFunc(func() uint32 { return 0 }).Export("sys_args").
+			NewFunctionBuilder().WithFunc(func() uint32 { return 0 }).Export("sys_env").
+			NewFunctionBuilder().WithFunc(func(uint32, uint32) {}).Export("sys_run").
+			NewFunctionBuilder().WithFunc(func(uint32, uint32) {}).Export("sys_remove").
+			NewFunctionBuilder().WithFunc(func(uint32, uint32, uint32) {}).Export("sys_stat").
+			NewFunctionBuilder().WithFunc(func(uint32, uint32) uint32 { return 0 }).Export("sys_list").
+			NewFunctionBuilder().WithFunc(func(uint32, uint32) {}).Export("sys_mkdir").
+			NewFunctionBuilder().WithFunc(func(uint32, uint32, uint32, uint32) {}).Export("sys_move").
+			NewFunctionBuilder().WithFunc(func(uint32, uint32, uint32, uint32) {}).Export("sys_copy").
+			NewFunctionBuilder().WithFunc(func(uint32, uint32, uint32, uint32) {}).Export("sys_append").
+			NewFunctionBuilder().WithFunc(func() uint64 { return 0 }).Export("sys_cwd").
+			NewFunctionBuilder().WithFunc(func(float64) {}).Export("sys_sleep").
+			NewFunctionBuilder().WithFunc(func(float64) {}).Export("sys_exit_code").
+			NewFunctionBuilder().WithFunc(func(uint32, uint32) {}).Export("sys_exit_msg").
+			NewFunctionBuilder().WithFunc(func() int64 { return 0 }).Export("sys_now").
+			NewFunctionBuilder().WithFunc(func() float64 { return 0 }).Export("sys_clock").
+			NewFunctionBuilder().WithFunc(func(uint32, uint32, uint32, uint32, uint32) {}).Export("step_begin").
+			NewFunctionBuilder().WithFunc(func() {}).Export("step_end").
+			NewFunctionBuilder().WithFunc(func(uint32, uint32, uint32, uint32, uint32, uint32, uint32) {}).Export("step_fail").
+			NewFunctionBuilder().WithFunc(func(uint32, uint32, uint32, uint32, uint32, uint32, uint32) {}).Export("grid_proj_dispatch").
+			Instantiate(ctx)
+		if hostErr != nil {
+			_ = rt.Close(ctx)
+			t.Fatalf("[%s] instantiate env: %v", name, hostErr)
+		}
+		modInst, instErr := rt.Instantiate(ctx, wasmBytes)
+		if instErr != nil {
+			_ = rt.Close(ctx)
+			t.Fatalf("[%s] instantiate wasm: %v", name, instErr)
+		}
+		if _, callErr := modInst.ExportedFunction("ease_init").Call(ctx); callErr != nil {
+			_ = rt.Close(ctx)
+			t.Fatalf("[%s] ease_init failed: %v", name, callErr)
+		}
+		_ = rt.Close(ctx)
+
+		if gotRenderKind != spec.kind {
+			t.Fatalf("[%s] render_world decoded MeshKind=%d, want %d", name, gotRenderKind, spec.kind)
+		}
+		if spec.kind == desktop.WorldPrimLathe && gotRenderProfileLen != 4 {
+			t.Fatalf("[%s] render_world decoded lathe profileLen=%d, want 4", name, gotRenderProfileLen)
+		}
+		wasmGLB, readWasmErr := os.ReadFile(wasmPath)
+		if readWasmErr != nil {
+			t.Fatalf("[%s] read wasm GLB failed: %v", name, readWasmErr)
+		}
+		if !bytes.Equal(goGLB, wasmGLB) {
+			t.Fatalf("[%s] Go vs WASM GLB mismatch: go=%d, wasm=%d", name, len(goGLB), len(wasmGLB))
+		}
 	}
 }

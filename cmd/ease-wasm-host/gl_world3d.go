@@ -3,9 +3,12 @@
 package main
 
 import (
+	"fmt"
 	"math"
 	"syscall"
 	"unsafe"
+
+	"ease-lang/internal/desktop"
 )
 
 const (
@@ -424,29 +427,154 @@ func (g *glRenderer) u3c(idx int, col rgba) {
 	g.p.uniform3f(g.worldU[idx], float32(col.R)/255, float32(col.G)/255, float32(col.B)/255)
 }
 
-func (g *glRenderer) drawWorldPropBuf(buf []byte, off int, readStr func(ptr, length uint32) string) {
-	kind := buf[off]
-	if kind == 0 || int(kind) >= len(g.worldPrims) || g.worldPrims[kind].count <= 0 {
-		return
+type hostPropEntry struct {
+	off     int
+	pos     desktop.Vec3
+	rot     desktop.Vec3
+	scale   desktop.Vec3
+	kind    uint8
+	size    desktop.Vec3
+	radius  float64
+	segs    int
+	profile []desktop.Vec2
+	blend   byte
+	opacity float32
+}
+
+func readHostPropEntry(buf []byte, off *int) (hostPropEntry, bool) {
+	if *off+120 > len(buf) {
+		return hostPropEntry{}, false
 	}
-	pm := g.worldPrims[kind]
-	sy := readF32(buf, off+8) * readF32(buf, off+44)
-	if kind == 4 {
+	p := hostPropEntry{
+		off:     *off,
+		kind:    buf[*off],
+		size:    desktop.Vec3{X: readF32LE(buf, *off+4), Y: readF32LE(buf, *off+8), Z: readF32LE(buf, *off+12)},
+		pos:     desktop.Vec3{X: readF32LE(buf, *off+16), Y: readF32LE(buf, *off+20), Z: readF32LE(buf, *off+24)},
+		rot:     desktop.Vec3{X: readF32LE(buf, *off+28), Y: readF32LE(buf, *off+32), Z: readF32LE(buf, *off+36)},
+		scale:   desktop.Vec3{X: readF32LE(buf, *off+40), Y: readF32LE(buf, *off+44), Z: readF32LE(buf, *off+48)},
+		blend:   buf[*off+85],
+		opacity: readF32(buf, *off+80),
+		radius:  readF32LE(buf, *off+108),
+		segs:    int(readU32LE(buf, *off+112)),
+	}
+	profLen := int(readU32LE(buf, *off+116))
+	*off += 120
+	if profLen < 0 || *off+profLen*8 > len(buf) {
+		return hostPropEntry{}, false
+	}
+	if profLen > 0 {
+		p.profile = make([]desktop.Vec2, profLen)
+		for i := range profLen {
+			p.profile[i] = desktop.Vec2{X: readF32LE(buf, *off), Y: readF32LE(buf, *off+4)}
+			*off += 8
+		}
+	}
+	return p, true
+}
+
+func decodeHostGroups(buf []byte, off *int, count int, parent desktop.Transform3D, out *[]hostPropEntry) bool {
+	for range count {
+		if *off+52 > len(buf) {
+			return false
+		}
+		gx := desktop.ComposeTransform3D(parent, desktop.Transform3D{
+			Pos:   desktop.Vec3{X: readF32LE(buf, *off), Y: readF32LE(buf, *off+4), Z: readF32LE(buf, *off+8)},
+			Rot:   desktop.Vec3{X: readF32LE(buf, *off+12), Y: readF32LE(buf, *off+16), Z: readF32LE(buf, *off+20)},
+			Scale: desktop.Vec3{X: readF32LE(buf, *off+24), Y: readF32LE(buf, *off+28), Z: readF32LE(buf, *off+32)},
+		})
+		propCnt, subCnt := int(readU32LE(buf, *off+36)), int(readU32LE(buf, *off+40))
+		*off += 52
+		for range propCnt {
+			p, ok := readHostPropEntry(buf, off)
+			if !ok {
+				return false
+			}
+			if p.kind > 0 {
+				px := desktop.ComposeTransform3D(gx, desktop.Transform3D{Pos: p.pos, Rot: p.rot, Scale: p.scale})
+				p.pos, p.rot, p.scale = px.Pos, px.Rot, px.Scale
+				*out = append(*out, p)
+			}
+		}
+		if !decodeHostGroups(buf, off, subCnt, gx, out) {
+			return false
+		}
+	}
+	return true
+}
+
+func (g *glRenderer) uploadHostVerts(verts []float32) hostPrimMesh {
+	var pm hostPrimMesh
+	if len(verts) < 8 {
+		return pm
+	}
+	pm.count = int32(len(verts) / 8)
+	_, _, _ = syscall.SyscallN(g.p.glGenVertexArrays, 1, uintptr(unsafe.Pointer(&pm.vao)))
+	_, _, _ = syscall.SyscallN(g.p.glGenBuffers, 1, uintptr(unsafe.Pointer(&pm.vbo)))
+	_, _, _ = syscall.SyscallN(g.p.glBindVertexArray, uintptr(pm.vao))
+	_, _, _ = syscall.SyscallN(g.p.glBindBuffer, glArrayBuffer, uintptr(pm.vbo))
+	_, _, _ = syscall.SyscallN(g.p.glBufferData, glArrayBuffer, uintptr(len(verts)*4), uintptr(unsafe.Pointer(&verts[0])), glStaticDraw)
+	_, _, _ = syscall.SyscallN(g.p.glEnableVertexAttrib, 0)
+	_, _, _ = syscall.SyscallN(g.p.glVertexAttribPointer, 0, 3, glFloat, 0, 32, 0)
+	_, _, _ = syscall.SyscallN(g.p.glEnableVertexAttrib, 1)
+	_, _, _ = syscall.SyscallN(g.p.glVertexAttribPointer, 1, 3, glFloat, 0, 32, 12)
+	_, _, _ = syscall.SyscallN(g.p.glEnableVertexAttrib, 2)
+	_, _, _ = syscall.SyscallN(g.p.glVertexAttribPointer, 2, 2, glFloat, 0, 32, 24)
+	return pm
+}
+
+func (g *glRenderer) resolveHostPropMesh(p hostPropEntry) (hostPrimMesh, desktop.Vec3) {
+	if p.kind == desktop.WorldPrimBevel || p.kind == desktop.WorldPrimLathe {
+		var key string
+		if p.kind == desktop.WorldPrimBevel {
+			key = fmt.Sprintf("bevel:%.4f:%.4f:%.4f:%.4f", p.size.X, p.size.Y, p.size.Z, p.radius)
+		} else {
+			key = fmt.Sprintf("lathe:%d:%v", p.segs, p.profile)
+		}
+		if g.dynPrims == nil {
+			g.dynPrims = make(map[string]hostPrimMesh)
+		}
+		if pm, ok := g.dynPrims[key]; ok {
+			return pm, p.scale
+		}
+		var md desktop.MeshData3D
+		if p.kind == desktop.WorldPrimBevel {
+			md = desktop.BuildBevelMeshData(p.size.X, p.size.Y, p.size.Z, p.radius)
+		} else {
+			md = desktop.BuildLatheMeshData(p.profile, p.segs)
+		}
+		pm := g.uploadHostVerts(desktop.InterleavedPNU(md))
+		g.dynPrims[key] = pm
+		return pm, p.scale
+	}
+	if p.kind == 0 || int(p.kind) >= len(g.worldPrims) {
+		return hostPrimMesh{}, desktop.Vec3{}
+	}
+	sy := p.size.Y * p.scale.Y
+	if p.kind == 4 {
 		sy *= 0.5
 	}
-	g.p.uniform3f(g.worldU[wUObjPos], readF32(buf, off+16), readF32(buf, off+20), readF32(buf, off+24))
-	g.p.uniform3f(g.worldU[wUObjRot], readF32(buf, off+28), readF32(buf, off+32), readF32(buf, off+36))
-	g.p.uniform3f(g.worldU[wUObjScale], readF32(buf, off+4)*readF32(buf, off+40), sy, readF32(buf, off+12)*readF32(buf, off+48))
+	return g.worldPrims[p.kind], desktop.Vec3{X: p.size.X * p.scale.X, Y: sy, Z: p.size.Z * p.scale.Z}
+}
+
+func (g *glRenderer) drawWorldPropBuf(buf []byte, p hostPropEntry, readStr func(ptr, length uint32) string) {
+	pm, objScale := g.resolveHostPropMesh(p)
+	if pm.vao == 0 || pm.count <= 0 {
+		return
+	}
+	off := p.off
+	g.p.uniform3f(g.worldU[wUObjPos], float32(p.pos.X), float32(p.pos.Y), float32(p.pos.Z))
+	g.p.uniform3f(g.worldU[wUObjRot], float32(p.rot.X), float32(p.rot.Y), float32(p.rot.Z))
+	g.p.uniform3f(g.worldU[wUObjScale], float32(objScale.X), float32(objScale.Y), float32(objScale.Z))
 	g.u3c(wUBaseColor, resolveColor(readStr(readU32LE(buf, off+52), readU32LE(buf, off+56))))
 	g.u3c(wUEmissive, resolveColor(readStr(readU32LE(buf, off+60), readU32LE(buf, off+64))))
 	g.p.uniform1f(g.worldU[wURoughness], readF32(buf, off+68))
 	g.p.uniform1f(g.worldU[wUMetalness], readF32(buf, off+72))
 	g.p.uniform1f(g.worldU[wUGlow], readF32(buf, off+76))
-	g.p.uniform1f(g.worldU[wUOpacity], readF32(buf, off+80))
+	g.p.uniform1f(g.worldU[wUOpacity], p.opacity)
 	_, _, _ = syscall.SyscallN(g.p.glUniform1i, g.worldU[wUPattern], uintptr(buf[off+84]))
-	_, _, _ = syscall.SyscallN(g.p.glUniform1i, g.worldU[wUAdditive], uintptr(buf[off+85]))
+	_, _, _ = syscall.SyscallN(g.p.glUniform1i, g.worldU[wUAdditive], uintptr(p.blend))
 	var isT uintptr
-	if kind == 5 {
+	if p.kind == 5 {
 		isT = 1
 	}
 	_, _, _ = syscall.SyscallN(g.p.glUniform1i, g.worldU[wUIsTorus], isT)
@@ -467,7 +595,7 @@ func (g *glRenderer) drawWorldPropBuf(buf []byte, off int, readStr func(ptr, len
 	_, _, _ = syscall.SyscallN(g.p.glDrawArrays, glTriangles, 0, uintptr(pm.count))
 }
 
-func (g *glRenderer) renderShadowPassBuf(buf []byte, propCount int, lvp *[16]float32) bool {
+func (g *glRenderer) renderShadowPassBuf(buf []byte, props []hostPropEntry, lvp *[16]float32) bool {
 	ps := &g.worldPost
 	if buf[52] == 0 || readF32(buf, 48) <= 0 || ps.shFBO == 0 || ps.shProg == 0 {
 		return false
@@ -481,26 +609,24 @@ func (g *glRenderer) renderShadowPassBuf(buf []byte, propCount int, lvp *[16]flo
 	_, _, _ = syscall.SyscallN(g.p.glClear, glDepthBufferBit)
 	_, _, _ = syscall.SyscallN(g.p.glUseProgram, uintptr(ps.shProg))
 	_, _, _ = syscall.SyscallN(g.p.glUniformMatrix4fv, ps.shU[0], 1, 0, uintptr(unsafe.Pointer(&lvp[0])))
-	for i := range propCount {
-		po := 100 + i*92
-		k := buf[po]
-		if buf[po+85] != 0 || readF32(buf, po+80) < 0.999 || k == 0 || int(k) >= len(g.worldPrims) || g.worldPrims[k].count <= 0 {
+	for _, p := range props {
+		if p.blend != 0 || p.opacity < 0.999 {
 			continue
 		}
-		sy := readF32(buf, po+8) * readF32(buf, po+44)
-		if k == 4 {
-			sy *= 0.5
+		pm, objScale := g.resolveHostPropMesh(p)
+		if pm.vao == 0 || pm.count <= 0 {
+			continue
 		}
-		g.p.uniform3f(ps.shU[1], readF32(buf, po+16), readF32(buf, po+20), readF32(buf, po+24))
-		g.p.uniform3f(ps.shU[2], readF32(buf, po+28), readF32(buf, po+32), readF32(buf, po+36))
-		g.p.uniform3f(ps.shU[3], readF32(buf, po+4)*readF32(buf, po+40), sy, readF32(buf, po+12)*readF32(buf, po+48))
+		g.p.uniform3f(ps.shU[1], float32(p.pos.X), float32(p.pos.Y), float32(p.pos.Z))
+		g.p.uniform3f(ps.shU[2], float32(p.rot.X), float32(p.rot.Y), float32(p.rot.Z))
+		g.p.uniform3f(ps.shU[3], float32(objScale.X), float32(objScale.Y), float32(objScale.Z))
 		var isT uintptr
-		if k == 5 {
+		if p.kind == 5 {
 			isT = 1
 		}
 		_, _, _ = syscall.SyscallN(g.p.glUniform1i, ps.shU[4], isT)
-		_, _, _ = syscall.SyscallN(g.p.glBindVertexArray, uintptr(g.worldPrims[k].vao))
-		_, _, _ = syscall.SyscallN(g.p.glDrawArrays, glTriangles, 0, uintptr(g.worldPrims[k].count))
+		_, _, _ = syscall.SyscallN(g.p.glBindVertexArray, uintptr(pm.vao))
+		_, _, _ = syscall.SyscallN(g.p.glDrawArrays, glTriangles, 0, uintptr(pm.count))
 	}
 	_, _, _ = syscall.SyscallN(g.p.glBindFramebuffer, glFramebuffer, 0)
 	return true
@@ -559,15 +685,29 @@ func (g *glRenderer) runPostBuf(bloom, exposure float32, tonemap byte) {
 }
 
 func (g *glRenderer) RenderWorld(buf []byte, readStr func(ptr, length uint32) string) {
-	if g.worldProg == 0 || len(buf) < 100 {
+	if g.worldProg == 0 || len(buf) < 104 {
 		return
 	}
-	propCount, lightCount := int(readU32LE(buf, 92)), int(readU32LE(buf, 96))
-	if len(buf) < 100+propCount*92+lightCount*24 || propCount == 0 {
+	propCount, groupCount, lightCount := int(readU32LE(buf, 92)), int(readU32LE(buf, 96)), int(readU32LE(buf, 100))
+	off := 104
+	props := make([]hostPropEntry, 0, propCount)
+	for range propCount {
+		p, ok := readHostPropEntry(buf, &off)
+		if !ok {
+			return
+		}
+		if p.kind > 0 {
+			props = append(props, p)
+		}
+	}
+	if !decodeHostGroups(buf, &off, groupCount, desktop.Transform3D{Scale: desktop.Vec3{X: 1, Y: 1, Z: 1}}, &props) {
+		return
+	}
+	if len(buf) < off+lightCount*24 || len(props) == 0 {
 		return
 	}
 	lvp := hostLightVP([3]float64{readF32LE(buf, 28), readF32LE(buf, 32), readF32LE(buf, 36)}, [3]float64{readF32LE(buf, 0), readF32LE(buf, 4), readF32LE(buf, 8)})
-	hasSh := g.renderShadowPassBuf(buf, propCount, &lvp)
+	hasSh := g.renderShadowPassBuf(buf, props, &lvp)
 	useHDR := g.ensureHDRFBOs()
 	hor := resolveColor(readStr(readU32LE(buf, 64), readU32LE(buf, 68)))
 	if useHDR {
@@ -619,7 +759,7 @@ func (g *glRenderer) RenderWorld(buf []byte, readStr func(ptr, length uint32) st
 	if lc > 0 && g.p.glUniform4fv != 0 {
 		var lPos [16 * 4]float32
 		var lCol [16 * 3]float32
-		loff := 100 + propCount*92
+		loff := off
 		for i := range lc {
 			c := resolveColor(readStr(readU32LE(buf, loff+16), readU32LE(buf, loff+20)))
 			lPos[i*4], lPos[i*4+1], lPos[i*4+2], lPos[i*4+3] = readF32(buf, loff), readF32(buf, loff+4), readF32(buf, loff+8), readF32(buf, loff+12)
@@ -630,9 +770,9 @@ func (g *glRenderer) RenderWorld(buf []byte, readStr func(ptr, length uint32) st
 		_, _, _ = syscall.SyscallN(g.p.glUniform3fv, g.worldU[wULightCol], uintptr(lc), uintptr(unsafe.Pointer(&lCol[0])))
 	}
 	_, _, _ = syscall.SyscallN(g.p.glDisable, glBlend)
-	for i := range propCount {
-		if poff := 100 + i*92; buf[poff+85] == 0 && readF32(buf, poff+80) >= 0.999 {
-			g.drawWorldPropBuf(buf, poff, readStr)
+	for _, p := range props {
+		if p.blend == 0 && p.opacity >= 0.999 {
+			g.drawWorldPropBuf(buf, p, readStr)
 		}
 	}
 	_, _, _ = syscall.SyscallN(g.p.glEnable, glBlend)
@@ -640,15 +780,15 @@ func (g *glRenderer) RenderWorld(buf []byte, readStr func(ptr, length uint32) st
 	if g.p.glDepthMask != 0 {
 		_, _, _ = syscall.SyscallN(g.p.glDepthMask, 0)
 	}
-	for i := range propCount {
-		if poff := 100 + i*92; buf[poff+85] == 0 && readF32(buf, poff+80) < 0.999 && readF32(buf, poff+80) > 0.001 {
-			g.drawWorldPropBuf(buf, poff, readStr)
+	for _, p := range props {
+		if p.blend == 0 && p.opacity < 0.999 && p.opacity > 0.001 {
+			g.drawWorldPropBuf(buf, p, readStr)
 		}
 	}
 	_, _, _ = syscall.SyscallN(g.p.glBlendFunc, glSrcAlpha, glOne)
-	for i := range propCount {
-		if poff := 100 + i*92; buf[poff+85] != 0 && readF32(buf, poff+80) > 0.001 {
-			g.drawWorldPropBuf(buf, poff, readStr)
+	for _, p := range props {
+		if p.blend != 0 && p.opacity > 0.001 {
+			g.drawWorldPropBuf(buf, p, readStr)
 		}
 	}
 	if g.p.glDepthMask != 0 {

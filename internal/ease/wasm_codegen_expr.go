@@ -525,6 +525,15 @@ func (wc *wasmCompiler) emitDefaultRecord(c *wasmCodeBuf, lay *wasmRecordLayout)
 		if idx := strings.IndexByte(lay.name, '.'); idx >= 0 {
 			modPrefix = lay.name[:idx+1]
 		}
+		if id, ok := valExpr.(*IdentExpr); ok && rf.typ.kind == wkRec {
+			if subLay := wc.records[rf.typ.name]; subLay != nil && (id.Name == subLay.name || modPrefix+id.Name == subLay.name) {
+				if err := wc.emitDefaultRecord(c, subLay); err != nil {
+					return err
+				}
+				emitTypedMemStore(c, rf.typ, rf.offset)
+				continue
+			}
+		}
 		vt := wc.inferExprTypeWithEnv(valExpr, wc.curEnvTypes(), modPrefix)
 		if wx, ok := valExpr.(*WithExpr); ok && modPrefix != "" {
 			if err := wc.emitWithExprWithPrefix(c, wx, modPrefix); err != nil {

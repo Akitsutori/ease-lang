@@ -105,11 +105,11 @@ func TestDesktopLiveGPUReadbackAndTelemetry(t *testing.T) {
 	g.Clear(RGBA{0, 0, 0, 255})
 	wOcc := &World3D{
 		Cam: Camera3D{Pos: Vec3{0, 0, 0}, FOVDeg: 70},
-		Sun: Sun3D{Dir: Vec3{0, 0, 1}, Color: RGBA{255, 255, 255, 255}, Intensity: 1.2, Shadows: 0},
+		Sun: Sun3D{Dir: Vec3{0, 0, -1}, Color: RGBA{255, 255, 255, 255}, Intensity: 1.2, Shadows: 0},
 		Env: Environment3D{Sky: RGBA{30, 30, 30, 255}, Horizon: RGBA{10, 10, 10, 255}, Ambient: 0.4, Fog: 0, Bloom: 0, Exposure: 1, Tonemap: 1},
 		Props: []Prop3D{
-			{MeshKind: WorldPrimBox, MeshSize: Vec3{6, 6, 0.5}, Pos: Vec3{0, 0, 5}, Scale: Vec3{1, 1, 1}, Material: Material3D{Color: RGBA{0, 60, 255, 255}, Roughness: 0.7, Opacity: 1}},
-			{MeshKind: WorldPrimBox, MeshSize: Vec3{6, 6, 0.5}, Pos: Vec3{0, 0, 2}, Scale: Vec3{1, 1, 1}, Material: Material3D{Color: RGBA{255, 30, 30, 255}, Roughness: 0.7, Opacity: 1}},
+			{MeshKind: WorldPrimBox, MeshSize: Vec3{6, 6, 0.5}, Pos: Vec3{0, 0, -5}, Scale: Vec3{1, 1, 1}, Material: Material3D{Color: RGBA{0, 60, 255, 255}, Roughness: 0.7, Opacity: 1}},
+			{MeshKind: WorldPrimBox, MeshSize: Vec3{6, 6, 0.5}, Pos: Vec3{0, 0, -2}, Scale: Vec3{1, 1, 1}, Material: Material3D{Color: RGBA{255, 30, 30, 255}, Roughness: 0.7, Opacity: 1}},
 		},
 	}
 	g.RenderWorld(wOcc)
@@ -234,8 +234,8 @@ func TestDesktopLiveGPUWorld3D(t *testing.T) {
 	// 1. Shiny sphere (roughness = 0.1) produces non-uniform lit pixels (shading/specular gradient)
 	g.Clear(RGBA{0, 0, 0, 255})
 	sphereWorld := &World3D{
-		Cam: Camera3D{Pos: Vec3{0, 0, -4}, FOVDeg: 60},
-		Sun: Sun3D{Dir: Vec3{-0.5, -0.7, 0.5}, Color: RGBA{255, 255, 255, 255}, Intensity: 1.8, Shadows: 1},
+		Cam: Camera3D{Pos: Vec3{0, 0, 4}, FOVDeg: 60},
+		Sun: Sun3D{Dir: Vec3{-0.5, -0.7, -0.5}, Color: RGBA{255, 255, 255, 255}, Intensity: 1.8, Shadows: 1},
 		Env: Environment3D{Sky: RGBA{40, 60, 100, 255}, Horizon: RGBA{10, 15, 25, 255}, Ambient: 0.25, Fog: 0.0, Exposure: 1.0, Tonemap: 1},
 		Props: []Prop3D{
 			{
@@ -327,7 +327,7 @@ func TestDesktopLiveGPUShadowAndBloom(t *testing.T) {
 	// 1. Directional Shadow Map verification: floor beneath floating box is darker with Shadows=1 vs Shadows=0.
 	buildShadowWorld := func(shadows uint8) *World3D {
 		return &World3D{
-			Cam: Camera3D{Pos: Vec3{0, 6, -6}, Pitch: -0.78, FOVDeg: 65},
+			Cam: Camera3D{Pos: Vec3{0, 6, 6}, Pitch: -0.78, FOVDeg: 65},
 			Sun: Sun3D{Dir: Vec3{0, -1, 0.05}, Color: RGBA{255, 255, 255, 255}, Intensity: 2.0, Shadows: shadows},
 			Env: Environment3D{Sky: RGBA{30, 35, 45, 255}, Horizon: RGBA{10, 12, 18, 255}, Ambient: 0.15, Fog: 0.0, Bloom: 0.0, Exposure: 1.0, Tonemap: 1},
 			Props: []Prop3D{
@@ -383,7 +383,7 @@ func TestDesktopLiveGPUShadowAndBloom(t *testing.T) {
 	// 2. HDR Bloom verification: pixels ~4 px outside a bright glowing pillar are brighter with Bloom=0.8 vs Bloom=0.
 	buildBloomWorld := func(bloom float64) *World3D {
 		return &World3D{
-			Cam: Camera3D{Pos: Vec3{0, 0, -8}, FOVDeg: 60},
+			Cam: Camera3D{Pos: Vec3{0, 0, 8}, FOVDeg: 60},
 			Sun: Sun3D{Dir: Vec3{0, -1, 0}, Color: RGBA{0, 0, 0, 255}, Intensity: 0.0, Shadows: 0},
 			Env: Environment3D{Sky: RGBA{0, 0, 0, 255}, Horizon: RGBA{0, 0, 0, 255}, Ambient: 0.0, Fog: 0.0, Bloom: bloom, Exposure: 1.0, Tonemap: 1},
 			Props: []Prop3D{
@@ -440,14 +440,14 @@ func TestDesktopLiveGPUShadowAndBloom(t *testing.T) {
 
 	// 3. Additive 3D Fresnel beam verification (Material3D.Blend = 1 renders with zero glGetError and brightens overlapping background).
 	beamWorld := &World3D{
-		Cam: Camera3D{Pos: Vec3{0, 0, -6}, FOVDeg: 60},
+		Cam: Camera3D{Pos: Vec3{0, 0, 6}, FOVDeg: 60},
 		Sun: Sun3D{Dir: Vec3{0, -1, 0}, Color: RGBA{0, 0, 0, 255}, Intensity: 0.0, Shadows: 0},
 		Env: Environment3D{Sky: RGBA{0, 0, 0, 255}, Horizon: RGBA{0, 0, 0, 255}, Ambient: 0.0, Fog: 0.0, Bloom: 0.0, Exposure: 1.0, Tonemap: 1},
 		Props: []Prop3D{
 			{
 				MeshKind: WorldPrimBox,
 				MeshSize: Vec3{6.0, 6.0, 0.5},
-				Pos:      Vec3{0, 0, 2.0},
+				Pos:      Vec3{0, 0, -2.0},
 				Scale:    Vec3{1, 1, 1},
 				Material: Material3D{Color: RGBA{40, 20, 60, 255}, Roughness: 0.5, Opacity: 1.0},
 			},
@@ -473,7 +473,7 @@ func TestDesktopLiveGPUShadowAndBloom(t *testing.T) {
 
 	// 4. Torus primitive (WorldPrimTorus = 5) and edge pattern (Pattern = 4) render non-black pixels with zero glGetError.
 	torusWorld := &World3D{
-		Cam: Camera3D{Pos: Vec3{0, 0, -5}, FOVDeg: 60},
+		Cam: Camera3D{Pos: Vec3{0, 0, 5}, FOVDeg: 60},
 		Sun: Sun3D{Dir: Vec3{0, -1, 0.2}, Color: RGBA{255, 255, 255, 255}, Intensity: 1.0, Shadows: 0},
 		Env: Environment3D{Sky: RGBA{0, 0, 0, 255}, Horizon: RGBA{0, 0, 0, 255}, Ambient: 0.05, Fog: 0.0, Bloom: 0.4, Exposure: 1.0, Tonemap: 1},
 		Props: []Prop3D{
@@ -517,6 +517,54 @@ func TestDesktopLiveGPUShadowAndBloom(t *testing.T) {
 	if litCyan == 0 {
 		t.Fatal("expected glowing cyan pattern=edge crate border pixels, found none")
 	}
+
+	// 5. Bevel (WorldPrimBevel = 6) and Lathe (WorldPrimLathe = 7) primitives render non-black pixels with zero glGetError.
+	bevelLatheWorld := &World3D{
+		Cam: Camera3D{Pos: Vec3{0, 0, 4}, FOVDeg: 60},
+		Sun: Sun3D{Dir: Vec3{0, -0.6, -0.8}, Color: RGBA{255, 255, 255, 255}, Intensity: 1.4, Shadows: 0},
+		Env: Environment3D{Sky: RGBA{0, 0, 0, 255}, Horizon: RGBA{0, 0, 0, 255}, Ambient: 0.35, Fog: 0.0, Bloom: 0.2, Exposure: 1.0, Tonemap: 1},
+		Props: []Prop3D{
+			{
+				MeshKind:   WorldPrimBevel,
+				MeshSize:   Vec3{1.1, 0.9, 0.8},
+				MeshRadius: 0.08,
+				Pos:        Vec3{-0.85, 0, 0},
+				Scale:      Vec3{1, 1, 1},
+				Material:   Material3D{Color: RGBA{230, 120, 40, 255}, Roughness: 0.5, Opacity: 1.0},
+			},
+			{
+				MeshKind:     WorldPrimLathe,
+				MeshSegments: 16,
+				MeshProfile:  []Vec2{{0, -0.5}, {0.45, -0.5}, {0.35, 0.0}, {0.5, 0.5}, {0, 0.5}},
+				Pos:          Vec3{0.85, 0, 0},
+				Scale:        Vec3{1, 1, 1},
+				Material:     Material3D{Color: RGBA{60, 190, 220, 255}, Roughness: 0.4, Opacity: 1.0},
+			},
+		},
+	}
+	g.Clear(RGBA{0, 0, 0, 255})
+	g.RenderWorld(bevelLatheWorld)
+	g.FlushAndSwap()
+	blImg, blErr := g.ReadPixelsRGBA(0, 0, 128, 128)
+	if blErr != 0 {
+		t.Fatalf("glGetError bevel+lathe render: %#x", blErr)
+	}
+	var litBevel, litLathe int
+	for i := 0; i < len(blImg); i += 4 {
+		r, _, b := blImg[i], blImg[i+1], blImg[i+2]
+		if r > 80 && r > b+30 {
+			litBevel++
+		}
+		if b > 80 && b > r+30 {
+			litLathe++
+		}
+	}
+	if litBevel == 0 {
+		t.Fatal("expected lit bevel pixels, found none")
+	}
+	if litLathe == 0 {
+		t.Fatal("expected lit lathe pixels, found none")
+	}
 }
 
 func TestDesktopLiveGPUTextureAndMultiFont(t *testing.T) {
@@ -541,8 +589,8 @@ func TestDesktopLiveGPUTextureAndMultiFont(t *testing.T) {
 	g.UploadTexture(1, texRGBA, 2, 2)
 	g.Clear(RGBA{0, 0, 0, 255})
 	g.RenderWorld(&World3D{
-		Cam: Camera3D{Pos: Vec3{0, 0, -4}, FOVDeg: 60},
-		Sun: Sun3D{Dir: Vec3{0, -0.2, 1}, Color: RGBA{255, 255, 255, 255}, Intensity: 1.5, Shadows: 0},
+		Cam: Camera3D{Pos: Vec3{0, 0, 4}, FOVDeg: 60},
+		Sun: Sun3D{Dir: Vec3{0, -0.2, -1}, Color: RGBA{255, 255, 255, 255}, Intensity: 1.5, Shadows: 0},
 		Env: Environment3D{Sky: RGBA{200, 200, 200, 255}, Horizon: RGBA{120, 120, 120, 255}, Ambient: 0.6, Fog: 0, Bloom: 0, Exposure: 1, Tonemap: 1},
 		Props: []Prop3D{
 			{MeshKind: WorldPrimBox, MeshSize: Vec3{3, 3, 1}, Pos: Vec3{0, 0, 0}, Scale: Vec3{1, 1, 1}, Material: Material3D{Color: RGBA{255, 255, 255, 255}, Roughness: 0.6, Opacity: 1, Texture: 1}},

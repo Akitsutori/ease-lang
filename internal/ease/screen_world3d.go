@@ -346,66 +346,12 @@ func readWorld3D(worldRec *RecordValue) *desktop.World3D {
 	return w
 }
 
-func rotateEulerVec3(p, r desktop.Vec3) desktop.Vec3 {
-	cx, sx := math.Cos(r.X), math.Sin(r.X)
-	cy, sy := math.Cos(r.Y), math.Sin(r.Y)
-	cz, sz := math.Cos(r.Z), math.Sin(r.Z)
-	ax, ay, az := p.X*cz-p.Y*sz, p.X*sz+p.Y*cz, p.Z
-	bx, by, bz := ax, ay*cx-az*sx, ay*sx+az*cx
-	return desktop.Vec3{X: bx*cy + bz*sy, Y: by, Z: -bx*sy + bz*cy}
-}
-
-func eulerToMat3(r desktop.Vec3) [9]float64 {
-	cx, sx := math.Cos(r.X), math.Sin(r.X)
-	cy, sy := math.Cos(r.Y), math.Sin(r.Y)
-	cz, sz := math.Cos(r.Z), math.Sin(r.Z)
-	// R_y(ry) * R_x(rx) * R_z(rz), matching rotateEuler in gl_world3d.go
-	return [9]float64{
-		cy*cz + sy*sx*sz, -cy*sz + sy*sx*cz, sy * cx,
-		cx * sz, cx * cz, -sx,
-		-sy*cz + cy*sx*sz, sy*sz + cy*sx*cz, cy * cx,
-	}
-}
-
-func composeEulerAngles(parentRot, childRot desktop.Vec3) desktop.Vec3 {
-	if parentRot.X == 0 && parentRot.Y == 0 && parentRot.Z == 0 {
-		return childRot
-	}
-	if childRot.X == 0 && childRot.Y == 0 && childRot.Z == 0 {
-		return parentRot
-	}
-	a := eulerToMat3(parentRot)
-	b := eulerToMat3(childRot)
-	var m [9]float64
-	for r := range 3 {
-		for c := range 3 {
-			m[r*3+c] = a[r*3+0]*b[0*3+c] + a[r*3+1]*b[1*3+c] + a[r*3+2]*b[2*3+c]
-		}
-	}
-	negSinX := math.Max(-1.0, math.Min(1.0, -m[5]))
-	rx := math.Asin(negSinX)
-	cx := math.Cos(rx)
-	if math.Abs(cx) > 1e-6 {
-		return desktop.Vec3{
-			X: rx,
-			Y: math.Atan2(m[2], m[8]),
-			Z: math.Atan2(m[3], m[4]),
-		}
-	}
-	return desktop.Vec3{
-		X: rx,
-		Y: math.Atan2(-m[6], m[0]),
-		Z: 0,
-	}
-}
-
 func composeTransform3D(pPos, pRot, pScale, cPos, cRot, cScale desktop.Vec3) (desktop.Vec3, desktop.Vec3, desktop.Vec3) {
-	scaled := desktop.Vec3{X: cPos.X * pScale.X, Y: cPos.Y * pScale.Y, Z: cPos.Z * pScale.Z}
-	rotPos := rotateEulerVec3(scaled, pRot)
-	outPos := desktop.Vec3{X: pPos.X + rotPos.X, Y: pPos.Y + rotPos.Y, Z: pPos.Z + rotPos.Z}
-	outRot := composeEulerAngles(pRot, cRot)
-	outScale := desktop.Vec3{X: cScale.X * pScale.X, Y: cScale.Y * pScale.Y, Z: cScale.Z * pScale.Z}
-	return outPos, outRot, outScale
+	out := desktop.ComposeTransform3D(
+		desktop.Transform3D{Pos: pPos, Rot: pRot, Scale: pScale},
+		desktop.Transform3D{Pos: cPos, Rot: cRot, Scale: cScale},
+	)
+	return out.Pos, out.Rot, out.Scale
 }
 
 func flattenWorldGroups(groupsSeq *SequenceValue, pPos, pRot, pScale desktop.Vec3, out *[]desktop.Prop3D) {
