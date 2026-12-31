@@ -475,3 +475,127 @@ start
 `
 	assertWasmMatchesGoHost(t, src)
 }
+
+func TestWasmSwarmGridParCaptureAndParity(t *testing.T) {
+	t.Setenv("EASE_STD", "")
+	src := `import math
+
+to cell_fn x y n bias returns number
+    v = math:pnoise (x / 8.0) (y / 8.0) 4 4
+    -> round ((v * 200.0) + bias + (x + y) / n)
+end
+
+to main
+    n = 16
+    bias = 17.5
+    g_loop = loop over (grid n n of number) -> cell_fn it.x it.y n bias
+    g_swarm = swarm over (grid n n of number) -> cell_fn it.x it.y n bias
+    if g_loop is g_swarm
+        say "eq=yes"
+    else
+        say "eq=no"
+    end
+    say "sum={sum g_swarm}"
+    say "c11={get g_swarm 1 1},c89={get g_swarm 8 9},c1616={get g_swarm 16 16}"
+end
+main
+`
+	var goOut bytes.Buffer
+	if _, err := EvalProgram(src, &goOut); err != nil {
+		t.Fatalf("Go eval failed: %v", err)
+	}
+	wasmBytes, err := CompileProgramToWasmForHost(src, "")
+	if err != nil {
+		t.Fatalf("CompileProgramToWasmForHost failed: %v", err)
+	}
+	ctx := context.Background()
+	rt := wazero.NewRuntime(ctx)
+	defer func() { _ = rt.Close(ctx) }()
+
+	var prints []string
+	var dispatchCount int
+	_, err = rt.NewHostModuleBuilder("env").
+		NewFunctionBuilder().WithFunc(func(_ context.Context, m api.Module, ptr, l uint32) {
+		b, _ := m.Memory().Read(ptr, l)
+		prints = append(prints, string(b))
+	}).Export("log").
+		NewFunctionBuilder().WithFunc(func(_ context.Context, m api.Module, ptr, l uint32) {
+		b, _ := m.Memory().Read(ptr, l)
+		t.Fatalf("WASM panic: %s", string(b))
+	}).Export("panic").
+		NewFunctionBuilder().WithFunc(func(float64, float64, uint32, uint32, float64, uint32) {}).Export("open_screen").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32) {}).Export("clear_screen").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32) {}).Export("draw_shape").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32, uint32) {}).Export("blit_grid").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32, uint32) uint32 { return 1 }).Export("upload_texture").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32, uint32) uint32 { return 1 }).Export("upload_rgba").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32) uint32 { return 1 }).Export("upload_image_bytes").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32) {}).Export("render_world").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32, uint64) uint32 { return 0 }).Export("export_glb").
+		NewFunctionBuilder().WithFunc(func(uint32, uint64, uint64) uint32 { return 0 }).Export("export_png").
+		NewFunctionBuilder().WithFunc(func(uint32) uint32 { return 0 }).Export("poll_event").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32) uint32 { return 0 }).Export("poll_keys").
+		NewFunctionBuilder().WithFunc(func(int64, int64) int64 { return 1 }).Export("random_int").
+		NewFunctionBuilder().WithFunc(func(uint32, float64, uint32, uint32, float64, uint32) {}).Export("play_melody").
+		NewFunctionBuilder().WithFunc(func() {}).Export("stop_melody").
+		NewFunctionBuilder().WithFunc(func(_ context.Context, m api.Module, val float64, bufPtr, bufCap uint32) uint32 {
+		s := []byte(strconv.FormatFloat(val, 'f', -1, 64))
+		n := min(len(s), int(bufCap))
+		if n > 0 {
+			m.Memory().Write(bufPtr, s[:n])
+		}
+		return uint32(n)
+	}).Export("f64_to_text").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32) uint64 { return 0 }).Export("ask").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32, uint32, uint32) uint64 { return 0 }).Export("load_file").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32, uint64, uint32) {}).Export("save_file").
+		NewFunctionBuilder().WithFunc(func() uint32 { return 0 }).Export("sys_args").
+		NewFunctionBuilder().WithFunc(func() uint32 { return 0 }).Export("sys_env").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32) {}).Export("sys_run").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32) {}).Export("sys_remove").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32, uint32) {}).Export("sys_stat").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32) uint32 { return 0 }).Export("sys_list").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32) {}).Export("sys_mkdir").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32, uint32, uint32) {}).Export("sys_move").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32, uint32, uint32) {}).Export("sys_copy").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32, uint32, uint32) {}).Export("sys_append").
+		NewFunctionBuilder().WithFunc(func() uint64 { return 0 }).Export("sys_cwd").
+		NewFunctionBuilder().WithFunc(func(float64) {}).Export("sys_sleep").
+		NewFunctionBuilder().WithFunc(func(float64) {}).Export("sys_exit_code").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32) {}).Export("sys_exit_msg").
+		NewFunctionBuilder().WithFunc(func() uint64 { return 0 }).Export("sys_now").
+		NewFunctionBuilder().WithFunc(func() float64 { return 0 }).Export("sys_clock").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32, uint32, uint32, uint32) {}).Export("step_begin").
+		NewFunctionBuilder().WithFunc(func() {}).Export("step_end").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32, uint32, uint32, uint32, uint32, uint32) {}).Export("step_fail").
+		NewFunctionBuilder().WithFunc(func(ctx context.Context, mod api.Module, kernelIdx, outData, w, h, srcData, argsBuf, _ uint32) {
+		dispatchCount++
+		if fn := mod.ExportedFunction("__ease_gp_" + strconv.Itoa(int(kernelIdx))); fn != nil {
+			_, _ = fn.Call(ctx, uint64(outData), uint64(w), uint64(h), 0, uint64(h), uint64(srcData), uint64(argsBuf))
+		}
+	}).Export("grid_proj_dispatch").
+		Instantiate(ctx)
+	if err != nil {
+		t.Fatalf("instantiate env: %v", err)
+	}
+	mod, err := rt.Instantiate(ctx, wasmBytes)
+	if err != nil {
+		t.Fatalf("instantiate wasm: %v", err)
+	}
+	if fn := mod.ExportedFunction("ease_init"); fn != nil {
+		if _, err := fn.Call(ctx); err != nil {
+			t.Fatalf("ease_init error: %v", err)
+		}
+	}
+	if dispatchCount != 2 {
+		t.Fatalf("expected 2 grid_proj_dispatch calls (loop + swarm), got %d", dispatchCount)
+	}
+	wasmStr := strings.Join(prints, "\n")
+	goStr := strings.TrimSpace(goOut.String())
+	if wasmStr != goStr {
+		t.Fatalf("Go vs WASM mismatch:\nGo:\n%s\nWASM:\n%s", goStr, wasmStr)
+	}
+	if !strings.Contains(wasmStr, "eq=yes") {
+		t.Fatalf("expected eq=yes, got:\n%s", wasmStr)
+	}
+}

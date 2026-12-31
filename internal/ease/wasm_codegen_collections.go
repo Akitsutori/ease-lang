@@ -612,7 +612,7 @@ func (wc *wasmCompiler) emitProjectExpr(c *wasmCodeBuf, ex *ProjectExpr) error {
 				return err
 			}
 			c.localSet(srcGridL)
-			handled, err := wc.tryEmitParallelGridProject(c, ex, srcGridL, outGrid, outData, gridElemType(lt), dstElem, usesVal, usesIdx)
+			handled, err := wc.tryEmitParallelGridProject(c, ex.Body, srcGridL, outGrid, outData, gridElemType(lt), dstElem, usesVal, usesIdx)
 			if err != nil {
 				return err
 			}

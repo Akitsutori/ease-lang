@@ -1144,21 +1144,39 @@ func (wc *wasmCompiler) emitSwarmLoopExpr(c *wasmCodeBuf, ex *SwarmLoopExpr) err
 		if err := wc.emitExpr(c, ex.Iterable, lt); err != nil {
 			return err
 		}
-		c.localTee(srcGrid)
-		c.memOp(opI32Load, 2, 4)
-		c.localGet(srcGrid)
-		c.memOp(opI32Load, 2, 8)
-		c.call(wc.rt.fnGridAlloc)
+		c.localSet(srcGrid)
 		outGrid := wc.allocLocal(wasmI32)
-		c.localTee(outGrid)
-		c.memOp(opI32Load, 2, 0)
 		outData := wc.allocLocal(wasmI32)
-		c.localSet(outData)
-
 		srcElem := wasmTypeInfo{kind: lt.elemKind, name: lt.name}
 		if srcElem.kind == wkVoid {
 			srcElem.kind = wkNum
 		}
+		if wc.allowHostCLI && !wc.inParallelKernel && retT.kind == wkNum {
+			usesVal := false
+			walkExpr(ex.Body, nil, func(child Expr) bool {
+				if id, ok := child.(*IdentExpr); ok && (id.Name == "it" || id.Name == "it.value") {
+					usesVal = true
+					return false
+				}
+				return true
+			})
+			usesIdx := exprUsesIdent(ex.Body, "it.index")
+			handled, err := wc.tryEmitParallelGridProject(c, ex.Body, srcGrid, outGrid, outData, srcElem, retT, usesVal, usesIdx)
+			if err != nil {
+				return err
+			}
+			if handled {
+				return nil
+			}
+		}
+		c.localGet(srcGrid)
+		c.memOp(opI32Load, 2, 4)
+		c.localGet(srcGrid)
+		c.memOp(opI32Load, 2, 8)
+		c.call(wc.rt.fnGridAlloc)
+		c.localTee(outGrid)
+		c.memOp(opI32Load, 2, 0)
+		c.localSet(outData)
 		xSlot, ySlot, valSlot, idxSlot, restoreIt := wc.pushLoopGridItVars(srcElem)
 		defer restoreIt()
 

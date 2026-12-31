@@ -101,10 +101,10 @@ func (wc *wasmCompiler) collectGridProjCaptures(body Expr) ([]parGridCapture, bo
 }
 
 // tryEmitParallelGridProject emits a row-striped exported kernel function for a pure
-// `loop over grid -> numExpr` projection and dispatches it via env.grid_proj_dispatch.
+// `loop over grid -> numExpr` or `swarm over grid -> numExpr` projection and dispatches it via env.grid_proj_dispatch.
 func (wc *wasmCompiler) tryEmitParallelGridProject(
 	c *wasmCodeBuf,
-	ex *ProjectExpr,
+	body Expr,
 	srcGrid uint32,
 	outGrid uint32,
 	outData uint32,
@@ -116,10 +116,10 @@ func (wc *wasmCompiler) tryEmitParallelGridProject(
 	if !wc.allowHostCLI || wc.inParallelKernel || dstElem.kind != wkNum {
 		return false, nil
 	}
-	if !wc.isPureParallelExpr(ex.Body, make(map[uint32]bool)) {
+	if !wc.isPureParallelExpr(body, make(map[uint32]bool)) {
 		return false, nil
 	}
-	caps, ok := wc.collectGridProjCaptures(ex.Body)
+	caps, ok := wc.collectGridProjCaptures(body)
 	if !ok || len(caps) > 16 {
 		return false, nil
 	}
@@ -256,7 +256,7 @@ func (wc *wasmCompiler) tryEmitParallelGridProject(
 	kc.i32Const(8)
 	kc.op(opI32Mul)
 	kc.op(opI32Add)
-	if err := wc.emitExpr(&kc, ex.Body, dstElem); err != nil {
+	if err := wc.emitExpr(&kc, body, dstElem); err != nil {
 		wc.restoreParallelState(savedCurFn, savedFnParamBase, savedLocals, savedLocalTypes, savedBreakDepth, savedLoopDepth, savedRetActive, savedReclaim, savedEphemeral, savedAllowGlob, savedIntLocals, savedConstParams, savedInPar)
 		return false, err
 	}
