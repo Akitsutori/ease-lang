@@ -4,44 +4,35 @@ import (
 	"ease-lang/internal/desktop"
 	"encoding/binary"
 	"errors"
-	"image"
 	"math"
 	"strings"
-	"sync"
-
-	"golang.org/x/image/font"
-	"golang.org/x/image/font/gofont/gomono"
-	"golang.org/x/image/font/opentype"
-	"golang.org/x/image/math/fixed"
 )
 
-type rgba struct {
-	R, G, B, A uint8
-}
+type rgba = desktop.RGBA
 
 var namedColors = map[string]rgba{
-	"slate":    {0x1e, 0x29, 0x3b, 0xff},
-	"midnight": {0x0f, 0x17, 0x2a, 0xff},
-	"navy":     {0x0f, 0x17, 0x2a, 0xff},
-	"amber":    {0xf5, 0x9e, 0x0b, 0xff},
-	"emerald":  {0x10, 0xb9, 0x81, 0xff},
-	"crimson":  {0xef, 0x44, 0x44, 0xff},
-	"red":      {0xef, 0x44, 0x44, 0xff},
-	"blue":     {0x3b, 0x82, 0xf6, 0xff},
-	"green":    {0x22, 0xc5, 0x5e, 0xff},
-	"cyan":     {0x06, 0xb6, 0xd4, 0xff},
-	"purple":   {0xa8, 0x55, 0xf7, 0xff},
-	"violet":   {0xa8, 0x55, 0xf7, 0xff},
-	"silver":   {0xcb, 0xd5, 0xe1, 0xff},
-	"gray":     {0x6b, 0x72, 0x80, 0xff},
-	"grey":     {0x6b, 0x72, 0x80, 0xff},
-	"cream":    {0xfe, 0xf3, 0xc7, 0xff},
-	"indigo":   {0x31, 0x2e, 0x81, 0xff},
-	"gold":     {0xf5, 0x9e, 0x0b, 0xff},
-	"orange":   {0xf9, 0x73, 0x16, 0xff},
-	"yellow":   {0xea, 0xb3, 0x08, 0xff},
-	"black":    {0x00, 0x00, 0x00, 0xff},
-	"white":    {0xff, 0xff, 0xff, 0xff},
+	"slate":    {R: 0x1e, G: 0x29, B: 0x3b, A: 0xff},
+	"midnight": {R: 0x0f, G: 0x17, B: 0x2a, A: 0xff},
+	"navy":     {R: 0x0f, G: 0x17, B: 0x2a, A: 0xff},
+	"amber":    {R: 0xf5, G: 0x9e, B: 0x0b, A: 0xff},
+	"emerald":  {R: 0x10, G: 0xb9, B: 0x81, A: 0xff},
+	"crimson":  {R: 0xef, G: 0x44, B: 0x44, A: 0xff},
+	"red":      {R: 0xef, G: 0x44, B: 0x44, A: 0xff},
+	"blue":     {R: 0x3b, G: 0x82, B: 0xf6, A: 0xff},
+	"green":    {R: 0x22, G: 0xc5, B: 0x5e, A: 0xff},
+	"cyan":     {R: 0x06, G: 0xb6, B: 0xd4, A: 0xff},
+	"purple":   {R: 0xa8, G: 0x55, B: 0xf7, A: 0xff},
+	"violet":   {R: 0xa8, G: 0x55, B: 0xf7, A: 0xff},
+	"silver":   {R: 0xcb, G: 0xd5, B: 0xe1, A: 0xff},
+	"gray":     {R: 0x6b, G: 0x72, B: 0x80, A: 0xff},
+	"grey":     {R: 0x6b, G: 0x72, B: 0x80, A: 0xff},
+	"cream":    {R: 0xfe, G: 0xf3, B: 0xc7, A: 0xff},
+	"indigo":   {R: 0x31, G: 0x2e, B: 0x81, A: 0xff},
+	"gold":     {R: 0xf5, G: 0x9e, B: 0x0b, A: 0xff},
+	"orange":   {R: 0xf9, G: 0x73, B: 0x16, A: 0xff},
+	"yellow":   {R: 0xea, G: 0xb3, B: 0x08, A: 0xff},
+	"black":    {R: 0x00, G: 0x00, B: 0x00, A: 0xff},
+	"white":    {R: 0xff, G: 0xff, B: 0xff, A: 0xff},
 }
 
 func hexNibble(b byte) (uint8, bool) {
@@ -69,7 +60,7 @@ func hexByte(hi, lo byte) (uint8, bool) {
 func resolveColor(raw string) rgba {
 	s := strings.TrimSpace(raw)
 	if s == "" {
-		return rgba{0xff, 0xff, 0xff, 0xff}
+		return rgba{R: 0xff, G: 0xff, B: 0xff, A: 0xff}
 	}
 	if col, ok := namedColors[strings.ToLower(s)]; ok {
 		return col
@@ -82,14 +73,14 @@ func resolveColor(raw string) rgba {
 			g, ok2 := hexNibble(hex[1])
 			b, ok3 := hexNibble(hex[2])
 			if ok1 && ok2 && ok3 {
-				return rgba{r * 17, g * 17, b * 17, 0xff}
+				return rgba{R: r * 17, G: g * 17, B: b * 17, A: 0xff}
 			}
 		case 6:
 			r, ok1 := hexByte(hex[0], hex[1])
 			g, ok2 := hexByte(hex[2], hex[3])
 			b, ok3 := hexByte(hex[4], hex[5])
 			if ok1 && ok2 && ok3 {
-				return rgba{r, g, b, 0xff}
+				return rgba{R: r, G: g, B: b, A: 0xff}
 			}
 		case 8:
 			r, ok1 := hexByte(hex[0], hex[1])
@@ -97,11 +88,11 @@ func resolveColor(raw string) rgba {
 			b, ok3 := hexByte(hex[4], hex[5])
 			a, ok4 := hexByte(hex[6], hex[7])
 			if ok1 && ok2 && ok3 && ok4 {
-				return rgba{r, g, b, a}
+				return rgba{R: r, G: g, B: b, A: a}
 			}
 		}
 	}
-	return rgba{0xff, 0xff, 0xff, 0xff}
+	return rgba{R: 0xff, G: 0xff, B: 0xff, A: 0xff}
 }
 
 type canvasTex struct {
@@ -144,20 +135,20 @@ func (c *Canvas) UploadGridTexture(raw []byte, w, h int) uint32 {
 		return 0
 	}
 	buf := make([]byte, w*h*4)
-	unpackBlitRGBA(raw, buf, w*h)
+	desktop.UnpackBlitRGBA(raw, buf, w*h)
 	return c.UploadTextureRGBA(buf, w, h)
 }
 
 // DrawSprite draws a textured quad with horizontal sprite-sheet slicing using nearest sampling.
-func (c *Canvas) DrawSprite(sp spriteQuad) {
-	if c == nil || sp.w <= 0 || sp.h <= 0 || sp.texture == 0 || c.textures == nil {
+func (c *Canvas) DrawSprite(sp desktop.SpriteQuad) {
+	if c == nil || sp.Width <= 0 || sp.Height <= 0 || sp.Texture == 0 || c.textures == nil {
 		return
 	}
-	tex, ok := c.textures[sp.texture]
+	tex, ok := c.textures[sp.Texture]
 	if !ok || tex.w < 1 || tex.h < 1 || len(tex.rgba) < tex.w*tex.h*4 {
 		return
 	}
-	a := sp.alpha
+	a := sp.Alpha
 	if !(a > 0) {
 		a = 0
 	} else if a > 1 {
@@ -166,17 +157,17 @@ func (c *Canvas) DrawSprite(sp spriteQuad) {
 	if a <= 0 {
 		return
 	}
-	u0, u1 := spriteUVSlice(sp.frame, sp.frames)
-	x0 := clampNonNeg(int(math.Floor(float64(sp.x))), c.Width)
-	y0 := clampNonNeg(int(math.Floor(float64(sp.y))), c.Height)
-	x1 := clampNonNeg(int(math.Ceil(float64(sp.x+sp.w))), c.Width)
-	y1 := clampNonNeg(int(math.Ceil(float64(sp.y+sp.h))), c.Height)
-	c.additive = sp.add
+	u0, u1 := desktop.SpriteUVSlice(sp.Frame, sp.Frames)
+	x0 := clampNonNeg(int(math.Floor(float64(sp.X))), c.Width)
+	y0 := clampNonNeg(int(math.Floor(float64(sp.Y))), c.Height)
+	x1 := clampNonNeg(int(math.Ceil(float64(sp.X+sp.Width))), c.Width)
+	y1 := clampNonNeg(int(math.Ceil(float64(sp.Y+sp.Height))), c.Height)
+	c.additive = sp.Add
 	for py := y0; py < y1; py++ {
-		v := (float32(py) + 0.5 - sp.y) / sp.h
+		v := (float32(py) + 0.5 - sp.Y) / sp.Height
 		sy := min(tex.h-1, max(0, int(v*float32(tex.h))))
 		for px := x0; px < x1; px++ {
-			t := (float32(px) + 0.5 - sp.x) / sp.w
+			t := (float32(px) + 0.5 - sp.X) / sp.Width
 			u := u0 + t*(u1-u0)
 			sx := min(tex.w-1, max(0, int(u*float32(tex.w))))
 			si := (sy*tex.w + sx) * 4
@@ -502,109 +493,24 @@ func (c *Canvas) StrokeTriangle(x1, y1, x2, y2, x3, y3, stroke float64, col rgba
 	c.DrawLine(x3, y3, x1, y1, stroke, col)
 }
 
-var (
-	canvasFontOnce  sync.Once
-	canvasFont      *opentype.Font
-	canvasFaceMu    sync.Mutex
-	canvasFaceCache = map[int]font.Face{}
-)
-
-func getCanvasFontFace(size float64) font.Face {
-	canvasFontOnce.Do(func() {
-		f, err := opentype.Parse(gomono.TTF)
-		if err == nil {
-			canvasFont = f
-		}
-	})
-	if canvasFont == nil {
-		return nil
-	}
-	key := max(int(math.Round(size*2)), 2)
-	canvasFaceMu.Lock()
-	defer canvasFaceMu.Unlock()
-	if f, ok := canvasFaceCache[key]; ok {
-		return f
-	}
-	face, err := opentype.NewFace(canvasFont, &opentype.FaceOptions{
-		Size:    float64(key) / 2.0,
-		DPI:     72,
-		Hinting: font.HintingFull,
-	})
-	if err != nil {
-		return nil
-	}
-	canvasFaceCache[key] = face
-	return face
-}
-
-func (c *Canvas) blitGlyphMask(dr image.Rectangle, mask image.Image, maskp image.Point, col rgba) {
-	for py := dr.Min.Y; py < dr.Max.Y; py++ {
-		if py < 0 || py >= c.Height {
-			continue
-		}
-		my := maskp.Y + (py - dr.Min.Y)
-		for px := dr.Min.X; px < dr.Max.X; px++ {
-			if px < 0 || px >= c.Width {
-				continue
-			}
-			mx := maskp.X + (px - dr.Min.X)
-			var a uint32
-			if m, ok := mask.(*image.Alpha); ok {
-				a = uint32(m.AlphaAt(mx, my).A)
-			} else {
-				_, _, _, ma := mask.At(mx, my).RGBA()
-				a = ma >> 8
-			}
-			if a == 0 {
-				continue
-			}
-			outA := uint8((uint32(col.A)*a + 127) / 255)
-			c.blendPixel(px, py, rgba{R: col.R, G: col.G, B: col.B, A: outA})
-		}
-	}
-}
-
 func (c *Canvas) DrawLabel(x, y, size float64, text string, col rgba) {
 	if size <= 0 || text == "" || col.A == 0 {
 		return
 	}
-	if face := getCanvasFontFace(size); face != nil {
-		metrics := face.Metrics()
-		baselineY := y + float64(metrics.Ascent)/64.0
-		dot := fixed.Point26_6{
-			X: fixed.I(int(math.Round(x))),
-			Y: fixed.I(int(math.Round(baselineY))),
-		}
-		prevR := rune(-1)
-		for _, r := range text {
-			if prevR >= 0 {
-				dot.X += face.Kern(prevR, r)
-			}
-			dr, mask, maskp, adv, ok := face.Glyph(dot, r)
-			if ok && mask != nil {
-				c.blitGlyphMask(dr, mask, maskp, col)
-			}
-			dot.X += adv
-			prevR = r
-		}
-		c.dirty = true
-		return
-	}
-	// Fallback bitmap renderer if opentype font fails to parse.
-	scale := size / fontCellH
-	advance := size * (fontCellW / fontCellH)
-	topY := y + fontPadTop*scale
+	scale := size / desktop.FontCellH
+	advance := size * (desktop.FontCellW / desktop.FontCellH)
+	topY := y + desktop.FontPadTop*scale
 	curX := x
 	for _, r := range text {
-		glyph := lookupGlyph(r)
-		for row := range glyphBitmapH {
+		glyph := desktop.LookupGlyph(r)
+		for row := range desktop.GlyphBitmapH {
 			bits := glyph[row]
 			if bits == 0 {
 				continue
 			}
 			py := topY + float64(row)*scale
-			for colIdx := range glyphBitmapW {
-				if (bits & (1 << (glyphBitmapW - 1 - colIdx))) != 0 {
+			for colIdx := range desktop.GlyphBitmapW {
+				if (bits & (1 << (desktop.GlyphBitmapW - 1 - colIdx))) != 0 {
 					px := curX + float64(colIdx)*scale
 					c.FillRect(px, py, scale, scale, col)
 				}
@@ -644,7 +550,7 @@ func (c *Canvas) renderShapeOp(buf []byte, off int, readStr func(ptr, length uin
 		cl := binary.LittleEndian.Uint32(buf[off+37 : off+41])
 		alpha, add := readShapeBlend(buf, off+41)
 		off += 46
-		col := applyAlpha(resolveColor(readStr(cp, cl)), alpha)
+		col := desktop.ApplyAlpha(resolveColor(readStr(cp, cl)), alpha)
 		c.additive = add
 		if filled {
 			c.FillCircle(x, y, size, col)
@@ -666,7 +572,7 @@ func (c *Canvas) renderShapeOp(buf []byte, off int, readStr func(ptr, length uin
 		cl := binary.LittleEndian.Uint32(buf[off+45 : off+49])
 		alpha, add := readShapeBlend(buf, off+49)
 		off += 54
-		col := applyAlpha(resolveColor(readStr(cp, cl)), alpha)
+		col := desktop.ApplyAlpha(resolveColor(readStr(cp, cl)), alpha)
 		c.additive = add
 		if filled {
 			c.FillRect(x, y, w, h, col)
@@ -687,7 +593,7 @@ func (c *Canvas) renderShapeOp(buf []byte, off int, readStr func(ptr, length uin
 		cl := binary.LittleEndian.Uint32(buf[off+44 : off+48])
 		alpha, add := readShapeBlend(buf, off+48)
 		off += 53
-		col := applyAlpha(resolveColor(readStr(cp, cl)), alpha)
+		col := desktop.ApplyAlpha(resolveColor(readStr(cp, cl)), alpha)
 		c.additive = add
 		c.DrawLine(x1, y1, x2, y2, w, col)
 		c.additive = false
@@ -707,7 +613,7 @@ func (c *Canvas) renderShapeOp(buf []byte, off int, readStr func(ptr, length uin
 		cl := binary.LittleEndian.Uint32(buf[off+61 : off+65])
 		alpha, add := readShapeBlend(buf, off+65)
 		off += 70
-		col := applyAlpha(resolveColor(readStr(cp, cl)), alpha)
+		col := desktop.ApplyAlpha(resolveColor(readStr(cp, cl)), alpha)
 		c.additive = add
 		if filled {
 			c.FillTriangle(x1, y1, x2, y2, x3, y3, col)
@@ -734,16 +640,16 @@ func (c *Canvas) renderShapeOp(buf []byte, off int, readStr func(ptr, length uin
 		if off+29 > len(buf) {
 			return off, errors.New("sprite op truncated")
 		}
-		sp := spriteQuad{
-			x:       math.Float32frombits(binary.LittleEndian.Uint32(buf[off : off+4])),
-			y:       math.Float32frombits(binary.LittleEndian.Uint32(buf[off+4 : off+8])),
-			w:       math.Float32frombits(binary.LittleEndian.Uint32(buf[off+8 : off+12])),
-			h:       math.Float32frombits(binary.LittleEndian.Uint32(buf[off+12 : off+16])),
-			texture: binary.LittleEndian.Uint32(buf[off+16 : off+20]),
-			frame:   binary.LittleEndian.Uint16(buf[off+20 : off+22]),
-			frames:  binary.LittleEndian.Uint16(buf[off+22 : off+24]),
-			alpha:   math.Float32frombits(binary.LittleEndian.Uint32(buf[off+24 : off+28])),
-			add:     buf[off+28] == 1,
+		sp := desktop.SpriteQuad{
+			X:       math.Float32frombits(binary.LittleEndian.Uint32(buf[off : off+4])),
+			Y:       math.Float32frombits(binary.LittleEndian.Uint32(buf[off+4 : off+8])),
+			Width:   math.Float32frombits(binary.LittleEndian.Uint32(buf[off+8 : off+12])),
+			Height:  math.Float32frombits(binary.LittleEndian.Uint32(buf[off+12 : off+16])),
+			Texture: binary.LittleEndian.Uint32(buf[off+16 : off+20]),
+			Frame:   binary.LittleEndian.Uint16(buf[off+20 : off+22]),
+			Frames:  binary.LittleEndian.Uint16(buf[off+22 : off+24]),
+			Alpha:   math.Float32frombits(binary.LittleEndian.Uint32(buf[off+24 : off+28])),
+			Add:     buf[off+28] == 1,
 		}
 		off += 29
 		c.DrawSprite(sp)
@@ -792,7 +698,7 @@ func decodePolygonOp(buf []byte, off int, readStr func(ptr, length uint32) strin
 		pts[i] = desktop.Vec2{X: readF64LE(buf, off), Y: readF64LE(buf, off+8)}
 		off += 16
 	}
-	col := applyAlpha(resolveColor(readStr(cp, cl)), alpha)
+	col := desktop.ApplyAlpha(resolveColor(readStr(cp, cl)), alpha)
 	return pts, stroke, filled, col, add, off, true
 }
 

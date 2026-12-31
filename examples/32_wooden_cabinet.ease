@@ -1,33 +1,34 @@
+import math
 import screen
+import system
+import testing
+import text
 
 # ==============================================================================
-# WOODEN CABINET 3D — Declarative Union Scene Graph + Procedural Wood Texture
+# WOODEN CABINET 3D — Hierarchical Group3D + glTF 2.0 Binary (.glb) Export
 #   Demonstrates:
-#     - Closed algebraic union scene graph (Part = Board | Door | Handle | Cabinet)
-#     - Pure exhaustive tree-to-Prop3D compiler with relative offsets & hinge pivots
-#     - Procedural 64x64 wood-grain texture (grid of number -> screen:texture)
-#     - Interactive screen:render viewport with soft shadows, orbit camera & doors
-#     - Headless geometry-invariant tests (no GPU required)
+#     - True recursive closed union (Part = Board | Door | Handle | Cabinet)
+#     - Pure exhaustive Part -> screen.Group3D compiler (no manual rotate_y)
+#     - Native Group3D hinge & whole-cabinet 30-deg rotation
+#     - Procedural 64x64 wood-grain texture (grid of screen.Color -> screen:texture)
+#     - Pure build_world + glTF 2.0 .glb export via screen:exportGlb
 #
 # Controls:
 #   A / D or Left / Right : Orbit camera around cabinet
 #   W / S or Up / Down    : Zoom camera in / out
 #   Q / E                 : Raise / lower camera height
 #   Space / O             : Toggle doors open / closed
+#   X                     : Export cabinet.glb (glTF 2.0 binary)
 #   R                     : Reset camera and close doors
 #   Esc                   : Quit
 #
 # Run:
-#   .\ease.exe test examples/32_wooden_cabinet.ease
-#   .\ease.exe run examples/32_wooden_cabinet.ease
+#   .\ease.exe test examples/32d_wooden_cabinet_glb.ease
+#   .\ease.exe run examples/32d_wooden_cabinet_glb.ease
 # ==============================================================================
 
 def WinW = 1280
 def WinH = 720
-
-def Pi     = 3.141592653589793
-def HalfPi = 1.5707963267948966
-def TwoPi  = 6.283185307179586
 
 # Cabinet dimensions (meters)
 def CabWidth      = 1.20
@@ -38,130 +39,60 @@ def LegRadius     = 0.035
 def BoardThick    = 0.03
 def DoorGap       = 0.01
 def MaxDoorAngle  = 1.75
+def CabYawDeg     = 30
 
-# --- Pure-Ease Math Helpers (no built-in trig/noise) ---
-to clamp v lo hi returns number
-    -> max lo (min hi v)
-end
-
-to wrap_angle a returns number
-    cur = a
-    loop
-        if cur <= Pi -> stop
-        cur = cur - TwoPi
-    end
-    loop
-        if cur >= (0 - Pi) -> stop
-        cur = cur + TwoPi
-    end
-    -> cur
-end
-
-to sin_approx a returns number
-    x = wrap_angle a
-    x2 = x * x
-    t1 = x
-    t2 = t1 * x2 / 6
-    t3 = t2 * x2 / 20
-    t4 = t3 * x2 / 42
-    t5 = t4 * x2 / 72
-    -> t1 - t2 + t3 - t4 + t5
-end
-
-to cos_approx a returns number
-    -> sin_approx (a + HalfPi)
-end
-
-to rgb r g b returns number
-    cr = clamp (floor r) 0 255
-    cg = clamp (floor g) 0 255
-    cb = clamp (floor b) 0 255
-    -> cr * 65536 + cg * 256 + cb
-end
-
-# --- Procedural 64x64 Wood Grain Texture ---
-to make_wood_tex returns grid of number
-    g = grid 64 64 of number
+# --- Procedural 64x64 Wood Grain Texture (grid of screen.Color) ---
+to make_wood_tex returns grid of screen.Color
+    g = grid 64 64 of screen.Color
     loop over g
         x = it.x - 1
         y = it.y - 1
-        # Organic ring distortion along plank grain
-        wave = sin_approx (y * 0.14 + sin_approx (x * 0.08) * 1.6)
-        rings = sin_approx ((x * 0.42) + wave * 2.4)
+        n = math:noise (x * 0.09) (y * 0.05)
+        wave = math:sin (y * 0.14 + n * 3.2)
+        rings = math:sin ((x * 0.42) + wave * 2.4)
         grain = (rings + 1.0) * 0.5
-        # Deterministic micro-fiber variance
-        fiber = ((x * 17 + y * 31 + x * y * 7) % 19) - 9
-        r = 128 + grain * 44 + fiber * 0.8
-        gr = 82 + grain * 30 + fiber * 0.5
-        b = 46 + grain * 18 + fiber * 0.3
-        g = update g it.x it.y (rgb r gr b)
+        fiber = (math:noise (x * 0.55) (y * 0.18)) - 0.5
+        r = math:clamp (floor (128 + grain * 44 + fiber * 16)) 0 255
+        gr = math:clamp (floor (82 + grain * 30 + fiber * 10)) 0 255
+        b = math:clamp (floor (46 + grain * 18 + fiber * 6)) 0 255
+        g = update g it.x it.y (screen.Color with r = r, g = gr, b = b)
     end
     -> g
 end
 
-# --- Algebraic Scene Graph (Closed Union) ---
-def Vec3
-    x = 0
-    y = 0
-    z = 0
-end
-
+# --- Recursive Algebraic Scene Graph (Closed Union) ---
 def MatKind = "wood" | "dark_wood" | "brass"
 
 def Board
-    size   = Vec3
-    offset = Vec3
+    size   = screen.Point3D
+    offset = screen.Point3D
     mat    = MatKind
 end
 
 def Door
-    hinge        = Vec3
-    local_center = Vec3
-    size         = Vec3
-    angle        = 0
-    mat          = MatKind
+    offset = screen.Point3D
+    size   = screen.Point3D
+    angle  = 0
+    mat    = MatKind
 end
 
 def Handle
-    hinge        = Vec3
-    local_center = Vec3
-    angle        = 0
-    radius       = 0.015
-    height       = 0.16
-    mat          = MatKind
-end
-
-def LeafPart = Board | Door | Handle
-
-def Assembly
-    offset = Vec3
-    rot_y  = 0
-    parts  = sequence of LeafPart
+    offset = screen.Point3D
+    radius = 0.015
+    height = 0.16
+    mat    = MatKind
 end
 
 def Cabinet
-    offset     = Vec3
-    rot_y      = 0
-    assemblies = sequence of Assembly
+    offset = screen.Point3D
+    rot_y  = 0
+    parts  = sequence of Part
 end
 
 def Part = Board | Door | Handle | Cabinet
 
-to v3 x y z returns Vec3
-    -> Vec3 with x = x, y = y, z = z
-end
-
 to pt x y z returns screen.Point3D
     -> screen.Point3D with x = x, y = y, z = z
-end
-
-to rotate_y local origin angle returns Vec3
-    c = cos_approx angle
-    s = sin_approx angle
-    wx = origin.x + local.x * c + local.z * s
-    wy = origin.y + local.y
-    wz = origin.z - local.x * s + local.z * c
-    -> v3 wx wy wz
 end
 
 to pick_material kind wood_mat dark_mat brass_mat returns screen.Material3D
@@ -170,59 +101,39 @@ to pick_material kind wood_mat dark_mat brass_mat returns screen.Material3D
     -> brass_mat
 end
 
-# Pure exhaustive leaf-part compiler: LeafPart -> sequence of screen.Prop3D
-to emit_leaf node origin rot_y wood_mat dark_mat brass_mat returns sequence of screen.Prop3D
-    out = sequence of screen.Prop3D
-
+# Pure exhaustive scene-graph compiler: Part -> screen.Group3D
+to emit_part node wood_mat dark_mat brass_mat returns screen.Group3D
     if node is Board
-        pos = rotate_y node.offset origin rot_y
         mat = pick_material node.mat wood_mat dark_mat brass_mat
-        mesh = screen:box node.size.x node.size.y node.size.z
-        prop = screen.Prop3D with mesh = mesh, material = mat, position = (pt pos.x pos.y pos.z), rotation = (pt 0 rot_y 0)
-        -> append out prop
+        prop = screen.Prop3D with mesh = (screen:box node.size.x node.size.y node.size.z), material = mat, position = node.offset
+        -> screen.Group3D with props = (sequence prop)
     end
 
     if node is Door
-        hinge_world = rotate_y node.hinge origin rot_y
-        total_rot = rot_y + node.angle
-        pos = rotate_y node.local_center hinge_world total_rot
         mat = pick_material node.mat wood_mat dark_mat brass_mat
-        mesh = screen:box node.size.x node.size.y node.size.z
-        prop = screen.Prop3D with mesh = mesh, material = mat, position = (pt pos.x pos.y pos.z), rotation = (pt 0 total_rot 0)
-        -> append out prop
+        prop = screen.Prop3D with mesh = (screen:box node.size.x node.size.y node.size.z), material = mat, position = node.offset
+        -> screen.Group3D with rotation = (pt 0 node.angle 0), props = (sequence prop)
     end
 
     if node is Handle
-        hinge_world = rotate_y node.hinge origin rot_y
-        total_rot = rot_y + node.angle
-        pos = rotate_y node.local_center hinge_world total_rot
         mat = pick_material node.mat wood_mat dark_mat brass_mat
-        mesh = screen:cylinder node.radius node.height
-        prop = screen.Prop3D with mesh = mesh, material = mat, position = (pt pos.x pos.y pos.z), rotation = (pt 0 total_rot 0)
-        -> append out prop
+        prop = screen.Prop3D with mesh = (screen:cylinder node.radius node.height), material = mat, position = node.offset
+        -> screen.Group3D with props = (sequence prop)
     end
 
-    -> out
-end
-
-# Pure cabinet assembly compiler: Cabinet -> sequence of screen.Prop3D
-to emit_part node origin rot_y wood_mat dark_mat brass_mat returns sequence of screen.Prop3D
-    out = sequence of screen.Prop3D
-    sub_origin = rotate_y node.offset origin rot_y
-    sub_rot = rot_y + node.rot_y
-    loop over node.assemblies
-        asm_origin = rotate_y it.offset sub_origin sub_rot
-        asm_rot = sub_rot + it.rot_y
-        loop over it.parts
-            child_props = emit_leaf it asm_origin asm_rot wood_mat dark_mat brass_mat
-            out = concat out child_props
+    if node is Cabinet
+        sub_groups = sequence of screen.Group3D
+        loop over node.parts
+            sub_groups = append sub_groups (emit_part it wood_mat dark_mat brass_mat)
         end
+        -> screen.Group3D with position = node.offset, rotation = (pt 0 node.rot_y 0), groups = sub_groups
     end
-    -> out
+
+    -> screen.Group3D
 end
 
 # --- Declarative Cabinet Assembly Builder ---
-to build_cabinet door_open_t returns Cabinet
+to build_cabinet door_open_t cab_rot_y returns Cabinet
     body_h = CabHeight - LegHeight
     inner_w = CabWidth - BoardThick * 2
     inner_h = body_h - BoardThick * 2
@@ -231,84 +142,102 @@ to build_cabinet door_open_t returns Cabinet
     door_y = LegHeight + body_h / 2
     front_z = 0 - CabDepth / 2 - BoardThick / 2
 
-    # 1. Legs sub-assembly (4 dark-wood plinth feet)
+    # 1. Legs sub-assembly
     leg_x = CabWidth / 2 - 0.08
     leg_z = CabDepth / 2 - 0.08
     leg_y = LegHeight / 2
-    leg_sz = v3 (LegRadius * 2) LegHeight (LegRadius * 2)
-    legs = sequence of LeafPart
-    legs = append legs (Board with size = leg_sz, offset = (v3 (0 - leg_x) leg_y (0 - leg_z)), mat = "dark_wood")
-    legs = append legs (Board with size = leg_sz, offset = (v3 leg_x leg_y (0 - leg_z)), mat = "dark_wood")
-    legs = append legs (Board with size = leg_sz, offset = (v3 (0 - leg_x) leg_y leg_z), mat = "dark_wood")
-    legs = append legs (Board with size = leg_sz, offset = (v3 leg_x leg_y leg_z), mat = "dark_wood")
-    legs_asm = Assembly with offset = (v3 0 0 0), rot_y = 0, parts = legs
+    leg_sz = pt (LegRadius * 2) LegHeight (LegRadius * 2)
+    legs = sequence of Part
+    legs = append legs (Board with size = leg_sz, offset = (pt (0 - leg_x) leg_y (0 - leg_z)), mat = "dark_wood")
+    legs = append legs (Board with size = leg_sz, offset = (pt leg_x leg_y (0 - leg_z)), mat = "dark_wood")
+    legs = append legs (Board with size = leg_sz, offset = (pt (0 - leg_x) leg_y leg_z), mat = "dark_wood")
+    legs = append legs (Board with size = leg_sz, offset = (pt leg_x leg_y leg_z), mat = "dark_wood")
+    legs_asm = Cabinet with parts = legs
 
-    # 2. Carcass sub-assembly (bottom, top, left/right sides, back panel, 2 shelves)
-    carcass = sequence of LeafPart
-    # Bottom & Top
-    carcass = append carcass (Board with size = (v3 CabWidth BoardThick CabDepth), offset = (v3 0 (LegHeight + BoardThick / 2) 0), mat = "wood")
-    carcass = append carcass (Board with size = (v3 CabWidth BoardThick CabDepth), offset = (v3 0 (CabHeight - BoardThick / 2) 0), mat = "wood")
-    # Left & Right side panels
+    # 2. Carcass sub-assembly
+    carcass = sequence of Part
+    carcass = append carcass (Board with size = (pt CabWidth BoardThick CabDepth), offset = (pt 0 (LegHeight + BoardThick / 2) 0), mat = "wood")
+    carcass = append carcass (Board with size = (pt CabWidth BoardThick CabDepth), offset = (pt 0 (CabHeight - BoardThick / 2) 0), mat = "wood")
     side_x = CabWidth / 2 - BoardThick / 2
-    carcass = append carcass (Board with size = (v3 BoardThick inner_h CabDepth), offset = (v3 (0 - side_x) door_y 0), mat = "wood")
-    carcass = append carcass (Board with size = (v3 BoardThick inner_h CabDepth), offset = (v3 side_x door_y 0), mat = "wood")
-    # Back panel
+    carcass = append carcass (Board with size = (pt BoardThick inner_h CabDepth), offset = (pt (0 - side_x) door_y 0), mat = "wood")
+    carcass = append carcass (Board with size = (pt BoardThick inner_h CabDepth), offset = (pt side_x door_y 0), mat = "wood")
     back_z = CabDepth / 2 - BoardThick / 2
-    carcass = append carcass (Board with size = (v3 inner_w inner_h BoardThick), offset = (v3 0 door_y back_z), mat = "dark_wood")
-    # Two interior shelves
-    shelf_y1 = LegHeight + body_h * 0.34
-    shelf_y2 = LegHeight + body_h * 0.67
+    carcass = append carcass (Board with size = (pt inner_w inner_h BoardThick), offset = (pt 0 door_y back_z), mat = "dark_wood")
     shelf_d = CabDepth - BoardThick * 2
-    carcass = append carcass (Board with size = (v3 inner_w BoardThick shelf_d), offset = (v3 0 shelf_y1 0), mat = "wood")
-    carcass = append carcass (Board with size = (v3 inner_w BoardThick shelf_d), offset = (v3 0 shelf_y2 0), mat = "wood")
-    carcass_asm = Assembly with offset = (v3 0 0 0), rot_y = 0, parts = carcass
+    carcass = append carcass (Board with size = (pt inner_w BoardThick shelf_d), offset = (pt 0 (LegHeight + body_h * 0.34) 0), mat = "wood")
+    carcass = append carcass (Board with size = (pt inner_w BoardThick shelf_d), offset = (pt 0 (LegHeight + body_h * 0.67) 0), mat = "wood")
+    carcass_asm = Cabinet with parts = carcass
 
-    # 3. Doors & Handles sub-assembly
+    # 3. Doors & Handles as hierarchical hinge sub-cabinets (native Group3D pivots!)
     open_rad = door_open_t * MaxDoorAngle
     l_hinge_x = 0 - CabWidth / 2 + DoorGap
     r_hinge_x = CabWidth / 2 - DoorGap
     handle_inset = 0.07
 
-    doors = sequence of LeafPart
-    # Left door swings outward (positive Y rotation)
-    l_hinge = v3 l_hinge_x door_y front_z
-    doors = append doors (Door with hinge = l_hinge, local_center = (v3 (door_w / 2) 0 0), size = (v3 door_w door_h BoardThick), angle = open_rad, mat = "wood")
-    doors = append doors (Handle with hinge = l_hinge, local_center = (v3 (door_w - handle_inset) 0 (0 - BoardThick)), angle = open_rad, radius = 0.014, height = 0.18, mat = "brass")
+    l_parts = sequence of Part
+    l_parts = append l_parts (Door with offset = (pt (door_w / 2) 0 0), size = (pt door_w door_h BoardThick), angle = 0, mat = "wood")
+    l_parts = append l_parts (Handle with offset = (pt (door_w - handle_inset) 0 (0 - BoardThick)), radius = 0.014, height = 0.18, mat = "brass")
+    l_hinge_asm = Cabinet with offset = (pt l_hinge_x door_y front_z), rot_y = open_rad, parts = l_parts
 
-    # Right door swings outward (negative Y rotation)
-    r_hinge = v3 r_hinge_x door_y front_z
-    doors = append doors (Door with hinge = r_hinge, local_center = (v3 (0 - door_w / 2) 0 0), size = (v3 door_w door_h BoardThick), angle = (0 - open_rad), mat = "wood")
-    doors = append doors (Handle with hinge = r_hinge, local_center = (v3 (0 - door_w + handle_inset) 0 (0 - BoardThick)), angle = (0 - open_rad), radius = 0.014, height = 0.18, mat = "brass")
-    doors_asm = Assembly with offset = (v3 0 0 0), rot_y = 0, parts = doors
+    r_parts = sequence of Part
+    r_parts = append r_parts (Door with offset = (pt (0 - door_w / 2) 0 0), size = (pt door_w door_h BoardThick), angle = 0, mat = "wood")
+    r_parts = append r_parts (Handle with offset = (pt (0 - door_w + handle_inset) 0 (0 - BoardThick)), radius = 0.014, height = 0.18, mat = "brass")
+    r_hinge_asm = Cabinet with offset = (pt r_hinge_x door_y front_z), rot_y = (0 - open_rad), parts = r_parts
 
-    root_parts = sequence of Assembly
+    root_parts = sequence of Part
     root_parts = append root_parts legs_asm
     root_parts = append root_parts carcass_asm
-    root_parts = append root_parts doors_asm
-    -> Cabinet with offset = (v3 0 0 0), rot_y = 0, assemblies = root_parts
+    root_parts = append root_parts l_hinge_asm
+    root_parts = append root_parts r_hinge_asm
+    -> Cabinet with rot_y = cab_rot_y, parts = root_parts
 end
 
-# --- Interactive 3D Viewport ---
-to main
-    win = screen.Screen with width = WinW, height = WinH, title = "Ease 3D Wooden Cabinet", fps = 60
-    wood_tex = screen:texture win (make_wood_tex)
+to count_group_props grp returns number
+    n = size grp.props
+    loop over grp.groups
+        n = n + (count_group_props it)
+    end
+    -> n
+end
 
+# --- Pure World3D Builder (used by viewer, .glb export & tests) ---
+to build_world door_open_t cab_rot_y wood_tex returns screen.World3D
     wood_mat = screen.Material3D with color = "#ffffff", roughness = 0.55, metalness = 0.05, texture = wood_tex
     dark_mat = screen.Material3D with color = "#5c3a21", roughness = 0.65, metalness = 0.05, texture = wood_tex
     brass_mat = screen.Material3D with color = "#eab308", roughness = 0.25, metalness = 0.85
     floor_mat = screen.Material3D with color = "#334155", roughness = 0.85, metalness = 0.05, pattern = "grid"
 
+    cab_group = emit_part (build_cabinet door_open_t cab_rot_y) wood_mat dark_mat brass_mat
+    floor_prop = screen.Prop3D with mesh = (screen:box 8.0 0.1 8.0), material = floor_mat, position = (pt 0 -0.05 0)
+
+    lights = sequence of screen.Light3D
+    lights = append lights (screen.Light3D with position = (pt -2.0 2.6 -2.2), color = "#fde68a", intensity = 1.4)
+    lights = append lights (screen.Light3D with position = (pt 2.2 2.0 -1.5), color = "#93c5fd", intensity = 0.9)
+
+    sun = screen.Sun3D with direction = (pt -0.45 -0.85 0.35), color = "#fff7ed", intensity = 1.45, shadows = "soft"
+    env = screen.Environment3D with sky = "#1e293b", horizon = "#334155", ambient = 0.38, fog = 0.015, bloom = 0.22, exposure = 1.05, tonemap = "aces"
+    cam = screen.Camera3D with position = (pt 0.98 1.15 2.19), yaw = 0.42, pitch = -0.14, fov = 55
+    -> screen.World3D with camera = cam, sun = sun, environment = env, props = (sequence floor_prop), groups = (sequence cab_group), lights = lights
+end
+
+# --- Interactive 3D Viewport ---
+to main
+    win = screen.Screen with width = WinW, height = WinH, title = "Ease 3D Wooden Cabinet (GLB Export)", fps = 60
+    wood_tex = screen:texture win (make_wood_tex)
+
+    cab_yaw = CabYawDeg * math.pi / 180
     orbit_yaw = 0.42
     orbit_dist = 2.4
     cam_h = 1.15
     doors_target = 0.0
     door_open_t = 0.0
     toggle_latch = 0
+    export_latch = 0
+    last_glb_bytes = 0
 
     loop
         screen:clear win "#0f172a"
 
-        # Smooth door animation
         if door_open_t < doors_target
             door_open_t = min doors_target (door_open_t + 0.04)
         end
@@ -316,31 +245,18 @@ to main
             door_open_t = max doors_target (door_open_t - 0.04)
         end
 
-        # Orbit camera around cabinet center (0, 0.80, 0)
-        cam_x = (sin_approx orbit_yaw) * orbit_dist
-        cam_z = (cos_approx orbit_yaw) * orbit_dist
-        look_pitch = (0.80 - cam_h) / orbit_dist
+        cam_x = (math:sin orbit_yaw) * orbit_dist
+        cam_z = (math:cos orbit_yaw) * orbit_dist
+        look_pitch = math:atan2 (0.80 - cam_h) orbit_dist
         cam = screen.Camera3D with position = (pt cam_x cam_h cam_z), yaw = orbit_yaw, pitch = look_pitch, fov = 55
 
-        sun = screen.Sun3D with direction = (pt -0.45 -0.85 0.35), color = "#fff7ed", intensity = 1.45, shadows = "soft"
-        env = screen.Environment3D with sky = "#1e293b", horizon = "#334155", ambient = 0.38, fog = 0.015, bloom = 0.22, exposure = 1.05, tonemap = "aces"
-
-        cabinet = build_cabinet door_open_t
-        props = emit_part cabinet (v3 0 0 0) 0 wood_mat dark_mat brass_mat
-        # Studio floor for soft shadows
-        props = append props (screen.Prop3D with mesh = (screen:box 8.0 0.1 8.0), material = floor_mat, position = (pt 0 -0.05 0))
-
-        lights = sequence of screen.Light3D
-        lights = append lights (screen.Light3D with position = (pt -2.0 2.6 -2.2), color = "#fde68a", intensity = 1.4)
-        lights = append lights (screen.Light3D with position = (pt 2.2 2.0 -1.5), color = "#93c5fd", intensity = 0.9)
-
-        world = screen.World3D with camera = cam, sun = sun, environment = env, props = props, lights = lights
+        world = (build_world door_open_t cab_yaw wood_tex) with camera = cam
         screen:render win world
 
-        deg = round (door_open_t * MaxDoorAngle * 180 / Pi)
-        screen:draw win (screen.Box with x = 20, y = 18, width = 520, height = 62, color = "#0f172a", style = "solid", alpha = 0.72)
-        screen:draw win (screen.Label with x = 34, y = 26, content = "WOODEN CABINET 3D  |  Door Angle: {deg} deg", size = 18, color = "#f8fafc", font = "sans")
-        screen:draw win (screen.Label with x = 34, y = 51, content = "A/D Orbit  |  W/S Zoom  |  Q/E Height  |  Space/O Doors  |  R Reset", size = 12, color = "#cbd5e1", font = "mono")
+        deg = round (door_open_t * MaxDoorAngle * 180 / math.pi)
+        screen:draw win (screen.Box with x = 20, y = 18, width = 620, height = 62, color = "#0f172a", style = "solid", alpha = 0.72)
+        screen:draw win (screen.Label with x = 34, y = 26, content = "WOODEN CABINET 3D (GLB)  |  Door: {deg} deg  |  GLB: {last_glb_bytes} B", size = 18, color = "#f8fafc", font = "sans")
+        screen:draw win (screen.Label with x = 34, y = 51, content = "A/D Orbit  |  W/S Zoom  |  Q/E Height  |  Space/O Doors  |  X Export GLB  |  R Reset", size = 12, color = "#cbd5e1", font = "mono")
 
         state = screen:show win
         if state.status is "closed" -> stop
@@ -353,16 +269,16 @@ to main
             orbit_yaw = orbit_yaw + 0.03
         end
         if contains state.keys "w" or contains state.keys "up"
-            orbit_dist = clamp (orbit_dist - 0.05) 1.6 6.5
+            orbit_dist = math:clamp (orbit_dist - 0.05) 1.6 6.5
         end
         if contains state.keys "s" or contains state.keys "down"
-            orbit_dist = clamp (orbit_dist + 0.05) 1.6 6.5
+            orbit_dist = math:clamp (orbit_dist + 0.05) 1.6 6.5
         end
         if contains state.keys "q"
-            cam_h = clamp (cam_h + 0.03) 0.4 2.8
+            cam_h = math:clamp (cam_h + 0.03) 0.4 2.8
         end
         if contains state.keys "e"
-            cam_h = clamp (cam_h - 0.03) 0.4 2.8
+            cam_h = math:clamp (cam_h - 0.03) 0.4 2.8
         end
 
         toggle_pressed = 0
@@ -378,6 +294,15 @@ to main
         end
         toggle_latch = toggle_pressed
 
+        export_pressed = 0
+        if contains state.keys "x"
+            export_pressed = 1
+        end
+        if export_pressed is 1 and export_latch is 0
+            last_glb_bytes = screen:exportGlb world "cabinet.glb"
+        end
+        export_latch = export_pressed
+
         if contains state.keys "r"
             orbit_yaw = 0.42
             orbit_dist = 2.4
@@ -389,70 +314,85 @@ end
 
 main
 
-# --- Headless Geometry Invariant Tests (No GPU) ---
-test "procedural wood texture has 64x64 pixels"
+# --- Headless Geometry & Hierarchy Invariant Tests (No GPU) ---
+test "procedural wood texture has 64x64 Color cells"
     tex = make_wood_tex
     expect (size tex) is 4096
 end
 
-test "cabinet assembly emits expected Prop3D count and stays above floor"
+test "recursive Part union emits 15 hierarchical Prop3Ds in Group3D tree"
     wood_mat = screen.Material3D with color = "#ffffff", roughness = 0.55, metalness = 0.05
     dark_mat = screen.Material3D with color = "#5c3a21", roughness = 0.65, metalness = 0.05
     brass_mat = screen.Material3D with color = "#eab308", roughness = 0.25, metalness = 0.85
 
-    cab = build_cabinet 0.0
-    props = emit_part cab (v3 0 0 0) 0 wood_mat dark_mat brass_mat
-
-    # 4 legs + 2 horizontal + 2 side + 1 back + 2 shelves + 2 doors + 2 handles = 15 Prop3Ds
-    expect (size props) is 15
-
-    # No part center may sit below the floor (Y < 0)
-    loop over props
-        expect it.position.y >= 0
-    end
+    cab_group = emit_part (build_cabinet 0.0 0.0) wood_mat dark_mat brass_mat
+    expect (count_group_props cab_group) is 15
+    expect (size cab_group.groups) is 4
 end
 
-test "doors fit carcass width and swing forward when opened"
+test "30-degree outer Group3D rotation rotates entire cabinet assembly as a unit"
     wood_mat = screen.Material3D with color = "#ffffff", roughness = 0.55, metalness = 0.05
     dark_mat = screen.Material3D with color = "#5c3a21", roughness = 0.65, metalness = 0.05
     brass_mat = screen.Material3D with color = "#eab308", roughness = 0.25, metalness = 0.85
 
-    door_w = (CabWidth - DoorGap * 3) / 2
-    expect (door_w * 2 + DoorGap * 3) is CabWidth
-
-    closed_props = emit_part (build_cabinet 0.0) (v3 0 0 0) 0 wood_mat dark_mat brass_mat
-    open_props = emit_part (build_cabinet 1.0) (v3 0 0 0) 0 wood_mat dark_mat brass_mat
-
-    # Prop 12 is left door, Prop 14 is right door (1-based indexing)
-    left_closed = get closed_props 12
-    left_open = get open_props 12
-    right_closed = get closed_props 14
-    right_open = get open_props 14
-
-    expect left_open.position.z < left_closed.position.z
-    expect right_open.position.z < right_closed.position.z
+    cab_rad = CabYawDeg * math.pi / 180
+    cab_group = emit_part (build_cabinet 1.0 cab_rad) wood_mat dark_mat brass_mat
+    expect (abs (cab_group.rotation.y - cab_rad)) < 0.0001
+    # Left & right hinge sub-groups keep their local hinge offsets and opposite door angles
+    l_hinge = get cab_group.groups 3
+    r_hinge = get cab_group.groups 4
+    expect l_hinge.rotation.y > 1.5
+    expect r_hinge.rotation.y < -1.5
+    expect l_hinge.position.x < 0
+    expect r_hinge.position.x > 0
 end
 
-test "camera frames cabinet center and doors inside viewport"
+test "camera frames rotated cabinet inside viewport"
     win = screen.Screen with width = WinW, height = WinH, title = "test", fps = 60
     orbit_yaw = 0.42
     orbit_dist = 2.4
     cam_h = 1.15
-    cam_x = (sin_approx orbit_yaw) * orbit_dist
-    cam_z = (cos_approx orbit_yaw) * orbit_dist
-    look_pitch = (0.80 - cam_h) / orbit_dist
+    cam_x = (math:sin orbit_yaw) * orbit_dist
+    cam_z = (math:cos orbit_yaw) * orbit_dist
+    look_pitch = math:atan2 (0.80 - cam_h) orbit_dist
     cam = screen.Camera3D with position = (pt cam_x cam_h cam_z), yaw = orbit_yaw, pitch = look_pitch, fov = 55
 
     center_2d = screen:project cam win (pt 0 0.80 0)
     expect center_2d.x > 100 and center_2d.x < WinW - 100
     expect center_2d.y > 100 and center_2d.y < WinH - 100
+end
 
-    wood_mat = screen.Material3D with color = "#ffffff", roughness = 0.55, metalness = 0.05
-    dark_mat = screen.Material3D with color = "#5c3a21", roughness = 0.65, metalness = 0.05
-    brass_mat = screen.Material3D with color = "#eab308", roughness = 0.25, metalness = 0.85
-    props = emit_part (build_cabinet 0.0) (v3 0 0 0) 0 wood_mat dark_mat brass_mat
-    left_door = get props 12
-    door_2d = screen:project cam win left_door.position
-    expect door_2d.x > 100 and door_2d.x < WinW - 100
-    expect door_2d.y > 100 and door_2d.y < WinH - 100
+test "screen:exportGlb writes valid glTF 2.0 binary with Group3D nodes and PNG texture"
+    testing:memfs
+    win = screen.Screen with width = WinW, height = WinH, title = "test", fps = 60
+    wood_tex = screen:texture win (make_wood_tex)
+    cab_rad = CabYawDeg * math.pi / 180
+    world = build_world 0.5 cab_rad wood_tex
+    written = screen:exportGlb world "cabinet.glb"
+    expect written > 1000
+
+    raw = system:load "cabinet.glb" as bytes
+    expect (size raw) is written
+    # GLB magic "glTF" (0x46546C67 LE) and version 2
+    expect (get raw 1) is 103
+    expect (get raw 2) is 108
+    expect (get raw 3) is 84
+    expect (get raw 4) is 70
+    expect (get raw 5) is 2
+
+    json_len = (get raw 13) + (get raw 14) * 256 + (get raw 15) * 65536
+    json_bytes = slice raw 21 (20 + json_len)
+    json_res = text:decode json_bytes "utf-8"
+    json_txt = ""
+    if json_res is text
+        json_txt = json_res
+    end
+    expect (contains json_txt "\"nodes\"")
+    expect (contains json_txt "\"children\"")
+    expect (contains json_txt "\"meshes\"")
+    expect (contains json_txt "\"materials\"")
+    expect (contains json_txt "\"images\"")
+    expect (contains json_txt "\"image/png\"")
+    expect (contains json_txt "\"min\"")
+    expect (contains json_txt "\"max\"")
 end

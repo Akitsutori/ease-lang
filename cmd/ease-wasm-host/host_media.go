@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"ease-lang/internal/desktop"
 	"encoding/binary"
 	"fmt"
 	"math"
@@ -184,7 +185,7 @@ func (s *hostState) hostUploadImageBytes(_ context.Context, mod api.Module, data
 		}
 		raw[i] = byte(int(fv))
 	}
-	w, h, rgbaBytes, err := decodeImageBytesRGBA(raw)
+	w, h, rgbaBytes, err := desktop.DecodeImageBytesRGBA(raw)
 	if err != nil {
 		return 0
 	}

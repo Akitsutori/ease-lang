@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"ease-lang/internal/desktop"
 	"encoding/binary"
 	"errors"
 	"math"
@@ -9,24 +10,26 @@ import (
 	"testing"
 )
 
+func mkRGBA(r, g, b, a uint8) rgba { return rgba{R: r, G: g, B: b, A: a} }
+
 func TestResolveColor(t *testing.T) {
 	cases := []struct {
 		in   string
 		want rgba
 	}{
-		{"midnight", rgba{0x0f, 0x17, 0x2a, 0xff}},
-		{"SLATE", rgba{0x1e, 0x29, 0x3b, 0xff}},
-		{"amber", rgba{0xf5, 0x9e, 0x0b, 0xff}},
-		{"emerald", rgba{0x10, 0xb9, 0x81, 0xff}},
-		{"crimson", rgba{0xef, 0x44, 0x44, 0xff}},
-		{"cream", rgba{0xfe, 0xf3, 0xc7, 0xff}},
-		{"indigo", rgba{0x31, 0x2e, 0x81, 0xff}},
-		{"silver", rgba{0xcb, 0xd5, 0xe1, 0xff}},
-		{"#f0a", rgba{0xff, 0x00, 0xaa, 0xff}},
-		{"#38bdf8", rgba{0x38, 0xbd, 0xf8, 0xff}},
-		{"#11223380", rgba{0x11, 0x22, 0x33, 0x80}},
-		{"", rgba{0xff, 0xff, 0xff, 0xff}},
-		{"unknown-color", rgba{0xff, 0xff, 0xff, 0xff}},
+		{"midnight", mkRGBA(0x0f, 0x17, 0x2a, 0xff)},
+		{"SLATE", mkRGBA(0x1e, 0x29, 0x3b, 0xff)},
+		{"amber", mkRGBA(0xf5, 0x9e, 0x0b, 0xff)},
+		{"emerald", mkRGBA(0x10, 0xb9, 0x81, 0xff)},
+		{"crimson", mkRGBA(0xef, 0x44, 0x44, 0xff)},
+		{"cream", mkRGBA(0xfe, 0xf3, 0xc7, 0xff)},
+		{"indigo", mkRGBA(0x31, 0x2e, 0x81, 0xff)},
+		{"silver", mkRGBA(0xcb, 0xd5, 0xe1, 0xff)},
+		{"#f0a", mkRGBA(0xff, 0x00, 0xaa, 0xff)},
+		{"#38bdf8", mkRGBA(0x38, 0xbd, 0xf8, 0xff)},
+		{"#11223380", mkRGBA(0x11, 0x22, 0x33, 0x80)},
+		{"", mkRGBA(0xff, 0xff, 0xff, 0xff)},
+		{"unknown-color", mkRGBA(0xff, 0xff, 0xff, 0xff)},
 	}
 	for _, tc := range cases {
 		got := resolveColor(tc.in)
@@ -259,7 +262,7 @@ func TestCanvasBinaryPresentAndDrawShape(t *testing.T) {
 
 func TestFontUmlautGlyphs(t *testing.T) {
 	for _, r := range []rune{'ä', 'ö', 'ü', 'Ä', 'Ö', 'Ü', 'ß', '—'} {
-		if _, ok := fontGlyphs[r]; !ok {
+		if !desktop.HasGlyph(r) {
 			t.Errorf("missing glyph for rune %q", r)
 		}
 	}
@@ -294,7 +297,7 @@ func TestCanvasResizeClampsAndHostAskLimits(t *testing.T) {
 func TestCanvasBlitGrid(t *testing.T) {
 	// 1. BlitGrid: 2x2 packed RGB scaled to 8x8 with top-down orientation and NaN safety
 	c := NewCanvas(8, 8)
-	c.Clear(rgba{0, 0, 0, 255})
+	c.Clear(mkRGBA(0, 0, 0, 255))
 	raw := make([]byte, 4*8)
 	vals := [4]float64{
 		float64(0xff0000), // top-left: red

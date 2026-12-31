@@ -55,6 +55,7 @@ func TestBuildSourceBundle(t *testing.T) {
 		"ignored.exe":            "MZ",
 		".git/HEAD":              "ref: refs/heads/main\n",
 		"tests/benchmark/a.go":   "package bench\n",
+		"tests/challenge/a.json": "{\"challenge\":true}\n",
 		"local/secret_notes.txt": "PRIVATE_LOCAL\n",
 		"out_src.txt":            "OLD_SELF_CONTENT",
 	}
@@ -84,7 +85,7 @@ func TestBuildSourceBundle(t *testing.T) {
 	if strings.Contains(got, "\uFEFF") {
 		t.Fatalf("expected UTF-8 BOM stripped, got:\n%q", got)
 	}
-	for _, skip := range []string{"OLD_SELF_CONTENT", "OLD_BUNDLE", "out_src.txt", "ease_0.1.0_src.txt", "go.sum", "ignored.png", "ignored.exe", ".git/HEAD", "tests/benchmark/a.go", "package bench", "local/secret_notes.txt", "PRIVATE_LOCAL"} {
+	for _, skip := range []string{"OLD_SELF_CONTENT", "OLD_BUNDLE", "out_src.txt", "ease_0.1.0_src.txt", "go.sum", "ignored.png", "ignored.exe", ".git/HEAD", "tests/benchmark/a.go", "package bench", "tests/challenge/a.json", "local/secret_notes.txt", "PRIVATE_LOCAL"} {
 		if strings.Contains(got, skip) {
 			t.Fatalf("bundle must exclude %s:\n%s", skip, got)
 		}

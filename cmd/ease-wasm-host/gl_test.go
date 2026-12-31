@@ -1,6 +1,7 @@
 package main
 
 import (
+	"ease-lang/internal/desktop"
 	"encoding/binary"
 	"math"
 	"strings"
@@ -8,9 +9,9 @@ import (
 )
 
 func TestGLFontAtlasPacking(t *testing.T) {
-	atlas, uvs := buildFontAtlasFamily(fontMono)
-	if len(atlas) != fontAtlasW*fontAtlasH {
-		t.Fatalf("expected atlas size %d, got %d", fontAtlasW*fontAtlasH, len(atlas))
+	atlas, uvs := desktop.BuildFontAtlasFamily(desktop.FontMono)
+	if len(atlas) != desktop.FontAtlasW*desktop.FontAtlasH {
+		t.Fatalf("expected atlas size %d, got %d", desktop.FontAtlasW*desktop.FontAtlasH, len(atlas))
 	}
 	if len(uvs) == 0 {
 		t.Fatal("expected non-empty glyph UV map")
@@ -20,7 +21,7 @@ func TestGLFontAtlasPacking(t *testing.T) {
 		if !ok {
 			t.Fatalf("missing rune %q in packed font atlas", r)
 		}
-		if uv.u0 < 0 || uv.v0 < 0 || uv.u1 > 1 || uv.v1 > 1 || uv.u1 <= uv.u0 || uv.v1 <= uv.v0 {
+		if uv.U0 < 0 || uv.V0 < 0 || uv.U1 > 1 || uv.V1 > 1 || uv.U1 <= uv.U0 || uv.V1 <= uv.V0 {
 			t.Fatalf("invalid UV rect for %q: %+v", r, uv)
 		}
 	}
@@ -44,12 +45,12 @@ func TestGLFontAtlasPacking(t *testing.T) {
 
 func TestGLShaderSourceInvariants(t *testing.T) {
 	shaders := map[string]string{
-		"blitVS":      glBlitVS,
-		"blitFS":      glBlitFS,
-		"overlay2DVS": glOverlay2DVS,
-		"overlay2DFS": glOverlay2DFS,
-		"fontVS":      glFontVS,
-		"fontFS":      glFontFS,
+		"blitVS":      desktop.GLBlitVS,
+		"blitFS":      desktop.GLBlitFS,
+		"overlay2DVS": desktop.GLOverlay2DVS,
+		"overlay2DFS": desktop.GLOverlay2DFS,
+		"fontVS":      desktop.GLFontVS,
+		"fontFS":      desktop.GLFontFS,
 	}
 	for name, src := range shaders {
 		if !strings.HasPrefix(src, "#version 330 core\n") {
@@ -59,8 +60,8 @@ func TestGLShaderSourceInvariants(t *testing.T) {
 			t.Fatalf("shader %s missing null terminator", name)
 		}
 	}
-	if !strings.Contains(glBlitFS, "1.0 - vUV.y") {
-		t.Fatal("glBlitFS must flip V for top-down grid orientation")
+	if !strings.Contains(desktop.GLBlitFS, "1.0 - vUV.y") {
+		t.Fatal("GLBlitFS must flip V for top-down grid orientation")
 	}
 }
 
@@ -72,7 +73,7 @@ func TestGLUnpackBlitRGBAAndFontQuads(t *testing.T) {
 		binary.LittleEndian.PutUint64(raw[i*8:i*8+8], math.Float64bits(v))
 	}
 	dst := make([]byte, 3*4)
-	unpackBlitRGBA(raw, dst, 3)
+	desktop.UnpackBlitRGBA(raw, dst, 3)
 	want := []byte{0x11, 0x22, 0x33, 255, 0, 0, 0, 255, 0xaa, 0xbb, 0xcc, 255}
 	for i := range want {
 		if dst[i] != want[i] {
@@ -81,23 +82,23 @@ func TestGLUnpackBlitRGBAAndFontQuads(t *testing.T) {
 	}
 
 	// 2. 2D overlay & font label vertex emission
-	ov := appendOverlayQuad(nil, 10, 20, 30, 40, rgba{255, 128, 0, 255})
-	ov = appendOverlayCircle(ov, 50, 50, 10, true, 2, rgba{0, 200, 255, 255})
+	ov := desktop.AppendOverlayQuad(nil, 10, 20, 30, 40, mkRGBA(255, 128, 0, 255))
+	ov = desktop.AppendOverlayCircle(ov, 50, 50, 10, true, 2, mkRGBA(0, 200, 255, 255))
 	if len(ov) == 0 || len(ov)%6 != 0 {
 		t.Fatalf("unexpected overlay vertex float count: %d", len(ov))
 	}
-	_, uvs := buildFontAtlasFamily(fontMono)
-	fv := appendFontLabel(nil, uvs, 8, 8, 16, "Ease", rgba{255, 255, 255, 255})
+	_, uvs := desktop.BuildFontAtlasFamily(desktop.FontMono)
+	fv := desktop.AppendFontLabel(nil, uvs, 8, 8, 16, "Ease", mkRGBA(255, 255, 255, 255))
 	if len(fv) != 4*6*8 {
 		t.Fatalf("expected %d font floats for 4 glyphs, got %d", 4*6*8, len(fv))
 	}
 }
 
 func TestGLPrintableASCIIFontAtlasAndQuads(t *testing.T) {
-	atlas, uvs := buildFontAtlasFamily(fontMono)
+	atlas, uvs := desktop.BuildFontAtlasFamily(desktop.FontMono)
 	type uvEntry struct {
 		r  rune
-		uv glyphUV
+		uv desktop.GlyphUV
 	}
 	entries := make([]uvEntry, 0, len(uvs))
 	for r, uv := range uvs {
@@ -109,8 +110,8 @@ func TestGLPrintableASCIIFontAtlasAndQuads(t *testing.T) {
 		a := entries[i]
 		for j := i + 1; j < len(entries); j++ {
 			b := entries[j]
-			overlapX := a.uv.u0 < b.uv.u1 && b.uv.u0 < a.uv.u1
-			overlapY := a.uv.v0 < b.uv.v1 && b.uv.v0 < a.uv.v1
+			overlapX := a.uv.U0 < b.uv.U1 && b.uv.U0 < a.uv.U1
+			overlapY := a.uv.V0 < b.uv.V1 && b.uv.V0 < a.uv.V1
 			if overlapX && overlapY {
 				t.Fatalf("overlapping UV rects for %q (%+v) and %q (%+v)", a.r, a.uv, b.r, b.uv)
 			}
@@ -123,18 +124,18 @@ func TestGLPrintableASCIIFontAtlasAndQuads(t *testing.T) {
 		if !ok {
 			t.Fatalf("missing printable ASCII rune %d (%q)", r, r)
 		}
-		if uv.u0 < 0 || uv.v0 < 0 || uv.u1 > 1 || uv.v1 > 1 || uv.u1 <= uv.u0 || uv.v1 <= uv.v0 {
+		if uv.U0 < 0 || uv.V0 < 0 || uv.U1 > 1 || uv.V1 > 1 || uv.U1 <= uv.U0 || uv.V1 <= uv.V0 {
 			t.Fatalf("invalid UV bounds for %q: %+v", r, uv)
 		}
 		if r >= 33 {
-			x0 := int(math.Round(float64(uv.u0 * fontAtlasW)))
-			y0 := int(math.Round(float64(uv.v0 * fontAtlasH)))
-			x1 := int(math.Round(float64(uv.u1 * fontAtlasW)))
-			y1 := int(math.Round(float64(uv.v1 * fontAtlasH)))
+			x0 := int(math.Round(float64(uv.U0 * desktop.FontAtlasW)))
+			y0 := int(math.Round(float64(uv.V0 * desktop.FontAtlasH)))
+			x1 := int(math.Round(float64(uv.U1 * desktop.FontAtlasW)))
+			y1 := int(math.Round(float64(uv.V1 * desktop.FontAtlasH)))
 			lit := 0
 			for py := y0; py < y1; py++ {
 				for px := x0; px < x1; px++ {
-					if atlas[py*fontAtlasW+px] != 0 {
+					if atlas[py*desktop.FontAtlasW+px] != 0 {
 						lit++
 					}
 				}
@@ -144,14 +145,14 @@ func TestGLPrintableASCIIFontAtlasAndQuads(t *testing.T) {
 			}
 		}
 
-		quads := appendFontLabel(nil, uvs, 10, 20, 16, string(r), rgba{255, 255, 255, 255})
+		quads := desktop.AppendFontLabel(nil, uvs, 10, 20, 16, string(r), mkRGBA(255, 255, 255, 255))
 		if len(quads) != 6*8 {
 			t.Fatalf("expected 48 floats (1 quad) for %q, got %d", r, len(quads))
 		}
 		for vi := range 6 {
 			u := quads[vi*8+2]
 			v := quads[vi*8+3]
-			if (u != uv.u0 && u != uv.u1) || (v != uv.v0 && v != uv.v1) {
+			if (u != uv.U0 && u != uv.U1) || (v != uv.V0 && v != uv.V1) {
 				t.Fatalf("vertex %d UV (%v,%v) does not match glyph %q UV %+v", vi, u, v, r, uv)
 			}
 		}

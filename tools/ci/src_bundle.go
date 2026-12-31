@@ -13,7 +13,7 @@ import (
 
 func isSourceBundleFile(path string) bool {
 	lower := strings.ToLower(filepath.ToSlash(filepath.Clean(path)))
-	if strings.HasPrefix(lower, "tests/benchmark/") || strings.HasPrefix(lower, "local/") {
+	if strings.HasPrefix(lower, "tests/benchmark/") || strings.HasPrefix(lower, "tests/challenge/") || strings.HasPrefix(lower, "local/") {
 		return false
 	}
 	if strings.HasSuffix(lower, "_src.txt") {
@@ -63,7 +63,7 @@ func collectWalkSourceFiles(root string) ([]string, error) {
 			}
 			if rel, relErr := filepath.Rel(root, path); relErr == nil {
 				relSlash := strings.ToLower(filepath.ToSlash(filepath.Clean(rel)))
-				if relSlash == "local" || relSlash == "tests/benchmark" {
+				if relSlash == "local" || relSlash == "tests/benchmark" || relSlash == "tests/challenge" {
 					return filepath.SkipDir
 				}
 			}

@@ -1,14 +1,36 @@
 package desktop
 
 const (
-	glyphBitmapW = 5
-	glyphBitmapH = 10
-	fontCellW    = 6.0
-	fontCellH    = 13.0
-	fontPadTop   = 1.0
+	GlyphBitmapW = 5
+	GlyphBitmapH = 10
+	FontCellW    = 6.0
+	FontCellH    = 13.0
+	FontPadTop   = 1.0
+
+	glyphBitmapW = GlyphBitmapW
+	glyphBitmapH = GlyphBitmapH
+	fontCellW    = FontCellW
+	fontCellH    = FontCellH
+	fontPadTop   = FontPadTop
 )
 
-type glyphBitmap [glyphBitmapH]uint8
+type GlyphBitmap [GlyphBitmapH]uint8
+
+type glyphBitmap = GlyphBitmap
+
+// LookupGlyph returns the 5x10 fallback bitmap for r (or '?' if missing).
+func LookupGlyph(r rune) GlyphBitmap {
+	if g, ok := fontGlyphs[r]; ok {
+		return g
+	}
+	return fontGlyphs['?']
+}
+
+// HasGlyph reports whether r has an explicit 5x10 fallback bitmap.
+func HasGlyph(r rune) bool {
+	_, ok := fontGlyphs[r]
+	return ok
+}
 
 // Fallback 5x10 monochrome bitmap glyphs if TrueType parsing fails.
 var fontGlyphs = map[rune]glyphBitmap{

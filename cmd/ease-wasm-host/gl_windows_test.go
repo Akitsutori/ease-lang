@@ -3,6 +3,7 @@
 package main
 
 import (
+	"ease-lang/internal/desktop"
 	"encoding/binary"
 	"math"
 	"os"
@@ -43,7 +44,7 @@ func TestGLWindowsContextAndReadPixels(t *testing.T) {
 	defer g.Close()
 
 	// 1. Verify glClearBufferfv actually clears the framebuffer to (10, 20, 30)
-	g.Clear(rgba{10, 20, 30, 255})
+	g.Clear(mkRGBA(10, 20, 30, 255))
 	readPix := loadGLProc("glReadPixels")
 	if readPix == 0 {
 		t.Fatal("glReadPixels not found")
@@ -59,7 +60,7 @@ func TestGLWindowsContextAndReadPixels(t *testing.T) {
 	for i := range 4 {
 		binary.LittleEndian.PutUint64(raw[i*8:i*8+8], math.Float64bits(float64(0x00d8ff)))
 	}
-	g.Clear(rgba{0, 0, 0, 255})
+	g.Clear(mkRGBA(0, 0, 0, 255))
 	g.BlitGrid(raw, 2, 2)
 
 	_, _, _ = syscall.SyscallN(readPix, 32, 32, 1, 1, glRGBA, glUnsignedByte, uintptr(unsafe.Pointer(&px[0])))
@@ -72,9 +73,9 @@ func TestGLWindowsContextAndReadPixels(t *testing.T) {
 	}
 
 	// 3. Verify font rendering (glUniform2fv + GL_R8 atlas + GL_NEAREST) draws bright white glyph pixels
-	g.Clear(rgba{0, 0, 0, 255})
-	g.ensureFontFamily(fontMono)
-	g.fontVertsArr[fontMono] = appendFontLabel(g.fontVertsArr[fontMono], g.fontUVsArr[fontMono], 4, 4, 26, "#", rgba{255, 255, 255, 255})
+	g.Clear(mkRGBA(0, 0, 0, 255))
+	g.ensureFontFamily(desktop.FontMono)
+	g.fontVertsArr[desktop.FontMono] = desktop.AppendFontLabel(g.fontVertsArr[desktop.FontMono], g.fontUVsArr[desktop.FontMono], 4, 4, 26, "#", mkRGBA(255, 255, 255, 255))
 	g.FlushAndSwap()
 
 	// Sample the 20x28 region where '#' was drawn (top-left of 64x64 -> bottom-left in glReadPixels Y)

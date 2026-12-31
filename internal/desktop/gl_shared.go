@@ -29,66 +29,19 @@ const (
 )
 
 const (
-	glBlitVS = "#version 330 core\n" +
-		"out vec2 vUV;\n" +
-		"void main() {\n" +
-		"  vec2 pos = vec2((gl_VertexID == 1) ? 3.0 : -1.0, (gl_VertexID == 2) ? 3.0 : -1.0);\n" +
-		"  vUV = pos * 0.5 + 0.5;\n" +
-		"  gl_Position = vec4(pos, 0.0, 1.0);\n" +
-		"}\n\x00"
+	GLBlitVS      = "#version 330 core\nout vec2 vUV;void main(){vec2 pos=vec2((gl_VertexID==1)?3.0:-1.0,(gl_VertexID==2)?3.0:-1.0);vUV=pos*0.5+0.5;gl_Position=vec4(pos,0.0,1.0);}\n\x00"
+	GLBlitFS      = "#version 330 core\nin vec2 vUV;uniform sampler2D uTex;out vec4 outColor;void main(){outColor=texture(uTex,vec2(vUV.x,1.0 - vUV.y));}\n\x00"
+	GLOverlay2DVS = "#version 330 core\nlayout(location=0)in vec2 aPos;layout(location=1)in vec4 aCol;uniform vec2 uViewport;out vec4 vCol;void main(){gl_Position=vec4((aPos.x/uViewport.x)*2.0-1.0,1.0-(aPos.y/uViewport.y)*2.0,0.0,1.0);vCol=aCol;}\n\x00"
+	GLOverlay2DFS = "#version 330 core\nin vec4 vCol;out vec4 outColor;void main(){outColor=vCol;}\n\x00"
+	GLFontVS      = "#version 330 core\nlayout(location=0)in vec2 aPos;layout(location=1)in vec2 aUV;layout(location=2)in vec4 aCol;uniform vec2 uViewport;out vec2 vUV;out vec4 vCol;void main(){gl_Position=vec4((aPos.x/uViewport.x)*2.0-1.0,1.0-(aPos.y/uViewport.y)*2.0,0.0,1.0);vUV=aUV;vCol=aCol;}\n\x00"
+	GLFontFS      = "#version 330 core\nin vec2 vUV;in vec4 vCol;uniform sampler2D uAtlas;out vec4 outColor;void main(){float a=texture(uAtlas,vUV).r*vCol.a;if(a<0.01)discard;outColor=vec4(vCol.rgb,a);}\n\x00"
 
-	glBlitFS = "#version 330 core\n" +
-		"in vec2 vUV;\n" +
-		"uniform sampler2D uTex;\n" +
-		"out vec4 outColor;\n" +
-		"void main() {\n" +
-		"  outColor = texture(uTex, vec2(vUV.x, 1.0 - vUV.y));\n" +
-		"}\n\x00"
-
-	glOverlay2DVS = "#version 330 core\n" +
-		"layout(location=0) in vec2 aPos;\n" +
-		"layout(location=1) in vec4 aCol;\n" +
-		"uniform vec2 uViewport;\n" +
-		"out vec4 vCol;\n" +
-		"void main() {\n" +
-		"  float nx = (aPos.x / uViewport.x) * 2.0 - 1.0;\n" +
-		"  float ny = 1.0 - (aPos.y / uViewport.y) * 2.0;\n" +
-		"  gl_Position = vec4(nx, ny, 0.0, 1.0);\n" +
-		"  vCol = aCol;\n" +
-		"}\n\x00"
-
-	glOverlay2DFS = "#version 330 core\n" +
-		"in vec4 vCol;\n" +
-		"out vec4 outColor;\n" +
-		"void main() {\n" +
-		"  outColor = vCol;\n" +
-		"}\n\x00"
-
-	glFontVS = "#version 330 core\n" +
-		"layout(location=0) in vec2 aPos;\n" +
-		"layout(location=1) in vec2 aUV;\n" +
-		"layout(location=2) in vec4 aCol;\n" +
-		"uniform vec2 uViewport;\n" +
-		"out vec2 vUV;\n" +
-		"out vec4 vCol;\n" +
-		"void main() {\n" +
-		"  float nx = (aPos.x / uViewport.x) * 2.0 - 1.0;\n" +
-		"  float ny = 1.0 - (aPos.y / uViewport.y) * 2.0;\n" +
-		"  gl_Position = vec4(nx, ny, 0.0, 1.0);\n" +
-		"  vUV = aUV;\n" +
-		"  vCol = aCol;\n" +
-		"}\n\x00"
-
-	glFontFS = "#version 330 core\n" +
-		"in vec2 vUV;\n" +
-		"in vec4 vCol;\n" +
-		"uniform sampler2D uAtlas;\n" +
-		"out vec4 outColor;\n" +
-		"void main() {\n" +
-		"  float a = texture(uAtlas, vUV).r * vCol.a;\n" +
-		"  if (a < 0.01) discard;\n" +
-		"  outColor = vec4(vCol.rgb, a);\n" +
-		"}\n\x00"
+	glBlitVS      = GLBlitVS
+	glBlitFS      = GLBlitFS
+	glOverlay2DVS = GLOverlay2DVS
+	glOverlay2DFS = GLOverlay2DFS
+	glFontVS      = GLFontVS
+	glFontFS      = GLFontFS
 )
 
 const (

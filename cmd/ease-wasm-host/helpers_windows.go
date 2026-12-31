@@ -3,25 +3,14 @@
 package main
 
 import (
+	"ease-lang/internal/desktop"
 	"encoding/binary"
 	"math"
 )
 
-type overlayRun struct {
-	start int
-	end   int
-}
+type overlayRun = desktop.OverlayRun
 
-func appendAddRun(runs []overlayRun, start, end int) []overlayRun {
-	if end <= start {
-		return runs
-	}
-	if n := len(runs); n > 0 && runs[n-1].end == start {
-		runs[n-1].end = end
-		return runs
-	}
-	return append(runs, overlayRun{start: start, end: end})
-}
+var appendAddRun = desktop.AppendAddRun
 
 func readF32LE(b []byte, off int) float64 {
 	return float64(math.Float32frombits(binary.LittleEndian.Uint32(b[off : off+4])))

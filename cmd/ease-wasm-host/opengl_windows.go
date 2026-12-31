@@ -484,7 +484,7 @@ type glRenderer struct {
 	spriteVBO   uint32
 	spriteUView uintptr
 	spriteUTex  uintptr
-	spriteQuads []spriteQuad
+	spriteQuads []desktop.SpriteQuad
 	spriteBuf   []float32
 
 	fontProg     uint32
@@ -493,7 +493,7 @@ type glRenderer struct {
 	fontTexs     [3]uint32
 	fontUView    uintptr
 	fontUAtlas   uintptr
-	fontUVsArr   [3]map[rune]glyphUV
+	fontUVsArr   [3]map[rune]desktop.GlyphUV
 	fontVertsArr [3][]float32
 }
 
@@ -534,9 +534,9 @@ func newGLRenderer(hwnd uintptr, width, height int) *glRenderer {
 }
 
 func (g *glRenderer) initPipelines() bool {
-	g.blitProg = g.p.linkProgram(glBlitVS, glBlitFS)
-	g.ovProg = g.p.linkProgram(glOverlay2DVS, glOverlay2DFS)
-	g.fontProg = g.p.linkProgram(glFontVS, glFontFS)
+	g.blitProg = g.p.linkProgram(desktop.GLBlitVS, desktop.GLBlitFS)
+	g.ovProg = g.p.linkProgram(desktop.GLOverlay2DVS, desktop.GLOverlay2DFS)
+	g.fontProg = g.p.linkProgram(desktop.GLFontVS, desktop.GLFontFS)
 	g.spriteProg = g.p.linkProgram(glSpriteVS, glSpriteFS)
 	if g.blitProg == 0 || g.ovProg == 0 || g.fontProg == 0 || g.spriteProg == 0 {
 		return false
@@ -562,7 +562,7 @@ func (g *glRenderer) initPipelines() bool {
 	_, _, _ = syscall.SyscallN(g.p.glVertexAttribPointer, 1, 4, glFloat, 0, 24, 8)
 	g.ovUView = g.p.uniformLoc(g.ovProg, "uViewport")
 
-	g.ensureFontFamily(fontMono)
+	g.ensureFontFamily(desktop.FontMono)
 
 	_, _, _ = syscall.SyscallN(g.p.glGenVertexArrays, 1, uintptr(unsafe.Pointer(&g.fontVAO)))
 	_, _, _ = syscall.SyscallN(g.p.glGenBuffers, 1, uintptr(unsafe.Pointer(&g.fontVBO)))
@@ -595,13 +595,13 @@ func (g *glRenderer) initPipelines() bool {
 }
 
 func (g *glRenderer) ensureFontFamily(family uint8) {
-	if family > fontSerif {
-		family = fontMono
+	if family > desktop.FontSerif {
+		family = desktop.FontMono
 	}
 	if g.fontTexs[family] != 0 {
 		return
 	}
-	atlas, uvs := buildFontAtlasFamily(family)
+	atlas, uvs := desktop.BuildFontAtlasFamily(family)
 	g.fontUVsArr[family] = uvs
 	var tex uint32
 	_, _, _ = syscall.SyscallN(g.p.glGenTextures, 1, uintptr(unsafe.Pointer(&tex)))
@@ -611,7 +611,7 @@ func (g *glRenderer) ensureFontFamily(family uint8) {
 	_, _, _ = syscall.SyscallN(g.p.glTexParameteri, glTexture2D, glTextureMagFilter, glLinear)
 	_, _, _ = syscall.SyscallN(g.p.glTexParameteri, glTexture2D, glTextureWrapS, glClampToEdge)
 	_, _, _ = syscall.SyscallN(g.p.glTexParameteri, glTexture2D, glTextureWrapT, glClampToEdge)
-	_, _, _ = syscall.SyscallN(g.p.glTexImage2D, glTexture2D, 0, glR8, fontAtlasW, fontAtlasH, 0, glRed, glUnsignedByte, uintptr(unsafe.Pointer(&atlas[0])))
+	_, _, _ = syscall.SyscallN(g.p.glTexImage2D, glTexture2D, 0, glR8, desktop.FontAtlasW, desktop.FontAtlasH, 0, glRed, glUnsignedByte, uintptr(unsafe.Pointer(&atlas[0])))
 	g.fontTexs[family] = tex
 }
 
@@ -660,7 +660,7 @@ func (g *glRenderer) BlitGrid(raw []byte, srcW, srcH int) {
 		g.blitH = srcH
 		_, _, _ = syscall.SyscallN(g.p.glTexImage2D, glTexture2D, 0, glRGBA8, uintptr(srcW), uintptr(srcH), 0, glRGBA, glUnsignedByte, 0)
 	}
-	unpackBlitRGBA(raw, g.blitRGBA, total)
+	desktop.UnpackBlitRGBA(raw, g.blitRGBA, total)
 	_, _, _ = syscall.SyscallN(g.p.glViewport, 0, 0, uintptr(g.width), uintptr(g.height))
 	_, _, _ = syscall.SyscallN(g.p.glDisable, glDepthTest)
 	_, _, _ = syscall.SyscallN(g.p.glDisable, glCullFace)
@@ -679,7 +679,7 @@ func (g *glRenderer) UploadTexture(raw []byte, w, h int) uint32 {
 	}
 	total := w * h
 	rgba := make([]byte, total*4)
-	unpackBlitRGBA(raw, rgba, total)
+	desktop.UnpackBlitRGBA(raw, rgba, total)
 	return g.UploadTextureRGBA(rgba, w, h)
 }
 
@@ -730,8 +730,8 @@ func (g *glRenderer) enqueueShapeOp(buf []byte, off int, readStr func(ptr, lengt
 		x, y, sz, stroke := readF64LE(buf, off), readF64LE(buf, off+8), readF64LE(buf, off+16), readF64LE(buf, off+24)
 		filled := buf[off+32] != 0
 		alpha, add := readShapeBlend(buf, off+41)
-		col := applyAlpha(resolveColor(readStr(readU32LE(buf, off+33), readU32LE(buf, off+37))), alpha)
-		g.ovVerts = appendOverlayCircle(g.ovVerts, float32(x), float32(y), float32(sz), filled, float32(stroke), col)
+		col := desktop.ApplyAlpha(resolveColor(readStr(readU32LE(buf, off+33), readU32LE(buf, off+37))), alpha)
+		g.ovVerts = desktop.AppendOverlayCircle(g.ovVerts, float32(x), float32(y), float32(sz), filled, float32(stroke), col)
 		if add {
 			g.ovAddRuns = appendAddRun(g.ovAddRuns, startV, len(g.ovVerts)/6)
 		}
@@ -743,16 +743,8 @@ func (g *glRenderer) enqueueShapeOp(buf []byte, off int, readStr func(ptr, lengt
 		x, y, w, h, stroke := readF64LE(buf, off), readF64LE(buf, off+8), readF64LE(buf, off+16), readF64LE(buf, off+24), readF64LE(buf, off+32)
 		filled := buf[off+40] != 0
 		alpha, add := readShapeBlend(buf, off+49)
-		col := applyAlpha(resolveColor(readStr(readU32LE(buf, off+41), readU32LE(buf, off+45))), alpha)
-		if filled {
-			g.ovVerts = appendOverlayQuad(g.ovVerts, float32(x), float32(y), float32(w), float32(h), col)
-		} else {
-			fx, fy, fw, fh, fs := float32(x), float32(y), float32(w), float32(h), float32(stroke)
-			g.ovVerts = appendOverlayLine(g.ovVerts, fx, fy, fx+fw, fy, fs, col)
-			g.ovVerts = appendOverlayLine(g.ovVerts, fx+fw, fy, fx+fw, fy+fh, fs, col)
-			g.ovVerts = appendOverlayLine(g.ovVerts, fx+fw, fy+fh, fx, fy+fh, fs, col)
-			g.ovVerts = appendOverlayLine(g.ovVerts, fx, fy+fh, fx, fy, fs, col)
-		}
+		col := desktop.ApplyAlpha(resolveColor(readStr(readU32LE(buf, off+41), readU32LE(buf, off+45))), alpha)
+		g.ovVerts = desktop.AppendOverlayBox(g.ovVerts, float32(x), float32(y), float32(w), float32(h), filled, float32(stroke), col)
 		if add {
 			g.ovAddRuns = appendAddRun(g.ovAddRuns, startV, len(g.ovVerts)/6)
 		}
@@ -763,8 +755,8 @@ func (g *glRenderer) enqueueShapeOp(buf []byte, off int, readStr func(ptr, lengt
 		}
 		x1, y1, x2, y2, w := readF64LE(buf, off), readF64LE(buf, off+8), readF64LE(buf, off+16), readF64LE(buf, off+24), readF64LE(buf, off+32)
 		alpha, add := readShapeBlend(buf, off+48)
-		col := applyAlpha(resolveColor(readStr(readU32LE(buf, off+40), readU32LE(buf, off+44))), alpha)
-		g.ovVerts = appendOverlayLine(g.ovVerts, float32(x1), float32(y1), float32(x2), float32(y2), float32(w), col)
+		col := desktop.ApplyAlpha(resolveColor(readStr(readU32LE(buf, off+40), readU32LE(buf, off+44))), alpha)
+		g.ovVerts = desktop.AppendOverlayLine(g.ovVerts, float32(x1), float32(y1), float32(x2), float32(y2), float32(w), col)
 		if add {
 			g.ovAddRuns = appendAddRun(g.ovAddRuns, startV, len(g.ovVerts)/6)
 		}
@@ -779,15 +771,8 @@ func (g *glRenderer) enqueueShapeOp(buf []byte, off int, readStr func(ptr, lengt
 		stroke := readF64LE(buf, off+48)
 		filled := buf[off+56] != 0
 		alpha, add := readShapeBlend(buf, off+65)
-		col := applyAlpha(resolveColor(readStr(readU32LE(buf, off+57), readU32LE(buf, off+61))), alpha)
-		if filled {
-			g.ovVerts = appendOverlayTri(g.ovVerts, float32(x1), float32(y1), float32(x2), float32(y2), float32(x3), float32(y3), col)
-		} else {
-			fs := float32(stroke)
-			g.ovVerts = appendOverlayLine(g.ovVerts, float32(x1), float32(y1), float32(x2), float32(y2), fs, col)
-			g.ovVerts = appendOverlayLine(g.ovVerts, float32(x2), float32(y2), float32(x3), float32(y3), fs, col)
-			g.ovVerts = appendOverlayLine(g.ovVerts, float32(x3), float32(y3), float32(x1), float32(y1), fs, col)
-		}
+		col := desktop.ApplyAlpha(resolveColor(readStr(readU32LE(buf, off+57), readU32LE(buf, off+61))), alpha)
+		g.ovVerts = desktop.AppendOverlayTriangle(g.ovVerts, float32(x1), float32(y1), float32(x2), float32(y2), float32(x3), float32(y3), filled, float32(stroke), col)
 		if add {
 			g.ovAddRuns = appendAddRun(g.ovAddRuns, startV, len(g.ovVerts)/6)
 		}
@@ -800,26 +785,26 @@ func (g *glRenderer) enqueueShapeOp(buf []byte, off int, readStr func(ptr, lengt
 		text := readStr(readU32LE(buf, off+24), readU32LE(buf, off+28))
 		col := resolveColor(readStr(readU32LE(buf, off+32), readU32LE(buf, off+36)))
 		font := buf[off+40]
-		if font > fontSerif {
-			font = fontMono
+		if font > desktop.FontSerif {
+			font = desktop.FontMono
 		}
 		g.ensureFontFamily(font)
-		g.fontVertsArr[font] = appendFontLabel(g.fontVertsArr[font], g.fontUVsArr[font], x, y, sz, text, col)
+		g.fontVertsArr[font] = desktop.AppendFontLabel(g.fontVertsArr[font], g.fontUVsArr[font], x, y, sz, text, col)
 		return off + 41
 	case 6: // sprite: 4xf32 + u32 + 2xu16 + f32 + u8 = 29 bytes
 		if off+29 > len(buf) {
 			return len(buf)
 		}
-		g.spriteQuads = append(g.spriteQuads, spriteQuad{
-			x:       float32(readF32LE(buf, off)),
-			y:       float32(readF32LE(buf, off+4)),
-			w:       float32(readF32LE(buf, off+8)),
-			h:       float32(readF32LE(buf, off+12)),
-			texture: readU32LE(buf, off+16),
-			frame:   uint16(buf[off+20]) | uint16(buf[off+21])<<8,
-			frames:  uint16(buf[off+22]) | uint16(buf[off+23])<<8,
-			alpha:   float32(readF32LE(buf, off+24)),
-			add:     buf[off+28] == 1,
+		g.spriteQuads = append(g.spriteQuads, desktop.SpriteQuad{
+			X:       float32(readF32LE(buf, off)),
+			Y:       float32(readF32LE(buf, off+4)),
+			Width:   float32(readF32LE(buf, off+8)),
+			Height:  float32(readF32LE(buf, off+12)),
+			Texture: readU32LE(buf, off+16),
+			Frame:   uint16(buf[off+20]) | uint16(buf[off+21])<<8,
+			Frames:  uint16(buf[off+22]) | uint16(buf[off+23])<<8,
+			Alpha:   float32(readF32LE(buf, off+24)),
+			Add:     buf[off+28] == 1,
 		})
 		return off + 29
 	case 7: // polygon
@@ -827,19 +812,7 @@ func (g *glRenderer) enqueueShapeOp(buf []byte, off int, readStr func(ptr, lengt
 		if !ok {
 			return len(buf)
 		}
-		if filled && len(pts) >= 3 {
-			poly, tris := desktop.TriangulatePolygon2D(pts)
-			for _, t := range tris {
-				a, b, c := poly[t[0]], poly[t[1]], poly[t[2]]
-				g.ovVerts = appendOverlayTri(g.ovVerts, float32(a.X), float32(a.Y), float32(b.X), float32(b.Y), float32(c.X), float32(c.Y), col)
-			}
-		} else if !filled && len(pts) >= 2 {
-			fs := float32(stroke)
-			for i := range pts {
-				a, b := pts[i], pts[(i+1)%len(pts)]
-				g.ovVerts = appendOverlayLine(g.ovVerts, float32(a.X), float32(a.Y), float32(b.X), float32(b.Y), fs, col)
-			}
-		}
+		g.ovVerts = desktop.AppendOverlayPolygon(g.ovVerts, pts, filled, float32(stroke), col)
 		if add {
 			g.ovAddRuns = appendAddRun(g.ovAddRuns, startV, len(g.ovVerts)/6)
 		}
@@ -867,8 +840,8 @@ func (g *glRenderer) drawOverlaySpans(ovVertCount int) {
 	_, _, _ = syscall.SyscallN(g.p.glBufferData, glArrayBuffer, uintptr(len(g.ovVerts)*4), uintptr(unsafe.Pointer(&g.ovVerts[0])), glStreamDraw)
 	cursor := 0
 	for _, run := range g.ovAddRuns {
-		s := max(cursor, min(run.start, ovVertCount))
-		e := max(s, min(run.end, ovVertCount))
+		s := max(cursor, min(run.Start, ovVertCount))
+		e := max(s, min(run.End, ovVertCount))
 		if s > cursor {
 			_, _, _ = syscall.SyscallN(g.p.glBlendFunc, glSrcAlpha, glOneMinusSrcAlpha)
 			_, _, _ = syscall.SyscallN(g.p.glDrawArrays, glTriangles, uintptr(cursor), uintptr(s-cursor))
@@ -887,53 +860,9 @@ func (g *glRenderer) drawOverlaySpans(ovVertCount int) {
 }
 
 const (
-	glSpriteVS = "#version 330 core\n" +
-		"layout(location=0) in vec2 aPos;\n" +
-		"layout(location=1) in vec2 aUV;\n" +
-		"layout(location=2) in vec4 aCol;\n" +
-		"uniform vec2 uViewport;\n" +
-		"out vec2 vUV;\n" +
-		"out vec4 vCol;\n" +
-		"void main() {\n" +
-		"  float nx = (aPos.x / uViewport.x) * 2.0 - 1.0;\n" +
-		"  float ny = 1.0 - (aPos.y / uViewport.y) * 2.0;\n" +
-		"  gl_Position = vec4(nx, ny, 0.0, 1.0);\n" +
-		"  vUV = aUV;\n" +
-		"  vCol = aCol;\n" +
-		"}\n\x00"
-
-	glSpriteFS = "#version 330 core\n" +
-		"in vec2 vUV;\n" +
-		"in vec4 vCol;\n" +
-		"uniform sampler2D uTex;\n" +
-		"out vec4 outColor;\n" +
-		"void main() {\n" +
-		"  outColor = texture(uTex, vUV) * vCol;\n" +
-		"}\n\x00"
+	glSpriteVS = desktop.GLFontVS
+	glSpriteFS = "#version 330 core\nin vec2 vUV;in vec4 vCol;uniform sampler2D uTex;out vec4 outColor;void main(){outColor=texture(uTex,vUV)*vCol;}\n\x00"
 )
-
-func appendSpriteQuad(dst []float32, sp spriteQuad) []float32 {
-	if sp.w <= 0 || sp.h <= 0 {
-		return dst
-	}
-	a := sp.alpha
-	if !(a > 0) {
-		a = 0
-	} else if a > 1 {
-		a = 1
-	}
-	u0, u1 := spriteUVSlice(sp.frame, sp.frames)
-	x0, y0 := sp.x, sp.y
-	x1, y1 := sp.x+sp.w, sp.y+sp.h
-	return append(dst,
-		x0, y0, u0, 0, 1, 1, 1, a,
-		x1, y0, u1, 0, 1, 1, 1, a,
-		x1, y1, u1, 1, 1, 1, 1, a,
-		x0, y0, u0, 0, 1, 1, 1, a,
-		x1, y1, u1, 1, 1, 1, 1, a,
-		x0, y1, u0, 1, 1, 1, 1, a,
-	)
-}
 
 func (g *glRenderer) drawSprites() {
 	if len(g.spriteQuads) == 0 || g.spriteProg == 0 || len(g.userTex) == 0 {
@@ -949,15 +878,15 @@ func (g *glRenderer) drawSprites() {
 	_, _, _ = syscall.SyscallN(g.p.glBindVertexArray, uintptr(g.spriteVAO))
 	_, _, _ = syscall.SyscallN(g.p.glBindBuffer, glArrayBuffer, uintptr(g.spriteVBO))
 	for _, sp := range g.spriteQuads {
-		tex := g.userTex[sp.texture]
+		tex := g.userTex[sp.Texture]
 		if tex == 0 {
 			continue
 		}
-		g.spriteBuf = appendSpriteQuad(g.spriteBuf[:0], sp)
+		g.spriteBuf = desktop.AppendSpriteQuad(g.spriteBuf[:0], sp)
 		if len(g.spriteBuf) == 0 {
 			continue
 		}
-		if sp.add {
+		if sp.Add {
 			_, _, _ = syscall.SyscallN(g.p.glBlendFunc, glSrcAlpha, glOne)
 		} else {
 			_, _, _ = syscall.SyscallN(g.p.glBlendFunc, glSrcAlpha, glOneMinusSrcAlpha)
