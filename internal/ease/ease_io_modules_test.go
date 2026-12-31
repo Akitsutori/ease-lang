@@ -1681,3 +1681,27 @@ start
 		t.Fatalf("expected error for negative system:sleep")
 	}
 }
+
+func TestUnknownModuleHintStdlibVsFile(t *testing.T) {
+	t.Setenv("EASE_STD", "")
+	_, stdErr := EvalProgram("to f\n  s = text:recover (sequence 65) \"utf-8\" \"?\"\n  say s\nend\n", &bytes.Buffer{})
+	if stdErr == nil {
+		t.Fatal("expected error when calling text:recover without import text")
+	}
+	msg := stdErr.Error()
+	if !strings.Contains(msg, "Add 'import text' at the top of the file.") {
+		t.Fatalf("expected stdlib import hint, got:\n%s", msg)
+	}
+	if strings.Contains(msg, "./text.ease") {
+		t.Fatalf("did not expect ./text.ease hint for stdlib module, got:\n%s", msg)
+	}
+
+	_, fileErr := EvalProgram("to f\n  x = foo:bar 1\n  say x\nend\n", &bytes.Buffer{})
+	if fileErr == nil {
+		t.Fatal("expected error when calling foo:bar without import")
+	}
+	fmsg := fileErr.Error()
+	if !strings.Contains(fmsg, `import "./foo.ease" as foo`) {
+		t.Fatalf("expected file import hint for foo, got:\n%s", fmsg)
+	}
+}

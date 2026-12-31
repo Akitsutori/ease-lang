@@ -132,7 +132,7 @@ func (v *typeValidator) resolveGivenDomainTypeState(g GivenBinding) (varTypeStat
 				ex.Col,
 				v.source,
 				fmt.Sprintf("Unknown module %q in 'given' domain %q", id.Name, id.Name+"."+ex.Field),
-				"Import the module first or use a local 'def' type.",
+				unknownModuleHint(id.Name),
 			)
 		}
 		_ = mod

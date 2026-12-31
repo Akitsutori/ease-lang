@@ -135,7 +135,7 @@ func (v *typeValidator) checkModuleCall(ex *CallExpr) error {
 			ex.Col,
 			v.source,
 			fmt.Sprintf("Unknown module %q", ex.Module),
-			"Import the file module with 'import \"./file.ease\" as <alias>' first.",
+			unknownModuleHint(ex.Module),
 		)
 	}
 	if mod.funcs[ex.Callee] == nil {

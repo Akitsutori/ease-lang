@@ -93,6 +93,18 @@ func ListStdModules() []string {
 	return listStdModulesFrom(dir, active)
 }
 
+// IsStdModule reports whether name is an available standard library module.
+func IsStdModule(name string) bool {
+	return slices.Contains(ListStdModules(), name)
+}
+
+func unknownModuleHint(name string) string {
+	if IsStdModule(name) {
+		return fmt.Sprintf("Add 'import %s' at the top of the file.", name)
+	}
+	return fmt.Sprintf("Import the module first, e.g.: import \"./%s.ease\" as %s", name, name)
+}
+
 // ListStdModulesStrict returns all available standard module names and fails if EASE_STD is explicitly set to an invalid path.
 func ListStdModulesStrict() ([]string, error) {
 	dir, active, err := validateStdOverrideDir()

@@ -478,7 +478,7 @@ func (p *Parser) parseModuleCallPostfix(id *IdentExpr) (Expr, error) {
 			id.Col,
 			p.source,
 			fmt.Sprintf("Unknown module %q", id.Name),
-			fmt.Sprintf("Import the module first, e.g.: import \"./%s.ease\" as %s", id.Name, id.Name),
+			unknownModuleHint(id.Name),
 		)
 	}
 	if !p.check(TOK_IDENT) {
