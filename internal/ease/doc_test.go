@@ -132,10 +132,58 @@ func TestLoadModuleDocRequiredMatchesTypecheckerForAllStdModules(t *testing.T) {
 		if docErr != nil {
 			t.Fatalf("LoadModuleDoc(%s): %v", name, docErr)
 		}
-		if len(mod.Records) != len(prog.Defs) {
-			t.Fatalf("%s: record count mismatch doc=%d ast=%d", name, len(mod.Records), len(prog.Defs))
+		var nonImportedUnions []*UnionDecl
+		for _, u := range prog.Unions {
+			if !u.Imported {
+				nonImportedUnions = append(nonImportedUnions, u)
+			}
 		}
-		for i, d := range prog.Defs {
+		var nonImportedDefs []*DefDecl
+		for _, d := range prog.Defs {
+			if !d.Imported {
+				nonImportedDefs = append(nonImportedDefs, d)
+			}
+		}
+		var topLevelConsts []*ConstDeclStmt
+		for _, st := range prog.Body {
+			if cs, ok := st.(*ConstDeclStmt); ok {
+				topLevelConsts = append(topLevelConsts, cs)
+			}
+		}
+		if len(mod.Functions) != len(prog.Functions) {
+			t.Fatalf("%s: function count mismatch doc=%d ast=%d", name, len(mod.Functions), len(prog.Functions))
+		}
+		if len(mod.Unions) != len(nonImportedUnions) {
+			t.Fatalf("%s: union count mismatch doc=%d ast=%d", name, len(mod.Unions), len(nonImportedUnions))
+		}
+		if len(mod.Records) != len(nonImportedDefs) {
+			t.Fatalf("%s: record count mismatch doc=%d ast=%d", name, len(mod.Records), len(nonImportedDefs))
+		}
+		if len(mod.Consts) != len(topLevelConsts) {
+			t.Fatalf("%s: const count mismatch doc=%d ast=%d", name, len(mod.Consts), len(topLevelConsts))
+		}
+		renderedMod := RenderDocModule(mod)
+		for _, fn := range prog.Functions {
+			if !strings.Contains(renderedMod, fn.Name) {
+				t.Errorf("%s: rendered doc missing function %q", name, fn.Name)
+			}
+		}
+		for _, u := range nonImportedUnions {
+			if !strings.Contains(renderedMod, u.Name) {
+				t.Errorf("%s: rendered doc missing union %q", name, u.Name)
+			}
+		}
+		for _, d := range nonImportedDefs {
+			if !strings.Contains(renderedMod, d.Name) {
+				t.Errorf("%s: rendered doc missing record %q", name, d.Name)
+			}
+		}
+		for _, cs := range topLevelConsts {
+			if !strings.Contains(renderedMod, cs.Name) {
+				t.Errorf("%s: rendered doc missing const %q", name, cs.Name)
+			}
+		}
+		for i, d := range nonImportedDefs {
 			for j, f := range d.Fields {
 				if mod.Records[i].Fields[j].Required != f.Required {
 					t.Errorf("%s.%s.%s: doc Required=%v != typechecker Required=%v", name, d.Name, f.Name, mod.Records[i].Fields[j].Required, f.Required)

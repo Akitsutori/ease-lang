@@ -168,6 +168,7 @@ Reserved names (pick distinct var/param/`to` names): built-ins below + `map, get
 Built-ins: `say`, `ask "<prompt>"`, `type x` (`"number"`, `"Rec"`), `fields rec`, `abs`, `floor`, `round`, `min a b`, `max a b`, `size` (text: chars), `count`, `range low high` (inclusive), `append`, `concat`, `include`, `exclude`, `merge`, `insert`, `update`, `upsert`, `keys`, `slice s 2 4` (text too; inclusive), `split s sep`, `join xs sep`, `trim`, `upper`, `lower`, `replace`, `contains`, `sum`, `avg`, `sort`.
 
 Modules (`<mod>:<fn>`, `<mod>.<Type>`; build records with `with`):
+`math`: `pi`, `tau`, `sin x`, `cos x`, `tan x`, `atan2 y x`, `sqrt x`, `pow b e`, `exp x`, `log x`, `clamp v lo hi`, `lerp a b t`, `noise x y` (`[0, 1]`).
 `random`: `roll low high`, `pick seq`, `shuffle seq`.
 `text`: `encoding_kind`, `detect bytes`, `decode bytes enc`, `recover bytes enc marker`, `extract src "{Tag4}"` (pass pattern as text).
 `network`: `http_request` (`method`, `path`, `body`, `headers`), `http_response` (`status`, `headers`, `body`, `error`), `network` (`url`, `timeout`, `encoding`, `headers`; lowercase keys), `request client req`->`http_response`, `serve_http port inbox`->port (`as number` to return), `fetch client path`, `send client path body`, `reply_text`/`reply_html req status body`, `reply_json req status bound_map`, `serve_tcp port inbox` (inbox of `network.tcp_client`: `id`, `remote`, `lines` = inbox of text; `close c.lines` hangs up), `tcp_send conn data`.

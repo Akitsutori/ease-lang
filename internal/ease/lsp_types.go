@@ -479,7 +479,7 @@ func lspInferBuiltinCallType(ex *CallExpr, sc *lspScopeInfo) string {
 		return "sequence<text>"
 	case "sys_env":
 		return "map<text,text>"
-	case "size", "count", "sum", "avg", "abs", "floor", "round", "min", "max":
+	case "size", "count", "sum", "avg", "abs", "floor", "round", "min", "max", "math_sin", "math_cos", "math_tan", "math_atan2", "math_sqrt", "math_pow", "math_exp", "math_log", "math_noise":
 		return "number"
 	case "range":
 		return "sequence<number>"

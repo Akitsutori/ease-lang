@@ -145,6 +145,11 @@ type wasmRuntime struct {
 	fnMatchDomainPattern uint32
 	fnRenderWorld        uint32
 	fnCamTrig            uint32
+	fnMathAtan2          uint32
+	fnMathExp            uint32
+	fnMathLog            uint32
+	fnMathPow            uint32
+	fnMathNoise          uint32
 }
 
 func newWasmRuntime(mod *wasmModule, allowHostCLI bool) *wasmRuntime {
@@ -289,6 +294,11 @@ func newWasmRuntime(mod *wasmModule, allowHostCLI bool) *wasmRuntime {
 	rt.fnMatchDomainPattern = mod.reserveFunc([]byte{wasmI64, wasmI32}, []byte{wasmI32})
 	rt.fnRenderWorld = mod.reserveFunc([]byte{wasmI32}, nil)
 	rt.fnCamTrig = mod.reserveFunc([]byte{wasmF64, wasmI32}, []byte{wasmF64})
+	rt.fnMathAtan2 = mod.reserveFunc([]byte{wasmF64, wasmF64}, []byte{wasmF64})
+	rt.fnMathExp = mod.reserveFunc([]byte{wasmF64}, []byte{wasmF64})
+	rt.fnMathLog = mod.reserveFunc([]byte{wasmF64}, []byte{wasmF64})
+	rt.fnMathPow = mod.reserveFunc([]byte{wasmF64, wasmF64}, []byte{wasmF64})
+	rt.fnMathNoise = mod.reserveFunc([]byte{wasmF64, wasmF64}, []byte{wasmF64})
 
 	// Export ease_alloc, ease_list_new, and memory
 	mod.addExport("memory", wasmKindMem, 0)
@@ -400,6 +410,11 @@ func (rt *wasmRuntime) emitAllBodies() {
 	rt.emitSetOps()
 	rt.emitMatchOps()
 	rt.emitCamTrig()
+	rt.emitMathAtan2()
+	rt.emitMathExp()
+	rt.emitMathLog()
+	rt.emitMathPow()
+	rt.emitMathNoise()
 }
 
 func (rt *wasmRuntime) emitAlloc() {

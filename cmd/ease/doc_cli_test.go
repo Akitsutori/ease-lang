@@ -17,7 +17,7 @@ func TestCLIDocCommands(t *testing.T) {
 	if code := cmdDocWithWriters(nil, &out, &errOut); code != 0 {
 		t.Fatalf("ease doc failed code=%d stderr=%q", code, errOut.String())
 	}
-	for _, mod := range []string{"network", "random", "screen", "synth", "system", "testing", "text"} {
+	for _, mod := range []string{"math", "network", "random", "screen", "synth", "system", "testing", "text"} {
 		if !strings.Contains(out.String(), mod) {
 			t.Fatalf("expected %q in ease doc output:\n%s", mod, out.String())
 		}

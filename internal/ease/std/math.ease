@@ -1,0 +1,62 @@
+# Pure mathematical functions, constants, and deterministic 2D value noise.
+
+# Ratio of a circle's circumference to its diameter.
+def pi = 3.141592653589793
+
+# Full turn constant equal to 2 * pi.
+def tau = 6.283185307179586
+
+# Return the sine of angle x (in radians).
+to sin x returns number
+    -> math_sin x
+end
+
+# Return the cosine of angle x (in radians).
+to cos x returns number
+    -> math_cos x
+end
+
+# Return the tangent of angle x (in radians).
+to tan x returns number
+    -> math_tan x
+end
+
+# Return the angle in radians between the positive x-axis and (x, y).
+to atan2 y x returns number
+    -> math_atan2 y x
+end
+
+# Return the square root of x.
+to sqrt x returns number
+    -> math_sqrt x
+end
+
+# Return base raised to the power exponent.
+to pow base exponent returns number
+    -> math_pow base exponent
+end
+
+# Return e raised to the power x.
+to exp x returns number
+    -> math_exp x
+end
+
+# Return the natural logarithm of x.
+to log x returns number
+    -> math_log x
+end
+
+# Clamp v to the inclusive range [lo, hi].
+to clamp v lo hi returns number
+    -> max lo (min hi v)
+end
+
+# Linearly interpolate between a and b by factor t.
+to lerp a b t returns number
+    -> a + (b - a) * t
+end
+
+# Return deterministic 2D value noise in [0, 1] for coordinates x and y.
+to noise x y returns number
+    -> math_noise x y
+end

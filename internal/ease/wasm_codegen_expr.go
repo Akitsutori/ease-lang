@@ -212,6 +212,14 @@ func (wc *wasmCompiler) emitModuleField(c *wasmCodeBuf, modName, field string) (
 	if lay := wc.records[qual]; lay != nil {
 		return true, wc.emitDefaultRecord(c, lay)
 	}
+	if modProg := wc.modules[modName]; modProg != nil {
+		for _, st := range modProg.Body {
+			if cs, ok := st.(*ConstDeclStmt); ok && cs.Name == field {
+				ct := wc.inferExprTypeWithEnv(cs.Value, nil, modName)
+				return true, wc.emitExpr(c, cs.Value, ct)
+			}
+		}
+	}
 	return false, nil
 }
 

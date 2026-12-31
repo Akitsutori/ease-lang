@@ -106,6 +106,10 @@ func (ev *Evaluator) callBuiltin(name string, args []Value, line, col int) (Valu
 		v, err = ev.builtinSort(args, line, col)
 	case "abs", "floor", "round":
 		v, err = ev.builtinMath1(name, args, line, col)
+	case "math_sin", "math_cos", "math_tan", "math_sqrt", "math_exp", "math_log":
+		v, err = ev.builtinStdMath1(name, args, line, col)
+	case "math_atan2", "math_pow", "math_noise":
+		v, err = ev.builtinStdMath2(name, args, line, col)
 	case "min", "max":
 		v, err = ev.builtinMinMax(name, args, line, col)
 	case "fields":
@@ -322,6 +326,74 @@ func (ev *Evaluator) builtinMath1(name string, args []Value, line, col int) (Val
 		return math.Floor(n), nil
 	default:
 		return math.Round(n), nil
+	}
+}
+
+func mathNoiseHash(ix, iy int32) float64 {
+	h := uint32(ix)*374761393 + uint32(iy)*668265263
+	h = (h ^ (h >> 13)) * 1274126177
+	h = h ^ (h >> 16)
+	return float64(h&0x00ffffff) / float64(0x00ffffff)
+}
+
+func mathValueNoise2D(x, y float64) float64 {
+	fx := math.Floor(x)
+	fy := math.Floor(y)
+	ix := int32(fx)
+	iy := int32(fy)
+	tx := x - fx
+	ty := y - fy
+	u := tx * tx * (3.0 - 2.0*tx)
+	v := ty * ty * (3.0 - 2.0*ty)
+	n00 := mathNoiseHash(ix, iy)
+	n10 := mathNoiseHash(ix+1, iy)
+	n01 := mathNoiseHash(ix, iy+1)
+	n11 := mathNoiseHash(ix+1, iy+1)
+	nx0 := n00 + (n10-n00)*u
+	nx1 := n01 + (n11-n01)*u
+	return nx0 + (nx1-nx0)*v
+}
+
+func (ev *Evaluator) builtinStdMath1(name string, args []Value, line, col int) (Value, error) {
+	if len(args) != 1 {
+		return nil, newError("RuntimeError", line, col, ev.source, name+" takes 1 argument", "")
+	}
+	n, ok := args[0].(float64)
+	if !ok {
+		return nil, newError("TypeError", line, col, ev.source, fmt.Sprintf("%s requires a number, got %s", name, TypeName(args[0])), "")
+	}
+	switch name {
+	case "math_sin":
+		return math.Sin(n), nil
+	case "math_cos":
+		return math.Cos(n), nil
+	case "math_tan":
+		return math.Tan(n), nil
+	case "math_sqrt":
+		return math.Sqrt(n), nil
+	case "math_exp":
+		return math.Exp(n), nil
+	default:
+		return math.Log(n), nil
+	}
+}
+
+func (ev *Evaluator) builtinStdMath2(name string, args []Value, line, col int) (Value, error) {
+	if len(args) != 2 {
+		return nil, newError("RuntimeError", line, col, ev.source, name+" takes 2 arguments", "")
+	}
+	a, ok1 := args[0].(float64)
+	b, ok2 := args[1].(float64)
+	if !ok1 || !ok2 {
+		return nil, newError("TypeError", line, col, ev.source, fmt.Sprintf("%s requires numbers", name), "")
+	}
+	switch name {
+	case "math_atan2":
+		return math.Atan2(a, b), nil
+	case "math_pow":
+		return math.Pow(a, b), nil
+	default:
+		return mathValueNoise2D(a, b), nil
 	}
 }
 

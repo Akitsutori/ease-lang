@@ -46,6 +46,19 @@ func (wc *wasmCompiler) inferIdentTypeWithEnv(ex *IdentExpr, env map[string]wasm
 	return wasmTypeInfo{kind: wkVoid}
 }
 
+func (wc *wasmCompiler) inferModuleConstType(modName, field string) (wasmTypeInfo, bool) {
+	modProg := wc.modules[modName]
+	if modProg == nil {
+		return wasmTypeInfo{}, false
+	}
+	for _, st := range modProg.Body {
+		if cs, ok := st.(*ConstDeclStmt); ok && cs.Name == field {
+			return wc.inferExprTypeWithEnv(cs.Value, nil, modName), true
+		}
+	}
+	return wasmTypeInfo{}, false
+}
+
 func (wc *wasmCompiler) inferFieldTypeWithEnv(ex *FieldExpr, env map[string]wasmTypeInfo, modPrefix string) wasmTypeInfo {
 	if id, ok := ex.Target.(*IdentExpr); ok {
 		if id.Name == "it" {
@@ -73,6 +86,9 @@ func (wc *wasmCompiler) inferFieldTypeWithEnv(ex *FieldExpr, env map[string]wasm
 			}
 			if wc.unions[qual] != nil {
 				return wasmTypeInfo{kind: wkUnion, name: qual}
+			}
+			if ct, ok := wc.inferModuleConstType(id.Name, ex.Field); ok {
+				return ct
 			}
 		}
 	}
@@ -412,7 +428,7 @@ func (wc *wasmCompiler) inferBuiltinCallTypeWithEnv(ex *CallExpr, env map[string
 			}
 			return wasmTypeInfo{kind: wkList, elemKind: wkText}
 		}
-	case "size", "count", "sum", "avg", "abs", "floor", "round", "min", "max":
+	case "size", "count", "sum", "avg", "abs", "floor", "round", "min", "max", "math_sin", "math_cos", "math_tan", "math_atan2", "math_sqrt", "math_pow", "math_exp", "math_log", "math_noise":
 		return wasmTypeInfo{kind: wkNum}
 	case "contains":
 		return wasmTypeInfo{kind: wkCond}

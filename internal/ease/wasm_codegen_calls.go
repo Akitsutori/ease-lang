@@ -536,6 +536,8 @@ func (wc *wasmCompiler) emitBuiltinCall(c *wasmCodeBuf, ex *CallExpr) (bool, err
 	switch ex.Callee {
 	case "abs", "floor", "round", "min", "max":
 		return true, wc.emitMathBuiltinCall(c, ex)
+	case "math_sin", "math_cos", "math_tan", "math_atan2", "math_sqrt", "math_pow", "math_exp", "math_log", "math_noise":
+		return true, wc.emitStdMathCall(c, ex)
 	case "trim", "upper", "lower", "slice", "split", "join", "replace":
 		return true, wc.emitTextBuiltinCall(c, ex)
 	case "text_detect":
@@ -695,6 +697,75 @@ func (wc *wasmCompiler) emitMathBuiltinCall(c *wasmCodeBuf, ex *CallExpr) error 
 		c.op(opF64Floor)
 	case "round":
 		c.op(opF64Nearest)
+	}
+	return nil
+}
+
+func (wc *wasmCompiler) emitStdMathCall(c *wasmCodeBuf, ex *CallExpr) error {
+	switch ex.Callee {
+	case "math_sin":
+		if err := wc.emitExpr(c, ex.Args[0], wasmTypeInfo{kind: wkNum}); err != nil {
+			return err
+		}
+		c.i32Const(0)
+		c.call(wc.rt.fnCamTrig)
+	case "math_cos":
+		if err := wc.emitExpr(c, ex.Args[0], wasmTypeInfo{kind: wkNum}); err != nil {
+			return err
+		}
+		c.i32Const(1)
+		c.call(wc.rt.fnCamTrig)
+	case "math_tan":
+		argL := wc.allocLocal(wasmF64)
+		if err := wc.emitExpr(c, ex.Args[0], wasmTypeInfo{kind: wkNum}); err != nil {
+			return err
+		}
+		c.localTee(argL)
+		c.i32Const(0)
+		c.call(wc.rt.fnCamTrig)
+		c.localGet(argL)
+		c.i32Const(1)
+		c.call(wc.rt.fnCamTrig)
+		c.op(opF64Div)
+	case "math_sqrt":
+		if err := wc.emitExpr(c, ex.Args[0], wasmTypeInfo{kind: wkNum}); err != nil {
+			return err
+		}
+		c.op(opF64Sqrt)
+	case "math_exp":
+		if err := wc.emitExpr(c, ex.Args[0], wasmTypeInfo{kind: wkNum}); err != nil {
+			return err
+		}
+		c.call(wc.rt.fnMathExp)
+	case "math_log":
+		if err := wc.emitExpr(c, ex.Args[0], wasmTypeInfo{kind: wkNum}); err != nil {
+			return err
+		}
+		c.call(wc.rt.fnMathLog)
+	case "math_atan2":
+		if err := wc.emitExpr(c, ex.Args[0], wasmTypeInfo{kind: wkNum}); err != nil {
+			return err
+		}
+		if err := wc.emitExpr(c, ex.Args[1], wasmTypeInfo{kind: wkNum}); err != nil {
+			return err
+		}
+		c.call(wc.rt.fnMathAtan2)
+	case "math_pow":
+		if err := wc.emitExpr(c, ex.Args[0], wasmTypeInfo{kind: wkNum}); err != nil {
+			return err
+		}
+		if err := wc.emitExpr(c, ex.Args[1], wasmTypeInfo{kind: wkNum}); err != nil {
+			return err
+		}
+		c.call(wc.rt.fnMathPow)
+	case "math_noise":
+		if err := wc.emitExpr(c, ex.Args[0], wasmTypeInfo{kind: wkNum}); err != nil {
+			return err
+		}
+		if err := wc.emitExpr(c, ex.Args[1], wasmTypeInfo{kind: wkNum}); err != nil {
+			return err
+		}
+		c.call(wc.rt.fnMathNoise)
 	}
 	return nil
 }
@@ -1030,9 +1101,9 @@ func (wc *wasmCompiler) emitAppendCall(c *wasmCodeBuf, ex *CallExpr) error {
 		return err
 	}
 	argT := wc.inferExprTypeWithEnv(ex.Args[1], wc.curEnvTypes(), "")
-	// Handle union element wrapping when appending a concrete shape record into sequence<screen.Shape>
-	if lt.name == "screen.Shape" && argT.kind == wkRec {
-		if ul := wc.unions["screen.Shape"]; ul != nil {
+	// Handle union element wrapping when appending a concrete record into sequence<Union>
+	if lt.elemKind == wkUnion && argT.kind == wkRec {
+		if ul := wc.unions[lt.name]; ul != nil {
 			var tag int32 = 1
 			for _, vr := range ul.variants {
 				if vr.name == argT.name || strings.HasSuffix(argT.name, "."+vr.name) {

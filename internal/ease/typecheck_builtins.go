@@ -1085,6 +1085,8 @@ func (v *typeValidator) inferModuleCallTypeState(ex *CallExpr) varTypeState {
 		case "extract":
 			return varTypeState{containerKind: "sequence", listElemType: "text"}
 		}
+	case "math":
+		return varTypeState{exactNonRecord: true, exactBaseType: "number"}
 	case "":
 		return v.inferUserFuncCallState(ex.Module, mod.funcs[ex.Callee], ex.Args)
 	}
@@ -1116,7 +1118,7 @@ func (v *typeValidator) inferBuiltinCallTypeState(ex *CallExpr) varTypeState {
 		return varTypeState{exactNonRecord: true, exactBaseType: "text"}
 	case "text_detect":
 		return varTypeState{unionName: "encoding_kind"}
-	case "sys_clock", "size", "count", "floor", "round", "abs", "min", "max", "sum", "avg", "rand_roll":
+	case "sys_clock", "size", "count", "floor", "round", "abs", "min", "max", "sum", "avg", "rand_roll", "math_sin", "math_cos", "math_tan", "math_atan2", "math_sqrt", "math_pow", "math_exp", "math_log", "math_noise":
 		return varTypeState{exactNonRecord: true, exactBaseType: "number"}
 	case "screen_show":
 		return varTypeState{exactRecord: "FrameState"}
