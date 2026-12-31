@@ -366,6 +366,9 @@ func (ev *Evaluator) prepareOrderedDecls(prog *Program) []declItem {
 				for _, opt := range f.Allowed {
 					addDeclExprDeps(opt, i, localByName, addEdge)
 				}
+				if f.Domain != nil {
+					addDeclExprDeps(f.Domain, i, localByName, addEdge)
+				}
 				addDeclExprDeps(f.Default, i, localByName, addEdge)
 			}
 		} else if it.union != nil {
@@ -426,6 +429,30 @@ func (ev *Evaluator) registerDefDecl(def *DefDecl) error {
 	order := make([]string, 0, len(def.Fields))
 	for _, f := range def.Fields {
 		order = append(order, f.Name)
+		if f.Domain != nil {
+			if id, isId := f.Domain.(*IdentExpr); isId && (id.Name == "number" || id.Name == "text") {
+				allowed[f.Name] = []Value{BaseTypeValue(id.Name)}
+			} else {
+				domVal, err := ev.EvalExpr(f.Domain, ev.global)
+				if err != nil {
+					return err
+				}
+				switch dv := domVal.(type) {
+				case *UnionValue:
+					opts := make([]Value, len(dv.Values))
+					copy(opts, dv.Values)
+					allowed[f.Name] = opts
+				case *NumberRangeValue, *TextPatternValue:
+					allowed[f.Name] = []Value{dv}
+				}
+			}
+			defVal, err := ev.EvalExpr(f.Default, ev.global)
+			if err != nil {
+				return err
+			}
+			fields[f.Name] = instantiateRecordValue(defVal)
+			continue
+		}
 		if f.Required {
 			required[f.Name] = true
 		}

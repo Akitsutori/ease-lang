@@ -297,6 +297,9 @@ func isLSPFieldRequired(f DefField, modSc, sc *lspScopeInfo) bool {
 		}
 		return false
 	}
+	if f.Domain != nil {
+		return false
+	}
 	if len(f.Allowed) > 0 {
 		return true
 	}
@@ -304,6 +307,13 @@ func isLSPFieldRequired(f DefField, modSc, sc *lspScopeInfo) bool {
 }
 
 func inferDefFieldDetail(f DefField, modAlias string, imp *ImportDecl, modSc, sc *lspScopeInfo) string {
+	if f.Domain != nil && f.Default != nil {
+		domName := formatExprStub(f.Domain)
+		if modAlias != "" && !strings.Contains(domName, ".") && domName != "number" && domName != "text" {
+			domName = modAlias + "." + domName
+		}
+		return domName + " with " + formatExprStub(f.Default)
+	}
 	if len(f.Allowed) > 0 {
 		var parts []string
 		for _, opt := range f.Allowed {

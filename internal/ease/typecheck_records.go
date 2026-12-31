@@ -259,37 +259,29 @@ func (v *typeValidator) checkRecordWithUpdates(recName string, updates []WithFie
 			}
 			continue
 		}
-		if id, isId := f.Default.(*IdentExpr); isId {
-			uName := ""
-			if modPrefix != "" && len(v.resolvedUnions[modPrefix+id.Name]) > 0 {
-				uName = modPrefix + id.Name
-			} else if len(v.resolvedUnions[id.Name]) > 0 {
-				uName = id.Name
-			}
-			if uName != "" {
-				if err := v.checkValueAgainstUnionVariants(upd.Value, valSt, v.resolvedUnions[uName], uName, line, col); err != nil {
+		domExpr := f.Domain
+		if domExpr == nil {
+			domExpr = f.Default
+		}
+		if domName, ok := v.resolveDefDomainName(domExpr, modPrefix); ok {
+			if len(v.resolvedUnions[domName]) > 0 {
+				if err := v.checkValueAgainstUnionVariants(upd.Value, valSt, v.resolvedUnions[domName], domName, line, col); err != nil {
 					return err
 				}
-				if err := v.checkNonLiteralMatchesUnion(upd.Value, valSt, v.resolvedUnions[uName], uName, line, col); err != nil {
+				if err := v.checkNonLiteralMatchesUnion(upd.Value, valSt, v.resolvedUnions[domName], domName, line, col); err != nil {
 					return err
 				}
 				continue
 			}
-			wantRec := ""
-			if modPrefix != "" && v.defs[modPrefix+id.Name] != nil {
-				wantRec = modPrefix + id.Name
-			} else if v.defs[id.Name] != nil {
-				wantRec = id.Name
-			}
-			if wantRec != "" {
-				if valSt.exactBaseType != "" || valSt.listElemType != "" || valSt.inboxElemType != "" || (valSt.exactRecord != "" && valSt.exactRecord != wantRec) {
+			if v.defs[domName] != nil {
+				if valSt.exactBaseType != "" || valSt.listElemType != "" || valSt.inboxElemType != "" || (valSt.exactRecord != "" && valSt.exactRecord != domName) {
 					return newError(
 						"TypeError",
 						line,
 						col,
 						v.source,
-						fmt.Sprintf("Field '%s.%s' expected %s, got %s", recName, f.Name, wantRec, v.staticConcreteType(valSt)),
-						fmt.Sprintf("Assign a '%s' value to field %q.", wantRec, f.Name),
+						fmt.Sprintf("Field '%s.%s' expected %s, got %s", recName, f.Name, domName, v.staticConcreteType(valSt)),
+						fmt.Sprintf("Assign a '%s' value to field %q.", domName, f.Name),
 					)
 				}
 				continue
@@ -579,6 +571,9 @@ func (v *typeValidator) computeRequiredRecordFields(prog *Program) {
 }
 
 func (v *typeValidator) fieldExprHasNoDefault(f DefField) bool {
+	if f.Domain != nil {
+		return false
+	}
 	if len(f.Allowed) > 0 {
 		return true
 	}

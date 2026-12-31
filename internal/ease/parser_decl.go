@@ -1040,6 +1040,33 @@ func (p *Parser) parseUnionOrFieldExpr() (Expr, bool, error) {
 	return expr, false, err
 }
 
+func (p *Parser) parseDefFieldExpr() (Expr, bool, Expr, error) {
+	prevDisallowWith := p.disallowWith
+	p.disallowWith = true
+	valExpr, isFieldBaseKw, err := p.parseUnionOrFieldExpr()
+	p.disallowWith = prevDisallowWith
+	if err != nil {
+		return nil, false, nil, err
+	}
+	valExpr, domainExpr, err := p.parseDefFieldWith(valExpr)
+	return valExpr, isFieldBaseKw, domainExpr, err
+}
+
+func (p *Parser) parseDefFieldWith(valExpr Expr) (Expr, Expr, error) {
+	if !p.check(TOK_WITH) {
+		return valExpr, nil, nil
+	}
+	nextTok := p.peekNext()
+	isRecordWith := nextTok.Type == TOK_NEWLINE || (isFieldIdentToken(nextTok.Type) && p.pos+2 < len(p.tokens) && p.tokens[p.pos+2].Type == TOK_ASSIGN)
+	p.advance() // consume `with`
+	if isRecordWith {
+		withExpr, err := p.parseWithPostfix(valExpr)
+		return withExpr, nil, err
+	}
+	defExpr, err := p.parseExpr()
+	return defExpr, valExpr, err
+}
+
 func (p *Parser) parseDefOrUnion() (*DefDecl, *UnionDecl, Stmt, error) {
 	defTok := p.advance() // consume `def`
 	if !p.check(TOK_IDENT) {
@@ -1174,7 +1201,7 @@ func (p *Parser) parseDefOrUnion() (*DefDecl, *UnionDecl, Stmt, error) {
 				fmt.Sprintf("Write: %s = <default value>", fieldTok.Lexeme),
 			)
 		}
-		valExpr, isFieldBaseKw, err := p.parseUnionOrFieldExpr()
+		valExpr, isFieldBaseKw, domainExpr, err := p.parseDefFieldExpr()
 		if err != nil {
 			return nil, nil, nil, err
 		}
@@ -1221,6 +1248,7 @@ func (p *Parser) parseDefOrUnion() (*DefDecl, *UnionDecl, Stmt, error) {
 			Col:     fieldTok.Col,
 			Name:    fieldTok.Lexeme,
 			Default: valExpr,
+			Domain:  domainExpr,
 			Allowed: allowed,
 		})
 		p.skipNewlines()

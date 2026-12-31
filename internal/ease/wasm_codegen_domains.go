@@ -1193,42 +1193,62 @@ func (wc *wasmCompiler) emitCheckUnionValue(c *wasmCodeBuf, valLocal uint32, vt 
 	wc.emitCheckVariants(c, valLocal, vt, ul.variants)
 }
 
-func (wc *wasmCompiler) emitValidateRecordField(c *wasmCodeBuf, recName string, recPtrLocal uint32, rf wasmRecordField) {
-	if rf.def == nil {
-		return
-	}
-	var variants []wasmUnionVariant
+func (wc *wasmCompiler) resolveRecordFieldVariants(recName string, rf wasmRecordField) []wasmUnionVariant {
 	if len(rf.def.Allowed) > 0 {
 		tmpU := &UnionDecl{Name: recName + "." + rf.name, Variants: rf.def.Allowed}
 		wc.registerUnion(tmpU.Name, tmpU, "")
 		if ul := wc.unions[tmpU.Name]; ul != nil {
-			variants = ul.variants
+			return ul.variants
 		}
-	} else if rf.def.Default != nil {
-		switch de := rf.def.Default.(type) {
-		case *NumberConstraintExpr:
-			bounds := make([]resolvedBound, 0, len(de.Bounds))
-			for _, b := range de.Bounds {
-				if bv, ok := wc.evalWasmBoundNum(b.Value); ok {
-					bounds = append(bounds, resolvedBound{op: b.Op, val: bv})
-				}
+		return nil
+	}
+	typeExpr := rf.def.Domain
+	if typeExpr == nil {
+		typeExpr = rf.def.Default
+	}
+	if typeExpr == nil {
+		return nil
+	}
+	modPrefix := ""
+	if idx := strings.IndexByte(recName, '.'); idx >= 0 {
+		modPrefix = recName[:idx+1]
+	}
+	switch de := typeExpr.(type) {
+	case *NumberConstraintExpr:
+		bounds := make([]resolvedBound, 0, len(de.Bounds))
+		for _, b := range de.Bounds {
+			if bv, ok := wc.evalWasmBoundNum(b.Value); ok {
+				bounds = append(bounds, resolvedBound{op: b.Op, val: bv})
 			}
-			variants = []wasmUnionVariant{{kind: wkNum, isRange: true, bounds: bounds}}
-		case *TextPatternExpr:
-			pat := wc.resolveWasmTextPattern(de, recName+"."+rf.name, "")
-			variants = []wasmUnionVariant{{kind: wkText, isPattern: true, pattern: pat}}
-		case *IdentExpr:
-			if ul := wc.unions[de.Name]; ul != nil {
-				variants = ul.variants
+		}
+		return []wasmUnionVariant{{kind: wkNum, isRange: true, bounds: bounds}}
+	case *TextPatternExpr:
+		pat := wc.resolveWasmTextPattern(de, recName+"."+rf.name, "")
+		return []wasmUnionVariant{{kind: wkText, isPattern: true, pattern: pat}}
+	case *IdentExpr:
+		if modPrefix != "" {
+			if ul := wc.unions[modPrefix+de.Name]; ul != nil {
+				return ul.variants
 			}
-		case *FieldExpr:
-			if id, ok := de.Target.(*IdentExpr); ok {
-				if ul := wc.unions[id.Name+"."+de.Field]; ul != nil {
-					variants = ul.variants
-				}
+		}
+		if ul := wc.unions[de.Name]; ul != nil {
+			return ul.variants
+		}
+	case *FieldExpr:
+		if id, ok := de.Target.(*IdentExpr); ok {
+			if ul := wc.unions[id.Name+"."+de.Field]; ul != nil {
+				return ul.variants
 			}
 		}
 	}
+	return nil
+}
+
+func (wc *wasmCompiler) emitValidateRecordField(c *wasmCodeBuf, recName string, recPtrLocal uint32, rf wasmRecordField) {
+	if rf.def == nil {
+		return
+	}
+	variants := wc.resolveRecordFieldVariants(recName, rf)
 	if len(variants) == 0 || (rf.typ.kind != wkNum && rf.typ.kind != wkText) {
 		return
 	}

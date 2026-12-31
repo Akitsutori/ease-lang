@@ -30,7 +30,7 @@ def Screen
     height = 600
     title  = "Ease Window"
     fps    = FpsMode
-    cursor = "normal"
+    cursor = CursorMode with "normal"
 end
 
 def Event
@@ -48,7 +48,7 @@ def Circle
     style  = DrawStyle
     stroke = 2
     alpha  = 1
-    blend  = "normal"
+    blend  = BlendMode with "normal"
 end
 
 def Box
@@ -60,7 +60,7 @@ def Box
     style  = DrawStyle
     stroke = 2
     alpha  = 1
-    blend  = "normal"
+    blend  = BlendMode with "normal"
 end
 
 def Line
@@ -69,7 +69,7 @@ def Line
     width  = 2
     color  = "#ffffff"
     alpha  = 1
-    blend  = "normal"
+    blend  = BlendMode with "normal"
 end
 
 def Triangle
@@ -80,7 +80,7 @@ def Triangle
     style  = DrawStyle
     stroke = 2
     alpha  = 1
-    blend  = "normal"
+    blend  = BlendMode with "normal"
 end
 
 def Label
@@ -89,7 +89,7 @@ def Label
     content = ""
     size    = 16
     color   = "#ffffff"
-    font    = "mono"
+    font    = FontFamily with "mono"
 end
 
 def Sprite
@@ -101,7 +101,7 @@ def Sprite
     frame   = 1
     frames  = 1
     alpha   = 1
-    blend   = "normal"
+    blend   = BlendMode with "normal"
 end
 
 def Shape = Circle | Box | Line | Triangle | Label | Sprite
@@ -145,8 +145,8 @@ def Material3D
     emissive  = "#000000"
     glow      = 0
     opacity   = 1
-    pattern   = "solid"
-    blend     = "normal"
+    pattern   = Pattern3D with "solid"
+    blend     = BlendMode with "normal"
     texture   = 0
 end
 
@@ -162,7 +162,7 @@ def Sun3D
     direction = Point3D with x = -0.45, y = -0.80, z = -0.35
     color     = "#fff7ed"
     intensity = 1.4
-    shadows   = "soft"
+    shadows   = ShadowMode with "soft"
 end
 
 def Environment3D
@@ -172,7 +172,7 @@ def Environment3D
     fog      = 0.02
     bloom    = 0.35
     exposure = 1
-    tonemap  = "aces"
+    tonemap  = ToneMode with "aces"
 end
 
 def World3D

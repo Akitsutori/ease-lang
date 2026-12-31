@@ -251,6 +251,30 @@ func collectUnionExprCandidates(variants []Expr, unionLabel, modAlias string, sc
 	return out
 }
 
+func resolveDefFieldUnionCandidates(f DefField, recName, modAlias string, sc *lspScopeInfo) []unionLitCandidate {
+	if cands := collectDefFieldUnionCandidates(f, recName, modAlias, sc); len(cands) > 0 {
+		return cands
+	}
+	if c, isCast := f.Default.(*CastExpr); isCast {
+		t := c.TypeName
+		if modAlias != "" && !strings.Contains(t, ".") {
+			t = modAlias + "." + t
+		}
+		return resolveClosedUnionCandidatesForType(t, sc)
+	}
+	return nil
+}
+
+func collectDefFieldUnionCandidates(f DefField, recName, modAlias string, sc *lspScopeInfo) []unionLitCandidate {
+	if len(f.Allowed) > 0 {
+		return collectUnionExprCandidates(f.Allowed, recName+"."+f.Name, modAlias, sc)
+	}
+	if f.Domain != nil {
+		return collectUnionExprCandidates([]Expr{f.Domain}, recName+"."+f.Name, modAlias, sc)
+	}
+	return nil
+}
+
 func resolveClosedUnionCandidatesForExpr(e Expr, sc *lspScopeInfo) []unionLitCandidate {
 	if e == nil || sc == nil {
 		return nil
@@ -260,9 +284,8 @@ func resolveClosedUnionCandidatesForExpr(e Expr, sc *lspScopeInfo) []unionLitCan
 		if d, modAlias, _ := lookupDefDeclInScope(sc, recType); d != nil {
 			for _, f := range d.Fields {
 				if f.Name == fe.Field {
-					if len(f.Allowed) > 0 {
-						label := d.Name + "." + f.Name
-						return collectUnionExprCandidates(f.Allowed, label, modAlias, sc)
+					if cands := collectDefFieldUnionCandidates(f, d.Name, modAlias, sc); len(cands) > 0 {
+						return cands
 					}
 					if f.Default != nil {
 						if c, isCast := f.Default.(*CastExpr); isCast {
@@ -341,16 +364,7 @@ func unionLiteralItems(ctxPrefix string, liveLines []string, lineIdx int, sc *ls
 					if f.Name != fieldName {
 						continue
 					}
-					var cands []unionLitCandidate
-					if len(f.Allowed) > 0 {
-						cands = collectUnionExprCandidates(f.Allowed, d.Name+"."+f.Name, modAlias, sc)
-					} else if c, isCast := f.Default.(*CastExpr); isCast {
-						t := c.TypeName
-						if modAlias != "" && !strings.Contains(t, ".") {
-							t = modAlias + "." + t
-						}
-						cands = resolveClosedUnionCandidatesForType(t, sc)
-					}
+					cands := resolveDefFieldUnionCandidates(f, d.Name, modAlias, sc)
 					if len(cands) > 0 {
 						return makeUnionLiteralItems(cands, inOpenQuote, hasClosingQuoteRight), true
 					}

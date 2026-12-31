@@ -36,7 +36,7 @@ Entry point is `to start` (or direct void call).
 Runbooks (`step`): top-level `import`/`def`/`to`/`test`/`step`; later steps see earlier bindings; flat `expect`; fail fast.
 Tests (`test`): leading `given x is <Type|sequence of T|number >= a and <= b>` runs boundary, AST-harvested, BFS & sampled cases; `expect` works in `loop over`.
 
-Record (`def`): fields default (`n = 0`, `s = ""`, `tags = sequence of text`) or are required (`def` domains, unions, records — set in every `with`). Name domain types with `def` before using in fields. Build via `<Rec> with ...`.
+Record (`def`): fields default (`n = 0`, `s = ""`, `a = Channel with 255`, `tags = sequence of text`) or are required (`def` domains, unions, records — set in every `with`). Name domain types with `def` before using in fields. Build via `<Rec> with ...`.
 
 Function (`to`): value functions declare `returns <Type>` and finish with `-> <expr>` outside `if ... end` (1-line: `to f x returns T -> expr`, max 1 `->`). Void procedures omit `returns`.
 

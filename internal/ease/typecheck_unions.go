@@ -636,10 +636,110 @@ func (v *typeValidator) fieldDirectRecordDeps(f DefField) []string {
 	return deps
 }
 
+func defFieldDomainName(e Expr, modPrefix string) (string, bool) {
+	switch ex := e.(type) {
+	case *IdentExpr:
+		if modPrefix != "" {
+			return modPrefix + ex.Name, true
+		}
+		return ex.Name, true
+	case *FieldExpr:
+		if id, ok := ex.Target.(*IdentExpr); ok {
+			return id.Name + "." + ex.Field, true
+		}
+	}
+	return "", false
+}
+
+func (v *typeValidator) resolveDefDomainName(e Expr, modPrefix string) (string, bool) {
+	if modPrefix != "" {
+		if qual, ok := defFieldDomainName(e, modPrefix); ok {
+			if len(v.resolvedUnions[qual]) > 0 || v.defs[qual] != nil {
+				return qual, true
+			}
+		}
+	}
+	if name, ok := defFieldDomainName(e, ""); ok {
+		return name, true
+	}
+	return "", false
+}
+
+func (v *typeValidator) validateFieldDomainDefault(d *DefDecl, f DefField) error {
+	domName, ok := v.resolveDefDomainName(f.Domain, "")
+	if !ok {
+		line, col := f.Domain.Pos()
+		return newError(
+			"TypeError",
+			line,
+			col,
+			v.source,
+			fmt.Sprintf("Invalid domain type in field '%s.%s'", d.Name, f.Name),
+			fmt.Sprintf("Use a named union, domain, or record type before 'with', e.g. '%s = <DomainType> with <default>'.", f.Name),
+		)
+	}
+	defLine, defCol := f.Default.Pos()
+	valSt := v.inferExprTypeState(f.Default)
+	if variants, isUnion := v.resolvedUnions[domName]; isUnion {
+		if err := v.checkValueAgainstUnionVariants(f.Default, valSt, variants, domName, defLine, defCol); err != nil {
+			return err
+		}
+		return v.checkNonLiteralMatchesUnion(f.Default, valSt, variants, domName, defLine, defCol)
+	}
+	if v.defs[domName] != nil {
+		if valSt.exactRecord != domName {
+			got := v.staticConcreteType(valSt)
+			if got == "" {
+				got = "incompatible value"
+			}
+			return newError(
+				"TypeError",
+				defLine,
+				defCol,
+				v.source,
+				fmt.Sprintf("Default for field '%s.%s' expected %s, got %s", d.Name, f.Name, domName, got),
+				fmt.Sprintf("Provide a '%s' value after 'with'.", domName),
+			)
+		}
+		return nil
+	}
+	if domName == "number" || domName == "text" {
+		if valSt.exactBaseType != domName {
+			got := v.staticConcreteType(valSt)
+			if got == "" {
+				got = "incompatible value"
+			}
+			return newError(
+				"TypeError",
+				defLine,
+				defCol,
+				v.source,
+				fmt.Sprintf("Default for field '%s.%s' expected %s, got %s", d.Name, f.Name, domName, got),
+				fmt.Sprintf("Provide a '%s' value after 'with'.", domName),
+			)
+		}
+		return nil
+	}
+	line, col := f.Domain.Pos()
+	return newError(
+		"TypeError",
+		line,
+		col,
+		v.source,
+		fmt.Sprintf("Unknown domain type %q in field '%s.%s'", domName, d.Name, f.Name),
+		fmt.Sprintf("Define %q with 'def %s = ...' before using it in 'def %s'.", domName, domName, d.Name),
+	)
+}
+
 func (v *typeValidator) validateDefFields(d *DefDecl) error {
 	for _, f := range d.Fields {
 		if err := v.checkExpr(f.Default); err != nil {
 			return err
+		}
+		if f.Domain != nil {
+			if err := v.validateFieldDomainDefault(d, f); err != nil {
+				return err
+			}
 		}
 		if len(f.Allowed) > 0 {
 			tmpUnion := &UnionDecl{
@@ -699,6 +799,10 @@ func (v *typeValidator) fieldToSchema(f DefField) fieldSchema {
 		return s
 	}
 	var s fieldSchema
+	if f.Domain != nil {
+		v.mergeExprIntoSchema(&s, f.Domain, true)
+		return s
+	}
 	v.mergeExprIntoSchema(&s, f.Default, true)
 	return s
 }
@@ -1084,8 +1188,16 @@ func (v *typeValidator) fieldUnionVariants(recName, fieldName string) ([]resolve
 			}
 			return flat, tmpUnion.Name, true
 		}
-		if id, ok := f.Default.(*IdentExpr); ok {
-			if variants, isUnion := v.resolvedUnions[id.Name]; isUnion {
+		domExpr := f.Domain
+		if domExpr == nil {
+			domExpr = f.Default
+		}
+		modPrefix := ""
+		if idx := strings.IndexByte(recName, '.'); idx >= 0 {
+			modPrefix = recName[:idx+1]
+		}
+		if uName, ok := v.resolveDefDomainName(domExpr, modPrefix); ok {
+			if variants, isUnion := v.resolvedUnions[uName]; isUnion {
 				return variants, fmt.Sprintf("%s.%s", recName, fieldName), true
 			}
 		}
@@ -1098,13 +1210,21 @@ func (v *typeValidator) fieldNamedUnion(recName, fieldName string) string {
 	if !ok {
 		return ""
 	}
+	modPrefix := ""
+	if idx := strings.IndexByte(recName, '.'); idx >= 0 {
+		modPrefix = recName[:idx+1]
+	}
 	for _, f := range d.Fields {
 		if f.Name != fieldName {
 			continue
 		}
-		if id, ok := f.Default.(*IdentExpr); ok {
-			if _, isUnion := v.resolvedUnions[id.Name]; isUnion {
-				return id.Name
+		domExpr := f.Domain
+		if domExpr == nil {
+			domExpr = f.Default
+		}
+		if uName, ok := v.resolveDefDomainName(domExpr, modPrefix); ok {
+			if _, isUnion := v.resolvedUnions[uName]; isUnion {
+				return uName
 			}
 		}
 	}

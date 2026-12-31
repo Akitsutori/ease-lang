@@ -509,6 +509,13 @@ func (wc *wasmCompiler) emitDefaultRecord(c *wasmCodeBuf, lay *wasmRecordLayout)
 			continue
 		}
 		if rf.typ.kind == wkUnion {
+			if rf.def != nil && rf.def.Domain != nil {
+				if err := wc.emitValueForField(c, rf.def.Default, rf.typ); err != nil {
+					return err
+				}
+				emitTypedMemStore(c, rf.typ, rf.offset)
+				continue
+			}
 			c.i32Const(0)
 			c.memOp(opI32Store, 2, rf.offset)
 			continue

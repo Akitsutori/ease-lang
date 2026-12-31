@@ -523,6 +523,64 @@ func (wc *wasmCompiler) collectDecls() {
 	}
 }
 
+func (wc *wasmCompiler) inferDefFieldWasmType(f *DefField, modPrefix string) wasmTypeInfo {
+	if len(f.Allowed) > 0 {
+		return wasmTypeInfo{kind: wkText}
+	}
+	typeExpr := f.Domain
+	if typeExpr == nil {
+		typeExpr = f.Default
+	}
+	ft := wc.inferStaticExprType(typeExpr, modPrefix)
+	if ft.kind == wkVoid {
+		baseExpr := typeExpr
+		if wx, ok := baseExpr.(*WithExpr); ok {
+			baseExpr = wx.Base
+		}
+		if id, ok := baseExpr.(*IdentExpr); ok {
+			qual := id.Name
+			if modPrefix != "" {
+				qual = modPrefix + id.Name
+			}
+			if wc.unions[qual] != nil {
+				ft = wc.unionWasmType(qual)
+			} else if wc.records[qual] != nil {
+				return wasmTypeInfo{kind: wkRec, name: qual}
+			}
+		} else if fx, ok := baseExpr.(*FieldExpr); ok {
+			if id, ok := fx.Target.(*IdentExpr); ok {
+				qual := id.Name + "." + fx.Field
+				if wc.unions[qual] != nil {
+					ft = wc.unionWasmType(qual)
+				} else if wc.records[qual] != nil {
+					return wasmTypeInfo{kind: wkRec, name: qual}
+				}
+			}
+		}
+	}
+	if ft.kind == wkUnion {
+		if ul := wc.unions[ft.name]; ul != nil && len(ul.variants) > 0 {
+			allText, allNum := true, true
+			for _, uv := range ul.variants {
+				if uv.kind != wkText {
+					allText = false
+				}
+				if uv.kind != wkNum {
+					allNum = false
+				}
+			}
+			if allText {
+				return wasmTypeInfo{kind: wkText}
+			}
+			if allNum {
+				return wasmTypeInfo{kind: wkNum}
+			}
+		}
+		return ft
+	}
+	return ft
+}
+
 func (wc *wasmCompiler) registerDef(name string, d *DefDecl) {
 	if _, exists := wc.records[name]; exists {
 		return
@@ -539,48 +597,7 @@ func (wc *wasmCompiler) registerDef(name string, d *DefDecl) {
 	var off uint32
 	for i := range d.Fields {
 		f := &d.Fields[i]
-		ft := wc.inferStaticExprType(f.Default, modPrefix)
-		switch ft.kind {
-		case wkUnion:
-			if ul := wc.unions[ft.name]; ul != nil && len(ul.variants) > 0 {
-				allText, allNum := true, true
-				for _, uv := range ul.variants {
-					if uv.kind != wkText {
-						allText = false
-					}
-					if uv.kind != wkNum {
-						allNum = false
-					}
-				}
-				if allText {
-					ft = wasmTypeInfo{kind: wkText}
-				} else if allNum {
-					ft = wasmTypeInfo{kind: wkNum}
-				}
-			}
-		case wkVoid:
-			baseExpr := f.Default
-			if wx, ok := baseExpr.(*WithExpr); ok {
-				baseExpr = wx.Base
-			}
-			if id, ok := baseExpr.(*IdentExpr); ok {
-				if modPrefix != "" {
-					qualU := modPrefix + id.Name
-					if wc.unions[qualU] != nil {
-						ft = wasmTypeInfo{kind: wkText}
-					} else if wc.records[qualU] != nil {
-						ft = wasmTypeInfo{kind: wkRec, name: qualU}
-					}
-				} else if wc.unions[id.Name] != nil {
-					ft = wasmTypeInfo{kind: wkText}
-				} else if wc.records[id.Name] != nil {
-					ft = wasmTypeInfo{kind: wkRec, name: id.Name}
-				}
-			}
-		}
-		if len(f.Allowed) > 0 {
-			ft = wasmTypeInfo{kind: wkText}
-		}
+		ft := wc.inferDefFieldWasmType(f, modPrefix)
 		rf := wasmRecordField{name: f.Name, offset: off, typ: ft, def: f}
 		lay.fields = append(lay.fields, rf)
 		lay.byName[f.Name] = rf

@@ -63,6 +63,7 @@ type DefField struct {
 	Col      int
 	Name     string
 	Default  Expr
+	Domain   Expr
 	Allowed  []Expr
 	Required bool
 }

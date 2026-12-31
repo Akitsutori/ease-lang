@@ -345,6 +345,8 @@ func collectRecordDocs(lines []string, defs []*DefDecl) []TypeDoc {
 					allowed[j] = formatExprStub(opt)
 				}
 				fd.Allowed = allowed
+			} else if f.Domain != nil && f.Default != nil {
+				fd.Default = formatExprStub(f.Domain) + " with " + formatExprStub(f.Default)
 			} else if f.Default != nil {
 				fd.Default = formatExprStub(f.Default)
 			}
