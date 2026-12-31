@@ -166,16 +166,22 @@ end
 
 def Material3D
     # Optional glTF material name (omitted when empty).
-    name      = ""
-    color     = "#cbd5e1"
-    roughness = 0.5
-    metalness = 0
-    emissive  = "#000000"
-    glow      = 0
-    opacity   = 1
-    pattern   = Pattern3D with "solid"
-    blend     = BlendMode with "normal"
-    texture   = 0
+    name          = ""
+    color         = "#cbd5e1"
+    roughness     = 0.5
+    metalness     = 0
+    emissive      = "#000000"
+    glow          = 0
+    opacity       = 1
+    pattern       = Pattern3D with "solid"
+    blend         = BlendMode with "normal"
+    texture       = 0
+    # Optional texture handle for per-texel roughness (upload grayscale grid of Color via screen:texture).
+    roughness_map = 0
+    # Optional texture handle for per-texel metalness (upload grayscale grid of Color via screen:texture).
+    metalness_map = 0
+    # Optional texture handle for tangent-space normal map (generate from heights via screen:normals).
+    normal_map    = 0
 end
 
 def Prop3D
@@ -253,6 +259,11 @@ end
 # Uploads a `grid of Color`, a `grid of number` (packed RGB), or a PNG/JPEG byte sequence as a reusable GPU texture and returns a 1-based handle.
 to texture target source returns number
     -> screen_texture target source
+end
+
+# Converts a 2D heightmap (`grid of number`) into a seamlessly wrapped tangent-space normal map (`grid of Color`) scaled by `strength`.
+to normals heights strength returns grid of Color
+    -> screen_normals heights strength
 end
 
 # Flushes the current frame buffer to the window and returns a typed `screen.FrameState`.

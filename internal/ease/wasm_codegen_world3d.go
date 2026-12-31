@@ -395,4 +395,207 @@ func (wc *wasmCompiler) emitStoreStrFlagU8(c *wasmCodeBuf, dstBuf, dstOff, recPt
 	c.memOp(opI32Store8, 0, dstOff)
 }
 
+func (wc *wasmCompiler) emitScreenNormalsCall(c *wasmCodeBuf, ex *CallExpr) error {
+	lay := wc.records["screen.Color"]
+	if lay == nil || len(ex.Args) < 2 {
+		c.i32Const(0)
+		return nil
+	}
+	rOff := lay.byName["r"].offset
+	gOff := lay.byName["g"].offset
+	bOff := lay.byName["b"].offset
+	aOff := lay.byName["a"].offset
+
+	srcL := wc.allocLocal(wasmI32)
+	strL := wc.allocLocal(wasmF64)
+	if err := wc.emitExpr(c, ex.Args[0], wasmTypeInfo{kind: wkGrid, elemKind: wkNum}); err != nil {
+		return err
+	}
+	c.localSet(srcL)
+	if err := wc.emitExpr(c, ex.Args[1], wasmTypeInfo{kind: wkNum}); err != nil {
+		return err
+	}
+	c.localSet(strL)
+
+	wL := wc.allocLocal(wasmI32)
+	hL := wc.allocLocal(wasmI32)
+	srcDataL := wc.allocLocal(wasmI32)
+	outGridL := wc.allocLocal(wasmI32)
+	outDataL := wc.allocLocal(wasmI32)
+	xL := wc.allocLocal(wasmI32)
+	yL := wc.allocLocal(wasmI32)
+	xmL := wc.allocLocal(wasmI32)
+	xpL := wc.allocLocal(wasmI32)
+	ymL := wc.allocLocal(wasmI32)
+	ypL := wc.allocLocal(wasmI32)
+	recL := wc.allocLocal(wasmI32)
+	nxL := wc.allocLocal(wasmF64)
+	nyL := wc.allocLocal(wasmF64)
+	invL := wc.allocLocal(wasmF64)
+
+	c.localGet(srcL)
+	c.memOp(opI32Load, 2, 0)
+	c.localSet(srcDataL)
+	c.localGet(srcL)
+	c.memOp(opI32Load, 2, 4)
+	c.localSet(wL)
+	c.localGet(srcL)
+	c.memOp(opI32Load, 2, 8)
+	c.localSet(hL)
+
+	c.localGet(wL)
+	c.localGet(hL)
+	c.call(wc.rt.fnGridAlloc)
+	c.localTee(outGridL)
+	c.memOp(opI32Load, 2, 0)
+	c.localSet(outDataL)
+
+	emitWrapIdx := func(idxL, delta int32, dimL, dstL uint32) {
+		c.localGet(uint32(idxL))
+		c.i32Const(delta)
+		c.op(opI32Add)
+		c.localGet(dimL)
+		c.op(opI32Add)
+		c.localGet(dimL)
+		c.op(opI32RemU)
+		c.localSet(dstL)
+	}
+	emitLoadHeight := func(rowL, colL uint32) {
+		c.localGet(srcDataL)
+		c.localGet(rowL)
+		c.localGet(wL)
+		c.op(opI32Mul)
+		c.localGet(colL)
+		c.op(opI32Add)
+		c.i32Const(8)
+		c.op(opI32Mul)
+		c.op(opI32Add)
+		c.memOp(opF64Load, 3, 0)
+	}
+	emitStoreChannel := func(valCode func(), off uint32) {
+		c.localGet(recL)
+		valCode()
+		c.f64Const(0.5)
+		c.op(opF64Mul)
+		c.f64Const(0.5)
+		c.op(opF64Add)
+		c.f64Const(255.0)
+		c.op(opF64Mul)
+		c.f64Const(0.5)
+		c.op(opF64Add)
+		c.op(opF64Floor)
+		c.f64Const(0.0)
+		c.op(opF64Max)
+		c.f64Const(255.0)
+		c.op(opF64Min)
+		c.memOp(opF64Store, 3, off)
+	}
+
+	c.i32Const(0)
+	c.localSet(yL)
+	c.block()
+	c.loop()
+	c.localGet(yL)
+	c.localGet(hL)
+	c.op(opI32GeS)
+	c.brIf()
+	emitWrapIdx(int32(yL), -1, hL, ymL)
+	emitWrapIdx(int32(yL), 1, hL, ypL)
+
+	c.i32Const(0)
+	c.localSet(xL)
+	c.block()
+	c.loop()
+	c.localGet(xL)
+	c.localGet(wL)
+	c.op(opI32GeS)
+	c.brIf()
+	emitWrapIdx(int32(xL), -1, wL, xmL)
+	emitWrapIdx(int32(xL), 1, wL, xpL)
+
+	emitLoadHeight(yL, xmL)
+	emitLoadHeight(yL, xpL)
+	c.op(opF64Sub)
+	c.f64Const(0.5)
+	c.op(opF64Mul)
+	c.localGet(strL)
+	c.op(opF64Mul)
+	c.localSet(nxL)
+
+	emitLoadHeight(ypL, xL)
+	emitLoadHeight(ymL, xL)
+	c.op(opF64Sub)
+	c.f64Const(0.5)
+	c.op(opF64Mul)
+	c.localGet(strL)
+	c.op(opF64Mul)
+	c.localSet(nyL)
+
+	c.f64Const(1.0)
+	c.localGet(nxL)
+	c.localGet(nxL)
+	c.op(opF64Mul)
+	c.localGet(nyL)
+	c.localGet(nyL)
+	c.op(opF64Mul)
+	c.op(opF64Add)
+	c.f64Const(1.0)
+	c.op(opF64Add)
+	c.op(opF64Sqrt)
+	c.op(opF64Div)
+	c.localSet(invL)
+
+	c.i32Const(int32(lay.size))
+	c.call(wc.rt.fnAlloc)
+	c.localSet(recL)
+	emitStoreChannel(func() {
+		c.localGet(nxL)
+		c.localGet(invL)
+		c.op(opF64Mul)
+	}, rOff)
+	emitStoreChannel(func() {
+		c.localGet(nyL)
+		c.localGet(invL)
+		c.op(opF64Mul)
+	}, gOff)
+	emitStoreChannel(func() {
+		c.localGet(invL)
+	}, bOff)
+	c.localGet(recL)
+	c.f64Const(255.0)
+	c.memOp(opF64Store, 3, aOff)
+
+	c.localGet(outDataL)
+	c.localGet(yL)
+	c.localGet(wL)
+	c.op(opI32Mul)
+	c.localGet(xL)
+	c.op(opI32Add)
+	c.i32Const(8)
+	c.op(opI32Mul)
+	c.op(opI32Add)
+	c.localGet(recL)
+	c.op(opI64ExtendI32U)
+	c.memOp(opI64Store, 3, 0)
+
+	c.localGet(xL)
+	c.i32Const(1)
+	c.op(opI32Add)
+	c.localSet(xL)
+	c.br(0)
+	c.op(opEnd)
+	c.op(opEnd)
+
+	c.localGet(yL)
+	c.i32Const(1)
+	c.op(opI32Add)
+	c.localSet(yL)
+	c.br(0)
+	c.op(opEnd)
+	c.op(opEnd)
+
+	c.localGet(outGridL)
+	return nil
+}
+
 // Packs `screen.World3D` (param 0: i32) into compact binary buffer for env.render_world:

@@ -78,6 +78,12 @@ const (
 		"uniform int uHasShadow;\n" +
 		"uniform sampler2D uTex;\n" +
 		"uniform int uHasTex;\n" +
+		"uniform sampler2D uRoughMap;\n" +
+		"uniform int uHasRoughMap;\n" +
+		"uniform sampler2D uMetalMap;\n" +
+		"uniform int uHasMetalMap;\n" +
+		"uniform sampler2D uNormalMap;\n" +
+		"uniform int uHasNormalMap;\n" +
 		"uniform vec3 uCamPos;\n" +
 		"uniform vec3 uBaseColor;\n" +
 		"uniform vec3 uEmissive;\n" +
@@ -147,6 +153,22 @@ const (
 		"    emit = uEmissive * max(uGlow, 1.2) * edge;\n" +
 		"  }\n" +
 		"  vec3 N = normalize(vWorldNorm);\n" +
+		"  if (uHasNormalMap != 0) {\n" +
+		"    vec3 mapN = texture(uNormalMap, vUV).xyz * 2.0 - 1.0;\n" +
+		"    vec3 dp1 = dFdx(vWorldPos);\n" +
+		"    vec3 dp2 = dFdy(vWorldPos);\n" +
+		"    vec2 duv1 = dFdx(vUV);\n" +
+		"    vec2 duv2 = dFdy(vUV);\n" +
+		"    vec3 dp2perp = cross(dp2, N);\n" +
+		"    vec3 dp1perp = cross(N, dp1);\n" +
+		"    vec3 T = dp2perp * duv1.x + dp1perp * duv2.x;\n" +
+		"    vec3 B = dp2perp * duv1.y + dp1perp * duv2.y;\n" +
+		"    float maxTB = max(dot(T, T), dot(B, B));\n" +
+		"    if (maxTB > 1e-8) {\n" +
+		"      float invmax = inversesqrt(maxTB);\n" +
+		"      N = normalize(mat3(T * invmax, B * invmax, N) * mapN);\n" +
+		"    }\n" +
+		"  }\n" +
 		"  vec3 V = normalize(uCamPos - vWorldPos);\n" +
 		"  if (uAdditive != 0) {\n" +
 		"    float fres = pow(abs(dot(N, V)), 1.5);\n" +
@@ -155,8 +177,8 @@ const (
 		"    fragColor = vec4(beam * fogA, clamp(uOpacity, 0.0, 1.0) * fres);\n" +
 		"    return;\n" +
 		"  }\n" +
-		"  float rough = clamp(uRoughness, 0.05, 1.0);\n" +
-		"  float metal = clamp(uMetalness, 0.0, 1.0);\n" +
+		"  float rough = clamp(uHasRoughMap != 0 ? texture(uRoughMap, vUV).g : uRoughness, 0.05, 1.0);\n" +
+		"  float metal = clamp(uHasMetalMap != 0 ? texture(uMetalMap, vUV).b : uMetalness, 0.0, 1.0);\n" +
 		"  float shin = mix(128.0, 4.0, rough * rough);\n" +
 		"  vec3 F0 = mix(vec3(0.04), albedo, metal);\n" +
 		"  vec3 diffAlb = albedo * (1.0 - metal);\n" +

@@ -45,7 +45,7 @@ func (wc *wasmCompiler) emitMeasureGlbPropsBody(propLay, meshLay, ringLay *wasmR
 	c.brIf()
 
 	c.localGet(7)
-	c.i32Const(124)
+	c.i32Const(136)
 	c.op(opI32Add)
 	c.localSet(7)
 
@@ -339,7 +339,27 @@ func emitPackGlbPropExtra(c *wasmCodeBuf, p glbPropPackLocals) {
 	c.localGet(pt2PtrL)
 	c.memOp(opI32Store, 2, 120)
 
-	emitAdvancePos(c, posL, 124)
+	// roughness_map (@124), metalness_map (@128), normal_map (@132)
+	for _, tf := range []struct {
+		name string
+		off  uint32
+	}{
+		{"roughness_map", 124},
+		{"metalness_map", 128},
+		{"normal_map", 132},
+	} {
+		c.localGet(posL)
+		if f, ok := matLay.byName[tf.name]; ok {
+			c.localGet(matPtrL)
+			c.memOp(opF64Load, 3, f.offset)
+			c.op(opI32TruncF64S)
+		} else {
+			c.i32Const(0)
+		}
+		c.memOp(opI32Store, 2, tf.off)
+	}
+
+	emitAdvancePos(c, posL, 136)
 
 	emitPackPoint2DList(c, posL, profListL, profLenL, jL, profDataL, pt2PtrL, pt2Lay)
 

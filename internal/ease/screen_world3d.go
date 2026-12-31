@@ -279,6 +279,15 @@ func readWorldProp(pr *RecordValue) (desktop.Prop3D, bool) {
 		if tv, ok := mat.Fields["texture"].(float64); ok && tv > 0 {
 			prop.Material.Texture = uint32(tv)
 		}
+		if rv, ok := mat.Fields["roughness_map"].(float64); ok && rv > 0 {
+			prop.Material.RoughnessMap = uint32(rv)
+		}
+		if mv, ok := mat.Fields["metalness_map"].(float64); ok && mv > 0 {
+			prop.Material.MetalnessMap = uint32(mv)
+		}
+		if nv, ok := mat.Fields["normal_map"].(float64); ok && nv > 0 {
+			prop.Material.NormalMap = uint32(nv)
+		}
 	}
 	return prop, prop.MeshKind > 0
 }
@@ -529,6 +538,60 @@ func (ev *Evaluator) execScreenExportGlb(args []Value, line, col int) (Value, er
 		return nil, err
 	}
 	return float64(len(glbBytes)), nil
+}
+
+func clampChannelByte(v float64) float64 {
+	r := math.Floor(v + 0.5)
+	if r < 0 {
+		return 0
+	}
+	if r > 255 {
+		return 255
+	}
+	return r
+}
+
+func (ev *Evaluator) execScreenNormals(args []Value, line, col int) (Value, error) {
+	gv, ok1 := args[0].(*GridValue)
+	strength, ok2 := args[1].(float64)
+	if !ok1 || !ok2 {
+		return nil, newError("TypeError", line, col, ev.source, "screen:normals expects (grid of number, number)", "")
+	}
+	w, h := gv.Width, gv.Height
+	if w <= 0 || h <= 0 {
+		return &GridValue{ElemType: "Color", Width: 0, Height: 0, Cells: NewSequence("Color")}, nil
+	}
+	heights := make([]float64, w*h)
+	for i := range w * h {
+		if v, ok := gv.Cells.At(i).(float64); ok {
+			heights[i] = v
+		}
+	}
+	out := make([]Value, w*h)
+	for y := range h {
+		ym := (y - 1 + h) % h
+		yp := (y + 1) % h
+		for x := range w {
+			xm := (x - 1 + w) % w
+			xp := (x + 1) % w
+			hL := heights[y*w+xm]
+			hR := heights[y*w+xp]
+			hD := heights[ym*w+x]
+			hU := heights[yp*w+x]
+			nx := (hL - hR) * 0.5 * strength
+			ny := (hU - hD) * 0.5 * strength
+			invLen := 1.0 / math.Sqrt(nx*nx+ny*ny+1.0)
+			r := clampChannelByte((nx*invLen*0.5 + 0.5) * 255.0)
+			g := clampChannelByte((ny*invLen*0.5 + 0.5) * 255.0)
+			b := clampChannelByte((invLen*0.5 + 0.5) * 255.0)
+			out[y*w+x] = &RecordValue{
+				TypeName: "Color",
+				Fields:   map[string]Value{"r": r, "g": g, "b": b, "a": 255.0},
+				Order:    []string{"r", "g", "b", "a"},
+			}
+		}
+	}
+	return &GridValue{ElemType: "Color", Width: w, Height: h, Cells: NewSequence("Color", out...)}, nil
 }
 
 func (ev *Evaluator) execScreenExportPng(args []Value, line, col int) (Value, error) {

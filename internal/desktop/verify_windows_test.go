@@ -599,6 +599,72 @@ func TestDesktopLiveGPUShadowAndBloom(t *testing.T) {
 	if litExtrude == 0 {
 		t.Fatal("expected lit extrude pixels, found none")
 	}
+
+	// 7. PBR normal_map + roughness_map + metalness_map produce spatial lighting variation with zero glGetError.
+	const mw, mh = 16, 16
+	rPix := make([]byte, mw*mh*4)
+	mPix := make([]byte, mw*mh*4)
+	nPix := make([]byte, mw*mh*4)
+	for y := range mh {
+		for x := range mw {
+			off := (y*mw + x) * 4
+			rv := byte(240)
+			mv := byte(10)
+			nx := byte(60)
+			if x >= mw/2 {
+				rv = 30
+				mv = 230
+				nx = 200
+			}
+			rPix[off], rPix[off+1], rPix[off+2], rPix[off+3] = rv, rv, rv, 255
+			mPix[off], mPix[off+1], mPix[off+2], mPix[off+3] = mv, mv, mv, 255
+			nPix[off], nPix[off+1], nPix[off+2], nPix[off+3] = nx, 128, 220, 255
+		}
+	}
+	g.UploadTexture(10, rPix, mw, mh)
+	g.UploadTexture(11, mPix, mw, mh)
+	g.UploadTexture(12, nPix, mw, mh)
+	g.Clear(RGBA{0, 0, 0, 255})
+	g.RenderWorld(&World3D{
+		Cam: Camera3D{Pos: Vec3{0, 0, 2.4}, FOVDeg: 60},
+		Sun: Sun3D{Dir: Vec3{0.6, -0.3, -0.75}, Color: RGBA{255, 255, 255, 255}, Intensity: 1.8, Shadows: 0},
+		Env: Environment3D{Sky: RGBA{10, 10, 15, 255}, Horizon: RGBA{0, 0, 0, 255}, Ambient: 0.25, Fog: 0.0, Bloom: 0.0, Exposure: 1.0, Tonemap: 1},
+		Props: []Prop3D{
+			{
+				MeshKind: WorldPrimBox,
+				MeshSize: Vec3{1.8, 1.8, 0.2},
+				Scale:    Vec3{1, 1, 1},
+				Material: Material3D{
+					Color:        RGBA{200, 210, 220, 255},
+					Opacity:      1.0,
+					RoughnessMap: 10,
+					MetalnessMap: 11,
+					NormalMap:    12,
+				},
+			},
+		},
+	})
+	g.FlushAndSwap()
+	pbrImg, pbrErr := g.ReadPixelsRGBA(0, 0, 128, 128)
+	if pbrErr != 0 {
+		t.Fatalf("glGetError PBR map render: %#x", pbrErr)
+	}
+	minLuma, maxLuma := 255, 0
+	for y := 48; y < 80; y++ {
+		for x := 48; x < 80; x++ {
+			off := (y*128 + x) * 4
+			luma := int(pbrImg[off])
+			if luma < minLuma {
+				minLuma = luma
+			}
+			if luma > maxLuma {
+				maxLuma = luma
+			}
+		}
+	}
+	if maxLuma-minLuma <= 10 {
+		t.Fatalf("expected PBR normal/roughness/metalness variation across center quad, got min=%d max=%d", minLuma, maxLuma)
+	}
 }
 
 func TestDesktopLiveGPUTextureAndMultiFont(t *testing.T) {

@@ -64,16 +64,19 @@ type Environment3D struct {
 
 // Material3D describes PBR-lite surface properties and optional procedural pattern.
 type Material3D struct {
-	Name      string
-	Color     RGBA
-	Emissive  RGBA
-	Roughness float64
-	Metalness float64
-	Glow      float64
-	Opacity   float64
-	Pattern   uint8
-	Blend     uint8 // 0=normal, 1=add (volumetric Fresnel)
-	Texture   uint32
+	Name         string
+	Color        RGBA
+	Emissive     RGBA
+	Roughness    float64
+	Metalness    float64
+	Glow         float64
+	Opacity      float64
+	Pattern      uint8
+	Blend        uint8 // 0=normal, 1=add (volumetric Fresnel)
+	Texture      uint32
+	RoughnessMap uint32
+	MetalnessMap uint32
+	NormalMap    uint32
 }
 
 // Vec2 is a 2D point in pixel or profile space.

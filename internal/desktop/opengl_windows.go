@@ -467,6 +467,9 @@ func (p *glProcs) uniform3f(loc uintptr, x, y, z float32) {
 type glWorldUniforms struct {
 	lightVP, shadowMap, hasShadow                  uintptr
 	tex, hasTex                                    uintptr
+	roughMap, hasRoughMap                          uintptr
+	metalMap, hasMetalMap                          uintptr
+	normalMap, hasNormalMap                        uintptr
 	objPos, objRot, objScale                       uintptr
 	camPos, yaw, pitch, roll, scale, near, far     uintptr
 	baseColor, emissive, glow, roughness           uintptr
@@ -665,6 +668,12 @@ func (g *GLRenderer) initWorld3DPipeline() {
 		hasShadow:    u("uHasShadow"),
 		tex:          u("uTex"),
 		hasTex:       u("uHasTex"),
+		roughMap:     u("uRoughMap"),
+		hasRoughMap:  u("uHasRoughMap"),
+		metalMap:     u("uMetalMap"),
+		hasMetalMap:  u("uHasMetalMap"),
+		normalMap:    u("uNormalMap"),
+		hasNormalMap: u("uHasNormalMap"),
 		objPos:       u("uObjPos"),
 		objRot:       u("uObjRot"),
 		objScale:     u("uObjScale"),
@@ -768,6 +777,27 @@ func (g *GLRenderer) resolvePropMesh(prop Prop3D) (glPrimMesh, Vec3) {
 	return g.worldPrims[prop.MeshKind], Vec3{X: prop.MeshSize.X * prop.Scale.X, Y: sy, Z: prop.MeshSize.Z * prop.Scale.Z}
 }
 
+func (g *GLRenderer) bindTextureSlot(handle uint32, unit int, texLoc, hasLoc uintptr) {
+	if handle > 0 {
+		if tex, ok := g.userTex[handle]; ok && tex != 0 {
+			_, _, _ = syscall.SyscallN(g.p.glActiveTexture, glTexture0+uintptr(unit))
+			_, _, _ = syscall.SyscallN(g.p.glBindTexture, glTexture2D, uintptr(tex))
+			_, _, _ = syscall.SyscallN(g.p.glUniform1i, texLoc, uintptr(unit))
+			_, _, _ = syscall.SyscallN(g.p.glUniform1i, hasLoc, 1)
+			return
+		}
+	}
+	_, _, _ = syscall.SyscallN(g.p.glUniform1i, hasLoc, 0)
+}
+
+func (g *GLRenderer) bindMaterialTextures(mat Material3D) {
+	g.bindTextureSlot(mat.Texture, 0, g.worldU.tex, g.worldU.hasTex)
+	g.bindTextureSlot(mat.RoughnessMap, 3, g.worldU.roughMap, g.worldU.hasRoughMap)
+	g.bindTextureSlot(mat.MetalnessMap, 4, g.worldU.metalMap, g.worldU.hasMetalMap)
+	g.bindTextureSlot(mat.NormalMap, 5, g.worldU.normalMap, g.worldU.hasNormalMap)
+	_, _, _ = syscall.SyscallN(g.p.glActiveTexture, glTexture0)
+}
+
 func (g *GLRenderer) drawWorldProp(prop Prop3D) {
 	pm, objScale := g.resolvePropMesh(prop)
 	if pm.vao == 0 || pm.count <= 0 {
@@ -789,18 +819,7 @@ func (g *GLRenderer) drawWorldProp(prop Prop3D) {
 		isT = 1
 	}
 	_, _, _ = syscall.SyscallN(g.p.glUniform1i, g.worldU.isTorus, isT)
-	if prop.Material.Texture > 0 {
-		if tex, ok := g.userTex[prop.Material.Texture]; ok && tex != 0 {
-			_, _, _ = syscall.SyscallN(g.p.glActiveTexture, glTexture0)
-			_, _, _ = syscall.SyscallN(g.p.glBindTexture, glTexture2D, uintptr(tex))
-			_, _, _ = syscall.SyscallN(g.p.glUniform1i, g.worldU.tex, 0)
-			_, _, _ = syscall.SyscallN(g.p.glUniform1i, g.worldU.hasTex, 1)
-		} else {
-			_, _, _ = syscall.SyscallN(g.p.glUniform1i, g.worldU.hasTex, 0)
-		}
-	} else {
-		_, _, _ = syscall.SyscallN(g.p.glUniform1i, g.worldU.hasTex, 0)
-	}
+	g.bindMaterialTextures(prop.Material)
 	_, _, _ = syscall.SyscallN(g.p.glBindVertexArray, uintptr(pm.vao))
 	_, _, _ = syscall.SyscallN(g.p.glDrawArrays, glTriangles, 0, uintptr(pm.count))
 	g.curDraws++

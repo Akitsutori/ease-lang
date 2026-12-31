@@ -331,6 +331,8 @@ func (wc *wasmCompiler) inferModuleCallTypeWithEnv(ex *CallExpr, env map[string]
 			return wasmTypeInfo{kind: wkRec, name: "screen.Point2D"}
 		case "box", "sphere", "cylinder", "capsule", "torus", "bevel", "lathe", "extrude":
 			return wasmTypeInfo{kind: wkRec, name: "screen.Mesh3D"}
+		case "normals":
+			return wasmTypeInfo{kind: wkGrid, name: "screen.Color", elemKind: wkRec}
 		}
 	case "synth":
 		if ex.Callee == "play" || ex.Callee == "stop" {
@@ -430,6 +432,8 @@ func (wc *wasmCompiler) inferBuiltinCallTypeWithEnv(ex *CallExpr, env map[string
 		}
 	case "size", "count", "sum", "avg", "abs", "floor", "round", "min", "max", "math_sin", "math_cos", "math_tan", "math_atan2", "math_sqrt", "math_pow", "math_exp", "math_log", "math_noise", "math_pnoise":
 		return wasmTypeInfo{kind: wkNum}
+	case "screen_normals":
+		return wasmTypeInfo{kind: wkGrid, name: "screen.Color", elemKind: wkRec}
 	case "contains":
 		return wasmTypeInfo{kind: wkCond}
 	default:

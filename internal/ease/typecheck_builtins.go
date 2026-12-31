@@ -39,6 +39,19 @@ func (v *typeValidator) checkCallPermissions(ex *CallExpr) error {
 	if ex.Module != "" {
 		return nil
 	}
+	if ex.Callee == "screen_normals" && len(ex.Args) >= 2 {
+		argSt := v.inferExprTypeState(ex.Args[0])
+		if argSt.isGrid() && argSt.listElemType != "" && argSt.listElemType != "any" && argSt.listElemType != "number" {
+			return newError(
+				"TypeError",
+				ex.Line,
+				ex.Col,
+				v.source,
+				fmt.Sprintf("screen:normals heights must be a grid of number, got grid of %s", argSt.listElemType),
+				"Use 'grid w h of number' for heightmaps.",
+			)
+		}
+	}
 	if ex.Callee == "screen_texture" && len(ex.Args) >= 2 {
 		argSt := v.inferExprTypeState(ex.Args[1])
 		if argSt.isGrid() && argSt.listElemType != "" && argSt.listElemType != "any" && argSt.listElemType != "number" && argSt.listElemType != "Color" && !strings.HasSuffix(argSt.listElemType, ".Color") {
@@ -1135,6 +1148,8 @@ func (v *typeValidator) inferBuiltinCallTypeState(ex *CallExpr) varTypeState {
 		return varTypeState{exactNonRecord: true, exactBaseType: "number"}
 	case "screen_show":
 		return varTypeState{exactRecord: "FrameState"}
+	case "screen_normals":
+		return varTypeState{containerKind: "grid", listElemType: "Color"}
 	case "http_call":
 		return varTypeState{exactRecord: "http_response"}
 	case "range":

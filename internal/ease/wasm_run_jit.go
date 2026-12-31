@@ -405,21 +405,24 @@ func jitReadPackedProp3D(mod api.Module, buf []byte, off int) (desktop.Prop3D, b
 		Rot:      desktop.Vec3{X: jitReadF32(buf, off+28), Y: jitReadF32(buf, off+32), Z: jitReadF32(buf, off+36)},
 		Scale:    desktop.Vec3{X: jitReadF32(buf, off+40), Y: jitReadF32(buf, off+44), Z: jitReadF32(buf, off+48)},
 		Material: desktop.Material3D{
-			Color:     col,
-			Emissive:  toDesktopRGBA(parseColor(jitReadStr(mod, jitReadU32(buf, off+60), jitReadU32(buf, off+64)))),
-			Roughness: jitReadF32(buf, off+68),
-			Metalness: jitReadF32(buf, off+72),
-			Glow:      jitReadF32(buf, off+76),
-			Opacity:   jitReadF32(buf, off+80),
-			Pattern:   buf[off+84],
-			Blend:     buf[off+85],
-			Texture:   jitReadU32(buf, off+88),
+			Color:        col,
+			Emissive:     toDesktopRGBA(parseColor(jitReadStr(mod, jitReadU32(buf, off+60), jitReadU32(buf, off+64)))),
+			Roughness:    jitReadF32(buf, off+68),
+			Metalness:    jitReadF32(buf, off+72),
+			Glow:         jitReadF32(buf, off+76),
+			Opacity:      jitReadF32(buf, off+80),
+			Pattern:      buf[off+84],
+			Blend:        buf[off+85],
+			Texture:      jitReadU32(buf, off+88),
+			RoughnessMap: jitReadU32(buf, off+124),
+			MetalnessMap: jitReadU32(buf, off+128),
+			NormalMap:    jitReadU32(buf, off+132),
 		},
 	}, true
 }
 
 func jitReadGlbProp(mod api.Module, buf []byte, off *int) (desktop.Prop3D, bool, bool) {
-	if *off+124 > len(buf) {
+	if *off+136 > len(buf) {
 		return desktop.Prop3D{}, false, false
 	}
 	prop, keep := jitReadPackedProp3D(mod, buf, *off)
@@ -437,7 +440,7 @@ func jitReadGlbProp(mod api.Module, buf []byte, off *int) (desktop.Prop3D, bool,
 	prop.MeshSegments = int(jitReadU32(buf, *off+112))
 	profLen := int(jitReadU32(buf, *off+116))
 	holeCount := int(jitReadU32(buf, *off+120))
-	*off += 124
+	*off += 136
 	if profLen < 0 || holeCount < 0 || *off+profLen*8 > len(buf) {
 		return desktop.Prop3D{}, false, false
 	}

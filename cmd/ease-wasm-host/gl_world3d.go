@@ -30,6 +30,12 @@ const (
 	wUHasShadow
 	wUTex
 	wUHasTex
+	wURoughMap
+	wUHasRoughMap
+	wUMetalMap
+	wUHasMetalMap
+	wUNormalMap
+	wUHasNormalMap
 	wUObjPos
 	wUObjRot
 	wUObjScale
@@ -94,7 +100,7 @@ const (
 		"vW=wp;vN=wn;vU=aU;vZ=depth;vL=uLightVP*vec4(wp,1);gl_Position=vec4((x1*uRoll.x+y2*uRoll.y)*uScale.x,(-x1*uRoll.y+y2*uRoll.x)*uScale.y,((uFar+uNear)*depth-2*uFar*uNear)/(uFar-uNear),depth);}"
 
 	hostWorld3DFS = "#version 330 core\nin vec3 vW,vN;in vec2 vU;in float vZ;in vec4 vL;" +
-		"uniform sampler2D uShadowMap,uTex;uniform int uHasShadow,uHasTex;" +
+		"uniform sampler2D uShadowMap,uTex,uRoughMap,uMetalMap,uNormalMap;uniform int uHasShadow,uHasTex,uHasRoughMap,uHasMetalMap,uHasNormalMap;" +
 		"uniform vec3 uCamPos,uBaseColor,uEmissive,uSunDir,uSunColor,uSkyColor,uHorizonColor;" +
 		"uniform float uGlow,uRoughness,uMetalness,uOpacity,uSunIntensity,uAmbient,uFog,uExposure;" +
 		"uniform int uPattern,uAdditive,uTonemap,uLightCount;uniform vec4 uLightPosI[16];uniform vec3 uLightCol[16];out vec4 frag;" +
@@ -106,9 +112,13 @@ const (
 		"else if(uPattern==2)a*=mix(.62,1.18,mod(floor(vW.x*1.5)+floor(vW.z*1.5),2));" +
 		"else if(uPattern==3)a*=mix(.82,1.18,h2(floor(vU*24+vW.xz*2)));" +
 		"else if(uPattern==4){float bd=min(min(vU.x,1-vU.x),min(vU.y,1-vU.y)),fw=max(fwidth(bd),.0015),e=1-smoothstep(.018-fw,.018+fw,bd);a=mix(a,uEmissive,e*.35);em=uEmissive*max(uGlow,1.2)*e;}" +
-		"vec3 N=normalize(vN),V=normalize(uCamPos-vW);" +
+		"vec3 N=normalize(vN);" +
+		"if(uHasNormalMap!=0){vec3 mN=texture(uNormalMap,vU).xyz*2-1,dp1=dFdx(vW),dp2=dFdy(vW);vec2 d1=dFdx(vU),d2=dFdy(vU);" +
+		"vec3 T=cross(dp2,N)*d1.x+cross(N,dp1)*d2.x,B=cross(dp2,N)*d1.y+cross(N,dp1)*d2.y;float mTB=max(dot(T,T),dot(B,B));" +
+		"if(mTB>1e-8){float iv=inversesqrt(mTB);N=normalize(mat3(T*iv,B*iv,N)*mN);}}" +
+		"vec3 V=normalize(uCamPos-vW);" +
 		"if(uAdditive!=0){frag=vec4((uBaseColor+uEmissive*max(uGlow,1))*exp(-max(vZ,0)*max(uFog,0)),clamp(uOpacity,0,1)*pow(abs(dot(N,V)),1.5));return;}" +
-		"float r=clamp(uRoughness,.05,1),m=clamp(uMetalness,0,1),sh=mix(128,4,r*r);" +
+		"float r=clamp(uHasRoughMap!=0?texture(uRoughMap,vU).g:uRoughness,.05,1),m=clamp(uHasMetalMap!=0?texture(uMetalMap,vU).b:uMetalness,0,1),sh=mix(128,4,r*r);" +
 		"vec3 F0=mix(vec3(.04),a,m),da=a*(1-m),lit=da*mix(uHorizonColor,uSkyColor,.5*N.y+.5)*uAmbient*2;" +
 		"vec3 L=normalize(-uSunDir),H=normalize(L+V);float ndl=max(dot(N,L),0);" +
 		"lit+=(da*ndl+F0*pow(max(dot(N,H),0),sh)*(.25+.75*(1-r)))*uSunColor*uSunIntensity*csh(ndl);" +
@@ -119,6 +129,7 @@ const (
 
 var hostWorldUniformNames = [wUCount]string{
 	"uLightVP", "uShadowMap", "uHasShadow", "uTex", "uHasTex",
+	"uRoughMap", "uHasRoughMap", "uMetalMap", "uHasMetalMap", "uNormalMap", "uHasNormalMap",
 	"uObjPos", "uObjRot", "uObjScale", "uCamPos", "uYaw", "uPitch", "uRoll", "uScale", "uNear", "uFar",
 	"uBaseColor", "uEmissive", "uGlow", "uRoughness", "uMetalness", "uOpacity", "uPattern", "uAdditive", "uIsTorus",
 	"uSunDir", "uSunColor", "uSunIntensity", "uSkyColor", "uHorizonColor", "uAmbient", "uFog",
@@ -428,39 +439,45 @@ func (g *glRenderer) u3c(idx int, col rgba) {
 }
 
 type hostPropEntry struct {
-	off     int
-	pos     desktop.Vec3
-	rot     desktop.Vec3
-	scale   desktop.Vec3
-	kind    uint8
-	size    desktop.Vec3
-	radius  float64
-	segs    int
-	profile []desktop.Vec2
-	holes   [][]desktop.Vec2
-	blend   byte
-	opacity float32
+	off       int
+	pos       desktop.Vec3
+	rot       desktop.Vec3
+	scale     desktop.Vec3
+	kind      uint8
+	size      desktop.Vec3
+	radius    float64
+	segs      int
+	profile   []desktop.Vec2
+	holes     [][]desktop.Vec2
+	blend     byte
+	opacity   float32
+	roughMap  uint32
+	metalMap  uint32
+	normalMap uint32
 }
 
 func readHostPropEntry(buf []byte, off *int) (hostPropEntry, bool) {
-	if *off+124 > len(buf) {
+	if *off+136 > len(buf) {
 		return hostPropEntry{}, false
 	}
 	p := hostPropEntry{
-		off:     *off,
-		kind:    buf[*off],
-		size:    desktop.Vec3{X: readF32LE(buf, *off+4), Y: readF32LE(buf, *off+8), Z: readF32LE(buf, *off+12)},
-		pos:     desktop.Vec3{X: readF32LE(buf, *off+16), Y: readF32LE(buf, *off+20), Z: readF32LE(buf, *off+24)},
-		rot:     desktop.Vec3{X: readF32LE(buf, *off+28), Y: readF32LE(buf, *off+32), Z: readF32LE(buf, *off+36)},
-		scale:   desktop.Vec3{X: readF32LE(buf, *off+40), Y: readF32LE(buf, *off+44), Z: readF32LE(buf, *off+48)},
-		blend:   buf[*off+85],
-		opacity: readF32(buf, *off+80),
-		radius:  readF32LE(buf, *off+108),
-		segs:    int(readU32LE(buf, *off+112)),
+		off:       *off,
+		kind:      buf[*off],
+		size:      desktop.Vec3{X: readF32LE(buf, *off+4), Y: readF32LE(buf, *off+8), Z: readF32LE(buf, *off+12)},
+		pos:       desktop.Vec3{X: readF32LE(buf, *off+16), Y: readF32LE(buf, *off+20), Z: readF32LE(buf, *off+24)},
+		rot:       desktop.Vec3{X: readF32LE(buf, *off+28), Y: readF32LE(buf, *off+32), Z: readF32LE(buf, *off+36)},
+		scale:     desktop.Vec3{X: readF32LE(buf, *off+40), Y: readF32LE(buf, *off+44), Z: readF32LE(buf, *off+48)},
+		blend:     buf[*off+85],
+		opacity:   readF32(buf, *off+80),
+		radius:    readF32LE(buf, *off+108),
+		segs:      int(readU32LE(buf, *off+112)),
+		roughMap:  readU32LE(buf, *off+124),
+		metalMap:  readU32LE(buf, *off+128),
+		normalMap: readU32LE(buf, *off+132),
 	}
 	profLen := int(readU32LE(buf, *off+116))
 	holeCount := int(readU32LE(buf, *off+120))
-	*off += 124
+	*off += 136
 	if profLen < 0 || holeCount < 0 || *off+profLen*8 > len(buf) {
 		return hostPropEntry{}, false
 	}
@@ -585,6 +602,27 @@ func (g *glRenderer) resolveHostPropMesh(p hostPropEntry) (hostPrimMesh, desktop
 	return g.worldPrims[p.kind], desktop.Vec3{X: p.size.X * p.scale.X, Y: sy, Z: p.size.Z * p.scale.Z}
 }
 
+func (g *glRenderer) bindHostTextureSlot(handle uint32, unit int, texIdx, hasIdx int) {
+	if handle > 0 {
+		if tex, ok := g.userTex[handle]; ok && tex != 0 {
+			_, _, _ = syscall.SyscallN(g.p.glActiveTexture, glTexture0+uintptr(unit))
+			_, _, _ = syscall.SyscallN(g.p.glBindTexture, glTexture2D, uintptr(tex))
+			_, _, _ = syscall.SyscallN(g.p.glUniform1i, g.worldU[texIdx], uintptr(unit))
+			_, _, _ = syscall.SyscallN(g.p.glUniform1i, g.worldU[hasIdx], 1)
+			return
+		}
+	}
+	_, _, _ = syscall.SyscallN(g.p.glUniform1i, g.worldU[hasIdx], 0)
+}
+
+func (g *glRenderer) bindHostMaterialTextures(buf []byte, p hostPropEntry) {
+	g.bindHostTextureSlot(readU32LE(buf, p.off+88), 0, wUTex, wUHasTex)
+	g.bindHostTextureSlot(p.roughMap, 3, wURoughMap, wUHasRoughMap)
+	g.bindHostTextureSlot(p.metalMap, 4, wUMetalMap, wUHasMetalMap)
+	g.bindHostTextureSlot(p.normalMap, 5, wUNormalMap, wUHasNormalMap)
+	_, _, _ = syscall.SyscallN(g.p.glActiveTexture, glTexture0)
+}
+
 func (g *glRenderer) drawWorldPropBuf(buf []byte, p hostPropEntry, readStr func(ptr, length uint32) string) {
 	pm, objScale := g.resolveHostPropMesh(p)
 	if pm.vao == 0 || pm.count <= 0 {
@@ -607,19 +645,7 @@ func (g *glRenderer) drawWorldPropBuf(buf []byte, p hostPropEntry, readStr func(
 		isT = 1
 	}
 	_, _, _ = syscall.SyscallN(g.p.glUniform1i, g.worldU[wUIsTorus], isT)
-	texHandle := readU32LE(buf, off+88)
-	if texHandle > 0 {
-		if tex, ok := g.userTex[texHandle]; ok && tex != 0 {
-			_, _, _ = syscall.SyscallN(g.p.glActiveTexture, glTexture0)
-			_, _, _ = syscall.SyscallN(g.p.glBindTexture, glTexture2D, uintptr(tex))
-			_, _, _ = syscall.SyscallN(g.p.glUniform1i, g.worldU[wUTex], 0)
-			_, _, _ = syscall.SyscallN(g.p.glUniform1i, g.worldU[wUHasTex], 1)
-		} else {
-			_, _, _ = syscall.SyscallN(g.p.glUniform1i, g.worldU[wUHasTex], 0)
-		}
-	} else {
-		_, _, _ = syscall.SyscallN(g.p.glUniform1i, g.worldU[wUHasTex], 0)
-	}
+	g.bindHostMaterialTextures(buf, p)
 	_, _, _ = syscall.SyscallN(g.p.glBindVertexArray, uintptr(pm.vao))
 	_, _, _ = syscall.SyscallN(g.p.glDrawArrays, glTriangles, 0, uintptr(pm.count))
 }

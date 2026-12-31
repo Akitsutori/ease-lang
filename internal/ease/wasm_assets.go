@@ -230,11 +230,11 @@ const wasmHostJS = `(function () {
     return { pos: [p.pos[0]+rp[0], p.pos[1]+rp[1], p.pos[2]+rp[2]], rot: composeEulerJS(p.rot, c.rot), scale: [c.scale[0]*p.scale[0], c.scale[1]*p.scale[1], c.scale[2]*p.scale[2]] };
   }
   function readPropEntryJS(dv, st, readStrFn) {
-    if (st.off + 124 > dv.byteLength) return null;
+    if (st.off + 136 > dv.byteLength) return null;
     const o = st.off;
     const profLen = dv.getUint32(o + 116, true);
     const holeCount = dv.getUint32(o + 120, true);
-    st.off = o + 124;
+    st.off = o + 136;
     if (st.off + profLen * 8 > dv.byteLength) return null;
     const profile = [];
     for (let i = 0; i < profLen; i++) {
@@ -269,6 +269,9 @@ const wasmHostJS = `(function () {
       pattern: dv.getUint8(o + 84),
       blend: dv.getUint8(o + 85),
       texture: dv.getUint32(o + 88, true),
+      roughnessMap: dv.getUint32(o + 124, true),
+      metalnessMap: dv.getUint32(o + 128, true),
+      normalMap: dv.getUint32(o + 132, true),
       meshRadius: dv.getFloat32(o + 108, true),
       meshSegments: dv.getInt32(o + 112, true),
       meshProfile: profile,
@@ -729,7 +732,7 @@ const wasmHostJS = `(function () {
       "void main(){vec3 sp=(uIsTorus!=0)?(aPos*uObjScale.x+aNorm*uObjScale.y):(aPos*uObjScale);vec3 wp=rotE(sp,uObjRot)+uObjPos;vec3 invS=1.0/max(abs(uObjScale),vec3(0.0001));vec3 wn=(uIsTorus!=0)?normalize(rotE(aNorm,uObjRot)):normalize(rotE(aNorm*invS,uObjRot));vec3 d=wp-uCamPos;float x1=d.x*uYaw.x-d.z*uYaw.y;float z1=d.x*uYaw.y+d.z*uYaw.x;float y2=d.y*uPitch.x+z1*uPitch.y;float z2=-d.y*uPitch.y+z1*uPitch.x;float x3=x1*uRoll.x+y2*uRoll.y;float y3=-x1*uRoll.y+y2*uRoll.x;float depth=-z2;float ndcZ=((uFar+uNear)*depth-2.0*uFar*uNear)/(uFar-uNear);vWorldPos=wp;vWorldNorm=wn;vUV=aUV;vCamZ=depth;vLightPos=uLightVP*vec4(wp,1.0);gl_Position=vec4(x3*uScale.x,y3*uScale.y,ndcZ,depth);}\n";
     const fs = "#version 300 es\nprecision highp float;\n" +
       "in vec3 vWorldPos, vWorldNorm;\nin vec2 vUV;\nin float vCamZ;\nin vec4 vLightPos;\n" +
-      "uniform sampler2D uShadowMap, uTex;\nuniform int uHasShadow, uHasTex;\n" +
+      "uniform sampler2D uShadowMap, uTex, uRoughMap, uMetalMap, uNormalMap;\nuniform int uHasShadow, uHasTex, uHasRoughMap, uHasMetalMap, uHasNormalMap;\n" +
       "uniform vec3 uCamPos, uBaseColor, uEmissive, uSunDir, uSunColor, uSkyColor, uHorizonColor;\n" +
       "uniform float uGlow, uRoughness, uMetalness, uOpacity, uSunIntensity, uAmbient, uFog;\n" +
       "uniform int uPattern, uAdditive, uLightCount;\nuniform vec4 uLightPosI[16];\nuniform vec3 uLightCol[16];\nout vec4 fragColor;\n" +
@@ -741,8 +744,9 @@ const wasmHostJS = `(function () {
       "else if(uPattern==3){float n=h21(floor(vUV*24.0+vWorldPos.xz*2.0));alb*=mix(0.82,1.18,n);}\n" +
       "else if(uPattern==4){float bd=min(min(vUV.x,1.0-vUV.x),min(vUV.y,1.0-vUV.y)),fw=max(fwidth(bd),0.0015),ed=1.0-smoothstep(0.018-fw,0.018+fw,bd);alb=mix(alb,uEmissive,ed*0.35);em=uEmissive*max(uGlow,1.2)*ed;}\n" +
       "vec3 N=normalize(vWorldNorm),V=normalize(uCamPos-vWorldPos);\n" +
+      "if(uHasNormalMap!=0){vec3 mN=texture(uNormalMap,vUV).xyz*2.0-1.0,dp1=dFdx(vWorldPos),dp2=dFdy(vWorldPos);vec2 d1=dFdx(vUV),d2=dFdy(vUV);vec3 T=cross(dp2,N)*d1.x+cross(N,dp1)*d2.x,B=cross(dp2,N)*d1.y+cross(N,dp1)*d2.y;float mTB=max(dot(T,T),dot(B,B));if(mTB>1e-8){float iv=inversesqrt(mTB);N=normalize(mat3(T*iv,B*iv,N)*mN);}}\n" +
       "if(uAdditive!=0){float fr=pow(abs(dot(N,V)),1.5);float fa=exp(-max(vCamZ,0.0)*max(uFog,0.0));fragColor=vec4((uBaseColor+uEmissive*max(uGlow,1.0))*fa,clamp(uOpacity,0.0,1.0)*fr);return;}\n" +
-      "float r=clamp(uRoughness,0.05,1.0),m=clamp(uMetalness,0.0,1.0);\n" + +
+      "float r=clamp(uHasRoughMap!=0?texture(uRoughMap,vUV).g:uRoughness,0.05,1.0),m=clamp(uHasMetalMap!=0?texture(uMetalMap,vUV).b:uMetalness,0.0,1.0);\n" + +
       "vec3 lit=da*mix(uHorizonColor,uSkyColor,0.5*N.y+0.5)*(uAmbient*2.0);\nvec3 L=normalize(-uSunDir),H=normalize(L+V);float ndl=max(dot(N,L),0.0);\nfloat sp=pow(max(dot(N,H),0.0),sh)*(0.25+0.75*(1.0-r));\nlit+=(da*ndl+F0*sp)*uSunColor*uSunIntensity*calcShadow(ndl);\n" +
       "for(int i=0;i<16;i++){if(i>=uLightCount)break;vec3 ld=uLightPosI[i].xyz-vWorldPos;float d2=dot(ld,ld);float att=uLightPosI[i].w/(1.0+d2*0.14);vec3 pl=ld*inversesqrt(max(d2,0.0001));vec3 ph=normalize(pl+V);float ps=pow(max(dot(N,ph),0.0),sh)*(0.2+0.8*(1.0-r));lit+=(da*max(dot(N,pl),0.0)+F0*ps)*uLightCol[i]*att;}\n" +
       "vec3 col=mix(lit+em,uHorizonColor,clamp(1.0-exp(-max(vCamZ,0.0)*max(uFog,0.0)),0.0,1.0));\nfragColor=vec4(col,clamp(uOpacity,0.0,1.0));}\n";
@@ -752,6 +756,9 @@ const wasmHostJS = `(function () {
     worldU = {
       lightVP: u("uLightVP"), shadowMap: u("uShadowMap"), hasShadow: u("uHasShadow"),
       tex: u("uTex"), hasTex: u("uHasTex"),
+      roughMap: u("uRoughMap"), hasRoughMap: u("uHasRoughMap"),
+      metalMap: u("uMetalMap"), hasMetalMap: u("uHasMetalMap"),
+      normalMap: u("uNormalMap"), hasNormalMap: u("uHasNormalMap"),
       objPos: u("uObjPos"), objRot: u("uObjRot"), objScale: u("uObjScale"),
       camPos: u("uCamPos"), yaw: u("uYaw"), pitch: u("uPitch"), roll: u("uRoll"),
       scale: u("uScale"), near: u("uNear"), far: u("uFar"),
@@ -1378,15 +1385,21 @@ const wasmHostJS = `(function () {
         gl.uniform1i(worldU.pattern, p.pattern);
         gl.uniform1i(worldU.additive, p.blend ? 1 : 0);
         gl.uniform1i(worldU.isTorus, p.meshKind === 5 ? 1 : 0);
-        const utex = p.texture > 0 ? userTextures.get(p.texture) : null;
-        if (utex) {
-          gl.activeTexture(gl.TEXTURE0);
-          gl.bindTexture(gl.TEXTURE_2D, utex);
-          gl.uniform1i(worldU.tex, 0);
-          gl.uniform1i(worldU.hasTex, 1);
-        } else {
-          gl.uniform1i(worldU.hasTex, 0);
-        }
+        const bindSlot = (h, unit, texU, hasU) => {
+          const utex = h > 0 ? userTextures.get(h) : null;
+          if (utex) {
+            gl.activeTexture(gl.TEXTURE0 + unit);
+            gl.bindTexture(gl.TEXTURE_2D, utex);
+            gl.uniform1i(texU, unit);
+            gl.uniform1i(hasU, 1);
+          } else {
+            gl.uniform1i(hasU, 0);
+          }
+        };
+        bindSlot(p.texture, 0, worldU.tex, worldU.hasTex);
+        bindSlot(p.roughnessMap, 3, worldU.roughMap, worldU.hasRoughMap);
+        bindSlot(p.metalnessMap, 4, worldU.metalMap, worldU.hasMetalMap);
+        bindSlot(p.normalMap, 5, worldU.normalMap, worldU.hasNormalMap);
         gl.bindVertexArray(pm.vao);
         gl.drawArrays(gl.TRIANGLES, 0, pm.count);
       };

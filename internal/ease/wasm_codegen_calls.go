@@ -206,6 +206,8 @@ func (wc *wasmCompiler) emitScreenModuleCall(c *wasmCodeBuf, ex *CallExpr) (bool
 	case "box", "sphere", "cylinder", "capsule", "torus", "bevel", "lathe", "extrude":
 		wc.emitScreenPrimitiveCall(c, ex)
 		return true, nil
+	case "normals":
+		return true, wc.emitScreenNormalsCall(c, ex)
 	}
 	return false, nil
 }
@@ -542,6 +544,8 @@ func (wc *wasmCompiler) emitBuiltinCall(c *wasmCodeBuf, ex *CallExpr) (bool, err
 		return true, wc.emitMathBuiltinCall(c, ex)
 	case "math_sin", "math_cos", "math_tan", "math_atan2", "math_sqrt", "math_pow", "math_exp", "math_log", "math_noise", "math_pnoise":
 		return true, wc.emitStdMathCall(c, ex)
+	case "screen_normals":
+		return true, wc.emitScreenNormalsCall(c, ex)
 	case "trim", "upper", "lower", "slice", "split", "join", "replace":
 		return true, wc.emitTextBuiltinCall(c, ex)
 	case "text_detect":

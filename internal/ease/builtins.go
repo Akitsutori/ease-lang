@@ -155,6 +155,11 @@ func (ev *Evaluator) callBuiltin(name string, args []Value, line, col int) (Valu
 			return nil, true, newError("RuntimeError", line, col, ev.source, "screen_texture takes 2 arguments (Screen, pixel_grid)", "")
 		}
 		v, err = ev.execScreenTexture(args, line, col)
+	case "screen_normals":
+		if len(args) != 2 {
+			return nil, true, newError("RuntimeError", line, col, ev.source, "screen_normals takes 2 arguments (heights, strength)", "")
+		}
+		v, err = ev.execScreenNormals(args, line, col)
 	case "screen_render":
 		if len(args) != 2 {
 			return nil, true, newError("RuntimeError", line, col, ev.source, "screen_render takes 2 arguments (Screen, World3D)", "")

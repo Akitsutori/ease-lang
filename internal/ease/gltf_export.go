@@ -289,12 +289,20 @@ type gltfDoc struct {
 	Accessors   []map[string]any  `json:"accessors"`
 }
 
+type mrTexKey struct {
+	roughHandle uint32
+	metalHandle uint32
+	defRough    uint8
+	defMetal    uint8
+}
+
 type glbEncoder struct {
-	doc      gltfDoc
-	bin      bytes.Buffer
-	texMap   map[uint32]glbTexture
-	texIndex map[uint32]int
-	matIndex map[desktop.Material3D]int
+	doc        gltfDoc
+	bin        bytes.Buffer
+	texMap     map[uint32]glbTexture
+	texIndex   map[uint32]int
+	mrTexIndex map[mrTexKey]int
+	matIndex   map[desktop.Material3D]int
 }
 
 func (e *glbEncoder) padBin4() {
@@ -320,21 +328,11 @@ func (e *glbEncoder) addBufferView(data []byte, target int) int {
 	return idx
 }
 
-func (e *glbEncoder) internTexture(handle uint32) (int, bool) {
-	if handle == 0 {
-		return 0, false
-	}
-	if idx, ok := e.texIndex[handle]; ok {
-		return idx, true
-	}
-	tex, ok := e.texMap[handle]
-	if !ok || tex.Width <= 0 || tex.Height <= 0 || len(tex.RGBA) < tex.Width*tex.Height*4 {
-		return 0, false
-	}
+func (e *glbEncoder) addImagePNG(w, h int, rgba []byte) (int, bool) {
 	img := &image.NRGBA{
-		Pix:    tex.RGBA[:tex.Width*tex.Height*4],
-		Stride: tex.Width * 4,
-		Rect:   image.Rect(0, 0, tex.Width, tex.Height),
+		Pix:    rgba[:w*h*4],
+		Stride: w * 4,
+		Rect:   image.Rect(0, 0, w, h),
 	}
 	var pngBuf bytes.Buffer
 	if err := png.Encode(&pngBuf, img); err != nil {
@@ -350,7 +348,83 @@ func (e *glbEncoder) internTexture(handle uint32) (int, bool) {
 	e.doc.Textures = append(e.doc.Textures, map[string]any{
 		"source": imgIdx,
 	})
+	return texIdx, true
+}
+
+func (e *glbEncoder) internTexture(handle uint32) (int, bool) {
+	if handle == 0 {
+		return 0, false
+	}
+	if idx, ok := e.texIndex[handle]; ok {
+		return idx, true
+	}
+	tex, ok := e.texMap[handle]
+	if !ok || tex.Width <= 0 || tex.Height <= 0 || len(tex.RGBA) < tex.Width*tex.Height*4 {
+		return 0, false
+	}
+	texIdx, ok := e.addImagePNG(tex.Width, tex.Height, tex.RGBA)
+	if !ok {
+		return 0, false
+	}
 	e.texIndex[handle] = texIdx
+	return texIdx, true
+}
+
+func (e *glbEncoder) internMetallicRoughnessTexture(roughHandle, metalHandle uint32, scalarRough, scalarMetal float64) (int, bool) {
+	if roughHandle == 0 && metalHandle == 0 {
+		return 0, false
+	}
+	defR := uint8(math.Round(math.Max(0, math.Min(1, scalarRough)) * 255.0))
+	defM := uint8(math.Round(math.Max(0, math.Min(1, scalarMetal)) * 255.0))
+	key := mrTexKey{roughHandle: roughHandle, metalHandle: metalHandle, defRough: defR, defMetal: defM}
+	if e.mrTexIndex != nil {
+		if idx, ok := e.mrTexIndex[key]; ok {
+			return idx, true
+		}
+	}
+	rTex, hasR := e.texMap[roughHandle]
+	if !hasR || rTex.Width <= 0 || rTex.Height <= 0 || len(rTex.RGBA) < rTex.Width*rTex.Height*4 {
+		hasR = false
+	}
+	mTex, hasM := e.texMap[metalHandle]
+	if !hasM || mTex.Width <= 0 || mTex.Height <= 0 || len(mTex.RGBA) < mTex.Width*mTex.Height*4 {
+		hasM = false
+	}
+	if !hasR && !hasM {
+		return 0, false
+	}
+	w, h := rTex.Width, rTex.Height
+	if !hasR {
+		w, h = mTex.Width, mTex.Height
+	}
+	rgba := make([]byte, w*h*4)
+	for y := range h {
+		for x := range w {
+			off := (y*w + x) * 4
+			gVal := defR
+			if hasR {
+				gVal = rTex.RGBA[off+1]
+			}
+			bVal := defM
+			if hasM {
+				sx := x * mTex.Width / w
+				sy := y * mTex.Height / h
+				bVal = mTex.RGBA[(sy*mTex.Width+sx)*4+2]
+			}
+			rgba[off] = 255
+			rgba[off+1] = gVal
+			rgba[off+2] = bVal
+			rgba[off+3] = 255
+		}
+	}
+	texIdx, ok := e.addImagePNG(w, h, rgba)
+	if !ok {
+		return 0, false
+	}
+	if e.mrTexIndex == nil {
+		e.mrTexIndex = make(map[mrTexKey]int)
+	}
+	e.mrTexIndex[key] = texIdx
 	return texIdx, true
 }
 
@@ -358,6 +432,8 @@ func (e *glbEncoder) internMaterial(mat desktop.Material3D) int {
 	if idx, ok := e.matIndex[mat]; ok {
 		return idx
 	}
+	roughFactor := math.Max(0, math.Min(1, mat.Roughness))
+	metalFactor := math.Max(0, math.Min(1, mat.Metalness))
 	pbr := map[string]any{
 		"baseColorFactor": []float64{
 			srgbToLinear(mat.Color.R),
@@ -365,14 +441,22 @@ func (e *glbEncoder) internMaterial(mat desktop.Material3D) int {
 			srgbToLinear(mat.Color.B),
 			math.Max(0, math.Min(1, mat.Opacity)),
 		},
-		"roughnessFactor": math.Max(0, math.Min(1, mat.Roughness)),
-		"metallicFactor":  math.Max(0, math.Min(1, mat.Metalness)),
+		"roughnessFactor": roughFactor,
+		"metallicFactor":  metalFactor,
 	}
 	if texIdx, ok := e.internTexture(mat.Texture); ok {
 		pbr["baseColorTexture"] = map[string]any{"index": texIdx}
 	}
+	if mrIdx, ok := e.internMetallicRoughnessTexture(mat.RoughnessMap, mat.MetalnessMap, mat.Roughness, mat.Metalness); ok {
+		pbr["metallicRoughnessTexture"] = map[string]any{"index": mrIdx}
+		pbr["roughnessFactor"] = 1.0
+		pbr["metallicFactor"] = 1.0
+	}
 	m := map[string]any{
 		"pbrMetallicRoughness": pbr,
+	}
+	if normIdx, ok := e.internTexture(mat.NormalMap); ok {
+		m["normalTexture"] = map[string]any{"index": normIdx}
 	}
 	if mat.Name != "" {
 		m["name"] = mat.Name

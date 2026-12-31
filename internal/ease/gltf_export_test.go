@@ -10,6 +10,8 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/tetratelabs/wazero"
@@ -829,6 +831,294 @@ run_extrude
 		NewFunctionBuilder().WithFunc(func() {}).Export("step_end").
 		NewFunctionBuilder().WithFunc(func(uint32, uint32, uint32, uint32, uint32, uint32, uint32) {}).Export("step_fail").
 		NewFunctionBuilder().WithFunc(func(uint32, uint32, uint32, uint32, uint32, uint32, uint32) {}).Export("grid_proj_dispatch").
+		Instantiate(ctx); hostErr != nil {
+		t.Fatalf("instantiate env: %v", hostErr)
+	}
+	modInst, err := rt.Instantiate(ctx, wasmBytes)
+	if err != nil {
+		t.Fatalf("Instantiate: %v", err)
+	}
+	if _, callErr := modInst.ExportedFunction("ease_init").Call(ctx); callErr != nil {
+		t.Fatalf("ease_init: %v", callErr)
+	}
+	wasmGLB, err := os.ReadFile(wasmPath)
+	if err != nil {
+		t.Fatalf("read WASM GLB: %v", err)
+	}
+	if !bytes.Equal(goGLB, wasmGLB) {
+		t.Fatalf("Go vs WASM GLB mismatch: go=%d wasm=%d", len(goGLB), len(wasmGLB))
+	}
+}
+
+func TestScreenNormalsGoAndWasmParity(t *testing.T) {
+	t.Setenv("EASE_STD", "")
+	src := `import math
+import screen
+
+to main
+    flat = grid 4 4 of number with 0.5
+    fn = screen:normals flat 4.0
+    c0 = get fn 1 1
+    say "flat={c0.r},{c0.g},{c0.b},{c0.a}"
+
+    hm = swarm over (grid 8 8 of number) -> math:pnoise (it.x / 2.0) (it.y / 2.0) 4 4
+    nrm = screen:normals hm 6.0
+    ca = get nrm 1 1
+    cb = get nrm 8 8
+    cc = get nrm 4 5
+    say "a={ca.r},{ca.g},{ca.b}"
+    say "b={cb.r},{cb.g},{cb.b}"
+    say "c={cc.r},{cc.g},{cc.b}"
+end
+
+main
+`
+	var goOut bytes.Buffer
+	if _, err := EvalProgram(src, &goOut); err != nil {
+		t.Fatalf("Go eval failed: %v", err)
+	}
+	wasmBytes, err := CompileProgramToWasmForHost(src, "")
+	if err != nil {
+		t.Fatalf("CompileProgramToWasmForHost failed: %v", err)
+	}
+	ctx := context.Background()
+	rt := wazero.NewRuntime(ctx)
+	defer func() { _ = rt.Close(ctx) }()
+	var wasmLines []string
+	_, hostErr := rt.NewHostModuleBuilder("env").
+		NewFunctionBuilder().WithFunc(func(_ context.Context, m api.Module, p, l uint32) {
+		wasmLines = append(wasmLines, jitReadStr(m, p, l))
+	}).Export("log").
+		NewFunctionBuilder().WithFunc(func(_ context.Context, m api.Module, p, l uint32) {
+		t.Fatalf("wasm panic: %s", jitReadStr(m, p, l))
+	}).Export("panic").
+		NewFunctionBuilder().WithFunc(func(_ context.Context, m api.Module, val float64, bufPtr, bufCap uint32) uint32 {
+		s := strconv.FormatFloat(val, 'f', -1, 64)
+		b := []byte(s)
+		if len(b) > int(bufCap) {
+			b = b[:bufCap]
+		}
+		_ = m.Memory().Write(bufPtr, b)
+		return uint32(len(b))
+	}).Export("f64_to_text").
+		NewFunctionBuilder().WithFunc(func(float64, float64, uint32, uint32, float64, uint32) {}).Export("open_screen").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32) {}).Export("clear_screen").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32) {}).Export("draw_shape").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32, uint32) {}).Export("blit_grid").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32, uint32) uint32 { return 1 }).Export("upload_texture").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32, uint32) uint32 { return 1 }).Export("upload_rgba").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32) uint32 { return 1 }).Export("upload_image_bytes").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32) {}).Export("render_world").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32, uint64) uint32 { return 0 }).Export("export_glb").
+		NewFunctionBuilder().WithFunc(func(uint32, uint64, uint64) uint32 { return 0 }).Export("export_png").
+		NewFunctionBuilder().WithFunc(func(uint32) uint32 { return 0 }).Export("poll_event").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32) uint32 { return 0 }).Export("poll_keys").
+		NewFunctionBuilder().WithFunc(func(int64, int64) int64 { return 1 }).Export("random_int").
+		NewFunctionBuilder().WithFunc(func(uint32, float64, uint32, uint32, float64, uint32) {}).Export("play_melody").
+		NewFunctionBuilder().WithFunc(func() {}).Export("stop_melody").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32) uint64 { return 0 }).Export("ask").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32, uint32, uint32) uint64 { return 0 }).Export("load_file").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32, uint64, uint32) {}).Export("save_file").
+		NewFunctionBuilder().WithFunc(func() uint32 { return 0 }).Export("sys_args").
+		NewFunctionBuilder().WithFunc(func() uint32 { return 0 }).Export("sys_env").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32) {}).Export("sys_run").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32) {}).Export("sys_remove").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32, uint32) {}).Export("sys_stat").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32) uint32 { return 0 }).Export("sys_list").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32) {}).Export("sys_mkdir").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32, uint32, uint32) {}).Export("sys_move").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32, uint32, uint32) {}).Export("sys_copy").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32, uint32, uint32) {}).Export("sys_append").
+		NewFunctionBuilder().WithFunc(func() uint64 { return 0 }).Export("sys_cwd").
+		NewFunctionBuilder().WithFunc(func(float64) {}).Export("sys_sleep").
+		NewFunctionBuilder().WithFunc(func(float64) {}).Export("sys_exit_code").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32) {}).Export("sys_exit_msg").
+		NewFunctionBuilder().WithFunc(func() int64 { return 0 }).Export("sys_now").
+		NewFunctionBuilder().WithFunc(func() float64 { return 0 }).Export("sys_clock").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32, uint32, uint32, uint32) {}).Export("step_begin").
+		NewFunctionBuilder().WithFunc(func() {}).Export("step_end").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32, uint32, uint32, uint32, uint32, uint32) {}).Export("step_fail").
+		NewFunctionBuilder().WithFunc(func(ctx context.Context, mod api.Module, kernelIdx, outData, w, h, srcData, argsBuf, _ uint32) {
+		if fn := mod.ExportedFunction("__ease_gp_" + strconv.Itoa(int(kernelIdx))); fn != nil {
+			_, _ = fn.Call(ctx, uint64(outData), uint64(w), uint64(h), 0, uint64(h), uint64(srcData), uint64(argsBuf))
+		}
+	}).Export("grid_proj_dispatch").
+		Instantiate(ctx)
+	if hostErr != nil {
+		t.Fatalf("instantiate env: %v", hostErr)
+	}
+	modInst, err := rt.Instantiate(ctx, wasmBytes)
+	if err != nil {
+		t.Fatalf("Instantiate: %v", err)
+	}
+	if _, callErr := modInst.ExportedFunction("ease_init").Call(ctx); callErr != nil {
+		t.Fatalf("ease_init: %v", callErr)
+	}
+	goStr := strings.TrimSpace(goOut.String())
+	wasmStr := strings.Join(wasmLines, "\n")
+	if goStr != wasmStr {
+		t.Fatalf("Go vs WASM mismatch:\nGo:\n%s\nWASM:\n%s", goStr, wasmStr)
+	}
+	if !strings.HasPrefix(goStr, "flat=128,128,255,255\n") {
+		t.Fatalf("unexpected flat normal: %q", goStr)
+	}
+}
+
+func TestGLBRoughnessMetalnessAndNormalMaps(t *testing.T) {
+	t.Setenv("EASE_STD", "")
+	dir := t.TempDir()
+	goPath := filepath.ToSlash(filepath.Join(dir, "pbr_go.glb"))
+	wasmPath := filepath.ToSlash(filepath.Join(dir, "pbr_wasm.glb"))
+
+	makeSrc := func(outPath string) string {
+		return `import math
+import screen
+
+to gray_cell x lo hi returns screen.Color
+    v = lo
+    if x > 4
+        v = hi
+    end
+    c = math:clamp (round v) 0 255
+    -> screen.Color with r = c, g = c, b = c
+end
+
+to run_pbr
+    win = screen.Screen with width = 320, height = 240, title = "pbr", fps = 60
+    hm = swarm over (grid 8 8 of number) -> math:pnoise (it.x / 2.0) (it.y / 2.0) 4 4
+    albedo_g = loop over (grid 8 8 of screen.Color) -> screen.Color with r = 180, g = 90, b = 45
+    rough_g = loop over (grid 8 8 of number) -> gray_cell it.x 50 230
+    metal_g = loop over (grid 8 8 of number) -> gray_cell it.x 210 20
+    norm_g = screen:normals hm 6.0
+
+    tex_c = screen:texture win albedo_g
+    tex_r = screen:texture win rough_g
+    tex_m = screen:texture win metal_g
+    tex_n = screen:texture win norm_g
+
+    mat = screen.Material3D with name = "RustedSteel", texture = tex_c, roughness_map = tex_r, metalness_map = tex_m, normal_map = tex_n
+    p1 = screen.Prop3D with name = "post_a", mesh = (screen:box 0.2 1.0 0.2), material = mat
+    p2 = screen.Prop3D with name = "post_b", mesh = (screen:box 0.2 1.0 0.2), position = (screen.Point3D with x = 0.5, y = 0, z = 0), material = mat
+    w = screen.World3D with props = (sequence p1, p2)
+    n = screen:exportGlb w "` + outPath + `"
+    say n
+end
+
+run_pbr
+`
+	}
+
+	var goOut bytes.Buffer
+	if _, err := EvalProgramWithOptions(makeSrc(goPath), "", EvalOptions{
+		Out:      &goOut,
+		Headless: true,
+		Policy:   CapabilityPolicy{AllowAllWrite: true},
+	}); err != nil {
+		t.Fatalf("Go eval failed: %v", err)
+	}
+	goGLB, err := os.ReadFile(goPath)
+	if err != nil {
+		t.Fatalf("read Go GLB: %v", err)
+	}
+	doc := validateGLBBytes(t, goGLB)
+	if len(doc.Materials) != 1 {
+		t.Fatalf("expected 1 deduplicated material, got %d", len(doc.Materials))
+	}
+	jsonLen := int(binary.LittleEndian.Uint32(goGLB[12:16]))
+	binStart := 20 + jsonLen + 8
+	binData := goGLB[binStart:]
+
+	var rawMap map[string]any
+	if unmErr := json.Unmarshal(bytes.TrimRight(goGLB[20:20+jsonLen], " "), &rawMap); unmErr != nil {
+		t.Fatalf("unmarshal gltf json: %v", unmErr)
+	}
+	mats := rawMap["materials"].([]any)
+	m0 := mats[0].(map[string]any)
+	pbr := m0["pbrMetallicRoughness"].(map[string]any)
+	if pbr["roughnessFactor"].(float64) != 1.0 || pbr["metallicFactor"].(float64) != 1.0 {
+		t.Fatalf("expected roughnessFactor=1, metallicFactor=1, got %v, %v", pbr["roughnessFactor"], pbr["metallicFactor"])
+	}
+	mrTex := pbr["metallicRoughnessTexture"].(map[string]any)
+	mrIdx := int(mrTex["index"].(float64))
+	if _, ok := m0["normalTexture"].(map[string]any); !ok {
+		t.Fatal("expected normalTexture on material")
+	}
+
+	textures := rawMap["textures"].([]any)
+	images := rawMap["images"].([]any)
+	bvs := rawMap["bufferViews"].([]any)
+	mrImgIdx := int(textures[mrIdx].(map[string]any)["source"].(float64))
+	mrBVIdx := int(images[mrImgIdx].(map[string]any)["bufferView"].(float64))
+	mrBV := bvs[mrBVIdx].(map[string]any)
+	mrOff := int(mrBV["byteOffset"].(float64))
+	mrLen := int(mrBV["byteLength"].(float64))
+	mrImg, err := png.Decode(bytes.NewReader(binData[mrOff : mrOff+mrLen]))
+	if err != nil {
+		t.Fatalf("decode metallicRoughnessTexture PNG: %v", err)
+	}
+	_, gL, bL, _ := mrImg.At(0, 0).RGBA()
+	_, gR, bR, _ := mrImg.At(7, 0).RGBA()
+	if uint8(gL>>8) != 50 || uint8(bL>>8) != 210 || uint8(gR>>8) != 230 || uint8(bR>>8) != 20 {
+		t.Fatalf("unexpected packed G/B channels: left=(%d,%d) right=(%d,%d)", gL>>8, bL>>8, gR>>8, bR>>8)
+	}
+
+	// Go-vs-WASM byte equality
+	wasmBytes, err := CompileProgramToWasmForHost(makeSrc(wasmPath), "")
+	if err != nil {
+		t.Fatalf("CompileProgramToWasmForHost: %v", err)
+	}
+	ctx := context.Background()
+	rt := wazero.NewRuntime(ctx)
+	defer func() { _ = rt.Close(ctx) }()
+	st := &wasmJITState{ctx: ctx, nextTexHandle: 0}
+	if _, hostErr := rt.NewHostModuleBuilder("env").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32) {}).Export("log").
+		NewFunctionBuilder().WithFunc(func(_ context.Context, m api.Module, p, l uint32) {
+		t.Fatalf("wasm panic: %s", jitReadStr(m, p, l))
+	}).Export("panic").
+		NewFunctionBuilder().WithFunc(func(float64, float64, uint32, uint32, float64, uint32) {}).Export("open_screen").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32) {}).Export("clear_screen").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32) {}).Export("draw_shape").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32, uint32) {}).Export("blit_grid").
+		NewFunctionBuilder().WithFunc(st.hostUploadTexture).Export("upload_texture").
+		NewFunctionBuilder().WithFunc(st.hostUploadRGBA).Export("upload_rgba").
+		NewFunctionBuilder().WithFunc(st.hostUploadImageBytes).Export("upload_image_bytes").
+		NewFunctionBuilder().WithFunc(st.hostExportGlb).Export("export_glb").
+		NewFunctionBuilder().WithFunc(func(uint32, uint64, uint64) uint32 { return 0 }).Export("export_png").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32) {}).Export("render_world").
+		NewFunctionBuilder().WithFunc(func(uint32) uint32 { return 0 }).Export("poll_event").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32) uint32 { return 0 }).Export("poll_keys").
+		NewFunctionBuilder().WithFunc(func(int64, int64) int64 { return 1 }).Export("random_int").
+		NewFunctionBuilder().WithFunc(func(uint32, float64, uint32, uint32, float64, uint32) {}).Export("play_melody").
+		NewFunctionBuilder().WithFunc(func() {}).Export("stop_melody").
+		NewFunctionBuilder().WithFunc(func(float64, uint32, uint32) uint32 { return 0 }).Export("f64_to_text").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32) uint64 { return 0 }).Export("ask").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32, uint32, uint32) uint64 { return 0 }).Export("load_file").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32, uint64, uint32) {}).Export("save_file").
+		NewFunctionBuilder().WithFunc(func() uint32 { return 0 }).Export("sys_args").
+		NewFunctionBuilder().WithFunc(func() uint32 { return 0 }).Export("sys_env").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32) {}).Export("sys_run").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32) {}).Export("sys_remove").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32, uint32) {}).Export("sys_stat").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32) uint32 { return 0 }).Export("sys_list").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32) {}).Export("sys_mkdir").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32, uint32, uint32) {}).Export("sys_move").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32, uint32, uint32) {}).Export("sys_copy").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32, uint32, uint32) {}).Export("sys_append").
+		NewFunctionBuilder().WithFunc(func() uint64 { return 0 }).Export("sys_cwd").
+		NewFunctionBuilder().WithFunc(func(float64) {}).Export("sys_sleep").
+		NewFunctionBuilder().WithFunc(func(float64) {}).Export("sys_exit_code").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32) {}).Export("sys_exit_msg").
+		NewFunctionBuilder().WithFunc(func() int64 { return 0 }).Export("sys_now").
+		NewFunctionBuilder().WithFunc(func() float64 { return 0 }).Export("sys_clock").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32, uint32, uint32, uint32) {}).Export("step_begin").
+		NewFunctionBuilder().WithFunc(func() {}).Export("step_end").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32, uint32, uint32, uint32, uint32, uint32) {}).Export("step_fail").
+		NewFunctionBuilder().WithFunc(func(ctx context.Context, mod api.Module, kernelIdx, outData, w, h, srcData, argsBuf, _ uint32) {
+		if fn := mod.ExportedFunction("__ease_gp_" + strconv.Itoa(int(kernelIdx))); fn != nil {
+			_, _ = fn.Call(ctx, uint64(outData), uint64(w), uint64(h), 0, uint64(h), uint64(srcData), uint64(argsBuf))
+		}
+	}).Export("grid_proj_dispatch").
 		Instantiate(ctx); hostErr != nil {
 		t.Fatalf("instantiate env: %v", hostErr)
 	}
