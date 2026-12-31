@@ -234,6 +234,9 @@ func readWorldProp(pr *RecordValue) (desktop.Prop3D, bool) {
 		}
 	}
 	if mat, ok := pr.Fields["material"].(*RecordValue); ok && mat != nil {
+		if ns, ok := mat.Fields["name"].(string); ok {
+			prop.Material.Name = ns
+		}
 		prop.Material.Color = readWorldRGBA(mat, "color", prop.Material.Color)
 		prop.Material.Emissive = readWorldRGBA(mat, "emissive", prop.Material.Emissive)
 		prop.Material.Roughness = readWorldFloat(mat, "roughness", 0.5)

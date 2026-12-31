@@ -383,7 +383,7 @@ func jitReadPackedProp3D(mod api.Module, buf []byte, off int) (desktop.Prop3D, b
 }
 
 func jitReadGlbProp(mod api.Module, buf []byte, off *int) (desktop.Prop3D, bool, bool) {
-	if *off+112 > len(buf) {
+	if *off+120 > len(buf) {
 		return desktop.Prop3D{}, false, false
 	}
 	prop, keep := jitReadPackedProp3D(mod, buf, *off)
@@ -392,10 +392,15 @@ func jitReadGlbProp(mod api.Module, buf []byte, off *int) (desktop.Prop3D, bool,
 	if nameLen > 0 {
 		prop.Name = jitReadStr(mod, namePtr, nameLen)
 	}
-	prop.MeshRadius = jitReadF32(buf, *off+100)
-	prop.MeshSegments = int(jitReadU32(buf, *off+104))
-	profLen := int(jitReadU32(buf, *off+108))
-	*off += 112
+	matNameLen := jitReadU32(buf, *off+100)
+	matNamePtr := jitReadU32(buf, *off+104)
+	if matNameLen > 0 {
+		prop.Material.Name = jitReadStr(mod, matNamePtr, matNameLen)
+	}
+	prop.MeshRadius = jitReadF32(buf, *off+108)
+	prop.MeshSegments = int(jitReadU32(buf, *off+112))
+	profLen := int(jitReadU32(buf, *off+116))
+	*off += 120
 	if profLen < 0 || *off+profLen*8 > len(buf) {
 		return desktop.Prop3D{}, false, false
 	}

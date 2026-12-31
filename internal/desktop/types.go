@@ -64,6 +64,7 @@ type Environment3D struct {
 
 // Material3D describes PBR-lite surface properties and optional procedural pattern.
 type Material3D struct {
+	Name      string
 	Color     RGBA
 	Emissive  RGBA
 	Roughness float64

@@ -374,6 +374,9 @@ func (e *glbEncoder) internMaterial(mat desktop.Material3D) int {
 	m := map[string]any{
 		"pbrMetallicRoughness": pbr,
 	}
+	if mat.Name != "" {
+		m["name"] = mat.Name
+	}
 	if mat.Opacity < 1.0 {
 		m["alphaMode"] = "BLEND"
 	}

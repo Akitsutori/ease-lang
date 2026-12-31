@@ -44,7 +44,7 @@ func (wc *wasmCompiler) emitMeasureGlbPropsBody(propLay, meshLay *wasmRecordLayo
 	c.brIf()
 
 	c.localGet(7)
-	c.i32Const(112)
+	c.i32Const(120)
 	c.op(opI32Add)
 	c.localSet(7)
 
@@ -162,15 +162,15 @@ func (wc *wasmCompiler) emitMeasureGlbGroupsBody(grpLay *wasmRecordLayout) {
 }
 
 type glbPropPackLocals struct {
-	pos, item, meshPtr, profList, profLen, j, profData, pt2Ptr uint32
-	propLay, meshLay, pt2Lay                                   *wasmRecordLayout
+	pos, item, matPtr, meshPtr, profList, profLen, j, profData, pt2Ptr uint32
+	propLay, matLay, meshLay, pt2Lay                                   *wasmRecordLayout
 }
 
 func emitPackGlbPropExtra(c *wasmCodeBuf, p glbPropPackLocals) {
-	posL, itemL, meshPtrL := p.pos, p.item, p.meshPtr
+	posL, itemL, matPtrL, meshPtrL := p.pos, p.item, p.matPtr, p.meshPtr
 	profListL, profLenL, jL, profDataL, pt2PtrL := p.profList, p.profLen, p.j, p.profData, p.pt2Ptr
-	propLay, meshLay, pt2Lay := p.propLay, p.meshLay, p.pt2Lay
-	// name (i64) @92
+	propLay, matLay, meshLay, pt2Lay := p.propLay, p.matLay, p.meshLay, p.pt2Lay
+	// prop name (i64) @92
 	if nameF, ok := propLay.byName["name"]; ok {
 		c.localGet(posL)
 		c.localGet(itemL)
@@ -181,28 +181,39 @@ func emitPackGlbPropExtra(c *wasmCodeBuf, p glbPropPackLocals) {
 		c.i64Const(0)
 		c.memOp(opI64Store, 3, 92)
 	}
-	// radius (f32) @100
+	// material name (i64) @100
+	if nameF, ok := matLay.byName["name"]; ok {
+		c.localGet(posL)
+		c.localGet(matPtrL)
+		c.memOp(opI64Load, 3, nameF.offset)
+		c.memOp(opI64Store, 3, 100)
+	} else {
+		c.localGet(posL)
+		c.i64Const(0)
+		c.memOp(opI64Store, 3, 100)
+	}
+	// radius (f32) @108
 	if radF, ok := meshLay.byName["radius"]; ok {
-		emitStoreRecF64AsF32(c, posL, 100, meshPtrL, radF.offset)
+		emitStoreRecF64AsF32(c, posL, 108, meshPtrL, radF.offset)
 	} else {
 		c.localGet(posL)
 		c.f64Const(0)
 		c.op(opF32DemoteF64)
-		c.memOp(opF32Store, 2, 100)
+		c.memOp(opF32Store, 2, 108)
 	}
-	// segments (i32) @104
+	// segments (i32) @112
 	if segF, ok := meshLay.byName["segments"]; ok {
 		c.localGet(posL)
 		c.localGet(meshPtrL)
 		c.memOp(opF64Load, 3, segF.offset)
 		c.op(opI32TruncF64S)
-		c.memOp(opI32Store, 2, 104)
+		c.memOp(opI32Store, 2, 112)
 	} else {
 		c.localGet(posL)
 		c.i32Const(24)
-		c.memOp(opI32Store, 2, 104)
+		c.memOp(opI32Store, 2, 112)
 	}
-	// profileLen (i32) @108
+	// profileLen (i32) @116
 	c.i32Const(0)
 	c.localSet(profLenL)
 	if profF, ok := meshLay.byName["profile"]; ok {
@@ -217,9 +228,9 @@ func emitPackGlbPropExtra(c *wasmCodeBuf, p glbPropPackLocals) {
 	}
 	c.localGet(posL)
 	c.localGet(profLenL)
-	c.memOp(opI32Store, 2, 108)
+	c.memOp(opI32Store, 2, 116)
 
-	emitAdvancePos(c, posL, 112)
+	emitAdvancePos(c, posL, 120)
 
 	c.localGet(profLenL)
 	c.i32Const(0)
@@ -332,8 +343,8 @@ func (wc *wasmCompiler) emitGlbPropsBody(propLay, meshLay, matLay, ptLay, pt2Lay
 	c.memOp(opI32Store, 2, 88)
 
 	emitPackGlbPropExtra(&c, glbPropPackLocals{
-		pos: 6, item: 5, meshPtr: 8, profList: 9, profLen: 10, j: 12, profData: 13, pt2Ptr: 14,
-		propLay: propLay, meshLay: meshLay, pt2Lay: pt2Lay,
+		pos: 6, item: 5, matPtr: 7, meshPtr: 8, profList: 9, profLen: 10, j: 12, profData: 13, pt2Ptr: 14,
+		propLay: propLay, matLay: matLay, meshLay: meshLay, pt2Lay: pt2Lay,
 	})
 
 	c.localGet(3)

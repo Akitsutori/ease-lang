@@ -159,6 +159,8 @@ def Mesh3D
 end
 
 def Material3D
+    # Optional glTF material name (omitted when empty).
+    name      = ""
     color     = "#cbd5e1"
     roughness = 0.5
     metalness = 0

@@ -37,6 +37,7 @@ type glbTestDoc struct {
 		} `json:"primitives"`
 	} `json:"meshes"`
 	Materials []struct {
+		Name                 string    `json:"name"`
 		AlphaMode            string    `json:"alphaMode"`
 		EmissiveFactor       []float64 `json:"emissiveFactor"`
 		PbrMetallicRoughness struct {
@@ -356,5 +357,117 @@ func TestBevelAndLatheMeshData(t *testing.T) {
 	}
 	if math.Abs(lm.MaxPos[0]-0.30) > 1e-3 || math.Abs(lm.MinPos[0]+0.30) > 1e-3 {
 		t.Fatalf("lathe X bounds [%v, %v], want [-0.30, 0.30]", lm.MinPos[0], lm.MaxPos[0])
+	}
+}
+
+func TestGLBMaterialDeduplicationAndNames(t *testing.T) {
+	dir := t.TempDir()
+	goPath := filepath.ToSlash(filepath.Join(dir, "dedup_go.glb"))
+	wasmPath := filepath.ToSlash(filepath.Join(dir, "dedup_wasm.glb"))
+
+	makeSrc := func(outPath string) string {
+		return `import screen
+
+to run_dedup
+    wood = screen.Material3D with name = "Wood", color = "#8b5a2b", roughness = 0.65
+    clay = screen.Material3D with name = "Clay", color = "#c26a4a", roughness = 0.80
+    p1 = screen.Prop3D with name = "Leg1", mesh = (screen:box 0.1 0.5 0.1), material = wood
+    p2 = screen.Prop3D with name = "Leg2", mesh = (screen:box 0.1 0.5 0.1), material = wood
+    p3 = screen.Prop3D with name = "Top", mesh = (screen:bevel 1.0 0.08 0.6 0.01), material = wood
+    p4 = screen.Prop3D with name = "Pot", mesh = (screen:cylinder 0.2 0.3), material = clay
+    ps = sequence p1
+    ps = append ps p2
+    ps = append ps p3
+    ps = append ps p4
+    w = screen.World3D with props = ps
+    n = screen:exportGlb w "` + outPath + `"
+    say n
+end
+
+run_dedup
+`
+	}
+
+	var goOut bytes.Buffer
+	if _, err := EvalProgramWithOptions(makeSrc(goPath), "", EvalOptions{
+		Out:      &goOut,
+		Headless: true,
+		Policy:   CapabilityPolicy{AllowAllWrite: true},
+	}); err != nil {
+		t.Fatalf("Go EvalProgramWithOptions failed: %v", err)
+	}
+	goGLB, err := os.ReadFile(goPath)
+	if err != nil {
+		t.Fatalf("reading dedup_go.glb failed: %v", err)
+	}
+	doc := validateGLBBytes(t, goGLB)
+	if len(doc.Materials) != 2 {
+		t.Fatalf("expected exactly 2 deduplicated materials, got %d", len(doc.Materials))
+	}
+	if doc.Materials[0].Name != "Wood" || doc.Materials[1].Name != "Clay" {
+		t.Fatalf("expected material names [Wood, Clay], got [%q, %q]", doc.Materials[0].Name, doc.Materials[1].Name)
+	}
+
+	wasmSrc := makeSrc(wasmPath)
+	prog, err := ParseProgramFromFile(wasmSrc, "")
+	if err != nil {
+		t.Fatalf("ParseProgramFromFile failed: %v", err)
+	}
+	wasmBytes, err := compileParsedProgramToWasmForHost(prog, wasmSrc, "")
+	if err != nil {
+		t.Fatalf("compileParsedProgramToWasmForHost failed: %v", err)
+	}
+	var outBuf, errBuf bytes.Buffer
+	if code, runErr := runWasmBytesDesktop(wasmBytes, &outBuf, &errBuf, 1); runErr != nil || code != 0 {
+		t.Fatalf("runWasmBytesDesktop failed: code=%d err=%v stderr=%s", code, runErr, errBuf.String())
+	}
+	wasmGLB, err := os.ReadFile(wasmPath)
+	if err != nil {
+		t.Fatalf("reading dedup_wasm.glb failed: %v", err)
+	}
+	if !bytes.Equal(goGLB, wasmGLB) {
+		t.Fatalf("Go vs WASM GLB mismatch: go=%d bytes, wasm=%d bytes", len(goGLB), len(wasmGLB))
+	}
+}
+
+func TestGLBHollowLatheFlowerpot(t *testing.T) {
+	prof := []desktop.Vec2{
+		{X: 0.00, Y: 0.00},
+		{X: 0.28, Y: 0.00},
+		{X: 0.35, Y: 0.60},
+		{X: 0.30, Y: 0.60},
+		{X: 0.27, Y: 0.34},
+		{X: 0.24, Y: 0.08},
+		{X: 0.00, Y: 0.08},
+	}
+	segs := 24
+	m := desktop.BuildLatheMeshData(prof, segs)
+	assertUnitNormals(t, m.Normals)
+
+	// 6 profile segments * 24 radial segments * 2 tris = 288 tris (no opening cap)
+	wantTris := 6 * segs * 2
+	if len(m.Indices)/3 != wantTris {
+		t.Fatalf("expected %d triangles for hollow pot (no opening cap), got %d", wantTris, len(m.Indices)/3)
+	}
+	if math.Abs(m.MinPos[1]) > 1e-6 {
+		t.Fatalf("expected min.y == 0, got %v", m.MinPos[1])
+	}
+
+	// Inner wall vertices (row 3..4: 0.24 <= r <= 0.30, 0.08 < y < 0.60) must have inward normals (p_xz . n_xz < 0).
+	innerChecked := 0
+	for i := 0; i+2 < len(m.Positions); i += 3 {
+		px, py, pz := float64(m.Positions[i]), float64(m.Positions[i+1]), float64(m.Positions[i+2])
+		nx, _, nz := float64(m.Normals[i]), float64(m.Normals[i+1]), float64(m.Normals[i+2])
+		r := math.Sqrt(px*px + pz*pz)
+		if py > 0.09 && py < 0.59 && r < 0.305 {
+			dot := px*nx + pz*nz
+			if dot >= 0 {
+				t.Fatalf("inner wall vertex (%v,%v,%v) has outward normal (%v,_,%v), dot=%v", px, py, pz, nx, nz, dot)
+			}
+			innerChecked++
+		}
+	}
+	if innerChecked == 0 {
+		t.Fatal("expected inner wall vertices to be checked")
 	}
 }
