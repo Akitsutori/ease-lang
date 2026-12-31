@@ -309,3 +309,8 @@ end
 to exportGlb world path returns number
     -> screen_export_glb world path
 end
+
+# Export a `grid of number` (0..255 grayscale) or `grid of Color` as a PNG file (headless, no window/GPU required).
+to exportPng pixels path returns number
+    -> screen_export_png pixels path
+end

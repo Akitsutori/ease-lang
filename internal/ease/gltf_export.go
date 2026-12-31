@@ -590,3 +590,51 @@ func encodeWorld3DToGLB(scene glbScene, textures map[uint32]glbTexture) ([]byte,
 	out.Write(enc.bin.Bytes())
 	return out.Bytes(), nil
 }
+
+func encodeGridToPNG(g *GridValue) ([]byte, error) {
+	w, h := g.Width, g.Height
+	if g.Cells != nil && g.Cells.Len() > 0 {
+		if _, isRec := g.Cells.At(0).(*RecordValue); isRec {
+			_, _, pix := unpackGridRGBA(g)
+			img := &image.NRGBA{Pix: pix, Stride: w * 4, Rect: image.Rect(0, 0, w, h)}
+			var buf bytes.Buffer
+			err := png.Encode(&buf, img)
+			return buf.Bytes(), err
+		}
+	}
+	pix := make([]byte, w*h)
+	if g.Cells != nil {
+		g.Cells.ForEach(func(i int, v Value) bool {
+			if i >= w*h {
+				return false
+			}
+			pix[i] = clampByte(v, 0)
+			return true
+		})
+	}
+	img := &image.Gray{Pix: pix, Stride: w, Rect: image.Rect(0, 0, w, h)}
+	var buf bytes.Buffer
+	err := png.Encode(&buf, img)
+	return buf.Bytes(), err
+}
+
+func encodeF64GridToGrayPNG(raw []byte, w, h int) ([]byte, error) {
+	pix := make([]byte, w*h)
+	for i := range w * h {
+		v := math.Float64frombits(binary.LittleEndian.Uint64(raw[i*8 : i*8+8]))
+		if math.IsNaN(v) || math.IsInf(v, 0) {
+			continue
+		}
+		iv := int(math.Round(v))
+		if iv < 0 {
+			iv = 0
+		} else if iv > 255 {
+			iv = 255
+		}
+		pix[i] = byte(iv)
+	}
+	img := &image.Gray{Pix: pix, Stride: w, Rect: image.Rect(0, 0, w, h)}
+	var buf bytes.Buffer
+	err := png.Encode(&buf, img)
+	return buf.Bytes(), err
+}

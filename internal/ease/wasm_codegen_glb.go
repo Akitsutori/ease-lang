@@ -596,3 +596,41 @@ func (wc *wasmCompiler) emitScreenExportGlbCall(c *wasmCodeBuf, ex *CallExpr) er
 	c.op(opF64ConvertI32S)
 	return nil
 }
+
+func (wc *wasmCompiler) emitScreenExportPngCall(c *wasmCodeBuf, ex *CallExpr) error {
+	if len(ex.Args) < 2 {
+		c.f64Const(0)
+		return nil
+	}
+	gridL := wc.allocLocal(wasmI32)
+	pathL := wc.allocLocal(wasmI64)
+	if err := wc.emitExpr(c, ex.Args[0], wasmTypeInfo{kind: wkGrid, elemKind: wkNum}); err != nil {
+		return err
+	}
+	c.localSet(gridL)
+	if err := wc.emitExpr(c, ex.Args[1], wasmTypeInfo{kind: wkText}); err != nil {
+		return err
+	}
+	c.localSet(pathL)
+
+	c.localGet(gridL)
+	c.ifOp(wasmI32)
+	c.localGet(gridL)
+	c.memOp(opI32Load, 2, 0) // dataPtr
+	c.localGet(gridL)
+	c.memOp(opI32Load, 2, 4) // width
+	c.op(opI64ExtendI32U)
+	c.i64Const(32)
+	c.op(opI64Shl)
+	c.localGet(gridL)
+	c.memOp(opI32Load, 2, 8) // height
+	c.op(opI64ExtendI32U)
+	c.op(opI64Or)
+	c.localGet(pathL)
+	c.call(wc.rt.impExportPng)
+	c.op(opElse)
+	c.i32Const(0)
+	c.op(opEnd)
+	c.op(opF64ConvertI32S)
+	return nil
+}

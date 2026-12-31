@@ -23,6 +23,7 @@ type wasmRuntime struct {
 	impUploadImgBytes uint32
 	impRenderWorld    uint32
 	impExportGlb      uint32
+	impExportPng      uint32
 	impPollEvent      uint32
 	impPollKeys       uint32
 	impRandomInt      uint32
@@ -176,6 +177,7 @@ func newWasmRuntime(mod *wasmModule, allowHostCLI bool) *wasmRuntime {
 	rt.impUploadImgBytes = mod.addImportFunc("upload_image_bytes", []byte{wasmI32, wasmI32}, []byte{wasmI32})
 	rt.impRenderWorld = mod.addImportFunc("render_world", []byte{wasmI32, wasmI32}, nil)
 	rt.impExportGlb = mod.addImportFunc("export_glb", []byte{wasmI32, wasmI32, wasmI64}, []byte{wasmI32})
+	rt.impExportPng = mod.addImportFunc("export_png", []byte{wasmI32, wasmI64, wasmI64}, []byte{wasmI32})
 	rt.impPollEvent = mod.addImportFunc("poll_event", []byte{wasmI32}, []byte{wasmI32})
 	rt.impPollKeys = mod.addImportFunc("poll_keys", []byte{wasmI32, wasmI32}, []byte{wasmI32})
 	rt.impRandomInt = mod.addImportFunc("random_int", []byte{wasmI64, wasmI64}, []byte{wasmI64})

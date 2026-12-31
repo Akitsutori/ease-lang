@@ -84,6 +84,9 @@ func runCompiledWasmWithAskInput(wasmBytes []byte, askInput string) (stdout stri
 		WithFunc(func(uint32, uint32, uint64) uint32 { return 0 }).
 		Export("export_glb").
 		NewFunctionBuilder().
+		WithFunc(func(uint32, uint64, uint64) uint32 { return 0 }).
+		Export("export_png").
+		NewFunctionBuilder().
 		WithFunc(func(_ context.Context, _ api.Module, _ uint32) uint32 { return 0 }).
 		Export("poll_event").
 		NewFunctionBuilder().

@@ -179,6 +179,8 @@ func (wc *wasmCompiler) emitScreenModuleCall(c *wasmCodeBuf, ex *CallExpr) (bool
 		return true, wc.emitScreenRenderCall(c, ex)
 	case "exportGlb":
 		return true, wc.emitScreenExportGlbCall(c, ex)
+	case "exportPng":
+		return true, wc.emitScreenExportPngCall(c, ex)
 	case "draw":
 		if len(ex.Args) >= 1 {
 			if err := wc.emitEnsureScreenOpened(c, ex.Args[0]); err != nil {

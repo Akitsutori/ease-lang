@@ -1,0 +1,122 @@
+import math
+import screen
+import system
+import testing
+
+def Bolt
+    bx  = 0
+    by  = 0
+    rad = 0
+    len = 0
+end
+
+to make_bolts n seed returns sequence of Bolt
+    bolts = sequence of Bolt
+    sc = n / 1024.0
+    loop over range 1 12
+        h1 = math:noise (seed * 0.13 + it * 1.73) (it * 0.61 + 0.3)
+        h2 = math:noise (it * 0.97 + 0.5) (seed * 0.19 + it * 2.11)
+        h3 = math:noise (seed * 0.31 + it * 3.17) (it * 1.43)
+        h4 = math:noise (it * 2.39) (seed * 0.23 + it * 1.91)
+        bolts = append bolts (Bolt with bx = 1 + floor (h1 * n), by = 1 + floor (h2 * n), rad = (28 + h3 * 12) * sc, len = (180 + h4 * 120) * sc)
+    end
+    -> bolts
+end
+to tile_noise x y n returns number
+    th = (x / n) * math.tau
+    ph = (y / n) * math.tau
+    n1 = math:noise (2.0 + (math:cos th) * 3.2) (2.0 + (math:cos ph) * 3.2)
+    n2 = math:noise (5.0 + (math:sin th) * 6.5) (5.0 + (math:sin ph) * 6.5)
+    -> n1 * 0.65 + n2 * 0.35
+end
+to rust_cell x y n bolts returns number
+    tn = tile_noise x y n
+    val = tn * 0.22
+    loop over bolts
+        dx = min (abs (x - it.bx)) (n - abs (x - it.bx))
+        dy_t = min (abs (y - it.by)) (n - abs (y - it.by))
+        r_eff = it.rad * (0.78 + tn * 0.48)
+        dist = math:sqrt (dx * dx + dy_t * dy_t)
+        if dist < r_eff
+            val = max val (0.60 + (1.0 - dist / r_eff) * 0.55)
+        end
+        dy_d = y - it.by
+        if dy_d < 0
+            dy_d = dy_d + n
+        end
+        if dy_d >= 0 and dy_d < it.len
+            t = dy_d / it.len
+            sw = it.rad * 0.85 * (1.0 - t * 0.80) * (0.75 + tn * 0.5)
+            if dx < sw
+                s = (1.0 - t * 0.85) * (1.0 - dx / (max 0.001 sw)) * (0.78 + tn * 0.45)
+                val = max val s
+            end
+        end
+    end
+    -> math:clamp (round (val * 255)) 0 255
+end
+
+to build_rust_loop n seed returns grid of number
+    bolts = make_bolts n seed
+    out = loop over (grid n n of number) -> rust_cell it.x it.y n bolts
+    -> out
+end
+to build_rust_swarm n seed returns grid of number
+    bolts = make_bolts n seed
+    out = swarm over (grid n n of number) -> rust_cell it.x it.y n bolts
+    -> out
+end
+to run_mask
+    t0 = system:clock
+    g = build_rust_swarm 512 42
+    t1 = system:clock
+    bytes = screen:exportPng g "rust_mask_512.png"
+    t2 = system:clock
+    say "n=512 mode=swarm grid_ms={t1 - t0} png_ms={t2 - t1} bytes={bytes}"
+end
+run_mask
+
+test "determinism: identical seed yields identical grid"
+    a = build_rust_loop 64 42
+    b = build_rust_swarm 64 42
+    expect a is b
+end
+
+test "seamless tiling: boundary jump <= interior jump"
+    n = 128
+    g = build_rust_swarm n 42
+    h_seam = 0.0
+    v_seam = 0.0
+    h_in = 0.0
+    v_in = 0.0
+    loop over range 1 n
+        y = it
+        h_seam = h_seam + abs ((get g n y) - (get g 1 y))
+        loop over range 1 (n - 1)
+            h_in = h_in + abs ((get g (it + 1) y) - (get g it y))
+        end
+    end
+    loop over range 1 n
+        x = it
+        v_seam = v_seam + abs ((get g x n) - (get g x 1))
+        loop over range 1 (n - 1)
+            v_in = v_in + abs ((get g x (it + 1)) - (get g x it))
+        end
+    end
+    expect (h_seam / n) <= (h_in / (n * (n - 1)))
+    expect (v_seam / n) <= (v_in / (n * (n - 1)))
+end
+
+test "rust coverage: 5% to 20% of cells > 128"
+    n = 128
+    g = build_rust_swarm n 42
+    cnt = 0
+    loop over g
+        if it.value > 128
+            cnt = cnt + 1
+        end
+    end
+    pct = (cnt * 100.0) / (n * n)
+    expect pct >= 5.0
+    expect pct <= 20.0
+end

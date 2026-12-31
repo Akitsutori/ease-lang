@@ -409,7 +409,7 @@ func isWasmBuiltinHandledStdFunc(modName, fnName string) bool {
 	case "text":
 		return fnName == "detect" || fnName == "decode" || fnName == "recover" || fnName == "extract"
 	case "screen":
-		return fnName == "open" || fnName == "present" || fnName == "clear" || fnName == "draw" || fnName == "blit" || fnName == "texture" || fnName == "render" || fnName == "exportGlb" || fnName == "show" || fnName == "aim" || fnName == "project" || fnName == "box" || fnName == "sphere" || fnName == "cylinder" || fnName == "capsule" || fnName == "torus" || fnName == "bevel" || fnName == "lathe"
+		return fnName == "open" || fnName == "present" || fnName == "clear" || fnName == "draw" || fnName == "blit" || fnName == "texture" || fnName == "render" || fnName == "exportGlb" || fnName == "exportPng" || fnName == "show" || fnName == "aim" || fnName == "project" || fnName == "box" || fnName == "sphere" || fnName == "cylinder" || fnName == "capsule" || fnName == "torus" || fnName == "bevel" || fnName == "lathe"
 	case "random":
 		return fnName == "roll" || fnName == "pick" || fnName == "shuffle"
 	case "synth":

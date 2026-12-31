@@ -554,3 +554,27 @@ func (ev *Evaluator) execScreenExportGlb(args []Value, line, col int) (Value, er
 	}
 	return float64(len(glbBytes)), nil
 }
+
+func (ev *Evaluator) execScreenExportPng(args []Value, line, col int) (Value, error) {
+	g, ok1 := args[0].(*GridValue)
+	pathStr, ok2 := args[1].(string)
+	if !ok1 || !ok2 || g == nil || g.Width <= 0 || g.Height <= 0 {
+		return nil, newError("RuntimeError", line, col, ev.source, "screen:exportPng expects (non-empty grid, text)", "")
+	}
+	if strings.TrimSpace(pathStr) == "" {
+		return nil, newError("RuntimeError", line, col, ev.source, "screen:exportPng requires a non-empty output file path", "Example: screen:exportPng g \"out.png\"")
+	}
+	if ev.activeMemFS() == nil {
+		if capErr := ev.policy.CheckPath(CapFSWrite, pathStr); capErr != nil {
+			return nil, newError("RuntimeError", line, col, ev.source, capErr.Error(), "Pass '--allow-write=<dir>' to permit writing this path.")
+		}
+	}
+	pngBytes, err := encodeGridToPNG(g)
+	if err != nil {
+		return nil, newError("RuntimeError", line, col, ev.source, "screen:exportPng failed: "+err.Error(), "")
+	}
+	if err := ev.writeFileBytes(pathStr, pngBytes, line, col); err != nil {
+		return nil, err
+	}
+	return float64(len(pngBytes)), nil
+}

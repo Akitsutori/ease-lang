@@ -264,6 +264,9 @@ const maxSteps = parseInt(process.argv[4], 10);
       export_glb() {
         return 0;
       },
+      export_png() {
+        return 0;
+      },
       poll_event(bufPtr) {
         if (evIdx >= events.length) return 0;
         const ev = events[evIdx++];

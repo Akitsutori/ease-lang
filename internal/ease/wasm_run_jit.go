@@ -497,6 +497,32 @@ func (s *wasmJITState) hostExportGlb(_ context.Context, mod api.Module, ptr, len
 	return uint32(len(glbBytes))
 }
 
+func (s *wasmJITState) hostExportPng(_ context.Context, mod api.Module, dataPtr uint32, wh, pathText uint64) uint32 {
+	w := int(uint32(wh >> 32))
+	h := int(uint32(wh))
+	pathPtr := uint32(pathText >> 32)
+	pathLen := uint32(pathText)
+	if w <= 0 || h <= 0 || w > maxCanvasPixels/h || pathLen == 0 {
+		return 0
+	}
+	pathStr := jitReadStr(mod, pathPtr, pathLen)
+	if pathStr == "" {
+		return 0
+	}
+	raw, ok := mod.Memory().Read(dataPtr, uint32(w*h*8))
+	if !ok {
+		return 0
+	}
+	pngBytes, err := encodeF64GridToGrayPNG(raw, w, h)
+	if err != nil {
+		return 0
+	}
+	if err := os.WriteFile(pathStr, pngBytes, 0o644); err != nil {
+		return 0
+	}
+	return uint32(len(pngBytes))
+}
+
 func (s *wasmJITState) enqueueShapeOp(mod api.Module, buf []byte, off int) int {
 	if off >= len(buf) {
 		return len(buf)
@@ -842,6 +868,7 @@ func (s *wasmJITState) registerEnv(rt wazero.Runtime) error {
 		NewFunctionBuilder().WithFunc(s.hostUploadImageBytes).Export("upload_image_bytes").
 		NewFunctionBuilder().WithFunc(s.hostRenderWorld).Export("render_world").
 		NewFunctionBuilder().WithFunc(s.hostExportGlb).Export("export_glb").
+		NewFunctionBuilder().WithFunc(s.hostExportPng).Export("export_png").
 		NewFunctionBuilder().WithFunc(s.hostPollEvent).Export("poll_event").
 		NewFunctionBuilder().WithFunc(s.hostPollKeys).Export("poll_keys").
 		NewFunctionBuilder().WithFunc(func(lo, hi int64) int64 {

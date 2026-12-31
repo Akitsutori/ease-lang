@@ -170,6 +170,11 @@ func (ev *Evaluator) callBuiltin(name string, args []Value, line, col int) (Valu
 			return nil, true, newError("RuntimeError", line, col, ev.source, "screen_export_glb takes 2 arguments (World3D, path)", "")
 		}
 		v, err = ev.execScreenExportGlb(args, line, col)
+	case "screen_export_png":
+		if len(args) != 2 {
+			return nil, true, newError("RuntimeError", line, col, ev.source, "screen_export_png takes 2 arguments (grid, path)", "")
+		}
+		v, err = ev.execScreenExportPng(args, line, col)
 	case "net_serve_http":
 		v, err = ev.execNetServeHTTP(args, line, col)
 	case "net_reply_text":
