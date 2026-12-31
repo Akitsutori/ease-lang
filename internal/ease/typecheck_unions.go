@@ -616,14 +616,19 @@ func (v *typeValidator) fieldDirectRecordDeps(f DefField) []string {
 			}
 			return false, true
 		case *TypedSequenceExpr:
-			// An empty `sequence of <def>` has zero element instances and safely breaks cycles;
+			// An empty `sequence/set/bag of <def>` has zero element instances and safely breaks cycles;
 			// only `sequence of <def> with ... end` with explicit rows embeds record defaults.
 			if len(ex.Rows) > 0 {
 				addDep(ex.ElemType)
 				return true, true
 			}
 			return false, true
-		case *WithExpr, *LookupExpr, *SequenceExpr, *MapExpr, *UnaryExpr, *BinaryExpr:
+		case *MapExpr:
+			if len(ex.Entries) > 0 {
+				return true, true
+			}
+			return false, true
+		case *WithExpr, *LookupExpr, *SequenceExpr, *UnaryExpr, *BinaryExpr:
 			return true, true
 		}
 		return false, true

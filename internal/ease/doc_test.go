@@ -17,11 +17,11 @@ func TestLoadModuleDocScreenInventoryAndDetails(t *testing.T) {
 	if len(mod.Unions) != 12 {
 		t.Fatalf("expected 12 unions in screen, got %d", len(mod.Unions))
 	}
-	if len(mod.Records) != 20 {
-		t.Fatalf("expected 20 records in screen, got %d", len(mod.Records))
+	if len(mod.Records) != 21 {
+		t.Fatalf("expected 21 records in screen, got %d", len(mod.Records))
 	}
-	if len(mod.Functions) != 14 {
-		t.Fatalf("expected 14 functions in screen, got %d", len(mod.Functions))
+	if len(mod.Functions) != 15 {
+		t.Fatalf("expected 15 functions in screen, got %d", len(mod.Functions))
 	}
 
 	// Shape includes Sprite.
@@ -51,6 +51,25 @@ func TestLoadModuleDocScreenInventoryAndDetails(t *testing.T) {
 	// FrameState exists.
 	if _, hasFS := LookupDocSymbol(mod, "FrameState"); !hasFS {
 		t.Fatal("expected FrameState record in screen")
+	}
+
+	// Group3D renders scale, props, and groups defaults without falling back to "".
+	grpSym, ok := LookupDocSymbol(mod, "Group3D")
+	if !ok || grpSym.Record == nil {
+		t.Fatal("expected Group3D record in screen")
+	}
+	renderedGrp := RenderDocSymbol(grpSym)
+	for _, want := range []string{
+		"scale = Point3D with x = 1, y = 1, z = 1",
+		"props = sequence of Prop3D",
+		"groups = sequence of Group3D",
+	} {
+		if !strings.Contains(renderedGrp, want) {
+			t.Fatalf("expected %q in Group3D doc, got:\n%s", want, renderedGrp)
+		}
+	}
+	if strings.Contains(renderedGrp, `= ""`) {
+		t.Fatalf("Group3D doc must not fall back to empty string defaults:\n%s", renderedGrp)
 	}
 
 	// Section comment above Camera3D is separated by a blank line and must not attach to Camera3D.

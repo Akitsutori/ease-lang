@@ -177,6 +177,8 @@ func (wc *wasmCompiler) emitScreenModuleCall(c *wasmCodeBuf, ex *CallExpr) (bool
 		return true, wc.emitScreenTextureCall(c, ex)
 	case "render":
 		return true, wc.emitScreenRenderCall(c, ex)
+	case "exportGlb":
+		return true, wc.emitScreenExportGlbCall(c, ex)
 	case "draw":
 		if len(ex.Args) >= 1 {
 			if err := wc.emitEnsureScreenOpened(c, ex.Args[0]); err != nil {
@@ -1330,7 +1332,11 @@ func (wc *wasmCompiler) tryEmitInlinedUserCall(c *wasmCodeBuf, fi *wasmFuncInfo,
 		if i < len(fi.paramTypes) {
 			pt = fi.paramTypes[i]
 		}
-		if err := wc.emitExpr(c, arg, pt); err != nil {
+		if pt.kind == wkUnion {
+			if err := wc.emitValueForField(c, arg, pt); err != nil {
+				return true, err
+			}
+		} else if err := wc.emitExpr(c, arg, pt); err != nil {
 			return true, err
 		}
 		l := wc.allocLocal(pt.wasmStorageType())
@@ -1440,7 +1446,11 @@ func (wc *wasmCompiler) emitUserFuncCall(c *wasmCodeBuf, ex *CallExpr) error {
 		if i < len(fi.paramTypes) {
 			pt = fi.paramTypes[i]
 		}
-		if err := wc.emitExpr(c, arg, pt); err != nil {
+		if pt.kind == wkUnion {
+			if err := wc.emitValueForField(c, arg, pt); err != nil {
+				return err
+			}
+		} else if err := wc.emitExpr(c, arg, pt); err != nil {
 			return err
 		}
 	}

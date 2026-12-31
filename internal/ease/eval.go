@@ -398,15 +398,20 @@ func (ev *Evaluator) prepareOrderedDecls(prog *Program) []declItem {
 			}
 		}
 	}
-	// If mutual `list as ...` references form a cycle among remaining items,
-	// pre-register empty record placeholders before evaluating fields.
-	for i, it := range localItems {
-		if !placed[i] && it.def != nil {
+	// Pre-register empty record and union placeholders for all local decls so
+	// self-referential and mutually recursive declarations resolve in any order.
+	for _, it := range localItems {
+		if it.def != nil {
 			ev.global.Define(it.def.Name, &RecordValue{
 				TypeName:    it.def.Name,
 				Fields:      make(map[string]Value),
 				Allowed:     make(map[string][]Value),
+				Required:    make(map[string]bool),
 				IsPrototype: true,
+			}, false)
+		} else if it.union != nil {
+			ev.global.Define(it.union.Name, &UnionValue{
+				TypeName: it.union.Name,
 			}, false)
 		}
 	}
@@ -503,6 +508,16 @@ func (ev *Evaluator) registerDefDecl(def *DefDecl) error {
 		}
 		fields[f.Name] = instantiateRecordValue(val)
 	}
+	if existing, ok := ev.global.SnapshotBindings()[def.Name]; ok {
+		if rv, isRec := existing.(*RecordValue); isRec && rv != nil {
+			rv.Fields = fields
+			rv.Allowed = allowed
+			rv.Required = required
+			rv.Order = order
+			rv.IsPrototype = true
+			return nil
+		}
+	}
 	ev.global.Define(def.Name, &RecordValue{
 		TypeName:    def.Name,
 		Fields:      fields,
@@ -531,6 +546,12 @@ func (ev *Evaluator) registerUnionDecl(u *UnionDecl) error {
 			}
 		} else if nr, ok := vals[0].(*NumberRangeValue); ok && nr != nil {
 			nr.TypeName = u.Name
+		}
+	}
+	if existing, ok := ev.global.SnapshotBindings()[u.Name]; ok {
+		if uv, isUnion := existing.(*UnionValue); isUnion && uv != nil {
+			uv.Values = vals
+			return nil
 		}
 	}
 	ev.global.Define(u.Name, &UnionValue{

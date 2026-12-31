@@ -986,6 +986,9 @@ const wasmHostJS = `(function () {
       }
       return handle;
     },
+    export_glb(bufPtr, bufLen, pathPtr, pathLen) {
+      return 0;
+    },
     render_world(bufPtr, bufLen) {
       if (!wasmMemory || bufLen < 100) return;
       if (!gl || !ensureWorldPipeline()) {

@@ -358,16 +358,16 @@ func (wc *wasmCompiler) emitRenderWorldHelper() {
 	var c wasmCodeBuf
 	// locals:
 	// 1=propsList, 2=lightsList, 3=propCount, 4=lightCount, 5=buf, 6=pos,
-	// 7=i, 8=data, 9=item, 10=subPtr, 11=ptPtr
+	// 7=i, 8=data, 9=item, 10=subPtr, 11=ptPtr, 12=groupsList, 13=grpPropCount
 	locals := []byte{
 		wasmI32, wasmI32, wasmI32, wasmI32, wasmI32, wasmI32,
-		wasmI32, wasmI32, wasmI32, wasmI32, wasmI32,
+		wasmI32, wasmI32, wasmI32, wasmI32, wasmI32, wasmI32, wasmI32,
 	}
 
 	c.globalGet(wc.rt.heapPtrGlobal)
 	c.globalSet(wc.rt.frameMarkGlobal)
 
-	// Load propsList (1) and propCount (3)
+	// Load propsList (1) and direct propCount (3)
 	c.localGet(0)
 	c.memOp(opI32Load, 2, worldLay.byName["props"].offset)
 	c.localTee(1)
@@ -378,6 +378,20 @@ func (wc *wasmCompiler) emitRenderWorldHelper() {
 	c.i32Const(0)
 	c.op(opEnd)
 	c.localSet(3)
+
+	// Load groupsList (12) and groupPropCount (13)
+	c.i32Const(0)
+	c.localSet(13)
+	if grpField, hasGroups := worldLay.byName["groups"]; hasGroups {
+		c.localGet(0)
+		c.memOp(opI32Load, 2, grpField.offset)
+		c.localTee(12)
+		c.ifOp(wasmBlockVoid)
+		c.localGet(12)
+		c.call(wc.rt.fnCountGroupProps)
+		c.localSet(13)
+		c.op(opEnd)
+	}
 
 	// Load lightsList (2) and lightCount (4)
 	c.localGet(0)
@@ -391,9 +405,11 @@ func (wc *wasmCompiler) emitRenderWorldHelper() {
 	c.op(opEnd)
 	c.localSet(4)
 
-	// buf = alloc(100 + propCount*92 + lightCount*24)
+	// buf = alloc(100 + (propCount+groupPropCount)*92 + lightCount*24)
 	c.i32Const(100)
 	c.localGet(3)
+	c.localGet(13)
+	c.op(opI32Add)
 	c.i32Const(92)
 	c.op(opI32Mul)
 	c.op(opI32Add)
@@ -444,6 +460,8 @@ func (wc *wasmCompiler) emitRenderWorldHelper() {
 	// Counts @92, @96
 	c.localGet(5)
 	c.localGet(3)
+	c.localGet(13)
+	c.op(opI32Add)
 	c.memOp(opI32Store, 2, 92)
 	c.localGet(5)
 	c.localGet(4)
@@ -530,6 +548,38 @@ func (wc *wasmCompiler) emitRenderWorldHelper() {
 	c.br(0)
 	c.op(opEnd)
 	c.op(opEnd)
+	c.op(opEnd)
+
+	// Flatten hierarchical Group3Ds
+	c.localGet(13)
+	c.i32Const(0)
+	c.op(opI32GtS)
+	c.ifOp(wasmBlockVoid)
+	// rootXform (10) = 72 bytes (pos=0, rot=0, scale=1,1,1)
+	c.i32Const(72)
+	c.call(wc.rt.fnAlloc)
+	c.localTee(10)
+	c.f64Const(1.0)
+	c.memOp(opF64Store, 3, 48)
+	c.localGet(10)
+	c.f64Const(1.0)
+	c.memOp(opF64Store, 3, 56)
+	c.localGet(10)
+	c.f64Const(1.0)
+	c.memOp(opF64Store, 3, 64)
+	// cursorPtr (11) = 4 bytes holding pos (6)
+	c.i32Const(4)
+	c.call(wc.rt.fnAlloc)
+	c.localTee(11)
+	c.localGet(6)
+	c.memOp(opI32Store, 2, 0)
+	c.localGet(12)
+	c.localGet(10)
+	c.localGet(11)
+	c.call(wc.rt.fnEmitGroupProps)
+	c.localGet(11)
+	c.memOp(opI32Load, 2, 0)
+	c.localSet(6)
 	c.op(opEnd)
 
 	// Serialize lights

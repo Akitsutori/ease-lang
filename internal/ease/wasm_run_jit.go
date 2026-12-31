@@ -7,6 +7,7 @@ import (
 	"io"
 	"math"
 	"math/rand/v2"
+	"os"
 	"runtime"
 	"strconv"
 	"strings"
@@ -72,6 +73,7 @@ type wasmJITState struct {
 	sprites        []desktop.SpriteQuad
 	fontVertsArr   [3][]float32
 	nextTexHandle  uint32
+	texPixels      map[uint32]glbTexture
 	rt             wazero.Runtime
 	compiledMod    wazero.CompiledModule
 	parWorkers     []api.Module
@@ -196,8 +198,15 @@ func (s *wasmJITState) hostBlitGrid(_ context.Context, mod api.Module, dataPtr, 
 	s.dirty = true
 }
 
+func (s *wasmJITState) saveTexPixels(handle uint32, w, h int, rgba []byte) {
+	if s.texPixels == nil {
+		s.texPixels = make(map[uint32]glbTexture)
+	}
+	s.texPixels[handle] = glbTexture{Width: w, Height: h, RGBA: rgba}
+}
+
 func (s *wasmJITState) hostUploadTexture(_ context.Context, mod api.Module, dataPtr, width, height uint32) uint32 {
-	if s.gl == nil || width == 0 || height == 0 {
+	if width == 0 || height == 0 {
 		return 0
 	}
 	mem := mod.Memory()
@@ -214,12 +223,15 @@ func (s *wasmJITState) hostUploadTexture(_ context.Context, mod api.Module, data
 	desktop.UnpackBlitRGBA(raw, rgba, total)
 	s.nextTexHandle++
 	handle := s.nextTexHandle
-	s.gl.UploadTexture(handle, rgba, w, h)
+	s.saveTexPixels(handle, w, h, rgba)
+	if s.gl != nil {
+		s.gl.UploadTexture(handle, rgba, w, h)
+	}
 	return handle
 }
 
 func (s *wasmJITState) hostUploadRGBA(_ context.Context, mod api.Module, dataPtr, width, height uint32) uint32 {
-	if s.gl == nil || width == 0 || height == 0 {
+	if width == 0 || height == 0 {
 		return 0
 	}
 	mem := mod.Memory()
@@ -235,7 +247,10 @@ func (s *wasmJITState) hostUploadRGBA(_ context.Context, mod api.Module, dataPtr
 	copy(rgba, raw)
 	s.nextTexHandle++
 	handle := s.nextTexHandle
-	s.gl.UploadTexture(handle, rgba, w, h)
+	s.saveTexPixels(handle, w, h, rgba)
+	if s.gl != nil {
+		s.gl.UploadTexture(handle, rgba, w, h)
+	}
 	return handle
 }
 
@@ -265,6 +280,7 @@ func (s *wasmJITState) hostUploadImageBytes(_ context.Context, mod api.Module, d
 	}
 	s.nextTexHandle++
 	handle := s.nextTexHandle
+	s.saveTexPixels(handle, w, h, rgba)
 	if s.gl != nil {
 		s.gl.UploadTexture(handle, rgba, w, h)
 	}
@@ -321,26 +337,8 @@ func (s *wasmJITState) hostRenderWorld(_ context.Context, mod api.Module, ptr, l
 	}
 	off := 100
 	for range propCount {
-		kind := buf[off]
-		if kind > 0 {
-			w.Props = append(w.Props, desktop.Prop3D{
-				MeshKind: kind,
-				MeshSize: desktop.Vec3{X: jitReadF32(buf, off+4), Y: jitReadF32(buf, off+8), Z: jitReadF32(buf, off+12)},
-				Pos:      desktop.Vec3{X: jitReadF32(buf, off+16), Y: jitReadF32(buf, off+20), Z: jitReadF32(buf, off+24)},
-				Rot:      desktop.Vec3{X: jitReadF32(buf, off+28), Y: jitReadF32(buf, off+32), Z: jitReadF32(buf, off+36)},
-				Scale:    desktop.Vec3{X: jitReadF32(buf, off+40), Y: jitReadF32(buf, off+44), Z: jitReadF32(buf, off+48)},
-				Material: desktop.Material3D{
-					Color:     toDesktopRGBA(parseColor(jitReadStr(mod, jitReadU32(buf, off+52), jitReadU32(buf, off+56)))),
-					Emissive:  toDesktopRGBA(parseColor(jitReadStr(mod, jitReadU32(buf, off+60), jitReadU32(buf, off+64)))),
-					Roughness: jitReadF32(buf, off+68),
-					Metalness: jitReadF32(buf, off+72),
-					Glow:      jitReadF32(buf, off+76),
-					Opacity:   jitReadF32(buf, off+80),
-					Pattern:   buf[off+84],
-					Blend:     buf[off+85],
-					Texture:   jitReadU32(buf, off+88),
-				},
-			})
+		if prop, keep := jitReadPackedProp3D(mod, buf, off); keep {
+			w.Props = append(w.Props, prop)
 		}
 		off += 92
 	}
@@ -357,6 +355,111 @@ func (s *wasmJITState) hostRenderWorld(_ context.Context, mod api.Module, ptr, l
 	}
 	s.gl.RenderWorld(w)
 	s.dirty = true
+}
+
+func jitReadPackedProp3D(mod api.Module, buf []byte, off int) (desktop.Prop3D, bool) {
+	kind := buf[off]
+	if kind == 0 {
+		return desktop.Prop3D{}, false
+	}
+	return desktop.Prop3D{
+		MeshKind: kind,
+		MeshSize: desktop.Vec3{X: jitReadF32(buf, off+4), Y: jitReadF32(buf, off+8), Z: jitReadF32(buf, off+12)},
+		Pos:      desktop.Vec3{X: jitReadF32(buf, off+16), Y: jitReadF32(buf, off+20), Z: jitReadF32(buf, off+24)},
+		Rot:      desktop.Vec3{X: jitReadF32(buf, off+28), Y: jitReadF32(buf, off+32), Z: jitReadF32(buf, off+36)},
+		Scale:    desktop.Vec3{X: jitReadF32(buf, off+40), Y: jitReadF32(buf, off+44), Z: jitReadF32(buf, off+48)},
+		Material: desktop.Material3D{
+			Color:     toDesktopRGBA(parseColor(jitReadStr(mod, jitReadU32(buf, off+52), jitReadU32(buf, off+56)))),
+			Emissive:  toDesktopRGBA(parseColor(jitReadStr(mod, jitReadU32(buf, off+60), jitReadU32(buf, off+64)))),
+			Roughness: jitReadF32(buf, off+68),
+			Metalness: jitReadF32(buf, off+72),
+			Glow:      jitReadF32(buf, off+76),
+			Opacity:   jitReadF32(buf, off+80),
+			Pattern:   buf[off+84],
+			Blend:     buf[off+85],
+			Texture:   jitReadU32(buf, off+88),
+		},
+	}, true
+}
+
+func decodeGlbGroupsFromBuf(mod api.Module, buf []byte, off *int, count int) ([]glbGroup, bool) {
+	if count <= 0 {
+		return nil, true
+	}
+	out := make([]glbGroup, 0, count)
+	for range count {
+		if *off+44 > len(buf) {
+			return nil, false
+		}
+		g := glbGroup{
+			Pos:   desktop.Vec3{X: jitReadF32(buf, *off), Y: jitReadF32(buf, *off+4), Z: jitReadF32(buf, *off+8)},
+			Rot:   desktop.Vec3{X: jitReadF32(buf, *off+12), Y: jitReadF32(buf, *off+16), Z: jitReadF32(buf, *off+20)},
+			Scale: desktop.Vec3{X: jitReadF32(buf, *off+24), Y: jitReadF32(buf, *off+28), Z: jitReadF32(buf, *off+32)},
+		}
+		propCnt := int(jitReadU32(buf, *off+36))
+		subCnt := int(jitReadU32(buf, *off+40))
+		*off += 44
+		if *off+propCnt*92 > len(buf) {
+			return nil, false
+		}
+		g.Props = make([]desktop.Prop3D, 0, propCnt)
+		for range propCnt {
+			if prop, keep := jitReadPackedProp3D(mod, buf, *off); keep {
+				g.Props = append(g.Props, prop)
+			}
+			*off += 92
+		}
+		sub, ok := decodeGlbGroupsFromBuf(mod, buf, off, subCnt)
+		if !ok {
+			return nil, false
+		}
+		g.Groups = sub
+		out = append(out, g)
+	}
+	return out, true
+}
+
+func (s *wasmJITState) hostExportGlb(_ context.Context, mod api.Module, ptr, length uint32, pathText uint64) uint32 {
+	pathPtr := uint32(pathText >> 32)
+	pathLen := uint32(pathText)
+	if length < 8 || pathLen == 0 {
+		return 0
+	}
+	buf, ok := mod.Memory().Read(ptr, length)
+	if !ok || len(buf) < 8 {
+		return 0
+	}
+	pathStr := jitReadStr(mod, pathPtr, pathLen)
+	if pathStr == "" {
+		return 0
+	}
+	propCnt := int(jitReadU32(buf, 0))
+	groupCnt := int(jitReadU32(buf, 4))
+	off := 8
+	if off+propCnt*92 > len(buf) {
+		return 0
+	}
+	var scene glbScene
+	scene.Props = make([]desktop.Prop3D, 0, propCnt)
+	for range propCnt {
+		if prop, keep := jitReadPackedProp3D(mod, buf, off); keep {
+			scene.Props = append(scene.Props, prop)
+		}
+		off += 92
+	}
+	groups, ok := decodeGlbGroupsFromBuf(mod, buf, &off, groupCnt)
+	if !ok {
+		return 0
+	}
+	scene.Groups = groups
+	glbBytes, err := encodeWorld3DToGLB(scene, s.texPixels)
+	if err != nil {
+		return 0
+	}
+	if err := os.WriteFile(pathStr, glbBytes, 0o644); err != nil {
+		return 0
+	}
+	return uint32(len(glbBytes))
 }
 
 func (s *wasmJITState) enqueueShapeOp(mod api.Module, buf []byte, off int) int {
@@ -703,6 +806,7 @@ func (s *wasmJITState) registerEnv(rt wazero.Runtime) error {
 		NewFunctionBuilder().WithFunc(s.hostUploadRGBA).Export("upload_rgba").
 		NewFunctionBuilder().WithFunc(s.hostUploadImageBytes).Export("upload_image_bytes").
 		NewFunctionBuilder().WithFunc(s.hostRenderWorld).Export("render_world").
+		NewFunctionBuilder().WithFunc(s.hostExportGlb).Export("export_glb").
 		NewFunctionBuilder().WithFunc(s.hostPollEvent).Export("poll_event").
 		NewFunctionBuilder().WithFunc(s.hostPollKeys).Export("poll_keys").
 		NewFunctionBuilder().WithFunc(func(lo, hi int64) int64 {

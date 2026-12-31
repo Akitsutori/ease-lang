@@ -90,6 +90,7 @@ function makeEnv(state) {
       upload_rgba() { return 1; },
       upload_image_bytes() { return 1; },
       render_world() {},
+      export_glb() { return 0; },
       poll_event() { return 0; },
       poll_keys() { return 0; },
       random_int(min, max) {

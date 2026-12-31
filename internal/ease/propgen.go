@@ -472,7 +472,7 @@ func buildUnionDomain(vals []Value, fieldHint string, harvest harvestedConstants
 }
 
 func buildRecordDomain(rec *RecordValue, harvest harvestedConstants, rng *rand.Rand, seenRecs map[string]bool) (*propDomain, error) {
-	if seenRecs[rec.TypeName] {
+	if seenRecs[rec.TypeName] || len(seenRecs) >= 2 {
 		return &propDomain{
 			kind:       domConst,
 			constVal:   instantiateRecordValue(rec),

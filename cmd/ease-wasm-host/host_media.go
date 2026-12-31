@@ -159,6 +159,10 @@ func (s *hostState) hostUploadRGBA(_ context.Context, mod api.Module, dataPtr, w
 	return s.canvas.UploadTextureRGBA(rgba, w, h)
 }
 
+func (s *hostState) hostExportGlb(_ context.Context, _ api.Module, _, _ uint32, _ uint64) uint32 {
+	return 0
+}
+
 func (s *hostState) hostUploadImageBytes(_ context.Context, mod api.Module, dataPtr, count uint32) uint32 {
 	mem := mod.Memory()
 	if mem == nil || count == 0 {

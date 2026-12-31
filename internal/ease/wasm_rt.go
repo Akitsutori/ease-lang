@@ -22,6 +22,7 @@ type wasmRuntime struct {
 	impUploadRGBA     uint32
 	impUploadImgBytes uint32
 	impRenderWorld    uint32
+	impExportGlb      uint32
 	impPollEvent      uint32
 	impPollKeys       uint32
 	impRandomInt      uint32
@@ -145,6 +146,12 @@ type wasmRuntime struct {
 	fnMatchDomainPatAt   uint32
 	fnMatchDomainPattern uint32
 	fnRenderWorld        uint32
+	fnCountGroupProps    uint32
+	fnComposeXform3D     uint32
+	fnEmitGroupProps     uint32
+	fnMeasureGlbGroups   uint32
+	fnEmitGlbGroups      uint32
+	fnEmitGlbProps       uint32
 	fnCamTrig            uint32
 	fnMathAtan2          uint32
 	fnMathExp            uint32
@@ -167,6 +174,7 @@ func newWasmRuntime(mod *wasmModule, allowHostCLI bool) *wasmRuntime {
 	rt.impUploadRGBA = mod.addImportFunc("upload_rgba", []byte{wasmI32, wasmI32, wasmI32}, []byte{wasmI32})
 	rt.impUploadImgBytes = mod.addImportFunc("upload_image_bytes", []byte{wasmI32, wasmI32}, []byte{wasmI32})
 	rt.impRenderWorld = mod.addImportFunc("render_world", []byte{wasmI32, wasmI32}, nil)
+	rt.impExportGlb = mod.addImportFunc("export_glb", []byte{wasmI32, wasmI32, wasmI64}, []byte{wasmI32})
 	rt.impPollEvent = mod.addImportFunc("poll_event", []byte{wasmI32}, []byte{wasmI32})
 	rt.impPollKeys = mod.addImportFunc("poll_keys", []byte{wasmI32, wasmI32}, []byte{wasmI32})
 	rt.impRandomInt = mod.addImportFunc("random_int", []byte{wasmI64, wasmI64}, []byte{wasmI64})
@@ -295,6 +303,12 @@ func newWasmRuntime(mod *wasmModule, allowHostCLI bool) *wasmRuntime {
 	rt.fnMatchDomainPatAt = mod.reserveFunc([]byte{wasmI32, wasmI32, wasmI32, wasmI32, wasmI32, wasmI32, wasmI32}, []byte{wasmI32})
 	rt.fnMatchDomainPattern = mod.reserveFunc([]byte{wasmI64, wasmI32}, []byte{wasmI32})
 	rt.fnRenderWorld = mod.reserveFunc([]byte{wasmI32}, nil)
+	rt.fnCountGroupProps = mod.reserveFunc([]byte{wasmI32}, []byte{wasmI32})
+	rt.fnComposeXform3D = mod.reserveFunc([]byte{wasmI32, wasmI32, wasmI32, wasmI32, wasmI32}, nil)
+	rt.fnEmitGroupProps = mod.reserveFunc([]byte{wasmI32, wasmI32, wasmI32}, nil)
+	rt.fnMeasureGlbGroups = mod.reserveFunc([]byte{wasmI32}, []byte{wasmI32})
+	rt.fnEmitGlbGroups = mod.reserveFunc([]byte{wasmI32, wasmI32}, nil)
+	rt.fnEmitGlbProps = mod.reserveFunc([]byte{wasmI32, wasmI32}, nil)
 	rt.fnCamTrig = mod.reserveFunc([]byte{wasmF64, wasmI32}, []byte{wasmF64})
 	rt.fnMathAtan2 = mod.reserveFunc([]byte{wasmF64, wasmF64}, []byte{wasmF64})
 	rt.fnMathExp = mod.reserveFunc([]byte{wasmF64}, []byte{wasmF64})

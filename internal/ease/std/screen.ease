@@ -169,6 +169,15 @@ def Prop3D
     scale    = Point3D with x = 1, y = 1, z = 1
 end
 
+# Hierarchical 3D transform node containing local Prop3Ds and child Group3Ds.
+def Group3D
+    position = Point3D
+    rotation = Point3D
+    scale    = Point3D with x = 1, y = 1, z = 1
+    props    = sequence of Prop3D
+    groups   = sequence of Group3D
+end
+
 def Sun3D
     direction = Point3D with x = -0.45, y = -0.80, z = -0.35
     color     = "#fff7ed"
@@ -191,6 +200,8 @@ def World3D
     sun         = Sun3D
     environment = Environment3D
     props       = sequence of Prop3D
+    # Optional hierarchical 3D transform groups flattened before rendering.
+    groups      = sequence of Group3D
     lights      = sequence of Light3D
 end
 
@@ -266,4 +277,9 @@ end
 # Renders a declarative World3D scene using cached GPU primitives and PBR-lite materials.
 to render target world
     screen_render target world
+end
+
+# Export a World3D scene (Group3D hierarchy, Prop3Ds, PBR materials, and textures) as a glTF 2.0 binary (.glb).
+to exportGlb world path returns number
+    -> screen_export_glb world path
 end

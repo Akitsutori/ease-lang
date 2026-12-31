@@ -380,7 +380,9 @@ func (wc *wasmCompiler) compile() error {
 	}
 	wc.collectDecls()
 	wc.rt.emitAllBodies()
+	wc.emitGroup3DHelpers()
 	wc.emitRenderWorldHelper()
+	wc.emitGlbExportHelpers()
 
 	if err := wc.compileFunctions(); err != nil {
 		return err
@@ -407,7 +409,7 @@ func isWasmBuiltinHandledStdFunc(modName, fnName string) bool {
 	case "text":
 		return fnName == "detect" || fnName == "decode" || fnName == "recover" || fnName == "extract"
 	case "screen":
-		return fnName == "open" || fnName == "present" || fnName == "clear" || fnName == "draw" || fnName == "blit" || fnName == "texture" || fnName == "render" || fnName == "show" || fnName == "aim" || fnName == "project" || fnName == "box" || fnName == "sphere" || fnName == "cylinder" || fnName == "capsule" || fnName == "torus"
+		return fnName == "open" || fnName == "present" || fnName == "clear" || fnName == "draw" || fnName == "blit" || fnName == "texture" || fnName == "render" || fnName == "exportGlb" || fnName == "show" || fnName == "aim" || fnName == "project" || fnName == "box" || fnName == "sphere" || fnName == "cylinder" || fnName == "capsule" || fnName == "torus"
 	case "random":
 		return fnName == "roll" || fnName == "pick" || fnName == "shuffle"
 	case "synth":
@@ -437,6 +439,12 @@ func (wc *wasmCompiler) registerImportDecls(imp *ImportDecl) {
 	alias := imp.Alias
 	if alias == "" {
 		alias = imp.Name
+	}
+	for _, d := range imp.ModuleProg.Defs {
+		qual := alias + "." + d.Name
+		if wc.records[qual] == nil {
+			wc.records[qual] = &wasmRecordLayout{name: qual}
+		}
 	}
 	for _, u := range imp.ModuleProg.Unions {
 		wc.registerUnion(alias+"."+u.Name, u, alias+".")
@@ -469,6 +477,11 @@ func (wc *wasmCompiler) collectDecls() {
 	}
 	for _, imp := range wc.prog.Imports {
 		wc.registerImportDecls(imp)
+	}
+	for _, d := range wc.prog.Defs {
+		if !d.Imported && wc.records[d.Name] == nil {
+			wc.records[d.Name] = &wasmRecordLayout{name: d.Name}
+		}
 	}
 	for _, u := range wc.prog.Unions {
 		if !u.Imported {
@@ -582,14 +595,17 @@ func (wc *wasmCompiler) inferDefFieldWasmType(f *DefField, modPrefix string) was
 }
 
 func (wc *wasmCompiler) registerDef(name string, d *DefDecl) {
-	if _, exists := wc.records[name]; exists {
+	if existing := wc.records[name]; existing != nil && existing.decl != nil {
 		return
 	}
-	lay := &wasmRecordLayout{
-		name:   name,
-		byName: make(map[string]wasmRecordField, len(d.Fields)),
-		decl:   d,
+	lay := wc.records[name]
+	if lay == nil {
+		lay = &wasmRecordLayout{name: name}
+		wc.records[name] = lay
 	}
+	lay.byName = make(map[string]wasmRecordField, len(d.Fields))
+	lay.fields = nil
+	lay.decl = d
 	modPrefix := ""
 	if dot := strings.LastIndex(name, "."); dot > 0 {
 		modPrefix = name[:dot+1]

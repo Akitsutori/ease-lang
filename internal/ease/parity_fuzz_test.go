@@ -67,6 +67,9 @@ func runWasmInProcess(wasmBytes []byte) (stdout string, trapped bool, err error)
 		WithFunc(func(_ context.Context, _ api.Module, _, _ uint32) { noopVoid() }).
 		Export("render_world").
 		NewFunctionBuilder().
+		WithFunc(func(uint32, uint32, uint64) uint32 { return 0 }).
+		Export("export_glb").
+		NewFunctionBuilder().
 		WithFunc(func(_ context.Context, _ api.Module, _ uint32) uint32 { return 0 }).
 		Export("poll_event").
 		NewFunctionBuilder().

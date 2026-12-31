@@ -170,6 +170,7 @@ func registerWazeroEnv(ctx context.Context, rt wazero.Runtime, h *wazeroHost) er
 		NewFunctionBuilder().WithFunc(func(uint32, uint32, uint32) uint32 { return 1 }).Export("upload_rgba").
 		NewFunctionBuilder().WithFunc(func(uint32, uint32) uint32 { return 1 }).Export("upload_image_bytes").
 		NewFunctionBuilder().WithFunc(func(uint32, uint32) {}).Export("render_world").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32, uint64) uint32 { return 0 }).Export("export_glb").
 		NewFunctionBuilder().WithFunc(func(uint32) uint32 { return 0 }).Export("poll_event").
 		NewFunctionBuilder().WithFunc(func(uint32, uint32) uint32 { return 0 }).Export("poll_keys").
 		NewFunctionBuilder().WithFunc(func(min, max int64) int64 { return (min + max) / 2 }).Export("random_int").

@@ -425,6 +425,7 @@ func (s *hostState) registerEnvModule(rt wazero.Runtime) error {
 		NewFunctionBuilder().WithFunc(s.hostUploadRGBA).Export("upload_rgba").
 		NewFunctionBuilder().WithFunc(s.hostUploadImageBytes).Export("upload_image_bytes").
 		NewFunctionBuilder().WithFunc(s.hostRenderWorld).Export("render_world").
+		NewFunctionBuilder().WithFunc(s.hostExportGlb).Export("export_glb").
 		NewFunctionBuilder().WithFunc(s.hostPollEvent).Export("poll_event").
 		NewFunctionBuilder().WithFunc(s.hostPollKeys).Export("poll_keys").
 		NewFunctionBuilder().WithFunc(s.hostRandomInt).Export("random_int").

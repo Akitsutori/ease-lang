@@ -261,6 +261,9 @@ const maxSteps = parseInt(process.argv[4], 10);
       render_world(bufPtr, bufLen) {
         draws.push({ renderWorld: true, bufLen });
       },
+      export_glb() {
+        return 0;
+      },
       poll_event(bufPtr) {
         if (evIdx >= events.length) return 0;
         const ev = events[evIdx++];

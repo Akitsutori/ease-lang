@@ -439,6 +439,36 @@ func formatExprStub(e Expr) string {
 		return "number " + strings.Join(parts, " and ")
 	case *TextPatternExpr:
 		return strconv.Quote(ex.Raw)
+	case *WithExpr:
+		base := formatExprStub(ex.Base)
+		if len(ex.Updates) == 0 {
+			return base
+		}
+		parts := make([]string, len(ex.Updates))
+		for i, u := range ex.Updates {
+			parts[i] = u.Name + " = " + formatExprStub(u.Value)
+		}
+		return base + " with " + strings.Join(parts, ", ")
+	case *TypedSequenceExpr:
+		return ex.ContainerKind() + " of " + ex.ElemType
+	case *SequenceExpr:
+		kind := ex.ContainerKind()
+		if len(ex.Elements) == 0 {
+			return kind + " of any"
+		}
+		parts := make([]string, len(ex.Elements))
+		for i, el := range ex.Elements {
+			parts[i] = formatExprStub(el)
+		}
+		return kind + " " + strings.Join(parts, ", ")
+	case *MapExpr:
+		return "map of " + ex.ValType + " by " + ex.KeyType
+	case *GridExpr:
+		out := fmt.Sprintf("grid %s %s of %s", formatExprStub(ex.XExpr), formatExprStub(ex.YExpr), ex.ElemType)
+		if ex.FillExpr != nil {
+			out += " with " + formatExprStub(ex.FillExpr)
+		}
+		return out
 	default:
 		return `""`
 	}

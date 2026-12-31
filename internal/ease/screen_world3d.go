@@ -1,7 +1,9 @@
 package ease
 
 import (
+	"maps"
 	"math"
+	"strings"
 
 	"ease-lang/internal/desktop"
 )
@@ -85,9 +87,7 @@ func (ev *Evaluator) execScreenTexture(args []Value, line, col int) (Value, erro
 		if src == nil || src.Width <= 0 || src.Height <= 0 {
 			return nil, newError("RuntimeError", line, col, ev.source, "screen:texture requires a non-empty grid of packed RGB numbers", "")
 		}
-		if !ev.headlessScreen && ev.rt.runDebug == nil {
-			w, h, pix = unpackGridRGBA(src)
-		}
+		w, h, pix = unpackGridRGBA(src)
 	case *SequenceValue:
 		raw, errMsg := unpackByteSequence(src)
 		if errMsg != "" {
@@ -104,6 +104,10 @@ func (ev *Evaluator) execScreenTexture(args []Value, line, col int) (Value, erro
 	ev.rt.screenMu.Lock()
 	ev.rt.nextTexHandle++
 	handle := ev.rt.nextTexHandle
+	if ev.rt.texPixels == nil {
+		ev.rt.texPixels = make(map[uint32]glbTexture)
+	}
+	ev.rt.texPixels[handle] = glbTexture{Width: w, Height: h, RGBA: pix}
 	if !ev.headlessScreen && ev.rt.runDebug == nil {
 		ev.rt.pendingTextures = append(ev.rt.pendingTextures, screenTextureUpload{
 			Handle: handle,
@@ -310,10 +314,109 @@ func readWorld3D(worldRec *RecordValue) *desktop.World3D {
 			return true
 		})
 	}
+	if groupsSeq, ok := worldRec.Fields["groups"].(*SequenceValue); ok && groupsSeq != nil {
+		flattenWorldGroups(groupsSeq, desktop.Vec3{}, desktop.Vec3{}, desktop.Vec3{X: 1, Y: 1, Z: 1}, &w.Props)
+	}
 	if lv, ok := worldRec.Fields["lights"].(*SequenceValue); ok {
 		w.Lights = readWorldLights(lv)
 	}
 	return w
+}
+
+func rotateEulerVec3(p, r desktop.Vec3) desktop.Vec3 {
+	cx, sx := math.Cos(r.X), math.Sin(r.X)
+	cy, sy := math.Cos(r.Y), math.Sin(r.Y)
+	cz, sz := math.Cos(r.Z), math.Sin(r.Z)
+	ax, ay, az := p.X*cz-p.Y*sz, p.X*sz+p.Y*cz, p.Z
+	bx, by, bz := ax, ay*cx-az*sx, ay*sx+az*cx
+	return desktop.Vec3{X: bx*cy + bz*sy, Y: by, Z: -bx*sy + bz*cy}
+}
+
+func eulerToMat3(r desktop.Vec3) [9]float64 {
+	cx, sx := math.Cos(r.X), math.Sin(r.X)
+	cy, sy := math.Cos(r.Y), math.Sin(r.Y)
+	cz, sz := math.Cos(r.Z), math.Sin(r.Z)
+	// R_y(ry) * R_x(rx) * R_z(rz), matching rotateEuler in gl_world3d.go
+	return [9]float64{
+		cy*cz + sy*sx*sz, -cy*sz + sy*sx*cz, sy * cx,
+		cx * sz, cx * cz, -sx,
+		-sy*cz + cy*sx*sz, sy*sz + cy*sx*cz, cy * cx,
+	}
+}
+
+func composeEulerAngles(parentRot, childRot desktop.Vec3) desktop.Vec3 {
+	if parentRot.X == 0 && parentRot.Y == 0 && parentRot.Z == 0 {
+		return childRot
+	}
+	if childRot.X == 0 && childRot.Y == 0 && childRot.Z == 0 {
+		return parentRot
+	}
+	a := eulerToMat3(parentRot)
+	b := eulerToMat3(childRot)
+	var m [9]float64
+	for r := range 3 {
+		for c := range 3 {
+			m[r*3+c] = a[r*3+0]*b[0*3+c] + a[r*3+1]*b[1*3+c] + a[r*3+2]*b[2*3+c]
+		}
+	}
+	negSinX := math.Max(-1.0, math.Min(1.0, -m[5]))
+	rx := math.Asin(negSinX)
+	cx := math.Cos(rx)
+	if math.Abs(cx) > 1e-6 {
+		return desktop.Vec3{
+			X: rx,
+			Y: math.Atan2(m[2], m[8]),
+			Z: math.Atan2(m[3], m[4]),
+		}
+	}
+	return desktop.Vec3{
+		X: rx,
+		Y: math.Atan2(-m[6], m[0]),
+		Z: 0,
+	}
+}
+
+func composeTransform3D(pPos, pRot, pScale, cPos, cRot, cScale desktop.Vec3) (desktop.Vec3, desktop.Vec3, desktop.Vec3) {
+	scaled := desktop.Vec3{X: cPos.X * pScale.X, Y: cPos.Y * pScale.Y, Z: cPos.Z * pScale.Z}
+	rotPos := rotateEulerVec3(scaled, pRot)
+	outPos := desktop.Vec3{X: pPos.X + rotPos.X, Y: pPos.Y + rotPos.Y, Z: pPos.Z + rotPos.Z}
+	outRot := composeEulerAngles(pRot, cRot)
+	outScale := desktop.Vec3{X: cScale.X * pScale.X, Y: cScale.Y * pScale.Y, Z: cScale.Z * pScale.Z}
+	return outPos, outRot, outScale
+}
+
+func flattenWorldGroups(groupsSeq *SequenceValue, pPos, pRot, pScale desktop.Vec3, out *[]desktop.Prop3D) {
+	if groupsSeq == nil {
+		return
+	}
+	groupsSeq.ForEach(func(_ int, item Value) bool {
+		gr, ok := item.(*RecordValue)
+		if !ok || gr == nil {
+			return true
+		}
+		gPos := readWorldVec3(gr, "position")
+		gRot := readWorldVec3(gr, "rotation")
+		gScale := desktop.Vec3{X: 1, Y: 1, Z: 1}
+		if _, hasScale := gr.Fields["scale"].(*RecordValue); hasScale {
+			gScale = readWorldVec3(gr, "scale")
+		}
+		wPos, wRot, wScale := composeTransform3D(pPos, pRot, pScale, gPos, gRot, gScale)
+		if propsSeq, ok := gr.Fields["props"].(*SequenceValue); ok && propsSeq != nil {
+			propsSeq.ForEach(func(_ int, pItem Value) bool {
+				if pr, ok := pItem.(*RecordValue); ok {
+					if prop, keep := readWorldProp(pr); keep {
+						prop.Pos, prop.Rot, prop.Scale = composeTransform3D(wPos, wRot, wScale, prop.Pos, prop.Rot, prop.Scale)
+						*out = append(*out, prop)
+					}
+				}
+				return true
+			})
+		}
+		if subGroups, ok := gr.Fields["groups"].(*SequenceValue); ok && subGroups != nil {
+			flattenWorldGroups(subGroups, wPos, wRot, wScale, out)
+		}
+		return true
+	})
 }
 
 func (ev *Evaluator) execScreenRender(args []Value, line, col int) error {
@@ -338,4 +441,93 @@ func (ev *Evaluator) execScreenRender(args []Value, line, col int) error {
 		ev.rt.screenMu.Unlock()
 	}
 	return nil
+}
+
+func readGlbGroups(groupsSeq *SequenceValue) []glbGroup {
+	if groupsSeq == nil || groupsSeq.Len() == 0 {
+		return nil
+	}
+	out := make([]glbGroup, 0, groupsSeq.Len())
+	groupsSeq.ForEach(func(_ int, item Value) bool {
+		gr, ok := item.(*RecordValue)
+		if !ok || gr == nil {
+			return true
+		}
+		g := glbGroup{
+			Pos:   readWorldVec3(gr, "position"),
+			Rot:   readWorldVec3(gr, "rotation"),
+			Scale: desktop.Vec3{X: 1, Y: 1, Z: 1},
+		}
+		if _, hasScale := gr.Fields["scale"].(*RecordValue); hasScale {
+			g.Scale = readWorldVec3(gr, "scale")
+		}
+		if propsSeq, ok := gr.Fields["props"].(*SequenceValue); ok && propsSeq != nil {
+			g.Props = make([]desktop.Prop3D, 0, propsSeq.Len())
+			propsSeq.ForEach(func(_ int, pItem Value) bool {
+				if pr, ok := pItem.(*RecordValue); ok {
+					if prop, keep := readWorldProp(pr); keep {
+						g.Props = append(g.Props, prop)
+					}
+				}
+				return true
+			})
+		}
+		if subGroups, ok := gr.Fields["groups"].(*SequenceValue); ok && subGroups != nil {
+			g.Groups = readGlbGroups(subGroups)
+		}
+		out = append(out, g)
+		return true
+	})
+	return out
+}
+
+func readGlbScene(worldRec *RecordValue) glbScene {
+	var sc glbScene
+	if worldRec == nil {
+		return sc
+	}
+	if pv, ok := worldRec.Fields["props"].(*SequenceValue); ok && pv != nil {
+		sc.Props = make([]desktop.Prop3D, 0, pv.Len())
+		pv.ForEach(func(_ int, item Value) bool {
+			if pr, ok := item.(*RecordValue); ok {
+				if prop, keep := readWorldProp(pr); keep {
+					sc.Props = append(sc.Props, prop)
+				}
+			}
+			return true
+		})
+	}
+	if gv, ok := worldRec.Fields["groups"].(*SequenceValue); ok && gv != nil {
+		sc.Groups = readGlbGroups(gv)
+	}
+	return sc
+}
+
+func (ev *Evaluator) execScreenExportGlb(args []Value, line, col int) (Value, error) {
+	worldRec, ok1 := args[0].(*RecordValue)
+	pathStr, ok2 := args[1].(string)
+	if !ok1 || !ok2 {
+		return nil, newError("RuntimeError", line, col, ev.source, "screen:exportGlb expects (World3D, text)", "")
+	}
+	if strings.TrimSpace(pathStr) == "" {
+		return nil, newError("RuntimeError", line, col, ev.source, "screen:exportGlb requires a non-empty output file path", "Example: screen:exportGlb world \"cabinet.glb\"")
+	}
+	if ev.activeMemFS() == nil {
+		if capErr := ev.policy.CheckPath(CapFSWrite, pathStr); capErr != nil {
+			return nil, newError("RuntimeError", line, col, ev.source, capErr.Error(), "Pass '--allow-write=<dir>' to permit writing this path.")
+		}
+	}
+	scene := readGlbScene(worldRec)
+	ev.rt.screenMu.Lock()
+	texCopy := make(map[uint32]glbTexture, len(ev.rt.texPixels))
+	maps.Copy(texCopy, ev.rt.texPixels)
+	ev.rt.screenMu.Unlock()
+	glbBytes, err := encodeWorld3DToGLB(scene, texCopy)
+	if err != nil {
+		return nil, newError("RuntimeError", line, col, ev.source, "screen:exportGlb failed: "+err.Error(), "")
+	}
+	if err := ev.writeFileBytes(pathStr, glbBytes, line, col); err != nil {
+		return nil, err
+	}
+	return float64(len(glbBytes)), nil
 }

@@ -1,0 +1,592 @@
+package ease
+
+import (
+	"bytes"
+	"encoding/binary"
+	"encoding/json"
+	"image"
+	"image/png"
+	"math"
+
+	"ease-lang/internal/desktop"
+)
+
+type glbTexture struct {
+	Width  int
+	Height int
+	RGBA   []byte
+}
+
+type glbGroup struct {
+	Pos    desktop.Vec3
+	Rot    desktop.Vec3
+	Scale  desktop.Vec3
+	Props  []desktop.Prop3D
+	Groups []glbGroup
+}
+
+type glbScene struct {
+	Props  []desktop.Prop3D
+	Groups []glbGroup
+}
+
+type gltfMeshData struct {
+	Positions []float32
+	Normals   []float32
+	UVs       []float32
+	Indices   []uint32
+	MinPos    [3]float64
+	MaxPos    [3]float64
+}
+
+func srgbToLinear(c uint8) float64 {
+	s := float64(c) / 255.0
+	if s <= 0.04045 {
+		return s / 12.92
+	}
+	return math.Pow((s+0.055)/1.055, 2.4)
+}
+
+func easeEulerToGLTFQuat(r desktop.Vec3) [4]float64 {
+	// Convert Ease left-handed (+Z forward) rotation to glTF right-handed (-Z forward) via S*M*S, S=diag(1,1,-1).
+	m := eulerToMat3(r)
+	m[2] = -m[2]
+	m[5] = -m[5]
+	m[6] = -m[6]
+	m[7] = -m[7]
+
+	trace := m[0] + m[4] + m[8]
+	var x, y, z, w float64
+	if trace > 0 {
+		s := math.Sqrt(trace+1.0) * 2.0
+		w = 0.25 * s
+		x = (m[7] - m[5]) / s
+		y = (m[2] - m[6]) / s
+		z = (m[3] - m[1]) / s
+	} else if m[0] > m[4] && m[0] > m[8] {
+		s := math.Sqrt(1.0+m[0]-m[4]-m[8]) * 2.0
+		w = (m[7] - m[5]) / s
+		x = 0.25 * s
+		y = (m[1] + m[3]) / s
+		z = (m[2] + m[6]) / s
+	} else if m[4] > m[8] {
+		s := math.Sqrt(1.0+m[4]-m[0]-m[8]) * 2.0
+		w = (m[2] - m[6]) / s
+		x = (m[1] + m[3]) / s
+		y = 0.25 * s
+		z = (m[5] + m[7]) / s
+	} else {
+		s := math.Sqrt(1.0+m[8]-m[0]-m[4]) * 2.0
+		w = (m[3] - m[1]) / s
+		x = (m[2] + m[6]) / s
+		y = (m[5] + m[7]) / s
+		z = 0.25 * s
+	}
+	norm := math.Sqrt(x*x + y*y + z*z + w*w)
+	if norm > 0 {
+		x, y, z, w = x/norm, y/norm, z/norm, w/norm
+	} else {
+		w = 1
+	}
+	return [4]float64{x, y, z, w}
+}
+
+func computeMeshBounds(pos []float32) ([3]float64, [3]float64) {
+	if len(pos) < 3 {
+		return [3]float64{}, [3]float64{}
+	}
+	mn := [3]float64{float64(pos[0]), float64(pos[1]), float64(pos[2])}
+	mx := mn
+	for i := 3; i+2 < len(pos); i += 3 {
+		for k := range 3 {
+			v := float64(pos[i+k])
+			if v < mn[k] {
+				mn[k] = v
+			}
+			if v > mx[k] {
+				mx[k] = v
+			}
+		}
+	}
+	return mn, mx
+}
+
+func appendGLTFVert(m *gltfMeshData, px, py, pz, nx, ny, nz, u, v float32) {
+	m.Positions = append(m.Positions, px, py, pz)
+	m.Normals = append(m.Normals, nx, ny, nz)
+	m.UVs = append(m.UVs, u, v)
+}
+
+func buildGLTFBoxMesh(sx, sy, sz float64) gltfMeshData {
+	hx, hy, hz := float32(sx*0.5), float32(sy*0.5), float32(sz*0.5)
+	var m gltfMeshData
+	type face struct {
+		n     [3]float32
+		verts [4][3]float32
+	}
+	faces := []face{
+		{[3]float32{0, 0, 1}, [4][3]float32{{-hx, -hy, hz}, {hx, -hy, hz}, {hx, hy, hz}, {-hx, hy, hz}}},
+		{[3]float32{0, 0, -1}, [4][3]float32{{hx, -hy, -hz}, {-hx, -hy, -hz}, {-hx, hy, -hz}, {hx, hy, -hz}}},
+		{[3]float32{1, 0, 0}, [4][3]float32{{hx, -hy, hz}, {hx, -hy, -hz}, {hx, hy, -hz}, {hx, hy, hz}}},
+		{[3]float32{-1, 0, 0}, [4][3]float32{{-hx, -hy, -hz}, {-hx, -hy, hz}, {-hx, hy, hz}, {-hx, hy, -hz}}},
+		{[3]float32{0, 1, 0}, [4][3]float32{{-hx, hy, hz}, {hx, hy, hz}, {hx, hy, -hz}, {-hx, hy, -hz}}},
+		{[3]float32{0, -1, 0}, [4][3]float32{{-hx, -hy, -hz}, {hx, -hy, -hz}, {hx, -hy, hz}, {-hx, -hy, hz}}},
+	}
+	uvs := [4][2]float32{{0, 0}, {1, 0}, {1, 1}, {0, 1}}
+	for _, f := range faces {
+		base := uint32(len(m.Positions) / 3)
+		for i := range 4 {
+			appendGLTFVert(&m, f.verts[i][0], f.verts[i][1], f.verts[i][2], f.n[0], f.n[1], f.n[2], uvs[i][0], uvs[i][1])
+		}
+		m.Indices = append(m.Indices, base, base+1, base+2, base, base+2, base+3)
+	}
+	m.MinPos, m.MaxPos = computeMeshBounds(m.Positions)
+	return m
+}
+
+func buildGLTFSphereMesh(r float64) gltfMeshData {
+	const segs, rings = 20, 14
+	var m gltfMeshData
+	for i := 0; i <= rings; i++ {
+		v := float64(i) / float64(rings)
+		phi := v * math.Pi
+		sp, cp := math.Sin(phi), math.Cos(phi)
+		for j := 0; j <= segs; j++ {
+			u := float64(j) / float64(segs)
+			theta := u * 2.0 * math.Pi
+			st, ct := math.Sin(theta), math.Cos(theta)
+			nx, ny, nz := float32(sp*ct), float32(cp), float32(sp*st)
+			appendGLTFVert(&m, nx*float32(r), ny*float32(r), nz*float32(r), nx, ny, nz, float32(u), float32(v))
+		}
+	}
+	stride := uint32(segs + 1)
+	for i := range uint32(rings) {
+		for j := range uint32(segs) {
+			a := i*stride + j
+			b := a + stride
+			m.Indices = append(m.Indices, a, b, a+1, b, b+1, a+1)
+		}
+	}
+	m.MinPos, m.MaxPos = computeMeshBounds(m.Positions)
+	return m
+}
+
+func buildGLTFCylinderMesh(r, h float64) gltfMeshData {
+	const segs = 20
+	hy := float32(h * 0.5)
+	rf := float32(r)
+	var m gltfMeshData
+	// Side surface
+	for j := 0; j <= segs; j++ {
+		u := float64(j) / float64(segs)
+		ang := u * 2.0 * math.Pi
+		nx, nz := float32(math.Cos(ang)), float32(math.Sin(ang))
+		appendGLTFVert(&m, nx*rf, -hy, nz*rf, nx, 0, nz, float32(u), 0)
+		appendGLTFVert(&m, nx*rf, hy, nz*rf, nx, 0, nz, float32(u), 1)
+	}
+	for j := range uint32(segs) {
+		a := j * 2
+		m.Indices = append(m.Indices, a, a+2, a+1, a+1, a+2, a+3)
+	}
+	// Top and bottom caps
+	topCenter := uint32(len(m.Positions) / 3)
+	appendGLTFVert(&m, 0, hy, 0, 0, 1, 0, 0.5, 0.5)
+	botCenter := uint32(len(m.Positions) / 3)
+	appendGLTFVert(&m, 0, -hy, 0, 0, -1, 0, 0.5, 0.5)
+	for j := 0; j <= segs; j++ {
+		ang := float64(j) / float64(segs) * 2.0 * math.Pi
+		cx, cz := float32(math.Cos(ang)), float32(math.Sin(ang))
+		tIdx := uint32(len(m.Positions) / 3)
+		appendGLTFVert(&m, cx*rf, hy, cz*rf, 0, 1, 0, cx*0.5+0.5, cz*0.5+0.5)
+		bIdx := uint32(len(m.Positions) / 3)
+		appendGLTFVert(&m, cx*rf, -hy, cz*rf, 0, -1, 0, cx*0.5+0.5, cz*0.5+0.5)
+		if j > 0 {
+			m.Indices = append(m.Indices, topCenter, tIdx, tIdx-2)
+			m.Indices = append(m.Indices, botCenter, bIdx-2, bIdx)
+		}
+	}
+	m.MinPos, m.MaxPos = computeMeshBounds(m.Positions)
+	return m
+}
+
+func buildGLTFCapsuleMesh(r, h float64) gltfMeshData {
+	const segs, hemiRings = 20, 7
+	hy := float32(h * 0.25)
+	rf := float32(r)
+	var m gltfMeshData
+	totalRings := hemiRings*2 + 1
+	for i := 0; i <= totalRings; i++ {
+		var ny, ringR, yOff float32
+		if i <= hemiRings {
+			phi := (float64(i) / float64(hemiRings)) * (math.Pi * 0.5)
+			ny = float32(math.Cos(phi))
+			ringR = float32(math.Sin(phi)) * rf
+			yOff = hy + ny*rf
+		} else {
+			phi := (float64(i-hemiRings-1) / float64(hemiRings)) * (math.Pi * 0.5)
+			ny = -float32(math.Sin(phi))
+			ringR = float32(math.Cos(phi)) * rf
+			yOff = -hy + ny*rf
+		}
+		v := float32(i) / float32(totalRings)
+		for j := 0; j <= segs; j++ {
+			u := float64(j) / float64(segs)
+			ang := u * 2.0 * math.Pi
+			ct, st := float32(math.Cos(ang)), float32(math.Sin(ang))
+			nx, nz := ct*float32(math.Sqrt(math.Max(0, float64(1-ny*ny)))), st*float32(math.Sqrt(math.Max(0, float64(1-ny*ny))))
+			appendGLTFVert(&m, ct*ringR, yOff, st*ringR, nx, ny, nz, float32(u), v)
+		}
+	}
+	stride := uint32(segs + 1)
+	for i := range uint32(totalRings) {
+		for j := range uint32(segs) {
+			a := i*stride + j
+			b := a + stride
+			m.Indices = append(m.Indices, a, b, a+1, b, b+1, a+1)
+		}
+	}
+	m.MinPos, m.MaxPos = computeMeshBounds(m.Positions)
+	return m
+}
+
+func buildGLTFTorusMesh(majR, minR float64) gltfMeshData {
+	const majSegs, minSegs = 24, 14
+	var m gltfMeshData
+	for i := 0; i <= majSegs; i++ {
+		u := float64(i) / float64(majSegs)
+		theta := u * 2.0 * math.Pi
+		ct, st := math.Cos(theta), math.Sin(theta)
+		for j := 0; j <= minSegs; j++ {
+			v := float64(j) / float64(minSegs)
+			phi := v * 2.0 * math.Pi
+			cp, sp := math.Cos(phi), math.Sin(phi)
+			rr := majR + minR*cp
+			px, py, pz := float32(rr*ct), float32(minR*sp), float32(rr*st)
+			nx, ny, nz := float32(cp*ct), float32(sp), float32(cp*st)
+			appendGLTFVert(&m, px, py, pz, nx, ny, nz, float32(u), float32(v))
+		}
+	}
+	stride := uint32(minSegs + 1)
+	for i := range uint32(majSegs) {
+		for j := range uint32(minSegs) {
+			a := i*stride + j
+			b := a + stride
+			m.Indices = append(m.Indices, a, a+1, b, b, a+1, b+1)
+		}
+	}
+	m.MinPos, m.MaxPos = computeMeshBounds(m.Positions)
+	return m
+}
+
+func buildGLTFMeshForProp(p desktop.Prop3D) gltfMeshData {
+	switch p.MeshKind {
+	case desktop.WorldPrimSphere:
+		return buildGLTFSphereMesh(math.Max(0.001, p.MeshSize.X))
+	case desktop.WorldPrimCylinder:
+		return buildGLTFCylinderMesh(math.Max(0.001, p.MeshSize.X), math.Max(0.001, p.MeshSize.Y))
+	case desktop.WorldPrimCapsule:
+		return buildGLTFCapsuleMesh(math.Max(0.001, p.MeshSize.X), math.Max(0.001, p.MeshSize.Y))
+	case desktop.WorldPrimTorus:
+		return buildGLTFTorusMesh(math.Max(0.001, p.MeshSize.X), math.Max(0.001, p.MeshSize.Y))
+	default:
+		return buildGLTFBoxMesh(math.Max(0.001, p.MeshSize.X), math.Max(0.001, p.MeshSize.Y), math.Max(0.001, p.MeshSize.Z))
+	}
+}
+
+type gltfDoc struct {
+	Asset       map[string]string `json:"asset"`
+	Scene       int               `json:"scene"`
+	Scenes      []map[string]any  `json:"scenes"`
+	Nodes       []map[string]any  `json:"nodes"`
+	Meshes      []map[string]any  `json:"meshes"`
+	Materials   []map[string]any  `json:"materials"`
+	Textures    []map[string]any  `json:"textures,omitempty"`
+	Images      []map[string]any  `json:"images,omitempty"`
+	Buffers     []map[string]any  `json:"buffers"`
+	BufferViews []map[string]any  `json:"bufferViews"`
+	Accessors   []map[string]any  `json:"accessors"`
+}
+
+type glbEncoder struct {
+	doc      gltfDoc
+	bin      bytes.Buffer
+	texMap   map[uint32]glbTexture
+	texIndex map[uint32]int
+	matIndex map[desktop.Material3D]int
+}
+
+func (e *glbEncoder) padBin4() {
+	for e.bin.Len()%4 != 0 {
+		e.bin.WriteByte(0)
+	}
+}
+
+func (e *glbEncoder) addBufferView(data []byte, target int) int {
+	e.padBin4()
+	off := e.bin.Len()
+	e.bin.Write(data)
+	bv := map[string]any{
+		"buffer":     0,
+		"byteOffset": off,
+		"byteLength": len(data),
+	}
+	if target != 0 {
+		bv["target"] = target
+	}
+	idx := len(e.doc.BufferViews)
+	e.doc.BufferViews = append(e.doc.BufferViews, bv)
+	return idx
+}
+
+func (e *glbEncoder) internTexture(handle uint32) (int, bool) {
+	if handle == 0 {
+		return 0, false
+	}
+	if idx, ok := e.texIndex[handle]; ok {
+		return idx, true
+	}
+	tex, ok := e.texMap[handle]
+	if !ok || tex.Width <= 0 || tex.Height <= 0 || len(tex.RGBA) < tex.Width*tex.Height*4 {
+		return 0, false
+	}
+	img := &image.NRGBA{
+		Pix:    tex.RGBA[:tex.Width*tex.Height*4],
+		Stride: tex.Width * 4,
+		Rect:   image.Rect(0, 0, tex.Width, tex.Height),
+	}
+	var pngBuf bytes.Buffer
+	if err := png.Encode(&pngBuf, img); err != nil {
+		return 0, false
+	}
+	bvIdx := e.addBufferView(pngBuf.Bytes(), 0)
+	imgIdx := len(e.doc.Images)
+	e.doc.Images = append(e.doc.Images, map[string]any{
+		"bufferView": bvIdx,
+		"mimeType":   "image/png",
+	})
+	texIdx := len(e.doc.Textures)
+	e.doc.Textures = append(e.doc.Textures, map[string]any{
+		"source": imgIdx,
+	})
+	e.texIndex[handle] = texIdx
+	return texIdx, true
+}
+
+func (e *glbEncoder) internMaterial(mat desktop.Material3D) int {
+	if idx, ok := e.matIndex[mat]; ok {
+		return idx
+	}
+	pbr := map[string]any{
+		"baseColorFactor": []float64{
+			srgbToLinear(mat.Color.R),
+			srgbToLinear(mat.Color.G),
+			srgbToLinear(mat.Color.B),
+			math.Max(0, math.Min(1, mat.Opacity)),
+		},
+		"roughnessFactor": math.Max(0, math.Min(1, mat.Roughness)),
+		"metallicFactor":  math.Max(0, math.Min(1, mat.Metalness)),
+	}
+	if texIdx, ok := e.internTexture(mat.Texture); ok {
+		pbr["baseColorTexture"] = map[string]any{"index": texIdx}
+	}
+	m := map[string]any{
+		"pbrMetallicRoughness": pbr,
+	}
+	if mat.Opacity < 1.0 {
+		m["alphaMode"] = "BLEND"
+	}
+	if mat.Glow > 0 && (mat.Emissive.R > 0 || mat.Emissive.G > 0 || mat.Emissive.B > 0) {
+		m["emissiveFactor"] = []float64{
+			math.Min(1, srgbToLinear(mat.Emissive.R)*mat.Glow),
+			math.Min(1, srgbToLinear(mat.Emissive.G)*mat.Glow),
+			math.Min(1, srgbToLinear(mat.Emissive.B)*mat.Glow),
+		}
+	}
+	idx := len(e.doc.Materials)
+	e.doc.Materials = append(e.doc.Materials, m)
+	e.matIndex[mat] = idx
+	return idx
+}
+
+func encodeFloat32Slice(vals []float32) []byte {
+	buf := make([]byte, len(vals)*4)
+	for i, v := range vals {
+		binary.LittleEndian.PutUint32(buf[i*4:], math.Float32bits(v))
+	}
+	return buf
+}
+
+func encodeUint32Slice(vals []uint32) []byte {
+	buf := make([]byte, len(vals)*4)
+	for i, v := range vals {
+		binary.LittleEndian.PutUint32(buf[i*4:], v)
+	}
+	return buf
+}
+
+func (e *glbEncoder) addMesh(p desktop.Prop3D, matIdx int) int {
+	md := buildGLTFMeshForProp(p)
+	vCount := len(md.Positions) / 3
+
+	posBV := e.addBufferView(encodeFloat32Slice(md.Positions), 34962)
+	posAcc := len(e.doc.Accessors)
+	e.doc.Accessors = append(e.doc.Accessors, map[string]any{
+		"bufferView":    posBV,
+		"componentType": 5126, // FLOAT
+		"count":         vCount,
+		"type":          "VEC3",
+		"min":           []float64{md.MinPos[0], md.MinPos[1], md.MinPos[2]},
+		"max":           []float64{md.MaxPos[0], md.MaxPos[1], md.MaxPos[2]},
+	})
+
+	normBV := e.addBufferView(encodeFloat32Slice(md.Normals), 34962)
+	normAcc := len(e.doc.Accessors)
+	e.doc.Accessors = append(e.doc.Accessors, map[string]any{
+		"bufferView":    normBV,
+		"componentType": 5126,
+		"count":         vCount,
+		"type":          "VEC3",
+	})
+
+	uvBV := e.addBufferView(encodeFloat32Slice(md.UVs), 34962)
+	uvAcc := len(e.doc.Accessors)
+	e.doc.Accessors = append(e.doc.Accessors, map[string]any{
+		"bufferView":    uvBV,
+		"componentType": 5126,
+		"count":         vCount,
+		"type":          "VEC2",
+	})
+
+	idxBV := e.addBufferView(encodeUint32Slice(md.Indices), 34963)
+	idxAcc := len(e.doc.Accessors)
+	e.doc.Accessors = append(e.doc.Accessors, map[string]any{
+		"bufferView":    idxBV,
+		"componentType": 5125, // UNSIGNED_INT
+		"count":         len(md.Indices),
+		"type":          "SCALAR",
+	})
+
+	meshIdx := len(e.doc.Meshes)
+	e.doc.Meshes = append(e.doc.Meshes, map[string]any{
+		"primitives": []map[string]any{
+			{
+				"attributes": map[string]int{
+					"POSITION":   posAcc,
+					"NORMAL":     normAcc,
+					"TEXCOORD_0": uvAcc,
+				},
+				"indices":  idxAcc,
+				"material": matIdx,
+			},
+		},
+	})
+	return meshIdx
+}
+
+func normalizeVec3F32(v desktop.Vec3) desktop.Vec3 {
+	return desktop.Vec3{
+		X: float64(float32(v.X)),
+		Y: float64(float32(v.Y)),
+		Z: float64(float32(v.Z)),
+	}
+}
+
+func normalizeProp3DF32(p desktop.Prop3D) desktop.Prop3D {
+	p.MeshSize = normalizeVec3F32(p.MeshSize)
+	p.Pos = normalizeVec3F32(p.Pos)
+	p.Rot = normalizeVec3F32(p.Rot)
+	p.Scale = normalizeVec3F32(p.Scale)
+	p.Material.Roughness = float64(float32(p.Material.Roughness))
+	p.Material.Metalness = float64(float32(p.Material.Metalness))
+	p.Material.Glow = float64(float32(p.Material.Glow))
+	p.Material.Opacity = float64(float32(p.Material.Opacity))
+	return p
+}
+
+func (e *glbEncoder) addPropNode(p desktop.Prop3D) int {
+	p = normalizeProp3DF32(p)
+	matIdx := e.internMaterial(p.Material)
+	meshIdx := e.addMesh(p, matIdx)
+	q := easeEulerToGLTFQuat(p.Rot)
+	node := map[string]any{
+		"mesh":        meshIdx,
+		"translation": []float64{p.Pos.X, p.Pos.Y, -p.Pos.Z},
+		"rotation":    []float64{q[0], q[1], q[2], q[3]},
+		"scale":       []float64{p.Scale.X, p.Scale.Y, p.Scale.Z},
+	}
+	idx := len(e.doc.Nodes)
+	e.doc.Nodes = append(e.doc.Nodes, node)
+	return idx
+}
+
+func (e *glbEncoder) addGroupNode(g glbGroup) int {
+	g.Pos = normalizeVec3F32(g.Pos)
+	g.Rot = normalizeVec3F32(g.Rot)
+	g.Scale = normalizeVec3F32(g.Scale)
+	q := easeEulerToGLTFQuat(g.Rot)
+	var children []int
+	for _, p := range g.Props {
+		children = append(children, e.addPropNode(p))
+	}
+	for _, sub := range g.Groups {
+		children = append(children, e.addGroupNode(sub))
+	}
+	node := map[string]any{
+		"translation": []float64{g.Pos.X, g.Pos.Y, -g.Pos.Z},
+		"rotation":    []float64{q[0], q[1], q[2], q[3]},
+		"scale":       []float64{g.Scale.X, g.Scale.Y, g.Scale.Z},
+	}
+	if len(children) > 0 {
+		node["children"] = children
+	}
+	idx := len(e.doc.Nodes)
+	e.doc.Nodes = append(e.doc.Nodes, node)
+	return idx
+}
+
+func encodeWorld3DToGLB(scene glbScene, textures map[uint32]glbTexture) ([]byte, error) {
+	enc := &glbEncoder{
+		doc: gltfDoc{
+			Asset: map[string]string{"version": "2.0", "generator": "ease-lang"},
+			Scene: 0,
+		},
+		texMap:   textures,
+		texIndex: make(map[uint32]int),
+		matIndex: make(map[desktop.Material3D]int),
+	}
+	var rootNodes []int
+	for _, p := range scene.Props {
+		rootNodes = append(rootNodes, enc.addPropNode(p))
+	}
+	for _, g := range scene.Groups {
+		rootNodes = append(rootNodes, enc.addGroupNode(g))
+	}
+	if rootNodes == nil {
+		rootNodes = []int{}
+	}
+	enc.doc.Scenes = []map[string]any{{"nodes": rootNodes}}
+	enc.padBin4()
+	enc.doc.Buffers = []map[string]any{{"byteLength": enc.bin.Len()}}
+
+	jsonBytes, err := json.Marshal(enc.doc)
+	if err != nil {
+		return nil, err
+	}
+	for len(jsonBytes)%4 != 0 {
+		jsonBytes = append(jsonBytes, ' ')
+	}
+
+	totalLen := 12 + 8 + len(jsonBytes) + 8 + enc.bin.Len()
+	var out bytes.Buffer
+	out.Grow(totalLen)
+	_ = binary.Write(&out, binary.LittleEndian, uint32(0x46546C67)) // "glTF"
+	_ = binary.Write(&out, binary.LittleEndian, uint32(2))          // version 2
+	_ = binary.Write(&out, binary.LittleEndian, uint32(totalLen))
+	_ = binary.Write(&out, binary.LittleEndian, uint32(len(jsonBytes)))
+	_ = binary.Write(&out, binary.LittleEndian, uint32(0x4E4F534A)) // "JSON"
+	out.Write(jsonBytes)
+	_ = binary.Write(&out, binary.LittleEndian, uint32(enc.bin.Len()))
+	_ = binary.Write(&out, binary.LittleEndian, uint32(0x004E4942)) // "BIN\0"
+	out.Write(enc.bin.Bytes())
+	return out.Bytes(), nil
+}
