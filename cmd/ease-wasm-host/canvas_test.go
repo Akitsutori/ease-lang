@@ -376,3 +376,62 @@ func TestCanvasAdditiveBlend(t *testing.T) {
 		t.Fatalf("expected two additive circles to be brighter: p1=%+v p2=%+v", p1, p2)
 	}
 }
+
+func TestCanvasPolygonSolidAndOutline(t *testing.T) {
+	appendU32 := func(b []byte, v uint32) []byte { return binary.LittleEndian.AppendUint32(b, v) }
+	appendF32 := func(b []byte, v float32) []byte { return binary.LittleEndian.AppendUint32(b, math.Float32bits(v)) }
+	appendF64 := func(b []byte, v float64) []byte { return binary.LittleEndian.AppendUint64(b, math.Float64bits(v)) }
+	colStr := "emerald"
+	readStr := func(p, l uint32) string {
+		if p == 1 && l == uint32(len(colStr)) {
+			return colStr
+		}
+		return ""
+	}
+	buildPolyOp := func(filled byte, add byte) []byte {
+		pts := [][2]float64{{10, 10}, {60, 10}, {60, 25}, {25, 25}, {25, 60}, {10, 60}}
+		b := []byte{7}
+		b = appendF64(b, 3) // stroke
+		b = append(b, filled)
+		b = appendU32(b, 1)
+		b = appendU32(b, uint32(len(colStr)))
+		b = appendF32(b, 1.0)
+		b = append(b, add)
+		b = appendU32(b, uint32(len(pts)))
+		for _, pt := range pts {
+			b = appendF64(b, pt[0])
+			b = appendF64(b, pt[1])
+		}
+		return b
+	}
+
+	c := NewCanvas(80, 80)
+	c.Clear(resolveColor("black"))
+	if err := c.DrawShape(buildPolyOp(1, 0), readStr); err != nil {
+		t.Fatalf("DrawShape solid polygon failed: %v", err)
+	}
+	want := resolveColor("emerald")
+	if got := c.pixelAt(18, 18); got != want {
+		t.Fatalf("solid L-corner (18,18) = %+v, want %+v", got, want)
+	}
+	if got := c.pixelAt(50, 18); got != want {
+		t.Fatalf("solid L-top-arm (50,18) = %+v, want %+v", got, want)
+	}
+	if got := c.pixelAt(18, 50); got != want {
+		t.Fatalf("solid L-left-arm (18,50) = %+v, want %+v", got, want)
+	}
+	if got := c.pixelAt(45, 45); got != resolveColor("black") {
+		t.Fatalf("concave notch (45,45) = %+v, want black", got)
+	}
+
+	c.Clear(resolveColor("black"))
+	if err := c.DrawShape(buildPolyOp(0, 1), readStr); err != nil {
+		t.Fatalf("DrawShape outline polygon failed: %v", err)
+	}
+	if got := c.pixelAt(35, 10); got != want {
+		t.Fatalf("outline top edge (35,10) = %+v, want %+v", got, want)
+	}
+	if got := c.pixelAt(45, 45); got != resolveColor("black") {
+		t.Fatalf("outline notch (45,45) = %+v, want black", got)
+	}
+}

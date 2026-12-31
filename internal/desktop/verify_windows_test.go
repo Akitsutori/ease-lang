@@ -80,6 +80,23 @@ func TestDesktopLiveGPUReadbackAndTelemetry(t *testing.T) {
 		t.Fatalf("expected yellow 2D triangle at (47,46), got %v (err=%#x)", px, glErr)
 	}
 
+	// 2b. Concave L-shaped Polygon (solid) readback: arms lit, concave notch stays black
+	g.Clear(RGBA{0, 0, 0, 255})
+	lPoly := []Vec2{{8, 8}, {56, 8}, {56, 22}, {22, 22}, {22, 56}, {8, 56}}
+	polyOv := AppendOverlayPolygon(nil, lPoly, true, 0, RGBA{240, 80, 180, 255})
+	g.SetOverlayVerts(polyOv)
+	g.FlushAndSwap()
+	for _, pt := range [][2]int{{15, 15}, {48, 15}, {15, 48}} {
+		ppx, pErr := g.ReadPixelsRGBA(pt[0], 64-pt[1], 1, 1)
+		if pErr != 0 || ppx[0] < 180 || ppx[2] < 120 {
+			t.Fatalf("expected lit concave polygon arm at %v, got %v (err=%#x)", pt, ppx, pErr)
+		}
+	}
+	notchPx, nErr := g.ReadPixelsRGBA(42, 64-42, 1, 1)
+	if nErr != 0 || notchPx[0] > 20 || notchPx[1] > 20 || notchPx[2] > 20 {
+		t.Fatalf("expected black concave notch at (42,42), got %v (err=%#x)", notchPx, nErr)
+	}
+
 	// 3. 48px gomono.TTF GL_LINEAR text readback (bright interior + anti-aliased edges)
 	g.Clear(RGBA{0, 0, 0, 255})
 	fv := AppendFontLabel(nil, g.FontUVsFor(FontMono), 4, 4, 32, "#", RGBA{255, 255, 255, 255})

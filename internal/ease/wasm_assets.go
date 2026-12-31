@@ -468,6 +468,49 @@ const wasmHostJS = `(function () {
     addCap(pts[0], -1); addCap(pts[pts.length - 1], 1);
     return new Float32Array(v);
   }
+  function triangulate2DJS(outline) {
+    const clean = (pts) => {
+      const out = [];
+      for (const p of pts) {
+        if (out.length === 0 || Math.abs(p[0]-out[out.length-1][0]) >= 1e-7 || Math.abs(p[1]-out[out.length-1][1]) >= 1e-7) out.push([p[0], p[1]]);
+      }
+      if (out.length > 1 && Math.abs(out[0][0]-out[out.length-1][0]) < 1e-7 && Math.abs(out[0][1]-out[out.length-1][1]) < 1e-7) out.pop();
+      return out;
+    };
+    const orient = (pts) => {
+      let sum = 0;
+      for (let i = 0; i < pts.length; i++) { const j = (i + 1) % pts.length; sum += pts[i][0]*pts[j][1] - pts[j][0]*pts[i][1]; }
+      const cp = pts.slice();
+      if (sum < 0) cp.reverse();
+      return cp;
+    };
+    const cross2 = (a, b, c) => (b[0]-a[0])*(c[1]-a[1]) - (b[1]-a[1])*(c[0]-a[0]);
+    const ptInTri = (p, a, b, c) => {
+      if ((Math.abs(p[0]-a[0])<1e-8 && Math.abs(p[1]-a[1])<1e-8) || (Math.abs(p[0]-b[0])<1e-8 && Math.abs(p[1]-b[1])<1e-8) || (Math.abs(p[0]-c[0])<1e-8 && Math.abs(p[1]-c[1])<1e-8)) return false;
+      return cross2(a, b, p) >= -1e-9 && cross2(b, c, p) >= -1e-9 && cross2(c, a, p) >= -1e-9;
+    };
+    const outer0 = clean(outline || []);
+    if (outer0.length < 3) return { poly: outer0, tris: [] };
+    const poly = orient(outer0);
+    const idx = poly.map((_, i) => i), tris = [];
+    let guard = poly.length * poly.length;
+    while (idx.length > 3 && guard-- > 0) {
+      let cut = -1;
+      for (let pos = 0; pos < idx.length; pos++) {
+        const n = idx.length, ip = idx[(pos+n-1)%n], ic = idx[pos], ix = idx[(pos+1)%n];
+        if (cross2(poly[ip], poly[ic], poly[ix]) <= 1e-10) continue;
+        let ok = true;
+        for (let k = 0; k < n; k++) { const ik = idx[k]; if (ik !== ip && ik !== ic && ik !== ix && ptInTri(poly[ik], poly[ip], poly[ic], poly[ix])) { ok = false; break; } }
+        if (ok) { cut = pos; break; }
+      }
+      if (cut < 0) break;
+      const m = idx.length;
+      tris.push([idx[(cut+m-1)%m], idx[cut], idx[(cut+1)%m]]);
+      idx.splice(cut, 1);
+    }
+    if (idx.length === 3 && cross2(poly[idx[0]], poly[idx[1]], poly[idx[2]]) > 1e-10) tris.push([idx[0], idx[1], idx[2]]);
+    return { poly, tris };
+  }
   function buildExtrudeVertsJS(outline, holes, depth) {
     const cleanRing = (pts) => {
       const out = [];
@@ -1130,6 +1173,34 @@ const wasmHostJS = `(function () {
         ctx.globalCompositeOperation = "source-over";
       }
       if (dbgShapes) dbgShapes.push({ type: "sprite", x, y, w, h, texture: texId, frame, frames, alpha: a, blend: add ? "add" : "normal" });
+    } else if (op === 7) { // polygon
+      const stroke = dv.getFloat64(off, true); off += 8;
+      const filled = dv.getUint8(off); off += 1;
+      const cp = dv.getUint32(off, true); off += 4;
+      const cl = dv.getUint32(off, true); off += 4;
+      let a = dv.getFloat32(off, true); off += 4;
+      const add = dv.getUint8(off) === 1; off += 1;
+      const cnt = dv.getUint32(off, true); off += 4;
+      const pts = [];
+      for (let i = 0; i < cnt; i++) {
+        pts.push([dv.getFloat64(off, true), dv.getFloat64(off + 8, true)]);
+        off += 16;
+      }
+      a = a > 0 ? Math.min(a, 1) : 0;
+      const col = resolveColor(readStr(cp, cl));
+      if (pts.length >= 2) {
+        ctx.globalAlpha = a;
+        if (add) ctx.globalCompositeOperation = "lighter";
+        ctx.beginPath();
+        ctx.moveTo(pts[0][0], pts[0][1]);
+        for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+        ctx.closePath();
+        if (filled) { ctx.fillStyle = col; ctx.fill(); }
+        else { ctx.strokeStyle = col; ctx.lineWidth = stroke; ctx.stroke(); }
+        ctx.globalAlpha = 1;
+        ctx.globalCompositeOperation = "source-over";
+      }
+      if (dbgShapes) dbgShapes.push({ type: "polygon", count: cnt, color: col, style: filled ? "solid" : "outline", alpha: a, blend: add ? "add" : "normal" });
     }
     return off;
   }

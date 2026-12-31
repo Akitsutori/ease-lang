@@ -3,6 +3,7 @@
 package main
 
 import (
+	"ease-lang/internal/desktop"
 	"syscall"
 	"unsafe"
 )
@@ -821,6 +822,28 @@ func (g *glRenderer) enqueueShapeOp(buf []byte, off int, readStr func(ptr, lengt
 			add:     buf[off+28] == 1,
 		})
 		return off + 29
+	case 7: // polygon
+		pts, stroke, filled, col, add, nextOff, ok := decodePolygonOp(buf, off, readStr)
+		if !ok {
+			return len(buf)
+		}
+		if filled && len(pts) >= 3 {
+			poly, tris := desktop.TriangulatePolygon2D(pts)
+			for _, t := range tris {
+				a, b, c := poly[t[0]], poly[t[1]], poly[t[2]]
+				g.ovVerts = appendOverlayTri(g.ovVerts, float32(a.X), float32(a.Y), float32(b.X), float32(b.Y), float32(c.X), float32(c.Y), col)
+			}
+		} else if !filled && len(pts) >= 2 {
+			fs := float32(stroke)
+			for i := range pts {
+				a, b := pts[i], pts[(i+1)%len(pts)]
+				g.ovVerts = appendOverlayLine(g.ovVerts, float32(a.X), float32(a.Y), float32(b.X), float32(b.Y), fs, col)
+			}
+		}
+		if add {
+			g.ovAddRuns = appendAddRun(g.ovAddRuns, startV, len(g.ovVerts)/6)
+		}
+		return nextOff
 	default:
 		return len(buf)
 	}

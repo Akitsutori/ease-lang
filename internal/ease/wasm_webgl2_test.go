@@ -219,4 +219,22 @@ if (w.lights[0].color !== "#f472b6" || w.lights[0].intensity !== 4.0) throw new 
 	if out, err := exec.Command(nodePath, tmpJS, "wasm_assets.go").CombinedOutput(); err != nil {
 		t.Fatalf("node decodeRenderWorld check failed: %v\n%s", err, string(out))
 	}
+
+	triScript := `const fs = require("fs");
+const src = fs.readFileSync(process.argv[2], "utf8");
+const m = src.match(/function triangulate2DJS\([\s\S]*?\n  \}\n/);
+if (!m) throw new Error("missing triangulate2DJS");
+const { triangulate2DJS } = new Function(m[0] + "\nreturn { triangulate2DJS };")();
+const res = triangulate2DJS([[10, 10], [60, 10], [60, 25], [25, 25], [25, 60], [10, 60]]);
+if (res.poly.length !== 6 || res.tris.length !== 4) {
+  throw new Error("bad triangulate2DJS result: " + JSON.stringify(res));
+}
+`
+	triJS := filepath.Join(t.TempDir(), "tri_check.js")
+	if err := os.WriteFile(triJS, []byte(triScript), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command(nodePath, triJS, "wasm_assets.go").CombinedOutput(); err != nil {
+		t.Fatalf("node triangulate2DJS check failed: %v\n%s", err, string(out))
+	}
 }

@@ -679,6 +679,7 @@ var screenShapeWireSpecs = []shapeWireSpec{
 	{4, "screen.Triangle", []shapeWireField{{"start", 3}, {"middle", 3}, {"finish", 3}, {"stroke", 0}, {"style", 1}, {"color", 2}, {"alpha", 4}, {"blend", 5}}},
 	{5, "screen.Label", []shapeWireField{{"x", 0}, {"y", 0}, {"size", 0}, {"content", 2}, {"color", 2}, {"font", 6}}},
 	{6, "screen.Sprite", []shapeWireField{{"x", 4}, {"y", 4}, {"width", 4}, {"height", 4}, {"texture", 7}, {"frame", 8}, {"frames", 8}, {"alpha", 4}, {"blend", 5}}},
+	{7, "screen.Polygon", []shapeWireField{{"stroke", 0}, {"style", 1}, {"color", 2}, {"alpha", 4}, {"blend", 5}}},
 }
 
 func emitAdvancePos(c *wasmCodeBuf, posLocal uint32, delta int32) {
@@ -823,7 +824,99 @@ func (wc *wasmCompiler) emitDrawShapeItem(c *wasmCodeBuf, itemLocal uint32, item
 	c.call(wc.rt.fnAlloc)
 	c.localSet(buf)
 
+	emitPolygonOp := func(recLocal uint32, spec shapeWireSpec) {
+		lay := wc.records[spec.recName]
+		ptLay := wc.records["screen.Point2D"]
+		if lay == nil || ptLay == nil {
+			return
+		}
+		ptsList := wc.allocLocal(wasmI32)
+		cntL := wc.allocLocal(wasmI32)
+		totalL := wc.allocLocal(wasmI32)
+		pBuf := wc.allocLocal(wasmI32)
+		pPos := wc.allocLocal(wasmI32)
+		dataL := wc.allocLocal(wasmI32)
+		iL := wc.allocLocal(wasmI32)
+		ptL := wc.allocLocal(wasmI32)
+
+		c.i32Const(0)
+		c.localSet(cntL)
+		c.localGet(recLocal)
+		c.memOp(opI32Load, 2, lay.byName["points"].offset)
+		c.localTee(ptsList)
+		c.ifOp(wasmBlockVoid)
+		c.localGet(ptsList)
+		c.memOp(opI32Load, 2, 4)
+		c.localSet(cntL)
+		c.op(opEnd)
+
+		// totalBytes = 27 + cnt * 16
+		c.i32Const(27)
+		c.localGet(cntL)
+		c.i32Const(16)
+		c.op(opI32Mul)
+		c.op(opI32Add)
+		c.localTee(totalL)
+		c.call(wc.rt.fnAlloc)
+		c.localTee(pBuf)
+		c.localSet(pPos)
+
+		wc.emitSerializeShape(c, pPos, recLocal, spec)
+		c.localGet(pPos)
+		c.localGet(cntL)
+		c.memOp(opI32Store, 2, 0)
+		emitAdvancePos(c, pPos, 4)
+
+		c.localGet(cntL)
+		c.i32Const(0)
+		c.op(opI32GtS)
+		c.ifOp(wasmBlockVoid)
+		c.localGet(ptsList)
+		c.memOp(opI32Load, 2, 0)
+		c.localSet(dataL)
+		c.i32Const(0)
+		c.localSet(iL)
+		c.block()
+		c.loop()
+		c.localGet(iL)
+		c.localGet(cntL)
+		c.op(opI32GeS)
+		c.brIf()
+		c.localGet(dataL)
+		c.localGet(iL)
+		c.i32Const(8)
+		c.op(opI32Mul)
+		c.op(opI32Add)
+		c.memOp(opI32Load, 2, 0)
+		c.localSet(ptL)
+		c.localGet(pPos)
+		c.localGet(ptL)
+		c.memOp(opF64Load, 3, ptLay.byName["x"].offset)
+		c.memOp(opF64Store, 3, 0)
+		c.localGet(pPos)
+		c.localGet(ptL)
+		c.memOp(opF64Load, 3, ptLay.byName["y"].offset)
+		c.memOp(opF64Store, 3, 8)
+		emitAdvancePos(c, pPos, 16)
+		c.localGet(iL)
+		c.i32Const(1)
+		c.op(opI32Add)
+		c.localSet(iL)
+		c.br(0)
+		c.op(opEnd)
+		c.op(opEnd)
+		c.op(opEnd)
+
+		c.localGet(pBuf)
+		c.localGet(totalL)
+		c.call(wc.rt.impDrawShape)
+	}
+
 	emitRecordOp := func(recLocal uint32, spec shapeWireSpec) {
+		if spec.opcode == 7 {
+			emitPolygonOp(recLocal, spec)
+			return
+		}
 		if wc.records[spec.recName] == nil {
 			return
 		}

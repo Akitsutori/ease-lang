@@ -273,7 +273,11 @@ func (wc *wasmCompiler) emitGridCellField(c *wasmCodeBuf, target Expr, recT wasm
 }
 
 func (wc *wasmCompiler) emitWithExpr(c *wasmCodeBuf, ex *WithExpr) error {
-	return wc.emitWithExprWithPrefix(c, ex, "")
+	modPrefix := ""
+	if wc.curFn != nil && wc.curFn.modAlias != "" {
+		modPrefix = wc.curFn.modAlias + "."
+	}
+	return wc.emitWithExprWithPrefix(c, ex, modPrefix)
 }
 
 func (wc *wasmCompiler) emitWithExprWithPrefix(c *wasmCodeBuf, ex *WithExpr, modPrefix string) error {

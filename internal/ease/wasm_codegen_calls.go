@@ -1111,11 +1111,15 @@ func (wc *wasmCompiler) emitConcatCall(c *wasmCodeBuf, ex *CallExpr) error {
 }
 
 func (wc *wasmCompiler) emitAppendCall(c *wasmCodeBuf, ex *CallExpr) error {
-	lt := wc.inferExprTypeWithEnv(ex.Args[0], wc.curEnvTypes(), "")
+	modName := ""
+	if wc.curFn != nil {
+		modName = wc.curFn.modAlias
+	}
+	lt := wc.inferExprTypeWithEnv(ex.Args[0], wc.curEnvTypes(), modName)
 	if err := wc.emitExpr(c, ex.Args[0], lt); err != nil {
 		return err
 	}
-	argT := wc.inferExprTypeWithEnv(ex.Args[1], wc.curEnvTypes(), "")
+	argT := wc.inferExprTypeWithEnv(ex.Args[1], wc.curEnvTypes(), modName)
 	// Handle union element wrapping when appending a concrete record into sequence<Union>
 	if lt.elemKind == wkUnion && argT.kind == wkRec {
 		if ul := wc.unions[lt.name]; ul != nil {

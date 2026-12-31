@@ -1,6 +1,7 @@
 package main
 
 import (
+	"ease-lang/internal/desktop"
 	"encoding/binary"
 	"errors"
 	"image"
@@ -746,10 +747,53 @@ func (c *Canvas) renderShapeOp(buf []byte, off int, readStr func(ptr, length uin
 		}
 		off += 29
 		c.DrawSprite(sp)
+	case 7: // polygon: stroke(f64) + style(u8) + color(2xu32) + alpha(f32) + blend(u8) + count(u32) + count*(f64,f64)
+		pts, stroke, filled, col, add, nextOff, ok := decodePolygonOp(buf, off, readStr)
+		if !ok {
+			return nextOff, errors.New("polygon op truncated")
+		}
+		off = nextOff
+		c.additive = add
+		if filled && len(pts) >= 3 {
+			poly, tris := desktop.TriangulatePolygon2D(pts)
+			for _, t := range tris {
+				a, b, d := poly[t[0]], poly[t[1]], poly[t[2]]
+				c.FillTriangle(a.X, a.Y, b.X, b.Y, d.X, d.Y, col)
+			}
+		} else if !filled && len(pts) >= 2 {
+			for i := range pts {
+				a, b := pts[i], pts[(i+1)%len(pts)]
+				c.DrawLine(a.X, a.Y, b.X, b.Y, stroke, col)
+			}
+		}
+		c.additive = false
 	default:
 		return off, errors.New("unknown shape opcode")
 	}
 	return off, nil
+}
+
+func decodePolygonOp(buf []byte, off int, readStr func(ptr, length uint32) string) ([]desktop.Vec2, float64, bool, rgba, bool, int, bool) {
+	if off+26 > len(buf) {
+		return nil, 0, false, rgba{}, false, off, false
+	}
+	stroke := readF64LE(buf, off)
+	filled := buf[off+8] != 0
+	cp := binary.LittleEndian.Uint32(buf[off+9 : off+13])
+	cl := binary.LittleEndian.Uint32(buf[off+13 : off+17])
+	alpha, add := readShapeBlend(buf, off+17)
+	cnt := int(binary.LittleEndian.Uint32(buf[off+22 : off+26]))
+	off += 26
+	if cnt < 0 || off+cnt*16 > len(buf) {
+		return nil, 0, false, rgba{}, false, off, false
+	}
+	pts := make([]desktop.Vec2, cnt)
+	for i := range cnt {
+		pts[i] = desktop.Vec2{X: readF64LE(buf, off), Y: readF64LE(buf, off+8)}
+		off += 16
+	}
+	col := applyAlpha(resolveColor(readStr(cp, cl)), alpha)
+	return pts, stroke, filled, col, add, off, true
 }
 
 // BlitGrid unpacks a flat row-major f64 grid of packed RGB values (r*65536 + g*256 + b,

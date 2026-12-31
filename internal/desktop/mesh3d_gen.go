@@ -593,6 +593,16 @@ func addExtrudeWallRing(m *MeshData3D, ring []Vec2, hz float32, minX, minY, span
 	}
 }
 
+// TriangulatePolygon2D normalizes a 2D polygon to CCW and triangulates it via ear-clipping.
+func TriangulatePolygon2D(pts []Vec2) ([]Vec2, [][3]int) {
+	outer := cleanRing2D(pts)
+	if len(outer) < 3 {
+		return nil, nil
+	}
+	outer = orientRing2D(outer, true)
+	return outer, earClip2D(outer)
+}
+
 // BuildExtrudeMeshData extrudes a closed 2D outline (and optional holes) along Z centered at 0.
 func BuildExtrudeMeshData(outline []Vec2, holes [][]Vec2, depth float64) MeshData3D {
 	outer := cleanRing2D(outline)

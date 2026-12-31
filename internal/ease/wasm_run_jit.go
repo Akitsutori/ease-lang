@@ -658,6 +658,29 @@ func (s *wasmJITState) enqueueShapeOp(mod api.Module, buf []byte, off int) int {
 			Add:     buf[off+28] == 1,
 		})
 		return off + 29
+	case 7: // polygon: stroke(f64) + style(u8) + color(2xu32) + alpha(f32) + blend(u8) + count(u32) + count*(f64,f64)
+		if off+26 > len(buf) {
+			return len(buf)
+		}
+		stroke := jitReadF64(buf, off)
+		filled := buf[off+8] != 0
+		alpha, add := jitReadBlend(buf, off+17)
+		col := desktop.ApplyAlpha(toDesktopRGBA(parseColor(jitReadStr(mod, jitReadU32(buf, off+9), jitReadU32(buf, off+13)))), alpha)
+		cnt := int(jitReadU32(buf, off+22))
+		off += 26
+		if cnt < 0 || off+cnt*16 > len(buf) {
+			return len(buf)
+		}
+		pts := make([]desktop.Vec2, cnt)
+		for i := range cnt {
+			pts[i] = desktop.Vec2{X: jitReadF64(buf, off), Y: jitReadF64(buf, off+8)}
+			off += 16
+		}
+		s.ovVerts = desktop.AppendOverlayPolygon(s.ovVerts, pts, filled, float32(stroke), col)
+		if add {
+			s.ovRuns = desktop.AppendAddRun(s.ovRuns, startV, len(s.ovVerts)/6)
+		}
+		return off
 	default:
 		return len(buf)
 	}

@@ -457,6 +457,26 @@ func AppendOverlayTriangle(dst []float32, x1, y1, x2, y2, x3, y3 float32, filled
 	return AppendOverlayLine(dst, x3, y3, x1, y1, stroke, col)
 }
 
+// AppendOverlayPolygon appends a solid (ear-clipped) or outlined 2D polygon.
+func AppendOverlayPolygon(dst []float32, pts []Vec2, filled bool, stroke float32, col RGBA) []float32 {
+	if len(pts) < 3 {
+		return dst
+	}
+	if filled {
+		poly, tris := TriangulatePolygon2D(pts)
+		for _, t := range tris {
+			a, b, c := poly[t[0]], poly[t[1]], poly[t[2]]
+			dst = AppendOverlayTri(dst, float32(a.X), float32(a.Y), float32(b.X), float32(b.Y), float32(c.X), float32(c.Y), col)
+		}
+		return dst
+	}
+	for i := range pts {
+		a, b := pts[i], pts[(i+1)%len(pts)]
+		dst = AppendOverlayLine(dst, float32(a.X), float32(a.Y), float32(b.X), float32(b.Y), stroke, col)
+	}
+	return dst
+}
+
 // AppendOverlayCircle appends a solid or outlined 2D circle with adaptive tessellation.
 func AppendOverlayCircle(dst []float32, cx, cy, r float32, filled bool, stroke float32, col RGBA) []float32 {
 	if r <= 0 {

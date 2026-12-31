@@ -39,18 +39,31 @@ func (c *ciContext) stepStaticAnalysis() error {
 	return runEaseLint()
 }
 
+func headlessCITestEnv() []string {
+	var env []string
+	for _, kv := range os.Environ() {
+		if strings.HasPrefix(kv, "DISPLAY=") || strings.HasPrefix(kv, "WAYLAND_DISPLAY=") ||
+			strings.HasPrefix(kv, "EASE_TEST_GL=") || strings.HasPrefix(kv, "EASE_NO_DISPLAY=") {
+			continue
+		}
+		env = append(env, kv)
+	}
+	return append(env, "EASE_NO_DISPLAY=1")
+}
+
 func (c *ciContext) stepGoTests() error {
+	env := headlessCITestEnv()
 	testArgs := []string{"test", "-count=1"}
 	if c.cfg.race {
 		testArgs = append(testArgs, "-race")
 	}
 	rootArgs := append(append([]string(nil), testArgs...), "./...")
-	if err := runStream("go", rootArgs...); err != nil {
+	if err := runStreamWithEnv(env, "go", rootArgs...); err != nil {
 		return err
 	}
 	lintTestArgs := append([]string{"test", "-C", filepath.Join("tools", "lint")}, testArgs[1:]...)
 	lintTestArgs = append(lintTestArgs, "./...")
-	return runStream("go", lintTestArgs...)
+	return runStreamWithEnv(env, "go", lintTestArgs...)
 }
 
 func (c *ciContext) stepBuildCLI() error {

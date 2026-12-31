@@ -3,11 +3,13 @@ package ease
 import (
 	"bytes"
 	_ "embed"
+	"errors"
 	"fmt"
 	"image"
 	"image/color"
 	"image/png"
 	"math"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -122,6 +124,15 @@ type screenSprite struct {
 	Add     bool
 }
 
+type screenPolygon struct {
+	Points []desktop.Vec2
+	Color  string
+	Filled bool
+	Stroke float64
+	Alpha  float64
+	Add    bool
+}
+
 type screenShape struct {
 	kind     string
 	circle   screenCircle
@@ -130,6 +141,7 @@ type screenShape struct {
 	triangle screenTriangle
 	label    screenLabel
 	sprite   screenSprite
+	polygon  screenPolygon
 }
 
 type screenBlit struct {
@@ -281,6 +293,12 @@ func (b *sceneBatch2D) addCircle(c screenCircle) {
 	b.finishRun(start, c.Add)
 }
 
+func (b *sceneBatch2D) addPolygon(pg screenPolygon) {
+	start := len(b.ov) / 6
+	b.ov = desktop.AppendOverlayPolygon(b.ov, pg.Points, pg.Filled, float32(pg.Stroke), b.addShapeColor(pg.Color, pg.Alpha))
+	b.finishRun(start, pg.Add)
+}
+
 func (b *sceneBatch2D) addShape(sh screenShape) {
 	switch sh.kind {
 	case "box":
@@ -307,6 +325,8 @@ func (b *sceneBatch2D) addShape(sh screenShape) {
 			Alpha:   float32(sp.Alpha),
 			Add:     sp.Add,
 		})
+	case "polygon":
+		b.addPolygon(sh.polygon)
 	}
 }
 
@@ -512,6 +532,12 @@ func startScreenSession(cfg screenConfig, events *InboxValue) *screenSession {
 		doneCh:    make(chan struct{}),
 		exited:    make(chan struct{}),
 		openReady: make(chan struct{}),
+	}
+	if os.Getenv("EASE_NO_DISPLAY") == "1" {
+		sess.openErr = errors.New("no graphical display available (EASE_NO_DISPLAY=1)")
+		close(sess.openReady)
+		close(sess.exited)
+		return sess
 	}
 	if events != nil {
 		events.AddOnClose(sess.closeAsync)
@@ -846,6 +872,25 @@ func (ev *Evaluator) execScreenOpen(args []Value, line, col int) error {
 	return nil
 }
 
+func recordToPolygon(pg *RecordValue) screenPolygon {
+	alpha, add := readBlendFields(pg.Fields)
+	out := screenPolygon{
+		Color:  "#ffffff",
+		Filled: isFilledField(pg.Fields),
+		Stroke: 2,
+		Alpha:  alpha,
+		Add:    add,
+	}
+	if cs, ok := pg.Fields["color"].(string); ok && cs != "" {
+		out.Color = cs
+	}
+	if sv, ok := pg.Fields["stroke"].(float64); ok {
+		out.Stroke = sv
+	}
+	out.Points = readWorldVec2Seq(pg.Fields["points"])
+	return out
+}
+
 func appendRecordToScene(sc *screenScene, sr *RecordValue, line, col int, src string) error {
 	if sr == nil {
 		return nil
@@ -863,6 +908,8 @@ func appendRecordToScene(sc *screenScene, sr *RecordValue, line, col int, src st
 		sc.Shapes = append(sc.Shapes, screenShape{kind: "label", label: recordToLabel(sr)})
 	case "Sprite":
 		sc.Shapes = append(sc.Shapes, screenShape{kind: "sprite", sprite: recordToSprite(sr)})
+	case "Polygon":
+		sc.Shapes = append(sc.Shapes, screenShape{kind: "polygon", polygon: recordToPolygon(sr)})
 	default:
 		return newError(
 			"RuntimeError",

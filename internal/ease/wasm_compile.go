@@ -432,7 +432,64 @@ func (wc *wasmCompiler) collectImportUnionDecls(imp *ImportDecl) {
 	}
 }
 
-func (wc *wasmCompiler) registerImportDecls(imp *ImportDecl) {
+func collectCalledStdFuncs(prog *Program) map[string]bool {
+	called := make(map[string]bool)
+	stdFns := make(map[string]*FuncDecl)
+	for _, imp := range prog.Imports {
+		if imp.IsFileImport || imp.ModuleProg == nil {
+			continue
+		}
+		alias := imp.Alias
+		if alias == "" {
+			alias = imp.Name
+		}
+		for _, fn := range imp.ModuleProg.Functions {
+			stdFns[alias+":"+fn.Name] = fn
+		}
+	}
+	var queue []string
+	enqueue := func(key string) {
+		if !called[key] {
+			called[key] = true
+			if stdFns[key] != nil {
+				queue = append(queue, key)
+			}
+		}
+	}
+	scanStmts := func(stmts []Stmt, defaultMod string) {
+		walkStmts(stmts, nil, func(e Expr) bool {
+			if ce, ok := e.(*CallExpr); ok {
+				if ce.Module != "" {
+					enqueue(ce.Module + ":" + ce.Callee)
+				} else if defaultMod != "" {
+					enqueue(defaultMod + ":" + ce.Callee)
+				}
+			}
+			return true
+		})
+	}
+	scanStmts(prog.Body, "")
+	for _, fn := range prog.Functions {
+		scanStmts(fn.Body, "")
+	}
+	for _, imp := range prog.Imports {
+		if imp.IsFileImport && imp.ModuleProg != nil {
+			scanStmts(imp.ModuleProg.Body, "")
+			for _, fn := range imp.ModuleProg.Functions {
+				scanStmts(fn.Body, "")
+			}
+		}
+	}
+	for len(queue) > 0 {
+		k := queue[0]
+		queue = queue[1:]
+		mod := k[:strings.IndexByte(k, ':')]
+		scanStmts(stdFns[k].Body, mod)
+	}
+	return called
+}
+
+func (wc *wasmCompiler) registerImportDecls(imp *ImportDecl, calledStd map[string]bool) {
 	if (!imp.IsFileImport && imp.Name == "testing") || imp.ModuleProg == nil {
 		return
 	}
@@ -453,7 +510,7 @@ func (wc *wasmCompiler) registerImportDecls(imp *ImportDecl) {
 		wc.registerDef(alias+"."+d.Name, d)
 	}
 	for _, fn := range imp.ModuleProg.Functions {
-		if !imp.IsFileImport && isWasmBuiltinHandledStdFunc(imp.Name, fn.Name) {
+		if !imp.IsFileImport && (isWasmBuiltinHandledStdFunc(imp.Name, fn.Name) || !calledStd[alias+":"+fn.Name]) {
 			continue
 		}
 		key := alias + ":" + fn.Name
@@ -462,6 +519,7 @@ func (wc *wasmCompiler) registerImportDecls(imp *ImportDecl) {
 }
 
 func (wc *wasmCompiler) collectDecls() {
+	calledStd := collectCalledStdFuncs(wc.prog)
 	for _, st := range wc.prog.Body {
 		if cs, ok := st.(*ConstDeclStmt); ok {
 			wc.consts[cs.Name] = cs
@@ -476,7 +534,7 @@ func (wc *wasmCompiler) collectDecls() {
 		}
 	}
 	for _, imp := range wc.prog.Imports {
-		wc.registerImportDecls(imp)
+		wc.registerImportDecls(imp, calledStd)
 	}
 	for _, d := range wc.prog.Defs {
 		if !d.Imported && wc.records[d.Name] == nil {

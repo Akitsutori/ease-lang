@@ -168,9 +168,9 @@ end
 
 main
 `
-	// 1. Go EvalProgram
-	if _, evalErr := EvalProgram(src, &bytes.Buffer{}); evalErr != nil {
-		t.Fatalf("EvalProgram failed: %v", evalErr)
+	// 1. Go EvalProgram (headless, matching Linux CI without a display)
+	if _, evalErr := EvalProgramWithOptions(src, "", EvalOptions{Headless: true, Out: &bytes.Buffer{}}); evalErr != nil {
+		t.Fatalf("EvalProgramWithOptions failed: %v", evalErr)
 	}
 	// Evaluate World3D directly via a pure helper check:
 	// Verify WASM render_world receives 1 flattened Prop3D with composed position & rotation!
