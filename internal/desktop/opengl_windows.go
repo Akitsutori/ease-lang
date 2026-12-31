@@ -3,6 +3,7 @@
 package desktop
 
 import (
+	"fmt"
 	"math"
 	"syscall"
 	"time"
@@ -501,6 +502,7 @@ type GLRenderer struct {
 	worldProg  uint32
 	worldU     glWorldUniforms
 	worldPrims [6]glPrimMesh // indexed by WorldPrim* (1..5)
+	dynPrims   map[string]glPrimMesh
 	worldPost  glWorldPostState
 	userTex    map[uint32]uint32
 
@@ -696,20 +698,7 @@ func (g *GLRenderer) initWorld3DPipeline() {
 		lightCol:     u("uLightCol[0]"),
 	}
 	upload := func(kind uint8, verts []float32) {
-		var pm glPrimMesh
-		pm.count = int32(len(verts) / 8)
-		_, _, _ = syscall.SyscallN(g.p.glGenVertexArrays, 1, uintptr(unsafe.Pointer(&pm.vao)))
-		_, _, _ = syscall.SyscallN(g.p.glGenBuffers, 1, uintptr(unsafe.Pointer(&pm.vbo)))
-		_, _, _ = syscall.SyscallN(g.p.glBindVertexArray, uintptr(pm.vao))
-		_, _, _ = syscall.SyscallN(g.p.glBindBuffer, glArrayBuffer, uintptr(pm.vbo))
-		_, _, _ = syscall.SyscallN(g.p.glBufferData, glArrayBuffer, uintptr(len(verts)*4), uintptr(unsafe.Pointer(&verts[0])), glStaticDraw)
-		_, _, _ = syscall.SyscallN(g.p.glEnableVertexAttrib, 0)
-		_, _, _ = syscall.SyscallN(g.p.glVertexAttribPointer, 0, 3, glFloat, 0, 32, 0)
-		_, _, _ = syscall.SyscallN(g.p.glEnableVertexAttrib, 1)
-		_, _, _ = syscall.SyscallN(g.p.glVertexAttribPointer, 1, 3, glFloat, 0, 32, 12)
-		_, _, _ = syscall.SyscallN(g.p.glEnableVertexAttrib, 2)
-		_, _, _ = syscall.SyscallN(g.p.glVertexAttribPointer, 2, 2, glFloat, 0, 32, 24)
-		g.worldPrims[kind] = pm
+		g.worldPrims[kind] = g.uploadPrimVerts(verts)
 	}
 	upload(WorldPrimBox, BuildUnitBoxVerts())
 	upload(WorldPrimSphere, BuildUnitSphereVerts(24, 14))
@@ -719,23 +708,68 @@ func (g *GLRenderer) initWorld3DPipeline() {
 	g.initWorldPost()
 }
 
-func (g *GLRenderer) drawWorldProp(prop Prop3D) {
+func (g *GLRenderer) uploadPrimVerts(verts []float32) glPrimMesh {
+	var pm glPrimMesh
+	if len(verts) < 8 {
+		return pm
+	}
+	pm.count = int32(len(verts) / 8)
+	_, _, _ = syscall.SyscallN(g.p.glGenVertexArrays, 1, uintptr(unsafe.Pointer(&pm.vao)))
+	_, _, _ = syscall.SyscallN(g.p.glGenBuffers, 1, uintptr(unsafe.Pointer(&pm.vbo)))
+	_, _, _ = syscall.SyscallN(g.p.glBindVertexArray, uintptr(pm.vao))
+	_, _, _ = syscall.SyscallN(g.p.glBindBuffer, glArrayBuffer, uintptr(pm.vbo))
+	_, _, _ = syscall.SyscallN(g.p.glBufferData, glArrayBuffer, uintptr(len(verts)*4), uintptr(unsafe.Pointer(&verts[0])), glStaticDraw)
+	_, _, _ = syscall.SyscallN(g.p.glEnableVertexAttrib, 0)
+	_, _, _ = syscall.SyscallN(g.p.glVertexAttribPointer, 0, 3, glFloat, 0, 32, 0)
+	_, _, _ = syscall.SyscallN(g.p.glEnableVertexAttrib, 1)
+	_, _, _ = syscall.SyscallN(g.p.glVertexAttribPointer, 1, 3, glFloat, 0, 32, 12)
+	_, _, _ = syscall.SyscallN(g.p.glEnableVertexAttrib, 2)
+	_, _, _ = syscall.SyscallN(g.p.glVertexAttribPointer, 2, 2, glFloat, 0, 32, 24)
+	return pm
+}
+
+func (g *GLRenderer) resolvePropMesh(prop Prop3D) (glPrimMesh, Vec3) {
+	if prop.MeshKind == WorldPrimBevel || prop.MeshKind == WorldPrimLathe {
+		var key string
+		if prop.MeshKind == WorldPrimBevel {
+			key = fmt.Sprintf("bevel:%.4f:%.4f:%.4f:%.4f", prop.MeshSize.X, prop.MeshSize.Y, prop.MeshSize.Z, prop.MeshRadius)
+		} else {
+			key = fmt.Sprintf("lathe:%d:%v", prop.MeshSegments, prop.MeshProfile)
+		}
+		if g.dynPrims == nil {
+			g.dynPrims = make(map[string]glPrimMesh)
+		}
+		if pm, ok := g.dynPrims[key]; ok {
+			return pm, prop.Scale
+		}
+		var md MeshData3D
+		if prop.MeshKind == WorldPrimBevel {
+			md = BuildBevelMeshData(prop.MeshSize.X, prop.MeshSize.Y, prop.MeshSize.Z, prop.MeshRadius)
+		} else {
+			md = BuildLatheMeshData(prop.MeshProfile, prop.MeshSegments)
+		}
+		pm := g.uploadPrimVerts(InterleavedPNU(md))
+		g.dynPrims[key] = pm
+		return pm, prop.Scale
+	}
 	if prop.MeshKind == 0 || int(prop.MeshKind) >= len(g.worldPrims) {
-		return
+		return glPrimMesh{}, Vec3{}
 	}
-	pm := g.worldPrims[prop.MeshKind]
-	if pm.vao == 0 || pm.count <= 0 {
-		return
-	}
-	sx := prop.MeshSize.X * prop.Scale.X
 	sy := prop.MeshSize.Y * prop.Scale.Y
-	sz := prop.MeshSize.Z * prop.Scale.Z
 	if prop.MeshKind == WorldPrimCapsule {
 		sy *= 0.5
 	}
+	return g.worldPrims[prop.MeshKind], Vec3{X: prop.MeshSize.X * prop.Scale.X, Y: sy, Z: prop.MeshSize.Z * prop.Scale.Z}
+}
+
+func (g *GLRenderer) drawWorldProp(prop Prop3D) {
+	pm, objScale := g.resolvePropMesh(prop)
+	if pm.vao == 0 || pm.count <= 0 {
+		return
+	}
 	g.p.uniform3f(g.worldU.objPos, float32(prop.Pos.X), float32(prop.Pos.Y), float32(prop.Pos.Z))
 	g.p.uniform3f(g.worldU.objRot, float32(prop.Rot.X), float32(prop.Rot.Y), float32(prop.Rot.Z))
-	g.p.uniform3f(g.worldU.objScale, float32(sx), float32(sy), float32(sz))
+	g.p.uniform3f(g.worldU.objScale, float32(objScale.X), float32(objScale.Y), float32(objScale.Z))
 	g.p.uniform3f(g.worldU.baseColor, float32(prop.Material.Color.R)/255, float32(prop.Material.Color.G)/255, float32(prop.Material.Color.B)/255)
 	g.p.uniform3f(g.worldU.emissive, float32(prop.Material.Emissive.R)/255, float32(prop.Material.Emissive.G)/255, float32(prop.Material.Emissive.B)/255)
 	g.p.uniform1f(g.worldU.glow, float32(prop.Material.Glow))

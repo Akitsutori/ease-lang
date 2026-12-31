@@ -302,20 +302,16 @@ func (g *GLRenderer) renderShadowPass(w *World3D, lightVP *[16]float32) bool {
 	_, _, _ = syscall.SyscallN(g.p.glUniformMatrix4fv, ps.shadowU.lightVP, 1, 0, uintptr(unsafe.Pointer(&lightVP[0])))
 
 	for _, prop := range w.Props {
-		if prop.Material.Blend != 0 || prop.Material.Opacity < 0.999 || prop.MeshKind == 0 || int(prop.MeshKind) >= len(g.worldPrims) {
+		if prop.Material.Blend != 0 || prop.Material.Opacity < 0.999 {
 			continue
 		}
-		pm := g.worldPrims[prop.MeshKind]
+		pm, objScale := g.resolvePropMesh(prop)
 		if pm.vao == 0 || pm.count <= 0 {
 			continue
 		}
-		sy := prop.MeshSize.Y * prop.Scale.Y
-		if prop.MeshKind == WorldPrimCapsule {
-			sy *= 0.5
-		}
 		g.p.uniform3f(ps.shadowU.objPos, float32(prop.Pos.X), float32(prop.Pos.Y), float32(prop.Pos.Z))
 		g.p.uniform3f(ps.shadowU.objRot, float32(prop.Rot.X), float32(prop.Rot.Y), float32(prop.Rot.Z))
-		g.p.uniform3f(ps.shadowU.objScale, float32(prop.MeshSize.X*prop.Scale.X), float32(sy), float32(prop.MeshSize.Z*prop.Scale.Z))
+		g.p.uniform3f(ps.shadowU.objScale, float32(objScale.X), float32(objScale.Y), float32(objScale.Z))
 		var isT uintptr
 		if prop.MeshKind == WorldPrimTorus {
 			isT = 1

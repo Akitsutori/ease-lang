@@ -151,8 +151,11 @@ def Light3D
 end
 
 def Mesh3D
-    kind = "custom"
-    size = Point3D
+    kind     = "custom"
+    size     = Point3D
+    radius   = 0
+    segments = 24
+    profile  = sequence of Point2D
 end
 
 def Material3D
@@ -168,6 +171,8 @@ def Material3D
 end
 
 def Prop3D
+    # Optional glTF node & mesh name (omitted when empty).
+    name     = ""
     mesh     = Mesh3D
     material = Material3D
     position = Point3D
@@ -178,6 +183,8 @@ end
 # Hierarchical 3D transform node containing local Prop3Ds and child Group3Ds.
 # Uses right-handed coordinates (+X right, +Y up, +Z toward viewer) and R_y * R_x * R_z Euler order.
 def Group3D
+    # Optional glTF node name (omitted when empty).
+    name     = ""
     position = Point3D
     rotation = Point3D
     scale    = Point3D with x = 1, y = 1, z = 1
@@ -281,12 +288,24 @@ to torus major minor returns Mesh3D
     -> Mesh3D with kind = "torus", size = (Point3D with x = major, y = minor, z = major)
 end
 
+# Returns a chamfered/beveled box primitive of size `width` x `height` x `depth` with edge bevel `radius`.
+# When `radius <= 0`, degenerates to a standard box; larger radii are clamped to `< min(width, height, depth) / 2`.
+to bevel width height depth radius returns Mesh3D
+    -> Mesh3D with kind = "bevel", size = (Point3D with x = width, y = height, z = depth), radius = radius
+end
+
+# Returns a revolved 3D mesh by rotating a 2D `profile` (`Point2D`: `x >= 0` radius, `y` height) around `+Y` with `segments` radial steps.
+to lathe profile segments returns Mesh3D
+    -> Mesh3D with kind = "lathe", segments = segments, profile = profile
+end
+
 # Renders a declarative World3D scene using cached GPU primitives and PBR-lite materials.
 to render target world
     screen_render target world
 end
 
 # Export a World3D scene (Group3D hierarchy, Prop3Ds, PBR materials, and textures) as a glTF 2.0 binary (.glb).
+# Runs purely in memory without a display, window, or GPU, so it also works headless on Linux (where `screen:render` is a no-op).
 to exportGlb world path returns number
     -> screen_export_glb world path
 end

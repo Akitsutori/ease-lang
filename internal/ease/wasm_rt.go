@@ -149,6 +149,7 @@ type wasmRuntime struct {
 	fnCountGroupProps    uint32
 	fnComposeXform3D     uint32
 	fnEmitGroupProps     uint32
+	fnMeasureGlbProps    uint32
 	fnMeasureGlbGroups   uint32
 	fnEmitGlbGroups      uint32
 	fnEmitGlbProps       uint32
@@ -306,6 +307,7 @@ func newWasmRuntime(mod *wasmModule, allowHostCLI bool) *wasmRuntime {
 	rt.fnCountGroupProps = mod.reserveFunc([]byte{wasmI32}, []byte{wasmI32})
 	rt.fnComposeXform3D = mod.reserveFunc([]byte{wasmI32, wasmI32, wasmI32, wasmI32, wasmI32}, nil)
 	rt.fnEmitGroupProps = mod.reserveFunc([]byte{wasmI32, wasmI32, wasmI32}, nil)
+	rt.fnMeasureGlbProps = mod.reserveFunc([]byte{wasmI32}, []byte{wasmI32})
 	rt.fnMeasureGlbGroups = mod.reserveFunc([]byte{wasmI32}, []byte{wasmI32})
 	rt.fnEmitGlbGroups = mod.reserveFunc([]byte{wasmI32, wasmI32}, nil)
 	rt.fnEmitGlbProps = mod.reserveFunc([]byte{wasmI32, wasmI32}, nil)

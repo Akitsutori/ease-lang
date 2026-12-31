@@ -6,15 +6,87 @@ func (wc *wasmCompiler) emitGlbExportHelpers() {
 	meshLay := wc.records["screen.Mesh3D"]
 	matLay := wc.records["screen.Material3D"]
 	ptLay := wc.records["screen.Point3D"]
-	if grpLay == nil || propLay == nil || meshLay == nil || matLay == nil || ptLay == nil {
+	pt2Lay := wc.records["screen.Point2D"]
+	if grpLay == nil || propLay == nil || meshLay == nil || matLay == nil || ptLay == nil || pt2Lay == nil {
+		wc.mod.setFuncBody(wc.rt.fnMeasureGlbProps, nil, []byte{opI32Const, 0})
 		wc.mod.setFuncBody(wc.rt.fnMeasureGlbGroups, nil, []byte{opI32Const, 0})
 		wc.mod.setFuncBody(wc.rt.fnEmitGlbProps, nil, nil)
 		wc.mod.setFuncBody(wc.rt.fnEmitGlbGroups, nil, nil)
 		return
 	}
+	wc.emitMeasureGlbPropsBody(propLay, meshLay)
 	wc.emitMeasureGlbGroupsBody(grpLay)
-	wc.emitGlbPropsBody(propLay, meshLay, matLay, ptLay)
+	wc.emitGlbPropsBody(propLay, meshLay, matLay, ptLay, pt2Lay)
 	wc.emitGlbGroupsBody(grpLay, ptLay)
+}
+
+func (wc *wasmCompiler) emitMeasureGlbPropsBody(propLay, meshLay *wasmRecordLayout) {
+	// params: 0=propsList(i32) -> i32 byte size
+	// locals: 1=n, 2=i, 3=data, 4=item, 5=meshPtr, 6=profList, 7=total
+	var c wasmCodeBuf
+	c.i32Const(0)
+	c.localSet(7)
+	c.localGet(0)
+	c.ifOp(wasmBlockVoid)
+	c.localGet(0)
+	c.memOp(opI32Load, 2, 0)
+	c.localSet(3)
+	c.localGet(0)
+	c.memOp(opI32Load, 2, 4)
+	c.localSet(1)
+	c.i32Const(0)
+	c.localSet(2)
+	c.block()
+	c.loop()
+	c.localGet(2)
+	c.localGet(1)
+	c.op(opI32GeS)
+	c.brIf()
+
+	c.localGet(7)
+	c.i32Const(112)
+	c.op(opI32Add)
+	c.localSet(7)
+
+	c.localGet(3)
+	c.localGet(2)
+	c.i32Const(8)
+	c.op(opI32Mul)
+	c.op(opI32Add)
+	c.memOp(opI32Load, 2, 0)
+	c.localTee(4)
+	c.ifOp(wasmBlockVoid)
+	c.localGet(4)
+	c.memOp(opI32Load, 2, propLay.byName["mesh"].offset)
+	c.localTee(5)
+	c.ifOp(wasmBlockVoid)
+	if profField, ok := meshLay.byName["profile"]; ok {
+		c.localGet(5)
+		c.memOp(opI32Load, 2, profField.offset)
+		c.localTee(6)
+		c.ifOp(wasmBlockVoid)
+		c.localGet(7)
+		c.localGet(6)
+		c.memOp(opI32Load, 2, 4)
+		c.i32Const(8)
+		c.op(opI32Mul)
+		c.op(opI32Add)
+		c.localSet(7)
+		c.op(opEnd)
+	}
+	c.op(opEnd)
+	c.op(opEnd)
+
+	c.localGet(2)
+	c.i32Const(1)
+	c.op(opI32Add)
+	c.localSet(2)
+	c.br(0)
+	c.op(opEnd)
+	c.op(opEnd)
+	c.op(opEnd)
+	c.localGet(7)
+	wc.mod.setFuncBody(wc.rt.fnMeasureGlbProps, []byte{wasmI32, wasmI32, wasmI32, wasmI32, wasmI32, wasmI32, wasmI32}, c.b)
 }
 
 func (wc *wasmCompiler) emitMeasureGlbGroupsBody(grpLay *wasmRecordLayout) {
@@ -48,9 +120,9 @@ func (wc *wasmCompiler) emitMeasureGlbGroupsBody(grpLay *wasmRecordLayout) {
 	c.memOp(opI32Load, 2, 0)
 	c.localTee(4)
 	c.ifOp(wasmBlockVoid)
-	// Group header = 44 bytes
+	// Group header = 52 bytes
 	c.localGet(6)
-	c.i32Const(44)
+	c.i32Const(52)
 	c.op(opI32Add)
 	c.localSet(6)
 
@@ -60,9 +132,7 @@ func (wc *wasmCompiler) emitMeasureGlbGroupsBody(grpLay *wasmRecordLayout) {
 	c.ifOp(wasmBlockVoid)
 	c.localGet(6)
 	c.localGet(5)
-	c.memOp(opI32Load, 2, 4)
-	c.i32Const(92)
-	c.op(opI32Mul)
+	c.call(wc.rt.fnMeasureGlbProps)
 	c.op(opI32Add)
 	c.localSet(6)
 	c.op(opEnd)
@@ -91,9 +161,106 @@ func (wc *wasmCompiler) emitMeasureGlbGroupsBody(grpLay *wasmRecordLayout) {
 	wc.mod.setFuncBody(wc.rt.fnMeasureGlbGroups, []byte{wasmI32, wasmI32, wasmI32, wasmI32, wasmI32, wasmI32}, c.b)
 }
 
-func (wc *wasmCompiler) emitGlbPropsBody(propLay, meshLay, matLay, ptLay *wasmRecordLayout) {
+type glbPropPackLocals struct {
+	pos, item, meshPtr, profList, profLen, j, profData, pt2Ptr uint32
+	propLay, meshLay, pt2Lay                                   *wasmRecordLayout
+}
+
+func emitPackGlbPropExtra(c *wasmCodeBuf, p glbPropPackLocals) {
+	posL, itemL, meshPtrL := p.pos, p.item, p.meshPtr
+	profListL, profLenL, jL, profDataL, pt2PtrL := p.profList, p.profLen, p.j, p.profData, p.pt2Ptr
+	propLay, meshLay, pt2Lay := p.propLay, p.meshLay, p.pt2Lay
+	// name (i64) @92
+	if nameF, ok := propLay.byName["name"]; ok {
+		c.localGet(posL)
+		c.localGet(itemL)
+		c.memOp(opI64Load, 3, nameF.offset)
+		c.memOp(opI64Store, 3, 92)
+	} else {
+		c.localGet(posL)
+		c.i64Const(0)
+		c.memOp(opI64Store, 3, 92)
+	}
+	// radius (f32) @100
+	if radF, ok := meshLay.byName["radius"]; ok {
+		emitStoreRecF64AsF32(c, posL, 100, meshPtrL, radF.offset)
+	} else {
+		c.localGet(posL)
+		c.f64Const(0)
+		c.op(opF32DemoteF64)
+		c.memOp(opF32Store, 2, 100)
+	}
+	// segments (i32) @104
+	if segF, ok := meshLay.byName["segments"]; ok {
+		c.localGet(posL)
+		c.localGet(meshPtrL)
+		c.memOp(opF64Load, 3, segF.offset)
+		c.op(opI32TruncF64S)
+		c.memOp(opI32Store, 2, 104)
+	} else {
+		c.localGet(posL)
+		c.i32Const(24)
+		c.memOp(opI32Store, 2, 104)
+	}
+	// profileLen (i32) @108
+	c.i32Const(0)
+	c.localSet(profLenL)
+	if profF, ok := meshLay.byName["profile"]; ok {
+		c.localGet(meshPtrL)
+		c.memOp(opI32Load, 2, profF.offset)
+		c.localTee(profListL)
+		c.ifOp(wasmBlockVoid)
+		c.localGet(profListL)
+		c.memOp(opI32Load, 2, 4)
+		c.localSet(profLenL)
+		c.op(opEnd)
+	}
+	c.localGet(posL)
+	c.localGet(profLenL)
+	c.memOp(opI32Store, 2, 108)
+
+	emitAdvancePos(c, posL, 112)
+
+	c.localGet(profLenL)
+	c.i32Const(0)
+	c.op(opI32GtS)
+	c.ifOp(wasmBlockVoid)
+	c.localGet(profListL)
+	c.memOp(opI32Load, 2, 0)
+	c.localSet(profDataL)
+	c.i32Const(0)
+	c.localSet(jL)
+	c.block()
+	c.loop()
+	c.localGet(jL)
+	c.localGet(profLenL)
+	c.op(opI32GeS)
+	c.brIf()
+
+	c.localGet(profDataL)
+	c.localGet(jL)
+	c.i32Const(8)
+	c.op(opI32Mul)
+	c.op(opI32Add)
+	c.memOp(opI32Load, 2, 0)
+	c.localSet(pt2PtrL)
+	emitStoreRecF64AsF32(c, posL, 0, pt2PtrL, pt2Lay.byName["x"].offset)
+	emitStoreRecF64AsF32(c, posL, 4, pt2PtrL, pt2Lay.byName["y"].offset)
+	emitAdvancePos(c, posL, 8)
+
+	c.localGet(jL)
+	c.i32Const(1)
+	c.op(opI32Add)
+	c.localSet(jL)
+	c.br(0)
+	c.op(opEnd)
+	c.op(opEnd)
+	c.op(opEnd)
+}
+
+func (wc *wasmCompiler) emitGlbPropsBody(propLay, meshLay, matLay, ptLay, pt2Lay *wasmRecordLayout) {
 	// params: 0=propsList(i32), 1=cursorPtr(i32)
-	// locals: 2=n, 3=i, 4=data, 5=item, 6=pos, 7=subPtr, 8..10=unused, 11=ptPtr
+	// locals: 2=n, 3=i, 4=data, 5=item, 6=pos, 7=subPtr, 8=meshPtr, 9=profList, 10=profLen, 11=ptPtr, 12=j, 13=profData, 14=pt2Ptr
 	var c wasmCodeBuf
 	c.localGet(0)
 	c.ifOp(wasmBlockVoid)
@@ -126,6 +293,7 @@ func (wc *wasmCompiler) emitGlbPropsBody(propLay, meshLay, matLay, ptLay *wasmRe
 
 	c.localGet(5)
 	c.memOp(opI32Load, 2, propLay.byName["mesh"].offset)
+	c.localTee(8)
 	c.localSet(7)
 	wc.emitStoreMeshKindU8(&c, 6, 0, 7, meshLay.byName["kind"].offset)
 	c.localGet(7)
@@ -163,7 +331,11 @@ func (wc *wasmCompiler) emitGlbPropsBody(propLay, meshLay, matLay, ptLay *wasmRe
 	c.op(opI32TruncF64S)
 	c.memOp(opI32Store, 2, 88)
 
-	emitAdvancePos(&c, 6, 92)
+	emitPackGlbPropExtra(&c, glbPropPackLocals{
+		pos: 6, item: 5, meshPtr: 8, profList: 9, profLen: 10, j: 12, profData: 13, pt2Ptr: 14,
+		propLay: propLay, meshLay: meshLay, pt2Lay: pt2Lay,
+	})
+
 	c.localGet(3)
 	c.i32Const(1)
 	c.op(opI32Add)
@@ -177,7 +349,7 @@ func (wc *wasmCompiler) emitGlbPropsBody(propLay, meshLay, matLay, ptLay *wasmRe
 	c.memOp(opI32Store, 2, 0)
 	c.op(opEnd)
 
-	locals := []byte{wasmI32, wasmI32, wasmI32, wasmI32, wasmI32, wasmI32, wasmI32, wasmI32, wasmI32, wasmI32}
+	locals := []byte{wasmI32, wasmI32, wasmI32, wasmI32, wasmI32, wasmI32, wasmI32, wasmI32, wasmI32, wasmI32, wasmI32, wasmI32, wasmI32}
 	wc.mod.setFuncBody(wc.rt.fnEmitGlbProps, locals, c.b)
 }
 
@@ -277,10 +449,22 @@ func (wc *wasmCompiler) emitGlbGroupsBody(grpLay, ptLay *wasmRecordLayout) {
 	c.localGet(10)
 	c.memOp(opI32Store, 2, 40)
 
-	// Advance cursor by 44
+	// name (i64) @44
+	if nameF, ok := grpLay.byName["name"]; ok {
+		c.localGet(6)
+		c.localGet(5)
+		c.memOp(opI64Load, 3, nameF.offset)
+		c.memOp(opI64Store, 3, 44)
+	} else {
+		c.localGet(6)
+		c.i64Const(0)
+		c.memOp(opI64Store, 3, 44)
+	}
+
+	// Advance cursor by 52
 	c.localGet(1)
 	c.localGet(6)
-	c.i32Const(44)
+	c.i32Const(52)
 	c.op(opI32Add)
 	c.memOp(opI32Store, 2, 0)
 
@@ -354,9 +538,8 @@ func (wc *wasmCompiler) emitScreenExportGlbCall(c *wasmCodeBuf, ex *CallExpr) er
 	c.i32Const(0)
 	c.localSet(groupsL)
 	c.i32Const(8)
-	c.localGet(propCntL)
-	c.i32Const(92)
-	c.op(opI32Mul)
+	c.localGet(propsL)
+	c.call(wc.rt.fnMeasureGlbProps)
 	c.op(opI32Add)
 	c.localSet(totalL)
 

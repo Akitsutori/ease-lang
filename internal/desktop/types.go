@@ -75,14 +75,23 @@ type Material3D struct {
 	Texture   uint32
 }
 
+// Vec2 is a 2D point in pixel or profile space.
+type Vec2 struct {
+	X, Y float64
+}
+
 // Prop3D is a single cached-primitive instance inside a World3D scene.
 type Prop3D struct {
-	MeshKind uint8 // 1=box, 2=sphere, 3=cylinder, 4=capsule
-	MeshSize Vec3
-	Pos      Vec3
-	Rot      Vec3
-	Scale    Vec3
-	Material Material3D
+	Name         string
+	MeshKind     uint8 // 1=box, 2=sphere, 3=cylinder, 4=capsule, 5=torus, 6=bevel, 7=lathe
+	MeshSize     Vec3
+	MeshRadius   float64
+	MeshSegments int
+	MeshProfile  []Vec2
+	Pos          Vec3
+	Rot          Vec3
+	Scale        Vec3
+	Material     Material3D
 }
 
 // World3D is a complete declarative 3D scene rendered via RenderWorld.

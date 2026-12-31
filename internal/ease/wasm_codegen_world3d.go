@@ -10,6 +10,11 @@ func (wc *wasmCompiler) emitScreenPrimitiveCall(c *wasmCodeBuf, ex *CallExpr) {
 	sx := wc.allocLocal(wasmF64)
 	sy := wc.allocLocal(wasmF64)
 	sz := wc.allocLocal(wasmF64)
+	radL := wc.allocLocal(wasmF64)
+	segL := wc.allocLocal(wasmF64)
+	profL := wc.allocLocal(wasmI32)
+	c.f64Const(24)
+	c.localSet(segL)
 	switch ex.Callee {
 	case "box":
 		if len(ex.Args) >= 3 {
@@ -43,6 +48,24 @@ func (wc *wasmCompiler) emitScreenPrimitiveCall(c *wasmCodeBuf, ex *CallExpr) {
 			_ = wc.emitExpr(c, ex.Args[1], wasmTypeInfo{kind: wkNum})
 			c.localSet(sy)
 		}
+	case "bevel":
+		if len(ex.Args) >= 4 {
+			_ = wc.emitExpr(c, ex.Args[0], wasmTypeInfo{kind: wkNum})
+			c.localSet(sx)
+			_ = wc.emitExpr(c, ex.Args[1], wasmTypeInfo{kind: wkNum})
+			c.localSet(sy)
+			_ = wc.emitExpr(c, ex.Args[2], wasmTypeInfo{kind: wkNum})
+			c.localSet(sz)
+			_ = wc.emitExpr(c, ex.Args[3], wasmTypeInfo{kind: wkNum})
+			c.localSet(radL)
+		}
+	case "lathe":
+		if len(ex.Args) >= 2 {
+			_ = wc.emitExpr(c, ex.Args[0], wasmTypeInfo{kind: wkList, name: "screen.Point2D", elemKind: wkRec})
+			c.localSet(profL)
+			_ = wc.emitExpr(c, ex.Args[1], wasmTypeInfo{kind: wkNum})
+			c.localSet(segL)
+		}
 	}
 	ptPtr := wc.allocLocal(wasmI32)
 	c.i32Const(int32(ptLay.size))
@@ -71,6 +94,21 @@ func (wc *wasmCompiler) emitScreenPrimitiveCall(c *wasmCodeBuf, ex *CallExpr) {
 	c.localGet(meshPtr)
 	c.localGet(ptPtr)
 	c.memOp(opI32Store, 2, meshLay.byName["size"].offset)
+	if radF, ok := meshLay.byName["radius"]; ok {
+		c.localGet(meshPtr)
+		c.localGet(radL)
+		c.memOp(opF64Store, 3, radF.offset)
+	}
+	if segF, ok := meshLay.byName["segments"]; ok {
+		c.localGet(meshPtr)
+		c.localGet(segL)
+		c.memOp(opF64Store, 3, segF.offset)
+	}
+	if profF, ok := meshLay.byName["profile"]; ok {
+		c.localGet(meshPtr)
+		c.localGet(profL)
+		c.memOp(opI32Store, 2, profF.offset)
+	}
 	c.localGet(meshPtr)
 }
 
@@ -273,7 +311,7 @@ func (wc *wasmCompiler) emitStoreMeshKindU8(c *wasmCodeBuf, dstBuf, dstOff, mesh
 		name string
 		code int32
 	}{
-		{"box", 1}, {"sphere", 2}, {"cylinder", 3}, {"capsule", 4}, {"torus", 5},
+		{"box", 1}, {"sphere", 2}, {"cylinder", 3}, {"capsule", 4}, {"torus", 5}, {"bevel", 6}, {"lathe", 7},
 	}
 	c.localGet(dstBuf)
 	for _, cs := range cases {

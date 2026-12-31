@@ -382,13 +382,43 @@ func jitReadPackedProp3D(mod api.Module, buf []byte, off int) (desktop.Prop3D, b
 	}, true
 }
 
+func jitReadGlbProp(mod api.Module, buf []byte, off *int) (desktop.Prop3D, bool, bool) {
+	if *off+112 > len(buf) {
+		return desktop.Prop3D{}, false, false
+	}
+	prop, keep := jitReadPackedProp3D(mod, buf, *off)
+	nameLen := jitReadU32(buf, *off+92)
+	namePtr := jitReadU32(buf, *off+96)
+	if nameLen > 0 {
+		prop.Name = jitReadStr(mod, namePtr, nameLen)
+	}
+	prop.MeshRadius = jitReadF32(buf, *off+100)
+	prop.MeshSegments = int(jitReadU32(buf, *off+104))
+	profLen := int(jitReadU32(buf, *off+108))
+	*off += 112
+	if profLen < 0 || *off+profLen*8 > len(buf) {
+		return desktop.Prop3D{}, false, false
+	}
+	if profLen > 0 {
+		prop.MeshProfile = make([]desktop.Vec2, profLen)
+		for i := range profLen {
+			prop.MeshProfile[i] = desktop.Vec2{
+				X: jitReadF32(buf, *off),
+				Y: jitReadF32(buf, *off+4),
+			}
+			*off += 8
+		}
+	}
+	return prop, keep, true
+}
+
 func decodeGlbGroupsFromBuf(mod api.Module, buf []byte, off *int, count int) ([]glbGroup, bool) {
 	if count <= 0 {
 		return nil, true
 	}
 	out := make([]glbGroup, 0, count)
 	for range count {
-		if *off+44 > len(buf) {
+		if *off+52 > len(buf) {
 			return nil, false
 		}
 		g := glbGroup{
@@ -398,16 +428,21 @@ func decodeGlbGroupsFromBuf(mod api.Module, buf []byte, off *int, count int) ([]
 		}
 		propCnt := int(jitReadU32(buf, *off+36))
 		subCnt := int(jitReadU32(buf, *off+40))
-		*off += 44
-		if *off+propCnt*92 > len(buf) {
-			return nil, false
+		nameLen := jitReadU32(buf, *off+44)
+		namePtr := jitReadU32(buf, *off+48)
+		if nameLen > 0 {
+			g.Name = jitReadStr(mod, namePtr, nameLen)
 		}
+		*off += 52
 		g.Props = make([]desktop.Prop3D, 0, propCnt)
 		for range propCnt {
-			if prop, keep := jitReadPackedProp3D(mod, buf, *off); keep {
+			prop, keep, ok := jitReadGlbProp(mod, buf, off)
+			if !ok {
+				return nil, false
+			}
+			if keep {
 				g.Props = append(g.Props, prop)
 			}
-			*off += 92
 		}
 		sub, ok := decodeGlbGroupsFromBuf(mod, buf, off, subCnt)
 		if !ok {
@@ -436,16 +471,16 @@ func (s *wasmJITState) hostExportGlb(_ context.Context, mod api.Module, ptr, len
 	propCnt := int(jitReadU32(buf, 0))
 	groupCnt := int(jitReadU32(buf, 4))
 	off := 8
-	if off+propCnt*92 > len(buf) {
-		return 0
-	}
 	var scene glbScene
 	scene.Props = make([]desktop.Prop3D, 0, propCnt)
 	for range propCnt {
-		if prop, keep := jitReadPackedProp3D(mod, buf, off); keep {
+		prop, keep, okProp := jitReadGlbProp(mod, buf, &off)
+		if !okProp {
+			return 0
+		}
+		if keep {
 			scene.Props = append(scene.Props, prop)
 		}
-		off += 92
 	}
 	groups, ok := decodeGlbGroupsFromBuf(mod, buf, &off, groupCnt)
 	if !ok {

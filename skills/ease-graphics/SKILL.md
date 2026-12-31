@@ -7,7 +7,7 @@ description: Domain playbook for building high-contrast 2D and 3D interactive ga
 
 Use this playbook alongside `llms.txt` when generating 2D/3D games, visual simulations, or interactive apps in Ease. Focus on clean domain state, high visual contrast, and zero anonymous inline boilerplate.
 
-> **Platform note:** 2D (`screen:draw`, `screen:blit`, `Sprite`), Browser WebGL 2 (2D + 3D), and Windows OpenGL 3.3 Core (2D + 3D) are fully supported; Linux desktop 3D (`screen:render`) is currently a no-op stub.
+> **Platform note:** 2D (`screen:draw`, `screen:blit`, `Sprite`), Browser WebGL 2 (2D + 3D), and Windows OpenGL 3.3 Core (2D + 3D) are fully supported; Linux desktop 3D (`screen:render`) is currently a no-op stub. However, `screen:exportGlb` runs purely in memory without a display or GPU, so `.glb` export works headless on Linux as well.
 
 ---
 

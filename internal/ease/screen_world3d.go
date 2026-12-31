@@ -135,6 +135,10 @@ func parseMeshKindByte(s string) uint8 {
 		return desktop.WorldPrimCapsule
 	case "torus":
 		return desktop.WorldPrimTorus
+	case "bevel":
+		return desktop.WorldPrimBevel
+	case "lathe":
+		return desktop.WorldPrimLathe
 	default:
 		return 0
 	}
@@ -204,6 +208,9 @@ func readWorldProp(pr *RecordValue) (desktop.Prop3D, bool) {
 			Opacity:   1.0,
 		},
 	}
+	if ns, ok := pr.Fields["name"].(string); ok {
+		prop.Name = ns
+	}
 	if _, hasScale := pr.Fields["scale"].(*RecordValue); hasScale {
 		prop.Scale = readWorldVec3(pr, "scale")
 	}
@@ -212,6 +219,19 @@ func readWorldProp(pr *RecordValue) (desktop.Prop3D, bool) {
 			prop.MeshKind = parseMeshKindByte(ks)
 		}
 		prop.MeshSize = readWorldVec3(mr, "size")
+		prop.MeshRadius = readWorldFloat(mr, "radius", 0)
+		prop.MeshSegments = int(readWorldFloat(mr, "segments", 24))
+		if profSeq, ok := mr.Fields["profile"].(*SequenceValue); ok && profSeq != nil && profSeq.Len() > 0 {
+			prop.MeshProfile = make([]desktop.Vec2, 0, profSeq.Len())
+			profSeq.ForEach(func(_ int, item Value) bool {
+				if p2, ok := item.(*RecordValue); ok && p2 != nil {
+					x, _ := p2.Fields["x"].(float64)
+					y, _ := p2.Fields["y"].(float64)
+					prop.MeshProfile = append(prop.MeshProfile, desktop.Vec2{X: x, Y: y})
+				}
+				return true
+			})
+		}
 	}
 	if mat, ok := pr.Fields["material"].(*RecordValue); ok && mat != nil {
 		prop.Material.Color = readWorldRGBA(mat, "color", prop.Material.Color)
@@ -457,6 +477,9 @@ func readGlbGroups(groupsSeq *SequenceValue) []glbGroup {
 			Pos:   readWorldVec3(gr, "position"),
 			Rot:   readWorldVec3(gr, "rotation"),
 			Scale: desktop.Vec3{X: 1, Y: 1, Z: 1},
+		}
+		if ns, ok := gr.Fields["name"].(string); ok {
+			g.Name = ns
 		}
 		if _, hasScale := gr.Fields["scale"].(*RecordValue); hasScale {
 			g.Scale = readWorldVec3(gr, "scale")

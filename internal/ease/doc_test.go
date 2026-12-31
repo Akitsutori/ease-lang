@@ -20,8 +20,8 @@ func TestLoadModuleDocScreenInventoryAndDetails(t *testing.T) {
 	if len(mod.Records) != 21 {
 		t.Fatalf("expected 21 records in screen, got %d", len(mod.Records))
 	}
-	if len(mod.Functions) != 15 {
-		t.Fatalf("expected 15 functions in screen, got %d", len(mod.Functions))
+	if len(mod.Functions) != 17 {
+		t.Fatalf("expected 17 functions in screen, got %d", len(mod.Functions))
 	}
 
 	// Shape includes Sprite.
@@ -68,8 +68,10 @@ func TestLoadModuleDocScreenInventoryAndDetails(t *testing.T) {
 			t.Fatalf("expected %q in Group3D doc, got:\n%s", want, renderedGrp)
 		}
 	}
-	if strings.Contains(renderedGrp, `= ""`) {
-		t.Fatalf("Group3D doc must not fall back to empty string defaults:\n%s", renderedGrp)
+	for _, forbidden := range []string{`scale = ""`, `props = ""`, `groups = ""`} {
+		if strings.Contains(renderedGrp, forbidden) {
+			t.Fatalf("Group3D doc must not fall back to %s:\n%s", forbidden, renderedGrp)
+		}
 	}
 
 	// Camera3D documents the right-handed 3D coordinate system.

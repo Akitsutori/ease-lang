@@ -2,6 +2,7 @@ package ease
 
 import (
 	"bytes"
+	"ease-lang/internal/desktop"
 	"encoding/binary"
 	"encoding/json"
 	"image/png"
@@ -20,6 +21,7 @@ type glbTestDoc struct {
 		Nodes []int `json:"nodes"`
 	} `json:"scenes"`
 	Nodes []struct {
+		Name        string    `json:"name"`
 		Mesh        *int      `json:"mesh"`
 		Children    []int     `json:"children"`
 		Translation []float64 `json:"translation"`
@@ -27,6 +29,7 @@ type glbTestDoc struct {
 		Scale       []float64 `json:"scale"`
 	} `json:"nodes"`
 	Meshes []struct {
+		Name       string `json:"name"`
 		Primitives []struct {
 			Attributes map[string]int `json:"attributes"`
 			Indices    int            `json:"indices"`
@@ -198,18 +201,27 @@ import math
 to build_scene tex returns screen.World3D
     mat_wood = screen.Material3D with color = "#b46e37", roughness = 0.6, texture = tex
     mat_glass = screen.Material3D with color = "#88ccff", roughness = 0.1, metalness = 0.2, opacity = 0.5, glow = 0.4, emissive = "#224466"
-    body = screen.Prop3D with mesh = (screen:box 1.2 1.8 0.6), position = (screen.Point3D with x = 0, y = 0.9, z = 0), material = mat_wood
+    body = screen.Prop3D with name = "cabinet_body", mesh = (screen:box 1.2 1.8 0.6), position = (screen.Point3D with x = 0, y = 0.9, z = 0), material = mat_wood
     knob = screen.Prop3D with mesh = (screen:sphere 0.05), position = (screen.Point3D with x = 0.4, y = 0, z = 0.05), material = mat_glass
     cyl = screen.Prop3D with mesh = (screen:cylinder 0.04 0.2), position = (screen.Point3D with x = -0.5, y = 0.1, z = 0), material = mat_wood
     cap = screen.Prop3D with mesh = (screen:capsule 0.04 0.2), position = (screen.Point3D with x = 0.5, y = 0.1, z = 0), material = mat_wood
     tor = screen.Prop3D with mesh = (screen:torus 0.12 0.03), position = (screen.Point3D with x = 0, y = 2.0, z = 0), material = mat_glass
+    bev = screen.Prop3D with name = "bevel_top", mesh = (screen:bevel 1.2 0.08 0.6 0.02), position = (screen.Point3D with x = 0, y = 1.84, z = 0), material = mat_wood
+    prof = sequence (screen.Point2D with x = 0, y = 0)
+    prof = append prof (screen.Point2D with x = 0.12, y = 0.05)
+    prof = append prof (screen.Point2D with x = 0.08, y = 0.25)
+    prof = append prof (screen.Point2D with x = 0.14, y = 0.40)
+    prof = append prof (screen.Point2D with x = 0, y = 0.42)
+    vase = screen.Prop3D with name = "lathe_vase", mesh = (screen:lathe prof 16), position = (screen.Point3D with x = 0.3, y = 1.88, z = 0), material = mat_glass
 
     ps = sequence body
     ps = append ps cyl
     ps = append ps cap
     ps = append ps tor
+    ps = append ps bev
+    ps = append ps vase
     door_grp = screen.Group3D with position = (screen.Point3D with x = 0, y = 0.9, z = 0.3), rotation = (screen.Point3D with x = 0, y = 0.4, z = 0), props = (sequence knob)
-    cab_grp = screen.Group3D with position = (screen.Point3D with x = 0, y = 0, z = 0), rotation = (screen.Point3D with x = 0, y = math.pi / 6, z = 0), props = ps, groups = (sequence door_grp)
+    cab_grp = screen.Group3D with name = "cabinet_root", position = (screen.Point3D with x = 0, y = 0, z = 0), rotation = (screen.Point3D with x = 0, y = math.pi / 6, z = 0), props = ps, groups = (sequence door_grp)
     -> screen.World3D with groups = (sequence cab_grp)
 end
 
@@ -267,6 +279,20 @@ run_export
 	if maxDepth < 3 {
 		t.Fatalf("expected nested node hierarchy depth >= 3 (cab_grp -> door_grp -> knob), got %d", maxDepth)
 	}
+	wantNames := map[string]bool{"cabinet_root": false, "cabinet_body": false, "bevel_top": false, "lathe_vase": false}
+	for _, n := range doc.Nodes {
+		if _, ok := wantNames[n.Name]; ok {
+			wantNames[n.Name] = true
+		}
+	}
+	for name, seen := range wantNames {
+		if !seen {
+			t.Fatalf("expected glTF node named %q", name)
+		}
+	}
+	if !bytes.Contains(goGLB, []byte(`"name":"bevel_top"`)) || !bytes.Contains(goGLB, []byte(`"name":"cabinet_root"`)) {
+		t.Fatal("expected named nodes/meshes in GLB JSON")
+	}
 
 	// 3. Run WASM JIT (headless) and verify byte-identical GLB
 	wasmSrc := makeSrc(wasmPath)
@@ -289,5 +315,46 @@ run_export
 	}
 	if !bytes.Equal(goGLB, wasmGLB) {
 		t.Fatalf("Go vs WASM GLB mismatch: go=%d bytes, wasm=%d bytes", len(goGLB), len(wasmGLB))
+	}
+}
+
+func assertUnitNormals(t *testing.T, norms []float32) {
+	t.Helper()
+	for i := 0; i+2 < len(norms); i += 3 {
+		l := math.Sqrt(float64(norms[i]*norms[i] + norms[i+1]*norms[i+1] + norms[i+2]*norms[i+2]))
+		if math.Abs(l-1.0) > 1e-4 {
+			t.Fatalf("non-unit normal at %d: (%v,%v,%v) len=%v", i/3, norms[i], norms[i+1], norms[i+2], l)
+		}
+	}
+}
+
+func TestBevelAndLatheMeshData(t *testing.T) {
+	bm := desktop.BuildBevelMeshData(2.0, 1.0, 0.5, 0.08)
+	if len(bm.Indices)/3 <= 12 {
+		t.Fatalf("expected bevel mesh to have > 12 triangles, got %d", len(bm.Indices)/3)
+	}
+	assertUnitNormals(t, bm.Normals)
+	for axis, half := range [3]float64{1.0, 0.5, 0.25} {
+		if math.Abs(bm.MinPos[axis]+half) > 1e-5 || math.Abs(bm.MaxPos[axis]-half) > 1e-5 {
+			t.Fatalf("bevel axis %d bounds [%v, %v], want [%v, %v]", axis, bm.MinPos[axis], bm.MaxPos[axis], -half, half)
+		}
+	}
+
+	lm := desktop.BuildLatheMeshData([]desktop.Vec2{
+		{X: 0, Y: 0},
+		{X: 0.25, Y: 0.1},
+		{X: 0.15, Y: 0.5},
+		{X: 0.30, Y: 0.8},
+		{X: 0, Y: 0.85},
+	}, 20)
+	if len(lm.Indices) == 0 {
+		t.Fatal("expected non-empty lathe mesh")
+	}
+	assertUnitNormals(t, lm.Normals)
+	if math.Abs(lm.MinPos[1]) > 1e-5 || math.Abs(lm.MaxPos[1]-0.85) > 1e-5 {
+		t.Fatalf("lathe Y bounds [%v, %v], want [0, 0.85]", lm.MinPos[1], lm.MaxPos[1])
+	}
+	if math.Abs(lm.MaxPos[0]-0.30) > 1e-3 || math.Abs(lm.MinPos[0]+0.30) > 1e-3 {
+		t.Fatalf("lathe X bounds [%v, %v], want [-0.30, 0.30]", lm.MinPos[0], lm.MaxPos[0])
 	}
 }

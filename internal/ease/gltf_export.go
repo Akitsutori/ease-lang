@@ -18,6 +18,7 @@ type glbTexture struct {
 }
 
 type glbGroup struct {
+	Name   string
 	Pos    desktop.Vec3
 	Rot    desktop.Vec3
 	Scale  desktop.Vec3
@@ -115,33 +116,6 @@ func appendGLTFVert(m *gltfMeshData, px, py, pz, nx, ny, nz, u, v float32) {
 	m.Positions = append(m.Positions, px, py, pz)
 	m.Normals = append(m.Normals, nx, ny, nz)
 	m.UVs = append(m.UVs, u, v)
-}
-
-func buildGLTFBoxMesh(sx, sy, sz float64) gltfMeshData {
-	hx, hy, hz := float32(sx*0.5), float32(sy*0.5), float32(sz*0.5)
-	var m gltfMeshData
-	type face struct {
-		n     [3]float32
-		verts [4][3]float32
-	}
-	faces := []face{
-		{[3]float32{0, 0, 1}, [4][3]float32{{-hx, -hy, hz}, {hx, -hy, hz}, {hx, hy, hz}, {-hx, hy, hz}}},
-		{[3]float32{0, 0, -1}, [4][3]float32{{hx, -hy, -hz}, {-hx, -hy, -hz}, {-hx, hy, -hz}, {hx, hy, -hz}}},
-		{[3]float32{1, 0, 0}, [4][3]float32{{hx, -hy, hz}, {hx, -hy, -hz}, {hx, hy, -hz}, {hx, hy, hz}}},
-		{[3]float32{-1, 0, 0}, [4][3]float32{{-hx, -hy, -hz}, {-hx, -hy, hz}, {-hx, hy, hz}, {-hx, hy, -hz}}},
-		{[3]float32{0, 1, 0}, [4][3]float32{{-hx, hy, hz}, {hx, hy, hz}, {hx, hy, -hz}, {-hx, hy, -hz}}},
-		{[3]float32{0, -1, 0}, [4][3]float32{{-hx, -hy, -hz}, {hx, -hy, -hz}, {hx, -hy, hz}, {-hx, -hy, hz}}},
-	}
-	uvs := [4][2]float32{{0, 0}, {1, 0}, {1, 1}, {0, 1}}
-	for _, f := range faces {
-		base := uint32(len(m.Positions) / 3)
-		for i := range 4 {
-			appendGLTFVert(&m, f.verts[i][0], f.verts[i][1], f.verts[i][2], f.n[0], f.n[1], f.n[2], uvs[i][0], uvs[i][1])
-		}
-		m.Indices = append(m.Indices, base, base+1, base+2, base, base+2, base+3)
-	}
-	m.MinPos, m.MaxPos = computeMeshBounds(m.Positions)
-	return m
 }
 
 func buildGLTFSphereMesh(r float64) gltfMeshData {
@@ -278,18 +252,26 @@ func buildGLTFTorusMesh(majR, minR float64) gltfMeshData {
 	return m
 }
 
-func buildGLTFMeshForProp(p desktop.Prop3D) gltfMeshData {
+func buildGLTFMeshForProp(p desktop.Prop3D) desktop.MeshData3D {
 	switch p.MeshKind {
 	case desktop.WorldPrimSphere:
-		return buildGLTFSphereMesh(math.Max(0.001, p.MeshSize.X))
+		m := buildGLTFSphereMesh(math.Max(0.001, p.MeshSize.X))
+		return desktop.MeshData3D{Positions: m.Positions, Normals: m.Normals, UVs: m.UVs, Indices: m.Indices, MinPos: m.MinPos, MaxPos: m.MaxPos}
 	case desktop.WorldPrimCylinder:
-		return buildGLTFCylinderMesh(math.Max(0.001, p.MeshSize.X), math.Max(0.001, p.MeshSize.Y))
+		m := buildGLTFCylinderMesh(math.Max(0.001, p.MeshSize.X), math.Max(0.001, p.MeshSize.Y))
+		return desktop.MeshData3D{Positions: m.Positions, Normals: m.Normals, UVs: m.UVs, Indices: m.Indices, MinPos: m.MinPos, MaxPos: m.MaxPos}
 	case desktop.WorldPrimCapsule:
-		return buildGLTFCapsuleMesh(math.Max(0.001, p.MeshSize.X), math.Max(0.001, p.MeshSize.Y))
+		m := buildGLTFCapsuleMesh(math.Max(0.001, p.MeshSize.X), math.Max(0.001, p.MeshSize.Y))
+		return desktop.MeshData3D{Positions: m.Positions, Normals: m.Normals, UVs: m.UVs, Indices: m.Indices, MinPos: m.MinPos, MaxPos: m.MaxPos}
 	case desktop.WorldPrimTorus:
-		return buildGLTFTorusMesh(math.Max(0.001, p.MeshSize.X), math.Max(0.001, p.MeshSize.Y))
+		m := buildGLTFTorusMesh(math.Max(0.001, p.MeshSize.X), math.Max(0.001, p.MeshSize.Y))
+		return desktop.MeshData3D{Positions: m.Positions, Normals: m.Normals, UVs: m.UVs, Indices: m.Indices, MinPos: m.MinPos, MaxPos: m.MaxPos}
+	case desktop.WorldPrimBevel:
+		return desktop.BuildBevelMeshData(p.MeshSize.X, p.MeshSize.Y, p.MeshSize.Z, p.MeshRadius)
+	case desktop.WorldPrimLathe:
+		return desktop.BuildLatheMeshData(p.MeshProfile, p.MeshSegments)
 	default:
-		return buildGLTFBoxMesh(math.Max(0.001, p.MeshSize.X), math.Max(0.001, p.MeshSize.Y), math.Max(0.001, p.MeshSize.Z))
+		return desktop.BuildBoxMeshData(p.MeshSize.X, p.MeshSize.Y, p.MeshSize.Z)
 	}
 }
 
@@ -467,7 +449,7 @@ func (e *glbEncoder) addMesh(p desktop.Prop3D, matIdx int) int {
 	})
 
 	meshIdx := len(e.doc.Meshes)
-	e.doc.Meshes = append(e.doc.Meshes, map[string]any{
+	meshObj := map[string]any{
 		"primitives": []map[string]any{
 			{
 				"attributes": map[string]int{
@@ -479,7 +461,11 @@ func (e *glbEncoder) addMesh(p desktop.Prop3D, matIdx int) int {
 				"material": matIdx,
 			},
 		},
-	})
+	}
+	if p.Name != "" {
+		meshObj["name"] = p.Name
+	}
+	e.doc.Meshes = append(e.doc.Meshes, meshObj)
 	return meshIdx
 }
 
@@ -493,6 +479,14 @@ func normalizeVec3F32(v desktop.Vec3) desktop.Vec3 {
 
 func normalizeProp3DF32(p desktop.Prop3D) desktop.Prop3D {
 	p.MeshSize = normalizeVec3F32(p.MeshSize)
+	p.MeshRadius = float64(float32(p.MeshRadius))
+	if len(p.MeshProfile) > 0 {
+		prof := make([]desktop.Vec2, len(p.MeshProfile))
+		for i, pt := range p.MeshProfile {
+			prof[i] = desktop.Vec2{X: float64(float32(pt.X)), Y: float64(float32(pt.Y))}
+		}
+		p.MeshProfile = prof
+	}
 	p.Pos = normalizeVec3F32(p.Pos)
 	p.Rot = normalizeVec3F32(p.Rot)
 	p.Scale = normalizeVec3F32(p.Scale)
@@ -513,6 +507,9 @@ func (e *glbEncoder) addPropNode(p desktop.Prop3D) int {
 		"translation": []float64{p.Pos.X, p.Pos.Y, p.Pos.Z},
 		"rotation":    []float64{q[0], q[1], q[2], q[3]},
 		"scale":       []float64{p.Scale.X, p.Scale.Y, p.Scale.Z},
+	}
+	if p.Name != "" {
+		node["name"] = p.Name
 	}
 	idx := len(e.doc.Nodes)
 	e.doc.Nodes = append(e.doc.Nodes, node)
@@ -535,6 +532,9 @@ func (e *glbEncoder) addGroupNode(g glbGroup) int {
 		"translation": []float64{g.Pos.X, g.Pos.Y, g.Pos.Z},
 		"rotation":    []float64{q[0], q[1], q[2], q[3]},
 		"scale":       []float64{g.Scale.X, g.Scale.Y, g.Scale.Z},
+	}
+	if g.Name != "" {
+		node["name"] = g.Name
 	}
 	if len(children) > 0 {
 		node["children"] = children

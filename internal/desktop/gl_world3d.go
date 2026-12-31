@@ -9,6 +9,8 @@ const (
 	WorldPrimCylinder uint8 = 3
 	WorldPrimCapsule  uint8 = 4
 	WorldPrimTorus    uint8 = 5
+	WorldPrimBevel    uint8 = 6
+	WorldPrimLathe    uint8 = 7
 )
 
 const (
