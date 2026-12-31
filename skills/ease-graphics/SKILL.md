@@ -101,6 +101,11 @@ Build recognizable 3D objects from 2–3 `Prop3D` primitives derived from one do
 
 * **Procedural GPU Textures (`32×32` to `128×128`):** Build a `grid w h of screen.Color` (`r`/`g`/`b` = `Channel with 0`, `a` = `Channel with 255` default) instead of manual `r * 65536 + g * 256 + b` bit-packing, and upload **once** before the loop via `tex = screen:texture win my_grid`. Keep procedural GPU textures in the `32×32–128×128` range; for larger artwork, load PNG/JPEG files.
 * **Procedural Texture Masks (`math:pnoise` + `screen:exportPng`):** Use `math:pnoise x y px py` for seamlessly tileable 2D value noise (`[0, 1]`, periods `px`, `py`) when generating rust, water, scratch, or roughness maps. Export headless via `screen:exportPng pixels path` — `grid of number` writes an 8-bit grayscale PNG (`0..255`), and `grid of screen.Color` writes an RGBA PNG (up to `4096×4096`).
+* **Photorealistic PBR Maps (`roughness_map`, `metalness_map`, `normal_map`, `screen:normals`):**
+  * Generate a seamless height/mask grid (`grid of number`, e.g. `64×64` or `128×128`) using `math:pnoise` inside `swarm over` for parallel speed.
+  * Convert heights directly to a tangent-space normal map via `norm_tex = screen:texture win (screen:normals heights 2.5)` -> `normal_map = norm_tex`.
+  * Upload grayscale `roughness_map` and `metalness_map` as `grid of screen.Color` (`screen.Color with r = v, g = v, b = v`) via `screen:texture` — never pass raw `0..255` `grid of number` directly to `screen:texture` (which expects packed RGB).
+  * `screen:exportGlb` automatically packs `roughness_map` (G) and `metalness_map` (B) into glTF 2.0's `metallicRoughnessTexture` and embeds `normal_map` as `normalTexture`; note that `pattern = "noise"` / `"grid"` are live-shader-only and are not exported to `.glb`.
 * **PNG/JPEG File Textures:** Load via `bytes = system:load path as bytes` and upload via `tex = screen:texture win bytes`. Never hardcode disk paths inside `test` blocks — use `import testing` + `testing:memfs`.
 * **2D Backgrounds & Animated Sprite Sheets (`screen.Sprite`):**
   ```ease
