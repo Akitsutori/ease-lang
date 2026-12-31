@@ -419,7 +419,7 @@ func jitReadPackedProp3D(mod api.Module, buf []byte, off int) (desktop.Prop3D, b
 }
 
 func jitReadGlbProp(mod api.Module, buf []byte, off *int) (desktop.Prop3D, bool, bool) {
-	if *off+120 > len(buf) {
+	if *off+124 > len(buf) {
 		return desktop.Prop3D{}, false, false
 	}
 	prop, keep := jitReadPackedProp3D(mod, buf, *off)
@@ -436,8 +436,9 @@ func jitReadGlbProp(mod api.Module, buf []byte, off *int) (desktop.Prop3D, bool,
 	prop.MeshRadius = jitReadF32(buf, *off+108)
 	prop.MeshSegments = int(jitReadU32(buf, *off+112))
 	profLen := int(jitReadU32(buf, *off+116))
-	*off += 120
-	if profLen < 0 || *off+profLen*8 > len(buf) {
+	holeCount := int(jitReadU32(buf, *off+120))
+	*off += 124
+	if profLen < 0 || holeCount < 0 || *off+profLen*8 > len(buf) {
 		return desktop.Prop3D{}, false, false
 	}
 	if profLen > 0 {
@@ -448,6 +449,30 @@ func jitReadGlbProp(mod api.Module, buf []byte, off *int) (desktop.Prop3D, bool,
 				Y: jitReadF32(buf, *off+4),
 			}
 			*off += 8
+		}
+	}
+	if holeCount > 0 {
+		prop.MeshHoles = make([][]desktop.Vec2, holeCount)
+		for hi := range holeCount {
+			if *off+4 > len(buf) {
+				return desktop.Prop3D{}, false, false
+			}
+			ringLen := int(jitReadU32(buf, *off))
+			*off += 4
+			if ringLen < 0 || *off+ringLen*8 > len(buf) {
+				return desktop.Prop3D{}, false, false
+			}
+			if ringLen > 0 {
+				ring := make([]desktop.Vec2, ringLen)
+				for i := range ringLen {
+					ring[i] = desktop.Vec2{
+						X: jitReadF32(buf, *off),
+						Y: jitReadF32(buf, *off+4),
+					}
+					*off += 8
+				}
+				prop.MeshHoles[hi] = ring
+			}
 		}
 	}
 	return prop, keep, true

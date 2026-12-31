@@ -565,6 +565,40 @@ func TestDesktopLiveGPUShadowAndBloom(t *testing.T) {
 	if litLathe == 0 {
 		t.Fatal("expected lit lathe pixels, found none")
 	}
+
+	// 6. Extrude (WorldPrimExtrude = 8) renders non-black pixels with zero glGetError.
+	extrudeWorld := &World3D{
+		Cam: Camera3D{Pos: Vec3{0, 0, 3.2}, FOVDeg: 60},
+		Sun: Sun3D{Dir: Vec3{0, -0.5, -0.85}, Color: RGBA{255, 255, 255, 255}, Intensity: 1.4, Shadows: 0},
+		Env: Environment3D{Sky: RGBA{0, 0, 0, 255}, Horizon: RGBA{0, 0, 0, 255}, Ambient: 0.35, Fog: 0.0, Bloom: 0.2, Exposure: 1.0, Tonemap: 1},
+		Props: []Prop3D{
+			{
+				MeshKind:    WorldPrimExtrude,
+				MeshSize:    Vec3{1, 1, 0.3},
+				MeshProfile: []Vec2{{-0.8, -0.8}, {0.8, -0.8}, {0.8, 0.8}, {-0.8, 0.8}},
+				MeshHoles:   [][]Vec2{{{-0.3, -0.3}, {0.3, -0.3}, {0.3, 0.3}, {-0.3, 0.3}}},
+				Scale:       Vec3{1, 1, 1},
+				Material:    Material3D{Color: RGBA{90, 220, 120, 255}, Roughness: 0.4, Opacity: 1.0},
+			},
+		},
+	}
+	g.Clear(RGBA{0, 0, 0, 255})
+	g.RenderWorld(extrudeWorld)
+	g.FlushAndSwap()
+	exImg, exErr := g.ReadPixelsRGBA(0, 0, 128, 128)
+	if exErr != 0 {
+		t.Fatalf("glGetError extrude render: %#x", exErr)
+	}
+	var litExtrude int
+	for i := 0; i < len(exImg); i += 4 {
+		r, gCol, b := exImg[i], exImg[i+1], exImg[i+2]
+		if gCol > 80 && gCol > r+20 && gCol > b+20 {
+			litExtrude++
+		}
+	}
+	if litExtrude == 0 {
+		t.Fatal("expected lit extrude pixels, found none")
+	}
 }
 
 func TestDesktopLiveGPUTextureAndMultiFont(t *testing.T) {

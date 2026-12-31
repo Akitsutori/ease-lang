@@ -139,6 +139,8 @@ func parseMeshKindByte(s string) uint8 {
 		return desktop.WorldPrimBevel
 	case "lathe":
 		return desktop.WorldPrimLathe
+	case "extrude":
+		return desktop.WorldPrimExtrude
 	default:
 		return 0
 	}
@@ -157,6 +159,40 @@ func parsePatternByte(s string) uint8 {
 	default:
 		return 0
 	}
+}
+
+func readWorldVec2Seq(val Value) []desktop.Vec2 {
+	seq, ok := val.(*SequenceValue)
+	if !ok || seq == nil || seq.Len() == 0 {
+		return nil
+	}
+	out := make([]desktop.Vec2, 0, seq.Len())
+	seq.ForEach(func(_ int, item Value) bool {
+		if p2, ok := item.(*RecordValue); ok && p2 != nil {
+			x, _ := p2.Fields["x"].(float64)
+			y, _ := p2.Fields["y"].(float64)
+			out = append(out, desktop.Vec2{X: x, Y: y})
+		}
+		return true
+	})
+	return out
+}
+
+func readWorldHoles(val Value) [][]desktop.Vec2 {
+	seq, ok := val.(*SequenceValue)
+	if !ok || seq == nil || seq.Len() == 0 {
+		return nil
+	}
+	out := make([][]desktop.Vec2, 0, seq.Len())
+	seq.ForEach(func(_ int, item Value) bool {
+		if ringRec, ok := item.(*RecordValue); ok && ringRec != nil {
+			if ring := readWorldVec2Seq(ringRec.Fields["points"]); len(ring) > 0 {
+				out = append(out, ring)
+			}
+		}
+		return true
+	})
+	return out
 }
 
 func readWorldVec3(rec *RecordValue, key string) desktop.Vec3 {
@@ -221,17 +257,8 @@ func readWorldProp(pr *RecordValue) (desktop.Prop3D, bool) {
 		prop.MeshSize = readWorldVec3(mr, "size")
 		prop.MeshRadius = readWorldFloat(mr, "radius", 0)
 		prop.MeshSegments = int(readWorldFloat(mr, "segments", 24))
-		if profSeq, ok := mr.Fields["profile"].(*SequenceValue); ok && profSeq != nil && profSeq.Len() > 0 {
-			prop.MeshProfile = make([]desktop.Vec2, 0, profSeq.Len())
-			profSeq.ForEach(func(_ int, item Value) bool {
-				if p2, ok := item.(*RecordValue); ok && p2 != nil {
-					x, _ := p2.Fields["x"].(float64)
-					y, _ := p2.Fields["y"].(float64)
-					prop.MeshProfile = append(prop.MeshProfile, desktop.Vec2{X: x, Y: y})
-				}
-				return true
-			})
-		}
+		prop.MeshProfile = readWorldVec2Seq(mr.Fields["profile"])
+		prop.MeshHoles = readWorldHoles(mr.Fields["holes"])
 	}
 	if mat, ok := pr.Fields["material"].(*RecordValue); ok && mat != nil {
 		if ns, ok := mat.Fields["name"].(string); ok {

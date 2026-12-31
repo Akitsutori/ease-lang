@@ -84,11 +84,12 @@ type Vec2 struct {
 // Prop3D is a single cached-primitive instance inside a World3D scene.
 type Prop3D struct {
 	Name         string
-	MeshKind     uint8 // 1=box, 2=sphere, 3=cylinder, 4=capsule, 5=torus, 6=bevel, 7=lathe
+	MeshKind     uint8 // 1=box, 2=sphere, 3=cylinder, 4=capsule, 5=torus, 6=bevel, 7=lathe, 8=extrude
 	MeshSize     Vec3
 	MeshRadius   float64
 	MeshSegments int
 	MeshProfile  []Vec2
+	MeshHoles    [][]Vec2
 	Pos          Vec3
 	Rot          Vec3
 	Scale        Vec3

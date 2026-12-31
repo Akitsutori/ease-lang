@@ -268,6 +268,8 @@ func buildGLTFMeshForProp(p desktop.Prop3D) (desktop.MeshData3D, error) {
 		return desktop.BuildBevelMeshData(p.MeshSize.X, p.MeshSize.Y, p.MeshSize.Z, p.MeshRadius), nil
 	case desktop.WorldPrimLathe:
 		return desktop.BuildLatheMeshData(p.MeshProfile, p.MeshSegments), nil
+	case desktop.WorldPrimExtrude:
+		return desktop.BuildExtrudeMeshData(p.MeshProfile, p.MeshHoles, p.MeshSize.Z), nil
 	default:
 		return desktop.MeshData3D{}, fmt.Errorf("unsupported Mesh3D kind %d in glTF export", p.MeshKind)
 	}
@@ -490,6 +492,17 @@ func normalizeProp3DF32(p desktop.Prop3D) desktop.Prop3D {
 			prof[i] = desktop.Vec2{X: float64(float32(pt.X)), Y: float64(float32(pt.Y))}
 		}
 		p.MeshProfile = prof
+	}
+	if len(p.MeshHoles) > 0 {
+		holes := make([][]desktop.Vec2, len(p.MeshHoles))
+		for hi, h := range p.MeshHoles {
+			ring := make([]desktop.Vec2, len(h))
+			for i, pt := range h {
+				ring[i] = desktop.Vec2{X: float64(float32(pt.X)), Y: float64(float32(pt.Y))}
+			}
+			holes[hi] = ring
+		}
+		p.MeshHoles = holes
 	}
 	p.Pos = normalizeVec3F32(p.Pos)
 	p.Rot = normalizeVec3F32(p.Rot)

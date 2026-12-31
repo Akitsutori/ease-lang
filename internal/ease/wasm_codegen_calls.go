@@ -203,7 +203,7 @@ func (wc *wasmCompiler) emitScreenModuleCall(c *wasmCodeBuf, ex *CallExpr) (bool
 		return true, nil
 	case "aim", "project":
 		return true, wc.emitScreenCameraCall(c, ex)
-	case "box", "sphere", "cylinder", "capsule", "torus", "bevel", "lathe":
+	case "box", "sphere", "cylinder", "capsule", "torus", "bevel", "lathe", "extrude":
 		wc.emitScreenPrimitiveCall(c, ex)
 		return true, nil
 	}

@@ -437,12 +437,13 @@ type hostPropEntry struct {
 	radius  float64
 	segs    int
 	profile []desktop.Vec2
+	holes   [][]desktop.Vec2
 	blend   byte
 	opacity float32
 }
 
 func readHostPropEntry(buf []byte, off *int) (hostPropEntry, bool) {
-	if *off+120 > len(buf) {
+	if *off+124 > len(buf) {
 		return hostPropEntry{}, false
 	}
 	p := hostPropEntry{
@@ -458,8 +459,9 @@ func readHostPropEntry(buf []byte, off *int) (hostPropEntry, bool) {
 		segs:    int(readU32LE(buf, *off+112)),
 	}
 	profLen := int(readU32LE(buf, *off+116))
-	*off += 120
-	if profLen < 0 || *off+profLen*8 > len(buf) {
+	holeCount := int(readU32LE(buf, *off+120))
+	*off += 124
+	if profLen < 0 || holeCount < 0 || *off+profLen*8 > len(buf) {
 		return hostPropEntry{}, false
 	}
 	if profLen > 0 {
@@ -467,6 +469,27 @@ func readHostPropEntry(buf []byte, off *int) (hostPropEntry, bool) {
 		for i := range profLen {
 			p.profile[i] = desktop.Vec2{X: readF32LE(buf, *off), Y: readF32LE(buf, *off+4)}
 			*off += 8
+		}
+	}
+	if holeCount > 0 {
+		p.holes = make([][]desktop.Vec2, holeCount)
+		for hi := range holeCount {
+			if *off+4 > len(buf) {
+				return hostPropEntry{}, false
+			}
+			ringLen := int(readU32LE(buf, *off))
+			*off += 4
+			if ringLen < 0 || *off+ringLen*8 > len(buf) {
+				return hostPropEntry{}, false
+			}
+			if ringLen > 0 {
+				ring := make([]desktop.Vec2, ringLen)
+				for i := range ringLen {
+					ring[i] = desktop.Vec2{X: readF32LE(buf, *off), Y: readF32LE(buf, *off+4)}
+					*off += 8
+				}
+				p.holes[hi] = ring
+			}
 		}
 	}
 	return p, true
@@ -523,12 +546,15 @@ func (g *glRenderer) uploadHostVerts(verts []float32) hostPrimMesh {
 }
 
 func (g *glRenderer) resolveHostPropMesh(p hostPropEntry) (hostPrimMesh, desktop.Vec3) {
-	if p.kind == desktop.WorldPrimBevel || p.kind == desktop.WorldPrimLathe {
+	if p.kind == desktop.WorldPrimBevel || p.kind == desktop.WorldPrimLathe || p.kind == desktop.WorldPrimExtrude {
 		var key string
-		if p.kind == desktop.WorldPrimBevel {
+		switch p.kind {
+		case desktop.WorldPrimBevel:
 			key = fmt.Sprintf("bevel:%.4f:%.4f:%.4f:%.4f", p.size.X, p.size.Y, p.size.Z, p.radius)
-		} else {
+		case desktop.WorldPrimLathe:
 			key = fmt.Sprintf("lathe:%d:%v", p.segs, p.profile)
+		default:
+			key = fmt.Sprintf("extrude:%.4f:%v:%v", p.size.Z, p.profile, p.holes)
 		}
 		if g.dynPrims == nil {
 			g.dynPrims = make(map[string]hostPrimMesh)
@@ -537,10 +563,13 @@ func (g *glRenderer) resolveHostPropMesh(p hostPropEntry) (hostPrimMesh, desktop
 			return pm, p.scale
 		}
 		var md desktop.MeshData3D
-		if p.kind == desktop.WorldPrimBevel {
+		switch p.kind {
+		case desktop.WorldPrimBevel:
 			md = desktop.BuildBevelMeshData(p.size.X, p.size.Y, p.size.Z, p.radius)
-		} else {
+		case desktop.WorldPrimLathe:
 			md = desktop.BuildLatheMeshData(p.profile, p.segs)
+		default:
+			md = desktop.BuildExtrudeMeshData(p.profile, p.holes, p.size.Z)
 		}
 		pm := g.uploadHostVerts(desktop.InterleavedPNU(md))
 		g.dynPrims[key] = pm

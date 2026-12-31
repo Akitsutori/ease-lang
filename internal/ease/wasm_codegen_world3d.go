@@ -13,6 +13,7 @@ func (wc *wasmCompiler) emitScreenPrimitiveCall(c *wasmCodeBuf, ex *CallExpr) {
 	radL := wc.allocLocal(wasmF64)
 	segL := wc.allocLocal(wasmF64)
 	profL := wc.allocLocal(wasmI32)
+	holesL := wc.allocLocal(wasmI32)
 	c.f64Const(24)
 	c.localSet(segL)
 	switch ex.Callee {
@@ -66,6 +67,18 @@ func (wc *wasmCompiler) emitScreenPrimitiveCall(c *wasmCodeBuf, ex *CallExpr) {
 			_ = wc.emitExpr(c, ex.Args[1], wasmTypeInfo{kind: wkNum})
 			c.localSet(segL)
 		}
+	case "extrude":
+		if len(ex.Args) >= 3 {
+			_ = wc.emitExpr(c, ex.Args[0], wasmTypeInfo{kind: wkList, name: "screen.Point2D", elemKind: wkRec})
+			c.localSet(profL)
+			_ = wc.emitExpr(c, ex.Args[1], wasmTypeInfo{kind: wkList, name: "screen.Ring2D", elemKind: wkRec})
+			c.localSet(holesL)
+			c.f64Const(1)
+			c.localTee(sx)
+			c.localSet(sy)
+			_ = wc.emitExpr(c, ex.Args[2], wasmTypeInfo{kind: wkNum})
+			c.localSet(sz)
+		}
 	}
 	ptPtr := wc.allocLocal(wasmI32)
 	c.i32Const(int32(ptLay.size))
@@ -108,6 +121,11 @@ func (wc *wasmCompiler) emitScreenPrimitiveCall(c *wasmCodeBuf, ex *CallExpr) {
 		c.localGet(meshPtr)
 		c.localGet(profL)
 		c.memOp(opI32Store, 2, profF.offset)
+	}
+	if holesF, ok := meshLay.byName["holes"]; ok {
+		c.localGet(meshPtr)
+		c.localGet(holesL)
+		c.memOp(opI32Store, 2, holesF.offset)
 	}
 	c.localGet(meshPtr)
 }
@@ -321,7 +339,7 @@ func (wc *wasmCompiler) emitStoreMeshKindU8(c *wasmCodeBuf, dstBuf, dstOff, mesh
 		name string
 		code int32
 	}{
-		{"box", 1}, {"sphere", 2}, {"cylinder", 3}, {"capsule", 4}, {"torus", 5}, {"bevel", 6}, {"lathe", 7},
+		{"box", 1}, {"sphere", 2}, {"cylinder", 3}, {"capsule", 4}, {"torus", 5}, {"bevel", 6}, {"lathe", 7}, {"extrude", 8},
 	}
 	c.localGet(dstBuf)
 	for _, cs := range cases {

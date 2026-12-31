@@ -167,7 +167,7 @@ function extractFn(name) {
 }
 const fns = ["rotEulerJS", "eulerToMat3JS", "composeEulerJS", "composeXformJS", "readPropEntryJS", "decodeGroupsJS", "decodeRenderWorld"].map(extractFn).join("\n");
 const { decodeRenderWorld } = new Function(fns + "\nreturn { decodeRenderWorld };")();
-const buf = new ArrayBuffer(104 + 120 + 24);
+const buf = new ArrayBuffer(104 + 124 + 24);
 const dv = new DataView(buf);
 const strs = { 1: "#fff7ed", 2: "#090d1f", 3: "#1e1b4b", 4: "#22d3ee", 5: "#000000", 6: "#f472b6" };
 const readStr = (p, l) => strs[p] || "";
@@ -198,10 +198,10 @@ dv.setFloat32(180, 1.2, true); dv.setFloat32(184, 0.9, true);
 dv.setUint8(188, 4); // edge
 dv.setUint8(189, 1); // blend = add
 dv.setUint32(192, 7, true);
-// Light @224
-dv.setFloat32(224, -6, true); dv.setFloat32(228, 4, true); dv.setFloat32(232, 6, true);
-dv.setFloat32(236, 4.0, true);
-dv.setUint32(240, 6, true); dv.setUint32(244, 7, true);
+// Light @228
+dv.setFloat32(228, -6, true); dv.setFloat32(232, 4, true); dv.setFloat32(236, 6, true);
+dv.setFloat32(240, 4.0, true);
+dv.setUint32(244, 6, true); dv.setUint32(248, 7, true);
 
 const w = decodeRenderWorld(dv, readStr);
 if (!w || w.props.length !== 1 || w.lights.length !== 1) throw new Error("bad counts");

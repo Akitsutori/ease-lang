@@ -7,22 +7,23 @@ func (wc *wasmCompiler) emitGlbExportHelpers() {
 	matLay := wc.records["screen.Material3D"]
 	ptLay := wc.records["screen.Point3D"]
 	pt2Lay := wc.records["screen.Point2D"]
-	if grpLay == nil || propLay == nil || meshLay == nil || matLay == nil || ptLay == nil || pt2Lay == nil {
+	ringLay := wc.records["screen.Ring2D"]
+	if grpLay == nil || propLay == nil || meshLay == nil || matLay == nil || ptLay == nil || pt2Lay == nil || ringLay == nil {
 		wc.mod.setFuncBody(wc.rt.fnMeasureGlbProps, nil, []byte{opI32Const, 0})
 		wc.mod.setFuncBody(wc.rt.fnMeasureGlbGroups, nil, []byte{opI32Const, 0})
 		wc.mod.setFuncBody(wc.rt.fnEmitGlbProps, nil, nil)
 		wc.mod.setFuncBody(wc.rt.fnEmitGlbGroups, nil, nil)
 		return
 	}
-	wc.emitMeasureGlbPropsBody(propLay, meshLay)
+	wc.emitMeasureGlbPropsBody(propLay, meshLay, ringLay)
 	wc.emitMeasureGlbGroupsBody(grpLay)
-	wc.emitGlbPropsBody(propLay, meshLay, matLay, ptLay, pt2Lay)
+	wc.emitGlbPropsBody(propLay, meshLay, matLay, ptLay, pt2Lay, ringLay)
 	wc.emitGlbGroupsBody(grpLay, ptLay)
 }
 
-func (wc *wasmCompiler) emitMeasureGlbPropsBody(propLay, meshLay *wasmRecordLayout) {
+func (wc *wasmCompiler) emitMeasureGlbPropsBody(propLay, meshLay, ringLay *wasmRecordLayout) {
 	// params: 0=propsList(i32) -> i32 byte size
-	// locals: 1=n, 2=i, 3=data, 4=item, 5=meshPtr, 6=profList, 7=total
+	// locals: 1=n, 2=i, 3=data, 4=item, 5=meshPtr, 6=profList, 7=total, 8=holesList, 9=hc, 10=hi, 11=hData, 12=ringPtr, 13=ptsList
 	var c wasmCodeBuf
 	c.i32Const(0)
 	c.localSet(7)
@@ -44,7 +45,7 @@ func (wc *wasmCompiler) emitMeasureGlbPropsBody(propLay, meshLay *wasmRecordLayo
 	c.brIf()
 
 	c.localGet(7)
-	c.i32Const(120)
+	c.i32Const(124)
 	c.op(opI32Add)
 	c.localSet(7)
 
@@ -74,6 +75,59 @@ func (wc *wasmCompiler) emitMeasureGlbPropsBody(propLay, meshLay *wasmRecordLayo
 		c.localSet(7)
 		c.op(opEnd)
 	}
+	if holesField, ok := meshLay.byName["holes"]; ok {
+		c.localGet(5)
+		c.memOp(opI32Load, 2, holesField.offset)
+		c.localTee(8)
+		c.ifOp(wasmBlockVoid)
+		c.localGet(8)
+		c.memOp(opI32Load, 2, 0)
+		c.localSet(11)
+		c.localGet(8)
+		c.memOp(opI32Load, 2, 4)
+		c.localSet(9)
+		c.i32Const(0)
+		c.localSet(10)
+		c.block()
+		c.loop()
+		c.localGet(10)
+		c.localGet(9)
+		c.op(opI32GeS)
+		c.brIf()
+		c.localGet(7)
+		c.i32Const(4)
+		c.op(opI32Add)
+		c.localSet(7)
+		c.localGet(11)
+		c.localGet(10)
+		c.i32Const(8)
+		c.op(opI32Mul)
+		c.op(opI32Add)
+		c.memOp(opI32Load, 2, 0)
+		c.localTee(12)
+		c.ifOp(wasmBlockVoid)
+		c.localGet(12)
+		c.memOp(opI32Load, 2, ringLay.byName["points"].offset)
+		c.localTee(13)
+		c.ifOp(wasmBlockVoid)
+		c.localGet(7)
+		c.localGet(13)
+		c.memOp(opI32Load, 2, 4)
+		c.i32Const(8)
+		c.op(opI32Mul)
+		c.op(opI32Add)
+		c.localSet(7)
+		c.op(opEnd)
+		c.op(opEnd)
+		c.localGet(10)
+		c.i32Const(1)
+		c.op(opI32Add)
+		c.localSet(10)
+		c.br(0)
+		c.op(opEnd)
+		c.op(opEnd)
+		c.op(opEnd)
+	}
 	c.op(opEnd)
 	c.op(opEnd)
 
@@ -86,7 +140,7 @@ func (wc *wasmCompiler) emitMeasureGlbPropsBody(propLay, meshLay *wasmRecordLayo
 	c.op(opEnd)
 	c.op(opEnd)
 	c.localGet(7)
-	wc.mod.setFuncBody(wc.rt.fnMeasureGlbProps, []byte{wasmI32, wasmI32, wasmI32, wasmI32, wasmI32, wasmI32, wasmI32}, c.b)
+	wc.mod.setFuncBody(wc.rt.fnMeasureGlbProps, []byte{wasmI32, wasmI32, wasmI32, wasmI32, wasmI32, wasmI32, wasmI32, wasmI32, wasmI32, wasmI32, wasmI32, wasmI32, wasmI32}, c.b)
 }
 
 func (wc *wasmCompiler) emitMeasureGlbGroupsBody(grpLay *wasmRecordLayout) {
@@ -163,7 +217,45 @@ func (wc *wasmCompiler) emitMeasureGlbGroupsBody(grpLay *wasmRecordLayout) {
 
 type glbPropPackLocals struct {
 	pos, item, matPtr, meshPtr, profList, profLen, j, profData, pt2Ptr uint32
-	propLay, matLay, meshLay, pt2Lay                                   *wasmRecordLayout
+	propLay, matLay, meshLay, pt2Lay, ringLay                          *wasmRecordLayout
+}
+
+func emitPackPoint2DList(c *wasmCodeBuf, posL, listL, lenL, jL, dataL, pt2PtrL uint32, pt2Lay *wasmRecordLayout) {
+	c.localGet(lenL)
+	c.i32Const(0)
+	c.op(opI32GtS)
+	c.ifOp(wasmBlockVoid)
+	c.localGet(listL)
+	c.memOp(opI32Load, 2, 0)
+	c.localSet(dataL)
+	c.i32Const(0)
+	c.localSet(jL)
+	c.block()
+	c.loop()
+	c.localGet(jL)
+	c.localGet(lenL)
+	c.op(opI32GeS)
+	c.brIf()
+
+	c.localGet(dataL)
+	c.localGet(jL)
+	c.i32Const(8)
+	c.op(opI32Mul)
+	c.op(opI32Add)
+	c.memOp(opI32Load, 2, 0)
+	c.localSet(pt2PtrL)
+	emitStoreRecF64AsF32(c, posL, 0, pt2PtrL, pt2Lay.byName["x"].offset)
+	emitStoreRecF64AsF32(c, posL, 4, pt2PtrL, pt2Lay.byName["y"].offset)
+	emitAdvancePos(c, posL, 8)
+
+	c.localGet(jL)
+	c.i32Const(1)
+	c.op(opI32Add)
+	c.localSet(jL)
+	c.br(0)
+	c.op(opEnd)
+	c.op(opEnd)
+	c.op(opEnd)
 }
 
 func emitPackGlbPropExtra(c *wasmCodeBuf, p glbPropPackLocals) {
@@ -230,46 +322,122 @@ func emitPackGlbPropExtra(c *wasmCodeBuf, p glbPropPackLocals) {
 	c.localGet(profLenL)
 	c.memOp(opI32Store, 2, 116)
 
-	emitAdvancePos(c, posL, 120)
-
-	c.localGet(profLenL)
+	// holeCount (i32) @120 (use pt2PtrL temporarily)
 	c.i32Const(0)
-	c.op(opI32GtS)
-	c.ifOp(wasmBlockVoid)
-	c.localGet(profListL)
-	c.memOp(opI32Load, 2, 0)
-	c.localSet(profDataL)
-	c.i32Const(0)
-	c.localSet(jL)
-	c.block()
-	c.loop()
-	c.localGet(jL)
-	c.localGet(profLenL)
-	c.op(opI32GeS)
-	c.brIf()
-
-	c.localGet(profDataL)
-	c.localGet(jL)
-	c.i32Const(8)
-	c.op(opI32Mul)
-	c.op(opI32Add)
-	c.memOp(opI32Load, 2, 0)
 	c.localSet(pt2PtrL)
-	emitStoreRecF64AsF32(c, posL, 0, pt2PtrL, pt2Lay.byName["x"].offset)
-	emitStoreRecF64AsF32(c, posL, 4, pt2PtrL, pt2Lay.byName["y"].offset)
-	emitAdvancePos(c, posL, 8)
+	if holesF, ok := meshLay.byName["holes"]; ok {
+		c.localGet(meshPtrL)
+		c.memOp(opI32Load, 2, holesF.offset)
+		c.localTee(profDataL)
+		c.ifOp(wasmBlockVoid)
+		c.localGet(profDataL)
+		c.memOp(opI32Load, 2, 4)
+		c.localSet(pt2PtrL)
+		c.op(opEnd)
+	}
+	c.localGet(posL)
+	c.localGet(pt2PtrL)
+	c.memOp(opI32Store, 2, 120)
 
-	c.localGet(jL)
-	c.i32Const(1)
-	c.op(opI32Add)
-	c.localSet(jL)
-	c.br(0)
-	c.op(opEnd)
-	c.op(opEnd)
-	c.op(opEnd)
+	emitAdvancePos(c, posL, 124)
+
+	emitPackPoint2DList(c, posL, profListL, profLenL, jL, profDataL, pt2PtrL, pt2Lay)
+
+	if holesF, ok := meshLay.byName["holes"]; ok {
+		c.localGet(meshPtrL)
+		c.memOp(opI32Load, 2, holesF.offset)
+		c.localTee(profListL)
+		c.ifOp(wasmBlockVoid)
+		c.localGet(profListL)
+		c.memOp(opI32Load, 2, 4)
+		c.localSet(profLenL) // holeCount
+		c.localGet(profListL)
+		c.memOp(opI32Load, 2, 0)
+		c.localSet(profListL) // holes data ptr
+		c.i32Const(0)
+		c.localSet(jL) // hi
+		c.block()
+		c.loop()
+		c.localGet(jL)
+		c.localGet(profLenL)
+		c.op(opI32GeS)
+		c.brIf()
+
+		// ringLen = 0
+		c.i32Const(0)
+		c.localSet(pt2PtrL)
+		c.localGet(profListL)
+		c.localGet(jL)
+		c.i32Const(8)
+		c.op(opI32Mul)
+		c.op(opI32Add)
+		c.memOp(opI32Load, 2, 0)
+		c.localTee(profDataL) // ringPtr
+		c.ifOp(wasmBlockVoid)
+		c.localGet(profDataL)
+		c.memOp(opI32Load, 2, p.ringLay.byName["points"].offset)
+		c.localTee(profDataL) // ptsList
+		c.ifOp(wasmBlockVoid)
+		c.localGet(profDataL)
+		c.memOp(opI32Load, 2, 4)
+		c.localSet(pt2PtrL) // ptsLen
+		c.op(opEnd)
+		c.op(opEnd)
+
+		c.localGet(posL)
+		c.localGet(pt2PtrL)
+		c.memOp(opI32Store, 2, 0)
+		emitAdvancePos(c, posL, 4)
+
+		c.localGet(pt2PtrL)
+		c.i32Const(0)
+		c.op(opI32GtS)
+		c.ifOp(wasmBlockVoid)
+		// Save outer loop vars in matPtrL / itemL? No, matPtrL is unused after this!
+		// Use matPtrL as inner index k, itemL is unused after this? Wait: itemL is used next outer iteration, which overwrites itemL at top of loop!
+		// And profDataL has ptsList, pt2PtrL has ptsLen. We need data ptr and pt2Ptr: use matPtrL as k, meshPtrL as ptsData!
+		c.localGet(profDataL)
+		c.memOp(opI32Load, 2, 0)
+		c.localSet(meshPtrL) // ptsData
+		c.i32Const(0)
+		c.localSet(matPtrL) // k
+		c.block()
+		c.loop()
+		c.localGet(matPtrL)
+		c.localGet(pt2PtrL)
+		c.op(opI32GeS)
+		c.brIf()
+		c.localGet(meshPtrL)
+		c.localGet(matPtrL)
+		c.i32Const(8)
+		c.op(opI32Mul)
+		c.op(opI32Add)
+		c.memOp(opI32Load, 2, 0)
+		c.localSet(profDataL) // pt2Ptr
+		emitStoreRecF64AsF32(c, posL, 0, profDataL, pt2Lay.byName["x"].offset)
+		emitStoreRecF64AsF32(c, posL, 4, profDataL, pt2Lay.byName["y"].offset)
+		emitAdvancePos(c, posL, 8)
+		c.localGet(matPtrL)
+		c.i32Const(1)
+		c.op(opI32Add)
+		c.localSet(matPtrL)
+		c.br(0)
+		c.op(opEnd)
+		c.op(opEnd)
+		c.op(opEnd)
+
+		c.localGet(jL)
+		c.i32Const(1)
+		c.op(opI32Add)
+		c.localSet(jL)
+		c.br(0)
+		c.op(opEnd)
+		c.op(opEnd)
+		c.op(opEnd)
+	}
 }
 
-func (wc *wasmCompiler) emitGlbPropsBody(propLay, meshLay, matLay, ptLay, pt2Lay *wasmRecordLayout) {
+func (wc *wasmCompiler) emitGlbPropsBody(propLay, meshLay, matLay, ptLay, pt2Lay, ringLay *wasmRecordLayout) {
 	// params: 0=propsList(i32), 1=cursorPtr(i32)
 	// locals: 2=n, 3=i, 4=data, 5=item, 6=pos, 7=subPtr, 8=meshPtr, 9=profList, 10=profLen, 11=ptPtr, 12=j, 13=profData, 14=pt2Ptr
 	var c wasmCodeBuf
@@ -344,7 +512,7 @@ func (wc *wasmCompiler) emitGlbPropsBody(propLay, meshLay, matLay, ptLay, pt2Lay
 
 	emitPackGlbPropExtra(&c, glbPropPackLocals{
 		pos: 6, item: 5, matPtr: 7, meshPtr: 8, profList: 9, profLen: 10, j: 12, profData: 13, pt2Ptr: 14,
-		propLay: propLay, matLay: matLay, meshLay: meshLay, pt2Lay: pt2Lay,
+		propLay: propLay, matLay: matLay, meshLay: meshLay, pt2Lay: pt2Lay, ringLay: ringLay,
 	})
 
 	c.localGet(3)

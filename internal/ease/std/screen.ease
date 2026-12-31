@@ -150,12 +150,18 @@ def Light3D
     intensity = 1
 end
 
+# Closed 2D polygon ring used for cutouts/holes in `screen:extrude`.
+def Ring2D
+    points = sequence of Point2D
+end
+
 def Mesh3D
     kind     = "custom"
     size     = Point3D
     radius   = 0
     segments = 24
     profile  = sequence of Point2D
+    holes    = sequence of Ring2D
 end
 
 def Material3D
@@ -299,6 +305,11 @@ end
 # Returns a revolved 3D mesh by rotating a 2D `profile` (`Point2D`: `x >= 0` radius, `y` height) around `+Y` with `segments` radial steps.
 to lathe profile segments returns Mesh3D
     -> Mesh3D with kind = "lathe", segments = segments, profile = profile
+end
+
+# Extrudes a closed 2D `outline` (`sequence of Point2D`, >= 3 points) with optional `holes` (`sequence of Ring2D`) along Z by `depth` (centered at `z = 0`, `[-depth/2 .. +depth/2]`).
+to extrude outline holes depth returns Mesh3D
+    -> Mesh3D with kind = "extrude", size = (Point3D with x = 1, y = 1, z = depth), profile = outline, holes = holes
 end
 
 # Renders a declarative World3D scene using cached GPU primitives and PBR-lite materials.

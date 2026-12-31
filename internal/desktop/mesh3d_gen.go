@@ -1,6 +1,9 @@
 package desktop
 
-import "math"
+import (
+	"math"
+	"sort"
+)
 
 // MeshData3D holds indexed right-handed triangle geometry (CCW outward) shared by GLTF export and live 3D renderers.
 type MeshData3D struct {
@@ -354,4 +357,313 @@ func ComposeTransform3D(parent, child Transform3D) Transform3D {
 		Rot:   composeEulerAngles(parent.Rot, child.Rot),
 		Scale: Vec3{X: child.Scale.X * parent.Scale.X, Y: child.Scale.Y * parent.Scale.Y, Z: child.Scale.Z * parent.Scale.Z},
 	}
+}
+
+func cleanRing2D(pts []Vec2) []Vec2 {
+	if len(pts) == 0 {
+		return nil
+	}
+	out := make([]Vec2, 0, len(pts))
+	for _, p := range pts {
+		if len(out) > 0 {
+			prev := out[len(out)-1]
+			if math.Abs(p.X-prev.X) < 1e-7 && math.Abs(p.Y-prev.Y) < 1e-7 {
+				continue
+			}
+		}
+		out = append(out, p)
+	}
+	if len(out) > 1 {
+		first, last := out[0], out[len(out)-1]
+		if math.Abs(first.X-last.X) < 1e-7 && math.Abs(first.Y-last.Y) < 1e-7 {
+			out = out[:len(out)-1]
+		}
+	}
+	return out
+}
+
+func signedArea2D(pts []Vec2) float64 {
+	var sum float64
+	n := len(pts)
+	for i := range n {
+		j := (i + 1) % n
+		sum += pts[i].X*pts[j].Y - pts[j].X*pts[i].Y
+	}
+	return sum * 0.5
+}
+
+func orientRing2D(pts []Vec2, ccw bool) []Vec2 {
+	area := signedArea2D(pts)
+	out := make([]Vec2, len(pts))
+	copy(out, pts)
+	if (ccw && area < 0) || (!ccw && area > 0) {
+		for l, r := 0, len(out)-1; l < r; l, r = l+1, r-1 {
+			out[l], out[r] = out[r], out[l]
+		}
+	}
+	return out
+}
+
+func cross2D(a, b, c Vec2) float64 {
+	return (b.X-a.X)*(c.Y-a.Y) - (b.Y-a.Y)*(c.X-a.X)
+}
+
+func pointInTri2D(p, a, b, c Vec2) bool {
+	if (math.Abs(p.X-a.X) < 1e-8 && math.Abs(p.Y-a.Y) < 1e-8) ||
+		(math.Abs(p.X-b.X) < 1e-8 && math.Abs(p.Y-b.Y) < 1e-8) ||
+		(math.Abs(p.X-c.X) < 1e-8 && math.Abs(p.Y-c.Y) < 1e-8) {
+		return false
+	}
+	c1 := cross2D(a, b, p)
+	c2 := cross2D(b, c, p)
+	c3 := cross2D(c, a, p)
+	return c1 >= -1e-9 && c2 >= -1e-9 && c3 >= -1e-9
+}
+
+func rightmostHoleIdx(hole []Vec2) int {
+	best := 0
+	for i := 1; i < len(hole); i++ {
+		if hole[i].X > hole[best].X || (hole[i].X == hole[best].X && hole[i].Y > hole[best].Y) {
+			best = i
+		}
+	}
+	return best
+}
+
+func findBridgeVertex(poly []Vec2, m Vec2) int {
+	bestX := math.Inf(1)
+	bestP := 0
+	bestI := m
+	found := false
+	n := len(poly)
+	for i := range n {
+		a := poly[i]
+		b := poly[(i+1)%n]
+		if (a.Y > m.Y && b.Y > m.Y) || (a.Y < m.Y && b.Y < m.Y) || math.Abs(a.Y-b.Y) < 1e-9 {
+			continue
+		}
+		t := (m.Y - a.Y) / (b.Y - a.Y)
+		ix := a.X + t*(b.X-a.X)
+		if ix >= m.X-1e-9 && ix < bestX {
+			bestX = ix
+			bestI = Vec2{X: ix, Y: m.Y}
+			if a.X >= b.X {
+				bestP = i
+			} else {
+				bestP = (i + 1) % n
+			}
+			found = true
+		}
+	}
+	if !found {
+		bestD := math.Inf(1)
+		for i, p := range poly {
+			dx, dy := p.X-m.X, p.Y-m.Y
+			if d := dx*dx + dy*dy; d < bestD {
+				bestD = d
+				bestP = i
+			}
+		}
+		return bestP
+	}
+	pCand := poly[bestP]
+	bestCos := -2.0
+	bestDist := math.Inf(1)
+	chosen := bestP
+	for i := range n {
+		if i == bestP {
+			continue
+		}
+		r := poly[i]
+		if r.X < m.X-1e-9 {
+			continue
+		}
+		triCCW := cross2D(m, bestI, pCand) >= 0
+		inTri := false
+		if triCCW {
+			inTri = pointInTri2D(r, m, bestI, pCand)
+		} else {
+			inTri = pointInTri2D(r, m, pCand, bestI)
+		}
+		if !inTri {
+			continue
+		}
+		dx, dy := r.X-m.X, r.Y-m.Y
+		d := math.Hypot(dx, dy)
+		if d < 1e-9 {
+			continue
+		}
+		c := dx / d
+		if c > bestCos+1e-9 || (math.Abs(c-bestCos) <= 1e-9 && d < bestDist) {
+			bestCos = c
+			bestDist = d
+			chosen = i
+		}
+	}
+	return chosen
+}
+
+func spliceHoleIntoPoly(poly, hole []Vec2) []Vec2 {
+	mIdx := rightmostHoleIdx(hole)
+	pIdx := findBridgeVertex(poly, hole[mIdx])
+	out := make([]Vec2, 0, len(poly)+len(hole)+2)
+	out = append(out, poly[:pIdx+1]...)
+	for k := range len(hole) {
+		out = append(out, hole[(mIdx+k)%len(hole)])
+	}
+	out = append(out, hole[mIdx])
+	out = append(out, poly[pIdx:]...)
+	return out
+}
+
+func isEar2D(poly []Vec2, idx []int, pos int) bool {
+	n := len(idx)
+	iPrev := idx[(pos+n-1)%n]
+	iCurr := idx[pos]
+	iNext := idx[(pos+1)%n]
+	a, b, c := poly[iPrev], poly[iCurr], poly[iNext]
+	if cross2D(a, b, c) <= 1e-10 {
+		return false
+	}
+	for k := range n {
+		ik := idx[k]
+		if ik == iPrev || ik == iCurr || ik == iNext {
+			continue
+		}
+		if pointInTri2D(poly[ik], a, b, c) {
+			return false
+		}
+	}
+	return true
+}
+
+func earClip2D(poly []Vec2) [][3]int {
+	n := len(poly)
+	if n < 3 {
+		return nil
+	}
+	idx := make([]int, n)
+	for i := range n {
+		idx[i] = i
+	}
+	tris := make([][3]int, 0, n-2)
+	guard := n * n
+	for len(idx) > 3 && guard > 0 {
+		guard--
+		cut := -1
+		for pos := range idx {
+			if isEar2D(poly, idx, pos) {
+				cut = pos
+				break
+			}
+		}
+		if cut < 0 {
+			break
+		}
+		m := len(idx)
+		tris = append(tris, [3]int{idx[(cut+m-1)%m], idx[cut], idx[(cut+1)%m]})
+		idx = append(idx[:cut], idx[cut+1:]...)
+	}
+	if len(idx) == 3 && cross2D(poly[idx[0]], poly[idx[1]], poly[idx[2]]) > 1e-10 {
+		tris = append(tris, [3]int{idx[0], idx[1], idx[2]})
+	}
+	return tris
+}
+
+func addExtrudeWallRing(m *MeshData3D, ring []Vec2, hz float32, minX, minY, spanX, spanY float64) {
+	n := len(ring)
+	for i := range n {
+		p0 := ring[i]
+		p1 := ring[(i+1)%n]
+		dx, dy := p1.X-p0.X, p1.Y-p0.Y
+		segLen := math.Hypot(dx, dy)
+		if segLen < 1e-9 {
+			continue
+		}
+		nx, ny := float32(dy/segLen), float32(-dx/segLen)
+		u0 := float32((p0.X - minX) / spanX)
+		u1 := float32((p1.X - minX) / spanX)
+		v0 := float32((p0.Y - minY) / spanY)
+		v1 := float32((p1.Y - minY) / spanY)
+		a := appendMeshVert(m, [3]float32{float32(p0.X), float32(p0.Y), hz}, [3]float32{nx, ny, 0}, [2]float32{u0, v0})
+		b := appendMeshVert(m, [3]float32{float32(p0.X), float32(p0.Y), -hz}, [3]float32{nx, ny, 0}, [2]float32{u0, 1 - v0})
+		c := appendMeshVert(m, [3]float32{float32(p1.X), float32(p1.Y), -hz}, [3]float32{nx, ny, 0}, [2]float32{u1, 1 - v1})
+		d := appendMeshVert(m, [3]float32{float32(p1.X), float32(p1.Y), hz}, [3]float32{nx, ny, 0}, [2]float32{u1, v1})
+		m.Indices = append(m.Indices, a, b, c, a, c, d)
+	}
+}
+
+// BuildExtrudeMeshData extrudes a closed 2D outline (and optional holes) along Z centered at 0.
+func BuildExtrudeMeshData(outline []Vec2, holes [][]Vec2, depth float64) MeshData3D {
+	outer := cleanRing2D(outline)
+	if len(outer) < 3 {
+		return BuildBoxMeshData(0.1, 0.1, 0.1)
+	}
+	outer = orientRing2D(outer, true)
+	cleanHoles := make([][]Vec2, 0, len(holes))
+	for _, h := range holes {
+		ch := cleanRing2D(h)
+		if len(ch) >= 3 {
+			cleanHoles = append(cleanHoles, orientRing2D(ch, false))
+		}
+	}
+	sort.Slice(cleanHoles, func(i, j int) bool {
+		hi := cleanHoles[i][rightmostHoleIdx(cleanHoles[i])]
+		hj := cleanHoles[j][rightmostHoleIdx(cleanHoles[j])]
+		if hi.X != hj.X {
+			return hi.X > hj.X
+		}
+		return hi.Y > hj.Y
+	})
+	poly := outer
+	for _, h := range cleanHoles {
+		poly = spliceHoleIntoPoly(poly, h)
+	}
+	tris := earClip2D(poly)
+	if len(tris) == 0 {
+		return BuildBoxMeshData(0.1, 0.1, 0.1)
+	}
+	if depth < 0.001 {
+		depth = 0.001
+	}
+	hz := float32(depth * 0.5)
+	minX, maxX := outer[0].X, outer[0].X
+	minY, maxY := outer[0].Y, outer[0].Y
+	for _, p := range outer[1:] {
+		if p.X < minX {
+			minX = p.X
+		}
+		if p.X > maxX {
+			maxX = p.X
+		}
+		if p.Y < minY {
+			minY = p.Y
+		}
+		if p.Y > maxY {
+			maxY = p.Y
+		}
+	}
+	spanX := math.Max(1e-6, maxX-minX)
+	spanY := math.Max(1e-6, maxY-minY)
+	var m MeshData3D
+	for _, t := range tris {
+		a, b, c := poly[t[0]], poly[t[1]], poly[t[2]]
+		ua, va := float32((a.X-minX)/spanX), float32((a.Y-minY)/spanY)
+		ub, vb := float32((b.X-minX)/spanX), float32((b.Y-minY)/spanY)
+		uc, vc := float32((c.X-minX)/spanX), float32((c.Y-minY)/spanY)
+		i0 := appendMeshVert(&m, [3]float32{float32(a.X), float32(a.Y), hz}, [3]float32{0, 0, 1}, [2]float32{ua, va})
+		i1 := appendMeshVert(&m, [3]float32{float32(b.X), float32(b.Y), hz}, [3]float32{0, 0, 1}, [2]float32{ub, vb})
+		i2 := appendMeshVert(&m, [3]float32{float32(c.X), float32(c.Y), hz}, [3]float32{0, 0, 1}, [2]float32{uc, vc})
+		m.Indices = append(m.Indices, i0, i1, i2)
+		j0 := appendMeshVert(&m, [3]float32{float32(a.X), float32(a.Y), -hz}, [3]float32{0, 0, -1}, [2]float32{1 - ua, va})
+		j1 := appendMeshVert(&m, [3]float32{float32(c.X), float32(c.Y), -hz}, [3]float32{0, 0, -1}, [2]float32{1 - uc, vc})
+		j2 := appendMeshVert(&m, [3]float32{float32(b.X), float32(b.Y), -hz}, [3]float32{0, 0, -1}, [2]float32{1 - ub, vb})
+		m.Indices = append(m.Indices, j0, j1, j2)
+	}
+	addExtrudeWallRing(&m, outer, hz, minX, minY, spanX, spanY)
+	for _, h := range cleanHoles {
+		addExtrudeWallRing(&m, h, hz, minX, minY, spanX, spanY)
+	}
+	m.MinPos, m.MaxPos = computeMeshBounds3D(m.Positions)
+	return m
 }

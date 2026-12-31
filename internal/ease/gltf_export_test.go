@@ -502,6 +502,7 @@ func TestAllScreenMesh3DConstructorsHaveRenderAndExportParity(t *testing.T) {
 		"torus":    {"screen:torus 0.4 0.1", desktop.WorldPrimTorus},
 		"bevel":    {"screen:bevel 0.8 0.5 0.4 0.02", desktop.WorldPrimBevel},
 		"lathe":    {"screen:lathe prof 16", desktop.WorldPrimLathe},
+		"extrude":  {"screen:extrude prof (sequence (screen.Ring2D with points = hole)) 0.06", desktop.WorldPrimExtrude},
 	}
 
 	dir := t.TempDir()
@@ -521,6 +522,10 @@ to run_case
     prof = append prof (screen.Point2D with x = 0.25, y = 0)
     prof = append prof (screen.Point2D with x = 0.20, y = 0.5)
     prof = append prof (screen.Point2D with x = 0, y = 0.5)
+    hole = sequence (screen.Point2D with x = 0.06, y = 0.1)
+    hole = append hole (screen.Point2D with x = 0.14, y = 0.1)
+    hole = append hole (screen.Point2D with x = 0.14, y = 0.4)
+    hole = append hole (screen.Point2D with x = 0.06, y = 0.4)
     m = ` + spec.expr + `
     p = screen.Prop3D with name = "` + name + `", mesh = m
     w = screen.World3D with props = (sequence p)
@@ -652,5 +657,193 @@ run_case
 		if !bytes.Equal(goGLB, wasmGLB) {
 			t.Fatalf("[%s] Go vs WASM GLB mismatch: go=%d, wasm=%d", name, len(goGLB), len(wasmGLB))
 		}
+	}
+}
+
+func pointInTri2DFloat(px, py, ax, ay, bx, by, cx, cy float32) bool {
+	c1 := (bx-ax)*(py-ay) - (by-ay)*(px-ax)
+	c2 := (cx-bx)*(py-by) - (cy-by)*(px-bx)
+	c3 := (ax-cx)*(py-cy) - (ay-cy)*(px-cx)
+	return (c1 >= -1e-5 && c2 >= -1e-5 && c3 >= -1e-5) || (c1 <= 1e-5 && c2 <= 1e-5 && c3 <= 1e-5)
+}
+
+func TestGLBExtrudeLegAndFrameWithHole(t *testing.T) {
+	t.Setenv("EASE_STD", "")
+	dir := t.TempDir()
+	goPath := filepath.ToSlash(filepath.Join(dir, "extrude_go.glb"))
+	wasmPath := filepath.ToSlash(filepath.Join(dir, "extrude_wasm.glb"))
+
+	// 1. Direct geometry validation: curved leg & frame with centered hole.
+	legOut := []desktop.Vec2{{X: 0, Y: 0}, {X: 0.08, Y: 0}, {X: 0.06, Y: 0.35}, {X: 0.14, Y: 0.72}, {X: 0.04, Y: 0.72}, {X: 0.01, Y: 0.35}}
+	legMD := desktop.BuildExtrudeMeshData(legOut, nil, 0.04)
+	if len(legMD.Indices) == 0 {
+		t.Fatal("expected non-empty leg mesh")
+	}
+	assertUnitNormals(t, legMD.Normals)
+	if math.Abs(float64(legMD.MinPos[2])+0.02) > 1e-4 || math.Abs(float64(legMD.MaxPos[2])-0.02) > 1e-4 {
+		t.Fatalf("leg Z bounds [%v, %v], want [-0.02, 0.02]", legMD.MinPos[2], legMD.MaxPos[2])
+	}
+
+	frameOut := []desktop.Vec2{{X: -0.5, Y: -0.7}, {X: 0.5, Y: -0.7}, {X: 0.5, Y: 0.7}, {X: -0.5, Y: 0.7}}
+	glassHole := [][]desktop.Vec2{{{X: -0.25, Y: -0.40}, {X: 0.25, Y: -0.40}, {X: 0.25, Y: 0.40}, {X: -0.25, Y: 0.40}}}
+	frameMD := desktop.BuildExtrudeMeshData(frameOut, glassHole, 0.06)
+	assertUnitNormals(t, frameMD.Normals)
+	if math.Abs(float64(frameMD.MinPos[2])+0.03) > 1e-4 || math.Abs(float64(frameMD.MaxPos[2])-0.03) > 1e-4 {
+		t.Fatalf("frame Z bounds [%v, %v], want [-0.03, 0.03]", frameMD.MinPos[2], frameMD.MaxPos[2])
+	}
+	var hasRightHoleWall, hasLeftHoleWall, hasTopHoleWall, hasBottomHoleWall bool
+	for tIdx := 0; tIdx+2 < len(frameMD.Indices); tIdx += 3 {
+		i0, i1, i2 := frameMD.Indices[tIdx]*3, frameMD.Indices[tIdx+1]*3, frameMD.Indices[tIdx+2]*3
+		ax, ay := frameMD.Positions[i0], frameMD.Positions[i0+1]
+		bx, by := frameMD.Positions[i1], frameMD.Positions[i1+1]
+		cx, cy := frameMD.Positions[i2], frameMD.Positions[i2+1]
+		nx, ny, nz := frameMD.Normals[i0], frameMD.Normals[i0+1], frameMD.Normals[i0+2]
+		if math.Abs(float64(nz)) > 0.9 {
+			if pointInTri2DFloat(0, 0, ax, ay, bx, by, cx, cy) {
+				t.Fatalf("front/back triangle covers hole center (0,0): (%v,%v) (%v,%v) (%v,%v)", ax, ay, bx, by, cx, cy)
+			}
+		}
+		if math.Abs(float64(ax-0.25)) < 1e-4 && math.Abs(float64(bx-0.25)) < 1e-4 && math.Abs(float64(cx-0.25)) < 1e-4 && nx < -0.9 {
+			hasRightHoleWall = true
+		}
+		if math.Abs(float64(ax+0.25)) < 1e-4 && math.Abs(float64(bx+0.25)) < 1e-4 && math.Abs(float64(cx+0.25)) < 1e-4 && nx > 0.9 {
+			hasLeftHoleWall = true
+		}
+		if math.Abs(float64(ay-0.40)) < 1e-4 && math.Abs(float64(by-0.40)) < 1e-4 && math.Abs(float64(cy-0.40)) < 1e-4 && ny < -0.9 {
+			hasTopHoleWall = true
+		}
+		if math.Abs(float64(ay+0.40)) < 1e-4 && math.Abs(float64(by+0.40)) < 1e-4 && math.Abs(float64(cy+0.40)) < 1e-4 && ny > 0.9 {
+			hasBottomHoleWall = true
+		}
+	}
+	if !hasRightHoleWall || !hasLeftHoleWall || !hasTopHoleWall || !hasBottomHoleWall {
+		t.Fatalf("missing inward-facing hole walls: right=%v left=%v top=%v bottom=%v",
+			hasRightHoleWall, hasLeftHoleWall, hasTopHoleWall, hasBottomHoleWall)
+	}
+
+	makeSrc := func(outPath string) string {
+		return `import screen
+
+to pt x y returns screen.Point2D
+    -> screen.Point2D with x = x, y = y
+end
+
+to run_extrude
+    leg_out = sequence (pt 0 0)
+    leg_out = append leg_out (pt 0.08 0)
+    leg_out = append leg_out (pt 0.06 0.35)
+    leg_out = append leg_out (pt 0.14 0.72)
+    leg_out = append leg_out (pt 0.04 0.72)
+    leg_out = append leg_out (pt 0.01 0.35)
+    leg_mesh = screen:extrude leg_out (sequence of screen.Ring2D) 0.04
+    leg_prop = screen.Prop3D with name = "curved_leg", mesh = leg_mesh
+
+    frame_out = sequence (pt -0.5 -0.7)
+    frame_out = append frame_out (pt 0.5 -0.7)
+    frame_out = append frame_out (pt 0.5 0.7)
+    frame_out = append frame_out (pt -0.5 0.7)
+    glass_hole = sequence (pt -0.25 -0.40)
+    glass_hole = append glass_hole (pt 0.25 -0.40)
+    glass_hole = append glass_hole (pt 0.25 0.40)
+    glass_hole = append glass_hole (pt -0.25 0.40)
+    frame_mesh = screen:extrude frame_out (sequence (screen.Ring2D with points = glass_hole)) 0.06
+    frame_prop = screen.Prop3D with name = "glass_door", mesh = frame_mesh
+
+    w = screen.World3D with props = (sequence leg_prop, frame_prop)
+    n = screen:exportGlb w "` + outPath + `"
+    say n
+end
+
+run_extrude
+`
+	}
+
+	// 2. Go evaluator exportGlb
+	var goOut bytes.Buffer
+	if _, err := EvalProgramWithOptions(makeSrc(goPath), "", EvalOptions{
+		Out:      &goOut,
+		Headless: true,
+		Policy:   CapabilityPolicy{AllowAllWrite: true},
+	}); err != nil {
+		t.Fatalf("Go eval failed: %v", err)
+	}
+	goGLB, err := os.ReadFile(goPath)
+	if err != nil {
+		t.Fatalf("read Go GLB: %v", err)
+	}
+	doc := validateGLBBytes(t, goGLB)
+	if len(doc.Meshes) != 2 {
+		t.Fatalf("expected 2 meshes in GLB, got %d", len(doc.Meshes))
+	}
+
+	// 3. Go-vs-WASM byte equality.
+	wasmBytes, err := CompileProgramToWasmForHost(makeSrc(wasmPath), "")
+	if err != nil {
+		t.Fatalf("CompileProgramToWasmForHost: %v", err)
+	}
+	ctx := context.Background()
+	rt := wazero.NewRuntime(ctx)
+	defer func() { _ = rt.Close(ctx) }()
+	st := &wasmJITState{ctx: ctx, nextTexHandle: 0}
+	if _, hostErr := rt.NewHostModuleBuilder("env").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32) {}).Export("log").
+		NewFunctionBuilder().WithFunc(func(_ context.Context, m api.Module, p, l uint32) {
+		t.Fatalf("wasm panic: %s", jitReadStr(m, p, l))
+	}).Export("panic").
+		NewFunctionBuilder().WithFunc(func(float64, float64, uint32, uint32, float64, uint32) {}).Export("open_screen").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32) {}).Export("clear_screen").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32) {}).Export("draw_shape").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32, uint32) {}).Export("blit_grid").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32, uint32) uint32 { return 1 }).Export("upload_texture").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32, uint32) uint32 { return 1 }).Export("upload_rgba").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32) uint32 { return 1 }).Export("upload_image_bytes").
+		NewFunctionBuilder().WithFunc(st.hostExportGlb).Export("export_glb").
+		NewFunctionBuilder().WithFunc(func(uint32, uint64, uint64) uint32 { return 0 }).Export("export_png").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32) {}).Export("render_world").
+		NewFunctionBuilder().WithFunc(func(uint32) uint32 { return 0 }).Export("poll_event").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32) uint32 { return 0 }).Export("poll_keys").
+		NewFunctionBuilder().WithFunc(func(int64, int64) int64 { return 1 }).Export("random_int").
+		NewFunctionBuilder().WithFunc(func(uint32, float64, uint32, uint32, float64, uint32) {}).Export("play_melody").
+		NewFunctionBuilder().WithFunc(func() {}).Export("stop_melody").
+		NewFunctionBuilder().WithFunc(func(float64, uint32, uint32) uint32 { return 0 }).Export("f64_to_text").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32) uint64 { return 0 }).Export("ask").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32, uint32, uint32) uint64 { return 0 }).Export("load_file").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32, uint64, uint32) {}).Export("save_file").
+		NewFunctionBuilder().WithFunc(func() uint32 { return 0 }).Export("sys_args").
+		NewFunctionBuilder().WithFunc(func() uint32 { return 0 }).Export("sys_env").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32) {}).Export("sys_run").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32) {}).Export("sys_remove").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32, uint32) {}).Export("sys_stat").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32) uint32 { return 0 }).Export("sys_list").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32) {}).Export("sys_mkdir").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32, uint32, uint32) {}).Export("sys_move").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32, uint32, uint32) {}).Export("sys_copy").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32, uint32, uint32) {}).Export("sys_append").
+		NewFunctionBuilder().WithFunc(func() uint64 { return 0 }).Export("sys_cwd").
+		NewFunctionBuilder().WithFunc(func(float64) {}).Export("sys_sleep").
+		NewFunctionBuilder().WithFunc(func(float64) {}).Export("sys_exit_code").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32) {}).Export("sys_exit_msg").
+		NewFunctionBuilder().WithFunc(func() int64 { return 0 }).Export("sys_now").
+		NewFunctionBuilder().WithFunc(func() float64 { return 0 }).Export("sys_clock").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32, uint32, uint32, uint32) {}).Export("step_begin").
+		NewFunctionBuilder().WithFunc(func() {}).Export("step_end").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32, uint32, uint32, uint32, uint32, uint32) {}).Export("step_fail").
+		NewFunctionBuilder().WithFunc(func(uint32, uint32, uint32, uint32, uint32, uint32, uint32) {}).Export("grid_proj_dispatch").
+		Instantiate(ctx); hostErr != nil {
+		t.Fatalf("instantiate env: %v", hostErr)
+	}
+	modInst, err := rt.Instantiate(ctx, wasmBytes)
+	if err != nil {
+		t.Fatalf("Instantiate: %v", err)
+	}
+	if _, callErr := modInst.ExportedFunction("ease_init").Call(ctx); callErr != nil {
+		t.Fatalf("ease_init: %v", callErr)
+	}
+	wasmGLB, err := os.ReadFile(wasmPath)
+	if err != nil {
+		t.Fatalf("read WASM GLB: %v", err)
+	}
+	if !bytes.Equal(goGLB, wasmGLB) {
+		t.Fatalf("Go vs WASM GLB mismatch: go=%d wasm=%d", len(goGLB), len(wasmGLB))
 	}
 }

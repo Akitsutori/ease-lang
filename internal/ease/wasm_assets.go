@@ -230,15 +230,29 @@ const wasmHostJS = `(function () {
     return { pos: [p.pos[0]+rp[0], p.pos[1]+rp[1], p.pos[2]+rp[2]], rot: composeEulerJS(p.rot, c.rot), scale: [c.scale[0]*p.scale[0], c.scale[1]*p.scale[1], c.scale[2]*p.scale[2]] };
   }
   function readPropEntryJS(dv, st, readStrFn) {
-    if (st.off + 120 > dv.byteLength) return null;
+    if (st.off + 124 > dv.byteLength) return null;
     const o = st.off;
     const profLen = dv.getUint32(o + 116, true);
-    st.off = o + 120;
+    const holeCount = dv.getUint32(o + 120, true);
+    st.off = o + 124;
     if (st.off + profLen * 8 > dv.byteLength) return null;
     const profile = [];
     for (let i = 0; i < profLen; i++) {
       profile.push([dv.getFloat32(st.off, true), dv.getFloat32(st.off + 4, true)]);
       st.off += 8;
+    }
+    const holes = [];
+    for (let hi = 0; hi < holeCount; hi++) {
+      if (st.off + 4 > dv.byteLength) return null;
+      const ringLen = dv.getUint32(st.off, true);
+      st.off += 4;
+      if (st.off + ringLen * 8 > dv.byteLength) return null;
+      const ring = [];
+      for (let i = 0; i < ringLen; i++) {
+        ring.push([dv.getFloat32(st.off, true), dv.getFloat32(st.off + 4, true)]);
+        st.off += 8;
+      }
+      if (ring.length > 0) holes.push(ring);
     }
     return {
       meshKind: dv.getUint8(o),
@@ -258,6 +272,7 @@ const wasmHostJS = `(function () {
       meshRadius: dv.getFloat32(o + 108, true),
       meshSegments: dv.getInt32(o + 112, true),
       meshProfile: profile,
+      meshHoles: holes,
     };
   }
   function decodeGroupsJS(dv, st, count, parent, readStrFn, out) {
@@ -449,12 +464,110 @@ const wasmHostJS = `(function () {
     addCap(pts[0], -1); addCap(pts[pts.length - 1], 1);
     return new Float32Array(v);
   }
+  function buildExtrudeVertsJS(outline, holes, depth) {
+    const cleanRing = (pts) => {
+      const out = [];
+      for (const p of pts) {
+        if (out.length === 0 || Math.abs(p[0]-out[out.length-1][0]) >= 1e-7 || Math.abs(p[1]-out[out.length-1][1]) >= 1e-7) out.push([p[0], p[1]]);
+      }
+      if (out.length > 1 && Math.abs(out[0][0]-out[out.length-1][0]) < 1e-7 && Math.abs(out[0][1]-out[out.length-1][1]) < 1e-7) out.pop();
+      return out;
+    };
+    const orientRing = (pts, ccw) => {
+      let sum = 0;
+      for (let i = 0; i < pts.length; i++) { const j = (i + 1) % pts.length; sum += pts[i][0]*pts[j][1] - pts[j][0]*pts[i][1]; }
+      const cp = pts.slice();
+      if ((ccw && sum < 0) || (!ccw && sum > 0)) cp.reverse();
+      return cp;
+    };
+    const cross2 = (a, b, c) => (b[0]-a[0])*(c[1]-a[1]) - (b[1]-a[1])*(c[0]-a[0]);
+    const ptInTri = (p, a, b, c) => {
+      if ((Math.abs(p[0]-a[0])<1e-8 && Math.abs(p[1]-a[1])<1e-8) || (Math.abs(p[0]-b[0])<1e-8 && Math.abs(p[1]-b[1])<1e-8) || (Math.abs(p[0]-c[0])<1e-8 && Math.abs(p[1]-c[1])<1e-8)) return false;
+      return cross2(a, b, p) >= -1e-9 && cross2(b, c, p) >= -1e-9 && cross2(c, a, p) >= -1e-9;
+    };
+    const rmIdx = (h) => { let b = 0; for (let i = 1; i < h.length; i++) if (h[i][0] > h[b][0] || (h[i][0] === h[b][0] && h[i][1] > h[b][1])) b = i; return b; };
+    const outer0 = cleanRing(outline || []);
+    if (outer0.length < 3) return buildUnitBoxJS();
+    const outer = orientRing(outer0, true);
+    const chs = (holes || []).map(cleanRing).filter(h => h.length >= 3).map(h => orientRing(h, false));
+    chs.sort((a, b) => { const ha = a[rmIdx(a)], hb = b[rmIdx(b)]; return hb[0] !== ha[0] ? hb[0] - ha[0] : hb[1] - ha[1]; });
+    let poly = outer.slice();
+    for (const h of chs) {
+      const mIdx = rmIdx(h), m = h[mIdx];
+      let bestX = Infinity, bestP = 0, bestI = m, found = false;
+      for (let i = 0; i < poly.length; i++) {
+        const a = poly[i], b = poly[(i + 1) % poly.length];
+        if ((a[1] > m[1] && b[1] > m[1]) || (a[1] < m[1] && b[1] < m[1]) || Math.abs(a[1] - b[1]) < 1e-9) continue;
+        const ix = a[0] + ((m[1] - a[1]) / (b[1] - a[1])) * (b[0] - a[0]);
+        if (ix >= m[0] - 1e-9 && ix < bestX) { bestX = ix; bestI = [ix, m[1]]; bestP = a[0] >= b[0] ? i : (i + 1) % poly.length; found = true; }
+      }
+      if (!found) {
+        let bestD = Infinity;
+        for (let i = 0; i < poly.length; i++) { const d = (poly[i][0]-m[0])**2 + (poly[i][1]-m[1])**2; if (d < bestD) { bestD = d; bestP = i; } }
+      } else {
+        const pc = poly[bestP], ccw = cross2(m, bestI, pc) >= 0;
+        let bestCos = -2, bestDist = Infinity, chosen = bestP;
+        for (let i = 0; i < poly.length; i++) {
+          if (i === bestP || poly[i][0] < m[0] - 1e-9) continue;
+          if (!(ccw ? ptInTri(poly[i], m, bestI, pc) : ptInTri(poly[i], m, pc, bestI))) continue;
+          const dx = poly[i][0] - m[0], dy = poly[i][1] - m[1], d = Math.hypot(dx, dy);
+          if (d < 1e-9) continue;
+          const c = dx / d;
+          if (c > bestCos + 1e-9 || (Math.abs(c - bestCos) <= 1e-9 && d < bestDist)) { bestCos = c; bestDist = d; chosen = i; }
+        }
+        bestP = chosen;
+      }
+      const next = poly.slice(0, bestP + 1);
+      for (let k = 0; k < h.length; k++) next.push(h[(mIdx + k) % h.length]);
+      next.push(h[mIdx]);
+      poly = next.concat(poly.slice(bestP));
+    }
+    const idx = poly.map((_, i) => i), tris = [];
+    let guard = poly.length * poly.length;
+    while (idx.length > 3 && guard-- > 0) {
+      let cut = -1;
+      for (let pos = 0; pos < idx.length; pos++) {
+        const n = idx.length, ip = idx[(pos+n-1)%n], ic = idx[pos], ix = idx[(pos+1)%n];
+        if (cross2(poly[ip], poly[ic], poly[ix]) <= 1e-10) continue;
+        let ok = true;
+        for (let k = 0; k < n; k++) { const ik = idx[k]; if (ik !== ip && ik !== ic && ik !== ix && ptInTri(poly[ik], poly[ip], poly[ic], poly[ix])) { ok = false; break; } }
+        if (ok) { cut = pos; break; }
+      }
+      if (cut < 0) break;
+      const m = idx.length;
+      tris.push([idx[(cut+m-1)%m], idx[cut], idx[(cut+1)%m]]);
+      idx.splice(cut, 1);
+    }
+    if (idx.length === 3 && cross2(poly[idx[0]], poly[idx[1]], poly[idx[2]]) > 1e-10) tris.push([idx[0], idx[1], idx[2]]);
+    if (tris.length === 0) return buildUnitBoxJS();
+    const hz = Math.max(0.001, depth) * 0.5;
+    let minX = outer[0][0], maxX = outer[0][0], minY = outer[0][1], maxY = outer[0][1];
+    for (const p of outer) { if (p[0]<minX) minX=p[0]; if (p[0]>maxX) maxX=p[0]; if (p[1]<minY) minY=p[1]; if (p[1]>maxY) maxY=p[1]; }
+    const spanX = Math.max(1e-6, maxX - minX), spanY = Math.max(1e-6, maxY - minY), v = [];
+    for (const t of tris) {
+      const a = poly[t[0]], b = poly[t[1]], c = poly[t[2]];
+      const ua = (a[0]-minX)/spanX, va = (a[1]-minY)/spanY, ub = (b[0]-minX)/spanX, vb = (b[1]-minY)/spanY, uc = (c[0]-minX)/spanX, vc = (c[1]-minY)/spanY;
+      pushPNU(v, a[0], a[1], hz, 0, 0, 1, ua, va); pushPNU(v, b[0], b[1], hz, 0, 0, 1, ub, vb); pushPNU(v, c[0], c[1], hz, 0, 0, 1, uc, vc);
+      pushPNU(v, a[0], a[1], -hz, 0, 0, -1, 1-ua, va); pushPNU(v, c[0], c[1], -hz, 0, 0, -1, 1-uc, vc); pushPNU(v, b[0], b[1], -hz, 0, 0, -1, 1-ub, vb);
+    }
+    const pushWalls = (ring) => {
+      for (let i = 0; i < ring.length; i++) {
+        const p0 = ring[i], p1 = ring[(i + 1) % ring.length], dx = p1[0] - p0[0], dy = p1[1] - p0[1], len = Math.hypot(dx, dy);
+        if (len < 1e-9) continue;
+        const nx = dy / len, ny = -dx / len, u0 = (p0[0]-minX)/spanX, u1 = (p1[0]-minX)/spanX, v0 = (p0[1]-minY)/spanY, v1 = (p1[1]-minY)/spanY;
+        pushQuadPNU(v, [p0[0], p0[1], hz], [p0[0], p0[1], -hz], [p1[0], p1[1], -hz], [p1[0], p1[1], hz], [nx, ny, 0], u0, v0, u1, v1);
+      }
+    };
+    pushWalls(outer);
+    for (const h of chs) pushWalls(h);
+    return new Float32Array(v);
+  }
   function resolveWorldPropMeshJS(p) {
-    if (p.meshKind === 6 || p.meshKind === 7) {
-      const key = p.meshKind === 6 ? ("b:" + p.meshSize.join(",") + "," + p.meshRadius) : ("l:" + p.meshSegments + ":" + JSON.stringify(p.meshProfile));
+    if (p.meshKind === 6 || p.meshKind === 7 || p.meshKind === 8) {
+      const key = p.meshKind === 6 ? ("b:" + p.meshSize.join(",") + "," + p.meshRadius) : p.meshKind === 7 ? ("l:" + p.meshSegments + ":" + JSON.stringify(p.meshProfile)) : ("e:" + p.meshSize[2] + ":" + JSON.stringify(p.meshProfile) + ":" + JSON.stringify(p.meshHoles));
       let pm = dynWorldPrims.get(key);
       if (!pm) {
-        const data = p.meshKind === 6 ? buildBevelVertsJS(p.meshSize[0], p.meshSize[1], p.meshSize[2], p.meshRadius) : buildLatheVertsJS(p.meshProfile, p.meshSegments);
+        const data = p.meshKind === 6 ? buildBevelVertsJS(p.meshSize[0], p.meshSize[1], p.meshSize[2], p.meshRadius) : p.meshKind === 7 ? buildLatheVertsJS(p.meshProfile, p.meshSegments) : buildExtrudeVertsJS(p.meshProfile, p.meshHoles, p.meshSize[2]);
         const vao = gl.createVertexArray(), vbo = gl.createBuffer();
         gl.bindVertexArray(vao); gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
         gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);

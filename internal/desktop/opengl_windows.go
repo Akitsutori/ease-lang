@@ -729,12 +729,15 @@ func (g *GLRenderer) uploadPrimVerts(verts []float32) glPrimMesh {
 }
 
 func (g *GLRenderer) resolvePropMesh(prop Prop3D) (glPrimMesh, Vec3) {
-	if prop.MeshKind == WorldPrimBevel || prop.MeshKind == WorldPrimLathe {
+	if prop.MeshKind == WorldPrimBevel || prop.MeshKind == WorldPrimLathe || prop.MeshKind == WorldPrimExtrude {
 		var key string
-		if prop.MeshKind == WorldPrimBevel {
+		switch prop.MeshKind {
+		case WorldPrimBevel:
 			key = fmt.Sprintf("bevel:%.4f:%.4f:%.4f:%.4f", prop.MeshSize.X, prop.MeshSize.Y, prop.MeshSize.Z, prop.MeshRadius)
-		} else {
+		case WorldPrimLathe:
 			key = fmt.Sprintf("lathe:%d:%v", prop.MeshSegments, prop.MeshProfile)
+		default:
+			key = fmt.Sprintf("extrude:%.4f:%v:%v", prop.MeshSize.Z, prop.MeshProfile, prop.MeshHoles)
 		}
 		if g.dynPrims == nil {
 			g.dynPrims = make(map[string]glPrimMesh)
@@ -743,10 +746,13 @@ func (g *GLRenderer) resolvePropMesh(prop Prop3D) (glPrimMesh, Vec3) {
 			return pm, prop.Scale
 		}
 		var md MeshData3D
-		if prop.MeshKind == WorldPrimBevel {
+		switch prop.MeshKind {
+		case WorldPrimBevel:
 			md = BuildBevelMeshData(prop.MeshSize.X, prop.MeshSize.Y, prop.MeshSize.Z, prop.MeshRadius)
-		} else {
+		case WorldPrimLathe:
 			md = BuildLatheMeshData(prop.MeshProfile, prop.MeshSegments)
+		default:
+			md = BuildExtrudeMeshData(prop.MeshProfile, prop.MeshHoles, prop.MeshSize.Z)
 		}
 		pm := g.uploadPrimVerts(InterleavedPNU(md))
 		g.dynPrims[key] = pm
