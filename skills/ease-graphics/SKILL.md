@@ -7,7 +7,7 @@ description: Domain playbook for building high-contrast 2D and 3D interactive ga
 
 Use this playbook alongside `llms.txt` when generating 2D/3D games, visual simulations, or interactive apps in Ease. Focus on clean domain state, high visual contrast, and zero anonymous inline boilerplate.
 
-> **Platform note:** 2D (`screen:draw`, `screen:blit`, `Sprite`), Browser WebGL 2 (2D + 3D), and Windows OpenGL 3.3 Core (2D + 3D) are fully supported; Linux desktop 3D (`screen:render`) is currently a no-op stub. However, `screen:exportGlb` runs purely in memory without a display or GPU, so `.glb` export works headless on Linux as well.
+> **Platform note:** 2D (`screen:draw`, `screen:blit`, `Sprite`), Browser WebGL 2 (2D + 3D), and Windows OpenGL 3.3 Core (2D + 3D) are fully supported; Linux desktop 3D (`screen:render`) is currently a no-op stub. However, both `screen:exportGlb` and `screen:exportPng` run purely in memory without a display or GPU, so `.glb` and `.png` export work headless on Linux as well.
 
 ---
 
@@ -34,8 +34,7 @@ to start
         frame = screen:show win
         if frame.status is "closed" or contains frame.keys "escape" -> stop
 
-        reset_pressed = contains frame.keys "r" and not (contains prev_keys "r")
-        if reset_pressed
+        if contains frame.keys "r" and not (contains prev_keys "r")
             state = init_state (system:clock)
         else
             state = step_state state frame prev_keys
@@ -58,14 +57,14 @@ end
 * `frame.mouse_x`, `frame.mouse_y`, `frame.mouse_down` (`1` while held), `frame.wheel_y`.
 
 **Locked 3D Mouse Look (`cursor = "locked"`):**
-Always guard the first frame with `state.last_mx >= 0` so initial cursor centering never causes a camera jump:
+Always guard the first frame with `state.last_mx >= 0` so initial cursor centering never causes a camera jump (`import math`):
 
 ```ease
 yaw   = state.yaw
 pitch = state.pitch
 if state.last_mx >= 0
     yaw   = yaw + (frame.mouse_x - state.last_mx) * 0.0022
-    pitch = clamp (pitch - (frame.mouse_y - state.last_my) * 0.0022) -1.35 1.35
+    pitch = math:clamp (pitch - (frame.mouse_y - state.last_my) * 0.0022) -1.35 1.35
 end
 ```
 
@@ -98,9 +97,10 @@ Build recognizable 3D objects from 2–3 `Prop3D` primitives derived from one do
 
 ---
 
-## 4. Textures, 2D Sprites & Pixel Blitting
+## 4. Textures, Sprites & Procedural Masks
 
-* **Procedural GPU Textures (`32×32` to `128×128`):** Build a compact `grid w h of number` of packed RGB (`r * 65536 + g * 256 + b`) and upload **once** before the loop via `tex = screen:texture win my_grid`. Keep procedural grids in the `32×32–128×128` range; for larger or detailed artwork, load PNG/JPEG files instead of iterating over `1280×720` grids.
+* **Procedural GPU Textures (`32×32` to `128×128`):** Build a `grid w h of screen.Color` (`r`/`g`/`b` = `Channel with 0`, `a` = `Channel with 255` default) instead of manual `r * 65536 + g * 256 + b` bit-packing, and upload **once** before the loop via `tex = screen:texture win my_grid`. Keep procedural GPU textures in the `32×32–128×128` range; for larger artwork, load PNG/JPEG files.
+* **Procedural Texture Masks (`math:pnoise` + `screen:exportPng`):** Use `math:pnoise x y px py` for seamlessly tileable 2D value noise (`[0, 1]`, periods `px`, `py`) when generating rust, water, scratch, or roughness maps. Export headless via `screen:exportPng pixels path` — `grid of number` writes an 8-bit grayscale PNG (`0..255`), and `grid of screen.Color` writes an RGBA PNG (up to `4096×4096`).
 * **PNG/JPEG File Textures:** Load via `bytes = system:load path as bytes` and upload via `tex = screen:texture win bytes`. Never hardcode disk paths inside `test` blocks — use `import testing` + `testing:memfs`.
 * **2D Backgrounds & Animated Sprite Sheets (`screen.Sprite`):**
   ```ease
@@ -111,7 +111,19 @@ Build recognizable 3D objects from 2–3 `Prop3D` primitives derived from one do
 
 ---
 
-## 5. Clean 2D HUD, Typography & Audio Feedback
+## 5. Declarative 3D Assets & glTF Export (`.glb`)
+
+* **Right-Handed Coordinate System:** `+X` right, `+Y` up, `+Z` toward viewer; `yaw = 0` looks along `-Z` (1:1 with glTF 2.0, Blender, and Godot).
+* **Hierarchical Composition (`screen.Group3D`):** Use `Group3D` (`name`, `position`, `rotation`, `scale`, `props`, `groups`) for sub-assemblies, hinged doors, and radial repeats — avoid manual `rotate_y` trigonometry.
+* **CAD / Furniture Primitives:**
+  * `screen:bevel w h d r`: chamfered boxes (e.g. `r = 0.002` for 2 mm furniture edges).
+  * `screen:lathe profile segs`: revolved columns, trays, and hollow flowerpots from `sequence of screen.Point2D` (`x` radius, `y` height).
+  * `screen:extrude outline holes depth`: free 2D silhouettes (`sequence of Point2D`) with optional `sequence of screen.Ring2D` cutouts for curved legs, brackets, and door glass frames.
+* **Clean Engine Export (`screen:exportGlb`):** Name every `Group3D`, `Prop3D`, and `Material3D` (`name = "..."`; identical materials are automatically deduplicated in glTF). Omit floor, lights, and root rotation for standalone game assets, and verify triangle counts, bounds, and node/material names inside `test` blocks using `testing:memfs`.
+
+---
+
+## 6. Clean 2D HUD, Typography & Audio Feedback
 
 * **Name your primitives & reuse prototypes:** Define small helpers (`to p2 x y returns screen.Point2D`, `to pt x y z returns screen.Point3D`) and style prototypes (`xh = screen.Line with width = 2, color = col, alpha = 0.9, blend = "add"`), then batch draws using `sequence a, b, c` (wrapping after trailing commas, never `end`) or typed record blocks `sequence of screen.Box with ... end` instead of repeating anonymous inline `screen:draw` calls.
 * **Three Font Families (`screen.Label.font`):**
@@ -123,7 +135,7 @@ Build recognizable 3D objects from 2–3 `Prop3D` primitives derived from one do
 
 ---
 
-## 6. Mandatory Testability Pattern
+## 7. Mandatory Testability Pattern
 
 Every graphics file must include an inline `test "..." ... end` block verifying pure state transitions, hitscan/collision math, and bounds clamping — without opening a window:
 
