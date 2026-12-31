@@ -428,7 +428,7 @@ func (wc *wasmCompiler) inferBuiltinCallTypeWithEnv(ex *CallExpr, env map[string
 			}
 			return wasmTypeInfo{kind: wkList, elemKind: wkText}
 		}
-	case "size", "count", "sum", "avg", "abs", "floor", "round", "min", "max", "math_sin", "math_cos", "math_tan", "math_atan2", "math_sqrt", "math_pow", "math_exp", "math_log", "math_noise":
+	case "size", "count", "sum", "avg", "abs", "floor", "round", "min", "max", "math_sin", "math_cos", "math_tan", "math_atan2", "math_sqrt", "math_pow", "math_exp", "math_log", "math_noise", "math_pnoise":
 		return wasmTypeInfo{kind: wkNum}
 	case "contains":
 		return wasmTypeInfo{kind: wkCond}

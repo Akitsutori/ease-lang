@@ -110,6 +110,8 @@ func (ev *Evaluator) callBuiltin(name string, args []Value, line, col int) (Valu
 		v, err = ev.builtinStdMath1(name, args, line, col)
 	case "math_atan2", "math_pow", "math_noise":
 		v, err = ev.builtinStdMath2(name, args, line, col)
+	case "math_pnoise":
+		v, err = ev.builtinStdMathPNoise(args, line, col)
 	case "min", "max":
 		v, err = ev.builtinMinMax(name, args, line, col)
 	case "fields":
@@ -362,6 +364,52 @@ func mathValueNoise2D(x, y float64) float64 {
 	nx0 := n00 + (n10-n00)*u
 	nx1 := n01 + (n11-n01)*u
 	return nx0 + (nx1-nx0)*v
+}
+
+func mathPeriodicNoise2D(x, y, px, py float64) float64 {
+	pxf := math.Floor(px)
+	if pxf < 1.0 {
+		pxf = 1.0
+	}
+	pyf := math.Floor(py)
+	if pyf < 1.0 {
+		pyf = 1.0
+	}
+	pxi := int32(pxf)
+	pyi := int32(pyf)
+	fx := math.Floor(x)
+	fy := math.Floor(y)
+	ix := int32(fx)
+	iy := int32(fy)
+	tx := x - fx
+	ty := y - fy
+	u := tx * tx * (3.0 - 2.0*tx)
+	v := ty * ty * (3.0 - 2.0*ty)
+	ix0 := ((ix % pxi) + pxi) % pxi
+	ix1 := (ix0 + 1) % pxi
+	iy0 := ((iy % pyi) + pyi) % pyi
+	iy1 := (iy0 + 1) % pyi
+	n00 := mathNoiseHash(ix0, iy0)
+	n10 := mathNoiseHash(ix1, iy0)
+	n01 := mathNoiseHash(ix0, iy1)
+	n11 := mathNoiseHash(ix1, iy1)
+	nx0 := n00 + (n10-n00)*u
+	nx1 := n01 + (n11-n01)*u
+	return nx0 + (nx1-nx0)*v
+}
+
+func (ev *Evaluator) builtinStdMathPNoise(args []Value, line, col int) (Value, error) {
+	if len(args) != 4 {
+		return nil, newError("RuntimeError", line, col, ev.source, "math_pnoise takes 4 arguments", "")
+	}
+	x, ok1 := args[0].(float64)
+	y, ok2 := args[1].(float64)
+	px, ok3 := args[2].(float64)
+	py, ok4 := args[3].(float64)
+	if !ok1 || !ok2 || !ok3 || !ok4 {
+		return nil, newError("TypeError", line, col, ev.source, "math_pnoise requires numbers", "")
+	}
+	return mathPeriodicNoise2D(x, y, px, py), nil
 }
 
 func (ev *Evaluator) builtinStdMath1(name string, args []Value, line, col int) (Value, error) {

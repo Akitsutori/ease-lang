@@ -157,6 +157,172 @@ func (rt *wasmRuntime) emitMathNoise() {
 	}, c.b)
 }
 
+func (rt *wasmRuntime) emitMathPNoise() {
+	// params: 0=x(f64), 1=y(f64), 2=px(f64), 3=py(f64) -> f64
+	// locals: 4=fx(f64), 5=fy(f64), 6=u(f64), 7=v(f64), 8=n00(f64), 9=n10(f64), 10=n01(f64), 11=n11(f64),
+	//         12=hx(i32), 13=hy(i32), 14=ix0(i32), 15=iy0(i32), 16=ix1(i32), 17=iy1(i32), 18=pxi(i32), 19=pyi(i32)
+	var c wasmCodeBuf
+	// pxi = int32(max(1.0, floor(px)))
+	c.localGet(2)
+	c.op(opF64Floor)
+	c.f64Const(1.0)
+	c.op(opF64Max)
+	c.op(opI32TruncF64S)
+	c.localSet(18)
+
+	// pyi = int32(max(1.0, floor(py)))
+	c.localGet(3)
+	c.op(opF64Floor)
+	c.f64Const(1.0)
+	c.op(opF64Max)
+	c.op(opI32TruncF64S)
+	c.localSet(19)
+
+	// fx = floor(x), ix = int32(fx) -> local 14 temporarily
+	c.localGet(0)
+	c.op(opF64Floor)
+	c.localTee(4)
+	c.op(opI32TruncF64S)
+	c.localSet(14)
+
+	// fy = floor(y), iy = int32(fy) -> local 15 temporarily
+	c.localGet(1)
+	c.op(opF64Floor)
+	c.localTee(5)
+	c.op(opI32TruncF64S)
+	c.localSet(15)
+
+	// tx = x - fx -> u = tx*tx*(3 - 2*tx)
+	c.localGet(0)
+	c.localGet(4)
+	c.op(opF64Sub)
+	c.localTee(4)
+	c.localGet(4)
+	c.op(opF64Mul)
+	c.f64Const(3.0)
+	c.f64Const(2.0)
+	c.localGet(4)
+	c.op(opF64Mul)
+	c.op(opF64Sub)
+	c.op(opF64Mul)
+	c.localSet(6)
+
+	// ty = y - fy -> v = ty*ty*(3 - 2*ty)
+	c.localGet(1)
+	c.localGet(5)
+	c.op(opF64Sub)
+	c.localTee(5)
+	c.localGet(5)
+	c.op(opF64Mul)
+	c.f64Const(3.0)
+	c.f64Const(2.0)
+	c.localGet(5)
+	c.op(opF64Mul)
+	c.op(opF64Sub)
+	c.op(opF64Mul)
+	c.localSet(7)
+
+	// ix0 = ((ix % pxi) + pxi) % pxi
+	c.localGet(14)
+	c.localGet(18)
+	c.op(opI32RemS)
+	c.localGet(18)
+	c.op(opI32Add)
+	c.localGet(18)
+	c.op(opI32RemS)
+	c.localTee(14)
+
+	// ix1 = (ix0 + 1) % pxi
+	c.i32Const(1)
+	c.op(opI32Add)
+	c.localGet(18)
+	c.op(opI32RemS)
+	c.localSet(16)
+
+	// iy0 = ((iy % pyi) + pyi) % pyi
+	c.localGet(15)
+	c.localGet(19)
+	c.op(opI32RemS)
+	c.localGet(19)
+	c.op(opI32Add)
+	c.localGet(19)
+	c.op(opI32RemS)
+	c.localTee(15)
+
+	// iy1 = (iy0 + 1) % pyi
+	c.i32Const(1)
+	c.op(opI32Add)
+	c.localGet(19)
+	c.op(opI32RemS)
+	c.localSet(17)
+
+	// n00 = hash(ix0, iy0)
+	c.localGet(14)
+	c.localSet(12)
+	c.localGet(15)
+	c.localSet(13)
+	emitMathNoiseHash(&c)
+	c.localSet(8)
+
+	// n10 = hash(ix1, iy0)
+	c.localGet(16)
+	c.localSet(12)
+	c.localGet(15)
+	c.localSet(13)
+	emitMathNoiseHash(&c)
+	c.localSet(9)
+
+	// n01 = hash(ix0, iy1)
+	c.localGet(14)
+	c.localSet(12)
+	c.localGet(17)
+	c.localSet(13)
+	emitMathNoiseHash(&c)
+	c.localSet(10)
+
+	// n11 = hash(ix1, iy1)
+	c.localGet(16)
+	c.localSet(12)
+	c.localGet(17)
+	c.localSet(13)
+	emitMathNoiseHash(&c)
+	c.localSet(11)
+
+	// nx0 = n00 + (n10 - n00) * u
+	c.localGet(8)
+	c.localGet(9)
+	c.localGet(8)
+	c.op(opF64Sub)
+	c.localGet(6)
+	c.op(opF64Mul)
+	c.op(opF64Add)
+	c.localSet(8)
+
+	// nx1 = n01 + (n11 - n01) * u
+	c.localGet(10)
+	c.localGet(11)
+	c.localGet(10)
+	c.op(opF64Sub)
+	c.localGet(6)
+	c.op(opF64Mul)
+	c.op(opF64Add)
+	c.localSet(10)
+
+	// nx0 + (nx1 - nx0) * v
+	c.localGet(8)
+	c.localGet(10)
+	c.localGet(8)
+	c.op(opF64Sub)
+	c.localGet(7)
+	c.op(opF64Mul)
+	c.op(opF64Add)
+
+	rt.mod.setFuncBody(rt.fnMathPNoise, []byte{
+		wasmF64, wasmF64, wasmF64, wasmF64, wasmF64, wasmF64, wasmF64, wasmF64,
+		wasmI32, wasmI32, wasmI32, wasmI32, wasmI32, wasmI32, wasmI32, wasmI32,
+	}, c.b)
+}
+
 func (rt *wasmRuntime) emitMathAtan2() {
 	// params: 0=y(f64), 1=x(f64) -> f64
 	// locals: 2=ax, 3=ay, 4=t, 5=t2, 6=a, 7=reduced(i32)

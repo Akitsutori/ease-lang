@@ -60,3 +60,8 @@ end
 to noise x y returns number
     -> math_noise x y
 end
+
+# Deterministic, seamlessly tileable 2D value noise in [0, 1] with horizontal period `px` and vertical period `py` (periods < 1 are clamped to 1).
+to pnoise x y px py returns number
+    -> math_pnoise x y px py
+end

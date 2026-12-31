@@ -160,6 +160,7 @@ type wasmRuntime struct {
 	fnMathLog            uint32
 	fnMathPow            uint32
 	fnMathNoise          uint32
+	fnMathPNoise         uint32
 }
 
 func newWasmRuntime(mod *wasmModule, allowHostCLI bool) *wasmRuntime {
@@ -319,6 +320,7 @@ func newWasmRuntime(mod *wasmModule, allowHostCLI bool) *wasmRuntime {
 	rt.fnMathLog = mod.reserveFunc([]byte{wasmF64}, []byte{wasmF64})
 	rt.fnMathPow = mod.reserveFunc([]byte{wasmF64, wasmF64}, []byte{wasmF64})
 	rt.fnMathNoise = mod.reserveFunc([]byte{wasmF64, wasmF64}, []byte{wasmF64})
+	rt.fnMathPNoise = mod.reserveFunc([]byte{wasmF64, wasmF64, wasmF64, wasmF64}, []byte{wasmF64})
 
 	// Export ease_alloc, ease_list_new, and memory
 	mod.addExport("memory", wasmKindMem, 0)
@@ -435,6 +437,7 @@ func (rt *wasmRuntime) emitAllBodies() {
 	rt.emitMathLog()
 	rt.emitMathPow()
 	rt.emitMathNoise()
+	rt.emitMathPNoise()
 }
 
 func (rt *wasmRuntime) emitAlloc() {

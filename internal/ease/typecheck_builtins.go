@@ -1131,7 +1131,7 @@ func (v *typeValidator) inferBuiltinCallTypeState(ex *CallExpr) varTypeState {
 		return varTypeState{exactNonRecord: true, exactBaseType: "text"}
 	case "text_detect":
 		return varTypeState{unionName: "encoding_kind"}
-	case "sys_clock", "size", "count", "floor", "round", "abs", "min", "max", "sum", "avg", "rand_roll", "math_sin", "math_cos", "math_tan", "math_atan2", "math_sqrt", "math_pow", "math_exp", "math_log", "math_noise", "screen_export_glb", "screen_export_png":
+	case "sys_clock", "size", "count", "floor", "round", "abs", "min", "max", "sum", "avg", "rand_roll", "math_sin", "math_cos", "math_tan", "math_atan2", "math_sqrt", "math_pow", "math_exp", "math_log", "math_noise", "math_pnoise", "screen_export_glb", "screen_export_png":
 		return varTypeState{exactNonRecord: true, exactBaseType: "number"}
 	case "screen_show":
 		return varTypeState{exactRecord: "FrameState"}
