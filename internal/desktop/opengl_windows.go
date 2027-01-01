@@ -3,7 +3,6 @@
 package desktop
 
 import (
-	"fmt"
 	"syscall"
 	"time"
 	"unsafe"
@@ -463,28 +462,6 @@ func (p *glProcs) uniform3f(loc uintptr, x, y, z float32) {
 	_, _, _ = syscall.SyscallN(p.glUniform3fv, loc, 1, uintptr(unsafe.Pointer(&v[0])))
 }
 
-type glWorldUniforms struct {
-	lightVP, shadowMap, hasShadow                  uintptr
-	tex, hasTex                                    uintptr
-	roughMap, hasRoughMap                          uintptr
-	metalMap, hasMetalMap                          uintptr
-	normalMap, hasNormalMap, uvScale               uintptr
-	objPos, objRot, objScale                       uintptr
-	camPos, yaw, pitch, roll, scale, near, far     uintptr
-	baseColor, emissive, glow, roughness           uintptr
-	metalness, opacity, pattern, additive, isTorus uintptr
-	sunDir, sunColor, sunIntensity                 uintptr
-	skyColor, horizonColor, ambient, fog           uintptr
-	exposure, tonemap, lightCount                  uintptr
-	lightPosI, lightCol                            uintptr
-}
-
-type glPrimMesh struct {
-	vao   uint32
-	vbo   uint32
-	count int32
-}
-
 // GLRenderer renders 2D/3D Ease scenes via pure-Go OpenGL 3.3 Core.
 type GLRenderer struct {
 	hwnd   uintptr
@@ -501,14 +478,9 @@ type GLRenderer struct {
 	blitW    int
 	blitH    int
 
-	worldProg  uint32
-	worldU     glWorldUniforms
-	worldPrims [6]glPrimMesh // indexed by WorldPrim* (1..5)
-	dynPrims   map[string]glPrimMesh
-	worldPost  glWorldPostState
-	userTex    map[uint32]uint32
-	core       glCoreProcs
-	world3d    world3dCore
+	userTex map[uint32]uint32
+	core    glCoreProcs
+	world3d world3dCore
 
 	ovProg    uint32
 	ovVAO     uint32
@@ -661,124 +633,6 @@ func (g *GLRenderer) ensureFontFamily(family uint8) {
 
 func (g *GLRenderer) initWorld3DPipeline() {
 	g.world3d.init(&g.core)
-}
-
-func (g *GLRenderer) uploadPrimVerts(verts []float32) glPrimMesh {
-	var pm glPrimMesh
-	if len(verts) < 8 {
-		return pm
-	}
-	pm.count = int32(len(verts) / 8)
-	_, _, _ = syscall.SyscallN(g.p.glGenVertexArrays, 1, uintptr(unsafe.Pointer(&pm.vao)))
-	_, _, _ = syscall.SyscallN(g.p.glGenBuffers, 1, uintptr(unsafe.Pointer(&pm.vbo)))
-	_, _, _ = syscall.SyscallN(g.p.glBindVertexArray, uintptr(pm.vao))
-	_, _, _ = syscall.SyscallN(g.p.glBindBuffer, glArrayBuffer, uintptr(pm.vbo))
-	_, _, _ = syscall.SyscallN(g.p.glBufferData, glArrayBuffer, uintptr(len(verts)*4), uintptr(unsafe.Pointer(&verts[0])), glStaticDraw)
-	_, _, _ = syscall.SyscallN(g.p.glEnableVertexAttrib, 0)
-	_, _, _ = syscall.SyscallN(g.p.glVertexAttribPointer, 0, 3, glFloat, 0, 32, 0)
-	_, _, _ = syscall.SyscallN(g.p.glEnableVertexAttrib, 1)
-	_, _, _ = syscall.SyscallN(g.p.glVertexAttribPointer, 1, 3, glFloat, 0, 32, 12)
-	_, _, _ = syscall.SyscallN(g.p.glEnableVertexAttrib, 2)
-	_, _, _ = syscall.SyscallN(g.p.glVertexAttribPointer, 2, 2, glFloat, 0, 32, 24)
-	return pm
-}
-
-func (g *GLRenderer) resolvePropMesh(prop Prop3D) (glPrimMesh, Vec3) {
-	if prop.MeshKind == WorldPrimBevel || prop.MeshKind == WorldPrimLathe || prop.MeshKind == WorldPrimExtrude || prop.MeshKind == WorldPrimSweep {
-		var key string
-		switch prop.MeshKind {
-		case WorldPrimBevel:
-			key = fmt.Sprintf("bevel:%.4f:%.4f:%.4f:%.4f", prop.MeshSize.X, prop.MeshSize.Y, prop.MeshSize.Z, prop.MeshRadius)
-		case WorldPrimLathe:
-			key = fmt.Sprintf("lathe:%d:%v", prop.MeshSegments, prop.MeshProfile)
-		case WorldPrimSweep:
-			key = fmt.Sprintf("sweep:%d:%v", prop.MeshSegments, prop.MeshProfile)
-		default:
-			key = fmt.Sprintf("extrude:%.4f:%d:%v:%v", prop.MeshSize.Z, prop.MeshUVMode, prop.MeshProfile, prop.MeshHoles)
-		}
-		if g.dynPrims == nil {
-			g.dynPrims = make(map[string]glPrimMesh)
-		}
-		if pm, ok := g.dynPrims[key]; ok {
-			return pm, prop.Scale
-		}
-		var md MeshData3D
-		switch prop.MeshKind {
-		case WorldPrimBevel:
-			md = BuildBevelMeshData(prop.MeshSize.X, prop.MeshSize.Y, prop.MeshSize.Z, prop.MeshRadius)
-		case WorldPrimLathe:
-			md = BuildLatheMeshData(prop.MeshProfile, prop.MeshSegments)
-		case WorldPrimSweep:
-			md = BuildSweepMeshData(prop.MeshProfile, prop.MeshSegments)
-		default:
-			md = BuildExtrudeMeshDataWithUV(prop.MeshProfile, prop.MeshHoles, prop.MeshSize.Z, prop.MeshUVMode == 1)
-		}
-		pm := g.uploadPrimVerts(InterleavedPNU(md))
-		g.dynPrims[key] = pm
-		return pm, prop.Scale
-	}
-	if prop.MeshKind == 0 || int(prop.MeshKind) >= len(g.worldPrims) {
-		return glPrimMesh{}, Vec3{}
-	}
-	sy := prop.MeshSize.Y * prop.Scale.Y
-	if prop.MeshKind == WorldPrimCapsule {
-		sy *= 0.5
-	}
-	return g.worldPrims[prop.MeshKind], Vec3{X: prop.MeshSize.X * prop.Scale.X, Y: sy, Z: prop.MeshSize.Z * prop.Scale.Z}
-}
-
-func (g *GLRenderer) bindTextureSlot(handle uint32, unit int, texLoc, hasLoc uintptr) {
-	if handle > 0 {
-		if tex, ok := g.userTex[handle]; ok && tex != 0 {
-			_, _, _ = syscall.SyscallN(g.p.glActiveTexture, glTexture0+uintptr(unit))
-			_, _, _ = syscall.SyscallN(g.p.glBindTexture, glTexture2D, uintptr(tex))
-			_, _, _ = syscall.SyscallN(g.p.glUniform1i, texLoc, uintptr(unit))
-			_, _, _ = syscall.SyscallN(g.p.glUniform1i, hasLoc, 1)
-			return
-		}
-	}
-	_, _, _ = syscall.SyscallN(g.p.glUniform1i, hasLoc, 0)
-}
-
-func (g *GLRenderer) bindMaterialTextures(mat Material3D) {
-	g.bindTextureSlot(mat.Texture, 0, g.worldU.tex, g.worldU.hasTex)
-	g.bindTextureSlot(mat.RoughnessMap, 3, g.worldU.roughMap, g.worldU.hasRoughMap)
-	g.bindTextureSlot(mat.MetalnessMap, 4, g.worldU.metalMap, g.worldU.hasMetalMap)
-	g.bindTextureSlot(mat.NormalMap, 5, g.worldU.normalMap, g.worldU.hasNormalMap)
-	_, _, _ = syscall.SyscallN(g.p.glActiveTexture, glTexture0)
-}
-
-func (g *GLRenderer) drawWorldProp(prop Prop3D) {
-	pm, objScale := g.resolvePropMesh(prop)
-	if pm.vao == 0 || pm.count <= 0 {
-		return
-	}
-	g.p.uniform3f(g.worldU.objPos, float32(prop.Pos.X), float32(prop.Pos.Y), float32(prop.Pos.Z))
-	g.p.uniform3f(g.worldU.objRot, float32(prop.Rot.X), float32(prop.Rot.Y), float32(prop.Rot.Z))
-	g.p.uniform3f(g.worldU.objScale, float32(objScale.X), float32(objScale.Y), float32(objScale.Z))
-	g.p.uniform3f(g.worldU.baseColor, float32(prop.Material.Color.R)/255, float32(prop.Material.Color.G)/255, float32(prop.Material.Color.B)/255)
-	g.p.uniform3f(g.worldU.emissive, float32(prop.Material.Emissive.R)/255, float32(prop.Material.Emissive.G)/255, float32(prop.Material.Emissive.B)/255)
-	g.p.uniform1f(g.worldU.glow, float32(prop.Material.Glow))
-	g.p.uniform1f(g.worldU.roughness, float32(prop.Material.Roughness))
-	g.p.uniform1f(g.worldU.metalness, float32(prop.Material.Metalness))
-	g.p.uniform1f(g.worldU.opacity, float32(prop.Material.Opacity))
-	_, _, _ = syscall.SyscallN(g.p.glUniform1i, g.worldU.pattern, uintptr(prop.Material.Pattern))
-	_, _, _ = syscall.SyscallN(g.p.glUniform1i, g.worldU.additive, uintptr(prop.Material.Blend))
-	var isT uintptr
-	if prop.MeshKind == WorldPrimTorus {
-		isT = 1
-	}
-	_, _, _ = syscall.SyscallN(g.p.glUniform1i, g.worldU.isTorus, isT)
-	ux, uy := float32(prop.Material.UVScale.X), float32(prop.Material.UVScale.Y)
-	if ux == 0 && uy == 0 {
-		ux, uy = 1, 1
-	}
-	g.p.uniform2f(g.worldU.uvScale, ux, uy)
-	g.bindMaterialTextures(prop.Material)
-	_, _, _ = syscall.SyscallN(g.p.glBindVertexArray, uintptr(pm.vao))
-	_, _, _ = syscall.SyscallN(g.p.glDrawArrays, glTriangles, 0, uintptr(pm.count))
-	g.curDraws++
-	g.curRasterV += int(pm.count)
 }
 
 // RenderWorld renders a declarative World3D scene using the shared platform-neutral world3dCore.
@@ -1082,26 +936,17 @@ func (g *GLRenderer) Close() {
 			_, _, _ = syscall.SyscallN(g.p.glDeleteBuffers, 1, uintptr(unsafe.Pointer(buf)))
 		}
 	}
-	for i := range g.worldPrims {
-		if g.worldPrims[i].vbo != 0 {
-			_, _, _ = syscall.SyscallN(g.p.glDeleteBuffers, 1, uintptr(unsafe.Pointer(&g.worldPrims[i].vbo)))
-		}
-		if g.worldPrims[i].vao != 0 {
-			_, _, _ = syscall.SyscallN(g.p.glDeleteVertexArrays, 1, uintptr(unsafe.Pointer(&g.worldPrims[i].vao)))
-		}
-	}
 	for _, vao := range []*uint32{&g.blitVAO, &g.ovVAO, &g.fontVAO, &g.spriteVAO} {
 		if *vao != 0 {
 			_, _, _ = syscall.SyscallN(g.p.glDeleteVertexArrays, 1, uintptr(unsafe.Pointer(vao)))
 		}
 	}
-	for _, prog := range []*uint32{&g.blitProg, &g.worldProg, &g.ovProg, &g.fontProg, &g.spriteProg} {
+	for _, prog := range []*uint32{&g.blitProg, &g.ovProg, &g.fontProg, &g.spriteProg} {
 		if *prog != 0 {
 			_, _, _ = syscall.SyscallN(g.p.glDeleteProgram, uintptr(*prog))
 		}
 	}
 	g.world3d.close()
-	g.closeWorldPost()
 	if g.hglrc != 0 {
 		_, _, _ = procWglMakeCurrent.Call(0, 0)
 		_, _, _ = procWglDeleteContext.Call(g.hglrc)
