@@ -215,3 +215,108 @@ to glow_rune target name sz base_r base_g base_b gr gg gb intensity returns scre
     em_tex = screen:texture target em_g
     -> mat with emissive_map = em_tex, glow = 1.6
 end
+
+# ---------------------------------------------------------------------------
+# Form-Aware Smart Material Layer System (Substance-style composable PBRSample)
+# ---------------------------------------------------------------------------
+
+# Geometry context for form-aware Smart Material layers.
+def SurfaceCtx
+    u         = 0
+    v         = 0
+    # > 0 convex exposed edge (paint chips / wear), < 0 concave crease (rust / grime / moisture)
+    curvature = 0
+    # 0 = occluded crevice .. 1 = fully open surface
+    ao        = 1
+    # -1 = downward overhang .. +1 = upward horizontal face
+    normal_y  = 1
+    # 0 = base/bottom .. 1 = top of object
+    height_y  = 0.5
+    seed      = 0
+end
+
+# Blends two `screen.PBRSample`s by clamped `mask` in [0..1] (albedo, height, roughness, metalness).
+to layer base_s over_s mask returns screen.PBRSample
+    t = math:saturate mask
+    c0 = base_s.color
+    c1 = over_s.color
+    col = rgba (math:lerp c0.r c1.r t) (math:lerp c0.g c1.g t) (math:lerp c0.b c1.b t) (math:lerp c0.a c1.a t)
+    h = math:lerp base_s.height over_s.height t
+    r = math:lerp base_s.roughness over_s.roughness t
+    m = math:lerp base_s.metalness over_s.metalness t
+    -> screen.PBRSample with color = col, height = (math:saturate h), roughness = (math:saturate r), metalness = (math:saturate m)
+end
+
+# Form-aware corrosion mask: favors concave creases, occluded crevices, bottom edges, and vertical streaks.
+to corrosion_mask ctx intensity returns number
+    n = math:fbm (ctx.u * 10.0 + ctx.seed * 1.7) (ctx.v * 10.0 + ctx.seed * 2.9) 4 10 10
+    streak = math:fbm (ctx.u * 22.0 + ctx.seed * 0.9) (ctx.v * 4.0 + ctx.seed * 1.3) 3 22 4
+    crease = math:saturate (0.0 - ctx.curvature)
+    occl = math:saturate (1.0 - ctx.ao)
+    bottom = 1.0 - (math:smoothstep 0.0 0.45 ctx.height_y)
+    drive = n * 0.50 + streak * 0.25 + crease * 0.45 + occl * 0.40 + bottom * 0.25
+    thresh = 0.86 - (math:saturate intensity) * 0.42
+    -> math:clamp ((drive - thresh) * 6.0) 0.0 1.0
+end
+
+# Form-aware oxidized rust sample (dark pitted iron -> orange-brown rust, rough 0.86..0.98).
+to corrosion ctx returns screen.PBRSample
+    n1 = math:fbm (ctx.u * 12.0 + ctx.seed * 1.1) (ctx.v * 12.0 + ctx.seed * 2.3) 4 12 12
+    n2 = math:fbm (ctx.u * 30.0 + 3.7) (ctx.v * 30.0 + 5.1) 3 30 30
+    t = math:saturate (n1 * 0.6 + n2 * 0.4)
+    col = rgb (math:lerp 78.0 132.0 t) (math:lerp 44.0 68.0 t) (math:lerp 28.0 36.0 t)
+    -> screen.PBRSample with color = col, height = (math:saturate (0.25 + t * 0.45)), roughness = (math:lerp 0.86 0.98 t), metalness = (math:lerp 0.18 0.04 t)
+end
+
+# Form-aware edge-wear mask: targets convex exposed outer edges (`curvature > 0`).
+to edge_wear_mask ctx intensity returns number
+    n = math:fbm (ctx.u * 18.0 + ctx.seed * 2.1) (ctx.v * 18.0 + ctx.seed * 3.4) 3 18 18
+    edge = math:saturate ctx.curvature
+    drive = edge * (0.55 + n * 0.65)
+    thresh = 0.62 - (math:saturate intensity) * 0.34
+    -> math:clamp ((drive - thresh) * 7.0) 0.0 1.0
+end
+
+# Exposed bare metal sample for chipped edges (roughness 0.24..0.38, metalness 0.88..0.96).
+to edge_wear ctx base_r base_g base_b returns screen.PBRSample
+    micro = math:fbm (ctx.u * 28.0 + ctx.seed * 0.8) (ctx.v * 28.0 + 2.1) 3 28 28
+    vm = 0.88 + micro * 0.24
+    col = rgb (base_r * vm) (base_g * vm) (base_b * vm)
+    -> screen.PBRSample with color = col, height = (math:saturate (0.62 + micro * 0.25)), roughness = (math:lerp 0.24 0.38 micro), metalness = (math:lerp 0.88 0.96 micro)
+end
+
+# Form-aware moss mask: grows on upward-facing surfaces (`normal_y > 0`) and occluded crevices.
+to moss_mask ctx intensity returns number
+    n = math:fbm (ctx.u * 10.0 + ctx.seed * 2.3) (ctx.v * 10.0 + ctx.seed * 4.1) 4 10 10
+    top = math:smoothstep 0.10 0.72 ctx.normal_y
+    occl = math:saturate (1.0 - ctx.ao)
+    drive = n * 0.55 + top * 0.55 + occl * 0.25
+    thresh = 0.88 - (math:saturate intensity) * 0.42
+    -> math:clamp ((drive - thresh) * 6.0) 0.0 1.0
+end
+
+# Deep olive-forest velvet moss sample (roughness 0.93..0.99).
+to moss ctx returns screen.PBRSample
+    tuft = math:fbm (ctx.u * 22.0 + ctx.seed * 1.9) (ctx.v * 22.0 + ctx.seed * 3.3) 4 22 22
+    fine = math:fbm (ctx.u * 40.0 + 2.7) (ctx.v * 40.0 + 5.1) 3 40 40
+    shade = 0.68 + tuft * 0.42 + (fine - 0.5) * 0.18
+    col = rgb (52.0 * shade) (74.0 * shade) (32.0 * shade)
+    -> screen.PBRSample with color = col, height = (math:saturate (0.62 + tuft * 0.32)), roughness = (math:lerp 0.93 0.99 fine), metalness = 0.0
+end
+
+# Form-aware dust mask: settles on upward-facing horizontal surfaces and crevices.
+to dust_mask ctx intensity returns number
+    n = math:fbm (ctx.u * 9.0 + ctx.seed * 1.4) (ctx.v * 9.0 + ctx.seed * 2.8) 3 9 9
+    top = math:smoothstep 0.25 0.85 ctx.normal_y
+    drive = n * 0.40 + top * 0.60
+    thresh = 0.82 - (math:saturate intensity) * 0.40
+    -> math:clamp ((drive - thresh) * 5.0) 0.0 1.0
+end
+
+# Warm matte dust sample (roughness 0.92..0.98).
+to dust ctx returns screen.PBRSample
+    n = math:fbm (ctx.u * 24.0 + ctx.seed * 0.6) (ctx.v * 24.0 + 4.1) 3 24 24
+    v = 148.0 + (n - 0.5) * 32.0
+    col = rgb (v * 1.04) (v * 0.98) (v * 0.86)
+    -> screen.PBRSample with color = col, height = (math:saturate (0.50 + n * 0.15)), roughness = (math:lerp 0.92 0.98 n), metalness = 0.0
+end

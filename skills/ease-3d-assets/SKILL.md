@@ -92,6 +92,17 @@ Do **not** rely on image preview diffing to catch geometry or triangulation bugs
 - `pbr:rust win name sz intensity` — heavy corroded iron/wire
 - `pbr:glow_rune win name sz br bg bb gr gg gb int` — dark base + glowing `emissive_map` veins
 
+### Composable Form-Aware Smart Materials (`pbr.SurfaceCtx` + `pbr:layer`)
+Stack reusable weathering layers instead of rewriting noise per asset:
+```ease
+ctx = pbr.SurfaceCtx with u = u, v = v, curvature = curv, ao = ao, normal_y = ny, height_y = hy, seed = 1.0
+s0 = pbr:layer base_s (pbr:corrosion ctx) (pbr:corrosion_mask ctx 0.65)
+s1 = pbr:layer s0 (pbr:edge_wear ctx 188 192 198) (pbr:edge_wear_mask ctx 0.55)
+s2 = pbr:layer s1 (pbr:moss ctx) (pbr:moss_mask ctx 0.45)
+s3 = pbr:layer s2 (pbr:dust ctx) (pbr:dust_mask ctx 0.30)
+```
+Bake the stacked `grid sz sz of screen.PBRSample` once via `screen:bakePbr`.
+
 ### Custom Material Rules
 - Use **native `math:fbm x y octaves px py`** (`px, py >= 1` for seamless tiling) + `math:fract`, `math:saturate`, `math:smoothstep`. Bake all 4 maps in one pass via `screen:bakePbr win name samples normal_strength`.
 - **3-Frequency Heightmap Rule:** Every normal map combines Macro (form/ribs/planks) + Meso (chips/dents/creases) + Micro (`math:fbm (u * 28.0) (v * 28.0) 3 28 28` across **100%** of the surface).

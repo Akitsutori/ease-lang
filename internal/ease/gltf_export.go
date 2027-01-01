@@ -115,7 +115,7 @@ func appendGLTFVert(m *gltfMeshData, px, py, pz, nx, ny, nz, u, v float32) {
 }
 
 func buildGLTFSphereMesh(r float64) gltfMeshData {
-	const segs, rings = 20, 14
+	const segs, rings = 32, 22
 	var m gltfMeshData
 	for i := 0; i <= rings; i++ {
 		v := float64(i) / float64(rings)
@@ -733,8 +733,8 @@ func computeMeshVertexAO(md desktop.MeshData3D) []float32 {
 		ny := float64(md.Normals[i*3+1])
 		hemi := math.Max(0.0, -ny) * 0.14
 		hNorm := math.Max(0.0, math.Min(1.0, (float64(md.Positions[i*3+1])-md.MinPos[1])/spanY))
-		baseAO := (1.0 - hNorm) * (1.0 - hNorm) * 0.10
-		ao := float32(math.Max(0.64, math.Min(1.0, 1.0-concav*0.26-hemi-baseAO)))
+		baseAO := (1.0 - hNorm) * (1.0 - hNorm) * 0.24
+		ao := float32(math.Max(0.54, math.Min(1.0, 1.0-concav*0.28-hemi-baseAO)))
 		out[i*3] = ao
 		out[i*3+1] = ao
 		out[i*3+2] = ao

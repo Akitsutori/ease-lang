@@ -1518,3 +1518,50 @@ run_test
 		t.Fatalf("expected 2 meshes, got %d", len(doc.Meshes))
 	}
 }
+
+func TestPbrSmartMaterialLayers(t *testing.T) {
+	src := `import pbr
+import screen
+
+to run_test
+    crease = pbr.SurfaceCtx with u = 0.4, v = 0.2, curvature = -0.8, ao = 0.25, normal_y = 0.1, height_y = 0.05, seed = 1.0
+    flat   = pbr.SurfaceCtx with u = 0.4, v = 0.2, curvature = 0.0,  ao = 1.00, normal_y = 0.1, height_y = 0.90, seed = 1.0
+    edge   = pbr.SurfaceCtx with u = 0.4, v = 0.2, curvature = 0.9,  ao = 1.00, normal_y = 0.2, height_y = 0.50, seed = 1.0
+    top    = pbr.SurfaceCtx with u = 0.4, v = 0.2, curvature = 0.0,  ao = 0.60, normal_y = 0.95, height_y = 0.80, seed = 1.0
+    under  = pbr.SurfaceCtx with u = 0.4, v = 0.2, curvature = 0.0,  ao = 0.95, normal_y = -0.8, height_y = 0.20, seed = 1.0
+
+    if (pbr:corrosion_mask crease 0.6) <= (pbr:corrosion_mask flat 0.6)
+        say "bad_corrosion"
+    end
+    if (pbr:edge_wear_mask edge 0.6) <= (pbr:edge_wear_mask flat 0.6)
+        say "bad_edge_wear"
+    end
+    if (pbr:moss_mask top 0.6) <= (pbr:moss_mask under 0.6)
+        say "bad_moss"
+    end
+    if (pbr:dust_mask top 0.6) <= (pbr:dust_mask under 0.6)
+        say "bad_dust"
+    end
+
+    a = pbr:sample (pbr:rgb 40 60 80) 0.2 0.3 0.9
+    b = pbr:corrosion crease
+    m0 = pbr:layer a b 0.0
+    m1 = pbr:layer a b 1.0
+    if (abs (m0.roughness - a.roughness)) > 0.0001
+        say "bad_layer_0"
+    end
+    if (abs (m1.roughness - b.roughness)) > 0.0001
+        say "bad_layer_1"
+    end
+    say "ok"
+end
+run_test
+`
+	var buf bytes.Buffer
+	if _, err := EvalProgramWithOptions(src, "", EvalOptions{Out: &buf, Headless: true}); err != nil {
+		t.Fatalf("EvalProgramWithOptions failed: %v", err)
+	}
+	if got := strings.TrimSpace(buf.String()); got != "ok" {
+		t.Fatalf("expected ok, got %q", got)
+	}
+}
