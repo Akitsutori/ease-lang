@@ -269,11 +269,12 @@ func readWorldProp(pr *RecordValue) (desktop.Prop3D, bool) {
 			prop.MeshUVMode = 1
 		}
 		if dr, ok := mr.Fields["deform"].(*RecordValue); ok && dr != nil {
-			prop.MeshDeform = [4]float64{
+			prop.MeshDeform = [5]float64{
 				float64(float32(readWorldFloat(dr, "arch", 0))),
 				float64(float32(readWorldFloat(dr, "cup", 0))),
 				float64(float32(readWorldFloat(dr, "twist", 0))),
 				float64(float32(readWorldFloat(dr, "wave", 0))),
+				float64(float32(readWorldFloat(dr, "noise", 0))),
 			}
 		}
 	}

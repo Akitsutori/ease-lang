@@ -45,7 +45,7 @@ func (wc *wasmCompiler) emitMeasureGlbPropsBody(propLay, meshLay, ringLay *wasmR
 	c.brIf()
 
 	c.localGet(7)
-	c.i32Const(164)
+	c.i32Const(168)
 	c.op(opI32Add)
 	c.localSet(7)
 
@@ -399,9 +399,9 @@ func emitPackGlbPropExtra(c *wasmCodeBuf, p glbPropPackLocals) {
 	}
 	c.memOp(opI32Store, 2, 144)
 
-	// deform.{arch,cup,twist,wave} (@148..@160)
+	// deform.{arch,cup,twist,wave,noise} (@148..@164)
 	if defF, ok := meshLay.byName["deform"]; ok && p.defLay != nil {
-		for di, name := range []string{"arch", "cup", "twist", "wave"} {
+		for di, name := range []string{"arch", "cup", "twist", "wave", "noise"} {
 			off := uint32(148 + di*4)
 			c.localGet(posL)
 			c.localGet(meshPtrL)
@@ -424,7 +424,7 @@ func emitPackGlbPropExtra(c *wasmCodeBuf, p glbPropPackLocals) {
 			c.memOp(opF32Store, 2, off)
 		}
 	} else {
-		for di := range 4 {
+		for di := range 5 {
 			c.localGet(posL)
 			c.f64Const(0)
 			c.op(opF32DemoteF64)
@@ -432,7 +432,7 @@ func emitPackGlbPropExtra(c *wasmCodeBuf, p glbPropPackLocals) {
 		}
 	}
 
-	emitAdvancePos(c, posL, 164)
+	emitAdvancePos(c, posL, 168)
 
 	emitPackPoint2DList(c, posL, profListL, profLenL, jL, profDataL, pt2PtrL, pt2Lay)
 

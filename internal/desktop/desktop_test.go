@@ -341,9 +341,13 @@ func TestPatchAndDeformGeometry(t *testing.T) {
 		t.Fatalf("expected doubly-curved patch Z span > 0.05, got [%.4f, %.4f]", p.MinPos[2], p.MaxPos[2])
 	}
 	b := BuildBoxMeshData(0.3, 0.4, 0.01)
-	bd := ApplyMeshDeform(b, [4]float64{-0.15, 0.05, 0.2, 0.02})
+	bd := ApplyMeshDeform(b, [5]float64{-0.15, 0.05, 0.2, 0.02, 0.0})
 	if bd.MaxPos[2]-bd.MinPos[2] <= b.MaxPos[2]-b.MinPos[2]+0.04 {
 		t.Fatalf("expected deform to curve box Z span, got %.4f -> %.4f", b.MaxPos[2]-b.MinPos[2], bd.MaxPos[2]-bd.MinPos[2])
+	}
+	bn := ApplyMeshDeform(b, [5]float64{0, 0, 0, 0, 0.02})
+	if bn.MaxPos[2]-bn.MinPos[2] <= b.MaxPos[2]-b.MinPos[2] {
+		t.Fatalf("expected noise displace to expand box Z span, got %.4f -> %.4f", b.MaxPos[2]-b.MinPos[2], bn.MaxPos[2]-bn.MinPos[2])
 	}
 }
 

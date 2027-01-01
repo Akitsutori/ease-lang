@@ -686,6 +686,59 @@ func computeMeshTangents(md desktop.MeshData3D) []float32 {
 	return out
 }
 
+// computeMeshVertexAO estimates per-vertex occlusion in [0.64..1.0] from local
+// crease concavity (neighbor edges bending toward +N) and subtle hemisphere darkening.
+func computeMeshVertexAO(md desktop.MeshData3D) []float32 {
+	vCount := len(md.Positions) / 3
+	acc := make([]float64, vCount)
+	cnt := make([]float64, vCount)
+	addEdge := func(a, b int) {
+		dx := float64(md.Positions[b*3] - md.Positions[a*3])
+		dy := float64(md.Positions[b*3+1] - md.Positions[a*3+1])
+		dz := float64(md.Positions[b*3+2] - md.Positions[a*3+2])
+		dl := math.Sqrt(dx*dx + dy*dy + dz*dz)
+		if dl < 1e-6 {
+			return
+		}
+		nx, ny, nz := float64(md.Normals[a*3]), float64(md.Normals[a*3+1]), float64(md.Normals[a*3+2])
+		// Positive dot means neighbor lies in front of the surface (concave crease -> occluded).
+		d := (dx*nx + dy*ny + dz*nz) / dl
+		if d > 0 {
+			acc[a] += d
+		}
+		cnt[a] += 1.0
+	}
+	for i := 0; i+2 < len(md.Indices); i += 3 {
+		i0, i1, i2 := int(md.Indices[i]), int(md.Indices[i+1]), int(md.Indices[i+2])
+		if i0 >= vCount || i1 >= vCount || i2 >= vCount {
+			continue
+		}
+		addEdge(i0, i1)
+		addEdge(i0, i2)
+		addEdge(i1, i0)
+		addEdge(i1, i2)
+		addEdge(i2, i0)
+		addEdge(i2, i1)
+	}
+	spanY := math.Max(1e-6, md.MaxPos[1]-md.MinPos[1])
+	out := make([]float32, vCount*3)
+	for i := range vCount {
+		concav := 0.0
+		if cnt[i] > 0 {
+			concav = math.Min(1.0, (acc[i]/cnt[i])*1.6)
+		}
+		ny := float64(md.Normals[i*3+1])
+		hemi := math.Max(0.0, -ny) * 0.14
+		hNorm := math.Max(0.0, math.Min(1.0, (float64(md.Positions[i*3+1])-md.MinPos[1])/spanY))
+		baseAO := (1.0 - hNorm) * (1.0 - hNorm) * 0.10
+		ao := float32(math.Max(0.64, math.Min(1.0, 1.0-concav*0.26-hemi-baseAO)))
+		out[i*3] = ao
+		out[i*3+1] = ao
+		out[i*3+2] = ao
+	}
+	return out
+}
+
 func (e *glbEncoder) addMesh(p desktop.Prop3D, matIdx int) (int, error) {
 	md, err := buildGLTFMeshForProp(p)
 	if err != nil {
@@ -737,6 +790,17 @@ func (e *glbEncoder) addMesh(p desktop.Prop3D, matIdx int) (int, error) {
 			"type":          "VEC4",
 		})
 		attrs["TANGENT"] = tanAcc
+	}
+	if p.Material.Glow <= 0 && p.Material.EmissiveMap == 0 {
+		aoBV := e.addBufferView(encodeFloat32Slice(computeMeshVertexAO(md)), 34962)
+		aoAcc := len(e.doc.Accessors)
+		e.doc.Accessors = append(e.doc.Accessors, map[string]any{
+			"bufferView":    aoBV,
+			"componentType": 5126,
+			"count":         vCount,
+			"type":          "VEC3",
+		})
+		attrs["COLOR_0"] = aoAcc
 	}
 
 	idxBV := e.addBufferView(encodeUint32Slice(md.Indices), 34963)

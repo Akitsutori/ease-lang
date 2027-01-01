@@ -56,6 +56,7 @@ Do **not** rely on image preview diffing to catch geometry or triangulation bugs
 | Doubly-curved organic sheet (leaf, petal, banner, cloth, sail) | `screen:patch w h segs_x segs_y arch cup twist wave` | `[0..1]` UVs; pair with RGBA alpha-cutout (`a = 0` → `alphaMode = "MASK"`, `doubleSided = true`). |
 | Arbitrary freeform 3D surface (draped cloth, laundry, drooping leaves, terrain) | `screen:surface grid_of_point3d` | Build any `grid cols rows of screen.Point3D` via `swarm over` using gravity droop, folds, `math:fbm`, or waves. |
 | Bent/twisted version of any mesh (`extrude`, `bevel`, `box`) | `screen:deform mesh arch cup twist wave` | Non-destructive 3D bend/cup/twist/wave across local `(x, y)` bounds. |
+| Organic rocky/dented/crumpled displacement on any mesh | `screen:displace mesh amount` | Deterministic 3D normal-space noise displacement (rocks, dents, pillows, cloth). |
 | Bent thin shell (blade, guard, fender) | `screen:bezier` + `screen:offset_curve` | Sample mounts with `screen:bezier_at` (`sample.position`, `sample.normal`). |
 | Bent shaft, forged arm, twig, cable, hose | `screen:sweep path radii segs` | Continuous smooth normals, zero segment seams. |
 | Bulbous / fluted organic body (straw, pumpkin, vessel) | `screen:loft rings heights` | Pass star-fluted `Ring2D`s (see §5). |

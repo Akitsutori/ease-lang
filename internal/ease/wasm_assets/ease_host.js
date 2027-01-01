@@ -197,12 +197,12 @@
     return { pos: [p.pos[0]+rp[0], p.pos[1]+rp[1], p.pos[2]+rp[2]], rot: composeEulerJS(p.rot, c.rot), scale: [c.scale[0]*p.scale[0], c.scale[1]*p.scale[1], c.scale[2]*p.scale[2]] };
   }
   function readPropEntryJS(dv, st, readStrFn) {
-    if (st.off + 164 > dv.byteLength) return null;
+    if (st.off + 168 > dv.byteLength) return null;
     const o = st.off;
     const profLen = dv.getUint32(o + 116, true);
     const holeCount = dv.getUint32(o + 120, true);
-    const meshDeform = [dv.getFloat32(o + 148, true), dv.getFloat32(o + 152, true), dv.getFloat32(o + 156, true), dv.getFloat32(o + 160, true)];
-    st.off = o + 164;
+    const meshDeform = [dv.getFloat32(o + 148, true), dv.getFloat32(o + 152, true), dv.getFloat32(o + 156, true), dv.getFloat32(o + 160, true), dv.getFloat32(o + 164, true)];
+    st.off = o + 168;
     if (st.off + profLen * 8 > dv.byteLength) return null;
     const profile = [];
     for (let i = 0; i < profLen; i++) {
@@ -867,14 +867,18 @@
     return new Float32Array(out);
   }
   function applyDeformVertsJS(data, deform) {
-    if (!deform || (Math.abs(deform[0])<=1e-6 && Math.abs(deform[1])<=1e-6 && Math.abs(deform[2])<=1e-6 && Math.abs(deform[3])<=1e-6)) return data;
+    if (!deform || (Math.abs(deform[0])<=1e-6 && Math.abs(deform[1])<=1e-6 && Math.abs(deform[2])<=1e-6 && Math.abs(deform[3])<=1e-6 && Math.abs(deform[4]||0)<=1e-6)) return data;
     const out = new Float32Array(data);
     let mnX = Infinity, mxX = -Infinity, mnY = Infinity, mxY = -Infinity;
     for (let i = 0; i < out.length; i += 8) { mnX = Math.min(mnX, out[i]); mxX = Math.max(mxX, out[i]); mnY = Math.min(mnY, out[i+1]); mxY = Math.max(mxY, out[i+1]); }
     const spanX = Math.max(1e-6, mxX - mnX), spanY = Math.max(1e-6, mxY - mnY);
-    const [arch, cup, twist, wave] = deform;
+    const [arch, cup, twist, wave, noiseAmp = 0] = deform;
     for (let i = 0; i < out.length; i += 8) {
       let x = out[i], y = out[i+1], z = out[i+2];
+      if (Math.abs(noiseAmp) > 1e-6) {
+        const d = (0.55*Math.sin(x*13.1+y*7.3+z*5.7) + 0.30*Math.sin(x*23.7-y*17.9+z*11.3) + 0.15*Math.cos(x*31.3+y*29.1-z*19.7)) * noiseAmp;
+        x += out[i+3] * d; y += out[i+4] * d; z += out[i+5] * d;
+      }
       const u = (x - mnX) / spanX - 0.5, v = (y - mnY) / spanY, s = u * 2;
       z += arch * v * v + cup * s * s + wave * Math.sin(v * Math.PI * 4) * s;
       if (Math.abs(twist) > 1e-6) { const ca = Math.cos(twist * v), sa = Math.sin(twist * v); const nx = x * ca - z * sa; z = x * sa + z * ca; x = nx; }
@@ -924,7 +928,7 @@
     return new Float32Array(out);
   }
   function resolveWorldPropMeshJS(p) {
-    const hasDef = p.meshDeform && (Math.abs(p.meshDeform[0])>1e-6 || Math.abs(p.meshDeform[1])>1e-6 || Math.abs(p.meshDeform[2])>1e-6 || Math.abs(p.meshDeform[3])>1e-6);
+    const hasDef = p.meshDeform && (Math.abs(p.meshDeform[0])>1e-6 || Math.abs(p.meshDeform[1])>1e-6 || Math.abs(p.meshDeform[2])>1e-6 || Math.abs(p.meshDeform[3])>1e-6 || Math.abs(p.meshDeform[4]||0)>1e-6);
     if (p.meshKind === 6 || p.meshKind === 7 || p.meshKind === 8 || p.meshKind === 9 || p.meshKind === 10 || p.meshKind === 11 || p.meshKind === 12 || p.meshKind === 13 || hasDef) {
       const dKey = hasDef ? (":d" + p.meshDeform.map(v => v.toFixed(4)).join(",")) : "";
       const key = (p.meshKind === 6 ? ("b:" + p.meshSize.join(",") + "," + p.meshRadius) : p.meshKind === 7 ? ("l:" + p.meshSegments + ":" + JSON.stringify(p.meshProfile)) : p.meshKind === 9 ? ("s:" + p.meshSegments + ":" + JSON.stringify(p.meshProfile)) : p.meshKind === 10 ? ("sp:" + JSON.stringify(p.meshProfile) + ":" + JSON.stringify(p.meshHoles)) : p.meshKind === 11 ? ("lf:" + JSON.stringify(p.meshProfile) + ":" + JSON.stringify(p.meshHoles)) : p.meshKind === 12 ? ("pt:" + p.meshSize[0] + "," + p.meshSize[1] + "," + p.meshSegments + ":" + JSON.stringify(p.meshProfile)) : p.meshKind === 13 ? ("sf:" + JSON.stringify(p.meshHoles)) : ("e:" + p.meshSize[2] + ":" + JSON.stringify(p.meshProfile) + ":" + JSON.stringify(p.meshHoles))) + dKey;

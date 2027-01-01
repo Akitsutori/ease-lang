@@ -184,12 +184,13 @@ def CurveSample
     normal   = Point2D with x = 0, y = 1
 end
 
-# Optional non-destructive 3D bend/cup/twist/wave deformation applied across normalized local (x, y) bounds.
+# Optional non-destructive 3D bend/cup/twist/wave/noise deformation applied across normalized local (x, y) bounds.
 def Deform3D
     arch  = 0
     cup   = 0
     twist = 0
     wave  = 0
+    noise = 0
 end
 
 def Mesh3D
@@ -553,6 +554,12 @@ end
 # Applies non-destructive `arch`, `cup`, `twist`, and `wave` 3D bending to any `Mesh3D`.
 to deform mesh arch cup twist wave returns Mesh3D
     -> mesh with deform = (Deform3D with arch = arch, cup = cup, twist = twist, wave = wave)
+end
+
+# Displaces vertices of any `Mesh3D` along their normals by deterministic 3D noise of amplitude `amount` (rocks, dents, crumpled cloth).
+to displace mesh amount returns Mesh3D
+    d = mesh.deform
+    -> mesh with deform = (Deform3D with arch = d.arch, cup = d.cup, twist = d.twist, wave = d.wave, noise = amount)
 end
 
 # Builds a freeform 3D UV surface mesh from a `grid of Point3D` (any organic drape, cloth fold, wave, or crumpled shape).

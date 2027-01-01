@@ -1254,9 +1254,9 @@ func BuildLoftMeshData(rings2D [][]Vec2, heights []Vec2) MeshData3D {
 	return appendSmoothRingsMesh(rings, vCoords, true)
 }
 
-// HasMeshDeform reports whether any non-zero arch/cup/twist/wave deformation parameter is active.
-func HasMeshDeform(d [4]float64) bool {
-	return math.Abs(d[0]) > 1e-6 || math.Abs(d[1]) > 1e-6 || math.Abs(d[2]) > 1e-6 || math.Abs(d[3]) > 1e-6
+// HasMeshDeform reports whether any non-zero arch/cup/twist/wave/noise deformation parameter is active.
+func HasMeshDeform(d [5]float64) bool {
+	return math.Abs(d[0]) > 1e-6 || math.Abs(d[1]) > 1e-6 || math.Abs(d[2]) > 1e-6 || math.Abs(d[3]) > 1e-6 || math.Abs(d[4]) > 1e-6
 }
 
 // BuildPatchMeshData builds a doubly-curved parametric surface patch in [x=-w/2..w/2, y=0..h]
@@ -1343,13 +1343,20 @@ func BuildPatchMeshData(w, h float64, segsX int, profile []Vec2) MeshData3D {
 	return m
 }
 
-// ApplyMeshDeform applies arch, cup, twist, and wave deformation ([4]float64)
+func meshDispNoise3D(x, y, z float64) float64 {
+	// Deterministic smooth trigonometric 3D noise in [-1..1] matching JS/WASM parity.
+	return 0.55*math.Sin(x*13.1+y*7.3+z*5.7) +
+		0.30*math.Sin(x*23.7-y*17.9+z*11.3) +
+		0.15*math.Cos(x*31.3+y*29.1-z*19.7)
+}
+
+// ApplyMeshDeform applies arch, cup, twist, wave, and normal-space noise displacement ([5]float64)
 // across normalized local (x, y) bounds and recomputes face-oriented normals.
-func ApplyMeshDeform(md MeshData3D, deform [4]float64) MeshData3D {
+func ApplyMeshDeform(md MeshData3D, deform [5]float64) MeshData3D {
 	if !HasMeshDeform(deform) || len(md.Positions) < 3 || len(md.Indices) < 3 {
 		return md
 	}
-	arch, cup, twist, wave := deform[0], deform[1], deform[2], deform[3]
+	arch, cup, twist, wave, noiseAmp := deform[0], deform[1], deform[2], deform[3], deform[4]
 	mn, mx := md.MinPos, md.MaxPos
 	if mn == mx {
 		mn, mx = computeMeshBounds3D(md.Positions)
@@ -1362,6 +1369,12 @@ func ApplyMeshDeform(md MeshData3D, deform [4]float64) MeshData3D {
 	copy(nrm, md.Normals)
 	for i := 0; i+2 < len(pos); i += 3 {
 		x, y, z := float64(pos[i]), float64(pos[i+1]), float64(pos[i+2])
+		if math.Abs(noiseAmp) > 1e-6 && i+2 < len(md.Normals) {
+			d := meshDispNoise3D(x, y, z) * noiseAmp
+			x += float64(md.Normals[i]) * d
+			y += float64(md.Normals[i+1]) * d
+			z += float64(md.Normals[i+2]) * d
+		}
 		u := (x-mn[0])/spanX - 0.5
 		v := (y - mn[1]) / spanY
 		s := u * 2.0

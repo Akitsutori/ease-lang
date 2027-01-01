@@ -426,7 +426,7 @@ func jitReadPackedProp3D(mod api.Module, buf []byte, off int) (desktop.Prop3D, b
 }
 
 func jitReadGlbProp(mod api.Module, buf []byte, off *int) (desktop.Prop3D, bool, bool) {
-	if *off+164 > len(buf) {
+	if *off+168 > len(buf) {
 		return desktop.Prop3D{}, false, false
 	}
 	prop, keep := jitReadPackedProp3D(mod, buf, *off)
@@ -444,13 +444,14 @@ func jitReadGlbProp(mod api.Module, buf []byte, off *int) (desktop.Prop3D, bool,
 	prop.MeshSegments = int(jitReadU32(buf, *off+112))
 	profLen := int(jitReadU32(buf, *off+116))
 	holeCount := int(jitReadU32(buf, *off+120))
-	prop.MeshDeform = [4]float64{
+	prop.MeshDeform = [5]float64{
 		jitReadF32(buf, *off+148),
 		jitReadF32(buf, *off+152),
 		jitReadF32(buf, *off+156),
 		jitReadF32(buf, *off+160),
+		jitReadF32(buf, *off+164),
 	}
-	*off += 164
+	*off += 168
 	if profLen < 0 || holeCount < 0 || *off+profLen*8 > len(buf) {
 		return desktop.Prop3D{}, false, false
 	}
