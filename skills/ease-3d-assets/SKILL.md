@@ -9,6 +9,35 @@ Coordinate system: **Right-handed** (`+X` right, `+Y` up, `+Z` toward viewer, `1
 
 ---
 
+## 0. API Reference (3D)
+
+`llms.txt` covers the language only; all 3D signatures live here. `screen.<Type>` records are built with `with`.
+
+**Types**
+- `World3D` (`camera`, `sun`, `environment`, `props`, `groups`, `lights`), `Sun3D`, `Environment3D`
+- `Group3D` (opt `name`, `position`, `rotation`, `scale`, `props`, `groups`), `Prop3D` (opt `name`, `mesh`, `material`, `position`, `rotation`, `scale`)
+- `Material3D` (opt `name`, `color`, `roughness`, `metalness`, `emissive`, `glow`, `opacity`, `pattern` `"solid"|"grid"|"checker"|"noise"|"edge"`, `blend`, `texture`, `roughness_map`, `metalness_map`, `normal_map`, `emissive_map`, `sided`, `uv_scale`, `alpha_mode` `"auto"|"opaque"|"mask"|"blend"`)
+- Ease renderers only, omitted from `.glb`: `Material3D` fields `detail_normal_map`, `detail_roughness_map`, `detail_scale`, `height_map`, `parallax_depth` (see §5)
+- `Ring2D` (`points`), `UVMode` (`"meters"|"normalized"`), `SidedMode` (`"single"|"double"`), `PBRSample` (`color`, `height`, `roughness`, `metalness`)
+
+**Camera:** `screen:aim cam`->Point3D, `screen:project cam win p`->Point2D (behind: -10000), `screen:render win world`.
+
+**Meshes** (all return Mesh3D)
+- `screen:box w h d`, `sphere r`, `cylinder r h`, `capsule r h`, `torus R r`, `bevel w h d r`
+- `screen:lathe prof segs`, `extrude out holes d` (UVs in `"meters"`), `extrude_uv out holes d uv_mode`
+- `screen:sweep path radii segs`, `sweep_profile prof path scales twists`, `loft rings heights`
+- `screen:patch w h sx sy arch cup twist wave`, `surface grid_pt3`, `deform mesh arch cup twist wave`, `displace mesh amp`
+- `screen:decal_patch lathe_prof y0 y1 angle span offset` (cutout overlay on a lathe wall; radians, 0 = front)
+- `screen:helix_path r h turns steps` returns `sequence of Point3D` (sweep paths)
+
+**Textures & export:** `screen:texture win src`->handle, `screen:normals heights str`->`grid of Color`, `screen:bakePbr win name samples norm_str`->Material3D (single pass over a `grid of PBRSample`), `screen:exportGlb world path`->bytes.
+
+**`pbr` presets** (return a calibrated `screen.Material3D`): `wood`, `plywood`, `leather`, `metal`, `painted_metal`, `brass`, `concrete`, `rust`, `glow_rune` (arguments in §5). Helpers: `rgb r g b`, `rgba r g b a`, `sample col h rough met`. Smart layers: `SurfaceCtx` (`u`, `v`, `curvature`, `ao`, `normal_y`, `height_y`, `seed`), `pbr:layer a b mask`, `corrosion`/`corrosion_mask`, `edge_wear`/`edge_wear_mask`, `moss`/`moss_mask`, `dust`/`dust_mask`.
+
+**CLI:** `ease preview file.ease [-out preview.png] [-zoom 2.5]` renders a headless 2x2 studio sheet. Tiled materials (`uv_scale`) need periodic noise `math:fbm (u*px) (v*py) oct px py`.
+
+---
+
 ## 1. Mandatory Pre-Flight Decomposition (Before First Line of Code)
 
 Never jump straight into coding or default to a generic template. List 4 items first:
@@ -126,6 +155,13 @@ A 256 px texture stretched once around a 1.8 m drum is ~7 mm per texel. Do not u
 - A `screen:surface` mesh with a cutout texture gets no baked vertex AO in `.glb`.
 - Reusing one baked material with another `uv_scale` (wall and lid) shares the images and costs no extra bytes.
 - Hide repetition with a few blotch decals at irregular spots. Check close up: `ease preview asset.ease -out close.png -zoom 2.5`.
+
+### Soft Decals, Detail Maps, Parallax
+- **Soft overlays** (dust, soot, run-off): `mat with alpha_mode = "blend"` and vary the texture `a` smoothly. Blend props write no depth, cast no shadow and draw in scene order, so list the upper decal last. Exports as `BLEND`.
+- **Detail maps:** `detail_normal_map` + `detail_roughness_map` (grayscale, 128 = unchanged) tile `detail_scale` times over the mesh UVs, independent of `uv_scale`. Strength near 1 suits paint; pitted rust takes about 7. The alpha of `normal_map` weights the detail per texel, so rust gets it fully while sound paint stays smooth.
+- **Parallax:** `height_map` (white = surface) with `parallax_depth` in metres. Subtle at 1-2 mm: it shows close up and at grazing angles, never on the silhouette.
+- **Not in `.glb`:** glTF has no detail or height maps. For a file-only deliverable, bake pores into albedo/normal or model real depth.
+- **Avoid comic outlines:** do not darken chip edges in albedo and keep normal strength about 2; the step in the normal map already reads as an edge.
 
 ### Copy-Ready: Fluted Organic Ring + Longitudinal Straw (`loft`)
 ```ease
