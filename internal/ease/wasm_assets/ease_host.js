@@ -1162,7 +1162,7 @@
       "else if(uPattern==3){float n=h21(floor(vUV*24.0+vWorldPos.xz*2.0));albL*=mix(0.70,1.25,n);}\n" +
       "else if(uPattern==4){float bd=min(min(vUV.x,1.0-vUV.x),min(vUV.y,1.0-vUV.y)),fw=max(fwidth(bd),0.0015),ed=1.0-smoothstep(0.018-fw,0.018+fw,bd);vec3 emCol=toLin(uEmissive);albL=mix(albL,emCol,ed*0.35);emL=emCol*max(uGlow,1.2)*ed;}\n" +
       "vec3 N=normalize(vWorldNorm),V=normalize(uCamPos-vWorldPos);\n" +
-      "if(uHasNormalMap!=0){vec3 mN=texture(uNormalMap,uv).xyz*2.0-1.0,dp1=dFdx(vWorldPos),dp2=dFdy(vWorldPos);vec2 d1=dFdx(uv),d2=dFdy(uv);vec3 T=cross(dp2,N)*d1.x+cross(N,dp1)*d2.x,B=cross(dp2,N)*d1.y+cross(N,dp1)*d2.y;float mTB=max(dot(T,T),dot(B,B));if(mTB>1e-8){float iv=inversesqrt(mTB);N=normalize(mat3(T*iv,B*iv,N)*mN);}}\n" +
+      "if(uHasNormalMap!=0){vec3 mN=texture(uNormalMap,uv).xyz*2.0-1.0,dp1=dFdx(vWorldPos),dp2=dFdy(vWorldPos);mN.y=-mN.y;vec2 d1=dFdx(uv),d2=dFdy(uv);vec3 T=cross(dp2,N)*d1.x+cross(N,dp1)*d2.x,B=cross(dp2,N)*d1.y+cross(N,dp1)*d2.y;float mTB=max(dot(T,T),dot(B,B));if(mTB>1e-24){float iv=inversesqrt(mTB);N=normalize(mat3(T*iv,B*iv,N)*mN);}}\n" +
       "if(uAdditive!=0){float fr=pow(abs(dot(N,V)),1.5);float fa=exp(-max(vCamZ,0.0)*max(uFog,0.0));fragColor=vec4((toLin(uBaseColor)+toLin(uEmissive)*max(uGlow,1.0))*fa,clamp(uOpacity,0.0,1.0)*fr);return;}\n" +
       "float r=clamp(uHasRoughMap!=0?texture(uRoughMap,uv).g:uRoughness,0.05,1.0),m=clamp(uHasMetalMap!=0?texture(uMetalMap,uv).b:uMetalness,0.0,1.0);\n" +
       "vec3 skyL=toLin(uSkyColor),horL=toLin(uHorizonColor),gndL=horL*0.22,F0=mix(vec3(0.04),albL,m);\n" +

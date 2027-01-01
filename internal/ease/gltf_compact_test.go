@@ -317,9 +317,9 @@ main
 	if triangles != 2*7040 {
 		t.Fatalf("triangles = %d, want %d", triangles, 2*7040)
 	}
-	// Two tiled PBR sets, the bung set and three albedo-only decals; lids reuse the wall images.
-	if len(d.doc.Images) != 12 {
-		t.Fatalf("images = %d, want 12", len(d.doc.Images))
+	// Two tiled PBR sets, the bung set and the decals (blotches carry relief); lids reuse the wall images.
+	if len(d.doc.Images) != 14 {
+		t.Fatalf("images = %d, want 14", len(d.doc.Images))
 	}
 }
 

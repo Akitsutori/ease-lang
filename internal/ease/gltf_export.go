@@ -722,13 +722,13 @@ func computeMeshTangents(md desktop.MeshData3D) []float32 {
 			}
 		}
 		tx, ty, tz = tx/tl, ty/tl, tz/tl
-		// Handedness: sign of dot(cross(N, T), B).
+		// Handedness: glTF normal maps are +Y up (toward decreasing V), so cross(N, T) * w opposes dP/dV.
 		cx := ny*tz - nz*ty
 		cy := nz*tx - nx*tz
 		cz := nx*ty - ny*tx
-		w := 1.0
+		w := -1.0
 		if cx*tan2[i][0]+cy*tan2[i][1]+cz*tan2[i][2] < 0 {
-			w = -1.0
+			w = 1.0
 		}
 		out[i*4] = float32(tx)
 		out[i*4+1] = float32(ty)

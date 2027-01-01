@@ -129,9 +129,9 @@ to build_drums win tex_sz returns DrumPair
 
     half = tex_sz / 2
     hero_spots = swarm over (grid half half of screen.PBRSample) -> corr:blotch_sample ((it.x - 1) / (half - 1)) ((it.y - 1) / (half - 1)) hero_coat
-    hero_spot = corr:decal win "DrumRustBlotch" hero_spots 0.93 0.02
+    hero_spot = corr:relief_decal win "DrumRustBlotch" hero_spots 0.93 0.02
     olive_spots = swarm over (grid half half of screen.PBRSample) -> corr:blotch_sample ((it.x - 1) / (half - 1)) ((it.y - 1) / (half - 1)) olive_coat
-    olive_spot = corr:decal win "DrumOliveBlotch" olive_spots 0.93 0.02
+    olive_spot = corr:relief_decal win "DrumOliveBlotch" olive_spots 0.93 0.02
 
     hero_overlays = concat (bare_bands band_mat) (blotches hero_spot)
     olive_overlays = concat (bare_bands band_mat) (blotches olive_spot)

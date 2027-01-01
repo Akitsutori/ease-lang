@@ -88,7 +88,7 @@ to coat_sample u v c returns screen.PBRSample
     # 1. Base paint: satin (paint_rough, metalness ~0.10), dulled by dust and drip marks.
     pm = 0.80 + pn * 0.40
     dust = (math:saturate (dirt * 0.75 + (streak - 0.5) * 1.6)) * c.grime
-    paint = mk (math:lerp (c.base_r * pm) 112.0 (dust * 0.55)) (math:lerp (c.base_g * pm) 98.0 (dust * 0.55)) (math:lerp (c.base_b * pm) 84.0 (dust * 0.55)) (0.62 + grain * 0.06) (c.paint_rough + (pn - 0.5) * 0.10 + dust * 0.28) c.paint_metal
+    paint = mk (math:lerp (c.base_r * pm) 112.0 (dust * 0.55)) (math:lerp (c.base_g * pm) 98.0 (dust * 0.55)) (math:lerp (c.base_b * pm) 84.0 (dust * 0.55)) (0.84 + grain * 0.02) (c.paint_rough + (pn - 0.5) * 0.10 + dust * 0.28) c.paint_metal
 
     # 2. Bare metal on rolled rims and bead bands (edge masks over v) plus scuffs.
     band = max (1.0 - (math:smoothstep 0.0 c.band_w (abs (v - c.band_a)))) (1.0 - (math:smoothstep 0.0 c.band_w (abs (v - c.band_b))))
@@ -99,38 +99,47 @@ to coat_sample u v c returns screen.PBRSample
     bare_drive = edge * c.edge_wear * (0.10 + wn * 1.80) + (scuff - 0.62) * c.bare_metal_amount * 1.4
     bare_m = math:clamp ((bare_drive - 0.40) * 5.0) 0.0 1.0
     bv = 0.72 + grain * 0.40 + (pn - 0.5) * 0.30
-    bare = mk (170.0 * bv) (162.0 * bv) (154.0 * bv) (0.70 + grain * 0.06) (c.bare_rough + grain * 0.06) (0.89 + grain * 0.06)
+    bare = mk (170.0 * bv) (162.0 * bv) (154.0 * bv) (0.54 + grain * 0.02) (c.bare_rough + grain * 0.06) (0.89 + grain * 0.06)
 
     # 3. Faded decal stamp (yellow), partially hidden by rust later.
     stm = stamp_mask u v c
     sv = 0.70 + grain * 0.35 + (pn - 0.5) * 0.50
-    stamp = mk (184.0 * sv) (144.0 * sv) (52.0 * sv) 0.66 0.58 0.04
+    stamp = mk (184.0 * sv) (144.0 * sv) (52.0 * sv) 0.86 0.58 0.04
 
-    # 4. Rust: ragged patches with vertical runs, fine two-tone grain and a dark lifted-paint rim.
+    # 4. Rust: ragged patches eaten into the coat (paint 0.85 > steel 0.55 > rust 0.15..0.35 > pores 0.05),
+    # with vertical runs, fine two-tone grain and the shadow of the broken paint lip.
     rn = math:fbm (u * (cycles 12 tu) + s * 1.9) (v * (cycles 6 tv) + s * 2.6) 6 (cycles 12 tu) (cycles 6 tv)
     rag = math:fbm (u * (cycles 48 tu) + s * 2.4) (v * (cycles 24 tv) + s * 0.2) 4 (cycles 48 tu) (cycles 24 tv)
     low = 1.0 - (math:smoothstep 0.0 0.45 v)
     drive = rn + (rag - 0.5) * 0.55 + (streak - 0.5) * c.streak_amount * 0.70 + low * c.low_rust + edge * c.edge_wear * 0.04
     thresh = 0.575 - c.rust_amount * 0.43
-    rust_raw = math:clamp ((drive - thresh) * 7.0) 0.0 1.0
+    # A 0.04 wide step gives crisp chip edges.
+    edge_at = thresh + 0.08
+    rust_raw = math:smoothstep (edge_at - 0.02) (edge_at + 0.02) drive
     rust = rust_raw * (1.0 - bare_m * 0.88)
     gr = math:fbm (u * (cycles 96 tu) + s * 0.4) (v * (cycles 48 tv) + s * 0.9) 4 (cycles 96 tu) (cycles 48 tv)
     two = math:smoothstep 0.34 0.68 (gr + (rag - 0.5) * 0.5)
     ash = math:smoothstep 0.46 0.66 (math:fbm (u * (cycles 14 tu) + s * 4.1) (v * (cycles 7 tv) + s * 3.7) 5 (cycles 14 tu) (cycles 7 tv))
     hot = math:smoothstep 0.58 0.74 (math:fbm (u * (cycles 10 tu) + s * 5.3) (v * (cycles 5 tv) + s * 4.9) 5 (cycles 10 tu) (cycles 5 tv))
     pit = math:smoothstep 0.64 0.76 grain
-    chip = (math:smoothstep 0.02 0.20 rust) * (1.0 - (math:smoothstep 0.30 0.80 rust))
-    shade = (1.0 - chip * 0.65) * (1.0 - pit * 0.35)
+    pore = math:smoothstep 0.60 0.70 (math:fbm (u * (cycles 64 tu) + s * 6.1) (v * (cycles 32 tv) + s * 5.7) 3 (cycles 64 tu) (cycles 32 tv))
+    shade = (1.0 - pit * 0.35) * (1.0 - pore * 0.30)
     rr = (math:lerp (math:lerp (math:lerp 62.0 108.0 two) 106.0 (ash * 0.65)) 142.0 (hot * 0.60)) * shade
     rg = (math:lerp (math:lerp (math:lerp 42.0 74.0 two) 90.0 (ash * 0.65)) 72.0 (hot * 0.60)) * shade
     rb = (math:lerp (math:lerp (math:lerp 32.0 54.0 two) 80.0 (ash * 0.65)) 36.0 (hot * 0.60)) * shade
-    rust_s = mk rr rg rb (0.16 + gr * 0.16 + pit * 0.04) (0.90 + gr * 0.06) 0.02
+    depth = math:lerp (0.15 + gr * 0.20) 0.05 pore
+    rust_s = mk rr rg rb depth (0.90 + gr * 0.06) 0.02
 
     s1 = pbr:layer paint bare bare_m
     # Rust thins out over the decal so the symbol stays readable.
     s2 = pbr:layer s1 rust_s rust
     s3 = pbr:layer s2 stamp (stm * (1.0 - rust * 0.25) * (math:smoothstep 0.30 0.48 (rag + (gr - 0.5) * 0.5)))
-    -> screen.PBRSample with color = s3.color, height = s3.height, roughness = s3.roughness, metalness = s3.metalness
+    # Darken albedo just inside the break, where the paint lip shades the metal below.
+    d = drive - edge_at
+    lip = (math:smoothstep (0.0 - 0.025) 0.0 d) * (1.0 - (math:smoothstep 0.015 0.065 d)) * (1.0 - bare_m)
+    k = 1.0 - lip * 0.25
+    shaded = pbr:rgb (s3.color.r * k) (s3.color.g * k) (s3.color.b * k)
+    -> screen.PBRSample with color = shaded, height = s3.height, roughness = s3.roughness, metalness = s3.metalness
 end
 # Decals are cutouts: only alpha varies at the outline, so filtering never pulls in a dark fringe.
 to cutout color cover returns screen.PBRSample
@@ -174,7 +183,17 @@ to blotch_sample u v c returns screen.PBRSample
     reach = math:sqrt (dx * dx + dy * dy)
     dim = rusty.color
     color = pbr:rgb (dim.r * 0.94) (dim.g * 0.92) (dim.b * 0.92)
-    -> cutout color ((shape - 0.5) * 3.2 + 0.55 - reach)
+    cover = (shape - 0.5) * 3.2 + 0.55 - reach
+    cut = cutout color cover
+    # Outside the blotch is sound coat, so the normal map turns its outline into a recess.
+    depth = 0.85
+    shade = 1.0
+    if cover > 0.0
+        depth = rusty.height
+        shade = 0.65 + 0.35 * (math:smoothstep 0.0 0.14 cover)
+    end
+    edged = screen.Color with r = (round (cut.color.r * shade)), g = (round (cut.color.g * shade)), b = (round (cut.color.b * shade)), a = cut.color.a
+    -> screen.PBRSample with color = edged, height = depth
 end
 
 # Albedo-only cutout material: roughness and metalness stay scalar, so a decal costs one small image.
@@ -182,6 +201,14 @@ to decal win name samples rough metal returns screen.Material3D
     albedo = swarm over samples -> it.value.color
     tex = screen:texture win albedo
     -> screen.Material3D with name = name, color = "#ffffff", texture = tex, roughness = rough, metalness = metal
+end
+
+# A decal with its own normal map, for cutouts that are recessed into the surface.
+to relief_decal win name samples rough metal returns screen.Material3D
+    flat = decal win name samples rough metal
+    heights = swarm over samples -> it.value.height
+    relief = screen:texture win (screen:normals heights 5.5)
+    -> screen.Material3D with name = name, color = "#ffffff", texture = flat.texture, normal_map = relief, roughness = rough, metalness = metal
 end
 
 # Bakes a full PBR material (albedo, roughness, metalness, normal) for any object via its `Coat`.
@@ -292,4 +319,37 @@ test "tiled coat wraps seamlessly and decal textures keep their colour under tra
     expect opaque > 30
     expect clear > 200
     expect dark_texels is 0
+end
+
+test "corrosion eats into the coat: sharp chip edges, deep pitted rust"
+    worn = Coat with rust_amount = 0.65, edge_wear = 0.0, bare_metal_amount = 0.0, seed = 2.0, band_a = 5.0, band_b = 5.0
+    sound = 0
+    eaten = 0
+    pores = 0
+    ramp = 0
+    loop over range 1 64
+        ix = it
+        loop over range 1 64
+            iy = it
+            t = coat_sample ((ix - 0.5) / 64.0) ((iy - 0.5) / 64.0) worn
+            if t.height >= 0.8
+                sound = sound + 1
+            end
+            if t.height <= 0.36
+                eaten = eaten + 1
+            end
+            if t.height <= 0.1
+                pores = pores + 1
+            end
+            if t.height > 0.36
+                if t.height < 0.8
+                    ramp = ramp + 1
+                end
+            end
+        end
+    end
+    expect sound > 500
+    expect eaten > 1500
+    expect pores > 40
+    expect ramp < 700
 end

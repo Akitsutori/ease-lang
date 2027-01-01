@@ -74,9 +74,9 @@ const (
 		"else if(uPattern==3)albL*=mix(0.70,1.25,hash21(floor(vUV*24.0+vWorldPos.xz*2.0)));" +
 		"else if(uPattern==4){float bd=min(min(vUV.x,1.0-vUV.x),min(vUV.y,1.0-vUV.y)),fw=max(fwidth(bd),0.0015),edge=1.0-smoothstep(0.018-fw,0.018+fw,bd);vec3 emCol=toLin(uEmissive);albL=mix(albL,emCol,edge*0.35);emitL=emCol*max(uGlow,1.2)*edge;}" +
 		"vec3 N=normalize(vWorldNorm);" +
-		"if(uHasNormalMap!=0){vec3 mapN=texture(uNormalMap,uv).xyz*2.0-1.0,dp1=dFdx(vWorldPos),dp2=dFdy(vWorldPos);vec2 duv1=dFdx(uv),duv2=dFdy(uv);" +
+		"if(uHasNormalMap!=0){vec3 mapN=texture(uNormalMap,uv).xyz*2.0-1.0,dp1=dFdx(vWorldPos),dp2=dFdy(vWorldPos);mapN.y=-mapN.y;vec2 duv1=dFdx(uv),duv2=dFdy(uv);" +
 		"vec3 dp2perp=cross(dp2,N),dp1perp=cross(N,dp1),T=dp2perp*duv1.x+dp1perp*duv2.x,B=dp2perp*duv1.y+dp1perp*duv2.y;float maxTB=max(dot(T,T),dot(B,B));" +
-		"if(maxTB>1e-8){float invmax=inversesqrt(maxTB);N=normalize(mat3(T*invmax,B*invmax,N)*mapN);}}" +
+		"if(maxTB>1e-24){float invmax=inversesqrt(maxTB);N=normalize(mat3(T*invmax,B*invmax,N)*mapN);}}" +
 		"vec3 V=normalize(uCamPos-vWorldPos);" +
 		"if(uAdditive!=0){fragColor=vec4((toLin(uBaseColor)+toLin(uEmissive)*max(uGlow,1.0))*exp(-max(vCamZ,0.0)*max(uFog,0.0)),clamp(uOpacity,0.0,1.0)*pow(abs(dot(N,V)),1.5));return;}" +
 		"float rough=clamp(uHasRoughMap!=0?texture(uRoughMap,uv).g:uRoughness,0.05,1.0),metal=clamp(uHasMetalMap!=0?texture(uMetalMap,uv).b:uMetalness,0.0,1.0);" +
