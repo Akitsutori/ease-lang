@@ -5,17 +5,19 @@ import testing
 import text
 import "./materials/corrosion.ease" as corr
 
-# 200 L steel drum (0.58 m diameter, 0.88 m high, resting at y = 0).
-# Geometry only: all surface look comes from the reusable `materials/corrosion.ease` module.
+# Game-ready 200 L steel drum (0.58 m diameter, 0.88 m high, resting at y = 0).
+# Wall, lid and bung only, no overlay meshes: every surface detail is baked by `materials/corrosion.ease`.
 # Right-handed, +Y up. lathe u=0 is +X, u increases toward -Z; front (camera side) is +Z (u = 0.75).
+# lathe v is the arc length along the profile, 0 at the first point.
 
-def DrumR   = 0.29
-def DrumH   = 0.88
-def HoopA   = 0.30
-def HoopB   = 0.58
-def LidY    = 0.834
-def BungX   = 0.13
-def BungZ   = 0.10
+def DrumR    = 0.29
+def HoopA    = 0.30
+def HoopB    = 0.58
+def DrumH    = 0.88
+def LidY     = 0.834
+def BungX    = 0.13
+def BungZ    = 0.10
+def Segments = 48
 
 to p2 x y returns screen.Point2D
     -> screen.Point2D with x = x, y = y
@@ -34,27 +36,55 @@ to hoop_bulge y yc returns number
     -> 0.012 * (0.5 + 0.5 * (math:cos (d * math.pi)))
 end
 
-# Bottom -> top profile: rolled lower rim, wall with two rolling hoops, rolled upper rim, recess for the lid.
+# One rolling hoop, with a flat support point on each side so its shading does not bleed into the wall.
+to hoop_points pts yc returns sequence of screen.Point2D
+    out = append pts (p2 DrumR (yc - 0.05))
+    loop over range 0 4
+        y = yc + (it - 2) * 0.019
+        out = append out (p2 (DrumR + (hoop_bulge y yc)) y)
+    end
+    -> append out (p2 DrumR (yc + 0.05))
+end
+
+# Bottom -> top: rolled lower rim, wall with two rolling hoops, rolled upper rim, recess for the lid.
 to drum_profile returns sequence of screen.Point2D
     pts = sequence (p2 0.262 0.0)
-    pts = append pts (p2 0.282 0.004)
     pts = append pts (p2 0.294 0.016)
     pts = append pts (p2 0.290 0.032)
-    loop over range 0 44
-        y = 0.05 + (it / 44.0) * 0.79
-        r = DrumR + (hoop_bulge y HoopA) + (hoop_bulge y HoopB)
-        pts = append pts (p2 r y)
-    end
-    pts = append pts (p2 0.292 0.848)
-    pts = append pts (p2 0.298 0.856)
+    pts = append pts (p2 DrumR 0.06)
+    pts = hoop_points pts HoopA
+    pts = hoop_points pts HoopB
+    pts = append pts (p2 DrumR 0.82)
+    pts = append pts (p2 0.290 0.844)
     pts = append pts (p2 0.300 0.866)
-    pts = append pts (p2 0.292 0.876)
+    pts = append pts (p2 0.292 0.877)
     pts = append pts (p2 0.280 0.880)
-    pts = append pts (p2 0.270 0.874)
     pts = append pts (p2 0.264 0.862)
-    pts = append pts (p2 0.262 0.846)
     pts = append pts (p2 0.260 0.836)
     -> pts
+end
+
+# Texture v of height y on the outer wall.
+to wall_v y returns number
+    pts = drum_profile
+    prev = first pts
+    walked = 0.0
+    at = 0.0 - 1.0
+    loop over pts
+        seg = math:sqrt ((it.x - prev.x) * (it.x - prev.x) + (it.y - prev.y) * (it.y - prev.y))
+        if at < 0
+            if it.y >= y
+                part = 0.0
+                if it.y > prev.y
+                    part = (y - prev.y) / (it.y - prev.y)
+                end
+                at = walked + seg * part
+            end
+        end
+        walked = walked + seg
+        prev = it
+    end
+    -> at / walked
 end
 
 to lid_profile returns sequence of screen.Point2D
@@ -65,38 +95,23 @@ to bung_profile returns sequence of screen.Point2D
     -> sequence (p2 0.038 0.0), (p2 0.038 0.020), (p2 0.044 0.022), (p2 0.044 0.028), (p2 0.036 0.030), (p2 0.030 0.026), (p2 0.030 0.012)
 end
 
-# Cutout overlay on the drum wall; `angle` is in radians around +Y with 0 = front.
-to decal name mat y0 y1 angle span offset returns screen.Prop3D
-    -> screen.Prop3D with name = name, mesh = (screen:decal_patch drum_profile y0 y1 angle span offset), material = mat
+# Wear that depends on the drum's shape: bare hoops and rims.
+to on_wall coat returns corr.Coat
+    -> coat with band_a = (wall_v HoopA), band_b = (wall_v HoopB), band_w = 0.020, rim_low = (wall_v 0.032), rim_high = (wall_v 0.856)
 end
 
-# Worn bare metal on both rims and both hoops.
-to bare_bands mat returns sequence of screen.Prop3D
-    low = decal "band_bottom" mat 0.004 0.030 0.0 math.tau 0.002
-    hoop_a = decal "band_hoop_low" mat (HoopA - 0.012) (HoopA + 0.012) 0.0 math.tau 0.002
-    hoop_b = decal "band_hoop_high" mat (HoopB - 0.012) (HoopB + 0.012) 0.0 math.tau 0.002
-    top = decal "band_top" mat 0.858 0.880 0.0 math.tau 0.002
-    -> sequence low, hoop_a, hoop_b, top
-end
-
-# Large rust patches at irregular spots, so the repeating tile underneath is not noticed.
-to blotches mat returns sequence of screen.Prop3D
-    one = decal "blotch_1" mat 0.60 0.84 2.2 0.95 0.0015
-    two = decal "blotch_2" mat 0.05 0.27 (0.0 - 1.1) 1.05 0.0015
-    three = decal "blotch_3" mat 0.33 0.55 3.5 0.80 0.0015
-    four = decal "blotch_4" mat 0.62 0.82 (0.0 - 0.7) 0.70 0.0015
-    -> sequence one, two, three, four
+# The lid's caps project the whole texture onto a 0.5 m disc, so it gets its own small coat.
+to on_lid coat returns corr.Coat
+    -> coat with edge_wear = 0.0, low_rust = 0.0, tiles_u = 4, tiles_v = 2, seed = coat.seed + 3.7
 end
 
 # Assembles one drum (Group3D) from already-baked materials; placement is applied by the caller.
-to build_drum name body_mat lid_mat bung_mat hole_mat overlays returns screen.Group3D
-    body = screen.Prop3D with name = "drum_body", mesh = (screen:lathe drum_profile 48), material = body_mat
-    lid = screen.Prop3D with name = "drum_lid", mesh = (screen:lathe lid_profile 48), position = (p3 0.0 LidY 0.0), material = lid_mat
-    neck = screen.Prop3D with name = "bung_neck", mesh = (screen:lathe bung_profile 24), position = (p3 BungX (LidY + 0.010) BungZ), material = bung_mat
-    thread = screen.Prop3D with name = "bung_ring", mesh = (screen:torus 0.040 0.004), position = (p3 BungX (LidY + 0.0335) BungZ), material = bung_mat
+to build_drum name body_mat lid_mat bung_mat hole_mat returns screen.Group3D
+    body = screen.Prop3D with name = "drum_body", mesh = (screen:lathe drum_profile Segments), material = body_mat
+    lid = screen.Prop3D with name = "drum_lid", mesh = (screen:lathe lid_profile Segments), position = (p3 0.0 LidY 0.0), material = lid_mat
+    neck = screen.Prop3D with name = "bung_neck", mesh = (screen:lathe bung_profile 16), position = (p3 BungX (LidY + 0.010) BungZ), material = bung_mat
     plug = screen.Prop3D with name = "bung_hole", mesh = (screen:cylinder 0.027 0.003), position = (p3 BungX (LidY + 0.0235) BungZ), material = hole_mat
-    parts = sequence body, lid, neck, thread, plug
-    -> screen.Group3D with name = name, props = (concat parts overlays)
+    -> screen.Group3D with name = name, props = (sequence body, lid, neck, plug)
 end
 
 def DrumPair
@@ -105,40 +120,22 @@ def DrumPair
 end
 
 to build_drums win tex_sz returns DrumPair
-    # Tiled coats: 3 x 2 repeats around and up the wall, about 2.4 mm per texel at 256 px.
-    # Everything tied to one spot (bare edges, large patches) lives on its own decal.
-    hero_coat = corr.Coat with base_r = 112, base_g = 108, base_b = 102, paint_rough = 0.66, paint_metal = 0.70, grime = 0.45, bare_metal_amount = 0.45, edge_wear = 0.0, bare_rough = 0.48, band_a = 5.0, band_b = 5.0, rust_amount = 0.80, streak_amount = 0.65, seed = 2.0, tiles_u = 3, tiles_v = 2, low_rust = 0.0
-    olive_coat = corr.Coat with base_r = 76, base_g = 76, base_b = 62, paint_rough = 0.82, grime = 0.45, bare_metal_amount = 0.30, edge_wear = 0.0, bare_rough = 0.50, band_a = 5.0, band_b = 5.0, rust_amount = 0.20, streak_amount = 0.35, seed = 7.3, tiles_u = 3, tiles_v = 2, low_rust = 0.0
-    bung_coat = corr.Coat with base_r = 62, base_g = 62, base_b = 64, paint_rough = 0.65, bare_metal_amount = 0.40, edge_wear = 0.0, bare_rough = 0.50, rim_low = 0.02, rim_high = 2.0, band_a = 5.0, band_b = 5.0, band_w = 0.02, rust_amount = 0.50, streak_amount = 0.20, seed = 9.1, surface_w = 0.25, surface_h = 0.10
+    hero_coat = corr.Coat with base_r = 112, base_g = 108, base_b = 102, paint_rough = 0.66, paint_metal = 0.70, grime = 0.45, bare_metal_amount = 0.45, edge_wear = 1.35, bare_rough = 0.40, rust_amount = 0.56, streak_amount = 0.65, seed = 2.0, patches = 0.65, bleed = 0.7, craters = 1.0
+    olive_coat = corr.Coat with base_r = 76, base_g = 76, base_b = 62, paint_rough = 0.82, grime = 0.45, bare_metal_amount = 0.30, edge_wear = 1.15, bare_rough = 0.44, rust_amount = 0.20, streak_amount = 0.35, seed = 7.3, patches = 0.7, bleed = 0.6, craters = 1.0
+    bung_coat = corr.Coat with base_r = 62, base_g = 62, base_b = 64, paint_rough = 0.65, bare_metal_amount = 0.40, edge_wear = 0.0, bare_rough = 0.50, rim_low = 0.02, rim_high = 2.0, band_a = 5.0, band_b = 5.0, band_w = 0.02, rust_amount = 0.50, streak_amount = 0.20, seed = 9.1
 
     hole_mat = screen.Material3D with name = "BungHole", color = "#0b0b0c", roughness = 0.85, metalness = 0.0
-    bung_mat = corr:bake win "DrumBungMetal" (max 16 (tex_sz / 2)) bung_coat
-    hero_tile = corr:bake win "DrumRustBody" tex_sz hero_coat
-    olive_tile = corr:bake win "DrumOliveBody" tex_sz olive_coat
-    # Lid and wall share the same images; only the tiling differs.
-    repeat = screen.Point2D with x = 3.0, y = 2.0
-    hero_body = hero_tile with uv_scale = repeat
-    hero_lid = hero_tile with name = "DrumRustLid"
-    olive_body = olive_tile with uv_scale = repeat
-    olive_lid = olive_tile with name = "DrumOliveLid"
+    bung_mat = corr:bake win "DrumBungMetal" (max 16 (tex_sz / 4)) bung_coat
+    hero_body = corr:bake win "DrumRustBody" tex_sz (on_wall hero_coat)
+    olive_body = corr:bake win "DrumOliveBody" tex_sz (on_wall olive_coat)
+    hero_lid = corr:bake win "DrumRustLid" (max 16 (tex_sz / 2)) (on_lid hero_coat)
+    olive_lid = corr:bake win "DrumOliveLid" (max 16 (tex_sz / 2)) (on_lid olive_coat)
 
-    band_px = tex_sz / 8
-    band_samples = swarm over (grid tex_sz band_px of screen.PBRSample) -> corr:band_sample ((it.x - 1) / tex_sz) ((it.y - 1) / (band_px - 1)) hero_coat
-    band_tile = corr:decal win "DrumBareMetal" band_samples 0.55 0.90
-    band_mat = band_tile with uv_scale = (screen.Point2D with x = 5.0, y = 1.0)
-
-    half = tex_sz / 2
-    hero_spots = swarm over (grid half half of screen.PBRSample) -> corr:blotch_sample ((it.x - 1) / (half - 1)) ((it.y - 1) / (half - 1)) hero_coat
-    hero_spot = corr:relief_decal win "DrumRustBlotch" hero_spots 0.93 0.02
-    olive_spots = swarm over (grid half half of screen.PBRSample) -> corr:blotch_sample ((it.x - 1) / (half - 1)) ((it.y - 1) / (half - 1)) olive_coat
-    olive_spot = corr:relief_decal win "DrumOliveBlotch" olive_spots 0.93 0.02
-
-    hero_overlays = concat (bare_bands band_mat) (blotches hero_spot)
-    olive_overlays = concat (bare_bands band_mat) (blotches olive_spot)
-    hero = build_drum "oil_drum_hero" hero_body hero_lid bung_mat hole_mat hero_overlays
-    olive = build_drum "oil_drum_olive" olive_body olive_lid bung_mat hole_mat olive_overlays
+    hero = build_drum "oil_drum_hero" hero_body hero_lid bung_mat hole_mat
+    olive = build_drum "oil_drum_olive" olive_body olive_lid bung_mat hole_mat
     -> DrumPair with hero = hero, olive = olive
 end
+
 to studio_world groups returns screen.World3D
     cam = screen.Camera3D with position = (p3 0.0 0.95 2.35), yaw = 0.0, pitch = -0.16, fov = 40
     env = screen.Environment3D with sky = "#a9b8c8", horizon = "#d2d8de", ambient = 0.40, fog = 0.0, bloom = 0.10, exposure = 1.05
@@ -148,7 +145,7 @@ end
 
 to main
     win = screen.Screen with width = 1024, height = 768, title = "Oil Drum", fps = 60
-    d = build_drums win 256
+    d = build_drums win 512
     hero_only = studio_world (sequence d.hero)
     olive_only = studio_world (sequence d.olive)
     left = d.hero with position = (p3 -0.36 0.0 0.0), rotation = (p3 0.0 0.35 0.0)
@@ -180,6 +177,9 @@ test "oil drum dimensions: 0.58 m diameter, 0.88 m high, grounded at y = 0"
     expect (hoop_bulge HoopA HoopA) >= 0.010
     expect (hoop_bulge HoopB HoopB) >= 0.010
     expect (hoop_bulge 0.45 HoopA) is 0.0
+    expect (wall_v HoopA) > 0.2
+    expect (wall_v HoopB) > (wall_v 0.44)
+    expect (wall_v 0.44) > (wall_v HoopA)
     # Lid fits inside upper rim recess (rim inner radius 0.262).
     lid = lid_profile
     lid_r = 0.0

@@ -40,6 +40,11 @@ def Coat
     tiles_u  = 1
     tiles_v  = 1
     low_rust = 0.05
+    # 6. Baked weathering, all off by default: large irregular rust patches, rust stain bleeding
+    # onto the coat around the chips, and craters with grit inside the rust.
+    patches = 0.0
+    bleed   = 0.0
+    craters = 0.0
 end
 
 to mk r g b h rough met returns screen.PBRSample
@@ -75,6 +80,23 @@ to cycles n tiles returns number
     -> max 1 (round (n / tiles))
 end
 
+# Metric distance from the centre of the decal stamp.
+to stamp_radius u v c returns number
+    dx = (wrap_d (u - c.stamp_u)) * c.surface_w
+    dy = (v - c.stamp_v) * c.surface_h
+    -> math:sqrt (dx * dx + dy * dy)
+end
+
+# Signed height of the rust surface around 0: grain, minus small steep craters.
+to rust_grit u v c returns number
+    tu = c.tiles_u
+    tv = c.tiles_v
+    n = math:fbm (u * (cycles 150 tu) + c.seed * 6.1) (v * (cycles 75 tv) + c.seed * 5.7) 2 (cycles 150 tu) (cycles 75 tv)
+    crater = math:saturate ((n * n * n - 0.22) * 5.0)
+    grain = math:fbm (u * (cycles 192 tu) + c.seed * 0.4) (v * (cycles 96 tv) + c.seed * 2.9) 2 (cycles 192 tu) (cycles 96 tv)
+    -> ((grain - 0.5) * 0.30 - crater * 0.32) * c.craters
+end
+
 to coat_sample u v c returns screen.PBRSample
     s = c.seed
     tu = c.tiles_u
@@ -103,7 +125,7 @@ to coat_sample u v c returns screen.PBRSample
 
     # 3. Faded decal stamp (yellow), partially hidden by rust later.
     stm = stamp_mask u v c
-    sv = 0.70 + grain * 0.35 + (pn - 0.5) * 0.50
+    sv = 0.78 + grain * 0.35 + (pn - 0.5) * 0.50
     stamp = mk (184.0 * sv) (144.0 * sv) (52.0 * sv) 0.86 0.58 0.04
 
     # 4. Rust: ragged patches eaten into the coat (paint 0.85 > steel 0.55 > rust 0.15..0.35 > pores 0.05),
@@ -111,33 +133,49 @@ to coat_sample u v c returns screen.PBRSample
     rn = math:fbm (u * (cycles 12 tu) + s * 1.9) (v * (cycles 6 tv) + s * 2.6) 6 (cycles 12 tu) (cycles 6 tv)
     rag = math:fbm (u * (cycles 48 tu) + s * 2.4) (v * (cycles 24 tv) + s * 0.2) 4 (cycles 48 tu) (cycles 24 tv)
     low = 1.0 - (math:smoothstep 0.0 0.45 v)
-    drive = rn + (rag - 0.5) * 0.55 + (streak - 0.5) * c.streak_amount * 0.70 + low * c.low_rust + edge * c.edge_wear * 0.04
+    big = math:smoothstep 0.53 0.64 (math:fbm (u * (cycles 5 tu) + s * 7.7) (v * (cycles 3 tv) + s * 3.9) 4 (cycles 5 tu) (cycles 3 tv))
+    # The coat under the stamp stays mostly sound, so the symbol can be read.
+    label = 0.0
+    if c.stamp_amount > 0
+        label = 1.0 - (math:smoothstep (c.stamp_size * 0.95) (c.stamp_size * 1.6) (stamp_radius u v c + (rag - 0.5) * c.stamp_size * 1.4))
+    end
+    drive = rn + (rag - 0.5) * 0.55 + (streak - 0.5) * c.streak_amount * 0.70 + low * c.low_rust + edge * c.edge_wear * 0.04 + big * c.patches * 0.30 - label * 0.45
     thresh = 0.575 - c.rust_amount * 0.43
     # A 0.04 wide step gives crisp chip edges.
     edge_at = thresh + 0.08
     rust_raw = math:smoothstep (edge_at - 0.02) (edge_at + 0.02) drive
     rust = rust_raw * (1.0 - bare_m * 0.88)
     gr = math:fbm (u * (cycles 96 tu) + s * 0.4) (v * (cycles 48 tv) + s * 0.9) 4 (cycles 96 tu) (cycles 48 tv)
-    two = math:smoothstep 0.34 0.68 (gr + (rag - 0.5) * 0.5)
-    ash = math:smoothstep 0.46 0.66 (math:fbm (u * (cycles 14 tu) + s * 4.1) (v * (cycles 7 tv) + s * 3.7) 5 (cycles 14 tu) (cycles 7 tv))
-    hot = math:smoothstep 0.58 0.74 (math:fbm (u * (cycles 10 tu) + s * 5.3) (v * (cycles 5 tv) + s * 4.9) 5 (cycles 10 tu) (cycles 5 tv))
+    two = math:smoothstep 0.45 0.56 (gr + (rag - 0.5) * 0.5)
+    ash = math:smoothstep 0.50 0.61 (math:fbm (u * (cycles 14 tu) + s * 4.1) (v * (cycles 7 tv) + s * 3.7) 5 (cycles 14 tu) (cycles 7 tv))
+    hot = math:smoothstep 0.60 0.71 (math:fbm (u * (cycles 10 tu) + s * 5.3) (v * (cycles 5 tv) + s * 4.9) 5 (cycles 10 tu) (cycles 5 tv))
     pit = math:smoothstep 0.64 0.76 grain
     pore = math:smoothstep 0.60 0.70 (math:fbm (u * (cycles 64 tu) + s * 6.1) (v * (cycles 32 tv) + s * 5.7) 3 (cycles 64 tu) (cycles 32 tv))
-    shade = (1.0 - pit * 0.35) * (1.0 - pore * 0.30)
+    grit = 0.0
+    if c.craters > 0
+        grit = rust_grit u v c
+    end
+    shade = (1.0 - pit * 0.35) * (1.0 - pore * 0.30) * (1.0 - big * c.patches * 0.22) * (1.0 + grit * 0.6)
     rr = (math:lerp (math:lerp (math:lerp 62.0 108.0 two) 106.0 (ash * 0.65)) 142.0 (hot * 0.60)) * shade
     rg = (math:lerp (math:lerp (math:lerp 42.0 74.0 two) 90.0 (ash * 0.65)) 72.0 (hot * 0.60)) * shade
     rb = (math:lerp (math:lerp (math:lerp 32.0 54.0 two) 80.0 (ash * 0.65)) 36.0 (hot * 0.60)) * shade
     depth = math:lerp (0.15 + gr * 0.20) 0.05 pore
-    rust_s = mk rr rg rb depth (0.90 + gr * 0.06) 0.02
+    rust_rough = 0.88 + (max (0.0 - 0.1) (min 0.1 (grit * 0.4)))
+    rust_s = mk rr rg rb (max 0.02 (depth + grit * 0.1)) rust_rough 0.02
 
-    s1 = pbr:layer paint bare bare_m
-    # Rust thins out over the decal so the symbol stays readable.
+    d = drive - edge_at
+    coated = pbr:layer paint bare bare_m
+    # Rust washed out of the chips stains the coat below and around them.
+    halo = (math:smoothstep (0.0 - 0.12) (0.0 - 0.01) d) * (1.0 - rust) * (1.0 - label)
+    stain_m = math:saturate (halo * (0.25 + (math:smoothstep 0.46 0.68 streak) * 1.2) * c.bleed)
+    stain = mk (150.0 * (0.8 + grain * 0.4)) (78.0 * (0.8 + grain * 0.4)) (36.0 * (0.8 + grain * 0.4)) coated.height 0.82 0.08
+    s1 = pbr:layer coated stain stain_m
+# Rust thins out over the decal so the symbol stays readable.
     s2 = pbr:layer s1 rust_s rust
     s3 = pbr:layer s2 stamp (stm * (1.0 - rust * 0.25) * (math:smoothstep 0.30 0.48 (rag + (gr - 0.5) * 0.5)))
     # Darken albedo just inside the break, where the paint lip shades the metal below.
-    d = drive - edge_at
     lip = (math:smoothstep (0.0 - 0.025) 0.0 d) * (1.0 - (math:smoothstep 0.015 0.065 d)) * (1.0 - bare_m)
-    k = 1.0 - lip * 0.25
+    k = 1.0 - lip * 0.08
     shaded = pbr:rgb (s3.color.r * k) (s3.color.g * k) (s3.color.b * k)
     -> screen.PBRSample with color = shaded, height = s3.height, roughness = s3.roughness, metalness = s3.metalness
 end
@@ -190,7 +228,7 @@ to blotch_sample u v c returns screen.PBRSample
     shade = 1.0
     if cover > 0.0
         depth = rusty.height
-        shade = 0.65 + 0.35 * (math:smoothstep 0.0 0.14 cover)
+        shade = 0.92 + 0.08 * (math:smoothstep 0.0 0.14 cover)
     end
     edged = screen.Color with r = (round (cut.color.r * shade)), g = (round (cut.color.g * shade)), b = (round (cut.color.b * shade)), a = cut.color.a
     -> screen.PBRSample with color = edged, height = depth
@@ -207,53 +245,100 @@ end
 to relief_decal win name samples rough metal returns screen.Material3D
     flat = decal win name samples rough metal
     heights = swarm over samples -> it.value.height
-    relief = screen:texture win (screen:normals heights 5.5)
+    relief = screen:texture win (screen:normals heights 2.2)
     -> screen.Material3D with name = name, color = "#ffffff", texture = flat.texture, normal_map = relief, roughness = rough, metalness = metal
+end
+
+# Soft rust dust with vertical run-off, meant for an alpha_mode "blend" decal over chip edges.
+to dust_sample u v c returns screen.PBRSample
+    s = c.seed
+    dx = (u - 0.5) * 2.0
+    dy = (v - 0.5) * 2.0
+    falloff = 1.0 - (math:smoothstep 0.25 1.0 (math:sqrt (dx * dx + dy * dy)))
+    cloud = math:fbm (u * 5.0 + s * 1.3) (v * 5.0 + s * 2.1) 4 5 5
+    runs = math:fbm (u * 28.0 + s * 0.7) (v * 3.0 + s * 1.9) 4 28 3
+    grain = math:fbm (u * 64.0 + s) (v * 64.0 + s * 0.3) 3 64 64
+    body = (math:smoothstep 0.35 0.70 cloud) * 0.6 + (math:smoothstep 0.48 0.72 runs) * 0.7
+    cover = (math:saturate (body + (grain - 0.5) * 0.5)) * falloff * 0.75
+    sv = 0.80 + grain * 0.40
+    color = screen.Color with r = (max 0 (min 255 (round (142.0 * sv)))), g = (max 0 (min 255 (round (76.0 * sv)))), b = (max 0 (min 255 (round (36.0 * sv)))), a = (max 0 (min 255 (round (cover * 255.0))))
+    -> screen.PBRSample with color = color
+end
+
+# Rust craters, grit and faint scratches. Periods are 2:1 (u:v) like the coat. `roughness` is an
+# offset around 0.5, at most 0.1 either way: on rust (0.88) it spans 0.78..0.98.
+to detail_sample u v seed returns screen.PBRSample
+    grain = math:fbm (u * 64.0 + seed) (v * 32.0 + seed * 1.3) 3 64 32
+    n = math:fbm (u * 48.0 + seed * 2.1) (v * 24.0 + seed * 0.4) 3 48 24
+    # pow n 3.0 keeps only the peaks, so craters are small and steep.
+    pore = math:saturate ((n * n * n - 0.18) * 6.0)
+    scratch = math:smoothstep 0.66 0.74 (math:fbm (u * 6.0 + seed * 0.9) (v * 48.0 + seed * 2.7) 3 6 48)
+    crystal = math:fbm (u * 72.0 + seed * 3.3) (v * 36.0 + seed * 1.9) 2 72 36
+    h = math:saturate (0.65 + (grain - 0.5) * 0.45 - pore * 0.55 - scratch * 0.04)
+    rough = 0.5 + (max (0.0 - 0.1) (min 0.1 ((crystal - 0.5) * 0.7 + pore * 0.08)))
+    -> screen.PBRSample with height = h, roughness = rough
+end
+
+# How strongly a coat texel of this height takes the detail maps: rust fully, sound coat and steel faintly.
+to detail_weight height returns number
+    -> 1.0 - (math:smoothstep 0.36 0.52 height) * 0.88
+end
+
+to gray x returns screen.Color
+    level = max 0 (min 255 (round (x * 255.0)))
+    -> screen.Color with r = level, g = level, b = level
+end
+
+# Bakes the detail maps once; copy them onto any material. Ease renderers only, glTF ignores them.
+to bake_detail win sz seed returns screen.Material3D
+    samples = swarm over (grid sz sz of screen.PBRSample) -> detail_sample ((it.x - 1) / sz) ((it.y - 1) / sz) seed
+    heights = swarm over samples -> it.value.height
+    rough = swarm over samples -> gray it.value.roughness
+    bumps = screen:texture win (screen:normals heights 7.0)
+    -> screen.Material3D with detail_normal_map = bumps, detail_roughness_map = (screen:texture win rough)
+end
+
+# Adds the slopes of two tangent-space normal texels.
+to add_slopes a b returns screen.Color
+    x = (a.r + b.r) / 127.5 - 2.0
+    y = (a.g + b.g) / 127.5 - 2.0
+    z = a.b / 127.5 - 1.0
+    len = math:sqrt (x * x + y * y + z * z)
+    r = max 0 (min 255 (round ((x / len + 1.0) * 127.5)))
+    g = max 0 (min 255 (round ((y / len + 1.0) * 127.5)))
+    blue = max 0 (min 255 (round ((z / len + 1.0) * 127.5)))
+    -> screen.Color with r = r, g = g, b = blue
 end
 
 # Bakes a full PBR material (albedo, roughness, metalness, normal) for any object via its `Coat`.
 to bake win name sz c returns screen.Material3D
     samples = swarm over (grid sz sz of screen.PBRSample) -> coat_sample ((it.x - 1) / sz) ((it.y - 1) / sz) c
-    base = screen:bakePbr win name samples 5.5
-    -> screen.Material3D with name = name, color = "#ffffff", texture = base.texture, roughness_map = base.roughness_map, metalness_map = base.metalness_map, normal_map = base.normal_map
+    base = screen:bakePbr win name samples 2.2
+    # Craters need a steeper bake than the chip edges, which would turn into outlines.
+    heights = swarm over samples -> it.value.height
+    grit = swarm over (grid sz sz of number) -> 0.5 + (rust_grit ((it.x - 1) / sz) ((it.y - 1) / sz) c) * (detail_weight (get heights it.x it.y))
+    broad = screen:normals heights 2.2
+    fine = screen:normals grit 2.6
+    slopes = swarm over samples -> add_slopes (get broad it.x it.y) (get fine it.x it.y)
+    -> screen.Material3D with name = name, color = "#ffffff", texture = base.texture, roughness_map = base.roughness_map, metalness_map = base.metalness_map, normal_map = (screen:texture win slopes)
 end
 
-# Fraction of texels classified as "rust" (matte, non-metal), "bare" (glossy metal), or "paint" (satin).
+def SurfaceKind = "rust" | "bare" | "paint" | "other"
+
+# Rust is matte and non-metal, bare metal glossy, paint satin.
+to classify_surface t returns SurfaceKind
+    if t.roughness >= 0.80 and t.metalness <= 0.05 -> "rust"
+    if t.roughness <= 0.40 and t.metalness >= 0.75 -> "bare"
+    if t.roughness >= 0.30 and t.roughness <= 0.42 and t.metalness <= 0.12 -> "paint"
+    -> "other"
+end
+
+# Fraction of texels of one SurfaceKind.
 to coverage c mode returns number
-    hits = 0
-    total = 0
-    loop over range 1 24
-        ix = it
-        loop over range 1 24
-            iy = it
-            t = coat_sample ((ix - 0.5) / 24.0) ((iy - 0.5) / 24.0) c
-            total = total + 1
-            if mode is "rust"
-                if t.roughness >= 0.80
-                    if t.metalness <= 0.05
-                        hits = hits + 1
-                    end
-                end
-            end
-            if mode is "bare"
-                if t.roughness <= 0.40
-                    if t.metalness >= 0.75
-                        hits = hits + 1
-                    end
-                end
-            end
-            if mode is "paint"
-                if t.roughness >= 0.30
-                    if t.roughness <= 0.42
-                        if t.metalness <= 0.12
-                            hits = hits + 1
-                        end
-                    end
-                end
-            end
-        end
-    end
-    -> hits / total
+    sz = 24
+    samples = swarm over (grid sz sz of screen.PBRSample) -> coat_sample ((it.x - 0.5) / sz) ((it.y - 0.5) / sz) c
+    kinds = swarm over samples -> classify_surface it.value
+    -> (count kinds mode) / (sz * sz)
 end
 
 test "corrosion module layers: matte rust, glossy bare metal, reusable across objects"
@@ -319,6 +404,62 @@ test "tiled coat wraps seamlessly and decal textures keep their colour under tra
     expect opaque > 30
     expect clear > 200
     expect dark_texels is 0
+end
+
+test "rust dust fades softly to nothing and detail maps stay neutral on average"
+    coat = Coat with seed = 2.0
+    soft = 0
+    hard = 0
+    border = 0
+    rough = 0
+    loop over range 1 32
+        ix = it
+        edge = dust_sample ((ix - 1) / 31.0) 0.0 coat
+        border = max border edge.color.a
+        loop over range 1 32
+            iy = it
+            p = dust_sample ((ix - 0.5) / 32.0) ((iy - 0.5) / 32.0) coat
+            if p.color.a > 12
+                if p.color.a < 200
+                    soft = soft + 1
+                else
+                    hard = hard + 1
+                end
+            end
+            d = detail_sample ((ix - 0.5) / 32.0) ((iy - 0.5) / 32.0) 4.0
+            rough = rough + d.roughness
+        end
+    end
+    expect border is 0
+    expect soft > 150
+    expect hard is 0
+    expect (abs (rough / 1024 - 0.5)) < 0.05
+end
+
+test "detail maps bite into rust and leave paint and steel almost alone"
+    expect (detail_weight 0.2) is 1.0
+    expect (detail_weight 0.54) < 0.2
+    expect (detail_weight 0.85) < 0.2
+    low = 1.0
+    high = 0.0
+    craters = 0
+    loop over range 1 48
+        ix = it
+        loop over range 1 48
+            iy = it
+            d = detail_sample ((ix - 0.5) / 48.0) ((iy - 0.5) / 48.0) 4.0
+            low = min low d.roughness
+            high = max high d.roughness
+            if d.height < 0.45
+                craters = craters + 1
+            end
+        end
+    end
+    expect low >= 0.399
+    expect high <= 0.601
+    expect high - low > 0.15
+    expect craters > 60
+    expect craters < 700
 end
 
 test "corrosion eats into the coat: sharp chip edges, deep pitted rust"
