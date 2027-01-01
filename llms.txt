@@ -99,7 +99,7 @@ Containers (immutable `<var> = <op> ...`):
 Reserved names (pick distinct var/param/`to` names): built-ins below + `map, get, first, last, filter, put, close, of, returns, it, for, in, grid`.
 (`def` fields accept `first`/`last`/`get`/`size`/`map`/`grid`.)
 
-Built-ins: `say`, `ask "<prompt>"`, `type x` (`"number"`, `"Rec"`), `fields rec`, `abs` (global, NOT `math:abs`), `floor`, `round`, `min a b`, `max a b`, `size` (text: chars), `count`, `range low high` (inclusive), `append`, `concat`, `include`, `exclude`, `merge`, `insert`, `update`, `upsert`, `keys`, `slice s 2 4` (text too; inclusive), `split s sep`, `join xs sep`, `trim`, `upper`, `lower`, `replace`, `contains`, `sum`, `avg`, `sort`.
+Built-ins: `say`, `ask "<prompt>"`, `type x` (`"number"`, `"Rec"`), `fields rec`, `abs` (global, NOT `math:abs`), `floor`, `round`, `min a b`, `max a b`, `size` (text: chars), `count`, `range low high` (inclusive), `append`, `concat`, `include`, `exclude`, `merge`, `insert`, `update`, `upsert`, `keys`, `slice s 2 4` (text too; inclusive), `split s sep`, `join xs sep`, `trim`, `upper`, `lower`, `replace`, `contains`, `sum`, `avg`, `sort`. Assign all non-void calls; avoid naming params `count`/`size`/`type`/`kind`. Grid literal: `grid X Y of T with <val> end`.
 
 Modules (`<mod>:<fn>`, `<mod>.<Type>`; build records with `with`):
 `math`: `pi`, `tau`, `sin x`, `cos x`, `tan x`, `atan2 y x`, `sqrt x`, `pow b e`, `exp x`, `log x`, `clamp v lo hi`, `lerp a b t`, `fract x`, `saturate x`, `smoothstep e0 e1 x`, `noise x y`, `pnoise x y px py` (`[0, 1]`), `fbm x y octaves px py` (`[0, 1]`, native multi-octave).
