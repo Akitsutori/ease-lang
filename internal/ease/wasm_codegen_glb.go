@@ -45,7 +45,7 @@ func (wc *wasmCompiler) emitMeasureGlbPropsBody(propLay, meshLay, ringLay *wasmR
 	c.brIf()
 
 	c.localGet(7)
-	c.i32Const(144)
+	c.i32Const(148)
 	c.op(opI32Add)
 	c.localSet(7)
 
@@ -388,7 +388,18 @@ func emitPackGlbPropExtra(c *wasmCodeBuf, p glbPropPackLocals) {
 		c.memOp(opF32Store, 2, 140)
 	}
 
-	emitAdvancePos(c, posL, 144)
+	// emissive_map (@144)
+	c.localGet(posL)
+	if f, ok := matLay.byName["emissive_map"]; ok {
+		c.localGet(matPtrL)
+		c.memOp(opF64Load, 3, f.offset)
+		c.op(opI32TruncF64S)
+	} else {
+		c.i32Const(0)
+	}
+	c.memOp(opI32Store, 2, 144)
+
+	emitAdvancePos(c, posL, 148)
 
 	emitPackPoint2DList(c, posL, profListL, profLenL, jL, profDataL, pt2PtrL, pt2Lay)
 
@@ -526,6 +537,15 @@ func (wc *wasmCompiler) emitGlbPropsBody(propLay, meshLay, matLay, ptLay, pt2Lay
 	wc.emitStoreMeshKindU8(&c, 6, 0, 7, meshLay.byName["kind"].offset)
 	if uvF, ok := meshLay.byName["uv_mode"]; ok {
 		wc.emitStoreStrFlagU8(&c, 6, 1, 7, uvF.offset, "normalized")
+	}
+	if sidedF, ok := matLay.byName["sided"]; ok {
+		c.localGet(5)
+		c.memOp(opI32Load, 2, propLay.byName["material"].offset)
+		c.localSet(7)
+		wc.emitStoreStrFlagU8(&c, 6, 2, 7, sidedF.offset, "double")
+		c.localGet(5)
+		c.memOp(opI32Load, 2, propLay.byName["mesh"].offset)
+		c.localSet(7)
 	}
 	c.localGet(7)
 	c.memOp(opI32Load, 2, meshLay.byName["size"].offset)

@@ -11,7 +11,7 @@ func toDesktopRGBA(c rgba) desktop.RGBA {
 }
 
 func readHostProp3D(buf []byte, off *int, readStr func(ptr, length uint32) string) (desktop.Prop3D, bool) {
-	if *off+144 > len(buf) {
+	if *off+148 > len(buf) {
 		return desktop.Prop3D{}, false
 	}
 	base := *off
@@ -37,12 +37,14 @@ func readHostProp3D(buf []byte, off *int, readStr func(ptr, length uint32) strin
 			RoughnessMap: readU32LE(buf, base+124),
 			MetalnessMap: readU32LE(buf, base+128),
 			NormalMap:    readU32LE(buf, base+132),
+			EmissiveMap:  readU32LE(buf, base+144),
+			DoubleSided:  buf[base+2],
 			UVScale:      desktop.Vec2{X: readF32LE(buf, base+136), Y: readF32LE(buf, base+140)},
 		},
 	}
 	profLen := int(readU32LE(buf, base+116))
 	holeCount := int(readU32LE(buf, base+120))
-	*off += 144
+	*off += 148
 	if profLen < 0 || holeCount < 0 || *off+profLen*8 > len(buf) {
 		return desktop.Prop3D{}, false
 	}

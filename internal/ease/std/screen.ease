@@ -20,6 +20,7 @@ def ShadowMode   = "soft" | "none"
 def ToneMode     = "aces" | "neutral"
 def FontFamily   = "mono" | "sans" | "serif"
 def UVMode       = "meters" | "normalized"
+def SidedMode    = "single" | "double"
 
 # Valid 8-bit color channel intensity (0..255).
 def Channel = number >= 0 and <= 255
@@ -211,6 +212,10 @@ def Material3D
     metalness_map = 0
     # Optional texture handle for tangent-space normal map (generate from heights via screen:normals).
     normal_map    = 0
+    # Optional texture handle for per-texel emissive glow mask (RGB sRGB; multiplies emissive/glow).
+    emissive_map  = 0
+    # Optional culling mode ("single" default or "double" to emit doubleSided: true in .glb).
+    sided         = SidedMode with "single"
     # Optional UV tiling multiplier (default (1, 1); emits KHR_texture_transform in .glb when != (1, 1)).
     uv_scale      = Point2D with x = 1, y = 1
 end
@@ -460,6 +465,71 @@ to sweep path radii segments returns Mesh3D
         packed = append packed (Point2D with x = it.z, y = r)
     end
     -> Mesh3D with kind = "sweep", segments = segments, profile = packed
+end
+
+# Generates a closed circular 2D profile of `segments` points at `radius` around (0, 0).
+to ring_points radius segments returns sequence of Point2D
+    n = max 3 (floor segments)
+    pts = sequence of Point2D
+    loop over range 0 (n - 1)
+        a = (it / n) * 6.283185307179586
+        pts = append pts (Point2D with x = (math:cos a) * radius, y = (math:sin a) * radius)
+    end
+    -> pts
+end
+
+# Generates a 3D helical spine along `+Y` (`turns` full revolutions across `height` at `radius`).
+to helix_path radius height turns steps returns sequence of Point3D
+    n = max 2 (floor steps)
+    pts = sequence of Point3D
+    loop over range 0 n
+        t = it / n
+        a = t * turns * 6.283185307179586
+        pts = append pts (Point3D with x = (math:cos a) * radius, y = t * height, z = (math:sin a) * radius)
+    end
+    -> pts
+end
+
+# Sweeps a closed 2D `profile` (>= 3 pts) along a 3D `path` (>= 2 pts) with optional per-step `scales` and `twists` (radians).
+to sweep_profile profile path scales twists returns Mesh3D
+    packed = sequence of Point2D
+    tw_ring = sequence of Point2D
+    n_sc = size scales
+    last_sc = 1.0
+    if n_sc > 0
+        last_sc = get scales n_sc
+    end
+    n_tw = size twists
+    last_tw = 0.0
+    if n_tw > 0
+        last_tw = get twists n_tw
+    end
+    loop over path
+        sc = last_sc
+        if it.index <= n_sc
+            sc = get scales it.index
+        end
+        tw = last_tw
+        if it.index <= n_tw
+            tw = get twists it.index
+        end
+        packed = append packed (Point2D with x = it.x, y = it.y)
+        packed = append packed (Point2D with x = it.z, y = sc)
+        tw_ring = append tw_ring (Point2D with x = tw, y = 0)
+    end
+    meta = sequence of Ring2D
+    meta = append meta (Ring2D with points = packed)
+    meta = append meta (Ring2D with points = tw_ring)
+    -> Mesh3D with kind = "sweep_profile", profile = profile, holes = meta
+end
+
+# Lofts a smooth closed 3D mesh across horizontal 2D `rings` (XZ) placed at `heights` (Y).
+to loft rings heights returns Mesh3D
+    hs = sequence of Point2D
+    loop over heights
+        hs = append hs (Point2D with x = it, y = 0)
+    end
+    -> Mesh3D with kind = "loft", profile = hs, holes = rings
 end
 
 # Renders a declarative World3D scene using cached GPU primitives and PBR-lite materials.

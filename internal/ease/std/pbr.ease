@@ -155,3 +155,62 @@ to rust target name sz intensity returns screen.Material3D
     samples = swarm over (grid sz sz of screen.PBRSample) -> rust_sample ((it.x - 1) / sz) ((it.y - 1) / sz) intensity
     -> screen:bakePbr target name samples 7.5
 end
+
+to leather_sample u v base_r base_g base_b wear returns screen.PBRSample
+    pebble = math:fbm (u * 26.0 + 1.4) (v * 26.0 + 3.2) 3 26 26
+    crease = math:clamp (((math:fbm (u * 10.0 + 5.1) (v * 4.0 + 2.3) 3 10 4) - 0.60) * 8.0 * wear) 0.0 1.0
+    mottle = math:fbm (u * 6.0 + 0.7) (v * 6.0 + 4.9) 3 6 6
+    mul = 0.78 + mottle * 0.28 + (pebble - 0.5) * 0.16
+    r = math:lerp (base_r * mul) (base_r * 0.42) crease
+    g = math:lerp (base_g * mul) (base_g * 0.40) crease
+    b = math:lerp (base_b * mul) (base_b * 0.38) crease
+    h = max 0.0 (pebble * 0.75 + mottle * 0.25 - crease * 0.6)
+    rough = math:lerp 0.48 0.86 (math:saturate (crease * 0.6 + (1.0 - pebble) * 0.3 + wear * 0.2))
+    -> sample (rgb r g b) h rough 0.0
+end
+
+# Pebbled worn leather with creases and calibrated satin-matte roughness (0.48..0.86).
+to leather target name sz base_r base_g base_b wear returns screen.Material3D
+    samples = swarm over (grid sz sz of screen.PBRSample) -> leather_sample ((it.x - 1) / sz) ((it.y - 1) / sz) base_r base_g base_b wear
+    -> screen:bakePbr target name samples 6.0
+end
+
+to brass_sample u v tarnish returns screen.PBRSample
+    n1 = math:fbm (u * 9.0 + 2.2) (v * 9.0 + 1.1) 4 9 9
+    n2 = math:fbm (u * 28.0 + 4.4) (v * 28.0 + 6.7) 3 28 28
+    thresh = 0.70 - (math:saturate tarnish) * 0.35
+    tm = math:clamp (((n1 * 0.65 + n2 * 0.35) - thresh) * 5.0) 0.0 1.0
+    vm = 0.86 + n2 * 0.24
+    r = math:lerp (198.0 * vm) 76.0 tm
+    g = math:lerp (154.0 * vm) 68.0 tm
+    b = math:lerp (72.0 * vm) 48.0 tm
+    h = (1.0 - tm) * 0.60 + n2 * 0.40
+    rough = math:lerp 0.22 0.78 tm
+    met = math:lerp 0.92 0.24 tm
+    -> sample (rgb r g b) h rough met
+end
+
+# Satin antique brass with procedural dark patina tarnish.
+to brass target name sz tarnish returns screen.Material3D
+    samples = swarm over (grid sz sz of screen.PBRSample) -> brass_sample ((it.x - 1) / sz) ((it.y - 1) / sz) tarnish
+    -> screen:bakePbr target name samples 5.5
+end
+
+to glow_rune_emit u v gr gg gb intensity returns screen.Color
+    n1 = math:fbm (u * 6.0 + 1.7) (v * 6.0 + 3.1) 3 6 6
+    n2 = math:fbm (u * 14.0 + 5.2) (v * 14.0 + 2.4) 2 14 14
+    band = abs (n1 - 0.50)
+    vein = math:clamp ((0.06 - band) * 22.0) 0.0 1.0
+    spark = math:clamp ((n2 - 0.66) * 6.0) 0.0 1.0
+    m = math:saturate (max vein (spark * 0.7)) * (math:saturate intensity)
+    -> rgb (gr * m) (gg * m) (gb * m)
+end
+
+# Dark matte surface laced with glowing procedural rune veins via `emissive_map`.
+to glow_rune target name sz base_r base_g base_b gr gg gb intensity returns screen.Material3D
+    samples = swarm over (grid sz sz of screen.PBRSample) -> sample (rgb base_r base_g base_b) (math:fbm ((it.x - 1) / sz * 12.0) ((it.y - 1) / sz * 12.0) 3 12 12) 0.78 0.05
+    mat = screen:bakePbr target name samples 4.0
+    em_g = swarm over (grid sz sz of screen.Color) -> glow_rune_emit ((it.x - 1) / sz) ((it.y - 1) / sz) gr gg gb intensity
+    em_tex = screen:texture target em_g
+    -> mat with emissive_map = em_tex, glow = 1.6
+end

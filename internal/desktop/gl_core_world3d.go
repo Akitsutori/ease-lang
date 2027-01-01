@@ -32,6 +32,7 @@ type world3dUniforms struct {
 	roughMap, hasRoughMap                          uintptr
 	metalMap, hasMetalMap                          uintptr
 	normalMap, hasNormalMap                        uintptr
+	emissiveMap, hasEmissiveMap                    uintptr
 	uvScale                                        uintptr
 	objPos, objRot, objScale                       uintptr
 	camPos, yaw, pitch, roll, scale, near, far     uintptr
@@ -97,49 +98,51 @@ func (c *world3dCore) init(p *glCoreProcs) {
 	}
 	u := func(name string) uintptr { return p.uniformLoc(c.prog, name) }
 	c.u = world3dUniforms{
-		lightVP:      u("uLightVP"),
-		shadowMap:    u("uShadowMap"),
-		hasShadow:    u("uHasShadow"),
-		tex:          u("uTex"),
-		hasTex:       u("uHasTex"),
-		roughMap:     u("uRoughMap"),
-		hasRoughMap:  u("uHasRoughMap"),
-		metalMap:     u("uMetalMap"),
-		hasMetalMap:  u("uHasMetalMap"),
-		normalMap:    u("uNormalMap"),
-		hasNormalMap: u("uHasNormalMap"),
-		uvScale:      u("uUVScale"),
-		objPos:       u("uObjPos"),
-		objRot:       u("uObjRot"),
-		objScale:     u("uObjScale"),
-		camPos:       u("uCamPos"),
-		yaw:          u("uYaw"),
-		pitch:        u("uPitch"),
-		roll:         u("uRoll"),
-		scale:        u("uScale"),
-		near:         u("uNear"),
-		far:          u("uFar"),
-		baseColor:    u("uBaseColor"),
-		emissive:     u("uEmissive"),
-		glow:         u("uGlow"),
-		roughness:    u("uRoughness"),
-		metalness:    u("uMetalness"),
-		opacity:      u("uOpacity"),
-		pattern:      u("uPattern"),
-		additive:     u("uAdditive"),
-		isTorus:      u("uIsTorus"),
-		sunDir:       u("uSunDir"),
-		sunColor:     u("uSunColor"),
-		sunIntensity: u("uSunIntensity"),
-		skyColor:     u("uSkyColor"),
-		horizonColor: u("uHorizonColor"),
-		ambient:      u("uAmbient"),
-		fog:          u("uFog"),
-		exposure:     u("uExposure"),
-		tonemap:      u("uTonemap"),
-		lightCount:   u("uLightCount"),
-		lightPosI:    u("uLightPosI[0]"),
-		lightCol:     u("uLightCol[0]"),
+		lightVP:        u("uLightVP"),
+		shadowMap:      u("uShadowMap"),
+		hasShadow:      u("uHasShadow"),
+		tex:            u("uTex"),
+		hasTex:         u("uHasTex"),
+		roughMap:       u("uRoughMap"),
+		hasRoughMap:    u("uHasRoughMap"),
+		metalMap:       u("uMetalMap"),
+		hasMetalMap:    u("uHasMetalMap"),
+		normalMap:      u("uNormalMap"),
+		hasNormalMap:   u("uHasNormalMap"),
+		emissiveMap:    u("uEmissiveMap"),
+		hasEmissiveMap: u("uHasEmissiveMap"),
+		uvScale:        u("uUVScale"),
+		objPos:         u("uObjPos"),
+		objRot:         u("uObjRot"),
+		objScale:       u("uObjScale"),
+		camPos:         u("uCamPos"),
+		yaw:            u("uYaw"),
+		pitch:          u("uPitch"),
+		roll:           u("uRoll"),
+		scale:          u("uScale"),
+		near:           u("uNear"),
+		far:            u("uFar"),
+		baseColor:      u("uBaseColor"),
+		emissive:       u("uEmissive"),
+		glow:           u("uGlow"),
+		roughness:      u("uRoughness"),
+		metalness:      u("uMetalness"),
+		opacity:        u("uOpacity"),
+		pattern:        u("uPattern"),
+		additive:       u("uAdditive"),
+		isTorus:        u("uIsTorus"),
+		sunDir:         u("uSunDir"),
+		sunColor:       u("uSunColor"),
+		sunIntensity:   u("uSunIntensity"),
+		skyColor:       u("uSkyColor"),
+		horizonColor:   u("uHorizonColor"),
+		ambient:        u("uAmbient"),
+		fog:            u("uFog"),
+		exposure:       u("uExposure"),
+		tonemap:        u("uTonemap"),
+		lightCount:     u("uLightCount"),
+		lightPosI:      u("uLightPosI[0]"),
+		lightCol:       u("uLightCol[0]"),
 	}
 	c.prims[WorldPrimBox] = c.uploadPrimVerts(BuildUnitBoxVerts())
 	c.prims[WorldPrimSphere] = c.uploadPrimVerts(BuildUnitSphereVerts(24, 14))
@@ -171,7 +174,7 @@ func (c *world3dCore) uploadPrimVerts(verts []float32) world3dPrimMesh {
 }
 
 func (c *world3dCore) resolvePropMesh(prop Prop3D) (world3dPrimMesh, Vec3) {
-	if prop.MeshKind == WorldPrimBevel || prop.MeshKind == WorldPrimLathe || prop.MeshKind == WorldPrimExtrude || prop.MeshKind == WorldPrimSweep {
+	if prop.MeshKind == WorldPrimBevel || prop.MeshKind == WorldPrimLathe || prop.MeshKind == WorldPrimExtrude || prop.MeshKind == WorldPrimSweep || prop.MeshKind == WorldPrimSweepProfile || prop.MeshKind == WorldPrimLoft {
 		var key string
 		switch prop.MeshKind {
 		case WorldPrimBevel:
@@ -180,6 +183,10 @@ func (c *world3dCore) resolvePropMesh(prop Prop3D) (world3dPrimMesh, Vec3) {
 			key = fmt.Sprintf("lathe:%d:%v", prop.MeshSegments, prop.MeshProfile)
 		case WorldPrimSweep:
 			key = fmt.Sprintf("sweep:%d:%v", prop.MeshSegments, prop.MeshProfile)
+		case WorldPrimSweepProfile:
+			key = fmt.Sprintf("sweep_prof:%v:%v", prop.MeshProfile, prop.MeshHoles)
+		case WorldPrimLoft:
+			key = fmt.Sprintf("loft:%v:%v", prop.MeshProfile, prop.MeshHoles)
 		default:
 			key = fmt.Sprintf("extrude:%.4f:%d:%v:%v", prop.MeshSize.Z, prop.MeshUVMode, prop.MeshProfile, prop.MeshHoles)
 		}
@@ -197,6 +204,10 @@ func (c *world3dCore) resolvePropMesh(prop Prop3D) (world3dPrimMesh, Vec3) {
 			md = BuildLatheMeshData(prop.MeshProfile, prop.MeshSegments)
 		case WorldPrimSweep:
 			md = BuildSweepMeshData(prop.MeshProfile, prop.MeshSegments)
+		case WorldPrimSweepProfile:
+			md = BuildSweepProfileMeshData(prop.MeshProfile, prop.MeshHoles)
+		case WorldPrimLoft:
+			md = BuildLoftMeshData(prop.MeshHoles, prop.MeshProfile)
 		default:
 			md = BuildExtrudeMeshDataWithUV(prop.MeshProfile, prop.MeshHoles, prop.MeshSize.Z, prop.MeshUVMode == 1)
 		}
@@ -259,6 +270,7 @@ func (c *world3dCore) drawProp(prop Prop3D, userTex map[uint32]uint32) (int, int
 	c.bindTextureSlot(userTex, prop.Material.RoughnessMap, 3, c.u.roughMap, c.u.hasRoughMap)
 	c.bindTextureSlot(userTex, prop.Material.MetalnessMap, 4, c.u.metalMap, c.u.hasMetalMap)
 	c.bindTextureSlot(userTex, prop.Material.NormalMap, 5, c.u.normalMap, c.u.hasNormalMap)
+	c.bindTextureSlot(userTex, prop.Material.EmissiveMap, 6, c.u.emissiveMap, c.u.hasEmissiveMap)
 	glCall(p.glActiveTexture, glCoreTexture0)
 	glCall(p.glBindVertexArray, uintptr(pm.vao))
 	glCall(p.glDrawArrays, glCoreTriangles, 0, uintptr(pm.count))

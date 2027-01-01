@@ -197,11 +197,11 @@
     return { pos: [p.pos[0]+rp[0], p.pos[1]+rp[1], p.pos[2]+rp[2]], rot: composeEulerJS(p.rot, c.rot), scale: [c.scale[0]*p.scale[0], c.scale[1]*p.scale[1], c.scale[2]*p.scale[2]] };
   }
   function readPropEntryJS(dv, st, readStrFn) {
-    if (st.off + 144 > dv.byteLength) return null;
+    if (st.off + 148 > dv.byteLength) return null;
     const o = st.off;
     const profLen = dv.getUint32(o + 116, true);
     const holeCount = dv.getUint32(o + 120, true);
-    st.off = o + 144;
+    st.off = o + 148;
     if (st.off + profLen * 8 > dv.byteLength) return null;
     const profile = [];
     for (let i = 0; i < profLen; i++) {
@@ -239,6 +239,8 @@
       roughnessMap: dv.getUint32(o + 124, true),
       metalnessMap: dv.getUint32(o + 128, true),
       normalMap: dv.getUint32(o + 132, true),
+      emissiveMap: dv.getUint32(o + 144, true),
+      doubleSided: dv.getUint8(o + 2),
       uvScale: [dv.getFloat32(o + 136, true), dv.getFloat32(o + 140, true)],
       meshRadius: dv.getFloat32(o + 108, true),
       meshSegments: dv.getInt32(o + 112, true),
@@ -689,12 +691,127 @@
     addCap(0, true); addCap(n - 1, false);
     return new Float32Array(v);
   }
+  function appendSmoothRingsJS(rings, vCoords) {
+    const n = rings.length, m = rings[0].length, cols = m + 1;
+    const cross = (a, b) => [a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]];
+    const nrm = Array.from({ length: n }, () => new Array(cols));
+    for (let i = 0; i < n; i++) {
+      for (let j = 0; j < m; j++) {
+        const pj = rings[i][(j + m - 1) % m], nj = rings[i][(j + 1) % m];
+        const tj = [nj[0]-pj[0], nj[1]-pj[1], nj[2]-pj[2]];
+        const a = i === 0 ? rings[0][j] : (i === n-1 ? rings[n-2][j] : rings[i-1][j]);
+        const b = i === 0 ? rings[1][j] : (i === n-1 ? rings[n-1][j] : rings[i+1][j]);
+        const ti = [b[0]-a[0], b[1]-a[1], b[2]-a[2]];
+        const c = cross(ti, tj), l = Math.hypot(c[0], c[1], c[2]);
+        nrm[i][j] = l > 1e-9 ? [c[0]/l, c[1]/l, c[2]/l] : [0, 1, 0];
+      }
+      nrm[i][m] = nrm[i][0];
+    }
+    const v = [];
+    const emit = (i, j) => {
+      const p = rings[i][j % m], nm = nrm[i][j];
+      pushPNU(v, p[0], p[1], p[2], nm[0], nm[1], nm[2], j / m, vCoords[i]);
+    };
+    for (let i = 0; i < n - 1; i++) {
+      for (let j = 0; j < m; j++) {
+        emit(i, j); emit(i+1, j); emit(i+1, j+1);
+        emit(i, j); emit(i+1, j+1); emit(i, j+1);
+      }
+    }
+    const addCap = (idx, flip) => {
+      if (m < 3) return;
+      let cx = 0, cy = 0, cz = 0;
+      for (const p of rings[idx]) { cx += p[0]; cy += p[1]; cz += p[2]; }
+      cx /= m; cy /= m; cz /= m;
+      const d = flip
+        ? [rings[0][0][0]-rings[1][0][0], rings[0][0][1]-rings[1][0][1], rings[0][0][2]-rings[1][0][2]]
+        : [rings[n-1][0][0]-rings[n-2][0][0], rings[n-1][0][1]-rings[n-2][0][1], rings[n-1][0][2]-rings[n-2][0][2]];
+      const dl = Math.hypot(d[0], d[1], d[2]) || 1;
+      const fn = [d[0]/dl, d[1]/dl, d[2]/dl];
+      for (let j = 0; j < m; j++) {
+        const p1 = rings[idx][j], p2 = rings[idx][(j+1)%m];
+        const a = flip ? p2 : p1, b = flip ? p1 : p2;
+        pushPNU(v, cx, cy, cz, fn[0], fn[1], fn[2], 0.5, 0.5);
+        pushPNU(v, a[0], a[1], a[2], fn[0], fn[1], fn[2], 0.5, 0.5);
+        pushPNU(v, b[0], b[1], b[2], fn[0], fn[1], fn[2], 0.5, 0.5);
+      }
+    };
+    addCap(0, true); addCap(n - 1, false);
+    return new Float32Array(v);
+  }
+  function buildSweepProfileVertsJS(profile, holes) {
+    if (!profile || profile.length < 3 || !holes || !holes.length || Math.floor(holes[0].length / 2) < 2) return buildUnitBoxJS();
+    const packed = holes[0], n = Math.floor(packed.length / 2), twRing = holes[1] || [];
+    const pts = [], scales = [], twists = [], arc = [0];
+    for (let i = 0; i < n; i++) {
+      pts.push([packed[i*2][0], packed[i*2][1], packed[i*2+1][0]]);
+      scales.push(Math.max(0, packed[i*2+1][1]));
+      twists.push(i < twRing.length ? twRing[i][0] : 0);
+      if (i > 0) arc.push(arc[i-1] + Math.hypot(pts[i][0]-pts[i-1][0], pts[i][1]-pts[i-1][1], pts[i][2]-pts[i-1][2]));
+    }
+    const tot = arc[n-1];
+    const cross = (a, b) => [a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]];
+    const dot = (a, b) => a[0]*b[0] + a[1]*b[1] + a[2]*b[2];
+    const T = [];
+    for (let i = 0; i < n; i++) {
+      const a = i === 0 ? pts[0] : (i === n-1 ? pts[n-2] : pts[i-1]);
+      const b = i === 0 ? pts[1] : (i === n-1 ? pts[n-1] : pts[i+1]);
+      const dx = b[0]-a[0], dy = b[1]-a[1], dz = b[2]-a[2], l = Math.hypot(dx, dy, dz);
+      T.push(l > 1e-9 ? [dx/l, dy/l, dz/l] : (i > 0 ? T[i-1] : [0, 1, 0]));
+    }
+    const N = [], B = [];
+    const ref = Math.abs(dot(T[0], [1, 0, 0])) > 0.9 ? [0, 0, 1] : [1, 0, 0];
+    const n0 = cross(T[0], ref), n0l = Math.hypot(n0[0], n0[1], n0[2]) || 1;
+    N.push([n0[0]/n0l, n0[1]/n0l, n0[2]/n0l]); B.push(cross(T[0], N[0]));
+    for (let i = 1; i < n; i++) {
+      const tp = T[i-1], tc = T[i], ax = cross(tp, tc), al = Math.hypot(ax[0], ax[1], ax[2]);
+      let nc = N[i-1];
+      if (al > 1e-7) {
+        const k = [ax[0]/al, ax[1]/al, ax[2]/al], ang = Math.atan2(al, Math.max(-1, Math.min(1, dot(tp, tc))));
+        const cA = Math.cos(ang), sA = Math.sin(ang), kxn = cross(k, nc), kdn = dot(k, nc);
+        nc = [nc[0]*cA + kxn[0]*sA + k[0]*kdn*(1-cA), nc[1]*cA + kxn[1]*sA + k[1]*kdn*(1-cA), nc[2]*cA + kxn[2]*sA + k[2]*kdn*(1-cA)];
+      }
+      const p = dot(nc, tc); nc = [nc[0]-tc[0]*p, nc[1]-tc[1]*p, nc[2]-tc[2]*p];
+      const nl = Math.hypot(nc[0], nc[1], nc[2]);
+      N.push(nl > 1e-9 ? [nc[0]/nl, nc[1]/nl, nc[2]/nl] : N[i-1]);
+      B.push(cross(tc, N[i]));
+    }
+    const rings = [], vCoords = [];
+    for (let i = 0; i < n; i++) {
+      vCoords.push(tot > 1e-9 ? arc[i]/tot : i/(n-1));
+      const p = pts[i], ni = N[i], bi = B[i], sc = scales[i], tw = twists[i];
+      const ct = Math.cos(tw), st = Math.sin(tw);
+      rings.push(profile.map(q => {
+        const qx = (q[0]*ct - q[1]*st)*sc, qy = (q[0]*st + q[1]*ct)*sc;
+        return [p[0]+ni[0]*qx+bi[0]*qy, p[1]+ni[1]*qx+bi[1]*qy, p[2]+ni[2]*qx+bi[2]*qy];
+      }));
+    }
+    return appendSmoothRingsJS(rings, vCoords);
+  }
+  function buildLoftVertsJS(rings2D, heights) {
+    if (!rings2D || rings2D.length < 2) return buildUnitBoxJS();
+    let m = 0; for (const r of rings2D) if (r.length > m) m = r.length;
+    if (m < 3) return buildUnitBoxJS();
+    const rings = [], vCoords = [];
+    for (let i = 0; i < rings2D.length; i++) {
+      const y = (heights && i < heights.length) ? heights[i][0] : i / (rings2D.length - 1);
+      vCoords.push(i / (rings2D.length - 1));
+      const src = rings2D[i];
+      const r3 = [];
+      for (let j = 0; j < m; j++) {
+        const f = j / m * src.length, i0 = Math.floor(f) % src.length, i1 = (i0 + 1) % src.length, t = f - Math.floor(f);
+        r3.push([src[i0][0]+(src[i1][0]-src[i0][0])*t, y, src[i0][1]+(src[i1][1]-src[i0][1])*t]);
+      }
+      rings.push(r3);
+    }
+    return appendSmoothRingsJS(rings, vCoords);
+  }
   function resolveWorldPropMeshJS(p) {
-    if (p.meshKind === 6 || p.meshKind === 7 || p.meshKind === 8 || p.meshKind === 9) {
-      const key = p.meshKind === 6 ? ("b:" + p.meshSize.join(",") + "," + p.meshRadius) : p.meshKind === 7 ? ("l:" + p.meshSegments + ":" + JSON.stringify(p.meshProfile)) : p.meshKind === 9 ? ("s:" + p.meshSegments + ":" + JSON.stringify(p.meshProfile)) : ("e:" + p.meshSize[2] + ":" + JSON.stringify(p.meshProfile) + ":" + JSON.stringify(p.meshHoles));
+    if (p.meshKind === 6 || p.meshKind === 7 || p.meshKind === 8 || p.meshKind === 9 || p.meshKind === 10 || p.meshKind === 11) {
+      const key = p.meshKind === 6 ? ("b:" + p.meshSize.join(",") + "," + p.meshRadius) : p.meshKind === 7 ? ("l:" + p.meshSegments + ":" + JSON.stringify(p.meshProfile)) : p.meshKind === 9 ? ("s:" + p.meshSegments + ":" + JSON.stringify(p.meshProfile)) : p.meshKind === 10 ? ("sp:" + JSON.stringify(p.meshProfile) + ":" + JSON.stringify(p.meshHoles)) : p.meshKind === 11 ? ("lf:" + JSON.stringify(p.meshProfile) + ":" + JSON.stringify(p.meshHoles)) : ("e:" + p.meshSize[2] + ":" + JSON.stringify(p.meshProfile) + ":" + JSON.stringify(p.meshHoles));
       let pm = dynWorldPrims.get(key);
       if (!pm) {
-        const data = p.meshKind === 6 ? buildBevelVertsJS(p.meshSize[0], p.meshSize[1], p.meshSize[2], p.meshRadius) : p.meshKind === 7 ? buildLatheVertsJS(p.meshProfile, p.meshSegments) : p.meshKind === 9 ? buildSweepVertsJS(p.meshProfile, p.meshSegments) : buildExtrudeVertsJS(p.meshProfile, p.meshHoles, p.meshSize[2]);
+        const data = p.meshKind === 6 ? buildBevelVertsJS(p.meshSize[0], p.meshSize[1], p.meshSize[2], p.meshRadius) : p.meshKind === 7 ? buildLatheVertsJS(p.meshProfile, p.meshSegments) : p.meshKind === 9 ? buildSweepVertsJS(p.meshProfile, p.meshSegments) : p.meshKind === 10 ? buildSweepProfileVertsJS(p.meshProfile, p.meshHoles) : p.meshKind === 11 ? buildLoftVertsJS(p.meshHoles, p.meshProfile) : buildExtrudeVertsJS(p.meshProfile, p.meshHoles, p.meshSize[2]);
         const vao = gl.createVertexArray(), vbo = gl.createBuffer();
         gl.bindVertexArray(vao); gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
         gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
@@ -903,7 +1020,7 @@
       "void main(){vec3 sp=(uIsTorus!=0)?(aPos*uObjScale.x+aNorm*uObjScale.y):(aPos*uObjScale);vec3 wp=rotE(sp,uObjRot)+uObjPos;vec3 invS=1.0/max(abs(uObjScale),vec3(0.0001));vec3 wn=(uIsTorus!=0)?normalize(rotE(aNorm,uObjRot)):normalize(rotE(aNorm*invS,uObjRot));vec3 d=wp-uCamPos;float x1=d.x*uYaw.x-d.z*uYaw.y;float z1=d.x*uYaw.y+d.z*uYaw.x;float y2=d.y*uPitch.x+z1*uPitch.y;float z2=-d.y*uPitch.y+z1*uPitch.x;float x3=x1*uRoll.x+y2*uRoll.y;float y3=-x1*uRoll.y+y2*uRoll.x;float depth=-z2;float ndcZ=((uFar+uNear)*depth-2.0*uFar*uNear)/(uFar-uNear);vWorldPos=wp;vWorldNorm=wn;vUV=aUV;vCamZ=depth;vLightPos=uLightVP*vec4(wp,1.0);gl_Position=vec4(x3*uScale.x,y3*uScale.y,ndcZ,depth);}\n";
     const fs = "#version 300 es\nprecision highp float;\n" +
       "in vec3 vWorldPos, vWorldNorm;\nin vec2 vUV;\nin float vCamZ;\nin vec4 vLightPos;\n" +
-      "uniform sampler2D uShadowMap, uTex, uRoughMap, uMetalMap, uNormalMap;\nuniform int uHasShadow, uHasTex, uHasRoughMap, uHasMetalMap, uHasNormalMap;\nuniform vec2 uUVScale;\n" +
+      "uniform sampler2D uShadowMap, uTex, uRoughMap, uMetalMap, uNormalMap, uEmissiveMap;\nuniform int uHasShadow, uHasTex, uHasRoughMap, uHasMetalMap, uHasNormalMap, uHasEmissiveMap;\nuniform vec2 uUVScale;\n" +
       "uniform vec3 uCamPos, uBaseColor, uEmissive, uSunDir, uSunColor, uSkyColor, uHorizonColor;\n" +
       "uniform float uGlow, uRoughness, uMetalness, uOpacity, uSunIntensity, uAmbient, uFog;\n" +
       "uniform int uPattern, uAdditive, uLightCount;\nuniform vec4 uLightPosI[16];\nuniform vec3 uLightCol[16];\nout vec4 fragColor;\n" +
@@ -915,7 +1032,7 @@
       "vec3 fresnelSchlickRough(float cosT,vec3 F0,float rough){return F0+(max(vec3(1.0-rough),F0)-F0)*pow(clamp(1.0-cosT,0.0,1.0),5.0);}\n" +
       "vec3 pbrDirect(vec3 N,vec3 V,vec3 L,vec3 albedo,vec3 F0,float rough,float metal){vec3 H=normalize(L+V);float ndl=max(dot(N,L),0.0),ndv=max(dot(N,V),0.001),ndh=max(dot(N,H),0.0),hdv=max(dot(H,V),0.0);float a=rough*rough,a2=a*a,denom=ndh*ndh*(a2-1.0)+1.0;float D=a2/(PI*denom*denom+1e-5);float k=((rough+1.0)*(rough+1.0))/8.0;float G=(ndv/(ndv*(1.0-k)+k))*(ndl/(ndl*(1.0-k)+k));vec3 F=fresnelSchlick(hdv,F0),spec=(D*G*F)/(4.0*ndv*ndl+1e-4),kD=(vec3(1.0)-F)*(1.0-metal);return (kD*albedo/PI+spec)*ndl;}\n" +
       "vec3 sampleEnv(vec3 dir,vec3 sky,vec3 hor,vec3 gnd,float rough){float band=mix(0.12,0.75,rough);float up=smoothstep(0.0,band,dir.y),dn=smoothstep(0.0,-band,dir.y);return mix(mix(hor,sky,up),gnd,dn);}\n" +
-      "void main(){vec2 uv=vUV*((uUVScale.x==0.0&&uUVScale.y==0.0)?vec2(1.0):uUVScale);vec3 albL=toLin(uBaseColor);vec3 emL=toLin(uEmissive)*uGlow;if(uHasTex!=0){vec4 texS=texture(uTex,uv);if(uOpacity>=0.999&&texS.a<0.5)discard;albL*=toLin(texS.rgb);}\n" +
+      "void main(){vec2 uv=vUV*((uUVScale.x==0.0&&uUVScale.y==0.0)?vec2(1.0):uUVScale);vec3 albL=toLin(uBaseColor);vec3 emTint=(uEmissive.r+uEmissive.g+uEmissive.b>0.001)?toLin(uEmissive):vec3(1.0);vec3 emL=(uHasEmissiveMap!=0)?toLin(texture(uEmissiveMap,uv).rgb)*emTint*max(uGlow,1.0):toLin(uEmissive)*uGlow;if(uHasTex!=0){vec4 texS=texture(uTex,uv);if(uOpacity>=0.999&&texS.a<0.5)discard;albL*=toLin(texS.rgb);}\n" +
       "if(uPattern==1){vec2 g=abs(fract(vWorldPos.xz*0.5-0.5)-0.5);float d=min(g.x,g.y),fw=max(fwidth(d),0.002);emL=toLin(uEmissive)*uGlow*(1.0-smoothstep(0.012-fw,0.012+fw,d));}\n" +
       "else if(uPattern==2){float c=mod(floor(vWorldPos.x*1.5)+floor(vWorldPos.z*1.5),2.0);albL*=mix(0.45,1.25,c);}\n" +
       "else if(uPattern==3){float n=h21(floor(vUV*24.0+vWorldPos.xz*2.0));albL*=mix(0.70,1.25,n);}\n" +
@@ -941,7 +1058,8 @@
       tex: u("uTex"), hasTex: u("uHasTex"),
       roughMap: u("uRoughMap"), hasRoughMap: u("uHasRoughMap"),
       metalMap: u("uMetalMap"), hasMetalMap: u("uHasMetalMap"),
-      normalMap: u("uNormalMap"), hasNormalMap: u("uHasNormalMap"), uvScale: u("uUVScale"),
+      normalMap: u("uNormalMap"), hasNormalMap: u("uHasNormalMap"),
+      emissiveMap: u("uEmissiveMap"), hasEmissiveMap: u("uHasEmissiveMap"), uvScale: u("uUVScale"),
       objPos: u("uObjPos"), objRot: u("uObjRot"), objScale: u("uObjScale"),
       camPos: u("uCamPos"), yaw: u("uYaw"), pitch: u("uPitch"), roll: u("uRoll"),
       scale: u("uScale"), near: u("uNear"), far: u("uFar"),
@@ -1613,6 +1731,7 @@
         bindSlot(p.roughnessMap, 3, worldU.roughMap, worldU.hasRoughMap);
         bindSlot(p.metalnessMap, 4, worldU.metalMap, worldU.hasMetalMap);
         bindSlot(p.normalMap, 5, worldU.normalMap, worldU.hasNormalMap);
+        bindSlot(p.emissiveMap, 6, worldU.emissiveMap, worldU.hasEmissiveMap);
         gl.bindVertexArray(pm.vao);
         gl.drawArrays(gl.TRIANGLES, 0, pm.count);
       };

@@ -22,6 +22,9 @@ Never build an asset out of 5–10 unchamfered `screen:box` blocks. Decompose ev
    - Use `screen:offset_curve pts thickness` to turn an open `screen:bezier` polyline into a closed thin shell outline (e.g. bent plywood blades, sheet-metal lips), and `screen:bezier_at p0 p1 p2 p3 t` to place rivets, bolts, and brackets flush on curved surfaces using `sample.position` and `sample.normal`.
    - Use `screen:lathe profile segs` for turned legs, pipes, nozzles, flanges, bolts, and finials.
    - Use `screen:sweep path radii segs` for seamless crooked wooden handles, curved twigs/branches, cables, pipes, and lamp arms (`path`: `sequence of screen.Point3D`, `radii`: `sequence of number`) — smooth normals and continuous `v = 0..1` UVs with zero segment seams.
+   - Use `screen:sweep_profile profile path scales twists` to sweep any closed 2D cross-section (`profile`) along a 3D spine with per-step scaling and twist (ideal for wrapped leather straps using `screen:helix_path`, chamfered ribbons, or stylized horns).
+   - Use `screen:loft rings heights` to interpolate a smooth closed 3D skin across horizontal `Ring2D` cross-sections at given Y heights (ideal for lanterns, organic vessels, tapered bristle flares, and armor plates).
+   - **Glowing & Double-Sided Materials:** Set `Material3D.emissive_map = tex` (with `glow > 0`) for procedural emissive runes, screens, or veins; set `Material3D.sided = "double"` on thin ribbons, straps, or cutout cards so glTF emits `doubleSided: true`.
    - **Auto Alpha-Cutout (Hair, Bristles, Foliage, Fences):** Build an RGBA `grid of screen.Color` with `a = 0` in transparent gaps and `a = 255` on solid strands while keeping `Material3D.opacity = 1.0`. Both live shaders and `screen:exportGlb` automatically emit `alphaMode = "MASK"` (`alphaCutoff = 0.5`) and `doubleSided = true`.
 3. **Micro (Hardware & Storytelling):** Add mounting brackets, base plates, corner gussets, bolt heads, trim caps, and subtle intentional wear (e.g. a missing backrest with its empty bracket visible, or a 3–5° tilt on a loose part). Aim for **35–120 named `Prop3D`s** grouped semantically (`frame`, `roof`, `hardware`, `seats`).
 
@@ -36,6 +39,9 @@ Prefer **`import pbr`** for standard weathered materials instead of hand-coding 
 * `pbr:painted_metal win name sz r g b chip_amount` (chipped paint revealing oxidized metal)
 * `pbr:concrete win name sz tone wear` (aggregate & damp wear pits)
 * `pbr:rust win name sz intensity` (heavy corroded iron/wire)
+* `pbr:leather win name sz r g b wear` (pebbled worn leather, roughness `0.48..0.86`)
+* `pbr:brass win name sz tarnish` (satin antique brass with patina tarnish)
+* `pbr:glow_rune win name sz base_r base_g base_b gr gg gb intensity` (dark base with glowing procedural `emissive_map` veins)
 
 For custom materials, use native **`math:fbm x y octaves px py`** (fast in Go & WASM; `px, py >= 1` for seamless tiling) plus **`math:fract`**, **`math:saturate`**, **`math:smoothstep`** (note: `abs`, `min`, `max`, `floor`, `round` are global built-ins, not `math:abs`), and bake all 4 maps in **one pass** via `screen:bakePbr win name samples normal_strength` using `grid sz sz of screen.PBRSample`.
 

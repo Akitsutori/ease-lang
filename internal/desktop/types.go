@@ -84,6 +84,8 @@ type Material3D struct {
 	RoughnessMap uint32
 	MetalnessMap uint32
 	NormalMap    uint32
+	EmissiveMap  uint32
+	DoubleSided  uint8
 	UVScale      Vec2
 }
 

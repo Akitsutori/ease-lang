@@ -14,14 +14,14 @@ func TestLoadModuleDocScreenInventoryAndDetails(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadModuleDoc(screen) failed: %v", err)
 	}
-	if len(mod.Unions) != 13 {
-		t.Fatalf("expected 13 unions in screen, got %d", len(mod.Unions))
+	if len(mod.Unions) != 14 {
+		t.Fatalf("expected 14 unions in screen, got %d", len(mod.Unions))
 	}
 	if len(mod.Records) != 25 {
 		t.Fatalf("expected 25 records in screen, got %d", len(mod.Records))
 	}
-	if len(mod.Functions) != 26 {
-		t.Fatalf("expected 26 functions in screen, got %d", len(mod.Functions))
+	if len(mod.Functions) != 30 {
+		t.Fatalf("expected 30 functions in screen, got %d", len(mod.Functions))
 	}
 
 	// Shape includes Sprite.

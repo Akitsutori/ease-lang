@@ -139,6 +139,10 @@ func parseMeshKindByte(s string) uint8 {
 		return desktop.WorldPrimExtrude
 	case "sweep":
 		return desktop.WorldPrimSweep
+	case "sweep_profile":
+		return desktop.WorldPrimSweepProfile
+	case "loft":
+		return desktop.WorldPrimLoft
 	default:
 		return 0
 	}
@@ -288,6 +292,12 @@ func readWorldProp(pr *RecordValue) (desktop.Prop3D, bool) {
 		}
 		if nv, ok := mat.Fields["normal_map"].(float64); ok && nv > 0 {
 			prop.Material.NormalMap = uint32(nv)
+		}
+		if evMap, ok := mat.Fields["emissive_map"].(float64); ok && evMap > 0 {
+			prop.Material.EmissiveMap = uint32(evMap)
+		}
+		if sd, ok := mat.Fields["sided"].(string); ok && sd == "double" {
+			prop.Material.DoubleSided = 1
 		}
 		prop.Material.UVScale = desktop.Vec2{X: 1, Y: 1}
 		if uvRec, ok := mat.Fields["uv_scale"].(*RecordValue); ok && uvRec != nil {

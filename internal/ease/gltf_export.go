@@ -298,6 +298,10 @@ func buildGLTFMeshForProp(p desktop.Prop3D) (desktop.MeshData3D, error) {
 		return m, nil
 	case desktop.WorldPrimSweep:
 		return desktop.BuildSweepMeshData(p.MeshProfile, p.MeshSegments), nil
+	case desktop.WorldPrimSweepProfile:
+		return desktop.BuildSweepProfileMeshData(p.MeshProfile, p.MeshHoles), nil
+	case desktop.WorldPrimLoft:
+		return desktop.BuildLoftMeshData(p.MeshHoles, p.MeshProfile), nil
 	default:
 		return desktop.MeshData3D{}, fmt.Errorf("unsupported Mesh3D kind %d in glTF export", p.MeshKind)
 	}
@@ -532,6 +536,10 @@ func (e *glbEncoder) internMaterial(mat desktop.Material3D) int {
 	if normIdx, ok := e.internTexture(mat.NormalMap); ok {
 		m["normalTexture"] = addTexInfo(normIdx)
 	}
+	emIdx, hasEmTex := e.internTexture(mat.EmissiveMap)
+	if hasEmTex {
+		m["emissiveTexture"] = addTexInfo(emIdx)
+	}
 	if mat.Name != "" {
 		m["name"] = mat.Name
 	}
@@ -542,12 +550,22 @@ func (e *glbEncoder) internMaterial(mat desktop.Material3D) int {
 		m["alphaCutoff"] = 0.5
 		m["doubleSided"] = true
 	}
-	if mat.Glow > 0 && (mat.Emissive.R > 0 || mat.Emissive.G > 0 || mat.Emissive.B > 0) {
+	if mat.DoubleSided != 0 {
+		m["doubleSided"] = true
+	}
+	hasEmColor := mat.Emissive.R > 0 || mat.Emissive.G > 0 || mat.Emissive.B > 0
+	if mat.Glow > 0 && hasEmColor {
 		m["emissiveFactor"] = []float64{
 			math.Min(1, srgbToLinear(mat.Emissive.R)*mat.Glow),
 			math.Min(1, srgbToLinear(mat.Emissive.G)*mat.Glow),
 			math.Min(1, srgbToLinear(mat.Emissive.B)*mat.Glow),
 		}
+	} else if hasEmTex {
+		scale := 1.0
+		if mat.Glow > 0 {
+			scale = math.Min(1, mat.Glow)
+		}
+		m["emissiveFactor"] = []float64{scale, scale, scale}
 	}
 	idx := len(e.doc.Materials)
 	e.doc.Materials = append(e.doc.Materials, m)

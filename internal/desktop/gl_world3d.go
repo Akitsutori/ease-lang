@@ -4,15 +4,17 @@ import "math"
 
 // Unit primitive vertex format: pos(3) + normal(3) + uv(2) = 8 float32 per vertex.
 const (
-	WorldPrimBox      uint8 = 1
-	WorldPrimSphere   uint8 = 2
-	WorldPrimCylinder uint8 = 3
-	WorldPrimCapsule  uint8 = 4
-	WorldPrimTorus    uint8 = 5
-	WorldPrimBevel    uint8 = 6
-	WorldPrimLathe    uint8 = 7
-	WorldPrimExtrude  uint8 = 8
-	WorldPrimSweep    uint8 = 9
+	WorldPrimBox          uint8 = 1
+	WorldPrimSphere       uint8 = 2
+	WorldPrimCylinder     uint8 = 3
+	WorldPrimCapsule      uint8 = 4
+	WorldPrimTorus        uint8 = 5
+	WorldPrimBevel        uint8 = 6
+	WorldPrimLathe        uint8 = 7
+	WorldPrimExtrude      uint8 = 8
+	WorldPrimSweep        uint8 = 9
+	WorldPrimSweepProfile uint8 = 10
+	WorldPrimLoft         uint8 = 11
 )
 
 const (
@@ -38,8 +40,8 @@ const (
 
 	GLWorld3DFS = "#version 330 core\n" +
 		"in vec3 vWorldPos,vWorldNorm;in vec2 vUV;in float vCamZ;in vec4 vLightPos;" +
-		"uniform sampler2D uShadowMap,uTex,uRoughMap,uMetalMap,uNormalMap;" +
-		"uniform int uHasShadow,uHasTex,uHasRoughMap,uHasMetalMap,uHasNormalMap;uniform vec2 uUVScale;" +
+		"uniform sampler2D uShadowMap,uTex,uRoughMap,uMetalMap,uNormalMap,uEmissiveMap;" +
+		"uniform int uHasShadow,uHasTex,uHasRoughMap,uHasMetalMap,uHasNormalMap,uHasEmissiveMap;uniform vec2 uUVScale;" +
 		"uniform vec3 uCamPos,uBaseColor,uEmissive,uSunDir,uSunColor,uSkyColor,uHorizonColor;" +
 		"uniform float uGlow,uRoughness,uMetalness,uOpacity,uSunIntensity,uAmbient,uFog,uExposure;" +
 		"uniform int uPattern,uAdditive,uTonemap,uLightCount;uniform vec4 uLightPosI[16];uniform vec3 uLightCol[16];out vec4 fragColor;" +
@@ -62,7 +64,9 @@ const (
 		"float band=mix(0.12,0.75,rough);float up=smoothstep(0.0,band,dir.y),dn=smoothstep(0.0,-band,dir.y);" +
 		"return mix(mix(hor,sky,up),gnd,dn);}" +
 		"void main(){vec2 uv=vUV*((uUVScale.x==0.0&&uUVScale.y==0.0)?vec2(1.0):uUVScale);" +
-		"vec3 albL=toLin(uBaseColor);if(uHasTex!=0){vec4 texS=texture(uTex,uv);if(uOpacity>=0.999&&texS.a<0.5)discard;albL*=toLin(texS.rgb);}vec3 emitL=toLin(uEmissive)*uGlow;" +
+		"vec3 albL=toLin(uBaseColor);if(uHasTex!=0){vec4 texS=texture(uTex,uv);if(uOpacity>=0.999&&texS.a<0.5)discard;albL*=toLin(texS.rgb);}" +
+		"vec3 emitTint=(uEmissive.r+uEmissive.g+uEmissive.b>0.001)?toLin(uEmissive):vec3(1.0);" +
+		"vec3 emitL=(uHasEmissiveMap!=0)?toLin(texture(uEmissiveMap,uv).rgb)*emitTint*max(uGlow,1.0):toLin(uEmissive)*uGlow;" +
 		"if(uPattern==1){vec2 g=abs(fract(vWorldPos.xz*0.5-0.5)-0.5);float d=min(g.x,g.y),fw=max(fwidth(d),0.002);emitL=toLin(uEmissive)*uGlow*(1.0-smoothstep(0.012-fw,0.012+fw,d));}" +
 		"else if(uPattern==2)albL*=mix(0.45,1.25,mod(floor(vWorldPos.x*1.5)+floor(vWorldPos.z*1.5),2.0));" +
 		"else if(uPattern==3)albL*=mix(0.70,1.25,hash21(floor(vUV*24.0+vWorldPos.xz*2.0)));" +

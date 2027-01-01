@@ -902,3 +902,273 @@ func BuildSweepMeshData(packed []Vec2, segments int) MeshData3D {
 	m.MinPos, m.MaxPos = computeMeshBounds3D(m.Positions)
 	return m
 }
+
+func computeParallelFrames(pts []Vec3) (tangents, normals, binorms []Vec3, arc []float64) {
+	n := len(pts)
+	arc = make([]float64, n)
+	for i := 1; i < n; i++ {
+		dx, dy, dz := pts[i].X-pts[i-1].X, pts[i].Y-pts[i-1].Y, pts[i].Z-pts[i-1].Z
+		arc[i] = arc[i-1] + math.Sqrt(dx*dx+dy*dy+dz*dz)
+	}
+	tangents = make([]Vec3, n)
+	for i := range n {
+		var d Vec3
+		switch i {
+		case 0:
+			d = Vec3{pts[1].X - pts[0].X, pts[1].Y - pts[0].Y, pts[1].Z - pts[0].Z}
+		case n - 1:
+			d = Vec3{pts[n-1].X - pts[n-2].X, pts[n-1].Y - pts[n-2].Y, pts[n-1].Z - pts[n-2].Z}
+		default:
+			d = Vec3{pts[i+1].X - pts[i-1].X, pts[i+1].Y - pts[i-1].Y, pts[i+1].Z - pts[i-1].Z}
+		}
+		l := math.Sqrt(vecDot(d, d))
+		if l > 1e-9 {
+			tangents[i] = Vec3{d.X / l, d.Y / l, d.Z / l}
+		} else if i > 0 {
+			tangents[i] = tangents[i-1]
+		} else {
+			tangents[i] = Vec3{0, 1, 0}
+		}
+	}
+	normals = make([]Vec3, n)
+	binorms = make([]Vec3, n)
+	ref := Vec3{1, 0, 0}
+	if math.Abs(vecDot(tangents[0], ref)) > 0.9 {
+		ref = Vec3{0, 0, 1}
+	}
+	n0 := vecCross(tangents[0], ref)
+	n0l := math.Sqrt(vecDot(n0, n0))
+	normals[0] = Vec3{n0.X / n0l, n0.Y / n0l, n0.Z / n0l}
+	binorms[0] = vecCross(tangents[0], normals[0])
+	for i := 1; i < n; i++ {
+		tPrev, tCurr := tangents[i-1], tangents[i]
+		axis := vecCross(tPrev, tCurr)
+		axisLen := math.Sqrt(vecDot(axis, axis))
+		nCur := normals[i-1]
+		if axisLen > 1e-7 {
+			k := Vec3{axis.X / axisLen, axis.Y / axisLen, axis.Z / axisLen}
+			cosA := math.Max(-1.0, math.Min(1.0, vecDot(tPrev, tCurr)))
+			ang := math.Atan2(axisLen, cosA)
+			cA, sA := math.Cos(ang), math.Sin(ang)
+			kxn := vecCross(k, nCur)
+			kdn := vecDot(k, nCur)
+			nCur = Vec3{
+				nCur.X*cA + kxn.X*sA + k.X*kdn*(1-cA),
+				nCur.Y*cA + kxn.Y*sA + k.Y*kdn*(1-cA),
+				nCur.Z*cA + kxn.Z*sA + k.Z*kdn*(1-cA),
+			}
+		}
+		proj := vecDot(nCur, tCurr)
+		nCur = Vec3{nCur.X - tCurr.X*proj, nCur.Y - tCurr.Y*proj, nCur.Z - tCurr.Z*proj}
+		nl := math.Sqrt(vecDot(nCur, nCur))
+		if nl > 1e-9 {
+			normals[i] = Vec3{nCur.X / nl, nCur.Y / nl, nCur.Z / nl}
+		} else {
+			normals[i] = normals[i-1]
+		}
+		binorms[i] = vecCross(tCurr, normals[i])
+	}
+	return tangents, normals, binorms, arc
+}
+
+func appendSmoothRingsMesh(rings [][]Vec3, vCoords []float32, capEnds bool) MeshData3D {
+	n := len(rings)
+	mCount := len(rings[0])
+	cols := mCount + 1
+	var m MeshData3D
+	// Build grid positions and smooth averaged normals.
+	pos := make([][]Vec3, n)
+	nrm := make([][]Vec3, n)
+	for i := range n {
+		pos[i] = make([]Vec3, cols)
+		nrm[i] = make([]Vec3, cols)
+		for j := range mCount {
+			pos[i][j] = rings[i][j]
+		}
+		pos[i][mCount] = rings[i][0]
+	}
+	for i := range n {
+		for j := range mCount {
+			pPrevJ := pos[i][(j+mCount-1)%mCount]
+			pNextJ := pos[i][(j+1)%mCount]
+			tj := Vec3{pNextJ.X - pPrevJ.X, pNextJ.Y - pPrevJ.Y, pNextJ.Z - pPrevJ.Z}
+			var ti Vec3
+			switch i {
+			case 0:
+				ti = Vec3{pos[1][j].X - pos[0][j].X, pos[1][j].Y - pos[0][j].Y, pos[1][j].Z - pos[0][j].Z}
+			case n - 1:
+				ti = Vec3{pos[n-1][j].X - pos[n-2][j].X, pos[n-1][j].Y - pos[n-2][j].Y, pos[n-1][j].Z - pos[n-2][j].Z}
+			default:
+				ti = Vec3{pos[i+1][j].X - pos[i-1][j].X, pos[i+1][j].Y - pos[i-1][j].Y, pos[i+1][j].Z - pos[i-1][j].Z}
+			}
+			c := vecCross(ti, tj)
+			l := math.Sqrt(vecDot(c, c))
+			if l > 1e-9 {
+				nrm[i][j] = Vec3{c.X / l, c.Y / l, c.Z / l}
+			} else {
+				nrm[i][j] = Vec3{0, 1, 0}
+			}
+		}
+		nrm[i][mCount] = nrm[i][0]
+	}
+	for i := range n {
+		vc := vCoords[i]
+		for j := range cols {
+			u := float32(j) / float32(mCount)
+			p, nm := pos[i][j], nrm[i][j]
+			appendMeshVert(&m, [3]float32{float32(p.X), float32(p.Y), float32(p.Z)}, [3]float32{float32(nm.X), float32(nm.Y), float32(nm.Z)}, [2]float32{u, vc})
+		}
+	}
+	stride := uint32(cols)
+	for i := range uint32(n - 1) {
+		for j := range uint32(mCount) {
+			a := i*stride + j
+			b := a + 1
+			c := (i+1)*stride + j
+			d := c + 1
+			m.Indices = append(m.Indices, a, c, d, a, d, b)
+		}
+	}
+	if capEnds && mCount >= 3 {
+		addCap := func(idx int, flip bool) {
+			var cx, cy, cz float64
+			for _, p := range rings[idx] {
+				cx += p.X
+				cy += p.Y
+				cz += p.Z
+			}
+			inv := 1.0 / float64(mCount)
+			ctr := Vec3{cx * inv, cy * inv, cz * inv}
+			var dir Vec3
+			if flip {
+				dir = Vec3{rings[0][0].X - rings[1][0].X, rings[0][0].Y - rings[1][0].Y, rings[0][0].Z - rings[1][0].Z}
+			} else {
+				dir = Vec3{rings[n-1][0].X - rings[n-2][0].X, rings[n-1][0].Y - rings[n-2][0].Y, rings[n-1][0].Z - rings[n-2][0].Z}
+			}
+			dl := math.Sqrt(vecDot(dir, dir))
+			fn := [3]float32{0, 1, 0}
+			if dl > 1e-9 {
+				fn = [3]float32{float32(dir.X / dl), float32(dir.Y / dl), float32(dir.Z / dl)}
+			}
+			cIdx := appendMeshVert(&m, [3]float32{float32(ctr.X), float32(ctr.Y), float32(ctr.Z)}, fn, [2]float32{0.5, 0.5})
+			rStart := uint32(len(m.Positions) / 3)
+			for j := range cols {
+				p := pos[idx][j]
+				u := float32(0.5 + 0.5*math.Cos(float64(j)/float64(mCount)*2*math.Pi))
+				v := float32(0.5 + 0.5*math.Sin(float64(j)/float64(mCount)*2*math.Pi))
+				appendMeshVert(&m, [3]float32{float32(p.X), float32(p.Y), float32(p.Z)}, fn, [2]float32{u, v})
+			}
+			for j := range uint32(mCount) {
+				if flip {
+					m.Indices = append(m.Indices, cIdx, rStart+j+1, rStart+j)
+				} else {
+					m.Indices = append(m.Indices, cIdx, rStart+j, rStart+j+1)
+				}
+			}
+		}
+		addCap(0, true)
+		addCap(n-1, false)
+	}
+	m.MinPos, m.MaxPos = computeMeshBounds3D(m.Positions)
+	return m
+}
+
+// BuildSweepProfileMeshData sweeps a closed 2D profile along a 3D spine with optional per-step scale and twist.
+// Packing: profile = 2D cross-section (>= 3 pts); holes[0] = paired (px,py),(pz,scale); optional holes[1] = (twist,0).
+func BuildSweepProfileMeshData(profile []Vec2, holes [][]Vec2) MeshData3D {
+	if len(profile) < 3 || len(holes) == 0 || len(holes[0])/2 < 2 {
+		return BuildBoxMeshData(0.1, 0.1, 0.1)
+	}
+	packed := holes[0]
+	n := len(packed) / 2
+	pts := make([]Vec3, n)
+	scales := make([]float64, n)
+	twists := make([]float64, n)
+	for i := range n {
+		pts[i] = Vec3{X: packed[i*2].X, Y: packed[i*2].Y, Z: packed[i*2+1].X}
+		scales[i] = packed[i*2+1].Y
+		if scales[i] < 0 {
+			scales[i] = 0
+		}
+		if len(holes) > 1 && i < len(holes[1]) {
+			twists[i] = holes[1][i].X
+		}
+	}
+	_, normals, binorms, arc := computeParallelFrames(pts)
+	tot := arc[n-1]
+	rings := make([][]Vec3, n)
+	vCoords := make([]float32, n)
+	for i := range n {
+		if tot > 1e-9 {
+			vCoords[i] = float32(arc[i] / tot)
+		} else {
+			vCoords[i] = float32(i) / float32(n-1)
+		}
+		p, ni, bi, sc, tw := pts[i], normals[i], binorms[i], scales[i], twists[i]
+		ct, st := math.Cos(tw), math.Sin(tw)
+		r := make([]Vec3, len(profile))
+		for j, q := range profile {
+			qx := (q.X*ct - q.Y*st) * sc
+			qy := (q.X*st + q.Y*ct) * sc
+			r[j] = Vec3{
+				X: p.X + ni.X*qx + bi.X*qy,
+				Y: p.Y + ni.Y*qx + bi.Y*qy,
+				Z: p.Z + ni.Z*qx + bi.Z*qy,
+			}
+		}
+		rings[i] = r
+	}
+	return appendSmoothRingsMesh(rings, vCoords, true)
+}
+
+func resampleRing2D(ring []Vec2, count int) []Vec2 {
+	if len(ring) == count || len(ring) == 0 {
+		return ring
+	}
+	out := make([]Vec2, count)
+	m := len(ring)
+	for i := range count {
+		f := float64(i) / float64(count) * float64(m)
+		i0 := int(math.Floor(f)) % m
+		i1 := (i0 + 1) % m
+		t := f - math.Floor(f)
+		out[i] = Vec2{
+			X: ring[i0].X + (ring[i1].X-ring[i0].X)*t,
+			Y: ring[i0].Y + (ring[i1].Y-ring[i0].Y)*t,
+		}
+	}
+	return out
+}
+
+// BuildLoftMeshData connects a sequence of horizontal 2D cross-section rings (XZ) at heights profile[i].X.
+func BuildLoftMeshData(rings2D [][]Vec2, heights []Vec2) MeshData3D {
+	n := len(rings2D)
+	if n < 2 {
+		return BuildBoxMeshData(0.1, 0.1, 0.1)
+	}
+	mCount := 0
+	for _, r := range rings2D {
+		if len(r) > mCount {
+			mCount = len(r)
+		}
+	}
+	if mCount < 3 {
+		return BuildBoxMeshData(0.1, 0.1, 0.1)
+	}
+	rings := make([][]Vec3, n)
+	vCoords := make([]float32, n)
+	for i := range n {
+		y := float64(i) / float64(n-1)
+		if i < len(heights) {
+			y = heights[i].X
+		}
+		vCoords[i] = float32(i) / float32(n-1)
+		rr := resampleRing2D(rings2D[i], mCount)
+		ring3 := make([]Vec3, mCount)
+		for j, q := range rr {
+			ring3[j] = Vec3{X: q.X, Y: y, Z: q.Y}
+		}
+		rings[i] = ring3
+	}
+	return appendSmoothRingsMesh(rings, vCoords, true)
+}

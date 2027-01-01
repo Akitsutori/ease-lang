@@ -1,0 +1,249 @@
+import math
+import screen
+import pbr
+
+# Stylized magic broom matching the teardrop straw silhouette, forged side arms,
+# hanging lantern, pink leaf wrap, and carved wooden pommel.
+# Coordinate system: right-handed (+X right, +Y up, +Z toward viewer), resting at y = 0.
+
+def StrawTipY   = 0.0
+def StrawTopY   = 0.62
+def CollarBaseY = 0.56
+def CollarTopY  = 0.72
+def ShaftTopY   = 1.56
+def ShaftR      = 0.017
+def WrapY       = 1.10
+def RingY       = 1.47
+
+to p2 x y returns screen.Point2D
+    -> screen.Point2D with x = x, y = y
+end
+
+to p3 x y z returns screen.Point3D
+    -> screen.Point3D with x = x, y = y, z = z
+end
+
+# Smooth S-curved wooden shaft centerline starting inside the collar.
+to shaft_pos t returns screen.Point3D
+    y = CollarBaseY + 0.08 + t * (ShaftTopY - (CollarBaseY + 0.08))
+    sx = 0.032 * (math:sin (t * math.pi * 1.15)) - 0.010 * (math:sin (t * math.pi * 2.1))
+    sz = 0.010 * (math:sin (t * math.pi * 1.0 + 0.4))
+    -> p3 sx y sz
+end
+
+to shaft_spine steps returns sequence of screen.Point3D
+    pts = sequence of screen.Point3D
+    loop over range 0 steps
+        pts = append pts (shaft_pos (it / steps))
+    end
+    -> pts
+end
+
+to shaft_radii steps returns sequence of number
+    rs = sequence of number
+    loop over range 0 steps
+        t = it / steps
+        r = ShaftR * (1.06 - 0.16 * t) + 0.0018 * (math:sin (t * math.pi * 3.0))
+        rs = append rs r
+    end
+    -> rs
+end
+
+# Custom longitudinal golden straw PBR texture (fibers run along v = height).
+to straw_sample u v returns screen.PBRSample
+    ridge = 0.5 + 0.5 * (math:sin (u * math.tau * 22.0 + (math:fbm (u * 8.0) (v * 3.0) 2 8 3) * 2.2))
+    fib = math:fbm (u * 64.0 + 1.3) (v * 6.0 + 2.7) 4 64 6
+    fine = math:fbm (u * 96.0 + 4.1) (v * 10.0 + 0.9) 3 96 10
+    ao_tip = math:smoothstep 0.0 0.22 v
+    ao_top = 1.0 - (math:smoothstep 0.82 1.0 v) * 0.22
+    shade = (0.48 + ridge * 0.34 + fib * 0.18) * (0.76 + ao_tip * 0.24) * ao_top
+    r = math:lerp 148.0 246.0 shade
+    g = math:lerp 86.0 184.0 shade
+    b = math:lerp 26.0 74.0 shade
+    h = ridge * 0.55 + fib * 0.30 + fine * 0.15
+    rough = math:lerp 0.62 0.88 (1.0 - fib)
+    -> screen.PBRSample with color = (pbr:rgb r g b), height = (math:saturate h), roughness = (math:saturate rough), metalness = 0.0
+end
+
+# Warm honey-wood stylized handle texture with smooth vertical grain & knots.
+to honey_wood_sample u v returns screen.PBRSample
+    warp = math:fbm (u * 3.0 + 0.7) (v * 4.0 + 1.9) 3 3 4
+    ring = math:fract (u * 4.0 + warp * 2.1 + v * 0.6)
+    late = math:clamp ((ring - 0.68) * 3.2) 0.0 1.0
+    fib = math:fbm (u * 20.0 + warp) (v * 6.0) 3 20 6
+    m = 0.74 + (1.0 - late) * 0.26 + (fib - 0.5) * 0.16
+    r = 196.0 * m
+    g = 118.0 * m
+    b = 52.0 * m
+    h = (1.0 - late) * 0.60 + fib * 0.40
+    rough = math:lerp 0.46 0.68 (1.0 - fib)
+    -> screen.PBRSample with color = (pbr:rgb r g b), height = (math:saturate h), roughness = (math:saturate rough), metalness = 0.0
+end
+
+# Satin mauve/plum metallic collar texture.
+to plum_metal_sample u v returns screen.PBRSample
+    n1 = math:fbm (u * 12.0 + 1.2) (v * 12.0 + 3.4) 3 12 12
+    n2 = math:fbm (u * 32.0 + 5.1) (v * 32.0 + 2.2) 2 32 32
+    m = 0.84 + n1 * 0.24 + (n2 - 0.5) * 0.10
+    r = 166.0 * m
+    g = 108.0 * m
+    b = 132.0 * m
+    h = n1 * 0.55 + n2 * 0.45
+    rough = math:lerp 0.22 0.38 n2
+    met = math:lerp 0.82 0.92 n1
+    -> screen.PBRSample with color = (pbr:rgb r g b), height = (math:saturate h), roughness = (math:saturate rough), metalness = (math:saturate met)
+end
+
+# Fluted teardrop ring used to loft the plump golden straw body.
+to fluted_ring radius flute_amp flutes segs phase returns screen.Ring2D
+    pts = sequence of screen.Point2D
+    loop over range 0 (segs - 1)
+        a = (it / segs) * math.tau
+        wave = math:sin (a * flutes + phase)
+        r = radius + flute_amp * wave
+        pts = append pts (p2 ((math:cos a) * r) ((math:sin a) * r))
+    end
+    -> screen.Ring2D with points = pts
+end
+
+to build_straw_body straw_mat silver_mat returns sequence of screen.Prop3D
+    segs = 40
+    flutes = 16
+    r0 = fluted_ring 0.012 0.001 flutes segs 0.0
+    r1 = fluted_ring 0.036 0.003 flutes segs 0.08
+    r2 = fluted_ring 0.082 0.007 flutes segs 0.16
+    r3 = fluted_ring 0.130 0.010 flutes segs 0.22
+    r4 = fluted_ring 0.148 0.011 flutes segs 0.25
+    r5 = fluted_ring 0.138 0.010 flutes segs 0.20
+    r6 = fluted_ring 0.108 0.008 flutes segs 0.12
+    r7 = fluted_ring 0.076 0.005 flutes segs 0.05
+    r8 = fluted_ring 0.056 0.003 flutes segs 0.0
+    rings = sequence r0, r1, r2, r3, r4, r5, r6, r7, r8
+    heights = sequence 0.0, 0.06, 0.16, 0.28, 0.39, 0.48, 0.54, 0.59, StrawTopY
+    body = screen.Prop3D with name = "straw_body", mesh = (screen:loft rings heights), material = straw_mat
+    tip_ring = screen.Prop3D with name = "tip_ring", mesh = (screen:torus 0.034 0.006), position = (p3 0.0 0.058 0.0), material = silver_mat
+    -> sequence body, tip_ring
+end
+
+to build_purple_collar plum_mat returns sequence of screen.Prop3D
+    prof = sequence (p2 0.040 0.0), (p2 0.068 0.0), (p2 0.074 0.014), (p2 0.062 0.026), (p2 0.066 0.044), (p2 0.058 0.076), (p2 0.050 0.108), (p2 0.056 0.120), (p2 0.046 0.134), (p2 0.024 0.142), (p2 0.019 0.142)
+    collar = screen.Prop3D with name = "collar_body", mesh = (screen:lathe prof 28), position = (p3 0.0 CollarBaseY 0.0), material = plum_mat
+    low_band = screen.Prop3D with name = "collar_band", mesh = (screen:torus 0.076 0.010), position = (p3 0.0 (CollarBaseY - 0.012) 0.0), material = plum_mat
+    -> sequence collar, low_band
+end
+
+# Graceful forged-iron curved side arms with pink pearl beads.
+to build_side_arms silver_mat pink_mat returns sequence of screen.Prop3D
+    # Left shorter hook curling upward.
+    left_path = sequence (p3 -0.052 0.65 0.0), (p3 -0.095 0.63 0.0), (p3 -0.145 0.60 0.0), (p3 -0.195 0.61 0.0), (p3 -0.228 0.65 0.0), (p3 -0.236 0.70 0.0), (p3 -0.214 0.74 0.0)
+    left_rad = sequence 0.009, 0.008, 0.007, 0.006, 0.0055, 0.005, 0.004
+    left_arm = screen.Prop3D with name = "arm_left", mesh = (screen:sweep left_path left_rad 10), material = silver_mat
+    left_bead1 = screen.Prop3D with name = "arm_left_bead1", mesh = (screen:sphere 0.013), position = (p3 -0.068 0.642 0.0), material = pink_mat
+    left_bead2 = screen.Prop3D with name = "arm_left_tip", mesh = (screen:sphere 0.012), position = (p3 -0.212 0.746 0.0), material = pink_mat
+
+    # Right longer S-scroll dipping down then curling upward.
+    right_path = sequence (p3 0.052 0.65 0.0), (p3 0.105 0.63 0.0), (p3 0.135 0.57 0.0), (p3 0.148 0.49 0.0), (p3 0.182 0.42 0.0), (p3 0.228 0.37 0.0), (p3 0.268 0.39 0.0), (p3 0.285 0.44 0.0), (p3 0.272 0.49 0.0)
+    right_rad = sequence 0.009, 0.008, 0.007, 0.0065, 0.006, 0.0055, 0.005, 0.0045, 0.004
+    right_arm = screen.Prop3D with name = "arm_right", mesh = (screen:sweep right_path right_rad 10), material = silver_mat
+    right_bead1 = screen.Prop3D with name = "arm_right_bead1", mesh = (screen:sphere 0.014), position = (p3 0.122 0.595 0.0), material = pink_mat
+    right_bead2 = screen.Prop3D with name = "arm_right_tip", mesh = (screen:sphere 0.012), position = (p3 0.270 0.496 0.0), material = pink_mat
+    right_ring = screen.Prop3D with name = "arm_right_ring", mesh = (screen:torus 0.011 0.003), position = (p3 0.136 0.566 0.0), rotation = (p3 0.0 0.0 0.55), material = silver_mat
+
+    -> sequence left_arm, left_bead1, left_bead2, right_arm, right_bead1, right_bead2, right_ring
+end
+
+# Cute pink cloth wrap using stacked snug torus coils + 2 green leaves.
+to build_pink_wrap pink_mat leaf_mat returns sequence of screen.Prop3D
+    props = sequence of screen.Prop3D
+    loop over range 0 6
+        idx = it
+        y = WrapY + idx * 0.015
+        t_sh = (y - (CollarBaseY + 0.08)) / (ShaftTopY - (CollarBaseY + 0.08))
+        c = shaft_pos t_sh
+        tilt = 0.16 * (math:sin (idx * 2.1))
+        ring = screen.Prop3D with name = "wrap_{idx}", mesh = (screen:torus (ShaftR + 0.006) 0.0095), position = c, rotation = (p3 tilt 0.0 (0.18 - idx * 0.03)), material = pink_mat
+        props = append props ring
+    end
+    t_top = (WrapY + 0.095 - (CollarBaseY + 0.08)) / (ShaftTopY - (CollarBaseY + 0.08))
+    ct = shaft_pos t_top
+    leaf_outline = sequence (p2 0.0 0.0), (p2 0.018 0.016), (p2 0.022 0.044), (p2 0.0 0.068), (p2 -0.022 0.044), (p2 -0.018 0.016)
+    leaf_mesh = screen:extrude_uv leaf_outline (sequence of screen.Ring2D) 0.007 "normalized"
+    leaf1 = screen.Prop3D with name = "leaf_1", mesh = leaf_mesh, position = (p3 (ct.x - 0.016) ct.y (ct.z + 0.008)), rotation = (p3 0.25 0.2 0.42), material = leaf_mat
+    leaf2 = screen.Prop3D with name = "leaf_2", mesh = leaf_mesh, position = (p3 (ct.x + 0.018) (ct.y + 0.004) (ct.z - 0.006)), rotation = (p3 -0.2 -0.3 -0.58), material = leaf_mat
+    props = append props leaf1
+    props = append props leaf2
+    -> props
+end
+
+# Carved teardrop wooden pommel aligned with top of shaft.
+to build_wood_pommel wood_mat returns screen.Prop3D
+    prof = sequence (p2 0.0 0.0), (p2 0.015 0.0), (p2 0.020 0.030), (p2 0.030 0.068), (p2 0.035 0.100), (p2 0.028 0.126), (p2 0.014 0.140), (p2 0.0 0.144)
+    c = shaft_pos 1.0
+    -> screen.Prop3D with name = "wood_pommel", mesh = (screen:lathe prof 22), position = (p3 c.x (c.y - 0.012) c.z), material = wood_mat
+end
+
+# Upper silver shaft ring + chain + pewter bell lantern hanging straight down.
+to build_hanging_lantern silver_mat glow_mat returns sequence of screen.Prop3D
+    t_r = (RingY - (CollarBaseY + 0.08)) / (ShaftTopY - (CollarBaseY + 0.08))
+    cr = shaft_pos t_r
+    ring = screen.Prop3D with name = "lantern_ring", mesh = (screen:torus (ShaftR + 0.007) 0.0065), position = cr, material = silver_mat
+    hook_x = cr.x + ShaftR + 0.014
+    link1 = screen.Prop3D with name = "chain_1", mesh = (screen:torus 0.010 0.0028), position = (p3 hook_x (cr.y - 0.018) cr.z), rotation = (p3 1.57 0.0 0.0), material = silver_mat
+    link2 = screen.Prop3D with name = "chain_2", mesh = (screen:torus 0.010 0.0028), position = (p3 hook_x (cr.y - 0.034) cr.z), rotation = (p3 1.57 1.57 0.0), material = silver_mat
+    link3 = screen.Prop3D with name = "chain_3", mesh = (screen:torus 0.010 0.0028), position = (p3 hook_x (cr.y - 0.050) cr.z), rotation = (p3 1.57 0.0 0.0), material = silver_mat
+    lprof = sequence (p2 0.0 0.0), (p2 0.028 0.0), (p2 0.036 0.012), (p2 0.032 0.048), (p2 0.024 0.072), (p2 0.030 0.080), (p2 0.016 0.092), (p2 0.006 0.098), (p2 0.0 0.098)
+    lantern_y = cr.y - 0.145
+    lantern = screen.Prop3D with name = "lantern_body", mesh = (screen:lathe lprof 16), position = (p3 hook_x lantern_y cr.z), material = silver_mat
+    core = screen.Prop3D with name = "lantern_glow", mesh = (screen:sphere 0.014), position = (p3 hook_x (lantern_y + 0.042) cr.z), material = glow_mat
+    -> sequence ring, link1, link2, link3, lantern, core
+end
+
+to build_magic_broom win returns screen.World3D
+    straw_s = swarm over (grid 128 128 of screen.PBRSample) -> straw_sample ((it.x - 1) / 128) ((it.y - 1) / 128)
+    straw_mat = screen:bakePbr win "GoldenStraw" straw_s 8.5
+
+    wood_s = swarm over (grid 128 128 of screen.PBRSample) -> honey_wood_sample ((it.x - 1) / 128) ((it.y - 1) / 128)
+    wood_mat = screen:bakePbr win "HoneyWood" wood_s 6.0
+
+    plum_s = swarm over (grid 96 96 of screen.PBRSample) -> plum_metal_sample ((it.x - 1) / 96) ((it.y - 1) / 96)
+    plum_mat = screen:bakePbr win "PlumCollar" plum_s 4.0
+
+    silver_mat = pbr:metal win "ForgedSilver" 96 186 190 198 0.14
+    pink_mat   = screen.Material3D with name = "PastelPink", color = "#e496ac", roughness = 0.72, metalness = 0.02
+    leaf_mat   = (screen.Material3D with name = "LeafGreen", color = "#4d9e46", roughness = 0.64, metalness = 0.0, sided = "double")
+    glow_mat   = screen.Material3D with name = "LanternGlow", color = "#ffefb0", emissive = "#ffd870", glow = 1.6
+
+    shaft_prop = screen.Prop3D with name = "shaft", mesh = (screen:sweep (shaft_spine 18) (shaft_radii 18) 14), material = wood_mat
+    pommel = build_wood_pommel wood_mat
+
+    straw_grp   = screen.Group3D with name = "straw", props = (build_straw_body straw_mat silver_mat)
+    collar_grp  = screen.Group3D with name = "collar", props = (build_purple_collar plum_mat)
+    arms_grp    = screen.Group3D with name = "side_arms", props = (build_side_arms silver_mat pink_mat)
+    handle_grp  = screen.Group3D with name = "handle", props = (append (append (build_pink_wrap pink_mat leaf_mat) shaft_prop) pommel)
+    lantern_grp = screen.Group3D with name = "lantern", props = (build_hanging_lantern silver_mat glow_mat)
+
+    cam = screen.Camera3D with position = (p3 0.0 0.85 2.45), yaw = 0.0, pitch = 0.0, fov = 42
+    env = screen.Environment3D with sky = "#a8aeb6", horizon = "#c4c9d0", ambient = 0.42, fog = 0.0, bloom = 0.35, exposure = 1.05
+    sun = screen.Sun3D with direction = (p3 -0.45 -0.72 -0.52), color = "#fff6e8", intensity = 1.75
+    -> screen.World3D with camera = cam, sun = sun, environment = env, groups = (sequence straw_grp, collar_grp, arms_grp, handle_grp, lantern_grp)
+end
+
+to main
+    win = screen.Screen with width = 1024, height = 768, title = "Magic Broom", fps = 60
+    world = build_magic_broom win
+    n = screen:exportGlb world "tests/benchmark_3d/submissions/08_magic_broom.glb"
+    say n
+    screen:render win world
+end
+
+main
+
+test "magic broom dimensions and assembly contact"
+    spine = shaft_spine 18
+    first_pt = first spine
+    last_pt = last spine
+    expect first_pt.y <= CollarTopY
+    expect last_pt.y >= ShaftTopY - 0.01
+    expect size (build_side_arms (screen.Material3D with name = "s") (screen.Material3D with name = "p")) is 7
+    expect size (build_hanging_lantern (screen.Material3D with name = "s") (screen.Material3D with name = "g")) is 6
+end

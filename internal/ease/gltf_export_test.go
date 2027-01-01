@@ -506,7 +506,9 @@ func TestAllScreenMesh3DConstructorsHaveRenderAndExportParity(t *testing.T) {
 		"lathe":      {"screen:lathe prof 16", desktop.WorldPrimLathe},
 		"extrude":    {"screen:extrude prof (sequence (screen.Ring2D with points = hole)) 0.06", desktop.WorldPrimExtrude},
 		"extrude_uv": {"screen:extrude_uv prof (sequence (screen.Ring2D with points = hole)) 0.06 \"normalized\"", desktop.WorldPrimExtrude},
-		"sweep":      {"screen:sweep (sequence (screen.Point3D with x = 0, y = 0, z = 0), (screen.Point3D with x = 0.05, y = 0.5, z = 0.02), (screen.Point3D with x = 0, y = 1.0, z = 0)) (sequence 0.03, 0.02, 0.015) 8", desktop.WorldPrimSweep},
+		"sweep":         {"screen:sweep (sequence (screen.Point3D with x = 0, y = 0, z = 0), (screen.Point3D with x = 0.05, y = 0.5, z = 0.02), (screen.Point3D with x = 0, y = 1.0, z = 0)) (sequence 0.03, 0.02, 0.015) 8", desktop.WorldPrimSweep},
+		"sweep_profile": {"screen:sweep_profile prof (sequence (screen.Point3D with x = 0, y = 0, z = 0), (screen.Point3D with x = 0.05, y = 0.5, z = 0.02), (screen.Point3D with x = 0, y = 1.0, z = 0)) (sequence 1.0, 0.8, 0.5) (sequence 0.0, 0.5, 1.0)", desktop.WorldPrimSweepProfile},
+		"loft":          {"screen:loft (sequence (screen.Ring2D with points = (screen:ring_points 0.2 8)), (screen.Ring2D with points = (screen:ring_points 0.1 8))) (sequence 0.0, 0.5)", desktop.WorldPrimLoft},
 	}
 
 	dir := t.TempDir()
@@ -519,7 +521,8 @@ func TestAllScreenMesh3DConstructorsHaveRenderAndExportParity(t *testing.T) {
 		wasmPath := filepath.ToSlash(filepath.Join(dir, name+"_wasm.glb"))
 
 		makeSrc := func(outPath string) string {
-			return `import screen
+			return `import math
+import screen
 
 to run_case
     prof = sequence (screen.Point2D with x = 0, y = 0)
@@ -1391,5 +1394,87 @@ run_test
 		if !strings.Contains(js, want) {
 			t.Fatalf("expected %s in glTF JSON", want)
 		}
+	}
+}
+
+func TestScreenExportGlbEmissiveMapAndDoubleSided(t *testing.T) {
+	dir := t.TempDir()
+	outPath := filepath.ToSlash(filepath.Join(dir, "emissive_sided.glb"))
+	src := `import screen
+
+to run_test
+    win = screen.Screen with width = 320, height = 240, title = "t", fps = 60
+    em_grid = grid 1 1 of screen.Color with
+        screen.Color with r = 40, g = 180, b = 255
+    end
+    em_tex = screen:texture win em_grid
+    mat = screen.Material3D with name = "RuneGlow", color = "#102030", emissive_map = em_tex, glow = 1.5, sided = "double"
+    p = screen.Prop3D with name = "rune", mesh = (screen:box 1.0 1.0 0.1), material = mat
+    w = screen.World3D with props = (sequence p)
+    n = screen:exportGlb w "` + outPath + `"
+    say n
+end
+run_test
+`
+	var buf bytes.Buffer
+	if _, err := EvalProgramWithOptions(src, "", EvalOptions{
+		Out:      &buf,
+		Headless: true,
+		Policy:   CapabilityPolicy{AllowAllWrite: true},
+	}); err != nil {
+		t.Fatalf("EvalProgramWithOptions failed: %v", err)
+	}
+	raw, err := os.ReadFile(outPath)
+	if err != nil {
+		t.Fatalf("read GLB: %v", err)
+	}
+	doc := validateGLBBytes(t, raw)
+	if len(doc.Materials) != 1 {
+		t.Fatalf("expected 1 material, got %d", len(doc.Materials))
+	}
+	jsonLen := int(binary.LittleEndian.Uint32(raw[12:16]))
+	js := string(raw[20 : 20+jsonLen])
+	for _, want := range []string{`"emissiveTexture"`, `"emissiveFactor":[1,1,1]`, `"doubleSided":true`} {
+		if !strings.Contains(js, want) {
+			t.Fatalf("expected %s in glTF JSON, got: %s", want, js)
+		}
+	}
+}
+
+func TestScreenExportGlbSweepProfileAndLoft(t *testing.T) {
+	dir := t.TempDir()
+	outPath := filepath.ToSlash(filepath.Join(dir, "organic.glb"))
+	src := `import screen
+
+to run_test
+    prof = screen:ring_points 0.04 8
+    path = screen:helix_path 0.08 0.4 1.5 16
+    scales = sequence 1.0, 0.8
+    twists = sequence 0.0, 1.5
+    coil = screen.Prop3D with name = "coil", mesh = (screen:sweep_profile prof path scales twists)
+    r0 = screen.Ring2D with points = (screen:ring_points 0.12 10)
+    r1 = screen.Ring2D with points = (screen:ring_points 0.05 10)
+    cone = screen.Prop3D with name = "cone", mesh = (screen:loft (sequence r0, r1) (sequence 0.0, 0.5))
+    w = screen.World3D with props = (sequence coil, cone)
+    n = screen:exportGlb w "` + outPath + `"
+    say n
+end
+run_test
+`
+	var buf bytes.Buffer
+	if _, err := EvalProgramWithOptions(src, "", EvalOptions{
+		Out:      &buf,
+		Headless: true,
+		Policy:   CapabilityPolicy{AllowAllWrite: true},
+	}); err != nil {
+		t.Fatalf("EvalProgramWithOptions failed: %v", err)
+	}
+	raw, err := os.ReadFile(outPath)
+	if err != nil {
+		t.Fatalf("read GLB: %v", err)
+	}
+	doc := validateGLBBytes(t, raw)
+	if len(doc.Meshes) != 2 {
+		t.Fatalf("expected 2 meshes, got %d", len(doc.Meshes))
 	}
 }

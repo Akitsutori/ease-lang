@@ -59,6 +59,14 @@ func propLocalBounds(prop Prop3D) (Vec3, Vec3) {
 		md := BuildSweepMeshData(prop.MeshProfile, prop.MeshSegments)
 		return Vec3{float64(md.MinPos[0]), float64(md.MinPos[1]), float64(md.MinPos[2])},
 			Vec3{float64(md.MaxPos[0]), float64(md.MaxPos[1]), float64(md.MaxPos[2])}
+	case WorldPrimSweepProfile:
+		md := BuildSweepProfileMeshData(prop.MeshProfile, prop.MeshHoles)
+		return Vec3{float64(md.MinPos[0]), float64(md.MinPos[1]), float64(md.MinPos[2])},
+			Vec3{float64(md.MaxPos[0]), float64(md.MaxPos[1]), float64(md.MaxPos[2])}
+	case WorldPrimLoft:
+		md := BuildLoftMeshData(prop.MeshHoles, prop.MeshProfile)
+		return Vec3{float64(md.MinPos[0]), float64(md.MinPos[1]), float64(md.MinPos[2])},
+			Vec3{float64(md.MaxPos[0]), float64(md.MaxPos[1]), float64(md.MaxPos[2])}
 	default:
 		return Vec3{-0.5, -0.5, -0.5}, Vec3{0.5, 0.5, 0.5}
 	}
