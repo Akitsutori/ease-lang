@@ -659,3 +659,46 @@ func (c *world3dCore) close() {
 		delete(c.dynPrims, k)
 	}
 }
+
+// SharedWorld3D exposes the platform-neutral OpenGL 3.3 Core 3D renderer
+// to external hosts (such as cmd/ease-wasm-host) without duplicating shaders,
+// mesh caches, shadow mapping, HDR/bloom, or PBR uniform logic.
+type SharedWorld3D struct {
+	core glCoreProcs
+	w3d  world3dCore
+}
+
+// NewSharedWorld3D initializes a SharedWorld3D using the caller's OpenGL proc loader.
+func NewSharedWorld3D(loadProc func(name string) uintptr) *SharedWorld3D {
+	core, ok := loadGLCoreProcs(loadProc)
+	if !ok {
+		return nil
+	}
+	s := &SharedWorld3D{core: core}
+	s.w3d.init(&s.core)
+	return s
+}
+
+// Render draws w using the shared OpenGL 3.3 Core 3D pipeline.
+func (s *SharedWorld3D) Render(w *World3D, width, height int, userTex map[uint32]uint32) {
+	if s == nil {
+		return
+	}
+	s.w3d.renderWorld(w, width, height, userTex)
+}
+
+// UploadTexture uploads an RGBA8 procedural texture using the shared gl_core helper.
+func (s *SharedWorld3D) UploadTexture(tex *uint32, rgba []byte, width, height int) {
+	if s == nil {
+		return
+	}
+	s.core.uploadTextureRGBA(tex, rgba, width, height)
+}
+
+// Close releases all OpenGL resources owned by this SharedWorld3D.
+func (s *SharedWorld3D) Close() {
+	if s == nil {
+		return
+	}
+	s.w3d.close()
+}

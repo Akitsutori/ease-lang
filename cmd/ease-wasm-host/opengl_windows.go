@@ -464,13 +464,9 @@ type glRenderer struct {
 	blitH    int
 	blitRGBA []byte
 
-	worldProg  uint32
-	worldU     hostWorldUniforms
-	worldPrims [6]hostPrimMesh
-	dynPrims   map[string]hostPrimMesh
-	worldPost  hostWorldPost
-	userTex    map[uint32]uint32
-	nextTexID  uint32
+	sharedWorld *desktop.SharedWorld3D
+	userTex     map[uint32]uint32
+	nextTexID   uint32
 
 	ovProg    uint32
 	ovVAO     uint32
@@ -589,7 +585,7 @@ func (g *glRenderer) initPipelines() bool {
 	_, _, _ = syscall.SyscallN(g.p.glVertexAttribPointer, 2, 4, glFloat, 0, 32, 16)
 	g.spriteUView = g.p.uniformLoc(g.spriteProg, "uViewport")
 	g.spriteUTex = g.p.uniformLoc(g.spriteProg, "uTex")
-	g.initWorld3DPipeline()
+	g.sharedWorld = desktop.NewSharedWorld3D(loadGLProc)
 	_, _, _ = syscall.SyscallN(g.p.glBindVertexArray, 0)
 	return true
 }
@@ -961,25 +957,17 @@ func (g *glRenderer) Close() {
 			_, _, _ = syscall.SyscallN(g.p.glDeleteBuffers, 1, uintptr(unsafe.Pointer(buf)))
 		}
 	}
-	for i := range g.worldPrims {
-		if g.worldPrims[i].vbo != 0 {
-			_, _, _ = syscall.SyscallN(g.p.glDeleteBuffers, 1, uintptr(unsafe.Pointer(&g.worldPrims[i].vbo)))
-		}
-		if g.worldPrims[i].vao != 0 {
-			_, _, _ = syscall.SyscallN(g.p.glDeleteVertexArrays, 1, uintptr(unsafe.Pointer(&g.worldPrims[i].vao)))
-		}
-	}
 	for _, vao := range []*uint32{&g.blitVAO, &g.ovVAO, &g.fontVAO, &g.spriteVAO} {
 		if *vao != 0 {
 			_, _, _ = syscall.SyscallN(g.p.glDeleteVertexArrays, 1, uintptr(unsafe.Pointer(vao)))
 		}
 	}
-	for _, prog := range []*uint32{&g.blitProg, &g.worldProg, &g.ovProg, &g.fontProg, &g.spriteProg} {
+	for _, prog := range []*uint32{&g.blitProg, &g.ovProg, &g.fontProg, &g.spriteProg} {
 		if *prog != 0 {
 			_, _, _ = syscall.SyscallN(g.p.glDeleteProgram, uintptr(*prog))
 		}
 	}
-	g.closeWorldPost()
+	g.sharedWorld.Close()
 	if g.hglrc != 0 {
 		_, _, _ = procWglMakeCurrent.Call(0, 0)
 		_, _, _ = procWglDeleteContext.Call(g.hglrc)
