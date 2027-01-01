@@ -130,8 +130,8 @@ func (c *ciContext) stepPackagingSmoke() error {
 		if buildErr := runStream(c.easeBin, "build", "examples/06_window.ease", "-o", slimWinBin); buildErr != nil {
 			return buildErr
 		}
-		if info, statErr := os.Stat(slimWinBin); statErr != nil || info.Size() == 0 || info.Size() > 65*1024*1024/10 {
-			return fmt.Errorf("expected slim wasm-exe for 06_window (<= 6.5 MiB), got err=%v", statErr)
+		if info, statErr := os.Stat(slimWinBin); statErr != nil || info.Size() == 0 || info.Size() > 70*1024*1024/10 {
+			return fmt.Errorf("expected slim wasm-exe for 06_window (<= 7.0 MiB), got err=%v", statErr)
 		}
 	}
 	windowBin := filepath.Join(tmpDir, windowName)

@@ -197,9 +197,9 @@ func renderPreviewSheetWithRenderer(r previewRenderer, world *World3D, textures 
 }
 
 func blitTileFlippedY(sheet *image.NRGBA, ox, oy, tileSize int, pix []byte) {
-	for y := 0; y < tileSize; y++ {
+	for y := range tileSize {
 		srcRow := (tileSize - 1 - y) * tileSize * 4
-		for x := 0; x < tileSize; x++ {
+		for x := range tileSize {
 			si := srcRow + x*4
 			sheet.SetNRGBA(ox+x, oy+y, color.NRGBA{
 				R: pix[si],

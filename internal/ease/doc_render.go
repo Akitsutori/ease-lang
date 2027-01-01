@@ -96,7 +96,7 @@ func RenderDocModule(mod *ModuleDoc) string {
 }
 
 func firstDocLine(doc string) string {
-	for _, line := range strings.Split(doc, "\n") {
+	for line := range strings.SplitSeq(doc, "\n") {
 		t := strings.TrimSpace(line)
 		if t != "" {
 			return t

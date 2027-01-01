@@ -7,7 +7,7 @@ import (
 )
 
 func toDesktopRGBA(c rgba) desktop.RGBA {
-	return desktop.RGBA{R: c.R, G: c.G, B: c.B, A: c.A}
+	return desktop.RGBA(c)
 }
 
 func readHostProp3D(buf []byte, off *int, readStr func(ptr, length uint32) string) (desktop.Prop3D, bool) {

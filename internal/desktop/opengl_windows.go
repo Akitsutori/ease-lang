@@ -448,18 +448,9 @@ func (p *glProcs) clearColor(r, g, b, a float32) {
 	_, _, _ = syscall.SyscallN(p.glClearBufferfv, glColor, 0, uintptr(unsafe.Pointer(&col[0])))
 }
 
-func (p *glProcs) uniform1f(loc uintptr, v float32) {
-	_, _, _ = syscall.SyscallN(p.glUniform1fv, loc, 1, uintptr(unsafe.Pointer(&v)))
-}
-
 func (p *glProcs) uniform2f(loc uintptr, x, y float32) {
 	v := [2]float32{x, y}
 	_, _, _ = syscall.SyscallN(p.glUniform2fv, loc, 1, uintptr(unsafe.Pointer(&v[0])))
-}
-
-func (p *glProcs) uniform3f(loc uintptr, x, y, z float32) {
-	v := [3]float32{x, y, z}
-	_, _, _ = syscall.SyscallN(p.glUniform3fv, loc, 1, uintptr(unsafe.Pointer(&v[0])))
 }
 
 // GLRenderer renders 2D/3D Ease scenes via pure-Go OpenGL 3.3 Core.

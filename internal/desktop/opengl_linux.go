@@ -357,6 +357,7 @@ type linuxGLRenderer struct {
 
 	frameStart time.Time
 	curDraws   int
+	curRasterV int
 	telemetry  FrameTelemetry
 }
 
@@ -465,8 +466,9 @@ func (g *linuxGLRenderer) RenderWorld(w *World3D) {
 	if g == nil || w == nil {
 		return
 	}
-	draws, _ := g.world3d.renderWorld(w, g.width, g.height, g.userTex)
+	draws, verts := g.world3d.renderWorld(w, g.width, g.height, g.userTex)
 	g.curDraws += draws
+	g.curRasterV += verts
 }
 
 func (g *linuxGLRenderer) SetOverlayAddRuns(runs []OverlayRun) {

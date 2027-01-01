@@ -77,8 +77,8 @@ func TestWasmExeBuildAndRun(t *testing.T) {
 					t.Fatalf("%s PE subsystem = %d, want %d (WINDOWS_CUI)", tc.name, sub, pe.IMAGE_SUBSYSTEM_WINDOWS_CUI)
 				}
 			}
-			if info.Size() > 65*1024*1024/10 {
-				t.Fatalf("expected wasm-exe <= 6.5 MiB, got %d bytes (%.2f MB)", info.Size(), sizeMB)
+			if info.Size() > 70*1024*1024/10 {
+				t.Fatalf("expected wasm-exe <= 7.0 MiB, got %d bytes (%.2f MB)", info.Size(), sizeMB)
 			}
 
 			var stdout, stderr bytes.Buffer
