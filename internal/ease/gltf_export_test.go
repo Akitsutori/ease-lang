@@ -1476,9 +1476,9 @@ func TestGLTFPrimitiveOutwardWinding(t *testing.T) {
 	check("torus", toMD(buildGLTFTorusMesh(0.4, 0.1)))
 	check("box", desktop.BuildBoxMeshData(1, 1, 1))
 	check("bevel", desktop.BuildBevelMeshData(1, 1, 1, 0.05))
-	check("lathe", desktop.BuildLatheMeshData([]desktop.Vec2{{0, 0}, {0.3, 0}, {0.2, 0.5}, {0, 0.5}}, 16))
-	check("sweep", desktop.BuildSweepMeshData([]desktop.Vec2{{0, 0}, {0, 0.05}, {0, 1}, {0, 0.04}}, 12))
-	check("patch", desktop.BuildPatchMeshData(0.4, 0.6, 8, []desktop.Vec2{{10, -0.1}, {0.03, 0.1}, {0.01, 0}}))
+	check("lathe", desktop.BuildLatheMeshData([]desktop.Vec2{{X: 0, Y: 0}, {X: 0.3, Y: 0}, {X: 0.2, Y: 0.5}, {X: 0, Y: 0.5}}, 16))
+	check("sweep", desktop.BuildSweepMeshData([]desktop.Vec2{{X: 0, Y: 0}, {X: 0, Y: 0.05}, {X: 0, Y: 1}, {X: 0, Y: 0.04}}, 12))
+	check("patch", desktop.BuildPatchMeshData(0.4, 0.6, 8, []desktop.Vec2{{X: 10, Y: -0.1}, {X: 0.03, Y: 0.1}, {X: 0.01, Y: 0}}))
 }
 
 func TestScreenExportGlbSweepProfileAndLoft(t *testing.T) {
