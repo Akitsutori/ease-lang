@@ -134,7 +134,8 @@ func buildGLTFSphereMesh(r float64) gltfMeshData {
 		for j := range uint32(segs) {
 			a := i*stride + j
 			b := a + stride
-			m.Indices = append(m.Indices, a, b, a+1, b, b+1, a+1)
+			// CCW outward winding.
+			m.Indices = append(m.Indices, a, a+1, b, b, a+1, b+1)
 		}
 	}
 	m.MinPos, m.MaxPos = computeMeshBounds(m.Positions)
@@ -156,7 +157,8 @@ func buildGLTFCylinderMesh(r, h float64) gltfMeshData {
 	}
 	for j := range uint32(segs) {
 		a := j * 2
-		m.Indices = append(m.Indices, a, a+2, a+1, a+1, a+2, a+3)
+		// CCW outward winding.
+		m.Indices = append(m.Indices, a, a+1, a+2, a+1, a+3, a+2)
 	}
 	// Top and bottom caps
 	topCenter := uint32(len(m.Positions) / 3)
@@ -212,7 +214,8 @@ func buildGLTFCapsuleMesh(r, h float64) gltfMeshData {
 		for j := range uint32(segs) {
 			a := i*stride + j
 			b := a + stride
-			m.Indices = append(m.Indices, a, b, a+1, b, b+1, a+1)
+			// CCW outward winding.
+			m.Indices = append(m.Indices, a, a+1, b, b, a+1, b+1)
 		}
 	}
 	m.MinPos, m.MaxPos = computeMeshBounds(m.Positions)

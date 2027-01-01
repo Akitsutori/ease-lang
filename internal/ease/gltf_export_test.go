@@ -1445,6 +1445,42 @@ run_test
 	}
 }
 
+func TestGLTFPrimitiveOutwardWinding(t *testing.T) {
+	check := func(name string, md desktop.MeshData3D) {
+		t.Helper()
+		bad := 0
+		for i := 0; i+2 < len(md.Indices); i += 3 {
+			i0, i1, i2 := int(md.Indices[i])*3, int(md.Indices[i+1])*3, int(md.Indices[i+2])*3
+			e1x, e1y, e1z := float64(md.Positions[i1]-md.Positions[i0]), float64(md.Positions[i1+1]-md.Positions[i0+1]), float64(md.Positions[i1+2]-md.Positions[i0+2])
+			e2x, e2y, e2z := float64(md.Positions[i2]-md.Positions[i0]), float64(md.Positions[i2+1]-md.Positions[i0+1]), float64(md.Positions[i2+2]-md.Positions[i0+2])
+			cx, cy, cz := e1y*e2z-e1z*e2y, e1z*e2x-e1x*e2z, e1x*e2y-e1y*e2x
+			cl := math.Sqrt(cx*cx + cy*cy + cz*cz)
+			if cl < 1e-9 {
+				continue // degenerate pole triangle
+			}
+			nx, ny, nz := float64(md.Normals[i0]+md.Normals[i1]+md.Normals[i2]), float64(md.Normals[i0+1]+md.Normals[i1+1]+md.Normals[i2+1]), float64(md.Normals[i0+2]+md.Normals[i1+2]+md.Normals[i2+2])
+			if cx*nx+cy*ny+cz*nz < 0 {
+				bad++
+			}
+		}
+		if bad > 0 {
+			t.Errorf("%s has %d/%d inward-facing (back-face) triangles!", name, bad, len(md.Indices)/3)
+		}
+	}
+	toMD := func(m gltfMeshData) desktop.MeshData3D {
+		return desktop.MeshData3D{Positions: m.Positions, Normals: m.Normals, UVs: m.UVs, Indices: m.Indices, MinPos: m.MinPos, MaxPos: m.MaxPos}
+	}
+	check("sphere", toMD(buildGLTFSphereMesh(0.5)))
+	check("cylinder", toMD(buildGLTFCylinderMesh(0.3, 1.0)))
+	check("capsule", toMD(buildGLTFCapsuleMesh(0.25, 1.0)))
+	check("torus", toMD(buildGLTFTorusMesh(0.4, 0.1)))
+	check("box", desktop.BuildBoxMeshData(1, 1, 1))
+	check("bevel", desktop.BuildBevelMeshData(1, 1, 1, 0.05))
+	check("lathe", desktop.BuildLatheMeshData([]desktop.Vec2{{0, 0}, {0.3, 0}, {0.2, 0.5}, {0, 0.5}}, 16))
+	check("sweep", desktop.BuildSweepMeshData([]desktop.Vec2{{0, 0}, {0, 0.05}, {0, 1}, {0, 0.04}}, 12))
+	check("patch", desktop.BuildPatchMeshData(0.4, 0.6, 8, []desktop.Vec2{{10, -0.1}, {0.03, 0.1}, {0.01, 0}}))
+}
+
 func TestScreenExportGlbSweepProfileAndLoft(t *testing.T) {
 	dir := t.TempDir()
 	outPath := filepath.ToSlash(filepath.Join(dir, "organic.glb"))

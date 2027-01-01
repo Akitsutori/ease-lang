@@ -1,0 +1,78 @@
+import math
+import screen
+import pbr
+import system
+import testing
+import text
+import "./parts/rock.ease" as rock
+
+# Weathered mossy boulder cluster showcasing `screen:displace` (organic crags/dents)
+# and automatic glTF `COLOR_0` Vertex-AO in creases, undercuts, and base contacts.
+# Right-handed, +Y up, seated cleanly at y = 0.
+
+to p3 x y z returns screen.Point3D
+    -> screen.Point3D with x = x, y = y, z = z
+end
+
+to make_rock name r disp sx sy sz px py pz rx ry rz mat returns screen.Prop3D
+    -> screen.Prop3D with name = name, mesh = (rock:build_rock_mesh r disp), position = (p3 px py pz), rotation = (p3 rx ry rz), scale = (p3 sx sy sz), material = mat
+end
+
+to build_moss_rocks_world win returns screen.World3D
+    granite_heavy = rock:build_mossy_rock_mat win "MossyGraniteHeavy" 128 1.3 0.78
+    granite_mid   = rock:build_mossy_rock_mat win "MossyGraniteMid"   128 4.7 0.48
+    granite_dark  = rock:build_mossy_rock_mat win "DarkBasalt"        128 8.2 0.25
+    moss_mat      = rock:build_velvet_moss_mat win "VelvetMoss"       128 2.9
+
+    # Hero boulder cluster (wide seated main boulder + leaning flank stones)
+    boulder_main  = make_rock "boulder_main"  0.46 0.085 1.18 0.74 0.96  0.00 0.25  0.00  0.12  0.40 -0.08 granite_heavy
+    boulder_left  = make_rock "boulder_left"  0.34 0.068 0.92 0.88 0.84 -0.42 0.22  0.18 -0.18  1.15  0.28 granite_mid
+    boulder_right = make_rock "boulder_right" 0.30 0.062 1.05 0.62 0.90  0.40 0.14 -0.16  0.08 -0.75 -0.22 granite_dark
+    boulder_back  = make_rock "boulder_back"  0.38 0.072 1.00 0.95 0.78  0.08 0.28 -0.40 -0.22  2.10  0.14 granite_mid
+
+    # Smaller base pebbles / scree tucked into crevices
+    peb1 = make_rock "pebble_1" 0.13 0.028 1.25 0.62 0.95 -0.28 0.06  0.42  0.20  0.80  0.10 granite_dark
+    peb2 = make_rock "pebble_2" 0.11 0.024 1.10 0.68 1.05  0.26 0.05  0.38 -0.15  1.90 -0.12 granite_mid
+    peb3 = make_rock "pebble_3" 0.09 0.020 1.20 0.58 0.90  0.54 0.04  0.12  0.10  0.35  0.22 granite_dark
+    peb4 = make_rock "pebble_4" 0.14 0.030 1.15 0.55 1.00 -0.58 0.06 -0.10 -0.12  2.60  0.06 granite_heavy
+
+    # Soft displaced moss cushions tucked snugly onto upper boulder ledges & seams
+    moss1 = make_rock "moss_cushion_main"  0.22 0.022 1.25 0.24 1.00  0.02 0.48  0.04  0.08  0.50 -0.06 moss_mat
+    moss2 = make_rock "moss_cushion_left"  0.16 0.018 1.05 0.26 0.90 -0.34 0.41  0.14  0.18  1.40  0.26 moss_mat
+    moss3 = make_rock "moss_cushion_seam"  0.14 0.016 1.20 0.24 0.82  0.24 0.22 -0.02  0.14 -0.60 -0.22 moss_mat
+
+    rocks_grp = screen.Group3D with name = "rocks", props = (sequence boulder_main, boulder_left, boulder_right, boulder_back, peb1, peb2, peb3, peb4)
+    moss_grp  = screen.Group3D with name = "moss",  props = (sequence moss1, moss2, moss3)
+
+    cam = screen.Camera3D with position = (p3 0.0 0.72 1.85), yaw = 0.0, pitch = -0.24, fov = 42
+    env = screen.Environment3D with sky = "#9db0c4", horizon = "#ccd5de", ambient = 0.38, fog = 0.0, bloom = 0.12, exposure = 1.05
+    sun = screen.Sun3D with direction = (p3 -0.52 -0.78 -0.35), color = "#fff6e6", intensity = 1.75
+    -> screen.World3D with camera = cam, sun = sun, environment = env, groups = (sequence rocks_grp, moss_grp)
+end
+
+to main
+    win = screen.Screen with width = 1024, height = 768, title = "Moss Rocks", fps = 60
+    world = build_moss_rocks_world win
+    n = screen:exportGlb world "tests/benchmark_3d/submissions/moss_rocks/moss_rocks.glb"
+    say n
+end
+
+main
+
+test "moss rocks GLB exports valid glTF 2.0 with COLOR_0 vertex AO and PBR maps"
+    testing:memfs
+    win = screen.Screen with width = 320, height = 240, title = "test", fps = 60
+    w = build_moss_rocks_world win
+    n = screen:exportGlb w "moss_rocks.glb"
+    expect n > 10000
+    raw = system:load "moss_rocks.glb" as bytes
+    expect (get raw 1) is 103
+    expect (get raw 2) is 108
+    expect (get raw 3) is 84
+    expect (get raw 4) is 70
+    txt = text:recover raw "utf-8" "?"
+    expect contains txt "COLOR_0"
+    expect contains txt "normalTexture"
+    expect contains txt "metallicRoughnessTexture"
+    expect contains txt "VelvetMoss"
+end

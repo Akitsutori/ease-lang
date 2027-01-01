@@ -1,0 +1,91 @@
+import math
+import screen
+import pbr
+
+# Parametric displaced rock & mossy stone materials (`screen:displace` + `COLOR_0` AO).
+# Exposes `seed`, `displace_amp`, and `moss_amount` so rocks never look cloned.
+
+to p3 x y z returns screen.Point3D
+    -> screen.Point3D with x = x, y = y, z = z
+end
+
+# Builds a jagged displaced boulder centered at origin, scaled to (sx, sy, sz).
+# `displace_amp` drives 3D normal-space noise displacement for crags & dents.
+to build_rock_mesh radius displace_amp returns screen.Mesh3D
+    -> screen.Mesh3D with kind = "sphere", size = (screen.Point3D with x = radius, y = radius, z = radius), deform = (screen.Deform3D with noise = displace_amp)
+end
+
+# Procedural weathered granite + creeping deep forest moss patches (`moss_amount` in 0..1).
+# Note: on glTF sphere UVs, v = 0 is the TOP pole (+Y) and v = 1 is the bottom pole (-Y).
+to mossy_rock_sample u v seed moss_amount returns screen.PBRSample
+    macro = math:fbm (u * 6.0 + seed * 1.7) (v * 6.0 + seed * 2.9) 4 6 6
+    crag  = math:fbm (u * 18.0 + seed * 3.1) (v * 18.0 + seed * 0.8) 4 18 18
+    micro = math:fbm (u * 38.0 + 4.3) (v * 38.0 + 6.1) 3 38 38
+    speck = math:fbm (u * 64.0 + 1.2) (v * 64.0 + 7.4) 2 64 64
+    crack = math:clamp ((0.40 - crag) * 7.5) 0.0 1.0
+
+    # Rich dark weathered granite with fine mineral grain & sharp cracks.
+    g_val = (74.0 + (macro - 0.5) * 34.0 + (micro - 0.5) * 28.0 + (speck - 0.5) * 24.0) * (1.0 - crack * 0.52)
+    s_r = g_val * 0.95
+    s_g = g_val * 0.97
+    s_b = g_val * 1.01
+
+    # Deep forest moss creeping from TOP (v = 0) downward in irregular organic patches.
+    top_bias = 1.0 - (math:smoothstep 0.16 0.62 v)
+    m_n = math:fbm (u * 10.0 + seed * 2.3) (v * 10.0 + seed * 4.1) 4 10 10
+    m_edge = math:fbm (u * 26.0 + seed * 0.7) (v * 26.0 + seed * 5.2) 3 26 26
+    m_mask = math:saturate ((m_n * 0.75 + m_edge * 0.25 + top_bias * 0.48 - (1.02 - moss_amount * 0.72)) * 6.5)
+
+    m_shade = 0.68 + m_edge * 0.36 + (speck - 0.5) * 0.22
+    m_r = 52.0 * m_shade
+    m_g = 72.0 * m_shade
+    m_b = 32.0 * m_shade
+
+    r = math:lerp s_r m_r m_mask
+    g = math:lerp s_g m_g m_mask
+    b = math:lerp s_b m_b m_mask
+
+    h_stone = math:saturate (crag * 0.45 + micro * 0.35 + speck * 0.25 - crack * 0.58)
+    h_moss  = math:saturate (0.64 + m_edge * 0.26 + speck * 0.18)
+    h = math:lerp h_stone h_moss m_mask
+
+    rough_stone = math:lerp 0.84 0.96 (crack * 0.55 + micro * 0.45)
+    rough_moss  = math:lerp 0.94 0.99 speck
+    rough = math:lerp rough_stone rough_moss m_mask
+
+    -> screen.PBRSample with color = (pbr:rgb r g b), height = h, roughness = rough, metalness = 0.0
+end
+
+# Plush deep olive-forest moss cushion material for crevices & upper ledges.
+to velvet_moss_sample u v seed returns screen.PBRSample
+    tuft = math:fbm (u * 22.0 + seed * 1.9) (v * 22.0 + seed * 3.3) 4 22 22
+    fine = math:fbm (u * 48.0 + 2.7) (v * 48.0 + 5.1) 3 48 48
+    shade = 0.66 + tuft * 0.44 + (fine - 0.5) * 0.20
+    r = 50.0 * shade
+    g = 74.0 * shade
+    b = 30.0 * shade
+    h = math:saturate (tuft * 0.60 + fine * 0.40)
+    rough = math:lerp 0.94 0.99 fine
+    -> screen.PBRSample with color = (pbr:rgb r g b), height = h, roughness = rough, metalness = 0.0
+end
+
+to build_mossy_rock_mat win name sz seed moss_amount returns screen.Material3D
+    samples = swarm over (grid sz sz of screen.PBRSample) -> mossy_rock_sample ((it.x - 1) / sz) ((it.y - 1) / sz) seed moss_amount
+    base = screen:bakePbr win name samples 5.6
+    -> screen.Material3D with name = name, color = "#ffffff", texture = base.texture, roughness_map = base.roughness_map, metalness_map = base.metalness_map, normal_map = base.normal_map
+end
+
+to build_velvet_moss_mat win name sz seed returns screen.Material3D
+    samples = swarm over (grid sz sz of screen.PBRSample) -> velvet_moss_sample ((it.x - 1) / sz) ((it.y - 1) / sz) seed
+    base = screen:bakePbr win name samples 5.2
+    -> screen.Material3D with name = name, color = "#ffffff", texture = base.texture, roughness_map = base.roughness_map, metalness_map = base.metalness_map, normal_map = base.normal_map
+end
+
+test "rock uses noise displacement and moss increases matte roughness"
+    m = build_rock_mesh 0.45 0.06
+    expect m.kind is "sphere"
+    expect m.deform.noise > 0.05
+    s_bare = mossy_rock_sample 0.5 0.85 1.0 0.0
+    s_moss = mossy_rock_sample 0.5 0.15 1.0 1.0
+    expect s_moss.roughness >= s_bare.roughness
+end
