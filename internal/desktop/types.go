@@ -87,6 +87,27 @@ type Material3D struct {
 	EmissiveMap  uint32
 	DoubleSided  uint8
 	UVScale      Vec2
+	AlphaMode    uint8 // AlphaAuto, AlphaOpaque, AlphaMask or AlphaBlend
+
+	// Renderer-only: glTF has no counterpart, so the GLB export drops these.
+	DetailNormalMap    uint32
+	DetailRoughnessMap uint32
+	DetailScale        float64
+	HeightMap          uint32
+	ParallaxDepth      float64
+}
+
+const (
+	AlphaAuto   uint8 = iota // opacity < 1 blends, transparent texels are cut out
+	AlphaOpaque              // opacity and texture alpha are ignored
+	AlphaMask                // cut out below 0.5
+	AlphaBlend               // texture alpha times opacity, no depth write
+)
+
+// Blended reports whether the material is drawn in the alpha pass, which keeps
+// scene order, writes no depth and casts no shadow.
+func (m Material3D) Blended() bool {
+	return m.Blend == 0 && (m.AlphaMode == AlphaBlend || (m.AlphaMode == AlphaAuto && m.Opacity < 0.999))
 }
 
 // Vec2 is a 2D point in pixel or profile space.

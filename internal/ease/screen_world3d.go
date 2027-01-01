@@ -250,6 +250,7 @@ func readWorldProp(pr *RecordValue) (desktop.Prop3D, bool) {
 			Opacity:   1.0,
 		},
 	}
+	prop.Material.DetailScale, prop.Material.ParallaxDepth = 1, 0.0015
 	if ns, ok := pr.Fields["name"].(string); ok {
 		prop.Name = ns
 	}
@@ -279,50 +280,68 @@ func readWorldProp(pr *RecordValue) (desktop.Prop3D, bool) {
 		}
 	}
 	if mat, ok := pr.Fields["material"].(*RecordValue); ok && mat != nil {
-		if ns, ok := mat.Fields["name"].(string); ok {
-			prop.Material.Name = ns
-		}
-		prop.Material.Color = readWorldRGBA(mat, "color", prop.Material.Color)
-		prop.Material.Emissive = readWorldRGBA(mat, "emissive", prop.Material.Emissive)
-		prop.Material.Roughness = readWorldFloat(mat, "roughness", 0.5)
-		prop.Material.Metalness = readWorldFloat(mat, "metalness", 0)
-		prop.Material.Glow = readWorldFloat(mat, "glow", 0)
-		prop.Material.Opacity = readWorldFloat(mat, "opacity", 1.0)
-		if ps, ok := mat.Fields["pattern"].(string); ok {
-			prop.Material.Pattern = parsePatternByte(ps)
-		}
-		if bs, ok := mat.Fields["blend"].(string); ok && bs == "add" {
-			prop.Material.Blend = 1
-		}
-		if tv, ok := mat.Fields["texture"].(float64); ok && tv > 0 {
-			prop.Material.Texture = uint32(tv)
-		}
-		if rv, ok := mat.Fields["roughness_map"].(float64); ok && rv > 0 {
-			prop.Material.RoughnessMap = uint32(rv)
-		}
-		if mv, ok := mat.Fields["metalness_map"].(float64); ok && mv > 0 {
-			prop.Material.MetalnessMap = uint32(mv)
-		}
-		if nv, ok := mat.Fields["normal_map"].(float64); ok && nv > 0 {
-			prop.Material.NormalMap = uint32(nv)
-		}
-		if evMap, ok := mat.Fields["emissive_map"].(float64); ok && evMap > 0 {
-			prop.Material.EmissiveMap = uint32(evMap)
-		}
-		if sd, ok := mat.Fields["sided"].(string); ok && sd == "double" {
-			prop.Material.DoubleSided = 1
-		}
-		prop.Material.UVScale = desktop.Vec2{X: 1, Y: 1}
-		if uvRec, ok := mat.Fields["uv_scale"].(*RecordValue); ok && uvRec != nil {
-			if ux, ok := uvRec.Fields["x"].(float64); ok {
-				prop.Material.UVScale.X = ux
-			}
-			if uy, ok := uvRec.Fields["y"].(float64); ok {
-				prop.Material.UVScale.Y = uy
-			}
-		}
+		readWorldMaterial(mat, &prop.Material)
 	}
 	return prop, prop.MeshKind > 0
+}
+
+func readWorldMaterial(mat *RecordValue, dst *desktop.Material3D) {
+	if ns, ok := mat.Fields["name"].(string); ok {
+		dst.Name = ns
+	}
+	dst.Color = readWorldRGBA(mat, "color", dst.Color)
+	dst.Emissive = readWorldRGBA(mat, "emissive", dst.Emissive)
+	dst.Roughness = readWorldFloat(mat, "roughness", 0.5)
+	dst.Metalness = readWorldFloat(mat, "metalness", 0)
+	dst.Glow = readWorldFloat(mat, "glow", 0)
+	dst.Opacity = readWorldFloat(mat, "opacity", 1.0)
+	if ps, ok := mat.Fields["pattern"].(string); ok {
+		dst.Pattern = parsePatternByte(ps)
+	}
+	if bs, ok := mat.Fields["blend"].(string); ok && bs == "add" {
+		dst.Blend = 1
+	}
+	if tv, ok := mat.Fields["texture"].(float64); ok && tv > 0 {
+		dst.Texture = uint32(tv)
+	}
+	if rv, ok := mat.Fields["roughness_map"].(float64); ok && rv > 0 {
+		dst.RoughnessMap = uint32(rv)
+	}
+	if mv, ok := mat.Fields["metalness_map"].(float64); ok && mv > 0 {
+		dst.MetalnessMap = uint32(mv)
+	}
+	if nv, ok := mat.Fields["normal_map"].(float64); ok && nv > 0 {
+		dst.NormalMap = uint32(nv)
+	}
+	if evMap, ok := mat.Fields["emissive_map"].(float64); ok && evMap > 0 {
+		dst.EmissiveMap = uint32(evMap)
+	}
+	if am, ok := mat.Fields["alpha_mode"].(string); ok {
+		dst.AlphaMode = parseAlphaModeByte(am)
+	}
+	for field, dst := range map[string]*uint32{
+		"detail_normal_map":    &dst.DetailNormalMap,
+		"detail_roughness_map": &dst.DetailRoughnessMap,
+		"height_map":           &dst.HeightMap,
+	} {
+		if v, ok := mat.Fields[field].(float64); ok && v > 0 {
+			*dst = uint32(v)
+		}
+	}
+	dst.DetailScale = readWorldFloat(mat, "detail_scale", 1)
+	dst.ParallaxDepth = readWorldFloat(mat, "parallax_depth", 0.0015)
+	if sd, ok := mat.Fields["sided"].(string); ok && sd == "double" {
+		dst.DoubleSided = 1
+	}
+	dst.UVScale = desktop.Vec2{X: 1, Y: 1}
+	if uvRec, ok := mat.Fields["uv_scale"].(*RecordValue); ok && uvRec != nil {
+		if ux, ok := uvRec.Fields["x"].(float64); ok {
+			dst.UVScale.X = ux
+		}
+		if uy, ok := uvRec.Fields["y"].(float64); ok {
+			dst.UVScale.Y = uy
+		}
+	}
 }
 
 func readWorldLights(lv *SequenceValue) []desktop.Mesh3DLight {
@@ -668,4 +687,16 @@ func (ev *Evaluator) execScreenExportPng(args []Value, line, col int) (Value, er
 		return nil, err
 	}
 	return float64(len(pngBytes)), nil
+}
+
+func parseAlphaModeByte(s string) uint8 {
+	switch s {
+	case "opaque":
+		return desktop.AlphaOpaque
+	case "mask":
+		return desktop.AlphaMask
+	case "blend":
+		return desktop.AlphaBlend
+	}
+	return desktop.AlphaAuto
 }

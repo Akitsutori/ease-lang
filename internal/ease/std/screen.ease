@@ -21,6 +21,7 @@ def ToneMode     = "aces" | "neutral"
 def FontFamily   = "mono" | "sans" | "serif"
 def UVMode       = "meters" | "normalized"
 def SidedMode    = "single" | "double"
+def AlphaMode    = "auto" | "opaque" | "mask" | "blend"
 
 # Valid 8-bit color channel intensity (0..255).
 def Channel = number >= 0 and <= 255
@@ -228,6 +229,18 @@ def Material3D
     sided         = SidedMode with "single"
     # Optional UV tiling multiplier (default (1, 1); emits KHR_texture_transform in .glb when != (1, 1)).
     uv_scale      = Point2D with x = 1, y = 1
+    # "auto": opacity < 1 blends, transparent texels are cut out. "blend": texture alpha times opacity (glTF BLEND),
+    # drawn after opaque props in scene order, so list the lower of two overlapping decals first.
+    alpha_mode    = AlphaMode with "auto"
+    # The fields below affect Ease renderers only; glTF cannot express them and exportGlb leaves them out.
+    # Fine detail tiled `detail_scale` times across the mesh UVs, independent of `uv_scale`.
+    detail_normal_map    = 0
+    # Grayscale; 128 keeps the base roughness, darker is smoother, lighter is rougher.
+    detail_roughness_map = 0
+    detail_scale         = 1
+    # Grayscale height for parallax: white is the surface, black lies `parallax_depth` metres below it.
+    height_map     = 0
+    parallax_depth = 0.0015
 end
 
 def Prop3D

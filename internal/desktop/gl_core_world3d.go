@@ -32,6 +32,10 @@ type world3dUniforms struct {
 	roughMap, hasRoughMap                          uintptr
 	metalMap, hasMetalMap                          uintptr
 	normalMap, hasNormalMap                        uintptr
+	detailNormal, hasDetailNormal                  uintptr
+	detailRough, hasDetailRough                    uintptr
+	heightMap, hasHeight                           uintptr
+	alphaMode, detailScale, parallax               uintptr
 	emissiveMap, hasEmissiveMap                    uintptr
 	uvScale                                        uintptr
 	objPos, objRot, objScale                       uintptr
@@ -98,51 +102,60 @@ func (c *world3dCore) init(p *glCoreProcs) {
 	}
 	u := func(name string) uintptr { return p.uniformLoc(c.prog, name) }
 	c.u = world3dUniforms{
-		lightVP:        u("uLightVP"),
-		shadowMap:      u("uShadowMap"),
-		hasShadow:      u("uHasShadow"),
-		tex:            u("uTex"),
-		hasTex:         u("uHasTex"),
-		roughMap:       u("uRoughMap"),
-		hasRoughMap:    u("uHasRoughMap"),
-		metalMap:       u("uMetalMap"),
-		hasMetalMap:    u("uHasMetalMap"),
-		normalMap:      u("uNormalMap"),
-		hasNormalMap:   u("uHasNormalMap"),
-		emissiveMap:    u("uEmissiveMap"),
-		hasEmissiveMap: u("uHasEmissiveMap"),
-		uvScale:        u("uUVScale"),
-		objPos:         u("uObjPos"),
-		objRot:         u("uObjRot"),
-		objScale:       u("uObjScale"),
-		camPos:         u("uCamPos"),
-		yaw:            u("uYaw"),
-		pitch:          u("uPitch"),
-		roll:           u("uRoll"),
-		scale:          u("uScale"),
-		near:           u("uNear"),
-		far:            u("uFar"),
-		baseColor:      u("uBaseColor"),
-		emissive:       u("uEmissive"),
-		glow:           u("uGlow"),
-		roughness:      u("uRoughness"),
-		metalness:      u("uMetalness"),
-		opacity:        u("uOpacity"),
-		pattern:        u("uPattern"),
-		additive:       u("uAdditive"),
-		isTorus:        u("uIsTorus"),
-		sunDir:         u("uSunDir"),
-		sunColor:       u("uSunColor"),
-		sunIntensity:   u("uSunIntensity"),
-		skyColor:       u("uSkyColor"),
-		horizonColor:   u("uHorizonColor"),
-		ambient:        u("uAmbient"),
-		fog:            u("uFog"),
-		exposure:       u("uExposure"),
-		tonemap:        u("uTonemap"),
-		lightCount:     u("uLightCount"),
-		lightPosI:      u("uLightPosI[0]"),
-		lightCol:       u("uLightCol[0]"),
+		lightVP:         u("uLightVP"),
+		shadowMap:       u("uShadowMap"),
+		hasShadow:       u("uHasShadow"),
+		tex:             u("uTex"),
+		hasTex:          u("uHasTex"),
+		roughMap:        u("uRoughMap"),
+		hasRoughMap:     u("uHasRoughMap"),
+		metalMap:        u("uMetalMap"),
+		hasMetalMap:     u("uHasMetalMap"),
+		normalMap:       u("uNormalMap"),
+		hasNormalMap:    u("uHasNormalMap"),
+		detailNormal:    u("uDetailNormalMap"),
+		hasDetailNormal: u("uHasDetailNormal"),
+		detailRough:     u("uDetailRoughMap"),
+		hasDetailRough:  u("uHasDetailRough"),
+		heightMap:       u("uHeightMap"),
+		hasHeight:       u("uHasHeight"),
+		alphaMode:       u("uAlphaMode"),
+		detailScale:     u("uDetailScale"),
+		parallax:        u("uParallax"),
+		emissiveMap:     u("uEmissiveMap"),
+		hasEmissiveMap:  u("uHasEmissiveMap"),
+		uvScale:         u("uUVScale"),
+		objPos:          u("uObjPos"),
+		objRot:          u("uObjRot"),
+		objScale:        u("uObjScale"),
+		camPos:          u("uCamPos"),
+		yaw:             u("uYaw"),
+		pitch:           u("uPitch"),
+		roll:            u("uRoll"),
+		scale:           u("uScale"),
+		near:            u("uNear"),
+		far:             u("uFar"),
+		baseColor:       u("uBaseColor"),
+		emissive:        u("uEmissive"),
+		glow:            u("uGlow"),
+		roughness:       u("uRoughness"),
+		metalness:       u("uMetalness"),
+		opacity:         u("uOpacity"),
+		pattern:         u("uPattern"),
+		additive:        u("uAdditive"),
+		isTorus:         u("uIsTorus"),
+		sunDir:          u("uSunDir"),
+		sunColor:        u("uSunColor"),
+		sunIntensity:    u("uSunIntensity"),
+		skyColor:        u("uSkyColor"),
+		horizonColor:    u("uHorizonColor"),
+		ambient:         u("uAmbient"),
+		fog:             u("uFog"),
+		exposure:        u("uExposure"),
+		tonemap:         u("uTonemap"),
+		lightCount:      u("uLightCount"),
+		lightPosI:       u("uLightPosI[0]"),
+		lightCol:        u("uLightCol[0]"),
 	}
 	c.prims[WorldPrimBox] = c.uploadPrimVerts(BuildUnitBoxVerts())
 	c.prims[WorldPrimSphere] = c.uploadPrimVerts(BuildUnitSphereVerts(24, 14))
@@ -320,6 +333,12 @@ func (c *world3dCore) drawProp(prop Prop3D, userTex map[uint32]uint32) (int, int
 	c.bindTextureSlot(userTex, prop.Material.MetalnessMap, 4, c.u.metalMap, c.u.hasMetalMap)
 	c.bindTextureSlot(userTex, prop.Material.NormalMap, 5, c.u.normalMap, c.u.hasNormalMap)
 	c.bindTextureSlot(userTex, prop.Material.EmissiveMap, 6, c.u.emissiveMap, c.u.hasEmissiveMap)
+	c.bindTextureSlot(userTex, prop.Material.DetailNormalMap, 7, c.u.detailNormal, c.u.hasDetailNormal)
+	c.bindTextureSlot(userTex, prop.Material.DetailRoughnessMap, 8, c.u.detailRough, c.u.hasDetailRough)
+	c.bindTextureSlot(userTex, prop.Material.HeightMap, 9, c.u.heightMap, c.u.hasHeight)
+	glCall(p.glUniform1i, c.u.alphaMode, uintptr(prop.Material.AlphaMode))
+	p.uniform1f(c.u.detailScale, float32(prop.Material.DetailScale))
+	p.uniform1f(c.u.parallax, float32(prop.Material.ParallaxDepth))
 	glCall(p.glActiveTexture, glCoreTexture0)
 	glCall(p.glBindVertexArray, uintptr(pm.vao))
 	glCall(p.glDrawArrays, glCoreTriangles, 0, uintptr(pm.count))
@@ -408,20 +427,20 @@ func (c *world3dCore) renderWorld(w *World3D, width, height int, userTex map[uin
 	// Pass 1: opaque props
 	glCall(p.glDisable, glCoreBlend)
 	for _, prop := range w.Props {
-		if prop.Material.Blend == 0 && prop.Material.Opacity >= 0.999 {
+		if prop.Material.Blend == 0 && !prop.Material.Blended() {
 			d, v := c.drawProp(prop, userTex)
 			draws += d
 			verts += v
 		}
 	}
-	// Pass 2: alpha-blended props
+	// Pass 2: alpha-blended props, in scene order
 	glCall(p.glEnable, glCoreBlend)
 	glCall(p.glBlendFunc, glCoreSrcAlpha, glCoreOneMinusSrcAlpha)
 	if p.glDepthMask != 0 {
 		glCall(p.glDepthMask, 0)
 	}
 	for _, prop := range w.Props {
-		if prop.Material.Blend == 0 && prop.Material.Opacity < 0.999 && prop.Material.Opacity > 0.001 {
+		if prop.Material.Blended() && prop.Material.Opacity > 0.001 {
 			d, v := c.drawProp(prop, userTex)
 			draws += d
 			verts += v
@@ -596,7 +615,7 @@ func (c *world3dCore) renderShadowPass(w *World3D, lightVP *[16]float32) bool {
 	glCall(p.glUniformMatrix4fv, ps.shadowU.lightVP, 1, 0, uintptr(unsafe.Pointer(&lightVP[0])))
 
 	for _, prop := range w.Props {
-		if prop.Material.Blend != 0 || prop.Material.Opacity < 0.999 {
+		if prop.Material.Blend != 0 || prop.Material.Blended() {
 			continue
 		}
 		pm, objScale := c.resolvePropMesh(prop)

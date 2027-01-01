@@ -9,6 +9,7 @@ import (
 	"image/png"
 	"maps"
 	"math"
+	"slices"
 
 	"ease-lang/internal/desktop"
 )
@@ -486,6 +487,26 @@ func (e *glbEncoder) internTexture(handle uint32) (int, bool) {
 	return texIdx, true
 }
 
+// A normal map's alpha is Ease's detail weight. glTF has no use for it, so it is written opaque.
+func (e *glbEncoder) internNormalTexture(handle uint32) (int, bool) {
+	if idx, ok := e.texIndex[handle]; ok {
+		return idx, true
+	}
+	if !e.textureHasTransparency(handle) {
+		return e.internTexture(handle)
+	}
+	tex := e.texMap[handle]
+	opaque := slices.Clone(tex.RGBA)
+	for i := 3; i < len(opaque); i += 4 {
+		opaque[i] = 255
+	}
+	idx, ok := e.addImagePNG(tex.Width, tex.Height, opaque)
+	if ok {
+		e.texIndex[handle] = idx
+	}
+	return idx, ok
+}
+
 func (e *glbEncoder) internMetallicRoughnessTexture(roughHandle, metalHandle uint32, scalarRough, scalarMetal float64) (int, bool) {
 	if roughHandle == 0 && metalHandle == 0 {
 		return 0, false
@@ -545,6 +566,9 @@ func (e *glbEncoder) internMetallicRoughnessTexture(roughHandle, metalHandle uin
 }
 
 func (e *glbEncoder) internMaterial(mat desktop.Material3D) int {
+	// Renderer-only fields must neither split materials nor embed images.
+	mat.DetailNormalMap, mat.DetailRoughnessMap, mat.HeightMap = 0, 0, 0
+	mat.DetailScale, mat.ParallaxDepth = 0, 0
 	if idx, ok := e.matIndex[mat]; ok {
 		return idx
 	}
@@ -588,7 +612,7 @@ func (e *glbEncoder) internMaterial(mat desktop.Material3D) int {
 	m := map[string]any{
 		"pbrMetallicRoughness": pbr,
 	}
-	if normIdx, ok := e.internTexture(mat.NormalMap); ok {
+	if normIdx, ok := e.internNormalTexture(mat.NormalMap); ok {
 		m["normalTexture"] = addTexInfo(normIdx)
 	}
 	emIdx, hasEmTex := e.internTexture(mat.EmissiveMap)
@@ -598,12 +622,15 @@ func (e *glbEncoder) internMaterial(mat desktop.Material3D) int {
 	if mat.Name != "" {
 		m["name"] = mat.Name
 	}
-	if mat.Opacity < 1.0 {
-		m["alphaMode"] = "BLEND"
-	} else if mat.Texture != 0 && e.textureHasTransparency(mat.Texture) {
+	cutout := mat.AlphaMode == desktop.AlphaMask ||
+		(mat.AlphaMode == desktop.AlphaAuto && mat.Opacity >= 1.0 && mat.Texture != 0 && e.textureHasTransparency(mat.Texture))
+	switch {
+	case cutout:
 		m["alphaMode"] = "MASK"
 		m["alphaCutoff"] = 0.5
 		m["doubleSided"] = true
+	case mat.AlphaMode == desktop.AlphaBlend || (mat.AlphaMode == desktop.AlphaAuto && mat.Opacity < 1.0):
+		m["alphaMode"] = "BLEND"
 	}
 	if mat.DoubleSided != 0 {
 		m["doubleSided"] = true

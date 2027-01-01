@@ -120,8 +120,8 @@ run
 		t.Fatalf("compile wasm: %v", err)
 	}
 	var out, errOut bytes.Buffer
-	if code, err := runWasmBytesDesktop(wasm, &out, &errOut, 1); err != nil || code != 0 {
-		t.Fatalf("wasm run: code=%d err=%v %s", code, err, errOut.String())
+	if code, runErr := runWasmBytesDesktop(wasm, &out, &errOut, 1); runErr != nil || code != 0 {
+		t.Fatalf("wasm run: code=%d err=%v %s", code, runErr, errOut.String())
 	}
 	wasmRaw, err := os.ReadFile(wasmPath)
 	if err != nil {

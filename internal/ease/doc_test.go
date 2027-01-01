@@ -14,8 +14,8 @@ func TestLoadModuleDocScreenInventoryAndDetails(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadModuleDoc(screen) failed: %v", err)
 	}
-	if len(mod.Unions) != 14 {
-		t.Fatalf("expected 14 unions in screen, got %d", len(mod.Unions))
+	if len(mod.Unions) != 15 {
+		t.Fatalf("expected 15 unions in screen, got %d", len(mod.Unions))
 	}
 	if len(mod.Records) != 26 {
 		t.Fatalf("expected 26 records in screen, got %d", len(mod.Records))

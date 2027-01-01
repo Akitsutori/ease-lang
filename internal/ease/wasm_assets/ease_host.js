@@ -196,13 +196,14 @@
     const rp = rotEulerJS([c.pos[0]*p.scale[0], c.pos[1]*p.scale[1], c.pos[2]*p.scale[2]], p.rot);
     return { pos: [p.pos[0]+rp[0], p.pos[1]+rp[1], p.pos[2]+rp[2]], rot: composeEulerJS(p.rot, c.rot), scale: [c.scale[0]*p.scale[0], c.scale[1]*p.scale[1], c.scale[2]*p.scale[2]] };
   }
+  const blended = (p) => p.alphaMode === 3 || (p.alphaMode === 0 && p.opacity < 0.999);
   function readPropEntryJS(dv, st, readStrFn) {
-    if (st.off + 168 > dv.byteLength) return null;
+    if (st.off + 188 > dv.byteLength) return null;
     const o = st.off;
     const profLen = dv.getUint32(o + 116, true);
     const holeCount = dv.getUint32(o + 120, true);
     const meshDeform = [dv.getFloat32(o + 148, true), dv.getFloat32(o + 152, true), dv.getFloat32(o + 156, true), dv.getFloat32(o + 160, true), dv.getFloat32(o + 164, true)];
-    st.off = o + 168;
+    st.off = o + 188;
     if (st.off + profLen * 8 > dv.byteLength) return null;
     const profile = [];
     for (let i = 0; i < profLen; i++) {
@@ -242,6 +243,12 @@
       normalMap: dv.getUint32(o + 132, true),
       emissiveMap: dv.getUint32(o + 144, true),
       doubleSided: dv.getUint8(o + 2),
+      alphaMode: dv.getUint8(o + 3),
+      detailNormalMap: dv.getUint32(o + 168, true),
+      detailRoughnessMap: dv.getUint32(o + 172, true),
+      detailScale: dv.getFloat32(o + 176, true),
+      heightMap: dv.getUint32(o + 180, true),
+      parallaxDepth: dv.getFloat32(o + 184, true),
       uvScale: [dv.getFloat32(o + 136, true), dv.getFloat32(o + 140, true)],
       meshRadius: dv.getFloat32(o + 108, true),
       meshSegments: dv.getInt32(o + 112, true),
@@ -1025,7 +1032,7 @@
   function buildLightVPJS(sd, cp, props) {
     let minX = 1e9, minY = 1e9, minZ = 1e9, maxX = -1e9, maxY = -1e9, maxZ = -1e9, hasOp = false;
     for (const p of (props || [])) {
-      if (p.blend || p.opacity < 0.999 || !p.meshKind) continue;
+      if (p.blend || blended(p) || !p.meshKind) continue;
       let lx0 = -0.5, ly0 = -0.5, lz0 = -0.5, lx1 = 0.5, ly1 = 0.5, lz1 = 0.5;
       const sx = Math.abs(p.scale[0]), sy = Math.abs(p.scale[1]), sz = Math.abs(p.scale[2]);
       if (p.meshKind === 1 || p.meshKind === 6) {
@@ -1144,7 +1151,7 @@
       "void main(){vec3 sp=(uIsTorus!=0)?(aPos*uObjScale.x+aNorm*uObjScale.y):(aPos*uObjScale);vec3 wp=rotE(sp,uObjRot)+uObjPos;vec3 invS=1.0/max(abs(uObjScale),vec3(0.0001));vec3 wn=(uIsTorus!=0)?normalize(rotE(aNorm,uObjRot)):normalize(rotE(aNorm*invS,uObjRot));vec3 d=wp-uCamPos;float x1=d.x*uYaw.x-d.z*uYaw.y;float z1=d.x*uYaw.y+d.z*uYaw.x;float y2=d.y*uPitch.x+z1*uPitch.y;float z2=-d.y*uPitch.y+z1*uPitch.x;float x3=x1*uRoll.x+y2*uRoll.y;float y3=-x1*uRoll.y+y2*uRoll.x;float depth=-z2;float ndcZ=((uFar+uNear)*depth-2.0*uFar*uNear)/(uFar-uNear);vWorldPos=wp;vWorldNorm=wn;vUV=aUV;vCamZ=depth;vLightPos=uLightVP*vec4(wp,1.0);gl_Position=vec4(x3*uScale.x,y3*uScale.y,ndcZ,depth);}\n";
     const fs = "#version 300 es\nprecision highp float;\n" +
       "in vec3 vWorldPos, vWorldNorm;\nin vec2 vUV;\nin float vCamZ;\nin vec4 vLightPos;\n" +
-      "uniform sampler2D uShadowMap, uTex, uRoughMap, uMetalMap, uNormalMap, uEmissiveMap;\nuniform int uHasShadow, uHasTex, uHasRoughMap, uHasMetalMap, uHasNormalMap, uHasEmissiveMap;\nuniform vec2 uUVScale;\n" +
+      "uniform sampler2D uShadowMap, uTex, uRoughMap, uMetalMap, uNormalMap, uEmissiveMap;\nuniform int uHasShadow, uHasTex, uHasRoughMap, uHasMetalMap, uHasNormalMap, uHasEmissiveMap;\nuniform vec2 uUVScale;\nuniform sampler2D uDetailNormalMap, uDetailRoughMap, uHeightMap;\nuniform int uHasDetailNormal, uHasDetailRough, uHasHeight, uAlphaMode;\nuniform float uDetailScale, uParallax;\n" +
       "uniform vec3 uCamPos, uBaseColor, uEmissive, uSunDir, uSunColor, uSkyColor, uHorizonColor;\n" +
       "uniform float uGlow, uRoughness, uMetalness, uOpacity, uSunIntensity, uAmbient, uFog;\n" +
       "uniform int uPattern, uAdditive, uLightCount;\nuniform vec4 uLightPosI[16];\nuniform vec3 uLightCol[16];\nout vec4 fragColor;\n" +
@@ -1156,15 +1163,18 @@
       "vec3 fresnelSchlickRough(float cosT,vec3 F0,float rough){return F0+(max(vec3(1.0-rough),F0)-F0)*pow(clamp(1.0-cosT,0.0,1.0),5.0);}\n" +
       "vec3 pbrDirect(vec3 N,vec3 V,vec3 L,vec3 albedo,vec3 F0,float rough,float metal){vec3 H=normalize(L+V);float ndl=max(dot(N,L),0.0),ndv=max(dot(N,V),0.001),ndh=max(dot(N,H),0.0),hdv=max(dot(H,V),0.0);float a=rough*rough,a2=a*a,denom=ndh*ndh*(a2-1.0)+1.0;float D=a2/(PI*denom*denom+1e-5);float k=((rough+1.0)*(rough+1.0))/8.0;float G=(ndv/(ndv*(1.0-k)+k))*(ndl/(ndl*(1.0-k)+k));vec3 F=fresnelSchlick(hdv,F0),spec=(D*G*F)/(4.0*ndv*ndl+1e-4),kD=(vec3(1.0)-F)*(1.0-metal);return (kD*albedo/PI+spec)*ndl;}\n" +
       "vec3 sampleEnv(vec3 dir,vec3 sky,vec3 hor,vec3 gnd,float rough){float band=mix(0.12,0.75,rough);float up=smoothstep(0.0,band,dir.y),dn=smoothstep(0.0,-band,dir.y);return mix(mix(hor,sky,up),gnd,dn);}\n" +
-      "void main(){vec2 uv=vUV*((uUVScale.x==0.0&&uUVScale.y==0.0)?vec2(1.0):uUVScale);vec3 albL=toLin(uBaseColor);vec3 emTint=(uEmissive.r+uEmissive.g+uEmissive.b>0.001)?toLin(uEmissive):vec3(1.0);vec3 emL=(uHasEmissiveMap!=0)?toLin(texture(uEmissiveMap,uv).rgb)*emTint*max(uGlow,1.0):toLin(uEmissive)*uGlow;if(uHasTex!=0){vec4 texS=texture(uTex,uv);if(uOpacity>=0.999&&texS.a<0.5)discard;albL*=toLin(texS.rgb);}\n" +
+      "void main(){vec2 uvScale=(uUVScale.x==0.0&&uUVScale.y==0.0)?vec2(1.0):uUVScale;vec2 uv=vUV*uvScale,d1=dFdx(uv),d2=dFdy(uv);vec2 e1=dFdx(vUV)*uDetailScale,e2=dFdy(vUV)*uDetailScale,shift=vec2(0.0);\n" +
+      "vec3 N=normalize(vWorldNorm),V=normalize(uCamPos-vWorldPos),dp1=dFdx(vWorldPos),dp2=dFdy(vWorldPos),p2=cross(dp2,N),p1=cross(N,dp1);vec3 T=p2*d1.x+p1*d2.x,B=p2*d1.y+p1*d2.y;float det=dot(dp1,p2);\n" +
+      "if(uHasHeight!=0&&uParallax>0.0&&abs(det)>1e-20){vec2 full=vec2(dot(T,-V),dot(B,-V))/det*(uParallax/max(abs(dot(V,N)),0.25));float at=0.0,depth=1.0-textureGrad(uHeightMap,uv,d1,d2).r,prev=depth;for(int i=0;i<8;i++){if(at>=depth)break;at+=0.125;prev=depth;depth=1.0-textureGrad(uHeightMap,uv+full*at,d1,d2).r;}if(at>0.0){float after=depth-at,before=prev-(at-0.125);at-=0.125*clamp(after/min(after-before,-1e-5),0.0,1.0);}shift=full*at;uv+=shift;shift/=uvScale;}\n" +
+      "vec2 duv=(vUV+shift)*uDetailScale;vec3 albL=toLin(uBaseColor);vec3 emTint=(uEmissive.r+uEmissive.g+uEmissive.b>0.001)?toLin(uEmissive):vec3(1.0);vec3 emL=(uHasEmissiveMap!=0)?toLin(textureGrad(uEmissiveMap,uv,d1,d2).rgb)*emTint*max(uGlow,1.0):toLin(uEmissive)*uGlow;\n" +
+      "float alpha=clamp(uOpacity,0.0,1.0);if(uHasTex!=0){vec4 texS=textureGrad(uTex,uv,d1,d2);if(uAlphaMode==0&&uOpacity>=0.999&&texS.a<0.5)discard;if(uAlphaMode==2&&texS.a*uOpacity<0.5)discard;if(uAlphaMode==3)alpha*=texS.a;albL*=toLin(texS.rgb);}if(uAlphaMode==1||uAlphaMode==2)alpha=1.0;\n" +
       "if(uPattern==1){vec2 g=abs(fract(vWorldPos.xz*0.5-0.5)-0.5);float d=min(g.x,g.y),fw=max(fwidth(d),0.002);emL=toLin(uEmissive)*uGlow*(1.0-smoothstep(0.012-fw,0.012+fw,d));}\n" +
       "else if(uPattern==2){float c=mod(floor(vWorldPos.x*1.5)+floor(vWorldPos.z*1.5),2.0);albL*=mix(0.45,1.25,c);}\n" +
       "else if(uPattern==3){float n=h21(floor(vUV*24.0+vWorldPos.xz*2.0));albL*=mix(0.70,1.25,n);}\n" +
       "else if(uPattern==4){float bd=min(min(vUV.x,1.0-vUV.x),min(vUV.y,1.0-vUV.y)),fw=max(fwidth(bd),0.0015),ed=1.0-smoothstep(0.018-fw,0.018+fw,bd);vec3 emCol=toLin(uEmissive);albL=mix(albL,emCol,ed*0.35);emL=emCol*max(uGlow,1.2)*ed;}\n" +
-      "vec3 N=normalize(vWorldNorm),V=normalize(uCamPos-vWorldPos);\n" +
-      "if(uHasNormalMap!=0){vec3 mN=texture(uNormalMap,uv).xyz*2.0-1.0,dp1=dFdx(vWorldPos),dp2=dFdy(vWorldPos);mN.y=-mN.y;vec2 d1=dFdx(uv),d2=dFdy(uv);vec3 T=cross(dp2,N)*d1.x+cross(N,dp1)*d2.x,B=cross(dp2,N)*d1.y+cross(N,dp1)*d2.y;float mTB=max(dot(T,T),dot(B,B));if(mTB>1e-24){float iv=inversesqrt(mTB);N=normalize(mat3(T*iv,B*iv,N)*mN);}}\n" +
+      "float dw=uHasNormalMap!=0?textureGrad(uNormalMap,uv,d1,d2).a:1.0;if(uHasNormalMap!=0||uHasDetailNormal!=0){vec3 mN=uHasNormalMap!=0?textureGrad(uNormalMap,uv,d1,d2).xyz*2.0-1.0:vec3(0.0,0.0,1.0);if(uHasDetailNormal!=0)mN=normalize(vec3(mN.xy+(textureGrad(uDetailNormalMap,duv,e1,e2).xy*2.0-1.0)*dw,mN.z));mN.y=-mN.y;float mTB=max(dot(T,T),dot(B,B));if(mTB>1e-24){float iv=inversesqrt(mTB);N=normalize(mat3(T*iv,B*iv,N)*mN);}}\n" +
       "if(uAdditive!=0){float fr=pow(abs(dot(N,V)),1.5);float fa=exp(-max(vCamZ,0.0)*max(uFog,0.0));fragColor=vec4((toLin(uBaseColor)+toLin(uEmissive)*max(uGlow,1.0))*fa,clamp(uOpacity,0.0,1.0)*fr);return;}\n" +
-      "float r=clamp(uHasRoughMap!=0?texture(uRoughMap,uv).g:uRoughness,0.05,1.0),m=clamp(uHasMetalMap!=0?texture(uMetalMap,uv).b:uMetalness,0.0,1.0);\n" +
+      "float r=uHasRoughMap!=0?textureGrad(uRoughMap,uv,d1,d2).g:uRoughness,m=clamp(uHasMetalMap!=0?textureGrad(uMetalMap,uv,d1,d2).b:uMetalness,0.0,1.0);if(uHasDetailRough!=0)r+=(textureGrad(uDetailRoughMap,duv,e1,e2).g-128.0/255.0)*(uHasNormalMap!=0?textureGrad(uNormalMap,uv,d1,d2).a:1.0);r=clamp(r,0.05,1.0);\n" +
       "vec3 skyL=toLin(uSkyColor),horL=toLin(uHorizonColor),gndL=horL*0.22,F0=mix(vec3(0.04),albL,m);\n" +
       "float ndv=max(dot(N,V),0.001);vec3 R=reflect(-V,N),F_ibl=fresnelSchlickRough(ndv,F0,r),kD_ibl=(vec3(1.0)-F_ibl)*(1.0-m);\n" +
       "vec3 diffEnv=mix(gndL,mix(horL,skyL,0.5*N.y+0.5),smoothstep(-0.35,0.35,N.y));\n" +
@@ -1173,7 +1183,7 @@
       "vec3 L=normalize(-uSunDir);float ndl=max(dot(N,L),0.0);\n" +
       "lit+=pbrDirect(N,V,L,albL,F0,r,m)*toLin(uSunColor)*(uSunIntensity*2.6)*calcShadow(ndl);\n" +
       "for(int i=0;i<16;i++){if(i>=uLightCount)break;vec3 ld=uLightPosI[i].xyz-vWorldPos;float d2=dot(ld,ld);float att=uLightPosI[i].w*2.4/(1.0+d2*0.14);vec3 pl=ld*inversesqrt(max(d2,0.0001));lit+=pbrDirect(N,V,pl,albL,F0,r,m)*toLin(uLightCol[i])*att;}\n" +
-      "vec3 col=mix(lit+emL,horL,clamp(1.0-exp(-max(vCamZ,0.0)*max(uFog,0.0)),0.0,1.0));\nfragColor=vec4(col,clamp(uOpacity,0.0,1.0));}\n";
+      "vec3 col=mix(lit+emL,horL,clamp(1.0-exp(-max(vCamZ,0.0)*max(uFog,0.0)),0.0,1.0));\nfragColor=vec4(col,alpha);}\n";
     worldProg = linkProgram(vs, fs);
     if (!worldProg) return false;
     const u = (n) => gl.getUniformLocation(worldProg, n);
@@ -1183,6 +1193,8 @@
       roughMap: u("uRoughMap"), hasRoughMap: u("uHasRoughMap"),
       metalMap: u("uMetalMap"), hasMetalMap: u("uHasMetalMap"),
       normalMap: u("uNormalMap"), hasNormalMap: u("uHasNormalMap"),
+      detailNormal: u("uDetailNormalMap"), hasDetailNormal: u("uHasDetailNormal"), detailRough: u("uDetailRoughMap"), hasDetailRough: u("uHasDetailRough"),
+      heightMap: u("uHeightMap"), hasHeight: u("uHasHeight"), alphaMode: u("uAlphaMode"), detailScale: u("uDetailScale"), parallax: u("uParallax"),
       emissiveMap: u("uEmissiveMap"), hasEmissiveMap: u("uHasEmissiveMap"), uvScale: u("uUVScale"),
       objPos: u("uObjPos"), objRot: u("uObjRot"), objScale: u("uObjScale"),
       camPos: u("uCamPos"), yaw: u("uYaw"), pitch: u("uPitch"), roll: u("uRoll"),
@@ -1769,7 +1781,7 @@
         gl.useProgram(worldPost.shProg);
         gl.uniformMatrix4fv(worldPost.shU.lv, false, lightVP);
         for (const p of w.props) {
-          if (p.opacity < 0.999) continue;
+          if (p.blend || blended(p)) continue;
           const res = resolveWorldPropMeshJS(p); if (!res) continue;
           const pm = res.pm;
           const [sx, sy, sz] = res.scale;
@@ -1856,13 +1868,19 @@
         bindSlot(p.metalnessMap, 4, worldU.metalMap, worldU.hasMetalMap);
         bindSlot(p.normalMap, 5, worldU.normalMap, worldU.hasNormalMap);
         bindSlot(p.emissiveMap, 6, worldU.emissiveMap, worldU.hasEmissiveMap);
+        bindSlot(p.detailNormalMap, 7, worldU.detailNormal, worldU.hasDetailNormal);
+        bindSlot(p.detailRoughnessMap, 8, worldU.detailRough, worldU.hasDetailRough);
+        bindSlot(p.heightMap, 9, worldU.heightMap, worldU.hasHeight);
+        gl.uniform1i(worldU.alphaMode, p.alphaMode);
+        gl.uniform1f(worldU.detailScale, p.detailScale);
+        gl.uniform1f(worldU.parallax, p.parallaxDepth);
         gl.bindVertexArray(pm.vao);
         gl.drawArrays(gl.TRIANGLES, 0, pm.count);
       };
       gl.disable(gl.BLEND);
-      for (const p of w.props) if (!p.blend && p.opacity >= 0.999) drawProp(p);
+      for (const p of w.props) if (!p.blend && !blended(p)) drawProp(p);
       gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false);
-      for (const p of w.props) if (!p.blend && p.opacity < 0.999 && p.opacity > 0.001) drawProp(p);
+      for (const p of w.props) if (!p.blend && blended(p) && p.opacity > 0.001) drawProp(p);
       gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
       for (const p of w.props) if (p.blend && p.opacity > 0.001) drawProp(p);
       gl.depthMask(true);

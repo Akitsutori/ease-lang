@@ -426,7 +426,7 @@ func jitReadPackedProp3D(mod api.Module, buf []byte, off int) (desktop.Prop3D, b
 }
 
 func jitReadGlbProp(mod api.Module, buf []byte, off *int) (desktop.Prop3D, bool, bool) {
-	if *off+168 > len(buf) {
+	if *off+glbPropRecordBytes > len(buf) {
 		return desktop.Prop3D{}, false, false
 	}
 	prop, keep := jitReadPackedProp3D(mod, buf, *off)
@@ -440,6 +440,12 @@ func jitReadGlbProp(mod api.Module, buf []byte, off *int) (desktop.Prop3D, bool,
 	if matNameLen > 0 {
 		prop.Material.Name = jitReadStr(mod, matNamePtr, matNameLen)
 	}
+	prop.Material.AlphaMode = buf[*off+3]
+	prop.Material.DetailNormalMap = jitReadU32(buf, *off+168)
+	prop.Material.DetailRoughnessMap = jitReadU32(buf, *off+172)
+	prop.Material.DetailScale = jitReadF32(buf, *off+176)
+	prop.Material.HeightMap = jitReadU32(buf, *off+180)
+	prop.Material.ParallaxDepth = jitReadF32(buf, *off+184)
 	prop.MeshRadius = jitReadF32(buf, *off+108)
 	prop.MeshSegments = int(jitReadU32(buf, *off+112))
 	profLen := int(jitReadU32(buf, *off+116))
@@ -451,7 +457,7 @@ func jitReadGlbProp(mod api.Module, buf []byte, off *int) (desktop.Prop3D, bool,
 		jitReadF32(buf, *off+160),
 		jitReadF32(buf, *off+164),
 	}
-	*off += 168
+	*off += glbPropRecordBytes
 	if profLen < 0 || holeCount < 0 || *off+profLen*8 > len(buf) {
 		return desktop.Prop3D{}, false, false
 	}
@@ -534,6 +540,9 @@ func decodeGlbGroupsFromBuf(mod api.Module, buf []byte, off *int, count int) ([]
 	return out, true
 }
 
+// exportSceneProbe lets tests inspect the scene decoded from WASM memory.
+var exportSceneProbe func(glbScene)
+
 func (s *wasmJITState) hostExportGlb(_ context.Context, mod api.Module, ptr, length uint32, pathText uint64) uint32 {
 	pathPtr := uint32(pathText >> 32)
 	pathLen := uint32(pathText)
@@ -551,6 +560,9 @@ func (s *wasmJITState) hostExportGlb(_ context.Context, mod api.Module, ptr, len
 	_, scene, okDec := jitDecodeWorld3D(mod, buf)
 	if !okDec {
 		return 0
+	}
+	if exportSceneProbe != nil {
+		exportSceneProbe(scene)
 	}
 	glbBytes, err := encodeWorld3DToGLB(scene, s.texPixels)
 	if err != nil {

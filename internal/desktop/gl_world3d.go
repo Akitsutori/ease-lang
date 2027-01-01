@@ -44,6 +44,7 @@ const (
 		"in vec3 vWorldPos,vWorldNorm;in vec2 vUV;in float vCamZ;in vec4 vLightPos;" +
 		"uniform sampler2D uShadowMap,uTex,uRoughMap,uMetalMap,uNormalMap,uEmissiveMap;" +
 		"uniform int uHasShadow,uHasTex,uHasRoughMap,uHasMetalMap,uHasNormalMap,uHasEmissiveMap;uniform vec2 uUVScale;" +
+		"uniform sampler2D uDetailNormalMap,uDetailRoughMap,uHeightMap;uniform int uHasDetailNormal,uHasDetailRough,uHasHeight,uAlphaMode;uniform float uDetailScale,uParallax;" +
 		"uniform vec3 uCamPos,uBaseColor,uEmissive,uSunDir,uSunColor,uSkyColor,uHorizonColor;" +
 		"uniform float uGlow,uRoughness,uMetalness,uOpacity,uSunIntensity,uAmbient,uFog,uExposure;" +
 		"uniform int uPattern,uAdditive,uTonemap,uLightCount;uniform vec4 uLightPosI[16];uniform vec3 uLightCol[16];out vec4 fragColor;" +
@@ -65,21 +66,33 @@ const (
 		"vec3 sampleEnv(vec3 dir,vec3 sky,vec3 hor,vec3 gnd,float rough){" +
 		"float band=mix(0.12,0.75,rough);float up=smoothstep(0.0,band,dir.y),dn=smoothstep(0.0,-band,dir.y);" +
 		"return mix(mix(hor,sky,up),gnd,dn);}" +
-		"void main(){vec2 uv=vUV*((uUVScale.x==0.0&&uUVScale.y==0.0)?vec2(1.0):uUVScale);" +
-		"vec3 albL=toLin(uBaseColor);if(uHasTex!=0){vec4 texS=texture(uTex,uv);if(uOpacity>=0.999&&texS.a<0.5)discard;albL*=toLin(texS.rgb);}" +
+		"void main(){vec2 uvScale=(uUVScale.x==0.0&&uUVScale.y==0.0)?vec2(1.0):uUVScale;vec2 uv=vUV*uvScale,d1=dFdx(uv),d2=dFdy(uv);" +
+		"vec2 e1=dFdx(vUV)*uDetailScale,e2=dFdy(vUV)*uDetailScale,shift=vec2(0.0);" +
+		"vec3 N=normalize(vWorldNorm),V=normalize(uCamPos-vWorldPos),dp1=dFdx(vWorldPos),dp2=dFdy(vWorldPos),p2=cross(dp2,N),p1=cross(N,dp1);" +
+		"vec3 T=p2*d1.x+p1*d2.x,B=p2*d1.y+p1*d2.y;float det=dot(dp1,p2);" +
+		// Parallax: T/det and B/det are the UV gradients per metre, so the depth is metric.
+		"if(uHasHeight!=0&&uParallax>0.0&&abs(det)>1e-20){vec2 full=vec2(dot(T,-V),dot(B,-V))/det*(uParallax/max(abs(dot(V,N)),0.25));" +
+		"float at=0.0,depth=1.0-textureGrad(uHeightMap,uv,d1,d2).r,prev=depth;" +
+		"for(int i=0;i<8;i++){if(at>=depth)break;at+=0.125;prev=depth;depth=1.0-textureGrad(uHeightMap,uv+full*at,d1,d2).r;}" +
+		"if(at>0.0){float after=depth-at,before=prev-(at-0.125);at-=0.125*clamp(after/min(after-before,-1e-5),0.0,1.0);}" +
+		"shift=full*at;uv+=shift;shift/=uvScale;}" +
+		"vec2 duv=(vUV+shift)*uDetailScale;" +
+		"vec3 albL=toLin(uBaseColor);float alpha=clamp(uOpacity,0.0,1.0);if(uHasTex!=0){vec4 texS=textureGrad(uTex,uv,d1,d2);" +
+		"if(uAlphaMode==0&&uOpacity>=0.999&&texS.a<0.5)discard;if(uAlphaMode==2&&texS.a*uOpacity<0.5)discard;if(uAlphaMode==3)alpha*=texS.a;albL*=toLin(texS.rgb);}" +
+		"if(uAlphaMode==1||uAlphaMode==2)alpha=1.0;" +
 		"vec3 emitTint=(uEmissive.r+uEmissive.g+uEmissive.b>0.001)?toLin(uEmissive):vec3(1.0);" +
-		"vec3 emitL=(uHasEmissiveMap!=0)?toLin(texture(uEmissiveMap,uv).rgb)*emitTint*max(uGlow,1.0):toLin(uEmissive)*uGlow;" +
+		"vec3 emitL=(uHasEmissiveMap!=0)?toLin(textureGrad(uEmissiveMap,uv,d1,d2).rgb)*emitTint*max(uGlow,1.0):toLin(uEmissive)*uGlow;" +
 		"if(uPattern==1){vec2 g=abs(fract(vWorldPos.xz*0.5-0.5)-0.5);float d=min(g.x,g.y),fw=max(fwidth(d),0.002);emitL=toLin(uEmissive)*uGlow*(1.0-smoothstep(0.012-fw,0.012+fw,d));}" +
 		"else if(uPattern==2)albL*=mix(0.45,1.25,mod(floor(vWorldPos.x*1.5)+floor(vWorldPos.z*1.5),2.0));" +
 		"else if(uPattern==3)albL*=mix(0.70,1.25,hash21(floor(vUV*24.0+vWorldPos.xz*2.0)));" +
 		"else if(uPattern==4){float bd=min(min(vUV.x,1.0-vUV.x),min(vUV.y,1.0-vUV.y)),fw=max(fwidth(bd),0.0015),edge=1.0-smoothstep(0.018-fw,0.018+fw,bd);vec3 emCol=toLin(uEmissive);albL=mix(albL,emCol,edge*0.35);emitL=emCol*max(uGlow,1.2)*edge;}" +
-		"vec3 N=normalize(vWorldNorm);" +
-		"if(uHasNormalMap!=0){vec3 mapN=texture(uNormalMap,uv).xyz*2.0-1.0,dp1=dFdx(vWorldPos),dp2=dFdy(vWorldPos);mapN.y=-mapN.y;vec2 duv1=dFdx(uv),duv2=dFdy(uv);" +
-		"vec3 dp2perp=cross(dp2,N),dp1perp=cross(N,dp1),T=dp2perp*duv1.x+dp1perp*duv2.x,B=dp2perp*duv1.y+dp1perp*duv2.y;float maxTB=max(dot(T,T),dot(B,B));" +
+		"float dw=uHasNormalMap!=0?textureGrad(uNormalMap,uv,d1,d2).a:1.0;if(uHasNormalMap!=0||uHasDetailNormal!=0){vec3 mapN=uHasNormalMap!=0?textureGrad(uNormalMap,uv,d1,d2).xyz*2.0-1.0:vec3(0.0,0.0,1.0);" +
+		"if(uHasDetailNormal!=0)mapN=normalize(vec3(mapN.xy+(textureGrad(uDetailNormalMap,duv,e1,e2).xy*2.0-1.0)*dw,mapN.z));" +
+		"mapN.y=-mapN.y;float maxTB=max(dot(T,T),dot(B,B));" +
 		"if(maxTB>1e-24){float invmax=inversesqrt(maxTB);N=normalize(mat3(T*invmax,B*invmax,N)*mapN);}}" +
-		"vec3 V=normalize(uCamPos-vWorldPos);" +
 		"if(uAdditive!=0){fragColor=vec4((toLin(uBaseColor)+toLin(uEmissive)*max(uGlow,1.0))*exp(-max(vCamZ,0.0)*max(uFog,0.0)),clamp(uOpacity,0.0,1.0)*pow(abs(dot(N,V)),1.5));return;}" +
-		"float rough=clamp(uHasRoughMap!=0?texture(uRoughMap,uv).g:uRoughness,0.05,1.0),metal=clamp(uHasMetalMap!=0?texture(uMetalMap,uv).b:uMetalness,0.0,1.0);" +
+		"float rough=uHasRoughMap!=0?textureGrad(uRoughMap,uv,d1,d2).g:uRoughness,metal=clamp(uHasMetalMap!=0?textureGrad(uMetalMap,uv,d1,d2).b:uMetalness,0.0,1.0);" +
+		"if(uHasDetailRough!=0)rough+=(textureGrad(uDetailRoughMap,duv,e1,e2).g-128.0/255.0)*(uHasNormalMap!=0?textureGrad(uNormalMap,uv,d1,d2).a:1.0);rough=clamp(rough,0.05,1.0);" +
 		"vec3 skyL=toLin(uSkyColor),horL=toLin(uHorizonColor),gndL=horL*0.22,F0=mix(vec3(0.04),albL,metal);" +
 		"float ndv=max(dot(N,V),0.001);vec3 R=reflect(-V,N),F_ibl=fresnelSchlickRough(ndv,F0,rough),kD_ibl=(vec3(1.0)-F_ibl)*(1.0-metal);" +
 		"vec3 diffEnv=mix(gndL,mix(horL,skyL,0.5*N.y+0.5),smoothstep(-0.35,0.35,N.y));" +
@@ -89,7 +102,7 @@ const (
 		"lit+=pbrDirect(N,V,L,albL,F0,rough,metal)*toLin(uSunColor)*(uSunIntensity*2.6)*calcShadow(ndl);" +
 		"for(int i=0;i<16;i++){if(i>=uLightCount)break;vec3 ld=uLightPosI[i].xyz-vWorldPos;float d2=dot(ld,ld);vec3 pl=ld*inversesqrt(max(d2,0.0001));" +
 		"lit+=pbrDirect(N,V,pl,albL,F0,rough,metal)*toLin(uLightCol[i])*(uLightPosI[i].w*2.4/(1.0+d2*0.14));}" +
-		"fragColor=vec4(mix(lit+emitL,horL,clamp(1.0-exp(-max(vCamZ,0.0)*max(uFog,0.0)),0.0,1.0)),clamp(uOpacity,0.0,1.0));}\n\x00"
+		"fragColor=vec4(mix(lit+emitL,horL,clamp(1.0-exp(-max(vCamZ,0.0)*max(uFog,0.0)),0.0,1.0)),alpha);}\n\x00"
 
 	glWorld3DVS = GLWorld3DVS
 	glWorld3DFS = GLWorld3DFS
@@ -228,7 +241,7 @@ func BuildAutoFitLightVPMatrix(sunDir, camPos Vec3, props []Prop3D) [16]float32 
 	var minW, maxW Vec3
 	hasOpaque := false
 	for _, p := range props {
-		if p.Material.Blend != 0 || p.Material.Opacity < 0.999 || p.MeshKind == 0 {
+		if p.Material.Blend != 0 || p.Material.Blended() || p.MeshKind == 0 {
 			continue
 		}
 		lMin, lMax := propLocalHalfExtents(p)

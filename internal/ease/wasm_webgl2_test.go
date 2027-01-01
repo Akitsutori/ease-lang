@@ -167,7 +167,7 @@ function extractFn(name) {
 }
 const fns = ["rotEulerJS", "eulerToMat3JS", "composeEulerJS", "composeXformJS", "readPropEntryJS", "decodeGroupsJS", "decodeRenderWorld"].map(extractFn).join("\n");
 const { decodeRenderWorld } = new Function(fns + "\nreturn { decodeRenderWorld };")();
-const buf = new ArrayBuffer(104 + 168 + 24);
+const buf = new ArrayBuffer(104 + 188 + 24);
 const dv = new DataView(buf);
 const strs = { 1: "#fff7ed", 2: "#090d1f", 3: "#1e1b4b", 4: "#22d3ee", 5: "#000000", 6: "#f472b6" };
 const readStr = (p, l) => strs[p] || "";
@@ -207,16 +207,20 @@ dv.setFloat32(256, 0.05, true); // deform.cup
 dv.setFloat32(260, 0.2, true); // deform.twist
 dv.setFloat32(264, 0.02, true); // deform.wave
 dv.setFloat32(268, 0.01, true); // deform.noise
-// Light @272
-dv.setFloat32(272, -6, true); dv.setFloat32(276, 4, true); dv.setFloat32(280, 6, true);
-dv.setFloat32(284, 4.0, true);
-dv.setUint32(288, 6, true); dv.setUint32(292, 7, true);
+dv.setUint8(107, 3); // alpha_mode = blend
+dv.setUint32(272, 12, true); dv.setUint32(276, 13, true); dv.setFloat32(280, 12, true);
+dv.setUint32(284, 14, true); dv.setFloat32(288, 0.5, true);
+// Light @292
+dv.setFloat32(292, -6, true); dv.setFloat32(296, 4, true); dv.setFloat32(300, 6, true);
+dv.setFloat32(304, 4.0, true);
+dv.setUint32(308, 6, true); dv.setUint32(312, 7, true);
 
 const w = decodeRenderWorld(dv, readStr);
 if (!w || w.props.length !== 1 || w.lights.length !== 1) throw new Error("bad counts");
 if (w.cam.fov !== 70 || w.sun.shadows !== 1 || w.env.tonemap !== 1) throw new Error("bad header");
 const p = w.props[0];
 if (p.meshKind !== 5 || p.doubleSided !== 1 || p.pattern !== 4 || p.blend !== 1 || p.texture !== 7 || p.roughnessMap !== 8 || p.metalnessMap !== 9 || p.normalMap !== 10 || p.emissiveMap !== 11 || p.uvScale[0] !== 3.5 || p.uvScale[1] !== 2.0 || p.color !== "#22d3ee") throw new Error("bad prop: " + JSON.stringify(p));
+if (p.alphaMode !== 3 || p.detailNormalMap !== 12 || p.detailRoughnessMap !== 13 || p.detailScale !== 12 || p.heightMap !== 14 || p.parallaxDepth !== 0.5) throw new Error("bad material extensions: " + JSON.stringify(p));
 if (w.lights[0].color !== "#f472b6" || w.lights[0].intensity !== 4.0) throw new Error("bad light");
 `
 	tmpJS := filepath.Join(t.TempDir(), "world_check.js")

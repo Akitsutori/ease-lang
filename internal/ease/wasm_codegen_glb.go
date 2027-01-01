@@ -1,5 +1,8 @@
 package ease
 
+// Fixed part of a packed Prop3D; wasm_run_jit.go and ease_host.js read the same layout.
+const glbPropRecordBytes = 188
+
 func (wc *wasmCompiler) emitGlbExportHelpers() {
 	grpLay := wc.records["screen.Group3D"]
 	propLay := wc.records["screen.Prop3D"]
@@ -45,7 +48,7 @@ func (wc *wasmCompiler) emitMeasureGlbPropsBody(propLay, meshLay, ringLay *wasmR
 	c.brIf()
 
 	c.localGet(7)
-	c.i32Const(168)
+	c.i32Const(glbPropRecordBytes)
 	c.op(opI32Add)
 	c.localSet(7)
 
@@ -218,6 +221,7 @@ func (wc *wasmCompiler) emitMeasureGlbGroupsBody(grpLay *wasmRecordLayout) {
 type glbPropPackLocals struct {
 	pos, item, matPtr, meshPtr, profList, profLen, j, profData, pt2Ptr uint32
 	propLay, matLay, meshLay, pt2Lay, ringLay, defLay                  *wasmRecordLayout
+	wc                                                                 *wasmCompiler
 }
 
 func emitPackPoint2DList(c *wasmCodeBuf, posL, listL, lenL, jL, dataL, pt2PtrL uint32, pt2Lay *wasmRecordLayout) {
@@ -432,7 +436,47 @@ func emitPackGlbPropExtra(c *wasmCodeBuf, p glbPropPackLocals) {
 		}
 	}
 
-	emitAdvancePos(c, posL, 168)
+	// alpha_mode (u8) @3
+	c.localGet(posL)
+	if f, ok := matLay.byName["alpha_mode"]; ok {
+		for i, name := range []string{"opaque", "mask", "blend"} {
+			c.localGet(matPtrL)
+			c.memOp(opI64Load, 3, f.offset)
+			c.i64Const(int64(p.wc.mod.internString(name)))
+			c.call(p.wc.rt.fnStrEq)
+			c.ifOp(wasmI32)
+			c.i32Const(int32(i + 1))
+			c.op(opElse)
+		}
+		c.i32Const(0)
+		for range 3 {
+			c.op(opEnd)
+		}
+	} else {
+		c.i32Const(0)
+	}
+	c.memOp(opI32Store8, 0, 3)
+
+	// detail_normal_map @168, detail_roughness_map @172, height_map @180 (i32)
+	for _, tf := range []struct {
+		name string
+		off  uint32
+	}{{"detail_normal_map", 168}, {"detail_roughness_map", 172}, {"height_map", 180}} {
+		c.localGet(posL)
+		if f, ok := matLay.byName[tf.name]; ok {
+			c.localGet(matPtrL)
+			c.memOp(opF64Load, 3, f.offset)
+			c.op(opI32TruncF64S)
+		} else {
+			c.i32Const(0)
+		}
+		c.memOp(opI32Store, 2, tf.off)
+	}
+	// detail_scale @176, parallax_depth @184 (f32)
+	emitStoreRecF64AsF32(c, posL, 176, matPtrL, matLay.byName["detail_scale"].offset)
+	emitStoreRecF64AsF32(c, posL, 184, matPtrL, matLay.byName["parallax_depth"].offset)
+
+	emitAdvancePos(c, posL, glbPropRecordBytes)
 
 	emitPackPoint2DList(c, posL, profListL, profLenL, jL, profDataL, pt2PtrL, pt2Lay)
 
@@ -616,7 +660,7 @@ func (wc *wasmCompiler) emitGlbPropsBody(propLay, meshLay, matLay, ptLay, pt2Lay
 	c.memOp(opI32Store, 2, 88)
 
 	emitPackGlbPropExtra(&c, glbPropPackLocals{
-		pos: 6, item: 5, matPtr: 7, meshPtr: 8, profList: 9, profLen: 10, j: 12, profData: 13, pt2Ptr: 14,
+		wc: wc, pos: 6, item: 5, matPtr: 7, meshPtr: 8, profList: 9, profLen: 10, j: 12, profData: 13, pt2Ptr: 14,
 		propLay: propLay, matLay: matLay, meshLay: meshLay, pt2Lay: pt2Lay, ringLay: ringLay, defLay: wc.records["screen.Deform3D"],
 	})
 

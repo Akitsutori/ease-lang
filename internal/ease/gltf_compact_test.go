@@ -234,8 +234,8 @@ end
 
 main
 `
-	if _, err := EvalProgramWithOptions(src, model, EvalOptions{Out: &bytes.Buffer{}, Headless: true, Policy: CapabilityPolicy{AllowAllWrite: true}}); err != nil {
-		t.Fatalf("eval: %v", err)
+	if _, evalErr := EvalProgramWithOptions(src, model, EvalOptions{Out: &bytes.Buffer{}, Headless: true, Policy: CapabilityPolicy{AllowAllWrite: true}}); evalErr != nil {
+		t.Fatalf("eval: %v", evalErr)
 	}
 	raw, err := os.ReadFile(out)
 	if err != nil {
@@ -251,10 +251,7 @@ main
 		pos := d.read(t, prim.Attributes["POSITION"])
 		normals := d.read(t, prim.Attributes["NORMAL"])
 		indices := d.read(t, prim.Indices)
-		decal := strings.HasPrefix(mesh.Name, "band_") || strings.HasPrefix(mesh.Name, "blotch_")
-		if !decal {
-			triangles += len(indices) / 3
-		}
+		triangles += len(indices) / 3
 		for _, i := range indices {
 			if int(i[0]) >= len(pos) {
 				t.Fatalf("%s: index %v out of range", mesh.Name, i[0])
@@ -279,7 +276,7 @@ main
 			}
 		}
 		colorAccessor, hasColor := prim.Attributes["COLOR_0"]
-		if hasColor == decal {
+		if !hasColor {
 			t.Fatalf("%s: vertex AO present = %v", mesh.Name, hasColor)
 		}
 		var colors [][]float64
@@ -309,20 +306,23 @@ main
 			}
 		}
 	}
-	for _, want := range []string{"drum_body", "drum_lid", "bung_neck", "bung_ring", "bung_hole", "band_top", "blotch_1"} {
-		if !slices.Contains(names, want) {
-			t.Fatalf("missing part %s in %v", want, names)
+	want := []string{"drum_body", "drum_lid", "bung_neck", "bung_hole"}
+	if !slices.Equal(names, append(slices.Clone(want), want...)) {
+		t.Fatalf("meshes = %v, want base geometry only: %v per drum", names, want)
+	}
+	if triangles >= 2*6500 {
+		t.Fatalf("triangles = %d for two drums, budget is below 6500 each", triangles)
+	}
+	for _, m := range d.doc.Materials {
+		if m.AlphaMode != "" {
+			t.Fatalf("material %q is %s, want opaque only", m.Name, m.AlphaMode)
 		}
 	}
-	if triangles != 2*7040 {
-		t.Fatalf("triangles = %d, want %d", triangles, 2*7040)
-	}
-	// Two tiled PBR sets, the bung set and the decals (blotches carry relief); lids reuse the wall images.
-	if len(d.doc.Images) != 14 {
-		t.Fatalf("images = %d, want 14", len(d.doc.Images))
+	// Per drum a wall and a lid set, plus one shared bung set.
+	if len(d.doc.Images) != 15 {
+		t.Fatalf("images = %d, want 15", len(d.doc.Images))
 	}
 }
-
 func TestGLBExportUsesCompactEncodings(t *testing.T) {
 	lathe := func(points, segments int) desktop.Prop3D {
 		p := desktop.Prop3D{Scale: desktop.Vec3{X: 1, Y: 1, Z: 1}, MeshKind: desktop.WorldPrimLathe, MeshSegments: segments}
