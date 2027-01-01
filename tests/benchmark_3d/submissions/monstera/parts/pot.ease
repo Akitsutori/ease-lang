@@ -1,11 +1,11 @@
 import screen
 
-# Glazed ceramic mid-century pot resting on the stand cradle (base at y = PotBaseY).
-def PotBaseY = 0.254
+# Rounded terracotta/ochre ceramic pot resting directly on the floor (y = 0).
+def PotBaseY = 0.0
 def PotH     = 0.32
-def PotRBot  = 0.145
-def PotRTop  = 0.165
-def SoilY    = 0.535
+def PotRBot  = 0.132
+def PotRTop  = 0.168
+def SoilY    = 0.281
 
 to p2 x y returns screen.Point2D
     -> screen.Point2D with x = x, y = y
@@ -16,8 +16,8 @@ to p3 x y z returns screen.Point3D
 end
 
 to build_pot ceramic_mat soil_mat returns screen.Group3D
-    # Outer wall curving gently inward near base, thick rounded lip, recessed inner wall.
-    prof = sequence (p2 0.0 0.0), (p2 (PotRBot - 0.015) 0.0), (p2 PotRBot 0.012), (p2 (PotRBot + 0.012) 0.065), (p2 (PotRTop - 0.002) 0.20), (p2 PotRTop (PotH - 0.018)), (p2 (PotRTop - 0.004) PotH), (p2 (PotRTop - 0.020) PotH), (p2 (PotRTop - 0.024) (PotH - 0.018)), (p2 (PotRTop - 0.026) 0.26), (p2 0.0 0.26)
+    # Rounded ochre ceramic profile tapering gently to a flat seated base at y = 0.
+    prof = sequence (p2 0.0 0.0), (p2 (PotRBot - 0.016) 0.0), (p2 PotRBot 0.014), (p2 (PotRBot + 0.032) 0.085), (p2 (PotRTop + 0.008) 0.185), (p2 PotRTop (PotH - 0.018)), (p2 (PotRTop - 0.004) PotH), (p2 (PotRTop - 0.020) PotH), (p2 (PotRTop - 0.024) (PotH - 0.018)), (p2 (PotRTop - 0.026) 0.26), (p2 0.0 0.26)
     pot_mesh = screen:lathe prof 32
     pot_prop = screen.Prop3D with name = "pot_ceramic", mesh = pot_mesh, position = (p3 0.0 PotBaseY 0.0), material = ceramic_mat
     soil_mesh = screen:cylinder (PotRTop - 0.023) 0.024
@@ -25,10 +25,11 @@ to build_pot ceramic_mat soil_mat returns screen.Group3D
     -> screen.Group3D with name = "pot", props = (sequence pot_prop, soil_prop)
 end
 
-test "pot sits on stand cradle and soil fits inside rim"
+test "pot rests on floor y=0 and soil fits inside rim"
     c = screen.Material3D with name = "c"
     s = screen.Material3D with name = "s"
     g = build_pot c s
     expect size g.props is 2
+    expect PotBaseY is 0.0
     expect SoilY < PotBaseY + PotH
 end

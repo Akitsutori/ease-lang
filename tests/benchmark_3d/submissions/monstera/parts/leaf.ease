@@ -3,31 +3,27 @@ import screen
 import pbr
 
 # Parametric doubly-curved Monstera deliciosa leaf (`screen:surface`) with
-# seed-varied organic silhouette, curved finger splits, oval fenestrations,
-# gravity-drooping margins (+Z local tilts DOWN in world space after pitch),
-# and layered botanical PBR with visible margin yellowing.
+# 4-layer procedural wilting formula (`wilting` in 0.0 lush .. 1.0 dried):
+#   1. Heart-shaped SDF silhouette + curved vein splits + oval holes (RGBA alpha cutout)
+#   2. Midrib (u=0.5) + curved parabolic/sine lateral veins
+#   3. Edge-distance dryness mask + math:fbm -> 3 zones (olive green / ochre / crisp brown + dark rim line)
+#   4. Dual roughness (waxy 0.35..0.46 interior vs papery 0.88..0.95 dried margins) + crinkle normal relief
 
 def LeafAttachV = 0.24
 def LeafBaseH   = 0.38
 
 # Evaluates one organic draped 3D vertex on the leaf surface grid.
-# Note: in world placement (`pitch > 0`), local +Z tilts DOWN (-Y world).
-# Therefore positive Z = gravity droop downward; negative Z = arch upward.
+# Positive local Z tilts DOWN (-Y world) after positive pitch rotation.
 to leaf_surface_pt u v w h s seed hole_pairs returns screen.Point3D
     sx = (u - 0.5) * 2.0
     ax = abs sx
     x = sx * (w * 0.5)
     y = v * h - 0.06 * s * (v * v * v)
-    # 1) Rise slightly from stem, then droop downward strongly toward tip (+Z).
     mid_droop = (0.0 - 0.045) * s * (math:sin (v * math.pi * 0.85)) + (0.18 + 0.06 * (0.5 + 0.5 * (math:sin (seed * 2.1)))) * s * (v * v)
-    # 2) Both outer side margins fall downward sharply under gravity (+Z).
     side_fall = (0.11 + 0.05 * (0.5 + 0.5 * (math:cos (seed * 1.7)))) * s * (math:pow ax 1.6) * (0.35 + 0.65 * v)
-    # 3) Multi-point asymmetric margin ripples & organic lobes.
     ripple = (0.022 + 0.010 * (hole_pairs / 3.0)) * s * (ax * ax) * (math:sin (v * math.tau * 2.2 + sx * 1.6 + seed * 3.1))
-    # 4) Subtle organic fbm crumple (zero flat planes).
     crumple = ((math:fbm (u * 2.5 + seed * 1.7) (v * 2.5 + seed * 0.9) 2 3 3) - 0.5) * 0.036 * s * ax
     z = mid_droop + side_fall + ripple + crumple
-    # Gentle torsional twist along length.
     ang = 0.24 * (math:sin (seed * 3.7)) * v
     ca = math:cos ang
     sa = math:sin ang
@@ -47,16 +43,17 @@ to build_leaf_mesh scale_f seed hole_pairs returns screen.Mesh3D
     -> screen.Mesh3D with kind = "surface", size = (screen.Point3D with x = d.x, y = d.y, z = 0), holes = m.holes
 end
 
-# Smooth multi-layer Monstera leaf alpha-cutout PBR texel.
-to leaf_tex_sample u v seed yellowing uv_ox uv_oy returns screen.PBRSample
+# 4-layer procedural Monstera leaf texel driven by `wilting` in [0.0..1.0].
+to leaf_tex_sample u v seed wilting uv_ox uv_oy returns screen.PBRSample
     uu = u + uv_ox
     vv = v + uv_oy
+    wilt = math:saturate wilting
     border = (math:smoothstep 0.02 0.06 u) * (math:smoothstep 0.98 0.94 u) * (math:smoothstep 0.02 0.06 v) * (math:smoothstep 0.98 0.94 v)
 
     x = (u - 0.5) * 2.0
     ax = abs x
 
-    # Seed-varied plump heart silhouette (lobe width + tip roundness).
+    # Layer 1: Heart-shaped SDF silhouette + curved vein splits + oval fenestrations.
     lobe_w = 0.58 + 0.10 * (math:sin (seed * 2.7))
     lx = (ax - 0.27) / lobe_w
     ly = (v - 0.44) / 0.42
@@ -68,7 +65,6 @@ to leaf_tex_sample u v seed yellowing uv_ox uv_oy returns screen.PBRSample
     notch_d = math:sqrt ((ax / 0.14) * (ax / 0.14) + ((v - 0.02) / 0.22) * ((v - 0.02) / 0.22))
     leaf_mask = (1.0 - (math:smoothstep 0.94 1.00 body_d)) * (math:smoothstep 0.70 0.88 notch_d)
 
-    # Seed-varied curved finger splits (4.2..6.0 frequency).
     split_freq = 4.2 + 1.8 * (0.5 + 0.5 * (math:sin (seed * 5.1)))
     phase_shift = 0.35 * (math:sin (seed * 2.9))
     s_coord = v * split_freq - (ax * ax) * 1.15 - ax * 0.55 + phase_shift
@@ -79,7 +75,6 @@ to leaf_tex_sample u v seed yellowing uv_ox uv_oy returns screen.PBRSample
     in_split_band = (math:smoothstep 0.20 0.30 v) * (1.0 - (math:smoothstep 0.78 0.88 v))
     split_cut = (1.0 - (math:smoothstep 0.80 1.08 split_sdf)) * in_split_band
 
-    # Seed-varied inner oval fenestrations.
     h_coord = s_coord + 0.5
     hd_y = abs ((math:fract h_coord) - 0.5)
     hd_x = abs (ax - 0.23 - 0.03 * (math:sin (seed * 4.1 + v * 5.0)))
@@ -90,57 +85,92 @@ to leaf_tex_sample u v seed yellowing uv_ox uv_oy returns screen.PBRSample
     solid = border * leaf_mask * (1.0 - split_cut) * (1.0 - inner_cut)
     alpha = math:clamp (round (solid * 255.0)) 0 255
 
-    # Layered botanical color: deep chlorophyll -> veins -> visible margin yellowing -> dry tips.
-    midrib = math:smoothstep 0.042 0.0 ax
-    vein = math:smoothstep 0.78 0.96 (0.5 + 0.5 * (math:sin (s_coord * math.tau)))
-    mottle = math:fbm (uu * 6.0 + seed * 1.3) (vv * 6.0 + seed * 2.7) 4 6 6
-    micro = math:fbm (uu * 24.0 + 3.1) (vv * 24.0 + 5.9) 3 24 24
+    # Layer 2: Central midrib (u = 0.5) + curved parabolic/sine lateral veins.
+    midrib = math:smoothstep 0.045 0.0 ax
+    vein = math:smoothstep 0.76 0.97 (0.5 + 0.5 * (math:sin (s_coord * math.tau)))
+    vein_mask = max midrib (vein * 0.75)
 
-    near_margin = math:smoothstep 0.42 0.88 body_d
-    yel = math:saturate (yellowing * (0.18 + 0.95 * near_margin) * (0.65 + 0.45 * mottle))
-    dry_tip = math:saturate ((yellowing - 0.25) * (math:smoothstep 0.76 0.94 v) * (0.6 + 0.4 * mottle))
+    # Layer 3: Outside-in dryness mask using distance to outer leaf edge + fbm noise.
+    edge_dist = math:saturate (1.0 - body_d)
+    tip_bias = (math:smoothstep 0.65 0.98 v) * 0.22
+    dry_noise = math:fbm (uu * 6.0 + seed * 1.3) (vv * 6.0 + seed * 2.7) 4 6 6
+    cell_noise = math:fbm (uu * 24.0 + 3.1) (vv * 24.0 + 5.9) 3 24 24
+    crinkle_n = math:fbm (uu * 34.0 + seed * 0.7) (vv * 34.0 + seed * 1.9) 3 34 34
 
-    shade = 0.72 + mottle * 0.28 + (micro - 0.5) * 0.08
-    r = math:lerp (24.0 * shade) (198.0 * shade) yel
-    g = math:lerp (64.0 * shade) (176.0 * shade) yel
-    b = math:lerp (22.0 * shade) (42.0 * shade) yel
-    r = math:lerp r 116.0 dry_tip
-    g = math:lerp g 78.0 dry_tip
-    b = math:lerp b 30.0 dry_tip
+    dryness = ((1.0 - edge_dist) + tip_bias + (dry_noise - 0.35) * 0.38) * (0.20 + wilt * 1.15)
+    # Zone transitions: olive interior (< 0.40) -> ochre yellow (0.40..0.75) -> crisp brown (> 0.75)
+    to_ochre = math:smoothstep 0.34 0.54 dryness
+    to_brown = math:smoothstep 0.70 0.80 dryness
+    # Thin dark necrotic border line right along the green/yellow -> brown transition.
+    rim_line = (math:smoothstep 0.66 0.74 dryness) * (1.0 - (math:smoothstep 0.74 0.83 dryness))
 
-    vr = math:lerp r 62.0 (midrib * 0.55 + vein * 0.16)
-    vg = math:lerp g 104.0 (midrib * 0.55 + vein * 0.16)
-    vb = math:lerp b 40.0 (midrib * 0.55 + vein * 0.16)
+    shade = 0.78 + cell_noise * 0.26
+    # Zone 1: Pale matte olive green (healthy deep green when wilt is low).
+    g_r = (math:lerp 38.0 86.0 wilt) * shade
+    g_g = (math:lerp 82.0 102.0 wilt) * shade
+    g_b = (math:lerp 32.0 46.0 wilt) * shade
+    # Zone 2: Yellow-ochre chlorophyll breakdown.
+    o_r = 166.0 * shade
+    o_g = 144.0 * shade
+    o_b = 62.0 * shade
+    # Zone 3: Crisp dried dark brown with fine papery mottling.
+    b_shade = 0.70 + crinkle_n * 0.45
+    b_r = 104.0 * b_shade
+    b_g = 68.0 * b_shade
+    b_b = 44.0 * b_shade
 
-    h = 0.48 + midrib * 0.24 + vein * 0.12 + (micro - 0.5) * 0.10
-    rough = math:lerp 0.58 0.82 (math:saturate ((1.0 - mottle) * 0.50 + vein * 0.25 + dry_tip * 0.25))
+    r = math:lerp g_r o_r to_ochre
+    g = math:lerp g_g o_g to_ochre
+    b = math:lerp g_b o_b to_ochre
+    r = math:lerp r b_r to_brown
+    g = math:lerp g b_g to_brown
+    b = math:lerp b b_b to_brown
+    # Dark separator line between living yellow tissue and dried brown margin.
+    r = math:lerp r 46.0 (rim_line * 0.72)
+    g = math:lerp g 32.0 (rim_line * 0.72)
+    b = math:lerp b 22.0 (rim_line * 0.72)
+    # Brighter veins on living tissue, subtle muted veins on dried brown.
+    v_str = (1.0 - to_brown * 0.65) * 0.50
+    vr = math:lerp r (math:lerp 112.0 156.0 to_ochre) (vein_mask * v_str)
+    vg = math:lerp g (math:lerp 134.0 144.0 to_ochre) (vein_mask * v_str)
+    vb = math:lerp b (math:lerp 66.0 82.0 to_ochre) (vein_mask * v_str)
+
+    # Layer 4: Dual roughness (waxy 0.36..0.46 alive vs papery 0.88..0.95 dried) + crinkle normal relief.
+    rough_alive = math:lerp 0.36 0.46 (cell_noise * 0.6 + vein_mask * 0.4)
+    rough_dead  = math:lerp 0.88 0.95 crinkle_n
+    rough = math:lerp rough_alive rough_dead to_brown
+    h_alive = 0.48 + midrib * 0.28 + vein * 0.14 + (cell_noise - 0.5) * 0.08
+    h_dead  = 0.38 + (crinkle_n - 0.5) * 0.42 + midrib * 0.16
+    h = math:lerp h_alive h_dead to_brown
+
     col = screen.Color with r = (math:clamp (round vr) 0 255), g = (math:clamp (round vg) 0 255), b = (math:clamp (round vb) 0 255), a = alpha
     -> screen.PBRSample with color = col, height = (math:saturate h), roughness = (math:saturate rough), metalness = 0.0
 end
 
 # Per-leaf alpha-cutout PBR material (auto alphaMode=MASK, doubleSided=true).
-to build_leaf_mat win name sz seed yellowing uv_ox uv_oy returns screen.Material3D
-    samples = swarm over (grid sz sz of screen.PBRSample) -> leaf_tex_sample ((it.x - 1) / sz) ((it.y - 1) / sz) seed yellowing uv_ox uv_oy
+to build_leaf_mat win name sz seed wilting uv_ox uv_oy returns screen.Material3D
+    samples = swarm over (grid sz sz of screen.PBRSample) -> leaf_tex_sample ((it.x - 1) / sz) ((it.y - 1) / sz) seed wilting uv_ox uv_oy
     base = screen:bakePbr win name samples 3.8
     -> screen.Material3D with name = name, color = "#ffffff", texture = base.texture, roughness_map = base.roughness_map, metalness_map = base.metalness_map, normal_map = base.normal_map, sided = "double"
 end
 
-test "monstera leaf construction rules: droop sign, solid anchor, margin yellowing"
+test "monstera leaf wilting zones, dual roughness, droop sign, and solid anchor"
     m_small = build_leaf_mesh 0.8 1.0 1
     m_full  = build_leaf_mesh 1.1 4.2 3
     expect m_small.kind is "surface"
     expect m_full.size.x > m_small.size.x
-    # Local +Z droops downward after positive pitch: both tip and margins have +Z > mid.
     p_mid  = leaf_surface_pt 0.5 0.45 0.38 0.38 1.0 1.0 3
     p_tip  = leaf_surface_pt 0.5 1.00 0.38 0.38 1.0 1.0 3
     p_edge = leaf_surface_pt 0.0 0.55 0.38 0.38 1.0 1.0 3
     expect p_tip.z > p_mid.z + 0.08
     expect p_edge.z > p_mid.z + 0.05
     # Anchor point at LeafAttachV must be opaque (alpha == 255).
-    s_att = leaf_tex_sample 0.50 LeafAttachV 1.0 0.0 0.0 0.0
+    s_att = leaf_tex_sample 0.50 LeafAttachV 1.0 0.5 0.0 0.0
     expect s_att.color.a is 255
-    # Aged leaf margin must be visibly yellower (higher R) than center.
-    s_ctr = leaf_tex_sample 0.60 0.50 1.0 0.72 0.0 0.0
-    s_mrg = leaf_tex_sample 0.90 0.50 1.0 0.72 0.0 0.0
-    expect s_mrg.color.r > s_ctr.color.r + 25
+    # Interior living leaf tissue is waxy (rough <= 0.52); dried brown margin is papery (rough >= 0.82).
+    s_alive = leaf_tex_sample 0.60 0.48 1.0 0.72 0.0 0.0
+    s_dried = leaf_tex_sample 0.91 0.52 1.0 0.95 0.0 0.0
+    expect s_alive.roughness <= 0.52
+    expect s_dried.roughness >= 0.82
+    expect s_dried.color.r > s_dried.color.g
 end

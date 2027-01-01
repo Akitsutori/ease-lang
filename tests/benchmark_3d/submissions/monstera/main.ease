@@ -4,7 +4,6 @@ import pbr
 import system
 import testing
 import text
-import "./parts/stand.ease" as stand
 import "./parts/pot.ease" as pot
 import "./parts/leaf.ease" as leaf
 
@@ -32,17 +31,18 @@ to rot_euler p r returns screen.Point3D
     -> p3 (bx * cy + bz * sy) by (0.0 - bx * sy + bz * cy)
 end
 
-# Cream/off-white glazed stoneware ceramic with delicate speckle micro-texture.
+# Warm matte-satin ochre/terracotta ceramic pot with subtle mineral speckle & throwing rings.
 to ceramic_sample u v returns screen.PBRSample
     speck = math:fbm (u * 38.0 + 2.1) (v * 38.0 + 5.3) 3 38 38
-    mottle = math:fbm (u * 8.0 + 0.4) (v * 8.0 + 1.9) 3 8 8
-    dot = math:clamp ((speck - 0.68) * 14.0) 0.0 1.0
-    base = 228.0 + (mottle - 0.5) * 14.0
-    r = math:lerp base 140.0 (dot * 0.45)
-    g = math:lerp (base - 4.0) 128.0 (dot * 0.45)
-    b = math:lerp (base - 12.0) 114.0 (dot * 0.45)
-    h = 0.5 + (mottle - 0.5) * 0.25 + dot * 0.15
-    rough = math:lerp 0.22 0.44 dot
+    mottle = math:fbm (u * 7.0 + 0.4) (v * 7.0 + 1.9) 3 7 7
+    throw = 0.5 + 0.5 * (math:sin (v * math.tau * 18.0))
+    dot = math:clamp ((speck - 0.70) * 12.0) 0.0 1.0
+    vm = 0.88 + mottle * 0.20 + (throw - 0.5) * 0.05
+    r = math:lerp (192.0 * vm) 124.0 (dot * 0.35)
+    g = math:lerp (122.0 * vm) 76.0 (dot * 0.35)
+    b = math:lerp (82.0 * vm) 52.0 (dot * 0.35)
+    h = 0.50 + (mottle - 0.5) * 0.22 + (throw - 0.5) * 0.14 + dot * 0.12
+    rough = math:lerp 0.58 0.80 (mottle * 0.6 + dot * 0.4)
     -> screen.PBRSample with color = (pbr:rgb r g b), height = (math:saturate h), roughness = (math:saturate rough), metalness = 0.0
 end
 
@@ -61,7 +61,7 @@ to build_stem_and_leaf idx yaw_deg lean height_m leaf_sc seed hole_pairs stem_ma
     yaw = yaw_deg * math.pi / 180.0
     ca = math:cos yaw
     sa = math:sin yaw
-    base_y = 0.525
+    base_y = pot.SoilY - 0.010
     r0 = 0.022 + 0.016 * (math:sin (idx * 2.3) * 0.5 + 0.5)
     p0 = p3 (ca * r0) base_y (sa * r0)
     p1 = p3 (ca * (r0 + lean * 0.30)) (base_y + height_m * 0.50) (sa * (r0 + lean * 0.30))
@@ -79,27 +79,27 @@ to build_stem_and_leaf idx yaw_deg lean height_m leaf_sc seed hole_pairs stem_ma
     -> sequence stem_prop, leaf_prop
 end
 
-to build_foliage stem_mat leaf_young leaf_mid leaf_aged returns screen.Group3D
+to build_foliage stem_mat m1 m2 m3 m4 m5 returns screen.Group3D
     props = sequence of screen.Prop3D
-    # Inner upright hero leaves (deep green, larger, cascading slightly at tips)
-    s1 = build_stem_and_leaf 1 12 0.16 0.60 1.08 1.1 3 stem_mat leaf_young
-    s2 = build_stem_and_leaf 2 135 0.20 0.58 1.04 2.4 3 stem_mat leaf_mid
-    s3 = build_stem_and_leaf 3 250 0.18 0.64 1.15 3.7 3 stem_mat leaf_young
-    # Mid outward-arching leaves (rich organic canopy)
-    s4 = build_stem_and_leaf 4 62 0.30 0.46 1.00 4.9 3 stem_mat leaf_mid
-    s5 = build_stem_and_leaf 5 188 0.33 0.44 1.02 5.3 2 stem_mat leaf_mid
-    s6 = build_stem_and_leaf 6 306 0.29 0.48 0.96 6.8 3 stem_mat leaf_young
-    # Lower cascading older leaves (visible margin yellowing, steeper downward droop)
-    s7 = build_stem_and_leaf 7 34 0.39 0.28 0.90 7.2 2 stem_mat leaf_aged
-    s8 = build_stem_and_leaf 8 108 0.37 0.32 0.92 8.6 2 stem_mat leaf_mid
-    s9 = build_stem_and_leaf 9 222 0.41 0.26 0.86 9.1 1 stem_mat leaf_aged
-    s10 = build_stem_and_leaf 10 286 0.36 0.32 0.94 10.4 2 stem_mat leaf_aged
-    # Inner small/mid filler leaves closing the center gap around the pot rim
-    s11 = build_stem_and_leaf 11 162 0.19 0.34 0.72 11.9 1 stem_mat leaf_young
-    s12 = build_stem_and_leaf 12 24 0.22 0.26 0.66 12.6 1 stem_mat leaf_mid
-    s13 = build_stem_and_leaf 13 204 0.18 0.24 0.68 13.4 1 stem_mat leaf_young
-    s14 = build_stem_and_leaf 14 334 0.24 0.30 0.74 14.8 2 stem_mat leaf_aged
-    s15 = build_stem_and_leaf 15 88 0.16 0.36 0.76 15.2 2 stem_mat leaf_young
+    # Inner upright hero leaves (fresh / lightly aged)
+    s1 = build_stem_and_leaf 1 12 0.16 0.60 1.08 1.1 3 stem_mat m1
+    s2 = build_stem_and_leaf 2 135 0.20 0.58 1.04 2.4 3 stem_mat m2
+    s3 = build_stem_and_leaf 3 250 0.18 0.64 1.15 3.7 3 stem_mat m1
+    # Mid outward-arching leaves (olive -> yellow-ochre)
+    s4 = build_stem_and_leaf 4 62 0.30 0.46 1.00 4.9 3 stem_mat m3
+    s5 = build_stem_and_leaf 5 188 0.33 0.44 1.02 5.3 2 stem_mat m2
+    s6 = build_stem_and_leaf 6 306 0.29 0.48 0.96 6.8 3 stem_mat m3
+    # Lower cascading older leaves (pronounced yellowing & crisp brown dried margins)
+    s7 = build_stem_and_leaf 7 34 0.39 0.28 0.90 7.2 2 stem_mat m4
+    s8 = build_stem_and_leaf 8 108 0.37 0.32 0.92 8.6 2 stem_mat m3
+    s9 = build_stem_and_leaf 9 222 0.41 0.26 0.86 9.1 1 stem_mat m5
+    s10 = build_stem_and_leaf 10 286 0.36 0.32 0.94 10.4 2 stem_mat m4
+    # Inner small/mid filler leaves spanning all 5 aging stages
+    s11 = build_stem_and_leaf 11 162 0.19 0.34 0.72 11.9 1 stem_mat m2
+    s12 = build_stem_and_leaf 12 24 0.22 0.26 0.66 12.6 1 stem_mat m4
+    s13 = build_stem_and_leaf 13 204 0.18 0.24 0.68 13.4 1 stem_mat m1
+    s14 = build_stem_and_leaf 14 334 0.24 0.30 0.74 14.8 2 stem_mat m5
+    s15 = build_stem_and_leaf 15 88 0.16 0.36 0.76 15.2 2 stem_mat m2
     all_sets = sequence s1, s2, s3, s4, s5, s6, s7, s8, s9, s10, s11, s12, s13, s14, s15
     loop over all_sets
         loop over it
@@ -110,24 +110,25 @@ to build_foliage stem_mat leaf_young leaf_mid leaf_aged returns screen.Group3D
 end
 
 to build_monstera_world win returns screen.World3D
-    walnut_mat = pbr:wood win "WalnutStand" 128 112 72 46 0.55
     soil_mat   = pbr:concrete win "PottingSoil" 96 58 0.85
     cer_s      = swarm over (grid 128 128 of screen.PBRSample) -> ceramic_sample ((it.x - 1) / 128) ((it.y - 1) / 128)
-    cer_mat    = screen:bakePbr win "CreamCeramic" cer_s 3.5
+    cer_mat    = screen:bakePbr win "OchreCeramic" cer_s 3.2
 
-    leaf_young = leaf:build_leaf_mat win "MonsteraYoung" 128 1.0 0.05 0.0 0.0
-    leaf_mid   = leaf:build_leaf_mat win "MonsteraMid"   128 3.7 0.22 0.31 0.19
-    leaf_aged  = leaf:build_leaf_mat win "MonsteraAged"  128 7.4 0.72 0.57 0.43
-    stem_mat   = screen.Material3D with name = "MonsteraStem", color = "#2f5a29", roughness = 0.52, metalness = 0.0
+    # 5 procedural aging stages from single `wilting` parameter
+    m1 = leaf:build_leaf_mat win "MonsteraStage1" 128 1.0 0.74 0.00 0.00
+    m2 = leaf:build_leaf_mat win "MonsteraStage2" 128 2.6 0.65 0.17 0.11
+    m3 = leaf:build_leaf_mat win "MonsteraStage3" 128 4.3 0.50 0.33 0.27
+    m4 = leaf:build_leaf_mat win "MonsteraStage4" 128 6.8 0.72 0.51 0.39
+    m5 = leaf:build_leaf_mat win "MonsteraStage5" 128 9.1 0.92 0.73 0.61
+    stem_mat = screen.Material3D with name = "MonsteraStem", color = "#2f5a29", roughness = 0.52, metalness = 0.0
 
-    stand_grp   = stand:build_stand walnut_mat
     pot_grp     = pot:build_pot cer_mat soil_mat
-    foliage_grp = build_foliage stem_mat leaf_young leaf_mid leaf_aged
+    foliage_grp = build_foliage stem_mat m1 m2 m3 m4 m5
 
-    cam = screen.Camera3D with position = (p3 0.0 0.78 2.15), yaw = 0.0, pitch = -0.06, fov = 42
-    env = screen.Environment3D with sky = "#c4cbd4", horizon = "#dfe3e8", ambient = 0.44, fog = 0.0, bloom = 0.2, exposure = 1.05
-    sun = screen.Sun3D with direction = (p3 -0.45 -0.78 -0.45), color = "#fff8eb", intensity = 1.65
-    -> screen.World3D with camera = cam, sun = sun, environment = env, groups = (sequence stand_grp, pot_grp, foliage_grp)
+    cam = screen.Camera3D with position = (p3 0.0 0.58 1.95), yaw = 0.0, pitch = -0.10, fov = 42
+    env = screen.Environment3D with sky = "#c8b8a4", horizon = "#dfd2c2", ambient = 0.44, fog = 0.0, bloom = 0.2, exposure = 1.05
+    sun = screen.Sun3D with direction = (p3 -0.45 -0.78 -0.45), color = "#fff6e5", intensity = 1.65
+    -> screen.World3D with camera = cam, sun = sun, environment = env, groups = (sequence pot_grp, foliage_grp)
 end
 
 to main
@@ -176,6 +177,6 @@ test "monstera construction rules: exact stem-leaf attachment, gravity droop, gl
     expect (get raw 3) is 84
     expect (get raw 4) is 70
     txt = text:recover raw "utf-8" "?"
-    expect contains txt "MonsteraYoung"
-    expect contains txt "MonsteraAged"
+    expect contains txt "MonsteraStage1"
+    expect contains txt "MonsteraStage5"
 end
