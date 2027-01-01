@@ -216,7 +216,7 @@ if (w.lights[0].color !== "#f472b6" || w.lights[0].intensity !== 4.0) throw new 
 	if err := os.WriteFile(tmpJS, []byte(script), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if out, err := exec.Command(nodePath, tmpJS, "wasm_assets.go").CombinedOutput(); err != nil {
+	if out, err := exec.Command(nodePath, tmpJS, filepath.Join("wasm_assets", "ease_host.js")).CombinedOutput(); err != nil {
 		t.Fatalf("node decodeRenderWorld check failed: %v\n%s", err, string(out))
 	}
 
@@ -234,7 +234,7 @@ if (res.poly.length !== 6 || res.tris.length !== 4) {
 	if err := os.WriteFile(triJS, []byte(triScript), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if out, err := exec.Command(nodePath, triJS, "wasm_assets.go").CombinedOutput(); err != nil {
+	if out, err := exec.Command(nodePath, triJS, filepath.Join("wasm_assets", "ease_host.js")).CombinedOutput(); err != nil {
 		t.Fatalf("node triangulate2DJS check failed: %v\n%s", err, string(out))
 	}
 }

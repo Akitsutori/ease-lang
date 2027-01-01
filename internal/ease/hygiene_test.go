@@ -10,7 +10,7 @@ import (
 func TestHygiene(t *testing.T) {
 	f64Files := []string{
 		filepath.Join("..", "..", "cmd", "ease-wasm-host", "main.go"),
-		filepath.Join("wasm_assets.go"),
+		filepath.Join("wasm_assets", "ease_host.js"),
 		filepath.Join("parity_fuzz_test.go"),
 	}
 	for _, path := range f64Files {
