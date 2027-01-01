@@ -1142,34 +1142,33 @@ func runRepl(in io.Reader, out, errOut io.Writer) int {
 			}
 			pending.Reset()
 
-			preBodyLen := 0
-			preChecksLen := 0
+			preProg := &ease.Program{}
 			if preamble != "" {
-				if preProg, preErr := ease.ParseProgramForRepl(preamble); preErr == nil {
-					preBodyLen = len(preProg.Body)
-					preChecksLen = len(preProg.Checks)
+				if p, preErr := ease.ParseProgramForRepl(preamble); preErr == nil {
+					preProg = p
 				}
 			}
+			newBody := parsed.Body[len(preProg.Body):]
+			preChecksLen := len(preProg.Checks)
 
-			if err := ev.RegisterDeclarations(parsed); err != nil {
+			// The preamble stands in for earlier values with empty stubs, so only
+			// this turn's statements may be evaluated.
+			turn := *parsed
+			turn.Body = newBody
+			if err := ev.RegisterDeclarations(&turn); err != nil {
 				fmt.Fprintln(errOut, err)
 				return
 			}
-			knownArities := make(map[string]int, len(parsed.Functions))
-			for _, fn := range parsed.Functions {
-				knownArities[fn.Name] = len(fn.Params)
-			}
-			chunkOnly, chunkErr := ease.ParseProgramWithAritiesForRepl(chunk, knownArities)
-			if chunkErr == nil && len(chunkOnly.Body) == 0 && len(chunkOnly.Checks) == 0 &&
-				(len(chunkOnly.Defs) > 0 || len(chunkOnly.Unions) > 0 || len(chunkOnly.Functions) > 0 || len(chunkOnly.Imports) > 0) {
+			addsDecls := len(parsed.Defs) > len(preProg.Defs) || len(parsed.Unions) > len(preProg.Unions) ||
+				len(parsed.Functions) > len(preProg.Functions) || len(parsed.Imports) > len(preProg.Imports)
+			if addsDecls && len(newBody) == 0 && len(parsed.Checks) == preChecksLen {
 				if declsSrc.Len() > 0 {
 					declsSrc.WriteByte('\n')
 				}
 				declsSrc.WriteString(chunk)
 			}
 
-			if len(parsed.Body) > preBodyLen {
-				newBody := parsed.Body[preBodyLen:]
+			if len(newBody) > 0 {
 				val, err := ev.ExecTopLevel(newBody)
 				if err != nil {
 					fmt.Fprintln(errOut, err)

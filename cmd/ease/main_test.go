@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -227,6 +228,48 @@ func TestReplParityAndTestBlocks(t *testing.T) {
 	}
 	if !strings.Contains(errStr, "Cannot check 'contains' for number in sequence of text") {
 		t.Fatalf("expected cross-line static TypeError for contains xs 32, got errOut:\n%s", errStr)
+	}
+}
+
+func TestReplKeepsDeclarationsAcrossTurns(t *testing.T) {
+	input := strings.Join([]string{
+		"to double x returns number -> x * 2",
+		"double 21",
+		"to quad x returns number -> double (double x)",
+		"quad 5",
+		"def Mode = \"on\" | \"off\"",
+		"to keep m returns Mode -> m",
+		"keep \"off\"",
+		"import math",
+		"to root n returns number -> math:sqrt n",
+		"root 81",
+		"def xs = sequence 5, 6, 7",
+		"1",
+		"xs",
+		"x = 10",
+		"to f returns number -> x",
+	}, "\n") + "\n"
+
+	var out, errOut bytes.Buffer
+	if code := runRepl(strings.NewReader(input), &out, &errOut); code != 0 {
+		t.Fatalf("runRepl returned %d, errOut=%s", code, errOut.String())
+	}
+
+	var got []string
+	_, session, _ := strings.Cut(out.String(), "\n")
+	for v := range strings.SplitSeq(session, "ease> ") {
+		if v = strings.TrimSpace(v); v != "" {
+			got = append(got, v)
+		}
+	}
+	want := []string{"42", "20", "off", "9", "[5, 6, 7]", "1", "[5, 6, 7]", "10"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("unexpected REPL values: got %q, want %q\nerrOut:\n%s", got, want, errOut.String())
+	}
+
+	errStr := errOut.String()
+	if !strings.Contains(errStr, `Cannot access top-level variable "x" inside 'to f'`) || strings.Count(errStr, "Error") != 1 {
+		t.Fatalf("expected only the isolation error for 'to f', got errOut:\n%s", errStr)
 	}
 }
 
