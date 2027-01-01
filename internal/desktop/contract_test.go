@@ -59,7 +59,7 @@ func TestPreviewCommonBoundsAndSheetComposition(t *testing.T) {
 		1: {Width: 2, Height: 2, RGBA: make([]byte, 16)},
 	}
 	world := &World3D{Props: props}
-	sheet, err := renderPreviewSheetWithRenderer(fake, world, tex, 128)
+	sheet, err := renderPreviewSheetWithRenderer(fake, world, tex, 128, 1)
 	if err != nil {
 		t.Fatalf("renderPreviewSheetWithRenderer failed: %v", err)
 	}

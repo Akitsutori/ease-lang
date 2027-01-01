@@ -10,7 +10,7 @@ import (
 
 // RenderWorldPreviewSheet renders a 2x2 studio contact sheet (Front, Right, Back, 3/4 Iso)
 // offscreen using a hidden Win32 OpenGL window. Must be called on the main OS thread.
-func RenderWorldPreviewSheet(world *World3D, textures map[uint32]PreviewTexture, tileSize int) (*image.NRGBA, error) {
+func RenderWorldPreviewSheet(world *World3D, textures map[uint32]PreviewTexture, tileSize int, zoom float64) (*image.NRGBA, error) {
 	if world == nil || len(world.Props) == 0 {
 		return nil, errors.New("no 3D props captured in World3D")
 	}
@@ -38,5 +38,5 @@ func RenderWorldPreviewSheet(world *World3D, textures map[uint32]PreviewTexture,
 	}
 	defer g.Close()
 
-	return renderPreviewSheetWithRenderer(g, world, textures, tileSize)
+	return renderPreviewSheetWithRenderer(g, world, textures, tileSize, zoom)
 }

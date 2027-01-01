@@ -1,0 +1,295 @@
+import math
+import screen
+import pbr
+
+# Reusable, object-agnostic coated-metal corrosion module.
+# Layers (bottom -> top): 1. base paint  2. bare metal (edge wear / bands)  3. rust  4. decal stamp
+# (the stamp is eaten into where rust and noise overlap, so it reads as partly corroded).
+# Works on any surface whose UVs are (u = around, v = along); object specifics live in `Coat`.
+
+def Coat
+    # 1. Base layer: paint (paint_metal ~0.10) or unpainted sheet steel (paint_metal high)
+    base_r = 20
+    base_g = 20
+    base_b = 22
+    paint_rough = 0.35
+    paint_metal = 0.10
+    grime       = 0.35
+    # 2. Bare metal / edge wear (v-height masks for rolled rims and beads)
+    bare_metal_amount = 0.5
+    edge_wear         = 0.6
+    bare_rough        = 0.22
+    rim_low           = 0.08
+    rim_high          = 0.90
+    band_a            = 5.0
+    band_b            = 5.0
+    band_w            = 0.03
+    # 3. Corrosion
+    rust_amount   = 0.6
+    streak_amount = 0.5
+    seed          = 1.0
+    # 4. Optional decal (yellow trefoil hazard symbol), metric size from surface_w / surface_h
+    stamp_amount = 0.0
+    stamp_u      = 0.5
+    stamp_v      = 0.5
+    stamp_size   = 0.07
+    surface_w    = 1.82
+    surface_h    = 0.95
+    # 5. Tiling: a texture repeated tiles_u x tiles_v times keeps its feature size when these match uv_scale.
+    # Set edge_wear = 0 and low_rust = 0 for tiles, as both depend on the height on the object.
+    tiles_u  = 1
+    tiles_v  = 1
+    low_rust = 0.05
+end
+
+to mk r g b h rough met returns screen.PBRSample
+    -> screen.PBRSample with color = (pbr:rgb r g b), height = (math:saturate h), roughness = (math:saturate rough), metalness = (math:saturate met)
+end
+
+# Wrapped horizontal distance in [-0.5, 0.5].
+to wrap_d d returns number
+    -> d - (round d)
+end
+
+# Decal mask: radiation-style trefoil (three 60 degree blades + center disc), 0..stamp_amount.
+to stamp_mask u v c returns number
+    if c.stamp_amount <= 0
+        -> 0.0
+    end
+    dx = (wrap_d (u - c.stamp_u)) * c.surface_w
+    dy = (v - c.stamp_v) * c.surface_h
+    r = math:sqrt (dx * dx + dy * dy)
+    big = c.stamp_size
+    a = math:atan2 dy dx
+    blade = math:smoothstep 0.45 0.62 (math:cos (3.0 * a - 1.5708))
+    ring_in = math:smoothstep (big * 0.30) (big * 0.36) r
+    ring_out = 1.0 - (math:smoothstep (big * 0.90) (big * 1.00) r)
+    disc = 1.0 - (math:smoothstep (big * 0.17) (big * 0.22) r)
+    fade = math:fbm (u * 20.0 + c.seed * 0.7) (v * 20.0 + c.seed * 1.1) 3 20 20
+    worn = math:smoothstep 0.22 0.55 fade
+    -> (math:saturate (max (blade * ring_in * ring_out) disc)) * c.stamp_amount * (0.55 + worn * 0.45)
+end
+
+# Noise cells per texture for a feature frequency given per object surface (integer, so it wraps).
+to cycles n tiles returns number
+    -> max 1 (round (n / tiles))
+end
+
+to coat_sample u v c returns screen.PBRSample
+    s = c.seed
+    tu = c.tiles_u
+    tv = c.tiles_v
+    # Noise periods are 2:1 (u:v) so features stay roughly isotropic on a drum-sized surface.
+    grain = math:fbm (u * (cycles 128 tu) + s) (v * (cycles 64 tv) + s * 1.3) 3 (cycles 128 tu) (cycles 64 tv)
+    pn = math:fbm (u * (cycles 16 tu) + s * 1.7) (v * (cycles 8 tv) + s * 0.6) 4 (cycles 16 tu) (cycles 8 tv)
+    dirt = math:smoothstep 0.46 0.70 (math:fbm (u * (cycles 10 tu) + s * 3.1) (v * (cycles 5 tv) + s * 2.2) 5 (cycles 10 tu) (cycles 5 tv))
+    streak = math:fbm (u * (cycles 44 tu) + s * 0.8) (v * (cycles 3 tv) + s * 1.4) 4 (cycles 44 tu) (cycles 3 tv)
+
+    # 1. Base paint: satin (paint_rough, metalness ~0.10), dulled by dust and drip marks.
+    pm = 0.80 + pn * 0.40
+    dust = (math:saturate (dirt * 0.75 + (streak - 0.5) * 1.6)) * c.grime
+    paint = mk (math:lerp (c.base_r * pm) 112.0 (dust * 0.55)) (math:lerp (c.base_g * pm) 98.0 (dust * 0.55)) (math:lerp (c.base_b * pm) 84.0 (dust * 0.55)) (0.62 + grain * 0.06) (c.paint_rough + (pn - 0.5) * 0.10 + dust * 0.28) c.paint_metal
+
+    # 2. Bare metal on rolled rims and bead bands (edge masks over v) plus scuffs.
+    band = max (1.0 - (math:smoothstep 0.0 c.band_w (abs (v - c.band_a)))) (1.0 - (math:smoothstep 0.0 c.band_w (abs (v - c.band_b))))
+    rim = max (1.0 - (math:smoothstep (c.rim_low * 0.4) c.rim_low v)) (math:smoothstep c.rim_high (c.rim_high + 0.04) v)
+    edge = max band rim
+    wn = math:fbm (u * (cycles 36 tu) + s * 2.1) (v * (cycles 18 tv) + s * 3.3) 4 (cycles 36 tu) (cycles 18 tv)
+    scuff = math:fbm (u * (cycles 40 tu) + s * 0.9) (v * (cycles 20 tv) + s * 1.9) 4 (cycles 40 tu) (cycles 20 tv)
+    bare_drive = edge * c.edge_wear * (0.10 + wn * 1.80) + (scuff - 0.62) * c.bare_metal_amount * 1.4
+    bare_m = math:clamp ((bare_drive - 0.40) * 5.0) 0.0 1.0
+    bv = 0.72 + grain * 0.40 + (pn - 0.5) * 0.30
+    bare = mk (170.0 * bv) (162.0 * bv) (154.0 * bv) (0.70 + grain * 0.06) (c.bare_rough + grain * 0.06) (0.89 + grain * 0.06)
+
+    # 3. Faded decal stamp (yellow), partially hidden by rust later.
+    stm = stamp_mask u v c
+    sv = 0.70 + grain * 0.35 + (pn - 0.5) * 0.50
+    stamp = mk (184.0 * sv) (144.0 * sv) (52.0 * sv) 0.66 0.58 0.04
+
+    # 4. Rust: ragged patches with vertical runs, fine two-tone grain and a dark lifted-paint rim.
+    rn = math:fbm (u * (cycles 12 tu) + s * 1.9) (v * (cycles 6 tv) + s * 2.6) 6 (cycles 12 tu) (cycles 6 tv)
+    rag = math:fbm (u * (cycles 48 tu) + s * 2.4) (v * (cycles 24 tv) + s * 0.2) 4 (cycles 48 tu) (cycles 24 tv)
+    low = 1.0 - (math:smoothstep 0.0 0.45 v)
+    drive = rn + (rag - 0.5) * 0.55 + (streak - 0.5) * c.streak_amount * 0.70 + low * c.low_rust + edge * c.edge_wear * 0.04
+    thresh = 0.575 - c.rust_amount * 0.43
+    rust_raw = math:clamp ((drive - thresh) * 7.0) 0.0 1.0
+    rust = rust_raw * (1.0 - bare_m * 0.88)
+    gr = math:fbm (u * (cycles 96 tu) + s * 0.4) (v * (cycles 48 tv) + s * 0.9) 4 (cycles 96 tu) (cycles 48 tv)
+    two = math:smoothstep 0.34 0.68 (gr + (rag - 0.5) * 0.5)
+    ash = math:smoothstep 0.46 0.66 (math:fbm (u * (cycles 14 tu) + s * 4.1) (v * (cycles 7 tv) + s * 3.7) 5 (cycles 14 tu) (cycles 7 tv))
+    hot = math:smoothstep 0.58 0.74 (math:fbm (u * (cycles 10 tu) + s * 5.3) (v * (cycles 5 tv) + s * 4.9) 5 (cycles 10 tu) (cycles 5 tv))
+    pit = math:smoothstep 0.64 0.76 grain
+    chip = (math:smoothstep 0.02 0.20 rust) * (1.0 - (math:smoothstep 0.30 0.80 rust))
+    shade = (1.0 - chip * 0.65) * (1.0 - pit * 0.35)
+    rr = (math:lerp (math:lerp (math:lerp 62.0 108.0 two) 106.0 (ash * 0.65)) 142.0 (hot * 0.60)) * shade
+    rg = (math:lerp (math:lerp (math:lerp 42.0 74.0 two) 90.0 (ash * 0.65)) 72.0 (hot * 0.60)) * shade
+    rb = (math:lerp (math:lerp (math:lerp 32.0 54.0 two) 80.0 (ash * 0.65)) 36.0 (hot * 0.60)) * shade
+    rust_s = mk rr rg rb (0.16 + gr * 0.16 + pit * 0.04) (0.90 + gr * 0.06) 0.02
+
+    s1 = pbr:layer paint bare bare_m
+    # Rust thins out over the decal so the symbol stays readable.
+    s2 = pbr:layer s1 rust_s rust
+    s3 = pbr:layer s2 stamp (stm * (1.0 - rust * 0.25) * (math:smoothstep 0.30 0.48 (rag + (gr - 0.5) * 0.5)))
+    -> screen.PBRSample with color = s3.color, height = s3.height, roughness = s3.roughness, metalness = s3.metalness
+end
+# Decals are cutouts: only alpha varies at the outline, so filtering never pulls in a dark fringe.
+to cutout color cover returns screen.PBRSample
+    alpha = 0
+    if cover > 0.0
+        alpha = 255
+    end
+    -> screen.PBRSample with color = (screen.Color with r = color.r, g = color.g, b = color.b, a = alpha)
+end
+
+# Faded, chipped hazard symbol on its own patch (set stamp_u/v = 0.5 and surface_w/h to the patch size in metres).
+to symbol_sample u v c returns screen.PBRSample
+    s = c.seed
+    wear = math:fbm (u * 14.0 + s) (v * 14.0 + s * 1.3) 4 14 14
+    grain = math:fbm (u * 64.0 + s) (v * 64.0 + s * 0.7) 3 64 64
+    sv = 0.70 + grain * 0.35 + (wear - 0.5) * 0.50
+    color = pbr:rgb (172.0 * sv) (138.0 * sv) (62.0 * sv)
+    mask = stamp_mask u v c
+    -> cutout color (min (mask - 0.4) (wear + (grain - 0.5) * 0.6 - 0.40))
+end
+
+# Worn bare-metal strip for rims and hoops: u wraps (tileable), v runs across the strip.
+to band_sample u v c returns screen.PBRSample
+    s = c.seed
+    wear = math:fbm (u * 24.0 + s) (v * 3.0 + s * 1.7) 4 24 3
+    grain = math:fbm (u * 96.0 + s) (v * 12.0 + s * 0.4) 3 96 12
+    bv = 0.72 + grain * 0.40 + (wear - 0.5) * 0.30
+    color = pbr:rgb (132.0 * bv) (124.0 * bv) (116.0 * bv)
+    inside = 1.0 - (abs (v - 0.5)) * 2.0
+    -> cutout color (inside * 0.5 + (wear - 0.5) * 2.6 + (grain - 0.5) * 0.9 - 0.26)
+end
+
+# Irregular heavy-rust blotch; a few of these at different spots hide the repetition of tiled coats.
+to blotch_sample u v c returns screen.PBRSample
+    s = c.seed
+    heavy = c with rust_amount = 1.5, edge_wear = 0.0, bare_metal_amount = 0.0, low_rust = 0.0, stamp_amount = 0.0, tiles_u = 5, tiles_v = 4, seed = s + 11.0
+    rusty = coat_sample u v heavy
+    shape = math:fbm (u * 6.0 + s * 2.3) (v * 6.0 + s * 3.1) 5 6 6
+    dx = (u - 0.5) * 2.0
+    dy = (v - 0.5) * 2.0
+    reach = math:sqrt (dx * dx + dy * dy)
+    dim = rusty.color
+    color = pbr:rgb (dim.r * 0.94) (dim.g * 0.92) (dim.b * 0.92)
+    -> cutout color ((shape - 0.5) * 3.2 + 0.55 - reach)
+end
+
+# Albedo-only cutout material: roughness and metalness stay scalar, so a decal costs one small image.
+to decal win name samples rough metal returns screen.Material3D
+    albedo = swarm over samples -> it.value.color
+    tex = screen:texture win albedo
+    -> screen.Material3D with name = name, color = "#ffffff", texture = tex, roughness = rough, metalness = metal
+end
+
+# Bakes a full PBR material (albedo, roughness, metalness, normal) for any object via its `Coat`.
+to bake win name sz c returns screen.Material3D
+    samples = swarm over (grid sz sz of screen.PBRSample) -> coat_sample ((it.x - 1) / sz) ((it.y - 1) / sz) c
+    base = screen:bakePbr win name samples 5.5
+    -> screen.Material3D with name = name, color = "#ffffff", texture = base.texture, roughness_map = base.roughness_map, metalness_map = base.metalness_map, normal_map = base.normal_map
+end
+
+# Fraction of texels classified as "rust" (matte, non-metal), "bare" (glossy metal), or "paint" (satin).
+to coverage c mode returns number
+    hits = 0
+    total = 0
+    loop over range 1 24
+        ix = it
+        loop over range 1 24
+            iy = it
+            t = coat_sample ((ix - 0.5) / 24.0) ((iy - 0.5) / 24.0) c
+            total = total + 1
+            if mode is "rust"
+                if t.roughness >= 0.80
+                    if t.metalness <= 0.05
+                        hits = hits + 1
+                    end
+                end
+            end
+            if mode is "bare"
+                if t.roughness <= 0.40
+                    if t.metalness >= 0.75
+                        hits = hits + 1
+                    end
+                end
+            end
+            if mode is "paint"
+                if t.roughness >= 0.30
+                    if t.roughness <= 0.42
+                        if t.metalness <= 0.12
+                            hits = hits + 1
+                        end
+                    end
+                end
+            end
+        end
+    end
+    -> hits / total
+end
+
+test "corrosion module layers: matte rust, glossy bare metal, reusable across objects"
+    dark = Coat with base_r = 16, base_g = 16, base_b = 18, rust_amount = 0.65, streak_amount = 0.6, edge_wear = 0.75, bare_metal_amount = 0.55, seed = 2.0, band_a = 0.34, band_b = 0.63
+    blue = Coat with base_r = 24, base_g = 64, base_b = 148, rust_amount = 0.20, streak_amount = 0.35, edge_wear = 0.5, bare_metal_amount = 0.30, seed = 7.3, band_a = 0.34, band_b = 0.63
+    stamped = Coat with base_r = 16, base_g = 16, base_b = 18, rust_amount = 0.0, stamp_amount = 1.0, stamp_u = 0.8, stamp_v = 0.44
+    expect (coverage dark "rust") > 0.55
+    expect (coverage dark "rust") < 0.85
+    expect (coverage blue "rust") < 0.35
+    expect (coverage dark "rust") > (coverage blue "rust") + 0.15
+    expect (coverage dark "bare") > 0.02
+    # Decal (center disc + lower blade) stays readable on a heavily rusted coat.
+    rusted = stamped with rust_amount = 0.65
+    hits = 0
+    loop over range 0 20
+        t = coat_sample 0.8 (0.375 + it * 0.0035) rusted
+        if t.color.r > t.color.b + 50
+            if t.color.g > t.color.b + 40
+                hits = hits + 1
+            end
+        end
+    end
+    expect hits > 10
+    s_stamp = coat_sample 0.8 0.44 stamped
+    expect s_stamp.color.r > s_stamp.color.b + 50
+    # Base paint between features is satin (0.30..0.42) with low metalness.
+    expect (coverage stamped "paint") > 0.40
+end
+
+test "tiled coat wraps seamlessly and decal textures keep their colour under transparency"
+    tiled = Coat with rust_amount = 0.65, tiles_u = 3, tiles_v = 2, edge_wear = 0.0, low_rust = 0.0, seed = 2.0, band_a = 5.0, band_b = 5.0
+    worst = 0
+    loop over range 0 20
+        t = it / 20.0
+        left = coat_sample 0.0 t tiled
+        right = coat_sample 1.0 t tiled
+        bottom = coat_sample t 0.0 tiled
+        top = coat_sample t 1.0 tiled
+        worst = max worst (max (abs (left.color.r - right.color.r)) (abs (bottom.color.r - top.color.r)))
+    end
+    expect worst <= 1
+
+    label = Coat with stamp_amount = 1.0, stamp_u = 0.5, stamp_v = 0.5, stamp_size = 0.095, surface_w = 0.2, surface_h = 0.2, seed = 2.0
+    opaque = 0
+    clear = 0
+    dark_texels = 0
+    loop over range 1 24
+        ix = it
+        loop over range 1 24
+            iy = it
+            p = symbol_sample ((ix - 0.5) / 24.0) ((iy - 0.5) / 24.0) label
+            if p.color.a is 255
+                opaque = opaque + 1
+            end
+            if p.color.a is 0
+                clear = clear + 1
+            end
+            if p.color.r < p.color.b + 50
+                dark_texels = dark_texels + 1
+            end
+        end
+    end
+    expect opaque > 30
+    expect clear > 200
+    expect dark_texels is 0
+end

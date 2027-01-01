@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"image"
 	"image/png"
+	"maps"
 	"math"
 
 	"ease-lang/internal/desktop"
@@ -345,6 +346,12 @@ type mrTexKey struct {
 	defMetal    uint8
 }
 
+type gltfAccessorKey struct {
+	typ           string
+	componentType int
+	data          string
+}
+
 type glbEncoder struct {
 	doc                  gltfDoc
 	bin                  bytes.Buffer
@@ -353,6 +360,7 @@ type glbEncoder struct {
 	texHasAlpha          map[uint32]bool
 	mrTexIndex           map[mrTexKey]int
 	matIndex             map[desktop.Material3D]int
+	accIndex             map[gltfAccessorKey]int
 	usesTextureTransform bool
 }
 
@@ -405,6 +413,26 @@ func (e *glbEncoder) addBufferView(data []byte, target int) int {
 	return idx
 }
 
+// addAccessor stores data once: identical geometry shares one accessor, and each
+// bufferView keeps a single accessor so vertex attributes need no byteStride.
+func (e *glbEncoder) addAccessor(data []byte, target, componentType, count int, typ string, extra map[string]any) int {
+	key := gltfAccessorKey{typ: typ, componentType: componentType, data: string(data)}
+	if idx, ok := e.accIndex[key]; ok {
+		return idx
+	}
+	acc := map[string]any{
+		"bufferView":    e.addBufferView(data, target),
+		"componentType": componentType,
+		"count":         count,
+		"type":          typ,
+	}
+	maps.Copy(acc, extra)
+	idx := len(e.doc.Accessors)
+	e.doc.Accessors = append(e.doc.Accessors, acc)
+	e.accIndex[key] = idx
+	return idx
+}
+
 func (e *glbEncoder) addImagePNG(w, h int, rgba []byte) (int, bool) {
 	img := &image.NRGBA{
 		Pix:    rgba[:w*h*4],
@@ -412,7 +440,8 @@ func (e *glbEncoder) addImagePNG(w, h int, rgba []byte) (int, bool) {
 		Rect:   image.Rect(0, 0, w, h),
 	}
 	var pngBuf bytes.Buffer
-	if err := png.Encode(&pngBuf, img); err != nil {
+	enc := png.Encoder{CompressionLevel: png.BestCompression}
+	if err := enc.Encode(&pngBuf, img); err != nil {
 		return 0, false
 	}
 	bvIdx := e.addBufferView(pngBuf.Bytes(), 0)
@@ -615,6 +644,26 @@ func encodeUint32Slice(vals []uint32) []byte {
 	return buf
 }
 
+func encodeUint16Slice(vals []uint32) []byte {
+	buf := make([]byte, len(vals)*2)
+	for i, v := range vals {
+		binary.LittleEndian.PutUint16(buf[i*2:], uint16(v))
+	}
+	return buf
+}
+
+// encodeUnorm8RGBA packs RGB float triples in [0,1] into opaque RGBA8.
+func encodeUnorm8RGBA(rgb []float32) []byte {
+	buf := make([]byte, 0, len(rgb)/3*4)
+	for i := 0; i+2 < len(rgb); i += 3 {
+		for _, v := range rgb[i : i+3] {
+			buf = append(buf, uint8(math.Round(math.Max(0, math.Min(1, float64(v)))*255)))
+		}
+		buf = append(buf, 255)
+	}
+	return buf
+}
+
 func computeMeshTangents(md desktop.MeshData3D) []float32 {
 	vCount := len(md.Positions) / 3
 	tan1 := make([][3]float64, vCount)
@@ -749,71 +798,30 @@ func (e *glbEncoder) addMesh(p desktop.Prop3D, matIdx int) (int, error) {
 	}
 	vCount := len(md.Positions) / 3
 
-	posBV := e.addBufferView(encodeFloat32Slice(md.Positions), 34962)
-	posAcc := len(e.doc.Accessors)
-	e.doc.Accessors = append(e.doc.Accessors, map[string]any{
-		"bufferView":    posBV,
-		"componentType": 5126, // FLOAT
-		"count":         vCount,
-		"type":          "VEC3",
-		"min":           []float64{md.MinPos[0], md.MinPos[1], md.MinPos[2]},
-		"max":           []float64{md.MaxPos[0], md.MaxPos[1], md.MaxPos[2]},
-	})
-
-	normBV := e.addBufferView(encodeFloat32Slice(md.Normals), 34962)
-	normAcc := len(e.doc.Accessors)
-	e.doc.Accessors = append(e.doc.Accessors, map[string]any{
-		"bufferView":    normBV,
-		"componentType": 5126,
-		"count":         vCount,
-		"type":          "VEC3",
-	})
-
-	uvBV := e.addBufferView(encodeFloat32Slice(md.UVs), 34962)
-	uvAcc := len(e.doc.Accessors)
-	e.doc.Accessors = append(e.doc.Accessors, map[string]any{
-		"bufferView":    uvBV,
-		"componentType": 5126,
-		"count":         vCount,
-		"type":          "VEC2",
-	})
-
 	attrs := map[string]int{
-		"POSITION":   posAcc,
-		"NORMAL":     normAcc,
-		"TEXCOORD_0": uvAcc,
+		"POSITION": e.addAccessor(encodeFloat32Slice(md.Positions), 34962, 5126, vCount, "VEC3", map[string]any{
+			"min": []float64{md.MinPos[0], md.MinPos[1], md.MinPos[2]},
+			"max": []float64{md.MaxPos[0], md.MaxPos[1], md.MaxPos[2]},
+		}),
+		"NORMAL":     e.addAccessor(encodeFloat32Slice(md.Normals), 34962, 5126, vCount, "VEC3", nil),
+		"TEXCOORD_0": e.addAccessor(encodeFloat32Slice(md.UVs), 34962, 5126, vCount, "VEC2", nil),
 	}
 	if p.Material.NormalMap != 0 {
-		tanBV := e.addBufferView(encodeFloat32Slice(computeMeshTangents(md)), 34962)
-		tanAcc := len(e.doc.Accessors)
-		e.doc.Accessors = append(e.doc.Accessors, map[string]any{
-			"bufferView":    tanBV,
-			"componentType": 5126,
-			"count":         vCount,
-			"type":          "VEC4",
-		})
-		attrs["TANGENT"] = tanAcc
+		attrs["TANGENT"] = e.addAccessor(encodeFloat32Slice(computeMeshTangents(md)), 34962, 5126, vCount, "VEC4", nil)
 	}
-	if p.Material.Glow <= 0 && p.Material.EmissiveMap == 0 {
-		aoBV := e.addBufferView(encodeFloat32Slice(computeMeshVertexAO(md)), 34962)
-		aoAcc := len(e.doc.Accessors)
-		e.doc.Accessors = append(e.doc.Accessors, map[string]any{
-			"bufferView":    aoBV,
-			"componentType": 5126,
-			"count":         vCount,
-			"type":          "VEC3",
-		})
-		attrs["COLOR_0"] = aoAcc
+	// Cutout surfaces are decals: AO from their own small bounds would not match what they cover.
+	decal := p.MeshKind == desktop.WorldPrimSurface && e.textureHasTransparency(p.Material.Texture)
+	if p.Material.Glow <= 0 && p.Material.EmissiveMap == 0 && !decal {
+		// Normalized RGBA8: 4 bytes per vertex, finer than any 8-bit display step.
+		attrs["COLOR_0"] = e.addAccessor(encodeUnorm8RGBA(computeMeshVertexAO(md)), 34962, 5121, vCount, "VEC4", map[string]any{"normalized": true})
 	}
 
-	idxBV := e.addBufferView(encodeUint32Slice(md.Indices), 34963)
-	idxAcc := len(e.doc.Accessors)
-	e.doc.Accessors = append(e.doc.Accessors, map[string]any{
-		"bufferView":    idxBV,
-		"componentType": 5125, // UNSIGNED_INT
-		"count":         len(md.Indices),
-		"type":          "SCALAR",
-	})
+	// 65535 is the primitive-restart value, so 16-bit indices stop one vertex short of it.
+	idxData, idxType := encodeUint32Slice(md.Indices), 5125 // UNSIGNED_INT
+	if vCount <= math.MaxUint16 {
+		idxData, idxType = encodeUint16Slice(md.Indices), 5123 // UNSIGNED_SHORT
+	}
+	idxAcc := e.addAccessor(idxData, 34963, idxType, len(md.Indices), "SCALAR", nil)
 
 	meshIdx := len(e.doc.Meshes)
 	meshObj := map[string]any{
@@ -946,6 +954,7 @@ func encodeWorld3DToGLB(scene glbScene, textures map[uint32]glbTexture) ([]byte,
 		texMap:   textures,
 		texIndex: make(map[uint32]int),
 		matIndex: make(map[desktop.Material3D]int),
+		accIndex: make(map[gltfAccessorKey]int),
 	}
 	var rootNodes []int
 	for _, p := range scene.Props {

@@ -126,7 +126,7 @@ func clampPreviewTileSize(tileSize int) int {
 	return tileSize
 }
 
-func renderPreviewSheetWithRenderer(r previewRenderer, world *World3D, textures map[uint32]PreviewTexture, tileSize int) (*image.NRGBA, error) {
+func renderPreviewSheetWithRenderer(r previewRenderer, world *World3D, textures map[uint32]PreviewTexture, tileSize int, zoom float64) (*image.NRGBA, error) {
 	if r == nil {
 		return nil, errors.New("preview renderer is nil")
 	}
@@ -151,6 +151,9 @@ func renderPreviewSheetWithRenderer(r previewRenderer, world *World3D, textures 
 	radius := math.Max(0.05, 0.5*math.Sqrt(dx*dx+dy*dy+dz*dz))
 	fovDeg := 45.0
 	dist := math.Max(0.3, (radius/math.Sin((fovDeg*math.Pi/180.0)*0.5))*1.28)
+	if zoom > 0 {
+		dist /= zoom
+	}
 
 	type viewAngle struct {
 		yaw   float64

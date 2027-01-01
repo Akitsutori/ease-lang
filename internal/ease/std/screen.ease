@@ -580,6 +580,71 @@ to surface points returns Mesh3D
     -> Mesh3D with kind = "surface", holes = rows
 end
 
+# Curved overlay with [0..1] UVs that hugs the outer wall of a `lathe` profile, for cutout decals (labels, stamps, stains).
+# Pass the same bottom-to-top `profile` as the lathe. Covers heights `y0..y1`, `span` radians centred on `angle`
+# (0 = front, +Z; math.tau wraps all the way round), lifted `offset` metres (e.g. 0.0015) to avoid z-fighting.
+to decal_patch profile y0 y1 angle span offset returns Mesh3D
+    radii = sequence of number
+    heights = sequence of number
+    prev_x = 0.0
+    prev_y = 0.0
+    seen = 0
+    loop over profile
+        px = it.x
+        py = it.y
+        if seen > 0
+            if py > prev_y
+                lo = max prev_y y0
+                hi = min py y1
+                if hi - lo > 0.000001
+                    slope = (px - prev_x) / (py - prev_y)
+                    rows_so_far = size radii
+                    if rows_so_far is 0
+                        radii = append radii (prev_x + slope * (lo - prev_y) + offset)
+                        heights = append heights lo
+                    end
+                    radii = append radii (prev_x + slope * (hi - prev_y) + offset)
+                    heights = append heights hi
+                end
+            end
+        end
+        prev_x = px
+        prev_y = py
+        seen = seen + 1
+    end
+    # Columns every ~3.7 degrees keep chords outside a 48-segment lathe.
+    segments = (max 2 (floor (span / 0.065))) + 1
+    rows = sequence of Ring2D
+    # Evenly spaced rows every ~6 mm keep the V coordinate proportional to height.
+    rows = sequence of Ring2D
+    total = size radii
+    bottom = get heights 1
+    top = get heights total
+    bands = (max 1 (floor ((top - bottom) / 0.006))) + 1
+    loop over range 0 bands
+        height = bottom + (top - bottom) * (it / bands)
+        radius = get radii total
+        loop over range 2 total
+            y_low = get heights (it - 1)
+            y_high = get heights it
+            if height >= y_low
+                if height <= y_high
+                    r_low = get radii (it - 1)
+                    radius = r_low + ((get radii it) - r_low) * ((height - y_low) / (y_high - y_low))
+                end
+            end
+        end
+        rpts = sequence of Point2D
+        loop over range 0 segments
+            turn = angle + span * (it / segments - 0.5)
+            rpts = append rpts (Point2D with x = radius * (math:sin turn), y = height)
+            rpts = append rpts (Point2D with x = radius * (math:cos turn), y = 0)
+        end
+        rows = append rows (Ring2D with points = rpts)
+    end
+    -> Mesh3D with kind = "surface", holes = rows
+end
+
 # Renders a declarative World3D scene using cached GPU primitives and PBR-lite materials.
 to render target world
     screen_render target world

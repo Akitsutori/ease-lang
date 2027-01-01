@@ -512,6 +512,7 @@ func TestAllScreenMesh3DConstructorsHaveRenderAndExportParity(t *testing.T) {
 		"patch":         {"screen:patch 0.4 0.6 8 10 -0.15 0.05 0.2 0.02", desktop.WorldPrimPatch},
 		"deform":        {"screen:deform (screen:box 0.4 0.6 0.02) -0.12 0.04 0.15 0.01", desktop.WorldPrimBox},
 		"displace":      {"screen:displace (screen:sphere 0.3) 0.02", desktop.WorldPrimSphere},
+		"decal_patch":   {"screen:decal_patch prof 0.05 0.4 0.0 1.2 0.0015", desktop.WorldPrimSurface},
 		"surface":       {"screen:surface (swarm over (grid 4 4 of screen.Point3D) -> screen.Point3D with x = (it.x - 2.5) * 0.1, y = (it.y - 1) * 0.1, z = 0.02 * (it.x - 2.5) * (it.y - 1))", desktop.WorldPrimSurface},
 	}
 

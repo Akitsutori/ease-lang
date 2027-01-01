@@ -1242,7 +1242,7 @@ func printUsage() {
 	fmt.Println("  ease test <file.ease> [--json] [--verbose] [--trace] Run all 'test' assertions")
 	fmt.Println("  ease build <file.ease> [--target web] [-o <out>]")
 	fmt.Println("                                                       Build a standalone executable (default) or browser bundle (--target web)")
-	fmt.Println("  ease preview <file.ease> [-out <preview.png>] [-size <tile_px>]")
+	fmt.Println("  ease preview <file.ease> [-out <preview.png>] [-size <tile_px>] [-zoom <factor>]")
 	fmt.Println("                                                       Render a headless 2x2 studio preview (Front/Right/Back/Iso) to PNG")
 	fmt.Println("  ease ast <file.ease> [--json]                        Inspect parsed defs, functions, checks, and statements")
 	fmt.Println("  ease doc [<module> [<symbol>]] [--json]              Inspect live API docs for standard modules")

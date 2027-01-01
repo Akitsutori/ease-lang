@@ -17,6 +17,7 @@ func cmdPreview(args []string) int {
 	var filePath string
 	var outPath string
 	tileSize := 384
+	zoom := 1.0
 
 	for i := 0; i < len(args); i++ {
 		a := args[i]
@@ -49,6 +50,18 @@ func cmdPreview(args []string) int {
 				return 2
 			}
 			tileSize = n
+		case a == "-zoom" || a == "--zoom":
+			if i+1 >= len(args) {
+				fmt.Fprintln(os.Stderr, "preview: missing factor after "+a)
+				return 2
+			}
+			i++
+			z, err := strconv.ParseFloat(args[i], 64)
+			if err != nil || !(z > 0) {
+				fmt.Fprintf(os.Stderr, "preview: invalid -zoom %q\n", args[i])
+				return 2
+			}
+			zoom = z
 		case strings.HasPrefix(a, "-"):
 			fmt.Fprintf(os.Stderr, "preview: unknown flag %q\n", a)
 			return 2
@@ -62,7 +75,7 @@ func cmdPreview(args []string) int {
 	}
 
 	if filePath == "" {
-		fmt.Fprintln(os.Stderr, "Usage: ease preview <file.ease> [-out <preview.png>] [-size <tile_px>]")
+		fmt.Fprintln(os.Stderr, "Usage: ease preview <file.ease> [-out <preview.png>] [-size <tile_px>] [-zoom <factor>]")
 		return 2
 	}
 	srcBytes, err := os.ReadFile(filePath)
@@ -109,7 +122,7 @@ func cmdPreview(args []string) int {
 	}
 	ch := make(chan renderRes, 1)
 	ease.MainThreadDispatch(func() {
-		img, rErr := desktop.RenderWorldPreviewSheet(capturedWorld, capturedTextures, tileSize)
+		img, rErr := desktop.RenderWorldPreviewSheet(capturedWorld, capturedTextures, tileSize, zoom)
 		ch <- renderRes{img: img, err: rErr}
 	})
 	res := <-ch

@@ -116,6 +116,17 @@ Bake the stacked `grid sz sz of screen.PBRSample` once via `screen:bakePbr`.
   - Auto alpha-cutout: RGBA `grid of screen.Color` with `a = 0` gaps + `opacity = 1.0` → automatic `alphaMode = "MASK"`, `doubleSided = true`.
 - **PBR Calibration:** Painted steel (`albedo 40..175`, `rough 0.38`, `metal 0.08` → rust `0.92`/`0.02`); bare metal (`145..215`, `rough 0.16..0.28`, `metal 0.88..0.95`); weathered wood (`70..165`, `rough 0.55..0.88`, `metal 0.0`); dirty glass (`opacity 0.38..0.48`, `rough 0.12..0.78`).
 
+### Sharp Detail at 256 px: UV Tiling + Decals
+A 256 px texture stretched once around a 1.8 m drum is ~7 mm per texel. Do not upscale; split the look:
+- **Tile what repeats** (paint, steel, wood, general rust): `mat with uv_scale = (screen.Point2D with x = 3.0, y = 2.0)`. Previews sample with REPEAT and `.glb` gets `KHR_texture_transform`. There is no `uv_offset`.
+- **Seamless noise:** the multiplier and the period must be the same integer: `math:fbm (u * px + seed) (v * py + seed) 4 px py`. Divide frequencies by the tile count to keep feature size.
+- **Never tile height-dependent masks** (rim wear, dirt at the bottom, one-off logos); they would repeat. Put them on decals.
+- **Decals:** `screen:decal_patch profile y0 y1 angle span offset` hugs a `lathe` profile with `[0..1]` UVs (`angle` in radians, 0 = front; `span = math.tau` wraps round; `offset` 0.0015..0.0025, stack with different offsets). Bake albedo only with an alpha cutout (`screen:texture` + scalar `roughness`/`metalness`).
+- **No dark fringes:** keep the decal colour in transparent texels and vary only `a` (0 or 255).
+- A `screen:surface` mesh with a cutout texture gets no baked vertex AO in `.glb`.
+- Reusing one baked material with another `uv_scale` (wall and lid) shares the images and costs no extra bytes.
+- Hide repetition with a few blotch decals at irregular spots. Check close up: `ease preview asset.ease -out close.png -zoom 2.5`.
+
 ### Copy-Ready: Fluted Organic Ring + Longitudinal Straw (`loft`)
 ```ease
 to fluted_ring radius flute_amp flutes segs phase returns screen.Ring2D
