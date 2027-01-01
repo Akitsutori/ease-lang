@@ -45,7 +45,7 @@ func (wc *wasmCompiler) emitMeasureGlbPropsBody(propLay, meshLay, ringLay *wasmR
 	c.brIf()
 
 	c.localGet(7)
-	c.i32Const(148)
+	c.i32Const(164)
 	c.op(opI32Add)
 	c.localSet(7)
 
@@ -217,7 +217,7 @@ func (wc *wasmCompiler) emitMeasureGlbGroupsBody(grpLay *wasmRecordLayout) {
 
 type glbPropPackLocals struct {
 	pos, item, matPtr, meshPtr, profList, profLen, j, profData, pt2Ptr uint32
-	propLay, matLay, meshLay, pt2Lay, ringLay                          *wasmRecordLayout
+	propLay, matLay, meshLay, pt2Lay, ringLay, defLay                  *wasmRecordLayout
 }
 
 func emitPackPoint2DList(c *wasmCodeBuf, posL, listL, lenL, jL, dataL, pt2PtrL uint32, pt2Lay *wasmRecordLayout) {
@@ -399,7 +399,40 @@ func emitPackGlbPropExtra(c *wasmCodeBuf, p glbPropPackLocals) {
 	}
 	c.memOp(opI32Store, 2, 144)
 
-	emitAdvancePos(c, posL, 148)
+	// deform.{arch,cup,twist,wave} (@148..@160)
+	if defF, ok := meshLay.byName["deform"]; ok && p.defLay != nil {
+		for di, name := range []string{"arch", "cup", "twist", "wave"} {
+			off := uint32(148 + di*4)
+			c.localGet(posL)
+			c.localGet(meshPtrL)
+			c.memOp(opI32Load, 2, defF.offset)
+			c.op(opI32Eqz)
+			c.ifOp(wasmF32)
+			c.f64Const(0)
+			c.op(opF32DemoteF64)
+			c.op(opElse)
+			if f, ok := p.defLay.byName[name]; ok {
+				c.localGet(meshPtrL)
+				c.memOp(opI32Load, 2, defF.offset)
+				c.memOp(opF64Load, 3, f.offset)
+				c.op(opF32DemoteF64)
+			} else {
+				c.f64Const(0)
+				c.op(opF32DemoteF64)
+			}
+			c.op(opEnd)
+			c.memOp(opF32Store, 2, off)
+		}
+	} else {
+		for di := range 4 {
+			c.localGet(posL)
+			c.f64Const(0)
+			c.op(opF32DemoteF64)
+			c.memOp(opF32Store, 2, uint32(148+di*4))
+		}
+	}
+
+	emitAdvancePos(c, posL, 164)
 
 	emitPackPoint2DList(c, posL, profListL, profLenL, jL, profDataL, pt2PtrL, pt2Lay)
 
@@ -584,7 +617,7 @@ func (wc *wasmCompiler) emitGlbPropsBody(propLay, meshLay, matLay, ptLay, pt2Lay
 
 	emitPackGlbPropExtra(&c, glbPropPackLocals{
 		pos: 6, item: 5, matPtr: 7, meshPtr: 8, profList: 9, profLen: 10, j: 12, profData: 13, pt2Ptr: 14,
-		propLay: propLay, matLay: matLay, meshLay: meshLay, pt2Lay: pt2Lay, ringLay: ringLay,
+		propLay: propLay, matLay: matLay, meshLay: meshLay, pt2Lay: pt2Lay, ringLay: ringLay, defLay: wc.records["screen.Deform3D"],
 	})
 
 	c.localGet(3)

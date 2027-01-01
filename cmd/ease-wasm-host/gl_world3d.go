@@ -11,7 +11,7 @@ func toDesktopRGBA(c rgba) desktop.RGBA {
 }
 
 func readHostProp3D(buf []byte, off *int, readStr func(ptr, length uint32) string) (desktop.Prop3D, bool) {
-	if *off+148 > len(buf) {
+	if *off+164 > len(buf) {
 		return desktop.Prop3D{}, false
 	}
 	base := *off
@@ -44,7 +44,13 @@ func readHostProp3D(buf []byte, off *int, readStr func(ptr, length uint32) strin
 	}
 	profLen := int(readU32LE(buf, base+116))
 	holeCount := int(readU32LE(buf, base+120))
-	*off += 148
+	p.MeshDeform = [4]float64{
+		readF32LE(buf, base+148),
+		readF32LE(buf, base+152),
+		readF32LE(buf, base+156),
+		readF32LE(buf, base+160),
+	}
+	*off += 164
 	if profLen < 0 || holeCount < 0 || *off+profLen*8 > len(buf) {
 		return desktop.Prop3D{}, false
 	}

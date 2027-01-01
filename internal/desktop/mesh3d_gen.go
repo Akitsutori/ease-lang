@@ -443,6 +443,30 @@ func rightmostHoleIdx(hole []Vec2) int {
 	return best
 }
 
+func segProperIntersect2D(a, b, c, d Vec2) bool {
+	if isSamePt2D(a, c) || isSamePt2D(a, d) || isSamePt2D(b, c) || isSamePt2D(b, d) {
+		return false
+	}
+	o1 := cross2D(a, b, c)
+	o2 := cross2D(a, b, d)
+	o3 := cross2D(c, d, a)
+	o4 := cross2D(c, d, b)
+	return ((o1 > 1e-10 && o2 < -1e-10) || (o1 < -1e-10 && o2 > 1e-10)) &&
+		((o3 > 1e-10 && o4 < -1e-10) || (o3 < -1e-10 && o4 > 1e-10))
+}
+
+func bridgeClear2D(poly []Vec2, m Vec2, pIdx int) bool {
+	target := poly[pIdx]
+	n := len(poly)
+	for i := range n {
+		a, b := poly[i], poly[(i+1)%n]
+		if segProperIntersect2D(m, target, a, b) {
+			return false
+		}
+	}
+	return true
+}
+
 func findBridgeVertex(poly []Vec2, m Vec2) int {
 	bestX := math.Inf(1)
 	bestP := 0
@@ -452,7 +476,8 @@ func findBridgeVertex(poly []Vec2, m Vec2) int {
 	for i := range n {
 		a := poly[i]
 		b := poly[(i+1)%n]
-		if (a.Y > m.Y && b.Y > m.Y) || (a.Y < m.Y && b.Y < m.Y) || math.Abs(a.Y-b.Y) < 1e-9 {
+		// Only edges directed upward cross the +X ray leaving the interior (CCW outer / CW holes).
+		if !(a.Y <= m.Y && b.Y > m.Y) || math.Abs(a.Y-b.Y) < 1e-12 {
 			continue
 		}
 		t := (m.Y - a.Y) / (b.Y - a.Y)
@@ -491,6 +516,12 @@ func findBridgeVertex(poly []Vec2, m Vec2) int {
 		if r.X < m.X-1e-9 {
 			continue
 		}
+		// Only reflex vertices can block the line of sight to bestP.
+		prev := poly[(i+n-1)%n]
+		next := poly[(i+1)%n]
+		if cross2D(prev, r, next) >= -1e-10 {
+			continue
+		}
 		triCCW := cross2D(m, bestI, pCand) >= 0
 		inTri := false
 		if triCCW {
@@ -510,6 +541,21 @@ func findBridgeVertex(poly []Vec2, m Vec2) int {
 		if c > bestCos+1e-9 || (math.Abs(c-bestCos) <= 1e-9 && d < bestDist) {
 			bestCos = c
 			bestDist = d
+			chosen = i
+		}
+	}
+	if bridgeClear2D(poly, m, chosen) {
+		return chosen
+	}
+	// Fallback: nearest visible vertex in poly.
+	bestD := math.Inf(1)
+	for i, p := range poly {
+		if !bridgeClear2D(poly, m, i) {
+			continue
+		}
+		d := (p.X-m.X)*(p.X-m.X) + (p.Y-m.Y)*(p.Y-m.Y)
+		if d < bestD {
+			bestD = d
 			chosen = i
 		}
 	}
@@ -550,6 +596,10 @@ func isEar2D(poly []Vec2, idx []int, pos int) bool {
 	return true
 }
 
+func isSamePt2D(a, b Vec2) bool {
+	return math.Abs(a.X-b.X) < 1e-9 && math.Abs(a.Y-b.Y) < 1e-9
+}
+
 func earClip2D(poly []Vec2) [][3]int {
 	n := len(poly)
 	if n < 3 {
@@ -563,6 +613,22 @@ func earClip2D(poly []Vec2) [][3]int {
 	guard := n * n
 	for len(idx) > 3 && guard > 0 {
 		guard--
+		m := len(idx)
+		// Collapse duplicate consecutive vertices or zero-area spikes created by hole bridges.
+		collapsed := false
+		for pos := range m {
+			iPrev := idx[(pos+m-1)%m]
+			iCurr := idx[pos]
+			iNext := idx[(pos+1)%m]
+			if isSamePt2D(poly[iPrev], poly[iCurr]) || isSamePt2D(poly[iPrev], poly[iNext]) {
+				idx = append(idx[:pos], idx[pos+1:]...)
+				collapsed = true
+				break
+			}
+		}
+		if collapsed {
+			continue
+		}
 		cut := -1
 		for pos := range idx {
 			if isEar2D(poly, idx, pos) {
@@ -571,9 +637,22 @@ func earClip2D(poly []Vec2) [][3]int {
 			}
 		}
 		if cut < 0 {
+			// Fallback: drop any strictly collinear vertex to unblock remaining ears.
+			for pos := range m {
+				iPrev := idx[(pos+m-1)%m]
+				iCurr := idx[pos]
+				iNext := idx[(pos+1)%m]
+				if math.Abs(cross2D(poly[iPrev], poly[iCurr], poly[iNext])) <= 1e-10 {
+					idx = append(idx[:pos], idx[pos+1:]...)
+					collapsed = true
+					break
+				}
+			}
+			if collapsed {
+				continue
+			}
 			break
 		}
-		m := len(idx)
 		tris = append(tris, [3]int{idx[(cut+m-1)%m], idx[cut], idx[(cut+1)%m]})
 		idx = append(idx[:cut], idx[cut+1:]...)
 	}
@@ -864,7 +943,8 @@ func BuildSweepMeshData(packed []Vec2, segments int) MeshData3D {
 			b := a + 1
 			c := (i+1)*stride + j
 			d := c + 1
-			m.Indices = append(m.Indices, a, c, d, a, d, b)
+			// CCW outward winding: (b-a) x (c-a) = B x T = +N.
+			m.Indices = append(m.Indices, a, b, d, a, d, c)
 		}
 	}
 
@@ -1026,7 +1106,8 @@ func appendSmoothRingsMesh(rings [][]Vec3, vCoords []float32, capEnds bool) Mesh
 			b := a + 1
 			c := (i+1)*stride + j
 			d := c + 1
-			m.Indices = append(m.Indices, a, c, d, a, d, b)
+			// CCW outward winding: (b-a) x (c-a) = B x T = +N.
+			m.Indices = append(m.Indices, a, b, d, a, d, c)
 		}
 	}
 	if capEnds && mCount >= 3 {
@@ -1171,4 +1252,207 @@ func BuildLoftMeshData(rings2D [][]Vec2, heights []Vec2) MeshData3D {
 		rings[i] = ring3
 	}
 	return appendSmoothRingsMesh(rings, vCoords, true)
+}
+
+// HasMeshDeform reports whether any non-zero arch/cup/twist/wave deformation parameter is active.
+func HasMeshDeform(d [4]float64) bool {
+	return math.Abs(d[0]) > 1e-6 || math.Abs(d[1]) > 1e-6 || math.Abs(d[2]) > 1e-6 || math.Abs(d[3]) > 1e-6
+}
+
+// BuildPatchMeshData builds a doubly-curved parametric surface patch in [x=-w/2..w/2, y=0..h]
+// with [0..1] UVs and smooth finite-difference normals.
+// Packing: segsX = segments, profile = [(segsY, arch), (cup, twist), (wave, 0)].
+func BuildPatchMeshData(w, h float64, segsX int, profile []Vec2) MeshData3D {
+	w = math.Max(0.001, w)
+	h = math.Max(0.001, h)
+	if segsX < 2 {
+		segsX = 16
+	}
+	if segsX > 64 {
+		segsX = 64
+	}
+	segsY := 16
+	arch, cup, twist, wave := 0.0, 0.0, 0.0, 0.0
+	if len(profile) >= 1 {
+		if sy := int(math.Round(profile[0].X)); sy >= 2 {
+			segsY = min(64, sy)
+		}
+		arch = profile[0].Y
+	}
+	if len(profile) >= 2 {
+		cup = profile[1].X
+		twist = profile[1].Y
+	}
+	if len(profile) >= 3 {
+		wave = profile[2].X
+	}
+	evalPt := func(u, v float64) Vec3 {
+		x := (u - 0.5) * w
+		y := v * h
+		s := (u - 0.5) * 2.0
+		z := arch*v*v + cup*s*s + wave*math.Sin(v*math.Pi*4.0)*s
+		if math.Abs(twist) > 1e-6 {
+			ang := twist * v
+			ca, sa := math.Cos(ang), math.Sin(ang)
+			x, z = x*ca-z*sa, x*sa+z*ca
+		}
+		return Vec3{X: x, Y: y, Z: z}
+	}
+	cols := segsX + 1
+	rows := segsY + 1
+	grid := make([]Vec3, cols*rows)
+	for iy := range rows {
+		v := float64(iy) / float64(segsY)
+		for ix := range cols {
+			u := float64(ix) / float64(segsX)
+			grid[iy*cols+ix] = evalPt(u, v)
+		}
+	}
+	var m MeshData3D
+	for iy := range rows {
+		v := float64(iy) / float64(segsY)
+		for ix := range cols {
+			u := float64(ix) / float64(segsX)
+			p := grid[iy*cols+ix]
+			ix0 := max(0, ix-1)
+			ix1 := min(segsX, ix+1)
+			iy0 := max(0, iy-1)
+			iy1 := min(segsY, iy+1)
+			pu := Vec3{grid[iy*cols+ix1].X - grid[iy*cols+ix0].X, grid[iy*cols+ix1].Y - grid[iy*cols+ix0].Y, grid[iy*cols+ix1].Z - grid[iy*cols+ix0].Z}
+			pv := Vec3{grid[iy1*cols+ix].X - grid[iy0*cols+ix].X, grid[iy1*cols+ix].Y - grid[iy0*cols+ix].Y, grid[iy1*cols+ix].Z - grid[iy0*cols+ix].Z}
+			nm := vecCross(pu, pv)
+			l := math.Sqrt(vecDot(nm, nm))
+			n3 := [3]float32{0, 0, 1}
+			if l > 1e-9 {
+				n3 = [3]float32{float32(nm.X / l), float32(nm.Y / l), float32(nm.Z / l)}
+			}
+			appendMeshVert(&m, [3]float32{float32(p.X), float32(p.Y), float32(p.Z)}, n3, [2]float32{float32(u), float32(v)})
+		}
+	}
+	stride := uint32(cols)
+	for iy := range uint32(segsY) {
+		for ix := range uint32(segsX) {
+			a := iy*stride + ix
+			b := a + 1
+			c := (iy+1)*stride + ix
+			d := c + 1
+			m.Indices = append(m.Indices, a, b, d, a, d, c)
+		}
+	}
+	m.MinPos, m.MaxPos = computeMeshBounds3D(m.Positions)
+	return m
+}
+
+// ApplyMeshDeform applies arch, cup, twist, and wave deformation ([4]float64)
+// across normalized local (x, y) bounds and recomputes face-oriented normals.
+func ApplyMeshDeform(md MeshData3D, deform [4]float64) MeshData3D {
+	if !HasMeshDeform(deform) || len(md.Positions) < 3 || len(md.Indices) < 3 {
+		return md
+	}
+	arch, cup, twist, wave := deform[0], deform[1], deform[2], deform[3]
+	mn, mx := md.MinPos, md.MaxPos
+	if mn == mx {
+		mn, mx = computeMeshBounds3D(md.Positions)
+	}
+	spanX := math.Max(1e-6, mx[0]-mn[0])
+	spanY := math.Max(1e-6, mx[1]-mn[1])
+	pos := make([]float32, len(md.Positions))
+	copy(pos, md.Positions)
+	nrm := make([]float32, len(md.Normals))
+	copy(nrm, md.Normals)
+	for i := 0; i+2 < len(pos); i += 3 {
+		x, y, z := float64(pos[i]), float64(pos[i+1]), float64(pos[i+2])
+		u := (x-mn[0])/spanX - 0.5
+		v := (y - mn[1]) / spanY
+		s := u * 2.0
+		dz := arch*v*v + cup*s*s + wave*math.Sin(v*math.Pi*4.0)*s
+		z += dz
+		if math.Abs(twist) > 1e-6 {
+			ang := twist * v
+			ca, sa := math.Cos(ang), math.Sin(ang)
+			x, z = x*ca-z*sa, x*sa+z*ca
+		}
+		pos[i], pos[i+1], pos[i+2] = float32(x), float32(y), float32(z)
+	}
+	// Recompute per-triangle normals preserving original facing sign.
+	for i := 0; i+2 < len(md.Indices); i += 3 {
+		i0, i1, i2 := int(md.Indices[i])*3, int(md.Indices[i+1])*3, int(md.Indices[i+2])*3
+		e1 := [3]float64{float64(pos[i1] - pos[i0]), float64(pos[i1+1] - pos[i0+1]), float64(pos[i1+2] - pos[i0+2])}
+		e2 := [3]float64{float64(pos[i2] - pos[i0]), float64(pos[i2+1] - pos[i0+1]), float64(pos[i2+2] - pos[i0+2])}
+		cx := e1[1]*e2[2] - e1[2]*e2[1]
+		cy := e1[2]*e2[0] - e1[0]*e2[2]
+		cz := e1[0]*e2[1] - e1[1]*e2[0]
+		cl := math.Sqrt(cx*cx + cy*cy + cz*cz)
+		if cl > 1e-9 {
+			ox, oy, oz := float64(md.Normals[i0]), float64(md.Normals[i0+1]), float64(md.Normals[i0+2])
+			if cx*ox+cy*oy+cz*oz < 0 {
+				cx, cy, cz = -cx, -cy, -cz
+			}
+			nf := [3]float32{float32(cx / cl), float32(cy / cl), float32(cz / cl)}
+			for _, off := range [3]int{i0, i1, i2} {
+				nrm[off], nrm[off+1], nrm[off+2] = nf[0], nf[1], nf[2]
+			}
+		}
+	}
+	out := MeshData3D{Positions: pos, Normals: nrm, UVs: md.UVs, Indices: md.Indices}
+	out.MinPos, out.MaxPos = computeMeshBounds3D(pos)
+	return out
+}
+
+// BuildSurfaceMeshData builds a smooth freeform 3D UV surface mesh from paired (x, y), (z, 0) rows.
+// Works for drooping foliage, crumpled cloth, drapes, waves, pillows, and terrain.
+func BuildSurfaceMeshData(rowsPacked [][]Vec2) MeshData3D {
+	rows := len(rowsPacked)
+	if rows < 2 {
+		return BuildBoxMeshData(0.1, 0.1, 0.1)
+	}
+	cols := len(rowsPacked[0]) / 2
+	if cols < 2 {
+		return BuildBoxMeshData(0.1, 0.1, 0.1)
+	}
+	for _, r := range rowsPacked[1:] {
+		if len(r)/2 < cols {
+			cols = len(r) / 2
+		}
+	}
+	grid := make([]Vec3, rows*cols)
+	for iy := range rows {
+		r := rowsPacked[iy]
+		for ix := range cols {
+			grid[iy*cols+ix] = Vec3{X: r[ix*2].X, Y: r[ix*2].Y, Z: r[ix*2+1].X}
+		}
+	}
+	var m MeshData3D
+	for iy := range rows {
+		v := float32(iy) / float32(rows-1)
+		for ix := range cols {
+			u := float32(ix) / float32(cols-1)
+			p := grid[iy*cols+ix]
+			ix0 := max(0, ix-1)
+			ix1 := min(cols-1, ix+1)
+			iy0 := max(0, iy-1)
+			iy1 := min(rows-1, iy+1)
+			pu := Vec3{grid[iy*cols+ix1].X - grid[iy*cols+ix0].X, grid[iy*cols+ix1].Y - grid[iy*cols+ix0].Y, grid[iy*cols+ix1].Z - grid[iy*cols+ix0].Z}
+			pv := Vec3{grid[iy1*cols+ix].X - grid[iy0*cols+ix].X, grid[iy1*cols+ix].Y - grid[iy0*cols+ix].Y, grid[iy1*cols+ix].Z - grid[iy0*cols+ix].Z}
+			nm := vecCross(pu, pv)
+			l := math.Sqrt(vecDot(nm, nm))
+			n3 := [3]float32{0, 0, 1}
+			if l > 1e-9 {
+				n3 = [3]float32{float32(nm.X / l), float32(nm.Y / l), float32(nm.Z / l)}
+			}
+			appendMeshVert(&m, [3]float32{float32(p.X), float32(p.Y), float32(p.Z)}, n3, [2]float32{u, v})
+		}
+	}
+	stride := uint32(cols)
+	for iy := range uint32(rows - 1) {
+		for ix := range uint32(cols - 1) {
+			a := iy*stride + ix
+			b := a + 1
+			c := (iy+1)*stride + ix
+			d := c + 1
+			m.Indices = append(m.Indices, a, b, d, a, d, c)
+		}
+	}
+	m.MinPos, m.MaxPos = computeMeshBounds3D(m.Positions)
+	return m
 }

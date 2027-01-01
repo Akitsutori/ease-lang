@@ -143,6 +143,10 @@ func parseMeshKindByte(s string) uint8 {
 		return desktop.WorldPrimSweepProfile
 	case "loft":
 		return desktop.WorldPrimLoft
+	case "patch":
+		return desktop.WorldPrimPatch
+	case "surface":
+		return desktop.WorldPrimSurface
 	default:
 		return 0
 	}
@@ -263,6 +267,14 @@ func readWorldProp(pr *RecordValue) (desktop.Prop3D, bool) {
 		prop.MeshHoles = readWorldHoles(mr.Fields["holes"])
 		if um, ok := mr.Fields["uv_mode"].(string); ok && um == "normalized" {
 			prop.MeshUVMode = 1
+		}
+		if dr, ok := mr.Fields["deform"].(*RecordValue); ok && dr != nil {
+			prop.MeshDeform = [4]float64{
+				float64(float32(readWorldFloat(dr, "arch", 0))),
+				float64(float32(readWorldFloat(dr, "cup", 0))),
+				float64(float32(readWorldFloat(dr, "twist", 0))),
+				float64(float32(readWorldFloat(dr, "wave", 0))),
+			}
 		}
 	}
 	if mat, ok := pr.Fields["material"].(*RecordValue); ok && mat != nil {
@@ -614,10 +626,11 @@ func (ev *Evaluator) execScreenNormals(args []Value, line, col int) (Value, erro
 			xp := (x + 1) % w
 			hL := heights[y*w+xm]
 			hR := heights[y*w+xp]
-			hD := heights[ym*w+x]
-			hU := heights[yp*w+x]
+			// PNG row 0 is top (+Y down), so ym is above and yp is below in glTF/OpenGL tangent space.
+			hU := heights[ym*w+x]
+			hD := heights[yp*w+x]
 			nx := (hL - hR) * 0.5 * strength
-			ny := (hU - hD) * 0.5 * strength
+			ny := (hD - hU) * 0.5 * strength
 			invLen := 1.0 / math.Sqrt(nx*nx+ny*ny+1.0)
 			r := clampChannelByte((nx*invLen*0.5 + 0.5) * 255.0)
 			g := clampChannelByte((ny*invLen*0.5 + 0.5) * 255.0)

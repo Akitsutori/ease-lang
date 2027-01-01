@@ -22,24 +22,25 @@ to wood_sample u v base_r base_g base_b wear returns screen.PBRSample
     warp = math:fbm (u * 3.0 + 1.1) (v * 3.0 + 2.7) 3 3 3
     phase = u * 5.0 + warp * 2.4 + v * 1.1
     ring = math:fract phase
-    late = math:clamp ((ring - 0.72) * 3.6) 0.0 1.0
-    fib = math:fbm (u * 28.0 + warp * 1.4) (v * 3.0) 4 28 3
-    micro = math:fbm (u * 32.0 + 3.3) (v * 32.0 + 7.1) 3 32 32
-    crack = math:clamp (((math:fbm (u * 24.0 + 4.1) (v * 2.0 + 1.3) 3 24 2) - 0.64) * 12.0 * wear) 0.0 1.0
+    # Smooth sawtooth annual-ring falloff avoids 1-pixel normal-map knife cliffs that shimmer when orbiting.
+    late = (math:smoothstep 0.68 0.92 ring) * (1.0 - (math:smoothstep 0.92 1.00 ring))
+    fib = math:fbm (u * 20.0 + warp * 1.4) (v * 3.0) 3 20 3
+    micro = math:fbm (u * 24.0 + 3.3) (v * 24.0 + 7.1) 2 24 24
+    crack = math:clamp (((math:fbm (u * 18.0 + 4.1) (v * 2.0 + 1.3) 3 18 2) - 0.66) * 8.0 * wear) 0.0 1.0
     fiber = math:clamp ((1.0 - late) * 0.62 + fib * 0.38) 0.0 1.0
-    mul = 0.74 + fiber * 0.42 + (micro - 0.5) * 0.12
-    r = math:lerp (base_r * mul) (base_r * 0.34) crack
-    g = math:lerp (base_g * mul) (base_g * 0.33) crack
-    b = math:lerp (base_b * mul) (base_b * 0.32) crack
-    h = max 0.0 (fiber * 0.72 + micro * 0.28 - crack * 0.65)
-    rough = math:lerp 0.86 0.98 (math:saturate ((1.0 - fiber) * 0.6 + crack * 0.5 + wear * 0.25))
+    mul = 0.78 + fiber * 0.36 + (micro - 0.5) * 0.10
+    r = math:lerp (base_r * mul) (base_r * 0.38) crack
+    g = math:lerp (base_g * mul) (base_g * 0.36) crack
+    b = math:lerp (base_b * mul) (base_b * 0.34) crack
+    h = max 0.0 (fiber * 0.65 + micro * 0.35 - crack * 0.45)
+    rough = math:lerp 0.88 0.98 (math:saturate ((1.0 - fiber) * 0.6 + crack * 0.5 + wear * 0.25))
     -> sample (rgb r g b) h rough 0.0
 end
 
-# Matte weathered solid timber with vertical grain, fine cracks, and calibrated roughness (0.86..0.98).
+# Matte weathered solid timber with vertical grain, fine cracks, and calibrated roughness (0.88..0.98).
 to wood target name sz base_r base_g base_b wear returns screen.Material3D
     samples = swarm over (grid sz sz of screen.PBRSample) -> wood_sample ((it.x - 1) / sz) ((it.y - 1) / sz) base_r base_g base_b wear
-    -> screen:bakePbr target name samples 8.0
+    -> screen:bakePbr target name samples 2.2
 end
 
 to plywood_sample u v base_r base_g base_b wear returns screen.PBRSample

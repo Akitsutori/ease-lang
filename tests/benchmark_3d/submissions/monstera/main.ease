@@ -1,0 +1,181 @@
+import math
+import screen
+import pbr
+import system
+import testing
+import text
+import "./parts/stand.ease" as stand
+import "./parts/pot.ease" as pot
+import "./parts/leaf.ease" as leaf
+
+# Mid-century potted Monstera deliciosa (modular 3-tier assembly).
+# Exact R_y * R_x * R_z Euler rotation helper matches Ease/glTF world transform
+# so every leaf's visible petiole notch attaches flush to its stem tip.
+
+to p3 x y z returns screen.Point3D
+    -> screen.Point3D with x = x, y = y, z = z
+end
+
+to rot_euler p r returns screen.Point3D
+    cx = math:cos r.x
+    sx = math:sin r.x
+    cy = math:cos r.y
+    sy = math:sin r.y
+    cz = math:cos r.z
+    sz = math:sin r.z
+    ax = p.x * cz - p.y * sz
+    ay = p.x * sz + p.y * cz
+    az = p.z
+    bx = ax
+    by = ay * cx - az * sx
+    bz = ay * sx + az * cx
+    -> p3 (bx * cy + bz * sy) by (0.0 - bx * sy + bz * cy)
+end
+
+# Cream/off-white glazed stoneware ceramic with delicate speckle micro-texture.
+to ceramic_sample u v returns screen.PBRSample
+    speck = math:fbm (u * 38.0 + 2.1) (v * 38.0 + 5.3) 3 38 38
+    mottle = math:fbm (u * 8.0 + 0.4) (v * 8.0 + 1.9) 3 8 8
+    dot = math:clamp ((speck - 0.68) * 14.0) 0.0 1.0
+    base = 228.0 + (mottle - 0.5) * 14.0
+    r = math:lerp base 140.0 (dot * 0.45)
+    g = math:lerp (base - 4.0) 128.0 (dot * 0.45)
+    b = math:lerp (base - 12.0) 114.0 (dot * 0.45)
+    h = 0.5 + (mottle - 0.5) * 0.25 + dot * 0.15
+    rough = math:lerp 0.22 0.44 dot
+    -> screen.PBRSample with color = (pbr:rgb r g b), height = (math:saturate h), roughness = (math:saturate rough), metalness = 0.0
+end
+
+# Computes the exact world-space leaf placement so local (0.5, LeafAttachV) lands on `tip`.
+to compute_leaf_placement tip yaw_deg pitch leaf_sc seed hole_pairs returns screen.Point3D
+    yaw = yaw_deg * math.pi / 180.0
+    d = leaf:leaf_dims leaf_sc seed
+    local_att = leaf:leaf_surface_pt 0.5 leaf.LeafAttachV d.x d.y leaf_sc seed hole_pairs
+    rot = p3 pitch (0.0 - yaw + math.pi * 0.5) 0.0
+    off = rot_euler local_att rot
+    -> p3 (tip.x - off.x) (tip.y - off.y) (tip.z - off.z)
+end
+
+# Single arched stem + seed-varied draped Monstera leaf attached exactly at stem tip.
+to build_stem_and_leaf idx yaw_deg lean height_m leaf_sc seed hole_pairs stem_mat leaf_mat returns sequence of screen.Prop3D
+    yaw = yaw_deg * math.pi / 180.0
+    ca = math:cos yaw
+    sa = math:sin yaw
+    base_y = 0.525
+    r0 = 0.022 + 0.016 * (math:sin (idx * 2.3) * 0.5 + 0.5)
+    p0 = p3 (ca * r0) base_y (sa * r0)
+    p1 = p3 (ca * (r0 + lean * 0.30)) (base_y + height_m * 0.50) (sa * (r0 + lean * 0.30))
+    p2 = p3 (ca * (r0 + lean * 0.72)) (base_y + height_m * 0.90) (sa * (r0 + lean * 0.72))
+    tip = p3 (ca * (r0 + lean)) (base_y + height_m) (sa * (r0 + lean))
+    stem_mesh = screen:sweep (sequence p0, p1, p2, tip) (sequence 0.0105, 0.0088, 0.0072, 0.0058) 8
+    stem_prop = screen.Prop3D with name = "stem_{idx}", mesh = stem_mesh, material = stem_mat
+
+    leaf_m = leaf:build_leaf_mesh leaf_sc seed hole_pairs
+    # Positive pitch tilts local +Y outward and local +Z (droop) straight down toward floor.
+    pitch = 0.85 + 0.55 * (lean / 0.42)
+    rot = p3 pitch (0.0 - yaw + math.pi * 0.5) 0.0
+    leaf_pos = compute_leaf_placement tip yaw_deg pitch leaf_sc seed hole_pairs
+    leaf_prop = screen.Prop3D with name = "leaf_{idx}", mesh = leaf_m, position = leaf_pos, rotation = rot, material = leaf_mat
+    -> sequence stem_prop, leaf_prop
+end
+
+to build_foliage stem_mat leaf_young leaf_mid leaf_aged returns screen.Group3D
+    props = sequence of screen.Prop3D
+    # Inner upright hero leaves (deep green, larger, cascading slightly at tips)
+    s1 = build_stem_and_leaf 1 12 0.16 0.60 1.08 1.1 3 stem_mat leaf_young
+    s2 = build_stem_and_leaf 2 135 0.20 0.58 1.04 2.4 3 stem_mat leaf_mid
+    s3 = build_stem_and_leaf 3 250 0.18 0.64 1.15 3.7 3 stem_mat leaf_young
+    # Mid outward-arching leaves (rich organic canopy)
+    s4 = build_stem_and_leaf 4 62 0.30 0.46 1.00 4.9 3 stem_mat leaf_mid
+    s5 = build_stem_and_leaf 5 188 0.33 0.44 1.02 5.3 2 stem_mat leaf_mid
+    s6 = build_stem_and_leaf 6 306 0.29 0.48 0.96 6.8 3 stem_mat leaf_young
+    # Lower cascading older leaves (visible margin yellowing, steeper downward droop)
+    s7 = build_stem_and_leaf 7 34 0.39 0.28 0.90 7.2 2 stem_mat leaf_aged
+    s8 = build_stem_and_leaf 8 108 0.37 0.32 0.92 8.6 2 stem_mat leaf_mid
+    s9 = build_stem_and_leaf 9 222 0.41 0.26 0.86 9.1 1 stem_mat leaf_aged
+    s10 = build_stem_and_leaf 10 286 0.36 0.32 0.94 10.4 2 stem_mat leaf_aged
+    # Inner small/mid filler leaves closing the center gap around the pot rim
+    s11 = build_stem_and_leaf 11 162 0.19 0.34 0.72 11.9 1 stem_mat leaf_young
+    s12 = build_stem_and_leaf 12 24 0.22 0.26 0.66 12.6 1 stem_mat leaf_mid
+    s13 = build_stem_and_leaf 13 204 0.18 0.24 0.68 13.4 1 stem_mat leaf_young
+    s14 = build_stem_and_leaf 14 334 0.24 0.30 0.74 14.8 2 stem_mat leaf_aged
+    s15 = build_stem_and_leaf 15 88 0.16 0.36 0.76 15.2 2 stem_mat leaf_young
+    all_sets = sequence s1, s2, s3, s4, s5, s6, s7, s8, s9, s10, s11, s12, s13, s14, s15
+    loop over all_sets
+        loop over it
+            props = append props it
+        end
+    end
+    -> screen.Group3D with name = "foliage", props = props
+end
+
+to build_monstera_world win returns screen.World3D
+    walnut_mat = pbr:wood win "WalnutStand" 128 112 72 46 0.55
+    soil_mat   = pbr:concrete win "PottingSoil" 96 58 0.85
+    cer_s      = swarm over (grid 128 128 of screen.PBRSample) -> ceramic_sample ((it.x - 1) / 128) ((it.y - 1) / 128)
+    cer_mat    = screen:bakePbr win "CreamCeramic" cer_s 3.5
+
+    leaf_young = leaf:build_leaf_mat win "MonsteraYoung" 128 1.0 0.05 0.0 0.0
+    leaf_mid   = leaf:build_leaf_mat win "MonsteraMid"   128 3.7 0.22 0.31 0.19
+    leaf_aged  = leaf:build_leaf_mat win "MonsteraAged"  128 7.4 0.72 0.57 0.43
+    stem_mat   = screen.Material3D with name = "MonsteraStem", color = "#2f5a29", roughness = 0.52, metalness = 0.0
+
+    stand_grp   = stand:build_stand walnut_mat
+    pot_grp     = pot:build_pot cer_mat soil_mat
+    foliage_grp = build_foliage stem_mat leaf_young leaf_mid leaf_aged
+
+    cam = screen.Camera3D with position = (p3 0.0 0.78 2.15), yaw = 0.0, pitch = -0.06, fov = 42
+    env = screen.Environment3D with sky = "#c4cbd4", horizon = "#dfe3e8", ambient = 0.44, fog = 0.0, bloom = 0.2, exposure = 1.05
+    sun = screen.Sun3D with direction = (p3 -0.45 -0.78 -0.45), color = "#fff8eb", intensity = 1.65
+    -> screen.World3D with camera = cam, sun = sun, environment = env, groups = (sequence stand_grp, pot_grp, foliage_grp)
+end
+
+to main
+    win = screen.Screen with width = 1024, height = 768, title = "Monstera", fps = 60
+    world = build_monstera_world win
+    n = screen:exportGlb world "tests/benchmark_3d/submissions/monstera/monstera.glb"
+    say n
+end
+
+main
+
+test "monstera construction rules: exact stem-leaf attachment, gravity droop, glTF validity"
+    testing:memfs
+    # 1) Exact world-space contact between stem tip and leaf petiole notch (<= 1 mm)
+    tip = p3 0.30 0.90 0.15
+    yaw_deg = 62.0
+    pitch = 1.24
+    sc = 1.0
+    seed = 4.9
+    d = leaf:leaf_dims sc seed
+    pos = compute_leaf_placement tip yaw_deg pitch sc seed 3
+    rot = p3 pitch (0.0 - yaw_deg * math.pi / 180.0 + math.pi * 0.5) 0.0
+    att_local = leaf:leaf_surface_pt 0.5 leaf.LeafAttachV d.x d.y sc seed 3
+    att_off = rot_euler att_local rot
+    dx = (pos.x + att_off.x) - tip.x
+    dy = (pos.y + att_off.y) - tip.y
+    dz = (pos.z + att_off.z) - tip.z
+    err = math:sqrt (dx * dx + dy * dy + dz * dz)
+    expect err < 0.001
+
+    # 2) Gravity rule in world space: leaf tip & outer margin hang BELOW leaf center
+    w_mid  = rot_euler (leaf:leaf_surface_pt 0.5 0.40 d.x d.y sc seed 3) rot
+    w_tip  = rot_euler (leaf:leaf_surface_pt 0.5 1.00 d.x d.y sc seed 3) rot
+    w_edge = rot_euler (leaf:leaf_surface_pt 0.0 0.55 d.x d.y sc seed 3) rot
+    expect w_tip.y < w_mid.y
+    expect w_edge.y < w_mid.y
+
+    # 3) Valid glTF 2.0 export with varied leaf materials
+    win = screen.Screen with width = 320, height = 240, title = "test", fps = 60
+    w = build_monstera_world win
+    n = screen:exportGlb w "monstera.glb"
+    expect n > 10000
+    raw = system:load "monstera.glb" as bytes
+    expect (get raw 1) is 103
+    expect (get raw 2) is 108
+    expect (get raw 3) is 84
+    expect (get raw 4) is 70
+    txt = text:recover raw "utf-8" "?"
+    expect contains txt "MonsteraYoung"
+    expect contains txt "MonsteraAged"
+end

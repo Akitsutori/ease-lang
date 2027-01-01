@@ -497,18 +497,21 @@ func TestAllScreenMesh3DConstructorsHaveRenderAndExportParity(t *testing.T) {
 		expr string
 		kind uint8
 	}{
-		"box":        {"screen:box 0.8 0.6 0.4", desktop.WorldPrimBox},
-		"sphere":     {"screen:sphere 0.5", desktop.WorldPrimSphere},
-		"cylinder":   {"screen:cylinder 0.3 0.9", desktop.WorldPrimCylinder},
-		"capsule":    {"screen:capsule 0.25 0.8", desktop.WorldPrimCapsule},
-		"torus":      {"screen:torus 0.4 0.1", desktop.WorldPrimTorus},
-		"bevel":      {"screen:bevel 0.8 0.5 0.4 0.02", desktop.WorldPrimBevel},
-		"lathe":      {"screen:lathe prof 16", desktop.WorldPrimLathe},
-		"extrude":    {"screen:extrude prof (sequence (screen.Ring2D with points = hole)) 0.06", desktop.WorldPrimExtrude},
-		"extrude_uv": {"screen:extrude_uv prof (sequence (screen.Ring2D with points = hole)) 0.06 \"normalized\"", desktop.WorldPrimExtrude},
+		"box":           {"screen:box 0.8 0.6 0.4", desktop.WorldPrimBox},
+		"sphere":        {"screen:sphere 0.5", desktop.WorldPrimSphere},
+		"cylinder":      {"screen:cylinder 0.3 0.9", desktop.WorldPrimCylinder},
+		"capsule":       {"screen:capsule 0.25 0.8", desktop.WorldPrimCapsule},
+		"torus":         {"screen:torus 0.4 0.1", desktop.WorldPrimTorus},
+		"bevel":         {"screen:bevel 0.8 0.5 0.4 0.02", desktop.WorldPrimBevel},
+		"lathe":         {"screen:lathe prof 16", desktop.WorldPrimLathe},
+		"extrude":       {"screen:extrude prof (sequence (screen.Ring2D with points = hole)) 0.06", desktop.WorldPrimExtrude},
+		"extrude_uv":    {"screen:extrude_uv prof (sequence (screen.Ring2D with points = hole)) 0.06 \"normalized\"", desktop.WorldPrimExtrude},
 		"sweep":         {"screen:sweep (sequence (screen.Point3D with x = 0, y = 0, z = 0), (screen.Point3D with x = 0.05, y = 0.5, z = 0.02), (screen.Point3D with x = 0, y = 1.0, z = 0)) (sequence 0.03, 0.02, 0.015) 8", desktop.WorldPrimSweep},
 		"sweep_profile": {"screen:sweep_profile prof (sequence (screen.Point3D with x = 0, y = 0, z = 0), (screen.Point3D with x = 0.05, y = 0.5, z = 0.02), (screen.Point3D with x = 0, y = 1.0, z = 0)) (sequence 1.0, 0.8, 0.5) (sequence 0.0, 0.5, 1.0)", desktop.WorldPrimSweepProfile},
 		"loft":          {"screen:loft (sequence (screen.Ring2D with points = (screen:ring_points 0.2 8)), (screen.Ring2D with points = (screen:ring_points 0.1 8))) (sequence 0.0, 0.5)", desktop.WorldPrimLoft},
+		"patch":         {"screen:patch 0.4 0.6 8 10 -0.15 0.05 0.2 0.02", desktop.WorldPrimPatch},
+		"deform":        {"screen:deform (screen:box 0.4 0.6 0.02) -0.12 0.04 0.15 0.01", desktop.WorldPrimBox},
+		"surface":       {"screen:surface (swarm over (grid 4 4 of screen.Point3D) -> screen.Point3D with x = (it.x - 2.5) * 0.1, y = (it.y - 1) * 0.1, z = 0.02 * (it.x - 2.5) * (it.y - 1))", desktop.WorldPrimSurface},
 	}
 
 	dir := t.TempDir()

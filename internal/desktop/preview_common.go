@@ -64,7 +64,15 @@ func propLocalBounds(prop Prop3D) (Vec3, Vec3) {
 		return Vec3{float64(md.MinPos[0]), float64(md.MinPos[1]), float64(md.MinPos[2])},
 			Vec3{float64(md.MaxPos[0]), float64(md.MaxPos[1]), float64(md.MaxPos[2])}
 	case WorldPrimLoft:
-		md := BuildLoftMeshData(prop.MeshHoles, prop.MeshProfile)
+		md := ApplyMeshDeform(BuildLoftMeshData(prop.MeshHoles, prop.MeshProfile), prop.MeshDeform)
+		return Vec3{float64(md.MinPos[0]), float64(md.MinPos[1]), float64(md.MinPos[2])},
+			Vec3{float64(md.MaxPos[0]), float64(md.MaxPos[1]), float64(md.MaxPos[2])}
+	case WorldPrimPatch:
+		md := ApplyMeshDeform(BuildPatchMeshData(prop.MeshSize.X, prop.MeshSize.Y, prop.MeshSegments, prop.MeshProfile), prop.MeshDeform)
+		return Vec3{float64(md.MinPos[0]), float64(md.MinPos[1]), float64(md.MinPos[2])},
+			Vec3{float64(md.MaxPos[0]), float64(md.MaxPos[1]), float64(md.MaxPos[2])}
+	case WorldPrimSurface:
+		md := ApplyMeshDeform(BuildSurfaceMeshData(prop.MeshHoles), prop.MeshDeform)
 		return Vec3{float64(md.MinPos[0]), float64(md.MinPos[1]), float64(md.MinPos[2])},
 			Vec3{float64(md.MaxPos[0]), float64(md.MaxPos[1]), float64(md.MaxPos[2])}
 	default:

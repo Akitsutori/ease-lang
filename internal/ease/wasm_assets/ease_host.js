@@ -197,11 +197,12 @@
     return { pos: [p.pos[0]+rp[0], p.pos[1]+rp[1], p.pos[2]+rp[2]], rot: composeEulerJS(p.rot, c.rot), scale: [c.scale[0]*p.scale[0], c.scale[1]*p.scale[1], c.scale[2]*p.scale[2]] };
   }
   function readPropEntryJS(dv, st, readStrFn) {
-    if (st.off + 148 > dv.byteLength) return null;
+    if (st.off + 164 > dv.byteLength) return null;
     const o = st.off;
     const profLen = dv.getUint32(o + 116, true);
     const holeCount = dv.getUint32(o + 120, true);
-    st.off = o + 148;
+    const meshDeform = [dv.getFloat32(o + 148, true), dv.getFloat32(o + 152, true), dv.getFloat32(o + 156, true), dv.getFloat32(o + 160, true)];
+    st.off = o + 164;
     if (st.off + profLen * 8 > dv.byteLength) return null;
     const profile = [];
     for (let i = 0; i < profLen; i++) {
@@ -246,6 +247,7 @@
       meshSegments: dv.getInt32(o + 112, true),
       meshProfile: profile,
       meshHoles: holes,
+      meshDeform,
     };
   }
   function decodeGroupsJS(dv, st, count, parent, readStrFn, out) {
@@ -526,13 +528,24 @@
     const outer = orientRing(outer0, true);
     const chs = (holes || []).map(cleanRing).filter(h => h.length >= 3).map(h => orientRing(h, false));
     chs.sort((a, b) => { const ha = a[rmIdx(a)], hb = b[rmIdx(b)]; return hb[0] !== ha[0] ? hb[0] - ha[0] : hb[1] - ha[1]; });
+    const samePt = (a, b) => Math.abs(a[0] - b[0]) < 1e-9 && Math.abs(a[1] - b[1]) < 1e-9;
+    const segCross = (a, b, c, d) => {
+      if (samePt(a, c) || samePt(a, d) || samePt(b, c) || samePt(b, d)) return false;
+      const o1 = cross2(a, b, c), o2 = cross2(a, b, d), o3 = cross2(c, d, a), o4 = cross2(c, d, b);
+      return ((o1 > 1e-10 && o2 < -1e-10) || (o1 < -1e-10 && o2 > 1e-10)) && ((o3 > 1e-10 && o4 < -1e-10) || (o3 < -1e-10 && o4 > 1e-10));
+    };
+    const bridgeClear = (m, pIdx) => {
+      const t = poly[pIdx];
+      for (let i = 0; i < poly.length; i++) if (segCross(m, t, poly[i], poly[(i + 1) % poly.length])) return false;
+      return true;
+    };
     let poly = outer.slice();
     for (const h of chs) {
       const mIdx = rmIdx(h), m = h[mIdx];
       let bestX = Infinity, bestP = 0, bestI = m, found = false;
       for (let i = 0; i < poly.length; i++) {
         const a = poly[i], b = poly[(i + 1) % poly.length];
-        if ((a[1] > m[1] && b[1] > m[1]) || (a[1] < m[1] && b[1] < m[1]) || Math.abs(a[1] - b[1]) < 1e-9) continue;
+        if (!(a[1] <= m[1] && b[1] > m[1]) || Math.abs(a[1] - b[1]) < 1e-12) continue;
         const ix = a[0] + ((m[1] - a[1]) / (b[1] - a[1])) * (b[0] - a[0]);
         if (ix >= m[0] - 1e-9 && ix < bestX) { bestX = ix; bestI = [ix, m[1]]; bestP = a[0] >= b[0] ? i : (i + 1) % poly.length; found = true; }
       }
@@ -544,11 +557,21 @@
         let bestCos = -2, bestDist = Infinity, chosen = bestP;
         for (let i = 0; i < poly.length; i++) {
           if (i === bestP || poly[i][0] < m[0] - 1e-9) continue;
+          const prev = poly[(i + poly.length - 1) % poly.length], next = poly[(i + 1) % poly.length];
+          if (cross2(prev, poly[i], next) >= -1e-10) continue;
           if (!(ccw ? ptInTri(poly[i], m, bestI, pc) : ptInTri(poly[i], m, pc, bestI))) continue;
           const dx = poly[i][0] - m[0], dy = poly[i][1] - m[1], d = Math.hypot(dx, dy);
           if (d < 1e-9) continue;
           const c = dx / d;
           if (c > bestCos + 1e-9 || (Math.abs(c - bestCos) <= 1e-9 && d < bestDist)) { bestCos = c; bestDist = d; chosen = i; }
+        }
+        if (!bridgeClear(m, chosen)) {
+          let bestD = Infinity;
+          for (let i = 0; i < poly.length; i++) {
+            if (!bridgeClear(m, i)) continue;
+            const d = (poly[i][0]-m[0])**2 + (poly[i][1]-m[1])**2;
+            if (d < bestD) { bestD = d; chosen = i; }
+          }
         }
         bestP = chosen;
       }
@@ -672,7 +695,7 @@
     for (let i = 0; i < n - 1; i++) {
       for (let j = 0; j < segs; j++) {
         const a = ring[i*cols+j], b = ring[i*cols+j+1], c = ring[(i+1)*cols+j], d = ring[(i+1)*cols+j+1];
-        emitV(a); emitV(c); emitV(d); emitV(a); emitV(d); emitV(b);
+        emitV(a); emitV(b); emitV(d); emitV(a); emitV(d); emitV(c);
       }
     }
     const addCap = (idx, flip) => {
@@ -714,8 +737,8 @@
     };
     for (let i = 0; i < n - 1; i++) {
       for (let j = 0; j < m; j++) {
-        emit(i, j); emit(i+1, j); emit(i+1, j+1);
-        emit(i, j); emit(i+1, j+1); emit(i, j+1);
+        emit(i, j); emit(i, j+1); emit(i+1, j+1);
+        emit(i, j); emit(i+1, j+1); emit(i+1, j);
       }
     }
     const addCap = (idx, flip) => {
@@ -806,12 +829,109 @@
     }
     return appendSmoothRingsJS(rings, vCoords);
   }
+  function buildPatchVertsJS(w, h, segsX, profile) {
+    w = Math.max(0.001, w); h = Math.max(0.001, h);
+    segsX = Math.max(2, Math.min(64, segsX >= 2 ? segsX : 16));
+    let segsY = 16, arch = 0, cup = 0, twist = 0, wave = 0;
+    if (profile && profile.length >= 1) { segsY = Math.max(2, Math.min(64, Math.round(profile[0][0]) >= 2 ? Math.round(profile[0][0]) : 16)); arch = profile[0][1]; }
+    if (profile && profile.length >= 2) { cup = profile[1][0]; twist = profile[1][1]; }
+    if (profile && profile.length >= 3) { wave = profile[2][0]; }
+    const cols = segsX + 1, rows = segsY + 1, g = [];
+    for (let iy = 0; iy < rows; iy++) {
+      const v = iy / segsY;
+      for (let ix = 0; ix < cols; ix++) {
+        const u = ix / segsX, s = (u - 0.5) * 2;
+        let x = (u - 0.5) * w, y = v * h, z = arch * v * v + cup * s * s + wave * Math.sin(v * Math.PI * 4) * s;
+        if (Math.abs(twist) > 1e-6) { const ca = Math.cos(twist * v), sa = Math.sin(twist * v); const nx = x * ca - z * sa; z = x * sa + z * ca; x = nx; }
+        g.push([x, y, z]);
+      }
+    }
+    const cross = (a, b) => [a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]];
+    const vtx = [];
+    for (let iy = 0; iy < rows; iy++) {
+      for (let ix = 0; ix < cols; ix++) {
+        const p = g[iy*cols+ix];
+        const px0 = g[iy*cols+Math.max(0, ix-1)], px1 = g[iy*cols+Math.min(segsX, ix+1)];
+        const py0 = g[Math.max(0, iy-1)*cols+ix], py1 = g[Math.min(segsY, iy+1)*cols+ix];
+        const nm = cross([px1[0]-px0[0], px1[1]-px0[1], px1[2]-px0[2]], [py1[0]-py0[0], py1[1]-py0[1], py1[2]-py0[2]]);
+        const l = Math.hypot(nm[0], nm[1], nm[2]) || 1;
+        vtx.push([p[0], p[1], p[2], nm[0]/l, nm[1]/l, nm[2]/l, ix/segsX, iy/segsY]);
+      }
+    }
+    const out = [];
+    const emit = (t) => pushPNU(out, t[0], t[1], t[2], t[3], t[4], t[5], t[6], t[7]);
+    for (let iy = 0; iy < segsY; iy++) for (let ix = 0; ix < segsX; ix++) {
+      const a = vtx[iy*cols+ix], b = vtx[iy*cols+ix+1], c = vtx[(iy+1)*cols+ix], d = vtx[(iy+1)*cols+ix+1];
+      emit(a); emit(b); emit(d); emit(a); emit(d); emit(c);
+    }
+    return new Float32Array(out);
+  }
+  function applyDeformVertsJS(data, deform) {
+    if (!deform || (Math.abs(deform[0])<=1e-6 && Math.abs(deform[1])<=1e-6 && Math.abs(deform[2])<=1e-6 && Math.abs(deform[3])<=1e-6)) return data;
+    const out = new Float32Array(data);
+    let mnX = Infinity, mxX = -Infinity, mnY = Infinity, mxY = -Infinity;
+    for (let i = 0; i < out.length; i += 8) { mnX = Math.min(mnX, out[i]); mxX = Math.max(mxX, out[i]); mnY = Math.min(mnY, out[i+1]); mxY = Math.max(mxY, out[i+1]); }
+    const spanX = Math.max(1e-6, mxX - mnX), spanY = Math.max(1e-6, mxY - mnY);
+    const [arch, cup, twist, wave] = deform;
+    for (let i = 0; i < out.length; i += 8) {
+      let x = out[i], y = out[i+1], z = out[i+2];
+      const u = (x - mnX) / spanX - 0.5, v = (y - mnY) / spanY, s = u * 2;
+      z += arch * v * v + cup * s * s + wave * Math.sin(v * Math.PI * 4) * s;
+      if (Math.abs(twist) > 1e-6) { const ca = Math.cos(twist * v), sa = Math.sin(twist * v); const nx = x * ca - z * sa; z = x * sa + z * ca; x = nx; }
+      out[i] = x; out[i+1] = y; out[i+2] = z;
+    }
+    for (let i = 0; i + 23 < out.length; i += 24) {
+      const e1 = [out[i+8]-out[i], out[i+9]-out[i+1], out[i+10]-out[i+2]];
+      const e2 = [out[i+16]-out[i], out[i+17]-out[i+1], out[i+18]-out[i+2]];
+      let cx = e1[1]*e2[2]-e1[2]*e2[1], cy = e1[2]*e2[0]-e1[0]*e2[2], cz = e1[0]*e2[1]-e1[1]*e2[0];
+      const cl = Math.hypot(cx, cy, cz);
+      if (cl > 1e-9) {
+        if (cx*out[i+3]+cy*out[i+4]+cz*out[i+5] < 0) { cx = -cx; cy = -cy; cz = -cz; }
+        for (const k of [0, 8, 16]) { out[i+k+3] = cx/cl; out[i+k+4] = cy/cl; out[i+k+5] = cz/cl; }
+      }
+    }
+    return out;
+  }
+  function buildSurfaceVertsJS(rowsPacked) {
+    const rows = rowsPacked ? rowsPacked.length : 0;
+    if (rows < 2) return buildUnitBoxJS();
+    let cols = Math.floor(rowsPacked[0].length / 2);
+    for (const r of rowsPacked) cols = Math.min(cols, Math.floor(r.length / 2));
+    if (cols < 2) return buildUnitBoxJS();
+    const g = [];
+    for (let iy = 0; iy < rows; iy++) {
+      const r = rowsPacked[iy];
+      for (let ix = 0; ix < cols; ix++) g.push([r[ix*2][0], r[ix*2][1], r[ix*2+1][0]]);
+    }
+    const cross = (a, b) => [a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]];
+    const vtx = [];
+    for (let iy = 0; iy < rows; iy++) {
+      for (let ix = 0; ix < cols; ix++) {
+        const p = g[iy*cols+ix];
+        const px0 = g[iy*cols+Math.max(0, ix-1)], px1 = g[iy*cols+Math.min(cols-1, ix+1)];
+        const py0 = g[Math.max(0, iy-1)*cols+ix], py1 = g[Math.min(rows-1, iy+1)*cols+ix];
+        const nm = cross([px1[0]-px0[0], px1[1]-px0[1], px1[2]-px0[2]], [py1[0]-py0[0], py1[1]-py0[1], py1[2]-py0[2]]);
+        const l = Math.hypot(nm[0], nm[1], nm[2]) || 1;
+        vtx.push([p[0], p[1], p[2], nm[0]/l, nm[1]/l, nm[2]/l, ix/(cols-1), iy/(rows-1)]);
+      }
+    }
+    const out = [];
+    const emit = (t) => pushPNU(out, t[0], t[1], t[2], t[3], t[4], t[5], t[6], t[7]);
+    for (let iy = 0; iy < rows - 1; iy++) for (let ix = 0; ix < cols - 1; ix++) {
+      const a = vtx[iy*cols+ix], b = vtx[iy*cols+ix+1], c = vtx[(iy+1)*cols+ix], d = vtx[(iy+1)*cols+ix+1];
+      emit(a); emit(b); emit(d); emit(a); emit(d); emit(c);
+    }
+    return new Float32Array(out);
+  }
   function resolveWorldPropMeshJS(p) {
-    if (p.meshKind === 6 || p.meshKind === 7 || p.meshKind === 8 || p.meshKind === 9 || p.meshKind === 10 || p.meshKind === 11) {
-      const key = p.meshKind === 6 ? ("b:" + p.meshSize.join(",") + "," + p.meshRadius) : p.meshKind === 7 ? ("l:" + p.meshSegments + ":" + JSON.stringify(p.meshProfile)) : p.meshKind === 9 ? ("s:" + p.meshSegments + ":" + JSON.stringify(p.meshProfile)) : p.meshKind === 10 ? ("sp:" + JSON.stringify(p.meshProfile) + ":" + JSON.stringify(p.meshHoles)) : p.meshKind === 11 ? ("lf:" + JSON.stringify(p.meshProfile) + ":" + JSON.stringify(p.meshHoles)) : ("e:" + p.meshSize[2] + ":" + JSON.stringify(p.meshProfile) + ":" + JSON.stringify(p.meshHoles));
+    const hasDef = p.meshDeform && (Math.abs(p.meshDeform[0])>1e-6 || Math.abs(p.meshDeform[1])>1e-6 || Math.abs(p.meshDeform[2])>1e-6 || Math.abs(p.meshDeform[3])>1e-6);
+    if (p.meshKind === 6 || p.meshKind === 7 || p.meshKind === 8 || p.meshKind === 9 || p.meshKind === 10 || p.meshKind === 11 || p.meshKind === 12 || p.meshKind === 13 || hasDef) {
+      const dKey = hasDef ? (":d" + p.meshDeform.map(v => v.toFixed(4)).join(",")) : "";
+      const key = (p.meshKind === 6 ? ("b:" + p.meshSize.join(",") + "," + p.meshRadius) : p.meshKind === 7 ? ("l:" + p.meshSegments + ":" + JSON.stringify(p.meshProfile)) : p.meshKind === 9 ? ("s:" + p.meshSegments + ":" + JSON.stringify(p.meshProfile)) : p.meshKind === 10 ? ("sp:" + JSON.stringify(p.meshProfile) + ":" + JSON.stringify(p.meshHoles)) : p.meshKind === 11 ? ("lf:" + JSON.stringify(p.meshProfile) + ":" + JSON.stringify(p.meshHoles)) : p.meshKind === 12 ? ("pt:" + p.meshSize[0] + "," + p.meshSize[1] + "," + p.meshSegments + ":" + JSON.stringify(p.meshProfile)) : p.meshKind === 13 ? ("sf:" + JSON.stringify(p.meshHoles)) : ("e:" + p.meshSize[2] + ":" + JSON.stringify(p.meshProfile) + ":" + JSON.stringify(p.meshHoles))) + dKey;
       let pm = dynWorldPrims.get(key);
       if (!pm) {
-        const data = p.meshKind === 6 ? buildBevelVertsJS(p.meshSize[0], p.meshSize[1], p.meshSize[2], p.meshRadius) : p.meshKind === 7 ? buildLatheVertsJS(p.meshProfile, p.meshSegments) : p.meshKind === 9 ? buildSweepVertsJS(p.meshProfile, p.meshSegments) : p.meshKind === 10 ? buildSweepProfileVertsJS(p.meshProfile, p.meshHoles) : p.meshKind === 11 ? buildLoftVertsJS(p.meshHoles, p.meshProfile) : buildExtrudeVertsJS(p.meshProfile, p.meshHoles, p.meshSize[2]);
+        const raw = p.meshKind === 6 ? buildBevelVertsJS(p.meshSize[0], p.meshSize[1], p.meshSize[2], p.meshRadius) : p.meshKind === 7 ? buildLatheVertsJS(p.meshProfile, p.meshSegments) : p.meshKind === 9 ? buildSweepVertsJS(p.meshProfile, p.meshSegments) : p.meshKind === 10 ? buildSweepProfileVertsJS(p.meshProfile, p.meshHoles) : p.meshKind === 11 ? buildLoftVertsJS(p.meshHoles, p.meshProfile) : p.meshKind === 12 ? buildPatchVertsJS(p.meshSize[0], p.meshSize[1], p.meshSegments, p.meshProfile) : p.meshKind === 13 ? buildSurfaceVertsJS(p.meshHoles) : buildExtrudeVertsJS(p.meshProfile, p.meshHoles, p.meshSize[2]);
+        const data = hasDef ? applyDeformVertsJS(raw, p.meshDeform) : raw;
         const vao = gl.createVertexArray(), vbo = gl.createBuffer();
         gl.bindVertexArray(vao); gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
         gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);

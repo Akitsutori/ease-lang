@@ -232,6 +232,17 @@ func TestMesh3DSweepSmoothTube(t *testing.T) {
 	if minV > 0.01 || maxV < 0.99 {
 		t.Fatalf("expected continuous sweep v in [0, 1], got [%.3f, %.3f]", minV, maxV)
 	}
+	// Verify every triangle has CCW outward winding matching its vertex normals.
+	for i := 0; i+2 < len(sw.Indices); i += 3 {
+		i0, i1, i2 := int(sw.Indices[i])*3, int(sw.Indices[i+1])*3, int(sw.Indices[i+2])*3
+		e1x, e1y, e1z := float64(sw.Positions[i1]-sw.Positions[i0]), float64(sw.Positions[i1+1]-sw.Positions[i0+1]), float64(sw.Positions[i1+2]-sw.Positions[i0+2])
+		e2x, e2y, e2z := float64(sw.Positions[i2]-sw.Positions[i0]), float64(sw.Positions[i2+1]-sw.Positions[i0+1]), float64(sw.Positions[i2+2]-sw.Positions[i0+2])
+		cx, cy, cz := e1y*e2z-e1z*e2y, e1z*e2x-e1x*e2z, e1x*e2y-e1y*e2x
+		nx, ny, nz := float64(sw.Normals[i0]+sw.Normals[i1]+sw.Normals[i2]), float64(sw.Normals[i0+1]+sw.Normals[i1+1]+sw.Normals[i2+1]), float64(sw.Normals[i0+2]+sw.Normals[i1+2]+sw.Normals[i2+2])
+		if cx*nx+cy*ny+cz*nz <= 0 {
+			t.Fatalf("sweep triangle %d has inward (back-face) winding: dot=%.6f", i/3, cx*nx+cy*ny+cz*nz)
+		}
+	}
 }
 
 func TestDesktopLockedMouseDelta720(t *testing.T) {
@@ -258,6 +269,81 @@ func TestDesktopLockedMouseDelta720(t *testing.T) {
 	}
 	if mx < 0 || my < 0 {
 		t.Fatalf("virtual coords crossed < 0: (%v,%v)", mx, my)
+	}
+}
+
+func TestExtrudeMultiHoleExactArea(t *testing.T) {
+	outer := []Vec2{
+		{0.0, 0.0},
+		{0.045, -0.018},
+		{0.095, 0.004},
+		{0.125, 0.062},
+		{0.128, 0.135},
+		{0.112, 0.205},
+		{0.072, 0.268},
+		{0.0, 0.312},
+		{-0.072, 0.268},
+		{-0.112, 0.205},
+		{-0.128, 0.135},
+		{-0.125, 0.062},
+		{-0.095, 0.004},
+		{-0.045, -0.018},
+	}
+	slot := func(cx, cy, hw, hh float64) []Vec2 {
+		return []Vec2{
+			{cx - hw, cy - hh},
+			{cx + hw, cy - hh},
+			{cx + hw, cy + hh},
+			{cx - hw, cy + hh},
+		}
+	}
+	holes := [][]Vec2{
+		slot(0.062, 0.095, 0.032, 0.009),
+		slot(0.056, 0.155, 0.028, 0.009),
+		slot(0.042, 0.212, 0.020, 0.008),
+		slot(-0.062, 0.112, 0.032, 0.009),
+		slot(-0.052, 0.176, 0.026, 0.009),
+	}
+	ringArea := func(r []Vec2) float64 {
+		sum := 0.0
+		for i := range r {
+			a, b := r[i], r[(i+1)%len(r)]
+			sum += a.X*b.Y - b.X*a.Y
+		}
+		return math.Abs(sum) * 0.5
+	}
+	wantCap := ringArea(outer)
+	for _, h := range holes {
+		wantCap -= ringArea(h)
+	}
+	md := BuildExtrudeMeshDataWithUV(outer, holes, 0.009, true)
+	gotFront := 0.0
+	for i := 0; i+2 < len(md.Indices); i += 3 {
+		i0, i1, i2 := int(md.Indices[i]), int(md.Indices[i+1]), int(md.Indices[i+2])
+		if md.Normals[i0*3+2] > 0.5 {
+			ax, ay := float64(md.Positions[i0*3]), float64(md.Positions[i0*3+1])
+			bx, by := float64(md.Positions[i1*3]), float64(md.Positions[i1*3+1])
+			cx, cy := float64(md.Positions[i2*3]), float64(md.Positions[i2*3+1])
+			gotFront += math.Abs((bx-ax)*(cy-ay)-(by-ay)*(cx-ax)) * 0.5
+		}
+	}
+	if math.Abs(gotFront-wantCap) > 1e-4 {
+		t.Fatalf("multi-hole extrude cap area mismatch: got %.6f, want %.6f (ratio %.3f)", gotFront, wantCap, gotFront/wantCap)
+	}
+}
+
+func TestPatchAndDeformGeometry(t *testing.T) {
+	p := BuildPatchMeshData(0.3, 0.4, 8, []Vec2{{10, -0.12}, {0.04, 0.2}, {0.015, 0}})
+	if len(p.Indices) != 8*10*6 {
+		t.Fatalf("unexpected patch index count: got %d, want %d", len(p.Indices), 8*10*6)
+	}
+	if p.MaxPos[2]-p.MinPos[2] < 0.05 {
+		t.Fatalf("expected doubly-curved patch Z span > 0.05, got [%.4f, %.4f]", p.MinPos[2], p.MaxPos[2])
+	}
+	b := BuildBoxMeshData(0.3, 0.4, 0.01)
+	bd := ApplyMeshDeform(b, [4]float64{-0.15, 0.05, 0.2, 0.02})
+	if bd.MaxPos[2]-bd.MinPos[2] <= b.MaxPos[2]-b.MinPos[2]+0.04 {
+		t.Fatalf("expected deform to curve box Z span, got %.4f -> %.4f", b.MaxPos[2]-b.MinPos[2], bd.MaxPos[2]-bd.MinPos[2])
 	}
 }
 

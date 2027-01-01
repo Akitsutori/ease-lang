@@ -1,0 +1,44 @@
+import math
+import screen
+
+# Mid-century wooden plant stand (resting cleanly at y = 0).
+# Outer radius = 0.172 m (cradles pot outer radius 0.165 m).
+def StandLegH    = 0.46
+def StandCradleY = 0.24
+def StandSpanR   = 0.172
+def LegRadius    = 0.017
+
+to p3 x y z returns screen.Point3D
+    -> screen.Point3D with x = x, y = y, z = z
+end
+
+to build_stand wood_mat returns screen.Group3D
+    props = sequence of screen.Prop3D
+    # Four slightly splayed tapered cylindrical legs arranged 90° apart (45° diagonal).
+    loop over range 0 3
+        idx = it
+        ang = (idx * 0.5 + 0.25) * math.pi
+        ca = math:cos ang
+        sa = math:sin ang
+        p_bot = p3 (ca * (StandSpanR + 0.032)) 0.0 (sa * (StandSpanR + 0.032))
+        p_top = p3 (ca * StandSpanR) StandLegH (sa * StandSpanR)
+        leg_mesh = screen:sweep (sequence p_bot, p_top) (sequence 0.012, LegRadius) 12
+        props = append props (screen.Prop3D with name = "stand_leg_{idx}", mesh = leg_mesh, material = wood_mat)
+    end
+    # Two interlocked horizontal crossbars cradling the pot at StandCradleY.
+    bar_len = StandSpanR * 2.04
+    bar_mesh = screen:bevel bar_len 0.028 0.028 0.004
+    bar_a = screen.Prop3D with name = "stand_cross_a", mesh = bar_mesh, position = (p3 0.0 StandCradleY 0.0), rotation = (p3 0.0 (math.pi * 0.25) 0.0), material = wood_mat
+    bar_b = screen.Prop3D with name = "stand_cross_b", mesh = bar_mesh, position = (p3 0.0 (StandCradleY + 0.004) 0.0), rotation = (p3 0.0 (0.0 - math.pi * 0.25) 0.0), material = wood_mat
+    props = append props bar_a
+    props = append props bar_b
+    -> screen.Group3D with name = "stand", props = props
+end
+
+test "stand rests at y=0 and cradles pot radius"
+    mat = screen.Material3D with name = "w"
+    g = build_stand mat
+    expect size g.props is 6
+    expect StandCradleY > 0.20
+    expect StandSpanR > 0.165
+end

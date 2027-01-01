@@ -249,6 +249,14 @@ func buildGLTFTorusMesh(majR, minR float64) gltfMeshData {
 }
 
 func buildGLTFMeshForProp(p desktop.Prop3D) (desktop.MeshData3D, error) {
+	md, err := buildGLTFMeshForPropRaw(p)
+	if err != nil {
+		return desktop.MeshData3D{}, err
+	}
+	return desktop.ApplyMeshDeform(md, p.MeshDeform), nil
+}
+
+func buildGLTFMeshForPropRaw(p desktop.Prop3D) (desktop.MeshData3D, error) {
 	switch p.MeshKind {
 	case desktop.WorldPrimBox:
 		return desktop.BuildBoxMeshData(p.MeshSize.X, p.MeshSize.Y, p.MeshSize.Z), nil
@@ -302,6 +310,10 @@ func buildGLTFMeshForProp(p desktop.Prop3D) (desktop.MeshData3D, error) {
 		return desktop.BuildSweepProfileMeshData(p.MeshProfile, p.MeshHoles), nil
 	case desktop.WorldPrimLoft:
 		return desktop.BuildLoftMeshData(p.MeshHoles, p.MeshProfile), nil
+	case desktop.WorldPrimPatch:
+		return desktop.BuildPatchMeshData(p.MeshSize.X, p.MeshSize.Y, p.MeshSegments, p.MeshProfile), nil
+	case desktop.WorldPrimSurface:
+		return desktop.BuildSurfaceMeshData(p.MeshHoles), nil
 	default:
 		return desktop.MeshData3D{}, fmt.Errorf("unsupported Mesh3D kind %d in glTF export", p.MeshKind)
 	}
@@ -316,6 +328,7 @@ type gltfDoc struct {
 	Meshes         []map[string]any  `json:"meshes"`
 	Materials      []map[string]any  `json:"materials"`
 	Textures       []map[string]any  `json:"textures,omitempty"`
+	Samplers       []map[string]any  `json:"samplers,omitempty"`
 	Images         []map[string]any  `json:"images,omitempty"`
 	Buffers        []map[string]any  `json:"buffers"`
 	BufferViews    []map[string]any  `json:"bufferViews"`
@@ -406,8 +419,18 @@ func (e *glbEncoder) addImagePNG(w, h int, rgba []byte) (int, bool) {
 		"mimeType":   "image/png",
 	})
 	texIdx := len(e.doc.Textures)
+	if len(e.doc.Samplers) == 0 {
+		// Explicit trilinear mipmap sampler prevents shimmering/aliasing on thin meshes during camera orbit.
+		e.doc.Samplers = append(e.doc.Samplers, map[string]any{
+			"magFilter": 9729,  // LINEAR
+			"minFilter": 9987,  // LINEAR_MIPMAP_LINEAR
+			"wrapS":     10497, // REPEAT
+			"wrapT":     10497, // REPEAT
+		})
+	}
 	e.doc.Textures = append(e.doc.Textures, map[string]any{
-		"source": imgIdx,
+		"source":  imgIdx,
+		"sampler": 0,
 	})
 	return texIdx, true
 }
@@ -589,6 +612,80 @@ func encodeUint32Slice(vals []uint32) []byte {
 	return buf
 }
 
+func computeMeshTangents(md desktop.MeshData3D) []float32 {
+	vCount := len(md.Positions) / 3
+	tan1 := make([][3]float64, vCount)
+	tan2 := make([][3]float64, vCount)
+	for i := 0; i+2 < len(md.Indices); i += 3 {
+		i0, i1, i2 := int(md.Indices[i]), int(md.Indices[i+1]), int(md.Indices[i+2])
+		if i0 >= vCount || i1 >= vCount || i2 >= vCount {
+			continue
+		}
+		x1 := float64(md.Positions[i1*3] - md.Positions[i0*3])
+		x2 := float64(md.Positions[i2*3] - md.Positions[i0*3])
+		y1 := float64(md.Positions[i1*3+1] - md.Positions[i0*3+1])
+		y2 := float64(md.Positions[i2*3+1] - md.Positions[i0*3+1])
+		z1 := float64(md.Positions[i1*3+2] - md.Positions[i0*3+2])
+		z2 := float64(md.Positions[i2*3+2] - md.Positions[i0*3+2])
+
+		s1 := float64(md.UVs[i1*2] - md.UVs[i0*2])
+		s2 := float64(md.UVs[i2*2] - md.UVs[i0*2])
+		t1 := float64(md.UVs[i1*2+1] - md.UVs[i0*2+1])
+		t2 := float64(md.UVs[i2*2+1] - md.UVs[i0*2+1])
+
+		det := s1*t2 - s2*t1
+		if math.Abs(det) < 1e-12 {
+			continue
+		}
+		r := 1.0 / det
+		sx, sy, sz := (t2*x1-t1*x2)*r, (t2*y1-t1*y2)*r, (t2*z1-t1*z2)*r
+		tx, ty, tz := (s1*x2-s2*x1)*r, (s1*y2-s2*y1)*r, (s1*z2-s2*z1)*r
+		for _, idx := range [3]int{i0, i1, i2} {
+			tan1[idx][0] += sx
+			tan1[idx][1] += sy
+			tan1[idx][2] += sz
+			tan2[idx][0] += tx
+			tan2[idx][1] += ty
+			tan2[idx][2] += tz
+		}
+	}
+	out := make([]float32, vCount*4)
+	for i := range vCount {
+		nx, ny, nz := float64(md.Normals[i*3]), float64(md.Normals[i*3+1]), float64(md.Normals[i*3+2])
+		t := tan1[i]
+		// Gram-Schmidt orthogonalize T against N.
+		dot := nx*t[0] + ny*t[1] + nz*t[2]
+		tx, ty, tz := t[0]-nx*dot, t[1]-ny*dot, t[2]-nz*dot
+		tl := math.Sqrt(tx*tx + ty*ty + tz*tz)
+		if tl < 1e-9 {
+			// Deterministic fallback orthogonal tangent when UVs are degenerate.
+			if math.Abs(nx) < 0.9 {
+				tx, ty, tz = 0, nz, -ny
+			} else {
+				tx, ty, tz = -nz, 0, nx
+			}
+			tl = math.Sqrt(tx*tx + ty*ty + tz*tz)
+			if tl < 1e-9 {
+				tx, ty, tz, tl = 1, 0, 0, 1
+			}
+		}
+		tx, ty, tz = tx/tl, ty/tl, tz/tl
+		// Handedness: sign of dot(cross(N, T), B).
+		cx := ny*tz - nz*ty
+		cy := nz*tx - nx*tz
+		cz := nx*ty - ny*tx
+		w := 1.0
+		if cx*tan2[i][0]+cy*tan2[i][1]+cz*tan2[i][2] < 0 {
+			w = -1.0
+		}
+		out[i*4] = float32(tx)
+		out[i*4+1] = float32(ty)
+		out[i*4+2] = float32(tz)
+		out[i*4+3] = float32(w)
+	}
+	return out
+}
+
 func (e *glbEncoder) addMesh(p desktop.Prop3D, matIdx int) (int, error) {
 	md, err := buildGLTFMeshForProp(p)
 	if err != nil {
@@ -625,6 +722,23 @@ func (e *glbEncoder) addMesh(p desktop.Prop3D, matIdx int) (int, error) {
 		"type":          "VEC2",
 	})
 
+	attrs := map[string]int{
+		"POSITION":   posAcc,
+		"NORMAL":     normAcc,
+		"TEXCOORD_0": uvAcc,
+	}
+	if p.Material.NormalMap != 0 {
+		tanBV := e.addBufferView(encodeFloat32Slice(computeMeshTangents(md)), 34962)
+		tanAcc := len(e.doc.Accessors)
+		e.doc.Accessors = append(e.doc.Accessors, map[string]any{
+			"bufferView":    tanBV,
+			"componentType": 5126,
+			"count":         vCount,
+			"type":          "VEC4",
+		})
+		attrs["TANGENT"] = tanAcc
+	}
+
 	idxBV := e.addBufferView(encodeUint32Slice(md.Indices), 34963)
 	idxAcc := len(e.doc.Accessors)
 	e.doc.Accessors = append(e.doc.Accessors, map[string]any{
@@ -638,13 +752,9 @@ func (e *glbEncoder) addMesh(p desktop.Prop3D, matIdx int) (int, error) {
 	meshObj := map[string]any{
 		"primitives": []map[string]any{
 			{
-				"attributes": map[string]int{
-					"POSITION":   posAcc,
-					"NORMAL":     normAcc,
-					"TEXCOORD_0": uvAcc,
-				},
-				"indices":  idxAcc,
-				"material": matIdx,
+				"attributes": attrs,
+				"indices":    idxAcc,
+				"material":   matIdx,
 			},
 		},
 	}

@@ -15,6 +15,8 @@ const (
 	WorldPrimSweep        uint8 = 9
 	WorldPrimSweepProfile uint8 = 10
 	WorldPrimLoft         uint8 = 11
+	WorldPrimPatch        uint8 = 12
+	WorldPrimSurface      uint8 = 13
 )
 
 const (

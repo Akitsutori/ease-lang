@@ -103,7 +103,8 @@ type Prop3D struct {
 	MeshSegments int
 	MeshProfile  []Vec2
 	MeshHoles    [][]Vec2
-	MeshUVMode   uint8 // 0=meters, 1=normalized
+	MeshUVMode   uint8      // 0=meters, 1=normalized
+	MeshDeform   [4]float64 // arch, cup, twist, wave
 	Pos          Vec3
 	Rot          Vec3
 	Scale        Vec3

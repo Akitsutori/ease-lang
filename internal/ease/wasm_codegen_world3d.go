@@ -339,7 +339,7 @@ func (wc *wasmCompiler) emitStoreMeshKindU8(c *wasmCodeBuf, dstBuf, dstOff, mesh
 		name string
 		code int32
 	}{
-		{"box", 1}, {"sphere", 2}, {"cylinder", 3}, {"capsule", 4}, {"torus", 5}, {"bevel", 6}, {"lathe", 7}, {"extrude", 8}, {"sweep", 9}, {"sweep_profile", 10}, {"loft", 11},
+		{"box", 1}, {"sphere", 2}, {"cylinder", 3}, {"capsule", 4}, {"torus", 5}, {"bevel", 6}, {"lathe", 7}, {"extrude", 8}, {"sweep", 9}, {"sweep_profile", 10}, {"loft", 11}, {"patch", 12}, {"surface", 13},
 	}
 	c.localGet(dstBuf)
 	for _, cs := range cases {
@@ -522,8 +522,9 @@ func (wc *wasmCompiler) emitScreenNormalsCall(c *wasmCodeBuf, ex *CallExpr) erro
 	c.op(opF64Mul)
 	c.localSet(nxL)
 
-	emitLoadHeight(ypL, xL)
+	// PNG row 0 is top (+Y down), so ym is above and yp is below in glTF/OpenGL tangent space.
 	emitLoadHeight(ymL, xL)
+	emitLoadHeight(ypL, xL)
 	c.op(opF64Sub)
 	c.f64Const(0.5)
 	c.op(opF64Mul)

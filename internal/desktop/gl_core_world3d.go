@@ -152,6 +152,30 @@ func (c *world3dCore) init(p *glCoreProcs) {
 	c.initPost()
 }
 
+func scaleInterleavedToMeshData(verts []float32, sx, sy, sz float64) MeshData3D {
+	n := len(verts) / 8
+	md := MeshData3D{
+		Positions: make([]float32, n*3),
+		Normals:   make([]float32, n*3),
+		UVs:       make([]float32, n*2),
+		Indices:   make([]uint32, n),
+	}
+	for i := range n {
+		b := i * 8
+		md.Positions[i*3] = verts[b] * float32(sx)
+		md.Positions[i*3+1] = verts[b+1] * float32(sy)
+		md.Positions[i*3+2] = verts[b+2] * float32(sz)
+		md.Normals[i*3] = verts[b+3]
+		md.Normals[i*3+1] = verts[b+4]
+		md.Normals[i*3+2] = verts[b+5]
+		md.UVs[i*2] = verts[b+6]
+		md.UVs[i*2+1] = verts[b+7]
+		md.Indices[i] = uint32(i)
+	}
+	md.MinPos, md.MaxPos = computeMeshBounds3D(md.Positions)
+	return md
+}
+
 func (c *world3dCore) uploadPrimVerts(verts []float32) world3dPrimMesh {
 	var pm world3dPrimMesh
 	if len(verts) < 8 {
@@ -174,21 +198,31 @@ func (c *world3dCore) uploadPrimVerts(verts []float32) world3dPrimMesh {
 }
 
 func (c *world3dCore) resolvePropMesh(prop Prop3D) (world3dPrimMesh, Vec3) {
-	if prop.MeshKind == WorldPrimBevel || prop.MeshKind == WorldPrimLathe || prop.MeshKind == WorldPrimExtrude || prop.MeshKind == WorldPrimSweep || prop.MeshKind == WorldPrimSweepProfile || prop.MeshKind == WorldPrimLoft {
+	if prop.MeshKind == WorldPrimBevel || prop.MeshKind == WorldPrimLathe || prop.MeshKind == WorldPrimExtrude || prop.MeshKind == WorldPrimSweep || prop.MeshKind == WorldPrimSweepProfile || prop.MeshKind == WorldPrimLoft || prop.MeshKind == WorldPrimPatch || prop.MeshKind == WorldPrimSurface || HasMeshDeform(prop.MeshDeform) {
 		var key string
+		defKey := ""
+		if HasMeshDeform(prop.MeshDeform) {
+			defKey = fmt.Sprintf(":d%.4f:%.4f:%.4f:%.4f", prop.MeshDeform[0], prop.MeshDeform[1], prop.MeshDeform[2], prop.MeshDeform[3])
+		}
 		switch prop.MeshKind {
 		case WorldPrimBevel:
-			key = fmt.Sprintf("bevel:%.4f:%.4f:%.4f:%.4f", prop.MeshSize.X, prop.MeshSize.Y, prop.MeshSize.Z, prop.MeshRadius)
+			key = fmt.Sprintf("bevel:%.4f:%.4f:%.4f:%.4f%s", prop.MeshSize.X, prop.MeshSize.Y, prop.MeshSize.Z, prop.MeshRadius, defKey)
 		case WorldPrimLathe:
-			key = fmt.Sprintf("lathe:%d:%v", prop.MeshSegments, prop.MeshProfile)
+			key = fmt.Sprintf("lathe:%d:%v%s", prop.MeshSegments, prop.MeshProfile, defKey)
 		case WorldPrimSweep:
-			key = fmt.Sprintf("sweep:%d:%v", prop.MeshSegments, prop.MeshProfile)
+			key = fmt.Sprintf("sweep:%d:%v%s", prop.MeshSegments, prop.MeshProfile, defKey)
 		case WorldPrimSweepProfile:
-			key = fmt.Sprintf("sweep_prof:%v:%v", prop.MeshProfile, prop.MeshHoles)
+			key = fmt.Sprintf("sweep_prof:%v:%v%s", prop.MeshProfile, prop.MeshHoles, defKey)
 		case WorldPrimLoft:
-			key = fmt.Sprintf("loft:%v:%v", prop.MeshProfile, prop.MeshHoles)
+			key = fmt.Sprintf("loft:%v:%v%s", prop.MeshProfile, prop.MeshHoles, defKey)
+		case WorldPrimPatch:
+			key = fmt.Sprintf("patch:%.4f:%.4f:%d:%v%s", prop.MeshSize.X, prop.MeshSize.Y, prop.MeshSegments, prop.MeshProfile, defKey)
+		case WorldPrimSurface:
+			key = fmt.Sprintf("surface:%v%s", prop.MeshHoles, defKey)
+		case WorldPrimExtrude:
+			key = fmt.Sprintf("extrude:%.4f:%d:%v:%v%s", prop.MeshSize.Z, prop.MeshUVMode, prop.MeshProfile, prop.MeshHoles, defKey)
 		default:
-			key = fmt.Sprintf("extrude:%.4f:%d:%v:%v", prop.MeshSize.Z, prop.MeshUVMode, prop.MeshProfile, prop.MeshHoles)
+			key = fmt.Sprintf("prim:%d:%.4f:%.4f:%.4f%s", prop.MeshKind, prop.MeshSize.X, prop.MeshSize.Y, prop.MeshSize.Z, defKey)
 		}
 		if c.dynPrims == nil {
 			c.dynPrims = make(map[string]world3dPrimMesh)
@@ -198,6 +232,16 @@ func (c *world3dCore) resolvePropMesh(prop Prop3D) (world3dPrimMesh, Vec3) {
 		}
 		var md MeshData3D
 		switch prop.MeshKind {
+		case WorldPrimBox:
+			md = BuildBoxMeshData(prop.MeshSize.X, prop.MeshSize.Y, prop.MeshSize.Z)
+		case WorldPrimSphere:
+			md = scaleInterleavedToMeshData(BuildUnitSphereVerts(24, 16), prop.MeshSize.X, prop.MeshSize.Y, prop.MeshSize.Z)
+		case WorldPrimCylinder:
+			md = scaleInterleavedToMeshData(BuildUnitCylinderVerts(24), prop.MeshSize.X, prop.MeshSize.Y, prop.MeshSize.Z)
+		case WorldPrimCapsule:
+			md = scaleInterleavedToMeshData(BuildUnitCapsuleVerts(24, 8), prop.MeshSize.X, prop.MeshSize.Y*0.5, prop.MeshSize.Z)
+		case WorldPrimTorus:
+			md = scaleInterleavedToMeshData(BuildUnitTorusVerts(32, 16), prop.MeshSize.X, prop.MeshSize.Y, prop.MeshSize.Z)
 		case WorldPrimBevel:
 			md = BuildBevelMeshData(prop.MeshSize.X, prop.MeshSize.Y, prop.MeshSize.Z, prop.MeshRadius)
 		case WorldPrimLathe:
@@ -208,9 +252,14 @@ func (c *world3dCore) resolvePropMesh(prop Prop3D) (world3dPrimMesh, Vec3) {
 			md = BuildSweepProfileMeshData(prop.MeshProfile, prop.MeshHoles)
 		case WorldPrimLoft:
 			md = BuildLoftMeshData(prop.MeshHoles, prop.MeshProfile)
+		case WorldPrimPatch:
+			md = BuildPatchMeshData(prop.MeshSize.X, prop.MeshSize.Y, prop.MeshSegments, prop.MeshProfile)
+		case WorldPrimSurface:
+			md = BuildSurfaceMeshData(prop.MeshHoles)
 		default:
 			md = BuildExtrudeMeshDataWithUV(prop.MeshProfile, prop.MeshHoles, prop.MeshSize.Z, prop.MeshUVMode == 1)
 		}
+		md = ApplyMeshDeform(md, prop.MeshDeform)
 		pm := c.uploadPrimVerts(InterleavedPNU(md))
 		c.dynPrims[key] = pm
 		return pm, prop.Scale

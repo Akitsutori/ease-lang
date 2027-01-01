@@ -32,10 +32,17 @@ Do **not** build complex assets as one monolith. Small details vanish at 12 px i
 - **Tier 2 — Sub-Assemblies (`sub/*.ease`):** Import verified atoms (`import "../parts/horseshoe.ease" as hs`), verify flush joints/contacts with `test` + `ease preview`.
 - **Tier 3 — Hero Scene (`main.ease`):** Pure composition of Tier 1/2 groups + `build_asset_world win tex_sz` + top-level `main` exporting `.glb` and calling `screen:render`.
 
-### Verification Loop Per Tier
-1. Test geometry/contacts headless: `ease test parts/lantern.ease`
-2. Inspect full-frame 4-view sheet: `ease preview parts/lantern.ease -out previews/lantern.png` *(if the file has no top-level `main`, run a tiny wrapper script calling `build_<part>` -> `screen:render`)*
-3. Only after parts pass visually, assemble and preview `main.ease`.
+### Tier-1 Part API Rule: Always Expose Variation Parameters
+Reusable organic or repeated parts (leaves, planks, rivets, stones, twigs) must **never** return identical clones. Expose deterministic variation parameters:
+- **Geometry:** `scale_f`, `seed`, feature count (e.g. `to build_leaf_mesh scale_f seed hole_pairs returns screen.Mesh3D`).
+- **Material:** `seed`, wear/yellowing factor, UV offset (`to build_leaf_mat win name sz seed yellowing uv_ox uv_oy returns screen.Material3D`).
+- Main scenes should build **2–3 material variants** (young/mid/aged or clean/worn) so repeated parts never look copy-pasted.
+
+### Verification Loop Per Tier (Deterministic Math First — No Vision-Token Waste)
+Do **not** rely on image preview diffing to catch geometry or triangulation bugs; it is expensive and misses missing back/top triangles. Verify with **deterministic `test` assertions** first:
+1. Run `ease test parts/<part>.ease` asserting: bounding box/grounding (`y = 0`), hole/feature counts, distinct coordinates across different `seed`s, contact distance `<= 2 mm`.
+2. Run `ease test main.ease` asserting valid glTF 2.0 export (`glTF` magic, expected material names, `metallicRoughnessTexture`, `normalTexture`).
+3. Keep `ease preview main.ease -out preview.png` for **human** review when requested.
 
 ---
 
@@ -46,6 +53,9 @@ Do **not** build complex assets as one monolith. Small details vanish at 12 px i
 | Block, plank, post, plate | `screen:bevel w h d r` | `r = 0.003..0.008` (metal/wood), `0.012` (plastic). Never unchamfered `box`. |
 | Turned part (collar, pommel, lantern, pipe, bolt) | `screen:lathe profile segs` | `Point2D`: `x >= 0` radius, `y` height. |
 | Flat profile, leaf, bracket, arch, curved sheet | `screen:extrude` / `screen:extrude_uv` | Use `"normalized"` UV mode on small parts (`< 0.6 m`). |
+| Doubly-curved organic sheet (leaf, petal, banner, cloth, sail) | `screen:patch w h segs_x segs_y arch cup twist wave` | `[0..1]` UVs; pair with RGBA alpha-cutout (`a = 0` → `alphaMode = "MASK"`, `doubleSided = true`). |
+| Arbitrary freeform 3D surface (draped cloth, laundry, drooping leaves, terrain) | `screen:surface grid_of_point3d` | Build any `grid cols rows of screen.Point3D` via `swarm over` using gravity droop, folds, `math:fbm`, or waves. |
+| Bent/twisted version of any mesh (`extrude`, `bevel`, `box`) | `screen:deform mesh arch cup twist wave` | Non-destructive 3D bend/cup/twist/wave across local `(x, y)` bounds. |
 | Bent thin shell (blade, guard, fender) | `screen:bezier` + `screen:offset_curve` | Sample mounts with `screen:bezier_at` (`sample.position`, `sample.normal`). |
 | Bent shaft, forged arm, twig, cable, hose | `screen:sweep path radii segs` | Continuous smooth normals, zero segment seams. |
 | Bulbous / fluted organic body (straw, pumpkin, vessel) | `screen:loft rings heights` | Pass star-fluted `Ring2D`s (see §5). |
@@ -64,6 +74,7 @@ Do **not** build complex assets as one monolith. Small details vanish at 12 px i
 6. **Sequence mixing:** Use `append seq item` for single props instead of `concat (sequence p) props` (avoids `Prop3D` vs `screen.Prop3D` mismatch).
 7. **Preview entry point:** `ease preview` requires a top-level `main` call inside the target `.ease` file that calls `screen:render` or `screen:exportGlb`.
 8. **WASM parity:** Build small `Ring2D` lists with `append` rather than multi-element inline record literals inside stdlib-style helpers.
+9. **Qualified `returns screen.<Rec>`:** Returning `-> screen:extrude_uv ...` or `-> base with ...` (where `base` came from `screen:bakePbr`) directly can fail typecheck; construct `-> screen.Mesh3D with ...` / `-> screen.Material3D with ...` explicitly.
 
 ---
 
@@ -84,6 +95,9 @@ Do **not** build complex assets as one monolith. Small details vanish at 12 px i
 - Use **native `math:fbm x y octaves px py`** (`px, py >= 1` for seamless tiling) + `math:fract`, `math:saturate`, `math:smoothstep`. Bake all 4 maps in one pass via `screen:bakePbr win name samples normal_strength`.
 - **3-Frequency Heightmap Rule:** Every normal map combines Macro (form/ribs/planks) + Meso (chips/dents/creases) + Micro (`math:fbm (u * 28.0) (v * 28.0) 3 28 28` across **100%** of the surface).
 - **UV Axis Match:** On `loft`/`sweep`/`lathe`, `u` wraps around circumference and `v` runs along length/height. **Never put horizontal `pbr:wood` grain on vertical straw/bristles.**
+- **Alpha-Cutout Anchor Rule:** On any alpha-cutout `screen:patch` (leaf, feather, banner, sign), the visible attachment point is where `alpha = 255` begins — **not** `v = 0`. Export that offset (`def LeafAttachV = 0.16`), seat stems/mounts there (+ small overlap), and assert `alpha == 255` at the anchor in `test`.
+- **Lean Patch Topology:** Keep `screen:patch` grids sparse (`10×12` for leaves/petals/cloth) — curves come from vertex bending, organic silhouette edges come from the RGBA alpha mask.
+- **Layered Organic Composition:** Never place repeated foliage/parts in a uniform spoke wheel. Mix inner small/mid fill elements with tall upright heroes and long drooping outer elements.
 - **Thin & Glowing Surfaces:**
   - `emissive_map = tex` (with `glow > 0`) for glowing runes, screens, veins.
   - `sided = "double"` for thin leaves, ribbons, cards (`doubleSided: true` in `.glb`).
@@ -130,8 +144,8 @@ Darken albedo by `0.55` where `0.1 < cm and cm < 0.9` and set `height = (1.0 - c
 
 - Keep `build_asset_world win tex_sz` pure (no floor, no lights, no root spin).
 - **IBL tip:** In studio previews, use bright `Environment3D.sky` (`#475569`–`#94a3b8`) so high-`metalness` surfaces reflect sky/horizon instead of turning black.
-- **Visual check:** `ease preview my_asset.ease -out preview.png` (2×2 Front/Right/Back/Iso sheet, headless).
-- **Math `test` block (fast, zero-GPU):** Assert grounding (`y = 0`), part dimensions, flush contact (`<= 2 mm` from `bezier_at` / `shaft_pos`), and valid glTF 2.0 export:
+- **Visual sheet (optional, for human review):** `ease preview my_asset.ease -out preview.png` (2×2 Front/Right/Back/Iso sheet, headless).
+- **Math `test` block (mandatory, fast, zero-GPU):** Remember `import system`, `import testing`, and `import text` at top of file. Assert grounding (`y = 0`), part dimensions, variation across `seed`s, flush contact (`<= 2 mm`), and valid glTF 2.0 export:
 
 ```ease
 test "valid glTF 2.0 export with PBR maps"

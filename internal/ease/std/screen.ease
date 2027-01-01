@@ -184,6 +184,14 @@ def CurveSample
     normal   = Point2D with x = 0, y = 1
 end
 
+# Optional non-destructive 3D bend/cup/twist/wave deformation applied across normalized local (x, y) bounds.
+def Deform3D
+    arch  = 0
+    cup   = 0
+    twist = 0
+    wave  = 0
+end
+
 def Mesh3D
     kind     = "custom"
     size     = Point3D
@@ -192,6 +200,7 @@ def Mesh3D
     profile  = sequence of Point2D
     holes    = sequence of Ring2D
     uv_mode  = UVMode with "meters"
+    deform   = Deform3D
 end
 
 def Material3D
@@ -530,6 +539,38 @@ to loft rings heights returns Mesh3D
         hs = append hs (Point2D with x = it, y = 0)
     end
     -> Mesh3D with kind = "loft", profile = hs, holes = rings
+end
+
+# Builds a doubly-curved parametric 3D surface patch (`w` x `h`, [0..1] UVs) for leaves, cloth, sails, canopies, and petals.
+to patch w h segs_x segs_y arch cup twist wave returns Mesh3D
+    meta = sequence of Point2D
+    meta = append meta (Point2D with x = segs_y, y = arch)
+    meta = append meta (Point2D with x = cup, y = twist)
+    meta = append meta (Point2D with x = wave, y = 0)
+    -> Mesh3D with kind = "patch", size = (Point3D with x = w, y = h, z = 0), segments = segs_x, profile = meta
+end
+
+# Applies non-destructive `arch`, `cup`, `twist`, and `wave` 3D bending to any `Mesh3D`.
+to deform mesh arch cup twist wave returns Mesh3D
+    -> mesh with deform = (Deform3D with arch = arch, cup = cup, twist = twist, wave = wave)
+end
+
+# Builds a freeform 3D UV surface mesh from a `grid of Point3D` (any organic drape, cloth fold, wave, or crumpled shape).
+to surface points returns Mesh3D
+    w = points.x
+    h = points.y
+    rows = sequence of Ring2D
+    loop over range 1 h
+        ry = it
+        rpts = sequence of Point2D
+        loop over range 1 w
+            p = get points it ry
+            rpts = append rpts (Point2D with x = p.x, y = p.y)
+            rpts = append rpts (Point2D with x = p.z, y = 0)
+        end
+        rows = append rows (Ring2D with points = rpts)
+    end
+    -> Mesh3D with kind = "surface", holes = rows
 end
 
 # Renders a declarative World3D scene using cached GPU primitives and PBR-lite materials.
