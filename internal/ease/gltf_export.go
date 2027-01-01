@@ -294,6 +294,8 @@ func buildGLTFMeshForProp(p desktop.Prop3D) (desktop.MeshData3D, error) {
 			}
 		}
 		return m, nil
+	case desktop.WorldPrimSweep:
+		return desktop.BuildSweepMeshData(p.MeshProfile, p.MeshSegments), nil
 	default:
 		return desktop.MeshData3D{}, fmt.Errorf("unsupported Mesh3D kind %d in glTF export", p.MeshKind)
 	}
@@ -326,9 +328,36 @@ type glbEncoder struct {
 	bin                  bytes.Buffer
 	texMap               map[uint32]glbTexture
 	texIndex             map[uint32]int
+	texHasAlpha          map[uint32]bool
 	mrTexIndex           map[mrTexKey]int
 	matIndex             map[desktop.Material3D]int
 	usesTextureTransform bool
+}
+
+func (e *glbEncoder) textureHasTransparency(handle uint32) bool {
+	if handle == 0 {
+		return false
+	}
+	if e.texHasAlpha != nil {
+		if v, ok := e.texHasAlpha[handle]; ok {
+			return v
+		}
+	}
+	tex, ok := e.texMap[handle]
+	hasAlpha := false
+	if ok {
+		for i := 3; i < len(tex.RGBA); i += 4 {
+			if tex.RGBA[i] < 255 {
+				hasAlpha = true
+				break
+			}
+		}
+	}
+	if e.texHasAlpha == nil {
+		e.texHasAlpha = make(map[uint32]bool)
+	}
+	e.texHasAlpha[handle] = hasAlpha
+	return hasAlpha
 }
 
 func (e *glbEncoder) padBin4() {
@@ -506,6 +535,10 @@ func (e *glbEncoder) internMaterial(mat desktop.Material3D) int {
 	}
 	if mat.Opacity < 1.0 {
 		m["alphaMode"] = "BLEND"
+	} else if mat.Texture != 0 && e.textureHasTransparency(mat.Texture) {
+		m["alphaMode"] = "MASK"
+		m["alphaCutoff"] = 0.5
+		m["doubleSided"] = true
 	}
 	if mat.Glow > 0 && (mat.Emissive.R > 0 || mat.Emissive.G > 0 || mat.Emissive.B > 0) {
 		m["emissiveFactor"] = []float64{

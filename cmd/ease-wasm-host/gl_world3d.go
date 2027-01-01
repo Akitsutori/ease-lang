@@ -432,13 +432,15 @@ func (g *glRenderer) uploadHostVerts(verts []float32) hostPrimMesh {
 }
 
 func (g *glRenderer) resolveHostPropMesh(p hostPropEntry) (hostPrimMesh, desktop.Vec3) {
-	if p.kind == desktop.WorldPrimBevel || p.kind == desktop.WorldPrimLathe || p.kind == desktop.WorldPrimExtrude {
+	if p.kind == desktop.WorldPrimBevel || p.kind == desktop.WorldPrimLathe || p.kind == desktop.WorldPrimExtrude || p.kind == desktop.WorldPrimSweep {
 		var key string
 		switch p.kind {
 		case desktop.WorldPrimBevel:
 			key = fmt.Sprintf("bevel:%.4f:%.4f:%.4f:%.4f", p.size.X, p.size.Y, p.size.Z, p.radius)
 		case desktop.WorldPrimLathe:
 			key = fmt.Sprintf("lathe:%d:%v", p.segs, p.profile)
+		case desktop.WorldPrimSweep:
+			key = fmt.Sprintf("sweep:%d:%v", p.segs, p.profile)
 		default:
 			key = fmt.Sprintf("extrude:%.4f:%v:%v", p.size.Z, p.profile, p.holes)
 		}
@@ -454,6 +456,8 @@ func (g *glRenderer) resolveHostPropMesh(p hostPropEntry) (hostPrimMesh, desktop
 			md = desktop.BuildBevelMeshData(p.size.X, p.size.Y, p.size.Z, p.radius)
 		case desktop.WorldPrimLathe:
 			md = desktop.BuildLatheMeshData(p.profile, p.segs)
+		case desktop.WorldPrimSweep:
+			md = desktop.BuildSweepMeshData(p.profile, p.segs)
 		default:
 			md = desktop.BuildExtrudeMeshData(p.profile, p.holes, p.size.Z)
 		}

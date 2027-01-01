@@ -355,6 +355,25 @@ to extrude outline holes depth returns Mesh3D
     -> Mesh3D with kind = "extrude", size = (Point3D with x = 1, y = 1, z = depth), profile = outline, holes = holes
 end
 
+# Sweeps a circular tube of varying `radii` along a 3D `path` (`sequence of Point3D`, >= 2 points) with `segments` radial sides.
+to sweep path radii segments returns Mesh3D
+    packed = sequence of Point2D
+    n_rad = size radii
+    last_r = 0.01
+    if n_rad > 0
+        last_r = get radii n_rad
+    end
+    loop over path
+        r = last_r
+        if it.index <= n_rad
+            r = get radii it.index
+        end
+        packed = append packed (Point2D with x = it.x, y = it.y)
+        packed = append packed (Point2D with x = it.z, y = r)
+    end
+    -> Mesh3D with kind = "sweep", segments = segments, profile = packed
+end
+
 # Renders a declarative World3D scene using cached GPU primitives and PBR-lite materials.
 to render target world
     screen_render target world

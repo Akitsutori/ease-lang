@@ -739,13 +739,15 @@ func (g *GLRenderer) uploadPrimVerts(verts []float32) glPrimMesh {
 }
 
 func (g *GLRenderer) resolvePropMesh(prop Prop3D) (glPrimMesh, Vec3) {
-	if prop.MeshKind == WorldPrimBevel || prop.MeshKind == WorldPrimLathe || prop.MeshKind == WorldPrimExtrude {
+	if prop.MeshKind == WorldPrimBevel || prop.MeshKind == WorldPrimLathe || prop.MeshKind == WorldPrimExtrude || prop.MeshKind == WorldPrimSweep {
 		var key string
 		switch prop.MeshKind {
 		case WorldPrimBevel:
 			key = fmt.Sprintf("bevel:%.4f:%.4f:%.4f:%.4f", prop.MeshSize.X, prop.MeshSize.Y, prop.MeshSize.Z, prop.MeshRadius)
 		case WorldPrimLathe:
 			key = fmt.Sprintf("lathe:%d:%v", prop.MeshSegments, prop.MeshProfile)
+		case WorldPrimSweep:
+			key = fmt.Sprintf("sweep:%d:%v", prop.MeshSegments, prop.MeshProfile)
 		default:
 			key = fmt.Sprintf("extrude:%.4f:%v:%v", prop.MeshSize.Z, prop.MeshProfile, prop.MeshHoles)
 		}
@@ -761,6 +763,8 @@ func (g *GLRenderer) resolvePropMesh(prop Prop3D) (glPrimMesh, Vec3) {
 			md = BuildBevelMeshData(prop.MeshSize.X, prop.MeshSize.Y, prop.MeshSize.Z, prop.MeshRadius)
 		case WorldPrimLathe:
 			md = BuildLatheMeshData(prop.MeshProfile, prop.MeshSegments)
+		case WorldPrimSweep:
+			md = BuildSweepMeshData(prop.MeshProfile, prop.MeshSegments)
 		default:
 			md = BuildExtrudeMeshData(prop.MeshProfile, prop.MeshHoles, prop.MeshSize.Z)
 		}

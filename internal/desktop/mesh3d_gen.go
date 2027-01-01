@@ -713,3 +713,158 @@ func BuildExtrudeMeshData(outline []Vec2, holes [][]Vec2, depth float64) MeshDat
 	m.MinPos, m.MaxPos = computeMeshBounds3D(m.Positions)
 	return m
 }
+
+// BuildSweepMeshData sweeps a twist-free tube along paired (px,py), (pz,r) profile entries.
+func BuildSweepMeshData(packed []Vec2, segments int) MeshData3D {
+	n := len(packed) / 2
+	if n < 2 {
+		return BuildBoxMeshData(0.1, 0.1, 0.1)
+	}
+	if segments <= 0 {
+		segments = 12
+	}
+	if segments < 3 {
+		segments = 3
+	}
+	if segments > 64 {
+		segments = 64
+	}
+	pts := make([]Vec3, n)
+	rad := make([]float64, n)
+	for i := range n {
+		pts[i] = Vec3{X: packed[i*2].X, Y: packed[i*2].Y, Z: packed[i*2+1].X}
+		rad[i] = math.Max(0, packed[i*2+1].Y)
+	}
+
+	arc := make([]float64, n)
+	for i := 1; i < n; i++ {
+		dx, dy, dz := pts[i].X-pts[i-1].X, pts[i].Y-pts[i-1].Y, pts[i].Z-pts[i-1].Z
+		arc[i] = arc[i-1] + math.Sqrt(dx*dx+dy*dy+dz*dz)
+	}
+	totalArc := arc[n-1]
+
+	tangents := make([]Vec3, n)
+	for i := range n {
+		var d Vec3
+		if i == 0 {
+			d = Vec3{pts[1].X - pts[0].X, pts[1].Y - pts[0].Y, pts[1].Z - pts[0].Z}
+		} else if i == n-1 {
+			d = Vec3{pts[n-1].X - pts[n-2].X, pts[n-1].Y - pts[n-2].Y, pts[n-1].Z - pts[n-2].Z}
+		} else {
+			d = Vec3{pts[i+1].X - pts[i-1].X, pts[i+1].Y - pts[i-1].Y, pts[i+1].Z - pts[i-1].Z}
+		}
+		l := math.Sqrt(vecDot(d, d))
+		if l > 1e-9 {
+			tangents[i] = Vec3{d.X / l, d.Y / l, d.Z / l}
+		} else if i > 0 {
+			tangents[i] = tangents[i-1]
+		} else {
+			tangents[i] = Vec3{0, 1, 0}
+		}
+	}
+
+	normals := make([]Vec3, n)
+	binorms := make([]Vec3, n)
+	ref := Vec3{1, 0, 0}
+	if math.Abs(vecDot(tangents[0], ref)) > 0.9 {
+		ref = Vec3{0, 0, 1}
+	}
+	n0 := vecCross(tangents[0], ref)
+	n0l := math.Sqrt(vecDot(n0, n0))
+	normals[0] = Vec3{n0.X / n0l, n0.Y / n0l, n0.Z / n0l}
+	binorms[0] = vecCross(tangents[0], normals[0])
+
+	for i := 1; i < n; i++ {
+		tPrev, tCurr := tangents[i-1], tangents[i]
+		axis := vecCross(tPrev, tCurr)
+		axisLen := math.Sqrt(vecDot(axis, axis))
+		nCur := normals[i-1]
+		if axisLen > 1e-7 {
+			k := Vec3{axis.X / axisLen, axis.Y / axisLen, axis.Z / axisLen}
+			cosA := math.Max(-1.0, math.Min(1.0, vecDot(tPrev, tCurr)))
+			ang := math.Atan2(axisLen, cosA)
+			cA, sA := math.Cos(ang), math.Sin(ang)
+			kxn := vecCross(k, nCur)
+			kdn := vecDot(k, nCur)
+			nCur = Vec3{
+				nCur.X*cA + kxn.X*sA + k.X*kdn*(1-cA),
+				nCur.Y*cA + kxn.Y*sA + k.Y*kdn*(1-cA),
+				nCur.Z*cA + kxn.Z*sA + k.Z*kdn*(1-cA),
+			}
+		}
+		proj := vecDot(nCur, tCurr)
+		nCur = Vec3{nCur.X - tCurr.X*proj, nCur.Y - tCurr.Y*proj, nCur.Z - tCurr.Z*proj}
+		nl := math.Sqrt(vecDot(nCur, nCur))
+		if nl > 1e-9 {
+			normals[i] = Vec3{nCur.X / nl, nCur.Y / nl, nCur.Z / nl}
+		} else {
+			normals[i] = normals[i-1]
+		}
+		binorms[i] = vecCross(tCurr, normals[i])
+	}
+
+	var m MeshData3D
+	cols := segments + 1
+	for i := range n {
+		vCoord := float32(i) / float32(n-1)
+		if totalArc > 1e-9 {
+			vCoord = float32(arc[i] / totalArc)
+		}
+		p, ni, bi, r := pts[i], normals[i], binorms[i], rad[i]
+		for j := range cols {
+			u := float64(j) / float64(segments)
+			th := u * 2.0 * math.Pi
+			ct, st := math.Cos(th), math.Sin(th)
+			dx, dy, dz := ni.X*ct+bi.X*st, ni.Y*ct+bi.Y*st, ni.Z*ct+bi.Z*st
+			appendMeshVert(&m,
+				[3]float32{float32(p.X + dx*r), float32(p.Y + dy*r), float32(p.Z + dz*r)},
+				[3]float32{float32(dx), float32(dy), float32(dz)},
+				[2]float32{float32(u), vCoord},
+			)
+		}
+	}
+	stride := uint32(cols)
+	for i := range uint32(n - 1) {
+		for j := range uint32(segments) {
+			a := i*stride + j
+			b := a + 1
+			c := (i+1)*stride + j
+			d := c + 1
+			m.Indices = append(m.Indices, a, c, d, a, d, b)
+		}
+	}
+
+	addSweepCap := func(idx int, flip bool) {
+		r := rad[idx]
+		if r <= 1e-6 {
+			return
+		}
+		p, ni, bi, ti := pts[idx], normals[idx], binorms[idx], tangents[idx]
+		if flip {
+			ti = Vec3{-ti.X, -ti.Y, -ti.Z}
+		}
+		cVert := appendMeshVert(&m, [3]float32{float32(p.X), float32(p.Y), float32(p.Z)}, [3]float32{float32(ti.X), float32(ti.Y), float32(ti.Z)}, [2]float32{0.5, 0.5})
+		rStart := uint32(len(m.Positions) / 3)
+		for j := range cols {
+			th := float64(j) / float64(segments) * 2.0 * math.Pi
+			ct, st := math.Cos(th), math.Sin(th)
+			dx, dy, dz := ni.X*ct+bi.X*st, ni.Y*ct+bi.Y*st, ni.Z*ct+bi.Z*st
+			appendMeshVert(&m,
+				[3]float32{float32(p.X + dx*r), float32(p.Y + dy*r), float32(p.Z + dz*r)},
+				[3]float32{float32(ti.X), float32(ti.Y), float32(ti.Z)},
+				[2]float32{float32(ct*0.5 + 0.5), float32(st*0.5 + 0.5)},
+			)
+		}
+		for j := range uint32(segments) {
+			if flip {
+				m.Indices = append(m.Indices, cVert, rStart+j+1, rStart+j)
+			} else {
+				m.Indices = append(m.Indices, cVert, rStart+j, rStart+j+1)
+			}
+		}
+	}
+	addSweepCap(0, true)
+	addSweepCap(n-1, false)
+	m.MinPos, m.MaxPos = computeMeshBounds3D(m.Positions)
+	return m
+}

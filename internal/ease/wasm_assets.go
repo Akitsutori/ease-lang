@@ -651,12 +651,83 @@ const wasmHostJS = `(function () {
     for (const h of chs) pushWalls(h);
     return new Float32Array(v);
   }
+  function buildSweepVertsJS(packed, segs) {
+    const n = Math.floor((packed ? packed.length : 0) / 2);
+    if (n < 2) return buildUnitBoxJS();
+    segs = Math.max(3, Math.min(64, segs > 0 ? segs : 12));
+    const pts = [], rad = [], arc = [0];
+    for (let i = 0; i < n; i++) {
+      pts.push([packed[i*2][0], packed[i*2][1], packed[i*2+1][0]]);
+      rad.push(Math.max(0, packed[i*2+1][1]));
+      if (i > 0) arc.push(arc[i-1] + Math.hypot(pts[i][0]-pts[i-1][0], pts[i][1]-pts[i-1][1], pts[i][2]-pts[i-1][2]));
+    }
+    const tot = arc[n-1];
+    const T = [];
+    for (let i = 0; i < n; i++) {
+      const a = i === 0 ? pts[0] : (i === n-1 ? pts[n-2] : pts[i-1]);
+      const b = i === 0 ? pts[1] : (i === n-1 ? pts[n-1] : pts[i+1]);
+      const dx = b[0]-a[0], dy = b[1]-a[1], dz = b[2]-a[2], l = Math.hypot(dx, dy, dz);
+      T.push(l > 1e-9 ? [dx/l, dy/l, dz/l] : (i > 0 ? T[i-1] : [0, 1, 0]));
+    }
+    const cross = (a, b) => [a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]];
+    const dot = (a, b) => a[0]*b[0] + a[1]*b[1] + a[2]*b[2];
+    const N = [], B = [];
+    const ref = Math.abs(dot(T[0], [1, 0, 0])) > 0.9 ? [0, 0, 1] : [1, 0, 0];
+    const n0 = cross(T[0], ref), n0l = Math.hypot(n0[0], n0[1], n0[2]) || 1;
+    N.push([n0[0]/n0l, n0[1]/n0l, n0[2]/n0l]);
+    B.push(cross(T[0], N[0]));
+    for (let i = 1; i < n; i++) {
+      const tp = T[i-1], tc = T[i], ax = cross(tp, tc), al = Math.hypot(ax[0], ax[1], ax[2]);
+      let nc = N[i-1];
+      if (al > 1e-7) {
+        const k = [ax[0]/al, ax[1]/al, ax[2]/al], ang = Math.atan2(al, Math.max(-1, Math.min(1, dot(tp, tc))));
+        const cA = Math.cos(ang), sA = Math.sin(ang), kxn = cross(k, nc), kdn = dot(k, nc);
+        nc = [nc[0]*cA + kxn[0]*sA + k[0]*kdn*(1-cA), nc[1]*cA + kxn[1]*sA + k[1]*kdn*(1-cA), nc[2]*cA + kxn[2]*sA + k[2]*kdn*(1-cA)];
+      }
+      const p = dot(nc, tc);
+      nc = [nc[0]-tc[0]*p, nc[1]-tc[1]*p, nc[2]-tc[2]*p];
+      const nl = Math.hypot(nc[0], nc[1], nc[2]);
+      N.push(nl > 1e-9 ? [nc[0]/nl, nc[1]/nl, nc[2]/nl] : N[i-1]);
+      B.push(cross(tc, N[i]));
+    }
+    const cols = segs + 1, ring = [], v = [];
+    for (let i = 0; i < n; i++) {
+      const vc = tot > 1e-9 ? arc[i]/tot : i/(n-1), p = pts[i], ni = N[i], bi = B[i], r = rad[i];
+      for (let j = 0; j <= segs; j++) {
+        const u = j / segs, th = u * 2 * Math.PI, ct = Math.cos(th), st = Math.sin(th);
+        const dx = ni[0]*ct + bi[0]*st, dy = ni[1]*ct + bi[1]*st, dz = ni[2]*ct + bi[2]*st;
+        ring.push([p[0]+dx*r, p[1]+dy*r, p[2]+dz*r, dx, dy, dz, u, vc]);
+      }
+    }
+    const emitV = (vt) => pushPNU(v, vt[0], vt[1], vt[2], vt[3], vt[4], vt[5], vt[6], vt[7]);
+    for (let i = 0; i < n - 1; i++) {
+      for (let j = 0; j < segs; j++) {
+        const a = ring[i*cols+j], b = ring[i*cols+j+1], c = ring[(i+1)*cols+j], d = ring[(i+1)*cols+j+1];
+        emitV(a); emitV(c); emitV(d); emitV(a); emitV(d); emitV(b);
+      }
+    }
+    const addCap = (idx, flip) => {
+      const r = rad[idx]; if (r <= 1e-6) return;
+      const p = pts[idx], ni = N[idx], bi = B[idx], ti = flip ? [-T[idx][0], -T[idx][1], -T[idx][2]] : T[idx];
+      for (let j = 0; j < segs; j++) {
+        const th0 = (j/segs)*2*Math.PI, th1 = ((j+1)/segs)*2*Math.PI;
+        const p1 = [p[0]+(ni[0]*Math.cos(th0)+bi[0]*Math.sin(th0))*r, p[1]+(ni[1]*Math.cos(th0)+bi[1]*Math.sin(th0))*r, p[2]+(ni[2]*Math.cos(th0)+bi[2]*Math.sin(th0))*r];
+        const p2 = [p[0]+(ni[0]*Math.cos(th1)+bi[0]*Math.sin(th1))*r, p[1]+(ni[1]*Math.cos(th1)+bi[1]*Math.sin(th1))*r, p[2]+(ni[2]*Math.cos(th1)+bi[2]*Math.sin(th1))*r];
+        const a = flip ? p2 : p1, b = flip ? p1 : p2;
+        pushPNU(v, p[0], p[1], p[2], ti[0], ti[1], ti[2], 0.5, 0.5);
+        pushPNU(v, a[0], a[1], a[2], ti[0], ti[1], ti[2], 0.5, 0.5);
+        pushPNU(v, b[0], b[1], b[2], ti[0], ti[1], ti[2], 0.5, 0.5);
+      }
+    };
+    addCap(0, true); addCap(n - 1, false);
+    return new Float32Array(v);
+  }
   function resolveWorldPropMeshJS(p) {
-    if (p.meshKind === 6 || p.meshKind === 7 || p.meshKind === 8) {
-      const key = p.meshKind === 6 ? ("b:" + p.meshSize.join(",") + "," + p.meshRadius) : p.meshKind === 7 ? ("l:" + p.meshSegments + ":" + JSON.stringify(p.meshProfile)) : ("e:" + p.meshSize[2] + ":" + JSON.stringify(p.meshProfile) + ":" + JSON.stringify(p.meshHoles));
+    if (p.meshKind === 6 || p.meshKind === 7 || p.meshKind === 8 || p.meshKind === 9) {
+      const key = p.meshKind === 6 ? ("b:" + p.meshSize.join(",") + "," + p.meshRadius) : p.meshKind === 7 ? ("l:" + p.meshSegments + ":" + JSON.stringify(p.meshProfile)) : p.meshKind === 9 ? ("s:" + p.meshSegments + ":" + JSON.stringify(p.meshProfile)) : ("e:" + p.meshSize[2] + ":" + JSON.stringify(p.meshProfile) + ":" + JSON.stringify(p.meshHoles));
       let pm = dynWorldPrims.get(key);
       if (!pm) {
-        const data = p.meshKind === 6 ? buildBevelVertsJS(p.meshSize[0], p.meshSize[1], p.meshSize[2], p.meshRadius) : p.meshKind === 7 ? buildLatheVertsJS(p.meshProfile, p.meshSegments) : buildExtrudeVertsJS(p.meshProfile, p.meshHoles, p.meshSize[2]);
+        const data = p.meshKind === 6 ? buildBevelVertsJS(p.meshSize[0], p.meshSize[1], p.meshSize[2], p.meshRadius) : p.meshKind === 7 ? buildLatheVertsJS(p.meshProfile, p.meshSegments) : p.meshKind === 9 ? buildSweepVertsJS(p.meshProfile, p.meshSegments) : buildExtrudeVertsJS(p.meshProfile, p.meshHoles, p.meshSize[2]);
         const vao = gl.createVertexArray(), vbo = gl.createBuffer();
         gl.bindVertexArray(vao); gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
         gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
@@ -767,6 +838,14 @@ const wasmHostJS = `(function () {
         lx0 = lx1 = p.meshProfile[0][0]; ly0 = ly1 = p.meshProfile[0][1];
         for (const q of p.meshProfile) { lx0 = Math.min(lx0, q[0]); lx1 = Math.max(lx1, q[0]); ly0 = Math.min(ly0, q[1]); ly1 = Math.max(ly1, q[1]); }
         lx0 *= sx; lx1 *= sx; ly0 *= sy; ly1 *= sy; lz1 = 0.5*Math.max(0.001, Math.abs(p.meshSize[2]))*sz; lz0 = -lz1;
+      } else if (p.meshKind === 9 && p.meshProfile.length >= 4) {
+        lx0 = lx1 = p.meshProfile[0][0]; ly0 = ly1 = p.meshProfile[0][1]; lz0 = lz1 = p.meshProfile[1][0];
+        let mr = Math.abs(p.meshProfile[1][1]);
+        for (let i = 2; i + 1 < p.meshProfile.length; i += 2) {
+          const px = p.meshProfile[i][0], py = p.meshProfile[i][1], pz = p.meshProfile[i+1][0], r = Math.abs(p.meshProfile[i+1][1]);
+          lx0 = Math.min(lx0, px); lx1 = Math.max(lx1, px); ly0 = Math.min(ly0, py); ly1 = Math.max(ly1, py); lz0 = Math.min(lz0, pz); lz1 = Math.max(lz1, pz); mr = Math.max(mr, r);
+        }
+        lx0 = (lx0 - mr)*sx; lx1 = (lx1 + mr)*sx; ly0 = (ly0 - mr)*sy; ly1 = (ly1 + mr)*sy; lz0 = (lz0 - mr)*sz; lz1 = (lz1 + mr)*sz;
       }
       for (const cx of [lx0, lx1]) for (const cy of [ly0, ly1]) for (const cz of [lz0, lz1]) {
         const rp = rotEulerJS([cx, cy, cz], p.rot);
@@ -869,7 +948,7 @@ const wasmHostJS = `(function () {
       "vec3 fresnelSchlickRough(float cosT,vec3 F0,float rough){return F0+(max(vec3(1.0-rough),F0)-F0)*pow(clamp(1.0-cosT,0.0,1.0),5.0);}\n" +
       "vec3 pbrDirect(vec3 N,vec3 V,vec3 L,vec3 albedo,vec3 F0,float rough,float metal){vec3 H=normalize(L+V);float ndl=max(dot(N,L),0.0),ndv=max(dot(N,V),0.001),ndh=max(dot(N,H),0.0),hdv=max(dot(H,V),0.0);float a=rough*rough,a2=a*a,denom=ndh*ndh*(a2-1.0)+1.0;float D=a2/(PI*denom*denom+1e-5);float k=((rough+1.0)*(rough+1.0))/8.0;float G=(ndv/(ndv*(1.0-k)+k))*(ndl/(ndl*(1.0-k)+k));vec3 F=fresnelSchlick(hdv,F0),spec=(D*G*F)/(4.0*ndv*ndl+1e-4),kD=(vec3(1.0)-F)*(1.0-metal);return (kD*albedo/PI+spec)*ndl;}\n" +
       "vec3 sampleEnv(vec3 dir,vec3 sky,vec3 hor,vec3 gnd,float rough){float band=mix(0.12,0.75,rough);float up=smoothstep(0.0,band,dir.y),dn=smoothstep(0.0,-band,dir.y);return mix(mix(hor,sky,up),gnd,dn);}\n" +
-      "void main(){vec2 uv=vUV*((uUVScale.x==0.0&&uUVScale.y==0.0)?vec2(1.0):uUVScale);vec3 albL=toLin(uBaseColor);vec3 emL=toLin(uEmissive)*uGlow;if(uHasTex!=0){albL*=toLin(texture(uTex,uv).rgb);}\n" +
+      "void main(){vec2 uv=vUV*((uUVScale.x==0.0&&uUVScale.y==0.0)?vec2(1.0):uUVScale);vec3 albL=toLin(uBaseColor);vec3 emL=toLin(uEmissive)*uGlow;if(uHasTex!=0){vec4 texS=texture(uTex,uv);if(uOpacity>=0.999&&texS.a<0.5)discard;albL*=toLin(texS.rgb);}\n" +
       "if(uPattern==1){vec2 g=abs(fract(vWorldPos.xz*0.5-0.5)-0.5);float d=min(g.x,g.y),fw=max(fwidth(d),0.002);emL=toLin(uEmissive)*uGlow*(1.0-smoothstep(0.012-fw,0.012+fw,d));}\n" +
       "else if(uPattern==2){float c=mod(floor(vWorldPos.x*1.5)+floor(vWorldPos.z*1.5),2.0);albL*=mix(0.45,1.25,c);}\n" +
       "else if(uPattern==3){float n=h21(floor(vUV*24.0+vWorldPos.xz*2.0));albL*=mix(0.70,1.25,n);}\n" +

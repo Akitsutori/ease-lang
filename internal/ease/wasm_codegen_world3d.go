@@ -339,7 +339,7 @@ func (wc *wasmCompiler) emitStoreMeshKindU8(c *wasmCodeBuf, dstBuf, dstOff, mesh
 		name string
 		code int32
 	}{
-		{"box", 1}, {"sphere", 2}, {"cylinder", 3}, {"capsule", 4}, {"torus", 5}, {"bevel", 6}, {"lathe", 7}, {"extrude", 8},
+		{"box", 1}, {"sphere", 2}, {"cylinder", 3}, {"capsule", 4}, {"torus", 5}, {"bevel", 6}, {"lathe", 7}, {"extrude", 8}, {"sweep", 9},
 	}
 	c.localGet(dstBuf)
 	for _, cs := range cases {

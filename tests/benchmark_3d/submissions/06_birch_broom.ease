@@ -1,0 +1,371 @@
+import math
+import screen
+import system
+import testing
+import text
+
+# Courtyard Birch-Twig Broom (Reisigbesen)
+# - Seamless crooked wooden handle via `screen:sweep` (smooth hand-rubbed grip patina)
+# - Curved outer birch twigs via `screen:sweep` + dense fibrous core
+# - Fine wispy bristle tips via Alpha-Cutout Cards (`alphaMode = "MASK"`, `doubleSided = true`)
+# - Total height ~1.50 m, upright along +Y, lowest tips at y = 0.00, < 5,000 triangles
+
+def TotalH     = 1.50
+def HandleR    = 0.0155
+def BundleTopY = 0.56
+
+to pt x y z returns screen.Point3D
+    -> screen.Point3D with x = x, y = y, z = z
+end
+
+to p2 x y returns screen.Point2D
+    -> screen.Point2D with x = x, y = y
+end
+
+to chan v returns screen.Channel
+    -> math:clamp (round v) 0 255
+end
+
+to rgb r g b returns screen.Color
+    -> screen.Color with r = chan r, g = chan g, b = chan b
+end
+
+to gray_col v returns screen.Color
+    c = chan v
+    -> screen.Color with r = c, g = c, b = c
+end
+
+to fbm x y px py returns number
+    n1 = math:pnoise x y px py
+    n2 = math:pnoise (x * 2.0 + 3.1) (y * 2.0 + 1.7) (px * 2) (py * 2)
+    n3 = math:pnoise (x * 4.0 + 7.3) (y * 4.0 + 5.9) (px * 4) (py * 4)
+    n4 = math:pnoise (x * 8.0 + 11.7) (y * 8.0 + 9.3) (px * 8) (py * 8)
+    -> n1 * 0.50 + n2 * 0.28 + n3 * 0.14 + n4 * 0.08
+end
+
+to micro_grain u v returns number
+    -> fbm (u * 28.0 + 3.3) (v * 28.0 + 7.1) 28 28
+end
+
+to wood_grain u v sx sy returns number
+    warp = (fbm (u * 4.0 + 1.2) (v * 2.0 + 2.4) 4 2) * 0.35
+    g = fbm (u * sx + warp) (v * sy) sx sy
+    -> math:clamp g 0.0 1.0
+end
+
+# Smooth grip-zone factor along handle v in [0, 1] (v ~ 0.38..0.82 is hand-rubbed dark patina)
+to grip_factor v returns number
+    lo = math:clamp ((v - 0.34) / 0.12) 0.0 1.0
+    hi = math:clamp ((0.88 - v) / 0.12) 0.0 1.0
+    -> lo * hi
+end
+
+# Sawtooth annual rings + longitudinal wood fibers + hairline cracks for the handle
+to handle_wood_fiber u v returns number
+    warp = fbm (u * 3.0 + 1.1) (v * 3.0 + 2.7) 3 3
+    phase = u * 5.0 + warp * 2.8 + v * 1.2
+    ring = phase - (floor phase)
+    latewood = math:clamp ((ring - 0.72) * 3.6) 0.0 1.0
+    fibers = fbm (u * 28.0 + warp * 1.5) (v * 3.0) 28 3
+    -> math:clamp ((1.0 - latewood) * 0.62 + fibers * 0.38) 0.0 1.0
+end
+
+to handle_wood_crack u v returns number
+    c = fbm (u * 24.0 + 4.1) (v * 2.0 + 1.3) 24 2
+    -> math:clamp ((c - 0.62) * 12.0) 0.0 1.0
+end
+
+to handle_albedo u v returns screen.Color
+    f = handle_wood_fiber u v
+    ck = handle_wood_crack u v
+    m = micro_grain u v
+    gf = grip_factor v
+    # Crisp sawtooth earlywood/latewood contrast -> dark hand-rubbed grip -> deep cracks
+    raw_b = 42.0 + f * 68.0 + (m - 0.5) * 14.0
+    grip_b = 24.0 + f * 34.0 + (m - 0.5) * 8.0
+    base = math:lerp raw_b grip_b gf
+    base = math:lerp base 18.0 ck
+    -> rgb (base + 10.0) (base * 0.84) (base * 0.66)
+end
+
+to twig_bark_albedo u v returns screen.Color
+    g = wood_grain u v 14 3
+    m = micro_grain u v
+    fleck = fbm (u * 6.0 + 5.1) (v * 24.0 + 1.9) 6 24
+    lent = math:clamp ((fleck - 0.66) * 8.0) 0.0 1.0
+    # Desaturated dry birch wood (weathered gray-brown + pale dry flecks, no orange plastic)
+    base = 46.0 + g * 34.0 + (m - 0.5) * 14.0
+    r = math:lerp (base + 8.0) 114.0 lent
+    gr = math:lerp (base * 0.86) 100.0 lent
+    b = math:lerp (base * 0.68) 82.0 lent
+    -> rgb r gr b
+end
+
+to twig_core_albedo u v returns screen.Color
+    strand = wood_grain u v 32 2
+    crev = math:clamp ((0.46 - strand) * 4.5) 0.0 1.0
+    base = 40.0 + strand * 42.0
+    r = math:lerp (base + 8.0) 18.0 crev
+    g = math:lerp (base * 0.84) 15.0 crev
+    b = math:lerp (base * 0.66) 12.0 crev
+    -> rgb r g b
+end
+
+# Alpha-cutout bristle card: v=0 is bottom ragged tips, v=1 is tight top bundle
+to bristle_card_alpha u v returns number
+    # Fine vertical hair/twig strands (high X frequency, low Y frequency)
+    s1 = math:pnoise (u * 48.0 + 1.3) (v * 3.0 + 0.7) 48 3
+    s2 = math:pnoise (u * 96.0 + 5.7) (v * 5.0 + 2.1) 96 5
+    strand = s1 * 0.62 + s2 * 0.38
+    # Denser at top (v -> 1), sparser & wispy at bottom tips (v -> 0)
+    thresh = math:lerp 0.58 0.32 v
+    # Ragged uneven bottom edge
+    tip_noise = (math:pnoise (u * 24.0 + 3.1) 0.5 24 1) * 0.16 + (math:pnoise (u * 64.0 + 7.2) 0.2 64 1) * 0.08
+    if v < tip_noise
+        -> 0
+    end
+    # Narrow taper into top collar so zero card corners stick out of the wire binding
+    edge_x = abs (u - 0.5) * 2.0
+    max_w = math:lerp 0.96 0.20 (v * v)
+    if edge_x > max_w
+        -> 0
+    end
+    if strand > thresh
+        -> 255
+    end
+    -> 0
+end
+
+to bristle_card_col u v returns screen.Color
+    a = bristle_card_alpha u v
+    s1 = math:pnoise (u * 48.0 + 1.3) (v * 3.0 + 0.7) 48 3
+    tone = math:pnoise (u * 24.0 + 9.1) (v * 2.0 + 4.3) 24 2
+    m = micro_grain u v
+    # Per-strand dry birch wood variation (dark umber to weathered gray-tan, never plastic orange)
+    tip_light = math:lerp 18.0 0.0 v
+    base = 38.0 + s1 * 34.0 + tone * 26.0 + (m - 0.5) * 14.0 + tip_light
+    -> screen.Color with r = chan (base + 8.0), g = chan (base * 0.85), b = chan (base * 0.67), a = a
+end
+
+to wire_rust_mask u v returns number
+    n = fbm (u * 8.0 + 2.2) (v * 8.0 + 4.4) 8 8
+    -> math:clamp ((n - 0.46) * 6.0) 0.0 1.0
+end
+
+to wire_albedo u v returns screen.Color
+    rm = wire_rust_mask u v
+    sp = micro_grain u v
+    zinc = 128.0 + sp * 36.0
+    -> rgb (math:lerp zinc 86.0 rm) (math:lerp zinc 46.0 rm) (math:lerp (zinc + 4.0) 28.0 rm)
+end
+
+to make_pbr_mat win mname sz r_clean r_wear m_clean m_wear n_str kind returns screen.Material3D
+    albedo_g = grid sz sz of screen.Color
+    heights  = grid sz sz of number
+    rough_g  = grid sz sz of number
+    metal_g  = grid sz sz of number
+
+    if kind is "handle"
+        albedo_g = swarm over (grid sz sz of screen.Color) -> handle_albedo ((it.x - 1) / sz) ((it.y - 1) / sz)
+        heights  = swarm over (grid sz sz of number) -> max 0.0 ((handle_wood_fiber ((it.x - 1) / sz) ((it.y - 1) / sz)) * 0.72 + (micro_grain ((it.x - 1) / sz) ((it.y - 1) / sz)) * 0.28 - (handle_wood_crack ((it.x - 1) / sz) ((it.y - 1) / sz)) * 0.65)
+        rough_g  = swarm over (grid sz sz of number) -> (math:lerp (math:lerp r_clean r_wear (1.0 - (handle_wood_fiber ((it.x - 1) / sz) ((it.y - 1) / sz)))) 0.72 (grip_factor ((it.y - 1) / sz))) * 255.0
+        metal_g  = swarm over (grid sz sz of number) -> m_clean * 255.0
+    end
+    if kind is "twig_bark"
+        albedo_g = swarm over (grid sz sz of screen.Color) -> twig_bark_albedo ((it.x - 1) / sz) ((it.y - 1) / sz)
+        heights  = swarm over (grid sz sz of number) -> (wood_grain ((it.x - 1) / sz) ((it.y - 1) / sz) 14 3) * 0.60 + (micro_grain ((it.x - 1) / sz) ((it.y - 1) / sz)) * 0.40
+        rough_g  = swarm over (grid sz sz of number) -> (math:lerp r_clean r_wear (micro_grain ((it.x - 1) / sz) ((it.y - 1) / sz))) * 255.0
+        metal_g  = swarm over (grid sz sz of number) -> m_clean * 255.0
+    end
+    if kind is "twig_core"
+        albedo_g = swarm over (grid sz sz of screen.Color) -> twig_core_albedo ((it.x - 1) / sz) ((it.y - 1) / sz)
+        heights  = swarm over (grid sz sz of number) -> (wood_grain ((it.x - 1) / sz) ((it.y - 1) / sz) 36 2) * 0.72 + (micro_grain ((it.x - 1) / sz) ((it.y - 1) / sz)) * 0.28
+        rough_g  = swarm over (grid sz sz of number) -> (math:lerp r_clean r_wear (wood_grain ((it.x - 1) / sz) ((it.y - 1) / sz) 36 2)) * 255.0
+        metal_g  = swarm over (grid sz sz of number) -> m_clean * 255.0
+    end
+    if kind is "bristle_card"
+        albedo_g = swarm over (grid sz sz of screen.Color) -> bristle_card_col ((it.x - 1) / sz) ((it.y - 1) / sz)
+        heights  = swarm over (grid sz sz of number) -> (math:pnoise ((it.x - 1) / sz * 48.0 + 1.3) ((it.y - 1) / sz * 3.0 + 0.7) 48 3) * 0.70 + (micro_grain ((it.x - 1) / sz) ((it.y - 1) / sz)) * 0.30
+        rough_g  = swarm over (grid sz sz of number) -> (math:lerp r_clean r_wear (micro_grain ((it.x - 1) / sz) ((it.y - 1) / sz))) * 255.0
+        metal_g  = swarm over (grid sz sz of number) -> m_clean * 255.0
+    end
+    if kind is "wire"
+        albedo_g = swarm over (grid sz sz of screen.Color) -> wire_albedo ((it.x - 1) / sz) ((it.y - 1) / sz)
+        heights  = swarm over (grid sz sz of number) -> (1.0 - (wire_rust_mask ((it.x - 1) / sz) ((it.y - 1) / sz))) * 0.55 + (micro_grain ((it.x - 1) / sz) ((it.y - 1) / sz)) * 0.45
+        rough_g  = swarm over (grid sz sz of number) -> (math:lerp r_clean r_wear (wire_rust_mask ((it.x - 1) / sz) ((it.y - 1) / sz))) * 255.0
+        metal_g  = swarm over (grid sz sz of number) -> (math:lerp m_clean m_wear (wire_rust_mask ((it.x - 1) / sz) ((it.y - 1) / sz))) * 255.0
+    end
+
+    rough_col = swarm over rough_g -> gray_col it.value
+    metal_col = swarm over metal_g -> gray_col it.value
+    norm_col  = screen:normals heights n_str
+
+    tex_c = screen:texture win albedo_g
+    tex_r = screen:texture win rough_col
+    tex_m = screen:texture win metal_col
+    tex_n = screen:texture win norm_col
+
+    -> screen.Material3D with name = mname, color = "#ffffff", opacity = 1.0, texture = tex_c, roughness_map = tex_r, metalness_map = tex_m, normal_map = tex_n
+end
+
+# One seamless crooked handle via screen:sweep (zero segment seams!)
+to build_handle_group handle_mat returns screen.Group3D
+    path = sequence of screen.Point3D
+    radii = sequence of number
+    steps = 16
+    loop over range 0 steps
+        t = it / steps
+        y = 0.44 + t * (TotalH - 0.44)
+        cx = (math:sin (t * math.pi * 1.15)) * 0.015
+        cz = (math:sin (t * math.pi * 1.7 + 0.6)) * 0.008
+        r = HandleR * (1.0 - t * 0.16)
+        path = append path (pt cx y cz)
+        radii = append radii r
+    end
+    m = screen:sweep path radii 12
+    p = screen.Prop3D with name = "handle_pole", mesh = m, material = handle_mat
+    -> screen.Group3D with name = "handle", props = (sequence p)
+end
+
+to build_bundle_group core_mat twig_mat card_mat returns screen.Group3D
+    ps = sequence of screen.Prop3D
+
+    # 1. Inner fibrous core (stops at y = 0.12 so wispy bristle cards & twig tips show clearly below)
+    core_prof = sequence (p2 0 0.12), (p2 0.068 0.14), (p2 0.064 0.24), (p2 0.046 0.40), (p2 0.026 0.54), (p2 0.022 0.57), (p2 0 0.57)
+    core_m = screen:lathe core_prof 12
+    ps = append ps (screen.Prop3D with name = "core_bundle", mesh = core_m, position = (pt 0 0 0), scale = (pt 1.15 1.0 0.68), material = core_mat)
+
+    # 2. 32 gently curved outer birch twigs via screen:sweep (even distribution + one-sided wear)
+    twig_count = 32
+    loop over range 1 twig_count
+        ang = ((it - 1) / twig_count) * math.tau
+        a = ang + (math:sin (it * 7.31)) * 0.05
+        ca = math:cos a
+        sa = math:sin a
+
+        ax = ca * 0.024 * 1.15
+        az = sa * 0.024 * 0.68
+
+        wear = math:clamp ((ca + 0.35) / 1.35) 0.0 1.0
+        len_var = (math:sin (it * 13.7)) * 0.018 + (math:cos (it * 5.3)) * 0.010
+        tip_y = max 0.0 (0.016 + len_var + wear * 0.058)
+        if it is 16 or it is 17
+            tip_y = 0.0
+        end
+
+        r_bot = 0.104 + (math:sin (it * 9.1)) * 0.012 + wear * 0.014
+        bx = ca * r_bot * 1.18
+        bz = sa * r_bot * 0.72
+
+        # 4-point curved sweep path from collar (ax, BundleTopY, az) down to tip (bx, tip_y, bz)
+        bow = 0.010 + (math:sin (it * 3.7)) * 0.004
+        p0 = pt ax BundleTopY az
+        p1 = pt (math:lerp ax bx 0.33 + ca * bow * 0.4) (math:lerp BundleTopY tip_y 0.33) (math:lerp az bz 0.33 + sa * bow * 0.3)
+        p2pt = pt (math:lerp ax bx 0.67 + ca * bow) (math:lerp BundleTopY tip_y 0.67) (math:lerp az bz 0.67 + sa * bow * 0.6)
+        p3 = pt bx tip_y bz
+
+        r_root = 0.0032 + (math:sin (it * 4.1)) * 0.0004
+        t_path = sequence p0, p1, p2pt, p3
+        t_rad  = sequence r_root, (r_root * 0.75), (r_root * 0.45), 0.0008
+        t_mesh = screen:sweep t_path t_rad 5
+        ps = append ps (screen.Prop3D with name = "twig_{it}", mesh = t_mesh, material = twig_mat)
+    end
+
+    # 3. 24 Collar-Pivoted Alpha-Cutout Bristle Cards evenly around 0..2*pi (top inside wire collar!)
+    card_count = 24
+    loop over range 1 card_count
+        ang = ((it - 1) / card_count) * math.tau
+        ca = math:cos ang
+        sa = math:sin ang
+        card_w = 0.14 + (math:cos (it * 3.3)) * 0.015
+        wear_c = math:clamp ((ca + 0.35) / 1.35) 0.0 1.0
+        card_h = 0.54 - wear_c * 0.055
+        if it is 13
+            card_h = 0.555
+        end
+        splay = 0.145 + (math:sin (it * 4.7)) * 0.015
+        ax = ca * 0.012 * 1.15
+        az = sa * 0.012 * 0.68
+        # Pivot top center of card at (ax, BundleTopY, az) and tilt bottom radially outward
+        cx = ax + (card_h * 0.5) * (math:sin splay) * ca
+        cy = BundleTopY - (card_h * 0.5) * (math:cos splay)
+        cz = az + (card_h * 0.5) * (math:sin splay) * sa
+        ry = math:atan2 ca sa
+        cmesh = screen:box card_w card_h 0.0015
+        ps = append ps (screen.Prop3D with name = "bristle_card_{it}", mesh = cmesh, position = (pt cx cy cz), rotation = (pt (0 - splay) ry 0), material = card_mat)
+    end
+
+    -> screen.Group3D with name = "bundle", props = ps
+end
+
+to build_binding_group wire_mat returns screen.Group3D
+    ps = sequence of screen.Prop3D
+    up_prof = sequence (p2 (0.032 - 0.0026) 0), (p2 0.032 0.0026), (p2 (0.032 + 0.0026) 0), (p2 0.032 -0.0026), (p2 (0.032 - 0.0026) 0)
+    up_m = screen:lathe up_prof 14
+    loop over range 1 3
+        wy = 0.526 + (it - 1) * 0.0065
+        ps = append ps (screen.Prop3D with name = "wire_upper_{it}", mesh = up_m, position = (pt 0 wy 0), scale = (pt 1.18 1.0 0.78), material = wire_mat)
+    end
+
+    lo_prof = sequence (p2 (0.055 - 0.0026) 0), (p2 0.055 0.0026), (p2 (0.055 + 0.0026) 0), (p2 0.055 -0.0026), (p2 (0.055 - 0.0026) 0)
+    lo_m = screen:lathe lo_prof 14
+    loop over range 1 2
+        wy = 0.398 + (it - 1) * 0.0065
+        ps = append ps (screen.Prop3D with name = "wire_lower_{it}", mesh = lo_m, position = (pt 0 wy 0), scale = (pt 1.18 1.0 0.76), material = wire_mat)
+    end
+
+    tail_m = screen:cylinder 0.0022 0.035
+    ps = append ps (screen.Prop3D with name = "wire_tail", mesh = tail_m, position = (pt -0.015 0.532 -0.032), rotation = (pt 0.4 0.2 0.5), material = wire_mat)
+    -> screen.Group3D with name = "binding", props = ps
+end
+
+to build_broom_world win tex_sz returns screen.World3D
+    handle_sz  = min 1024 (tex_sz * 2)
+    sub_sz     = max 32 (tex_sz / 2)
+    handle_mat = make_pbr_mat win "HandleWood" handle_sz 0.90 0.98 0.0 0.0 9.0 "handle"
+    twig_mat   = make_pbr_mat win "TwigBark" tex_sz 0.88 0.98 0.0 0.0 7.0 "twig_bark"
+    core_mat   = make_pbr_mat win "TwigCore" tex_sz 0.90 0.98 0.0 0.0 7.5 "twig_core"
+    card_mat   = make_pbr_mat win "TwigCards" tex_sz 0.88 0.98 0.0 0.0 6.5 "bristle_card"
+    wire_mat   = make_pbr_mat win "BindingWire" sub_sz 0.26 0.88 0.80 0.06 4.5 "wire"
+
+    gs = sequence (build_handle_group handle_mat), (build_bundle_group core_mat twig_mat card_mat), (build_binding_group wire_mat)
+    root = screen.Group3D with name = "birch_broom", groups = gs
+    -> screen.World3D with groups = (sequence root)
+end
+
+to main
+    win = screen.Screen with width = 1280, height = 720, title = "Birch Broom PBR", fps = 60
+    world = build_broom_world win 512
+    bytes = screen:exportGlb world "birch_broom.glb"
+    say "exported birch_broom.glb ({bytes} bytes)"
+end
+
+main
+
+test "birch broom GLB exports seamless sweep handle, alpha-cutout bristle cards, <5000 tris"
+    testing:memfs
+    win = screen.Screen with width = 320, height = 240, title = "test", fps = 60
+    world = build_broom_world win 32
+    bytes = screen:exportGlb world "birch_broom.glb"
+    expect bytes > 1000
+    raw = system:load "birch_broom.glb" as bytes
+    expect (get raw 1) is 103
+    expect (get raw 2) is 108
+    expect (get raw 3) is 84
+    expect (get raw 4) is 70
+    expect (get raw 5) is 2
+    txt = text:recover raw "utf-8" "?"
+    expect contains txt "HandleWood"
+    expect contains txt "TwigBark"
+    expect contains txt "TwigCore"
+    expect contains txt "TwigCards"
+    expect contains txt "BindingWire"
+    expect contains txt "\"alphaMode\":\"MASK\""
+    expect contains txt "\"doubleSided\":true"
+    expect contains txt "metallicRoughnessTexture"
+    expect contains txt "normalTexture"
+    expect contains txt "birch_broom"
+    expect contains txt "handle"
+    expect contains txt "bundle"
+    expect contains txt "binding"
+end

@@ -1288,3 +1288,52 @@ run_uv
 		t.Fatalf("Go vs WASM GLB mismatch: go=%d wasm=%d", len(goGLB), len(wasmGLB))
 	}
 }
+
+func TestScreenExportGlbSweepAndAlphaMask(t *testing.T) {
+	dir := t.TempDir()
+	outPath := filepath.ToSlash(filepath.Join(dir, "sweep_mask.glb"))
+	src := `import screen
+to run_test
+    win = screen.Screen with width = 320, height = 240, title = "t", fps = 60
+    tex_g = grid 4 4 of screen.Color
+    loop over tex_g
+        a = 0
+        if it.x is 2 or it.x is 3
+            a = 255
+        end
+        tex_g = update tex_g it.x it.y (screen.Color with r = 110, g = 70, b = 40, a = a)
+    end
+    tex = screen:texture win tex_g
+    mat = screen.Material3D with name = "CutoutMat", color = "#ffffff", opacity = 1.0, texture = tex
+    path = sequence (screen.Point3D with x = 0, y = 0, z = 0), (screen.Point3D with x = 0.02, y = 0.5, z = 0.01), (screen.Point3D with x = 0, y = 1.0, z = 0)
+    radii = sequence 0.02, 0.016, 0.012
+    tube = screen.Prop3D with name = "crooked_handle", mesh = (screen:sweep path radii 8), material = mat
+    card = screen.Prop3D with name = "bristle_card", mesh = (screen:box 0.2 0.4 0.002), position = (screen.Point3D with x = 0, y = 0.2, z = 0), material = mat
+    w = screen.World3D with props = (sequence tube, card)
+    n = screen:exportGlb w "` + outPath + `"
+    say n
+end
+run_test
+`
+	var buf bytes.Buffer
+	if _, err := EvalProgramWithOptions(src, "", EvalOptions{
+		Out:      &buf,
+		Headless: true,
+		Policy:   CapabilityPolicy{AllowAllWrite: true},
+	}); err != nil {
+		t.Fatalf("EvalProgramWithOptions failed: %v", err)
+	}
+	raw, err := os.ReadFile(outPath)
+	if err != nil {
+		t.Fatalf("read GLB: %v", err)
+	}
+	doc := validateGLBBytes(t, raw)
+	if len(doc.Meshes) != 2 || len(doc.Materials) != 1 {
+		t.Fatalf("expected 2 meshes and 1 material, got %d meshes, %d mats", len(doc.Meshes), len(doc.Materials))
+	}
+	jsonLen := int(binary.LittleEndian.Uint32(raw[12:16]))
+	js := string(raw[20 : 20+jsonLen])
+	if !strings.Contains(js, `"alphaMode":"MASK"`) || !strings.Contains(js, `"doubleSided":true`) {
+		t.Fatalf("expected alphaMode MASK and doubleSided true in glTF JSON, got: %s", js)
+	}
+}

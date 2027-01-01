@@ -141,6 +141,8 @@ func parseMeshKindByte(s string) uint8 {
 		return desktop.WorldPrimLathe
 	case "extrude":
 		return desktop.WorldPrimExtrude
+	case "sweep":
+		return desktop.WorldPrimSweep
 	default:
 		return 0
 	}

@@ -20,6 +20,8 @@ Never build an asset out of 5–10 unchamfered `screen:box` blocks. Decompose ev
    - Use `screen:bevel w h d r` (e.g. `r = 0.003..0.008` for steel/wood, `r = 0.012` for molded plastic) instead of `screen:box` so edges catch specular highlights.
    - Use `screen:extrude outline holes depth` for non-rectangular silhouettes: tapered/trapezoidal backrests, arched roofs, curved ribs, gusset plates, window mullions, and brackets.
    - Use `screen:lathe profile segs` for turned legs, pipes, nozzles, flanges, bolts, and finials.
+   - Use `screen:sweep path radii segs` for seamless crooked wooden handles, curved twigs/branches, cables, pipes, and lamp arms (`path`: `sequence of screen.Point3D`, `radii`: `sequence of number`) — smooth normals and continuous `v = 0..1` UVs with zero segment seams.
+   - **Auto Alpha-Cutout (Hair, Bristles, Foliage, Fences):** Build an RGBA `grid of screen.Color` with `a = 0` in transparent gaps and `a = 255` on solid strands while keeping `Material3D.opacity = 1.0`. Both live shaders and `screen:exportGlb` automatically emit `alphaMode = "MASK"` (`alphaCutoff = 0.5`) and `doubleSided = true`.
 3. **Micro (Hardware & Storytelling):** Add mounting brackets, base plates, corner gussets, bolt heads, trim caps, and subtle intentional wear (e.g. a missing backrest with its empty bracket visible, or a 3–5° tilt on a loose part). Aim for **35–120 named `Prop3D`s** grouped semantically (`frame`, `roof`, `hardware`, `seats`).
 
 ---
@@ -68,6 +70,21 @@ end
   * **Weathered Wood:** Albedo `70..165`, `roughness = 0.55..0.82, metalness = 0.0`.
   * **Dirty Glass:** `opacity = 0.38..0.48`, `roughness = 0.12` (clean) to `0.78` (streaks), `metalness = 0.0`.
 * **Channel Rules:** Always pass `grid of screen.Color` (`r = v, g = v, b = v`) to `screen:texture` for `roughness_map` and `metalness_map`, and `screen:normals heights strength` for `normal_map`.
+
+### Sawtooth Wood Grain & Cracks (Matte Natural Wood)
+
+Avoid blurry `sin` stripes for wood. Use domain-warped **sawtooth annual rings** (`phase - floor phase`) plus sharp dark longitudinal cracks that cut into both albedo and heightmap (`roughness = 0.72..0.96`, `metalness = 0.0`):
+
+```ease
+to wood_fiber u v returns number
+    warp = fbm (u * 3.0 + 1.1) (v * 3.0 + 2.7) 3 3
+    phase = u * 5.0 + warp * 2.8 + v * 1.2
+    ring = phase - (floor phase)
+    latewood = math:clamp ((ring - 0.72) * 3.6) 0.0 1.0
+    fibers = fbm (u * 28.0 + warp * 1.5) (v * 3.0) 28 3
+    -> math:clamp ((1.0 - latewood) * 0.65 + fibers * 0.35) 0.0 1.0
+end
+```
 
 ---
 

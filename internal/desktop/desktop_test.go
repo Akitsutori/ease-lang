@@ -204,6 +204,36 @@ func TestMesh3DExtrudeAndBevelUVs(t *testing.T) {
 	}
 }
 
+func TestMesh3DSweepSmoothTube(t *testing.T) {
+	// 4-point curved 3D path packed as (px,py), (pz,r)
+	packed := []Vec2{
+		{0, 0}, {0, 0.02},
+		{0.02, 0.5}, {0.01, 0.018},
+		{-0.01, 1.0}, {0.02, 0.015},
+		{0.01, 1.5}, {0, 0.012},
+	}
+	sw := BuildSweepMeshData(packed, 10)
+	if len(sw.Indices) == 0 || len(sw.Positions) == 0 || len(sw.UVs) == 0 {
+		t.Fatal("expected non-empty sweep mesh")
+	}
+	if sw.MinPos[1] > 0.01 || sw.MaxPos[1] < 1.49 {
+		t.Fatalf("unexpected sweep Y bounds: [%.3f, %.3f]", sw.MinPos[1], sw.MaxPos[1])
+	}
+	minV, maxV := 1.0, 0.0
+	for i := 0; i < len(sw.UVs)/2; i++ {
+		v := float64(sw.UVs[i*2+1])
+		if v < minV {
+			minV = v
+		}
+		if v > maxV {
+			maxV = v
+		}
+	}
+	if minV > 0.01 || maxV < 0.99 {
+		t.Fatalf("expected continuous sweep v in [0, 1], got [%.3f, %.3f]", minV, maxV)
+	}
+}
+
 func TestDesktopLockedMouseDelta720(t *testing.T) {
 	const cx, cy = 640, 360
 	if dx, dy, moved := LockedMouseDelta(cx, cy, cx, cy); moved || dx != 0 || dy != 0 {
