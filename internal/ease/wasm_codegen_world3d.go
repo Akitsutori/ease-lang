@@ -523,8 +523,9 @@ func (wc *wasmCompiler) emitScreenNormalsCall(c *wasmCodeBuf, ex *CallExpr) erro
 	c.localSet(nxL)
 
 	// PNG row 0 is top (+Y down), so ym is above and yp is below in glTF/OpenGL tangent space.
-	emitLoadHeight(ymL, xL)
+	// Matches Go execScreenNormals: ny = (hD - hU) * 0.5 * strength = (heights[yp] - heights[ym]) * 0.5 * strength.
 	emitLoadHeight(ypL, xL)
+	emitLoadHeight(ymL, xL)
 	c.op(opF64Sub)
 	c.f64Const(0.5)
 	c.op(opF64Mul)
