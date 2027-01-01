@@ -4,7 +4,6 @@ package desktop
 
 import (
 	"fmt"
-	"math"
 	"syscall"
 	"time"
 	"unsafe"
@@ -508,6 +507,8 @@ type GLRenderer struct {
 	dynPrims   map[string]glPrimMesh
 	worldPost  glWorldPostState
 	userTex    map[uint32]uint32
+	core       glCoreProcs
+	world3d    world3dCore
 
 	ovProg    uint32
 	ovVAO     uint32
@@ -560,6 +561,7 @@ func NewGLRenderer(hwnd uintptr, width, height int) *GLRenderer {
 		_, _, _ = procReleaseDC.Call(hwnd, hdc)
 		return nil
 	}
+	coreProcs, _ := loadGLCoreProcs(loadGLProc)
 	g := &GLRenderer{
 		hwnd:   hwnd,
 		hdc:    hdc,
@@ -568,6 +570,7 @@ func NewGLRenderer(hwnd uintptr, width, height int) *GLRenderer {
 		height: max(1, height),
 		msaa:   msaa,
 		p:      procs,
+		core:   coreProcs,
 	}
 	if !g.initPipelines() {
 		g.Close()
@@ -657,65 +660,7 @@ func (g *GLRenderer) ensureFontFamily(family uint8) {
 }
 
 func (g *GLRenderer) initWorld3DPipeline() {
-	g.worldProg = g.p.linkProgram(glWorld3DVS, glWorld3DFS)
-	if g.worldProg == 0 {
-		return
-	}
-	u := func(name string) uintptr { return g.p.uniformLoc(g.worldProg, name) }
-	g.worldU = glWorldUniforms{
-		lightVP:      u("uLightVP"),
-		shadowMap:    u("uShadowMap"),
-		hasShadow:    u("uHasShadow"),
-		tex:          u("uTex"),
-		hasTex:       u("uHasTex"),
-		roughMap:     u("uRoughMap"),
-		hasRoughMap:  u("uHasRoughMap"),
-		metalMap:     u("uMetalMap"),
-		hasMetalMap:  u("uHasMetalMap"),
-		normalMap:    u("uNormalMap"),
-		hasNormalMap: u("uHasNormalMap"),
-		uvScale:      u("uUVScale"),
-		objPos:       u("uObjPos"),
-		objRot:       u("uObjRot"),
-		objScale:     u("uObjScale"),
-		camPos:       u("uCamPos"),
-		yaw:          u("uYaw"),
-		pitch:        u("uPitch"),
-		roll:         u("uRoll"),
-		scale:        u("uScale"),
-		near:         u("uNear"),
-		far:          u("uFar"),
-		baseColor:    u("uBaseColor"),
-		emissive:     u("uEmissive"),
-		glow:         u("uGlow"),
-		roughness:    u("uRoughness"),
-		metalness:    u("uMetalness"),
-		opacity:      u("uOpacity"),
-		pattern:      u("uPattern"),
-		additive:     u("uAdditive"),
-		isTorus:      u("uIsTorus"),
-		sunDir:       u("uSunDir"),
-		sunColor:     u("uSunColor"),
-		sunIntensity: u("uSunIntensity"),
-		skyColor:     u("uSkyColor"),
-		horizonColor: u("uHorizonColor"),
-		ambient:      u("uAmbient"),
-		fog:          u("uFog"),
-		exposure:     u("uExposure"),
-		tonemap:      u("uTonemap"),
-		lightCount:   u("uLightCount"),
-		lightPosI:    u("uLightPosI[0]"),
-		lightCol:     u("uLightCol[0]"),
-	}
-	upload := func(kind uint8, verts []float32) {
-		g.worldPrims[kind] = g.uploadPrimVerts(verts)
-	}
-	upload(WorldPrimBox, BuildUnitBoxVerts())
-	upload(WorldPrimSphere, BuildUnitSphereVerts(24, 14))
-	upload(WorldPrimCylinder, BuildUnitCylinderVerts(24))
-	upload(WorldPrimCapsule, BuildUnitCapsuleVerts(24, 8))
-	upload(WorldPrimTorus, BuildUnitTorusVerts(32, 16))
-	g.initWorldPost()
+	g.world3d.init(&g.core)
 }
 
 func (g *GLRenderer) uploadPrimVerts(verts []float32) glPrimMesh {
@@ -836,116 +781,14 @@ func (g *GLRenderer) drawWorldProp(prop Prop3D) {
 	g.curRasterV += int(pm.count)
 }
 
-// RenderWorld renders a declarative World3D scene using cached GPU primitives and PBR-lite materials.
+// RenderWorld renders a declarative World3D scene using the shared platform-neutral world3dCore.
 func (g *GLRenderer) RenderWorld(w *World3D) {
-	if g == nil || w == nil || g.worldProg == 0 || len(w.Props) == 0 {
+	if g == nil || w == nil {
 		return
 	}
-	fovDeg := w.Cam.FOVDeg
-	if fovDeg <= 1 || fovDeg >= 179 {
-		fovDeg = 70
-	}
-	tanHalf := math.Tan((fovDeg * math.Pi / 180.0) * 0.5)
-	scaleY := float32(1.0 / tanHalf)
-	scaleX := scaleY * (float32(g.height) / float32(max(1, g.width)))
-
-	lightVP := BuildAutoFitLightVPMatrix(w.Sun.Dir, w.Cam.Pos, w.Props)
-	hasShadow := g.renderShadowPass(w, &lightVP)
-	useHDR := g.ensureHDRFBOs()
-	if useHDR {
-		_, _, _ = syscall.SyscallN(g.p.glBindFramebuffer, glFramebuffer, uintptr(g.worldPost.hdrFBO))
-		g.p.clearColor(
-			float32(math.Pow(float64(w.Env.Horizon.R)/255.0, 2.2)),
-			float32(math.Pow(float64(w.Env.Horizon.G)/255.0, 2.2)),
-			float32(math.Pow(float64(w.Env.Horizon.B)/255.0, 2.2)),
-			1.0,
-		)
-		_, _, _ = syscall.SyscallN(g.p.glClear, glDepthBufferBit)
-	}
-
-	_, _, _ = syscall.SyscallN(g.p.glViewport, 0, 0, uintptr(g.width), uintptr(g.height))
-	_, _, _ = syscall.SyscallN(g.p.glEnable, glDepthTest)
-	_, _, _ = syscall.SyscallN(g.p.glDepthFunc, glLess)
-	_, _, _ = syscall.SyscallN(g.p.glDisable, glCullFace)
-	_, _, _ = syscall.SyscallN(g.p.glUseProgram, uintptr(g.worldProg))
-
-	if g.p.glUniformMatrix4fv != 0 {
-		_, _, _ = syscall.SyscallN(g.p.glUniformMatrix4fv, g.worldU.lightVP, 1, 0, uintptr(unsafe.Pointer(&lightVP[0])))
-	}
-	var shFlag uintptr
-	if hasShadow {
-		shFlag = 1
-		_, _, _ = syscall.SyscallN(g.p.glActiveTexture, glTexture2)
-		_, _, _ = syscall.SyscallN(g.p.glBindTexture, glTexture2D, uintptr(g.worldPost.shadowTex))
-		_, _, _ = syscall.SyscallN(g.p.glUniform1i, g.worldU.shadowMap, 2)
-		_, _, _ = syscall.SyscallN(g.p.glActiveTexture, glTexture0)
-	}
-	_, _, _ = syscall.SyscallN(g.p.glUniform1i, g.worldU.hasShadow, shFlag)
-
-	g.p.uniform3f(g.worldU.camPos, float32(w.Cam.Pos.X), float32(w.Cam.Pos.Y), float32(w.Cam.Pos.Z))
-	g.p.uniform2f(g.worldU.yaw, float32(math.Cos(w.Cam.Yaw)), float32(math.Sin(w.Cam.Yaw)))
-	g.p.uniform2f(g.worldU.pitch, float32(math.Cos(w.Cam.Pitch)), float32(math.Sin(w.Cam.Pitch)))
-	g.p.uniform2f(g.worldU.roll, float32(math.Cos(w.Cam.Roll)), float32(math.Sin(w.Cam.Roll)))
-	g.p.uniform2f(g.worldU.scale, scaleX, scaleY)
-	g.p.uniform1f(g.worldU.near, 0.15)
-	g.p.uniform1f(g.worldU.far, 1000.0)
-
-	g.p.uniform3f(g.worldU.sunDir, float32(w.Sun.Dir.X), float32(w.Sun.Dir.Y), float32(w.Sun.Dir.Z))
-	g.p.uniform3f(g.worldU.sunColor, float32(w.Sun.Color.R)/255, float32(w.Sun.Color.G)/255, float32(w.Sun.Color.B)/255)
-	g.p.uniform1f(g.worldU.sunIntensity, float32(w.Sun.Intensity))
-	g.p.uniform3f(g.worldU.skyColor, float32(w.Env.Sky.R)/255, float32(w.Env.Sky.G)/255, float32(w.Env.Sky.B)/255)
-	g.p.uniform3f(g.worldU.horizonColor, float32(w.Env.Horizon.R)/255, float32(w.Env.Horizon.G)/255, float32(w.Env.Horizon.B)/255)
-	g.p.uniform1f(g.worldU.ambient, float32(w.Env.Ambient))
-	g.p.uniform1f(g.worldU.fog, float32(w.Env.Fog))
-	g.p.uniform1f(g.worldU.exposure, float32(w.Env.Exposure))
-	_, _, _ = syscall.SyscallN(g.p.glUniform1i, g.worldU.tonemap, uintptr(w.Env.Tonemap))
-
-	lc := min(len(w.Lights), 16)
-	_, _, _ = syscall.SyscallN(g.p.glUniform1i, g.worldU.lightCount, uintptr(lc))
-	if lc > 0 && g.p.glUniform4fv != 0 {
-		var lPos [16 * 4]float32
-		var lCol [16 * 3]float32
-		for i := range lc {
-			l := w.Lights[i]
-			lPos[i*4], lPos[i*4+1], lPos[i*4+2], lPos[i*4+3] = float32(l.Pos.X), float32(l.Pos.Y), float32(l.Pos.Z), float32(l.Intensity)
-			lCol[i*3], lCol[i*3+1], lCol[i*3+2] = float32(l.R), float32(l.G), float32(l.B)
-		}
-		_, _, _ = syscall.SyscallN(g.p.glUniform4fv, g.worldU.lightPosI, uintptr(lc), uintptr(unsafe.Pointer(&lPos[0])))
-		_, _, _ = syscall.SyscallN(g.p.glUniform3fv, g.worldU.lightCol, uintptr(lc), uintptr(unsafe.Pointer(&lCol[0])))
-	}
-
-	// Pass 1: opaque props (blend == normal, opacity >= 0.999)
-	_, _, _ = syscall.SyscallN(g.p.glDisable, glBlend)
-	for _, prop := range w.Props {
-		if prop.Material.Blend == 0 && prop.Material.Opacity >= 0.999 {
-			g.drawWorldProp(prop)
-		}
-	}
-	// Pass 2: alpha-blended props (blend == normal, opacity < 0.999)
-	_, _, _ = syscall.SyscallN(g.p.glEnable, glBlend)
-	_, _, _ = syscall.SyscallN(g.p.glBlendFunc, glSrcAlpha, glOneMinusSrcAlpha)
-	if g.p.glDepthMask != 0 {
-		_, _, _ = syscall.SyscallN(g.p.glDepthMask, 0)
-	}
-	for _, prop := range w.Props {
-		if prop.Material.Blend == 0 && prop.Material.Opacity < 0.999 && prop.Material.Opacity > 0.001 {
-			g.drawWorldProp(prop)
-		}
-	}
-	// Pass 3: additive volumetric Fresnel props (blend == add)
-	_, _, _ = syscall.SyscallN(g.p.glBlendFunc, glSrcAlpha, glOne)
-	for _, prop := range w.Props {
-		if prop.Material.Blend != 0 && prop.Material.Opacity > 0.001 {
-			g.drawWorldProp(prop)
-		}
-	}
-	if g.p.glDepthMask != 0 {
-		_, _, _ = syscall.SyscallN(g.p.glDepthMask, 1)
-	}
-	if useHDR {
-		g.runBloomAndComposite(w)
-	}
-	_, _, _ = syscall.SyscallN(g.p.glBindVertexArray, 0)
+	draws, verts := g.world3d.renderWorld(w, g.width, g.height, g.userTex)
+	g.curDraws += draws
+	g.curRasterV += verts
 }
 
 // UploadTexture uploads an RGBA8 procedural texture keyed by a 1-based handle.
@@ -957,26 +800,9 @@ func (g *GLRenderer) UploadTexture(handle uint32, rgba []byte, width, height int
 		g.userTex = make(map[uint32]uint32)
 	}
 	tex := g.userTex[handle]
-	if tex == 0 {
-		_, _, _ = syscall.SyscallN(g.p.glGenTextures, 1, uintptr(unsafe.Pointer(&tex)))
-		if tex == 0 {
-			return
-		}
+	g.core.uploadTextureRGBA(&tex, rgba, width, height)
+	if tex != 0 {
 		g.userTex[handle] = tex
-	}
-	_, _, _ = syscall.SyscallN(g.p.glBindTexture, glTexture2D, uintptr(tex))
-	_, _, _ = syscall.SyscallN(g.p.glPixelStorei, glUnpackAlignment, 4)
-	_, _, _ = syscall.SyscallN(g.p.glTexParameteri, glTexture2D, glTextureWrapS, glRepeat)
-	_, _, _ = syscall.SyscallN(g.p.glTexParameteri, glTexture2D, glTextureWrapT, glRepeat)
-	_, _, _ = syscall.SyscallN(g.p.glTexParameteri, glTexture2D, glTextureMagFilter, glLinear)
-	if g.p.glGenerateMipmap != 0 {
-		_, _, _ = syscall.SyscallN(g.p.glTexParameteri, glTexture2D, glTextureMinFilter, glLinearMipmapLinear)
-	} else {
-		_, _, _ = syscall.SyscallN(g.p.glTexParameteri, glTexture2D, glTextureMinFilter, glLinear)
-	}
-	_, _, _ = syscall.SyscallN(g.p.glTexImage2D, glTexture2D, 0, glRGBA8, uintptr(width), uintptr(height), 0, glRGBA, glUnsignedByte, uintptr(unsafe.Pointer(&rgba[0])))
-	if g.p.glGenerateMipmap != 0 {
-		_, _, _ = syscall.SyscallN(g.p.glGenerateMipmap, glTexture2D)
 	}
 }
 
@@ -1221,13 +1047,10 @@ func (g *GLRenderer) FlushAndSwap() {
 
 // ReadPixelsRGBA reads RGBA8 pixels from the active framebuffer and returns any GL error code.
 func (g *GLRenderer) ReadPixelsRGBA(x, y, w, h int) ([]byte, uint32) {
-	if w <= 0 || h <= 0 || g.p.glReadPixels == 0 {
+	if g == nil {
 		return nil, 0
 	}
-	buf := make([]byte, w*h*4)
-	_, _, _ = syscall.SyscallN(g.p.glReadPixels, uintptr(x), uintptr(y), uintptr(w), uintptr(h), glRGBA, glUnsignedByte, uintptr(unsafe.Pointer(&buf[0])))
-	errCode, _, _ := syscall.SyscallN(g.p.glGetError)
-	return buf, uint32(errCode)
+	return g.core.readPixelsRGBA(x, y, w, h)
 }
 
 // LastTelemetry returns the telemetry recorded on the most recent FlushAndSwap.
@@ -1277,6 +1100,7 @@ func (g *GLRenderer) Close() {
 			_, _, _ = syscall.SyscallN(g.p.glDeleteProgram, uintptr(*prog))
 		}
 	}
+	g.world3d.close()
 	g.closeWorldPost()
 	if g.hglrc != 0 {
 		_, _, _ = procWglMakeCurrent.Call(0, 0)

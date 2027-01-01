@@ -324,6 +324,9 @@ type linuxGLRenderer struct {
 	glxMake  uintptr
 	glxDest  uintptr
 	p        linuxGLProcs
+	core     glCoreProcs
+	userTex  map[uint32]uint32
+	world3d  world3dCore
 	width    int
 	height   int
 	msaa     bool
@@ -406,6 +409,7 @@ func (g *linuxGLRenderer) initPipelines() bool {
 	_, _, _ = purego.SyscallN(g.p.glVertexAttribPointer, 2, 4, linuxGLFloat, 0, 32, 16)
 	g.fontUView = g.p.uniformLoc(g.fontProg, "uViewport")
 	g.fontUAtlas = g.p.uniformLoc(g.fontProg, "uAtlas")
+	g.world3d.init(&g.core)
 	_, _, _ = purego.SyscallN(g.p.glBindVertexArray, 0)
 	return true
 }
@@ -457,7 +461,13 @@ func (g *linuxGLRenderer) SetOverlayVerts(v []float32) {
 	g.ovVerts = append(g.ovVerts[:0], v...)
 }
 
-func (g *linuxGLRenderer) RenderWorld(_ *World3D) {}
+func (g *linuxGLRenderer) RenderWorld(w *World3D) {
+	if g == nil || w == nil {
+		return
+	}
+	draws, _ := g.world3d.renderWorld(w, g.width, g.height, g.userTex)
+	g.curDraws += draws
+}
 
 func (g *linuxGLRenderer) SetOverlayAddRuns(runs []OverlayRun) {
 	g.ovAddRuns = append(g.ovAddRuns[:0], runs...)
@@ -545,19 +555,33 @@ func (g *linuxGLRenderer) FlushAndSwap() {
 	}
 }
 
+// UploadTexture uploads an RGBA8 procedural texture using the shared gl_core helper.
+func (g *linuxGLRenderer) UploadTexture(handle uint32, rgba []byte, width, height int) {
+	if g == nil || handle == 0 || width < 1 || height < 1 || len(rgba) < width*height*4 {
+		return
+	}
+	if g.userTex == nil {
+		g.userTex = make(map[uint32]uint32)
+	}
+	tex := g.userTex[handle]
+	g.core.uploadTextureRGBA(&tex, rgba, width, height)
+	if tex != 0 {
+		g.userTex[handle] = tex
+	}
+}
+
 func (g *linuxGLRenderer) ReadPixelsRGBA(x, y, w, h int) ([]byte, uint32) {
-	if w <= 0 || h <= 0 {
+	if g == nil {
 		return nil, 0
 	}
-	out := make([]byte, w*h*4)
 	_, _, _ = purego.SyscallN(g.p.glPixelStorei, linuxGLUnpackAlignment, 1)
-	_, _, _ = purego.SyscallN(g.p.glReadPixels, uintptr(x), uintptr(y), uintptr(w), uintptr(h), linuxGLRGBA, linuxGLUnsignedByte, uintptr(unsafe.Pointer(&out[0])))
-	return out, 0
+	return g.core.readPixelsRGBA(x, y, w, h)
 }
 
 func (g *linuxGLRenderer) LastTelemetry() FrameTelemetry { return g.telemetry }
 
 func (g *linuxGLRenderer) Close() {
+	g.world3d.close()
 	if g.ctx != 0 && g.glxDest != 0 {
 		_, _, _ = purego.SyscallN(g.glxMake, g.dpy, 0, 0)
 		_, _, _ = purego.SyscallN(g.glxDest, g.dpy, g.ctx)
@@ -745,6 +769,10 @@ func createGLXContext(s glxSyms, dpy, fbc uintptr, getProcAddr func(string) uint
 }
 
 func openGLXWindow(cfg WindowConfig) (*glxWindowBackend, *linuxGLRenderer, error) {
+	return openGLXWindowWithVisibility(cfg, true)
+}
+
+func openGLXWindowWithVisibility(cfg WindowConfig, visible bool) (*glxWindowBackend, *linuxGLRenderer, error) {
 	if os.Getenv("DISPLAY") == "" {
 		if wayland := os.Getenv("WAYLAND_DISPLAY"); wayland != "" {
 			return nil, nil, fmt.Errorf("WAYLAND_DISPLAY=%s is set without XWayland DISPLAY", wayland)
@@ -807,7 +835,9 @@ func openGLXWindow(cfg WindowConfig) (*glxWindowBackend, *linuxGLRenderer, error
 	}
 
 	wmDelete := setX11WindowMeta(s, dpy, win, title)
-	_, _, _ = purego.SyscallN(s.xMapWindow, dpy, win)
+	if visible {
+		_, _, _ = purego.SyscallN(s.xMapWindow, dpy, win)
+	}
 
 	ctx := createGLXContext(s, dpy, fbc, getProcAddr)
 	if ctx == 0 {
@@ -830,6 +860,7 @@ func openGLXWindow(cfg WindowConfig) (*glxWindowBackend, *linuxGLRenderer, error
 
 	rPtr, _, _ := purego.SyscallN(procs.glGetString, linuxGLRendererStr)
 	vPtr, _, _ := purego.SyscallN(procs.glGetString, linuxGLVersionStr)
+	coreProcs, _ := loadGLCoreProcs(getProcAddr)
 	gl := &linuxGLRenderer{
 		dpy:      dpy,
 		win:      win,
@@ -838,6 +869,7 @@ func openGLXWindow(cfg WindowConfig) (*glxWindowBackend, *linuxGLRenderer, error
 		glxMake:  s.glxMakeCurrent,
 		glxDest:  s.glxDestroyContext,
 		p:        procs,
+		core:     coreProcs,
 		width:    w,
 		height:   h,
 		msaa:     msaa,

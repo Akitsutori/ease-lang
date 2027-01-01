@@ -637,8 +637,13 @@ func (g *GLRenderer) FontUVsFor(_ uint8) map[rune]GlyphUV {
 	return g.fontUVs
 }
 
-// UploadTexture is a no-op on the Linux software fallback.
-func (g *GLRenderer) UploadTexture(_ uint32, _ []byte, _, _ int) {}
+// UploadTexture uploads an RGBA8 procedural texture when the GPU renderer is active.
+func (g *GLRenderer) UploadTexture(handle uint32, rgba []byte, width, height int) {
+	if g == nil || g.gpu == nil {
+		return
+	}
+	g.gpu.UploadTexture(handle, rgba, width, height)
+}
 
 // SetFontVertsFor stores font vertices for the requested font family.
 func (g *GLRenderer) SetFontVertsFor(family uint8, verts []float32) {

@@ -1,4 +1,4 @@
-//go:build !windows
+//go:build !windows && !linux
 
 package desktop
 
@@ -7,7 +7,7 @@ import (
 	"image"
 )
 
-// RenderWorldPreviewSheet is only supported on Windows OpenGL hosts.
+// RenderWorldPreviewSheet is supported on Windows (WGL) and Linux (GLX/EGL) OpenGL hosts.
 func RenderWorldPreviewSheet(_ *World3D, _ map[uint32]PreviewTexture, _ int) (*image.NRGBA, error) {
-	return nil, errors.New("ease preview requires Windows OpenGL")
+	return nil, errors.New("ease preview requires Windows or Linux OpenGL")
 }

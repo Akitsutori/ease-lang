@@ -892,3 +892,36 @@ func TestDesktopLiveGPUProceduralIBL(t *testing.T) {
 		t.Fatalf("expected metallic sphere upper hemisphere to reflect red sky, got %v", redPx)
 	}
 }
+
+func TestWindowsGLContract(t *testing.T) {
+	if os.Getenv("EASE_TEST_GL") != "1" {
+		t.Skip("set EASE_TEST_GL=1 to run live Windows OpenGL 3.3 Core contract test")
+	}
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+
+	if err := ensureWinClass(); err != nil {
+		t.Fatalf("ensureWinClass failed: %v", err)
+	}
+	hInst, _, _ := procGetModuleHandleW.Call(0)
+	hwnd, _, _ := procCreateWindowExW.Call(
+		0,
+		winClassAtom,
+		uintptr(unsafe.Pointer(utf16Ptr("EaseContractVerify"))),
+		wsOverlapped,
+		0, 0, 128, 128,
+		0, 0, hInst, 0,
+	)
+	if hwnd == 0 {
+		t.Fatal("CreateWindowExW failed")
+	}
+	defer func() { _, _, _ = procDestroyWindow.Call(hwnd) }()
+
+	g := NewGLRenderer(hwnd, 64, 64)
+	if g == nil {
+		t.Fatal("NewGLRenderer returned nil")
+	}
+	defer g.Close()
+
+	runGLRendererContract(t, g, 64)
+}
