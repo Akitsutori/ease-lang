@@ -65,3 +65,31 @@ end
 to pnoise x y px py returns number
     -> math_pnoise x y px py
 end
+
+# Return the fractional part of x (`x - floor(x)`).
+to fract x returns number
+    -> x - (floor x)
+end
+
+# Clamp x to the unit interval [0, 1].
+to saturate x returns number
+    -> clamp x 0 1
+end
+
+# Smooth Hermite interpolation between 0 and 1 as `x` moves from `edge0` to `edge1`.
+to smoothstep edge0 edge1 x returns number
+    d = edge1 - edge0
+    if d is 0
+        if x < edge0
+            -> 0
+        end
+        -> 1
+    end
+    t = clamp ((x - edge0) / d) 0 1
+    -> t * t * (3 - 2 * t)
+end
+
+# Multi-octave fractal Brownian motion 2D noise in [0, 1] (`octaves` clamped 1..8; pass `px >= 1, py >= 1` for seamless tiling or `0, 0` for non-periodic).
+to fbm x y octaves px py returns number
+    -> math_fbm x y octaves px py
+end

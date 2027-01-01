@@ -1320,7 +1320,7 @@ func (v *typeValidator) checkPureConstExpr(e Expr) error {
 	case *CallExpr:
 		if ex.Module == "" {
 			switch ex.Callee {
-			case "range", "split", "join", "trim", "upper", "lower", "replace", "floor", "round", "abs", "min", "max", "slice", "size", "count", "append", "concat", "math_sin", "math_cos", "math_tan", "math_atan2", "math_sqrt", "math_pow", "math_exp", "math_log", "math_noise", "math_pnoise":
+			case "range", "split", "join", "trim", "upper", "lower", "replace", "floor", "round", "abs", "min", "max", "slice", "size", "count", "append", "concat", "math_sin", "math_cos", "math_tan", "math_atan2", "math_sqrt", "math_pow", "math_exp", "math_log", "math_noise", "math_pnoise", "math_fbm":
 				for _, a := range ex.Args {
 					if err := v.checkPureConstExpr(a); err != nil {
 						return err

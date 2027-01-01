@@ -676,3 +676,143 @@ func (rt *wasmRuntime) emitMathPow() {
 
 	rt.mod.setFuncBody(rt.fnMathPow, []byte{wasmF64}, c.b)
 }
+
+func (rt *wasmRuntime) emitMathFbm() {
+	// params: 0=x(f64), 1=y(f64), 2=octaves(f64), 3=px(f64), 4=py(f64) -> f64
+	// locals: 5=sum(f64), 6=norm(f64), 7=amp(f64), 8=freq(f64), 9=s(f64),
+	//         10=oct(i32), 11=i(i32), 12=periodic(i32)
+	var c wasmCodeBuf
+
+	// oct = clamp(int(floor(octaves)), 1, 8)
+	c.localGet(2)
+	c.op(opF64Floor)
+	c.f64Const(1.0)
+	c.op(opF64Max)
+	c.f64Const(8.0)
+	c.op(opF64Min)
+	c.op(opI32TruncF64S)
+	c.localSet(10)
+
+	// periodic = (px >= 1.0 && py >= 1.0)
+	c.localGet(3)
+	c.f64Const(1.0)
+	c.op(opF64Ge)
+	c.localGet(4)
+	c.f64Const(1.0)
+	c.op(opF64Ge)
+	c.op(opI32And)
+	c.localSet(12)
+
+	c.f64Const(0.0)
+	c.localSet(5) // sum = 0
+	c.f64Const(0.0)
+	c.localSet(6) // norm = 0
+	c.f64Const(0.5)
+	c.localSet(7) // amp = 0.5
+	c.f64Const(1.0)
+	c.localSet(8) // freq = 1.0
+	c.i32Const(0)
+	c.localSet(11) // i = 0
+
+	c.block()
+	c.loop()
+
+	// if i >= oct break
+	c.localGet(11)
+	c.localGet(10)
+	c.op(opI32GeS)
+	c.brIf()
+
+	// s = periodic ? pnoise(x*freq + i*3.1, y*freq + i*1.7, px*freq, py*freq) : noise(x*freq + i*3.1, y*freq + i*1.7)
+	c.localGet(12)
+	c.ifOp(wasmF64)
+	c.localGet(0)
+	c.localGet(8)
+	c.op(opF64Mul)
+	c.localGet(11)
+	c.op(opF64ConvertI32S)
+	c.f64Const(3.1)
+	c.op(opF64Mul)
+	c.op(opF64Add)
+	c.localGet(1)
+	c.localGet(8)
+	c.op(opF64Mul)
+	c.localGet(11)
+	c.op(opF64ConvertI32S)
+	c.f64Const(1.7)
+	c.op(opF64Mul)
+	c.op(opF64Add)
+	c.localGet(3)
+	c.localGet(8)
+	c.op(opF64Mul)
+	c.localGet(4)
+	c.localGet(8)
+	c.op(opF64Mul)
+	c.call(rt.fnMathPNoise)
+	c.op(opElse)
+	c.localGet(0)
+	c.localGet(8)
+	c.op(opF64Mul)
+	c.localGet(11)
+	c.op(opF64ConvertI32S)
+	c.f64Const(3.1)
+	c.op(opF64Mul)
+	c.op(opF64Add)
+	c.localGet(1)
+	c.localGet(8)
+	c.op(opF64Mul)
+	c.localGet(11)
+	c.op(opF64ConvertI32S)
+	c.f64Const(1.7)
+	c.op(opF64Mul)
+	c.op(opF64Add)
+	c.call(rt.fnMathNoise)
+	c.op(opEnd)
+	c.localSet(9)
+
+	// sum += s * amp
+	c.localGet(5)
+	c.localGet(9)
+	c.localGet(7)
+	c.op(opF64Mul)
+	c.op(opF64Add)
+	c.localSet(5)
+
+	// norm += amp
+	c.localGet(6)
+	c.localGet(7)
+	c.op(opF64Add)
+	c.localSet(6)
+
+	// amp *= 0.5
+	c.localGet(7)
+	c.f64Const(0.5)
+	c.op(opF64Mul)
+	c.localSet(7)
+
+	// freq *= 2.0
+	c.localGet(8)
+	c.f64Const(2.0)
+	c.op(opF64Mul)
+	c.localSet(8)
+
+	// i++
+	c.localGet(11)
+	c.i32Const(1)
+	c.op(opI32Add)
+	c.localSet(11)
+	c.br(0)
+
+	c.op(opEnd) // end loop
+	c.op(opEnd) // end block
+
+	// return sum / norm
+	c.localGet(5)
+	c.localGet(6)
+	c.op(opF64Div)
+
+	rt.mod.setFuncBody(rt.fnMathFbm, []byte{
+		wasmF64, wasmF64, wasmF64, wasmF64, wasmF64,
+		wasmI32, wasmI32, wasmI32,
+	}, c.b)
+}

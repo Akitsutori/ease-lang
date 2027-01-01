@@ -76,8 +76,7 @@ func unpackByteSequence(seq *SequenceValue) ([]byte, string) {
 }
 
 func (ev *Evaluator) execScreenTexture(args []Value, line, col int) (Value, error) {
-	winRec, ok := args[0].(*RecordValue)
-	if !ok {
+	if _, ok := args[0].(*RecordValue); !ok {
 		return nil, newError("RuntimeError", line, col, ev.source, "screen:texture requires a Screen record as first argument", "")
 	}
 	var w, h int
@@ -115,9 +114,6 @@ func (ev *Evaluator) execScreenTexture(args []Value, line, col int) (Value, erro
 			Height: h,
 			Pixels: pix,
 		})
-		if ev.rt.activeScreen == nil {
-			ev.rt.activeScreen = startScreenSession(parseScreenConfig(winRec), ev.rt.screenEvents)
-		}
 	}
 	ev.rt.screenMu.Unlock()
 	return float64(handle), nil
@@ -261,6 +257,9 @@ func readWorldProp(pr *RecordValue) (desktop.Prop3D, bool) {
 		prop.MeshSegments = int(readWorldFloat(mr, "segments", 24))
 		prop.MeshProfile = readWorldVec2Seq(mr.Fields["profile"])
 		prop.MeshHoles = readWorldHoles(mr.Fields["holes"])
+		if um, ok := mr.Fields["uv_mode"].(string); ok && um == "normalized" {
+			prop.MeshUVMode = 1
+		}
 	}
 	if mat, ok := pr.Fields["material"].(*RecordValue); ok && mat != nil {
 		if ns, ok := mat.Fields["name"].(string); ok {
@@ -435,12 +434,29 @@ func flattenWorldGroups(groupsSeq *SequenceValue, pPos, pRot, pScale desktop.Vec
 	})
 }
 
+func (ev *Evaluator) notifyWorldCapture(worldRec *RecordValue) {
+	if ev == nil || ev.rt == nil || ev.rt.captureWorld3D == nil || worldRec == nil {
+		return
+	}
+	w := readWorld3D(worldRec)
+	ev.rt.screenMu.Lock()
+	texCopy := make(map[uint32]desktop.PreviewTexture, len(ev.rt.texPixels))
+	for id, tex := range ev.rt.texPixels {
+		buf := make([]byte, len(tex.RGBA))
+		copy(buf, tex.RGBA)
+		texCopy[id] = desktop.PreviewTexture{Width: tex.Width, Height: tex.Height, RGBA: buf}
+	}
+	ev.rt.screenMu.Unlock()
+	ev.rt.captureWorld3D(w, texCopy)
+}
+
 func (ev *Evaluator) execScreenRender(args []Value, line, col int) error {
 	winRec, ok1 := args[0].(*RecordValue)
 	worldRec, ok2 := args[1].(*RecordValue)
 	if !ok1 || !ok2 {
 		return newError("RuntimeError", line, col, ev.source, "screen_render expects (Screen, World3D) records", "")
 	}
+	ev.notifyWorldCapture(worldRec)
 	if ev.headlessScreen && ev.rt.runDebug == nil {
 		return nil
 	}
@@ -536,6 +552,7 @@ func (ev *Evaluator) execScreenExportGlb(args []Value, line, col int) (Value, er
 			return nil, newError("RuntimeError", line, col, ev.source, capErr.Error(), "Pass '--allow-write=<dir>' to permit writing this path.")
 		}
 	}
+	ev.notifyWorldCapture(worldRec)
 	scene := readGlbScene(worldRec)
 	ev.rt.screenMu.Lock()
 	texCopy := make(map[uint32]glbTexture, len(ev.rt.texPixels))

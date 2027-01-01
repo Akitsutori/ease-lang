@@ -1,0 +1,157 @@
+# Physically calibrated procedural PBR material presets for 3D assets (uses single-pass `screen:bakePbr` and `math:fbm`).
+
+import math
+import screen
+
+# Clamps `r`, `g`, `b` (0..255) into an opaque `screen.Color`.
+to rgb r g b returns screen.Color
+    -> screen.Color with r = (math:clamp (round r) 0 255), g = (math:clamp (round g) 0 255), b = (math:clamp (round b) 0 255)
+end
+
+# Clamps `r`, `g`, `b`, `a` (0..255) into a `screen.Color`.
+to rgba r g b a returns screen.Color
+    -> screen.Color with r = (math:clamp (round r) 0 255), g = (math:clamp (round g) 0 255), b = (math:clamp (round b) 0 255), a = (math:clamp (round a) 0 255)
+end
+
+# Constructs a `screen.PBRSample` with clamped unit `height`, `roughness`, and `metalness`.
+to sample col height roughness metalness returns screen.PBRSample
+    -> screen.PBRSample with color = col, height = (math:saturate height), roughness = (math:saturate roughness), metalness = (math:saturate metalness)
+end
+
+to wood_sample u v base_r base_g base_b wear returns screen.PBRSample
+    warp = math:fbm (u * 3.0 + 1.1) (v * 3.0 + 2.7) 3 3 3
+    phase = u * 5.0 + warp * 2.4 + v * 1.1
+    ring = math:fract phase
+    late = math:clamp ((ring - 0.72) * 3.6) 0.0 1.0
+    fib = math:fbm (u * 28.0 + warp * 1.4) (v * 3.0) 4 28 3
+    micro = math:fbm (u * 32.0 + 3.3) (v * 32.0 + 7.1) 3 32 32
+    crack = math:clamp (((math:fbm (u * 24.0 + 4.1) (v * 2.0 + 1.3) 3 24 2) - 0.64) * 12.0 * wear) 0.0 1.0
+    fiber = math:clamp ((1.0 - late) * 0.62 + fib * 0.38) 0.0 1.0
+    mul = 0.74 + fiber * 0.42 + (micro - 0.5) * 0.12
+    r = math:lerp (base_r * mul) (base_r * 0.34) crack
+    g = math:lerp (base_g * mul) (base_g * 0.33) crack
+    b = math:lerp (base_b * mul) (base_b * 0.32) crack
+    h = max 0.0 (fiber * 0.72 + micro * 0.28 - crack * 0.65)
+    rough = math:lerp 0.86 0.98 (math:saturate ((1.0 - fiber) * 0.6 + crack * 0.5 + wear * 0.25))
+    -> sample (rgb r g b) h rough 0.0
+end
+
+# Matte weathered solid timber with vertical grain, fine cracks, and calibrated roughness (0.86..0.98).
+to wood target name sz base_r base_g base_b wear returns screen.Material3D
+    samples = swarm over (grid sz sz of screen.PBRSample) -> wood_sample ((it.x - 1) / sz) ((it.y - 1) / sz) base_r base_g base_b wear
+    -> screen:bakePbr target name samples 8.0
+end
+
+to plywood_sample u v base_r base_g base_b wear returns screen.PBRSample
+    warp = math:fbm (v * 8.0 + 1.1) (u * 3.0 + 2.3) 3 8 3
+    phase = v * 26.0 + warp * 1.0 + u * 1.4
+    ring = 0.5 + 0.5 * (math:sin (phase * math.pi * 2.0))
+    fib = math:fbm (v * 64.0 + warp * 0.5) (u * 8.0 + 0.7) 4 64 8
+    micro = math:fbm (u * 28.0 + 3.3) (v * 28.0 + 7.1) 3 28 28
+    pf = math:clamp (ring * 0.42 + fib * 0.40 + micro * 0.18) 0.0 1.0
+    sc = math:clamp (((math:fbm (v * 64.0 + 3.1) (u * 6.0 + 1.7) 3 64 6) - 0.63) * 13.0 * wear) 0.0 1.0
+    stain = math:clamp (((math:fbm (u * 10.0 + 5.1) (v * 10.0 + 2.9) 4 10 10) - 0.44) * 2.2 * wear) 0.0 1.0
+    mul = 0.84 + pf * 0.28 + (micro - 0.5) * 0.08
+    r = math:lerp (base_r * mul) (base_r * 0.55) (stain * 0.65)
+    g = math:lerp (base_g * mul) (base_g * 0.54) (stain * 0.65)
+    b = math:lerp (base_b * mul) (base_b * 0.52) (stain * 0.65)
+    r = math:lerp r (base_r * 0.45) (sc * 0.45)
+    g = math:lerp g (base_g * 0.44) (sc * 0.45)
+    b = math:lerp b (base_b * 0.43) (sc * 0.45)
+    h = max 0.0 (pf * 0.55 + micro * 0.25 - sc * 0.45)
+    rough = math:lerp 0.82 0.98 (math:saturate ((1.0 - pf) * 0.45 + stain * 0.55))
+    -> sample (rgb r g b) h rough 0.0
+end
+
+# Fine, uniform birch-style plywood veneer with subtle wear scratches and grime (roughness 0.82..0.98).
+to plywood target name sz base_r base_g base_b wear returns screen.Material3D
+    samples = swarm over (grid sz sz of screen.PBRSample) -> plywood_sample ((it.x - 1) / sz) ((it.y - 1) / sz) base_r base_g base_b wear
+    -> screen:bakePbr target name samples 7.0
+end
+
+to metal_sample u v base_r base_g base_b rust_amount returns screen.PBRSample
+    n1 = math:fbm (u * 10.0 + 1.5) (v * 10.0 + 3.1) 4 10 10
+    n2 = math:fbm (u * 26.0 + 4.2) (v * 26.0 + 2.7) 3 26 26
+    thresh = 0.72 - (math:saturate rust_amount) * 0.34
+    rm = math:clamp (((n1 * 0.60 + n2 * 0.40) - thresh) * 5.2) 0.0 1.0
+    rm_deep = math:clamp ((rm - 0.45) * 2.2) 0.0 1.0
+    sp = math:fbm (u * 28.0 + 3.3) (v * 28.0 + 7.1) 3 28 28
+    sc = math:fbm (u * 24.0 + 0.9) (v * 6.0 + 3.3) 3 24 6
+    var_mul = 0.84 + sp * 0.26 + (sc - 0.5) * 0.16
+    rust_r = math:lerp 126.0 72.0 rm_deep
+    rust_g = math:lerp 66.0 40.0 rm_deep
+    rust_b = math:lerp 34.0 24.0 rm_deep
+    r = math:lerp (base_r * var_mul) rust_r rm
+    g = math:lerp (base_g * var_mul) rust_g rm
+    b = math:lerp (base_b * var_mul) rust_b rm
+    h = (1.0 - rm) * 0.55 + sp * 0.45
+    rough = math:lerp 0.34 0.92 rm
+    met = math:lerp 0.76 0.06 rm
+    -> sample (rgb r g b) h rough met
+end
+
+# Weathered zinc/steel metal with calibrated two-tone rust patches and metalness/roughness transition.
+to metal target name sz base_r base_g base_b rust_amount returns screen.Material3D
+    samples = swarm over (grid sz sz of screen.PBRSample) -> metal_sample ((it.x - 1) / sz) ((it.y - 1) / sz) base_r base_g base_b rust_amount
+    -> screen:bakePbr target name samples 6.5
+end
+
+to painted_metal_sample u v paint_r paint_g paint_b chip_amount returns screen.PBRSample
+    n1 = math:fbm (u * 8.0 + 2.1) (v * 8.0 + 4.3) 4 8 8
+    n2 = math:fbm (u * 24.0 + 5.7) (v * 24.0 + 1.9) 3 24 24
+    thresh = 0.74 - (math:saturate chip_amount) * 0.32
+    chip = math:clamp (((n1 * 0.65 + n2 * 0.35) - thresh) * 9.0) 0.0 1.0
+    micro = math:fbm (u * 30.0 + 1.2) (v * 30.0 + 6.4) 3 30 30
+    pmul = 0.88 + micro * 0.22
+    rust_r = math:lerp 112.0 74.0 n2
+    rust_g = math:lerp 60.0 42.0 n2
+    rust_b = math:lerp 34.0 26.0 n2
+    r = math:lerp (paint_r * pmul) rust_r chip
+    g = math:lerp (paint_g * pmul) rust_g chip
+    b = math:lerp (paint_b * pmul) rust_b chip
+    h = (1.0 - chip) * 0.68 + micro * 0.32
+    rough = math:lerp 0.54 0.92 chip
+    met = math:lerp 0.12 0.28 chip
+    -> sample (rgb r g b) h rough met
+end
+
+# Industrial painted metal with chipped paint edges revealing oxidized metal underneath.
+to painted_metal target name sz paint_r paint_g paint_b chip_amount returns screen.Material3D
+    samples = swarm over (grid sz sz of screen.PBRSample) -> painted_metal_sample ((it.x - 1) / sz) ((it.y - 1) / sz) paint_r paint_g paint_b chip_amount
+    -> screen:bakePbr target name samples 7.0
+end
+
+to concrete_sample u v tone wear returns screen.PBRSample
+    macro = math:fbm (u * 5.0 + 1.3) (v * 5.0 + 2.9) 4 5 5
+    agg = math:fbm (u * 28.0 + 4.7) (v * 28.0 + 6.1) 4 28 28
+    pit = math:clamp ((0.36 - agg) * 6.0 * wear) 0.0 1.0
+    val = tone * (0.82 + macro * 0.26 + (agg - 0.5) * 0.18) * (1.0 - pit * 0.35)
+    h = max 0.0 (agg * 0.65 + macro * 0.35 - pit * 0.55)
+    rough = math:lerp 0.88 0.99 (math:saturate (agg * 0.5 + pit * 0.5))
+    -> sample (rgb val (val * 0.99) (val * 0.97)) h rough 0.0
+end
+
+# Matte weathered concrete/stone with mineral aggregate and damp wear pits (roughness 0.88..0.99).
+to concrete target name sz tone wear returns screen.Material3D
+    samples = swarm over (grid sz sz of screen.PBRSample) -> concrete_sample ((it.x - 1) / sz) ((it.y - 1) / sz) tone wear
+    -> screen:bakePbr target name samples 8.0
+end
+
+to rust_sample u v intensity returns screen.PBRSample
+    n1 = math:fbm (u * 10.0 + 0.8) (v * 10.0 + 2.4) 4 10 10
+    n2 = math:fbm (u * 32.0 + 3.9) (v * 32.0 + 5.1) 3 32 32
+    t = math:saturate (n1 * 0.6 + n2 * 0.4)
+    w = math:saturate intensity
+    r = math:lerp 82.0 128.0 (t * w)
+    g = math:lerp 48.0 66.0 (t * w)
+    b = math:lerp 32.0 38.0 (t * w)
+    rough = math:lerp 0.88 0.98 t
+    met = math:lerp 0.22 0.06 t
+    -> sample (rgb r g b) t rough met
+end
+
+# Heavy matte corroded iron/wire material (roughness 0.88..0.98, low metalness).
+to rust target name sz intensity returns screen.Material3D
+    samples = swarm over (grid sz sz of screen.PBRSample) -> rust_sample ((it.x - 1) / sz) ((it.y - 1) / sz) intensity
+    -> screen:bakePbr target name samples 7.5
+end

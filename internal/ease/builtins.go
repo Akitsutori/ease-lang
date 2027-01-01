@@ -112,6 +112,8 @@ func (ev *Evaluator) callBuiltin(name string, args []Value, line, col int) (Valu
 		v, err = ev.builtinStdMath2(name, args, line, col)
 	case "math_pnoise":
 		v, err = ev.builtinStdMathPNoise(args, line, col)
+	case "math_fbm":
+		v, err = ev.builtinStdMathFbm(args, line, col)
 	case "min", "max":
 		v, err = ev.builtinMinMax(name, args, line, col)
 	case "fields":
@@ -415,6 +417,50 @@ func (ev *Evaluator) builtinStdMathPNoise(args []Value, line, col int) (Value, e
 		return nil, newError("TypeError", line, col, ev.source, "math_pnoise requires numbers", "")
 	}
 	return mathPeriodicNoise2D(x, y, px, py), nil
+}
+
+func mathFbm2D(x, y, octaves, px, py float64) float64 {
+	oct := int(math.Floor(octaves))
+	if oct < 1 {
+		oct = 1
+	} else if oct > 8 {
+		oct = 8
+	}
+	periodic := px >= 1.0 && py >= 1.0
+	amp := 0.5
+	freq := 1.0
+	sum := 0.0
+	norm := 0.0
+	for i := 0; i < oct; i++ {
+		ox := float64(i) * 3.1
+		oy := float64(i) * 1.7
+		var s float64
+		if periodic {
+			s = mathPeriodicNoise2D(x*freq+ox, y*freq+oy, px*freq, py*freq)
+		} else {
+			s = mathValueNoise2D(x*freq+ox, y*freq+oy)
+		}
+		sum += s * amp
+		norm += amp
+		amp *= 0.5
+		freq *= 2.0
+	}
+	return sum / norm
+}
+
+func (ev *Evaluator) builtinStdMathFbm(args []Value, line, col int) (Value, error) {
+	if len(args) != 5 {
+		return nil, newError("RuntimeError", line, col, ev.source, "math_fbm takes 5 arguments", "")
+	}
+	x, ok1 := args[0].(float64)
+	y, ok2 := args[1].(float64)
+	oct, ok3 := args[2].(float64)
+	px, ok4 := args[3].(float64)
+	py, ok5 := args[4].(float64)
+	if !ok1 || !ok2 || !ok3 || !ok4 || !ok5 {
+		return nil, newError("TypeError", line, col, ev.source, "math_fbm requires numbers", "")
+	}
+	return mathFbm2D(x, y, oct, px, py), nil
 }
 
 func (ev *Evaluator) builtinStdMath1(name string, args []Value, line, col int) (Value, error) {

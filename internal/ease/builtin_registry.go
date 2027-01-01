@@ -92,6 +92,7 @@ var builtinRegistry = map[string]builtinSpec{
 	"math_log":          {Arity: 1, InternalHint: "math:log", Capability: CapPure},
 	"math_noise":        {Arity: 2, InternalHint: "math:noise", Capability: CapPure},
 	"math_pnoise":       {Arity: 4, InternalHint: "math:pnoise", Capability: CapPure},
+	"math_fbm":          {Arity: 5, InternalHint: "math:fbm", Capability: CapPure},
 	"synth_play":        {Arity: 1, InternalHint: "synth:play", IsVoid: true, VoidLabel: "synth:play", Capability: CapMedia},
 	"synth_stop":        {Arity: 0, InternalHint: "synth:stop", IsVoid: true, VoidLabel: "synth:stop", Capability: CapMedia},
 	"sys_args":          {Arity: 0, InternalHint: "system.arguments", Capability: CapSysEnv},

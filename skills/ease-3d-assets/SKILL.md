@@ -18,7 +18,8 @@ Never build an asset out of 5–10 unchamfered `screen:box` blocks. Decompose ev
 1. **Macro (Silhouette & Proportions):** Define all real-world dimensions in meters as top-level `def` constants (`TotalW = 3.12`, `PostH = 2.00`, `SeatH = 0.45`). Derive every joint position mathematically from those constants so parts meet flush (`y = leg_h / 2`, `z = -depth / 2`) — never guess coordinates.
 2. **Meso (Profiled & Chamfered Parts):**
    - Use `screen:bevel w h d r` (e.g. `r = 0.003..0.008` for steel/wood, `r = 0.012` for molded plastic) instead of `screen:box` so edges catch specular highlights.
-   - Use `screen:extrude outline holes depth` for non-rectangular silhouettes: tapered/trapezoidal backrests, arched roofs, curved ribs, gusset plates, window mullions, and brackets.
+   - Use `screen:extrude outline holes depth` (meter-scale UVs) or `screen:extrude_uv outline holes depth "normalized"` (`0..1` UVs) for non-rectangular silhouettes: tapered/trapezoidal backrests, arched roofs, curved ribs, gusset plates, window mullions, and brackets.
+   - Use `screen:offset_curve pts thickness` to turn an open `screen:bezier` polyline into a closed thin shell outline (e.g. bent plywood blades, sheet-metal lips), and `screen:bezier_at p0 p1 p2 p3 t` to place rivets, bolts, and brackets flush on curved surfaces using `sample.position` and `sample.normal`.
    - Use `screen:lathe profile segs` for turned legs, pipes, nozzles, flanges, bolts, and finials.
    - Use `screen:sweep path radii segs` for seamless crooked wooden handles, curved twigs/branches, cables, pipes, and lamp arms (`path`: `sequence of screen.Point3D`, `radii`: `sequence of number`) — smooth normals and continuous `v = 0..1` UVs with zero segment seams.
    - **Auto Alpha-Cutout (Hair, Bristles, Foliage, Fences):** Build an RGBA `grid of screen.Color` with `a = 0` in transparent gaps and `a = 255` on solid strands while keeping `Material3D.opacity = 1.0`. Both live shaders and `screen:exportGlb` automatically emit `alphaMode = "MASK"` (`alphaCutoff = 0.5`) and `doubleSided = true`.
@@ -26,11 +27,19 @@ Never build an asset out of 5–10 unchamfered `screen:box` blocks. Decompose ev
 
 ---
 
-## 2. Photorealistic Procedural PBR Maps (`256×256`–`512×512`)
+## 2. Calibrated PBR Materials (`import pbr`), Single-Pass Baking (`screen:bakePbr`), & `math:fbm`
 
-Low-res (`64×64`) soft-blended noise looks like blurry camouflage. Generate **high-resolution (`256`–`512`)** tileable PBR maps in parallel with `swarm over`, and parameterize `tex_sz` so `main` renders at `256`–`512` while `test` blocks run fast at `32`.
+Prefer **`import pbr`** for standard weathered materials instead of hand-coding 40 lines of noise per material:
+* `pbr:wood win name sz r g b wear` (matte solid timber, roughness `0.86..0.98`, cracks)
+* `pbr:plywood win name sz r g b wear` (fine uniform birch veneer, subtle scratches & grime, roughness `0.82..0.98`)
+* `pbr:metal win name sz r g b rust_amount` (neutral weathered zinc/steel + two-tone rust)
+* `pbr:painted_metal win name sz r g b chip_amount` (chipped paint revealing oxidized metal)
+* `pbr:concrete win name sz tone wear` (aggregate & damp wear pits)
+* `pbr:rust win name sz intensity` (heavy corroded iron/wire)
 
-> **Meter-scale UVs & Auto-Variation:** All `screen:bevel` (`radius > 0`) faces and `screen:extrude` walls + caps emit **1:1 meter-scale UVs** (`1.0` UV unit = `1.0` m), so textures never stretch on `2.0 m` posts, arches, or gables. `screen:exportGlb` also automatically offsets UVs by world position so repeated parts sharing one material never show copy-paste seams. Adjust physical tile density via `Material3D.uv_scale` (e.g. `screen.Point2D with x = 2.0, y = 2.0` tiles every `0.5 m`).
+For custom materials, use native **`math:fbm x y octaves px py`** (fast in Go & WASM; `px, py >= 1` for seamless tiling) plus **`math:fract`**, **`math:saturate`**, **`math:smoothstep`** (note: `abs`, `min`, `max`, `floor`, `round` are global built-ins, not `math:abs`), and bake all 4 maps in **one pass** via `screen:bakePbr win name samples normal_strength` using `grid sz sz of screen.PBRSample`.
+
+> **Extrude UV Modes:** `screen:extrude` emits **1:1 meter-scale UVs** (`"meters"`, `u` = contour arc length, `v` = depth) with automatic world-position jitter to prevent copy-paste seams. When mapping a full `[0..1]` procedural texture across a small curved part (e.g. a `0.50 m` shovel blade), use `screen:extrude_uv outline holes depth "normalized"` so the entire texture spans `[0..1]` without stretching. Adjust tile density via `Material3D.uv_scale`.
 
 ### 3-Frequency Heightmap Rule ("No-Sterile-Surface")
 
@@ -149,9 +158,21 @@ end
 
 ---
 
-## 6. Mandatory Headless `.glb` Verification (`test` block)
+## 6. Mandatory Headless Verification: Mathematical `test`s + `ease preview`
 
-Every 3D asset file must include a `test` block using `testing:memfs` and `tex_sz = 32`:
+Split verification cleanly between **deterministic math** (in `test` blocks) and **visual look-dev** (via `ease preview`):
+
+1. **Mathematical Geometry & Contact Assertions (`test` block — fast, zero-GPU):**
+   Use `test` blocks with `testing:memfs` (`tex_sz = 32`) to assert exact spatial invariants mathematically:
+   - Contact/flush checks: verify rivets, bolts, and brackets lie within `<= 2 mm` of their target `screen:bezier_at` surface position, and handles sit inside their socket bounds.
+   - Grounding & dimensions: verify lowest Y is `0.00` and total height/width match the spec.
+   - Valid glTF 2.0 export (`"glTF"` magic, `metallicRoughnessTexture`, `normalTexture`).
+
+2. **Visual Look-Dev (`ease preview`):**
+   ```bash
+   ease preview my_asset.ease -out preview.png
+   ```
+   Renders a headless 2×2 studio contact sheet (**Front, Right, Back, 3/4 Iso**) without opening a visible window. Use this for what numbers cannot judge: grain scale, color balance/tints under IBL, roughness/plastic sheen, and overall silhouette.
 
 ```ease
 test "asset GLB exports valid glTF 2.0 with PBR maps and named groups"

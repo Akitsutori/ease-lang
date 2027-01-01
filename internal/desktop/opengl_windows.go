@@ -749,7 +749,7 @@ func (g *GLRenderer) resolvePropMesh(prop Prop3D) (glPrimMesh, Vec3) {
 		case WorldPrimSweep:
 			key = fmt.Sprintf("sweep:%d:%v", prop.MeshSegments, prop.MeshProfile)
 		default:
-			key = fmt.Sprintf("extrude:%.4f:%v:%v", prop.MeshSize.Z, prop.MeshProfile, prop.MeshHoles)
+			key = fmt.Sprintf("extrude:%.4f:%d:%v:%v", prop.MeshSize.Z, prop.MeshUVMode, prop.MeshProfile, prop.MeshHoles)
 		}
 		if g.dynPrims == nil {
 			g.dynPrims = make(map[string]glPrimMesh)
@@ -766,7 +766,7 @@ func (g *GLRenderer) resolvePropMesh(prop Prop3D) (glPrimMesh, Vec3) {
 		case WorldPrimSweep:
 			md = BuildSweepMeshData(prop.MeshProfile, prop.MeshSegments)
 		default:
-			md = BuildExtrudeMeshData(prop.MeshProfile, prop.MeshHoles, prop.MeshSize.Z)
+			md = BuildExtrudeMeshDataWithUV(prop.MeshProfile, prop.MeshHoles, prop.MeshSize.Z, prop.MeshUVMode == 1)
 		}
 		pm := g.uploadPrimVerts(InterleavedPNU(md))
 		g.dynPrims[key] = pm

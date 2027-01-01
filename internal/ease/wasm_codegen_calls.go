@@ -542,7 +542,7 @@ func (wc *wasmCompiler) emitBuiltinCall(c *wasmCodeBuf, ex *CallExpr) (bool, err
 	switch ex.Callee {
 	case "abs", "floor", "round", "min", "max":
 		return true, wc.emitMathBuiltinCall(c, ex)
-	case "math_sin", "math_cos", "math_tan", "math_atan2", "math_sqrt", "math_pow", "math_exp", "math_log", "math_noise", "math_pnoise":
+	case "math_sin", "math_cos", "math_tan", "math_atan2", "math_sqrt", "math_pow", "math_exp", "math_log", "math_noise", "math_pnoise", "math_fbm":
 		return true, wc.emitStdMathCall(c, ex)
 	case "screen_normals":
 		return true, wc.emitScreenNormalsCall(c, ex)
@@ -781,6 +781,13 @@ func (wc *wasmCompiler) emitStdMathCall(c *wasmCodeBuf, ex *CallExpr) error {
 			}
 		}
 		c.call(wc.rt.fnMathPNoise)
+	case "math_fbm":
+		for i := range 5 {
+			if err := wc.emitExpr(c, ex.Args[i], wasmTypeInfo{kind: wkNum}); err != nil {
+				return err
+			}
+		}
+		c.call(wc.rt.fnMathFbm)
 	}
 	return nil
 }

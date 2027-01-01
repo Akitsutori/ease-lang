@@ -430,7 +430,7 @@ func (wc *wasmCompiler) inferBuiltinCallTypeWithEnv(ex *CallExpr, env map[string
 			}
 			return wasmTypeInfo{kind: wkList, elemKind: wkText}
 		}
-	case "size", "count", "sum", "avg", "abs", "floor", "round", "min", "max", "math_sin", "math_cos", "math_tan", "math_atan2", "math_sqrt", "math_pow", "math_exp", "math_log", "math_noise", "math_pnoise":
+	case "size", "count", "sum", "avg", "abs", "floor", "round", "min", "max", "math_sin", "math_cos", "math_tan", "math_atan2", "math_sqrt", "math_pow", "math_exp", "math_log", "math_noise", "math_pnoise", "math_fbm":
 		return wasmTypeInfo{kind: wkNum}
 	case "screen_normals":
 		return wasmTypeInfo{kind: wkGrid, name: "screen.Color", elemKind: wkRec}

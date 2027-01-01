@@ -583,10 +583,11 @@ func earClip2D(poly []Vec2) [][3]int {
 	return tris
 }
 
-func addExtrudeWallRing(m *MeshData3D, ring []Vec2, hz float32, depth float64) {
+func addExtrudeWallRing(m *MeshData3D, ring []Vec2, hz float32, depth float64, normalizedUV bool) {
 	n := len(ring)
 	edgeN := make([][2]float64, n)
 	edgeValid := make([]bool, n)
+	totalArc := 0.0
 	for i := range n {
 		p0 := ring[i]
 		p1 := ring[(i+1)%n]
@@ -595,7 +596,11 @@ func addExtrudeWallRing(m *MeshData3D, ring []Vec2, hz float32, depth float64) {
 		if segLen >= 1e-9 {
 			edgeN[i] = [2]float64{dy / segLen, -dx / segLen}
 			edgeValid[i] = true
+			totalArc += segLen
 		}
+	}
+	if totalArc < 1e-9 {
+		totalArc = 1.0
 	}
 	smoothCorner := func(a, b int) [3]float32 {
 		na := edgeN[a]
@@ -613,6 +618,9 @@ func addExtrudeWallRing(m *MeshData3D, ring []Vec2, hz float32, depth float64) {
 	}
 	arc := 0.0
 	v0, v1 := float32(0), float32(depth)
+	if normalizedUV {
+		v1 = 1.0
+	}
 	for i := range n {
 		if !edgeValid[i] {
 			continue
@@ -624,6 +632,10 @@ func addExtrudeWallRing(m *MeshData3D, ring []Vec2, hz float32, depth float64) {
 		n1 := smoothCorner(i, (i+1)%n)
 		u0 := float32(arc)
 		u1 := float32(arc + segLen)
+		if normalizedUV {
+			u0 = float32(arc / totalArc)
+			u1 = float32((arc + segLen) / totalArc)
+		}
 		arc += segLen
 		a := appendMeshVert(m, [3]float32{float32(p0.X), float32(p0.Y), hz}, n0, [2]float32{u0, v0})
 		b := appendMeshVert(m, [3]float32{float32(p0.X), float32(p0.Y), -hz}, n0, [2]float32{u0, v1})
@@ -643,8 +655,13 @@ func TriangulatePolygon2D(pts []Vec2) ([]Vec2, [][3]int) {
 	return outer, earClip2D(outer)
 }
 
-// BuildExtrudeMeshData extrudes a closed 2D outline (and optional holes) along Z centered at 0.
+// BuildExtrudeMeshData extrudes a closed 2D outline (and optional holes) along Z centered at 0 (UVs in meters).
 func BuildExtrudeMeshData(outline []Vec2, holes [][]Vec2, depth float64) MeshData3D {
+	return BuildExtrudeMeshDataWithUV(outline, holes, depth, false)
+}
+
+// BuildExtrudeMeshDataWithUV extrudes a closed 2D outline along Z with either meter-scale or normalized [0..1] UVs.
+func BuildExtrudeMeshDataWithUV(outline []Vec2, holes [][]Vec2, depth float64, normalizedUV bool) MeshData3D {
 	outer := cleanRing2D(outline)
 	if len(outer) < 3 {
 		return BuildBoxMeshData(0.1, 0.1, 0.1)
@@ -678,7 +695,7 @@ func BuildExtrudeMeshData(outline []Vec2, holes [][]Vec2, depth float64) MeshDat
 	}
 	hz := float32(depth * 0.5)
 	minX, maxX := outer[0].X, outer[0].X
-	minY := outer[0].Y
+	minY, maxY := outer[0].Y, outer[0].Y
 	for _, p := range outer[1:] {
 		if p.X < minX {
 			minX = p.X
@@ -689,26 +706,42 @@ func BuildExtrudeMeshData(outline []Vec2, holes [][]Vec2, depth float64) MeshDat
 		if p.Y < minY {
 			minY = p.Y
 		}
+		if p.Y > maxY {
+			maxY = p.Y
+		}
 	}
+	spanX := math.Max(maxX-minX, 1e-6)
+	spanY := math.Max(maxY-minY, 1e-6)
 	var m MeshData3D
 	for _, t := range tris {
 		a, b, c := poly[t[0]], poly[t[1]], poly[t[2]]
 		ua, va := float32(a.X-minX), float32(a.Y-minY)
 		ub, vb := float32(b.X-minX), float32(b.Y-minY)
 		uc, vc := float32(c.X-minX), float32(c.Y-minY)
+		uaB, ubB, ucB := float32(maxX-a.X), float32(maxX-b.X), float32(maxX-c.X)
+		if normalizedUV {
+			ua /= float32(spanX)
+			ub /= float32(spanX)
+			uc /= float32(spanX)
+			va /= float32(spanY)
+			vb /= float32(spanY)
+			vc /= float32(spanY)
+			uaB /= float32(spanX)
+			ubB /= float32(spanX)
+			ucB /= float32(spanX)
+		}
 		i0 := appendMeshVert(&m, [3]float32{float32(a.X), float32(a.Y), hz}, [3]float32{0, 0, 1}, [2]float32{ua, va})
 		i1 := appendMeshVert(&m, [3]float32{float32(b.X), float32(b.Y), hz}, [3]float32{0, 0, 1}, [2]float32{ub, vb})
 		i2 := appendMeshVert(&m, [3]float32{float32(c.X), float32(c.Y), hz}, [3]float32{0, 0, 1}, [2]float32{uc, vc})
 		m.Indices = append(m.Indices, i0, i1, i2)
-		uaB, ubB, ucB := float32(maxX-a.X), float32(maxX-b.X), float32(maxX-c.X)
 		j0 := appendMeshVert(&m, [3]float32{float32(a.X), float32(a.Y), -hz}, [3]float32{0, 0, -1}, [2]float32{uaB, va})
 		j1 := appendMeshVert(&m, [3]float32{float32(c.X), float32(c.Y), -hz}, [3]float32{0, 0, -1}, [2]float32{ucB, vc})
 		j2 := appendMeshVert(&m, [3]float32{float32(b.X), float32(b.Y), -hz}, [3]float32{0, 0, -1}, [2]float32{ubB, vb})
 		m.Indices = append(m.Indices, j0, j1, j2)
 	}
-	addExtrudeWallRing(&m, outer, hz, depth)
+	addExtrudeWallRing(&m, outer, hz, depth, normalizedUV)
 	for _, h := range cleanHoles {
-		addExtrudeWallRing(&m, h, hz, depth)
+		addExtrudeWallRing(&m, h, hz, depth, normalizedUV)
 	}
 	m.MinPos, m.MaxPos = computeMeshBounds3D(m.Positions)
 	return m
@@ -746,11 +779,12 @@ func BuildSweepMeshData(packed []Vec2, segments int) MeshData3D {
 	tangents := make([]Vec3, n)
 	for i := range n {
 		var d Vec3
-		if i == 0 {
+		switch i {
+		case 0:
 			d = Vec3{pts[1].X - pts[0].X, pts[1].Y - pts[0].Y, pts[1].Z - pts[0].Z}
-		} else if i == n-1 {
+		case n - 1:
 			d = Vec3{pts[n-1].X - pts[n-2].X, pts[n-1].Y - pts[n-2].Y, pts[n-1].Z - pts[n-2].Z}
-		} else {
+		default:
 			d = Vec3{pts[i+1].X - pts[i-1].X, pts[i+1].Y - pts[i-1].Y, pts[i+1].Z - pts[i-1].Z}
 		}
 		l := math.Sqrt(vecDot(d, d))

@@ -80,6 +80,8 @@ func runCLI() (exitCode int) {
 		return cmdTest(os.Args[2:])
 	case "build":
 		return cmdBuild(os.Args[2:])
+	case "preview":
+		return cmdPreview(os.Args[2:])
 	case "ast":
 		return cmdAst(os.Args[2:])
 	case "doc":
@@ -1240,6 +1242,8 @@ func printUsage() {
 	fmt.Println("  ease test <file.ease> [--json] [--verbose] [--trace] Run all 'test' assertions")
 	fmt.Println("  ease build <file.ease> [--target web] [-o <out>]")
 	fmt.Println("                                                       Build a standalone executable (default) or browser bundle (--target web)")
+	fmt.Println("  ease preview <file.ease> [-out <preview.png>] [-size <tile_px>]")
+	fmt.Println("                                                       Render a headless 2x2 studio preview (Front/Right/Back/Iso) to PNG")
 	fmt.Println("  ease ast <file.ease> [--json]                        Inspect parsed defs, functions, checks, and statements")
 	fmt.Println("  ease doc [<module> [<symbol>]] [--json]              Inspect live API docs for standard modules")
 	fmt.Println("  ease tokens <file.ease>                              Inspect lexer tokens with line/column positions")

@@ -524,6 +524,9 @@ func (wc *wasmCompiler) emitGlbPropsBody(propLay, meshLay, matLay, ptLay, pt2Lay
 	c.localTee(8)
 	c.localSet(7)
 	wc.emitStoreMeshKindU8(&c, 6, 0, 7, meshLay.byName["kind"].offset)
+	if uvF, ok := meshLay.byName["uv_mode"]; ok {
+		wc.emitStoreStrFlagU8(&c, 6, 1, 7, uvF.offset, "normalized")
+	}
 	c.localGet(7)
 	c.memOp(opI32Load, 2, meshLay.byName["size"].offset)
 	c.localSet(11)

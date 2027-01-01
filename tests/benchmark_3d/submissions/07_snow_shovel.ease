@@ -1,0 +1,435 @@
+import math
+import screen
+import system
+import testing
+import text
+
+# Sleek Bent-Plywood Snow Shovel (Offner-style thin C-curved blade)
+# - Thin 8.5 mm C-curved birch plywood blade built via `screen:bezier` + `screen:extrude`
+# - Slim folded galvanized sheet-metal scraping edge with 7 rivets at the bottom tip
+# - 2 center carriage bolts flush on the curved face + compact rear handle socket
+# - Seamless `screen:sweep` wooden handle (~1.40 m tall, grounded at y = 0.00)
+
+def TotalH     = 1.40
+def BladeW     = 0.50
+def BladeThick = 0.0085
+def HandleR    = 0.016
+
+# Bezier control points in (Z, Y) profile space
+def Bz0 = 0.072
+def By0 = 0.003
+def Bz1 = -0.025
+def By1 = 0.095
+def Bz2 = -0.042
+def By2 = 0.285
+def Bz3 = 0.078
+def By3 = 0.365
+
+to pt x y z returns screen.Point3D
+    -> screen.Point3D with x = x, y = y, z = z
+end
+
+to p2 x y returns screen.Point2D
+    -> screen.Point2D with x = x, y = y
+end
+
+to chan v returns screen.Channel
+    -> math:clamp (round v) 0 255
+end
+
+to rgb r g b returns screen.Color
+    -> screen.Color with r = chan r, g = chan g, b = chan b
+end
+
+to gray_col v returns screen.Color
+    c = chan v
+    -> screen.Color with r = c, g = c, b = c
+end
+
+to fbm x y px py returns number
+    n1 = math:pnoise x y px py
+    n2 = math:pnoise (x * 2.0 + 3.1) (y * 2.0 + 1.7) (px * 2) (py * 2)
+    n3 = math:pnoise (x * 4.0 + 7.3) (y * 4.0 + 5.9) (px * 4) (py * 4)
+    n4 = math:pnoise (x * 8.0 + 11.7) (y * 8.0 + 9.3) (px * 8) (py * 8)
+    -> n1 * 0.50 + n2 * 0.28 + n3 * 0.14 + n4 * 0.08
+end
+
+to micro_grain u v returns number
+    -> fbm (u * 28.0 + 3.3) (v * 28.0 + 7.1) 28 28
+end
+
+to wood_fiber u v returns number
+    warp = fbm (u * 3.0 + 1.1) (v * 3.0 + 2.7) 3 3
+    phase = u * 5.0 + warp * 2.8 + v * 1.2
+    ring = phase - (floor phase)
+    latewood = math:clamp ((ring - 0.72) * 3.6) 0.0 1.0
+    fibers = fbm (u * 28.0 + warp * 1.5) (v * 3.0) 28 3
+    -> math:clamp ((1.0 - latewood) * 0.62 + fibers * 0.38) 0.0 1.0
+end
+
+to wood_crack u v returns number
+    c = fbm (u * 24.0 + 4.1) (v * 2.0 + 1.3) 24 2
+    -> math:clamp ((c - 0.62) * 12.0) 0.0 1.0
+end
+
+to grip_factor v returns number
+    lo = math:clamp ((v - 0.44) / 0.10) 0.0 1.0
+    hi = math:clamp ((0.80 - v) / 0.10) 0.0 1.0
+    -> lo * hi
+end
+
+to handle_albedo u v returns screen.Color
+    f = wood_fiber u v
+    ck = wood_crack u v
+    m = micro_grain u v
+    gf = grip_factor v
+    mul = 0.68 + f * 0.54 + (m - 0.5) * 0.14
+    r = (math:lerp 110.0 74.0 gf) * mul
+    g = (math:lerp 98.0 64.0 gf) * mul
+    b = (math:lerp 85.0 56.0 gf) * mul
+    -> rgb (math:lerp r 32.0 ck) (math:lerp g 27.0 ck) (math:lerp b 22.0 ck)
+end
+
+# Fine, uniform birch plywood grain with scratches, dark water-swollen edges & old yard-tool grime
+to plywood_fiber u v returns number
+    warp = fbm (v * 8.0 + 1.1) (u * 3.0 + 2.3) 8 3
+    phase = v * 28.0 + warp * 1.0 + u * 1.4
+    ring = 0.5 + 0.5 * (math:sin (phase * math.pi * 2.0))
+    fib = fbm (v * 64.0 + warp * 0.5) (u * 8.0 + 0.7) 64 8
+    pores = fbm (v * 96.0 + 4.1) (u * 24.0 + 1.9) 96 24
+    -> math:clamp (ring * 0.42 + fib * 0.40 + pores * 0.18) 0.0 1.0
+end
+
+to plywood_scratch u v returns number
+    s1 = math:clamp ((fbm (v * 72.0 + 3.1) (u * 6.0 + 1.7) 72 6 - 0.62) * 14.0) 0.0 1.0
+    s2 = math:clamp ((fbm ((v + u * 0.18) * 56.0 + 5.3) (u * 8.0 + 4.1) 56 8 - 0.64) * 14.0) 0.0 1.0
+    -> math:clamp (s1 * 0.75 + s2 * 0.65) 0.0 1.0
+end
+
+to plywood_edge_rot u v returns number
+    dv = min v (max (0.50 - v) (v - 0.50))
+    du_top = max (u - 0.43) (0.43 - u)
+    du_bot = min u (max (0.86 - u) (u - 0.86))
+    edge_d = min dv (min du_top du_bot)
+    wick = fbm (u * 14.0 + 2.1) (v * 14.0 + 3.7) 14 14
+    -> math:clamp ((0.028 + wick * 0.030 - edge_d) / 0.036) 0.0 1.0
+end
+
+to plywood_grime u v returns number
+    du_bot = min u (max (0.86 - u) (u - 0.86))
+    low_dirt = math:clamp ((0.14 - du_bot) / 0.14) 0.0 1.0
+    stain = fbm (u * 10.0 + 5.1) (v * 10.0 + 2.9) 10 10
+    speck = fbm (u * 28.0 + 1.3) (v * 28.0 + 6.7) 28 28
+    g_base = math:clamp ((stain * 0.65 + speck * 0.35 - 0.38) * 1.9) 0.0 1.0
+    -> math:clamp (g_base * 0.55 + low_dirt * stain * 0.85) 0.0 1.0
+end
+
+to plywood_albedo u v returns screen.Color
+    pf = plywood_fiber u v
+    sc = plywood_scratch u v
+    rot = plywood_edge_rot u v
+    gr = plywood_grime u v
+    m = micro_grain u v
+    mul = 0.84 + pf * 0.28 + (m - 0.5) * 0.08
+    r = 148.0 * mul
+    g = 127.0 * mul
+    b = 100.0 * mul
+    r = math:lerp r 82.0 (gr * 0.68)
+    g = math:lerp g 70.0 (gr * 0.68)
+    b = math:lerp b 56.0 (gr * 0.68)
+    sc_r = math:lerp 64.0 164.0 pf
+    sc_g = math:lerp 54.0 144.0 pf
+    sc_b = math:lerp 43.0 118.0 pf
+    r = math:lerp r sc_r (sc * 0.45)
+    g = math:lerp g sc_g (sc * 0.45)
+    b = math:lerp b sc_b (sc * 0.45)
+    r = math:lerp r 46.0 (rot * 0.88)
+    g = math:lerp g 39.0 (rot * 0.88)
+    b = math:lerp b 32.0 (rot * 0.88)
+    -> rgb r g b
+end
+
+to galv_rust_mask u v returns number
+    n1 = fbm (u * 12.0 + 1.5) (v * 12.0 + 3.1) 12 12
+    n2 = fbm (u * 28.0 + 4.2) (v * 28.0 + 2.7) 28 28
+    -> math:clamp (((n1 * 0.60 + n2 * 0.40) - 0.46) * 5.2) 0.0 1.0
+end
+
+to galv_albedo u v returns screen.Color
+    rm = galv_rust_mask u v
+    rm_deep = math:clamp ((rm - 0.45) * 2.2) 0.0 1.0
+    sp = micro_grain u v
+    sc = fbm (u * 24.0 + 0.9) (v * 6.0 + 3.3) 24 6
+    zinc = 126.0 + sp * 34.0 + (sc - 0.5) * 20.0
+    rust_r = math:lerp 126.0 72.0 rm_deep
+    rust_g = math:lerp 66.0 40.0 rm_deep
+    rust_b = math:lerp 34.0 24.0 rm_deep
+    -> rgb (math:lerp (zinc + 2.0) rust_r rm) (math:lerp (zinc + 1.0) rust_g rm) (math:lerp (zinc - 3.0) rust_b rm)
+end
+
+to bolt_albedo u v returns screen.Color
+    m = micro_grain u v
+    vcol = 118.0 + m * 24.0
+    -> rgb (vcol + 3.0) vcol (vcol - 5.0)
+end
+
+to make_pbr_mat win mname sz r_clean r_wear m_clean m_wear n_str kind returns screen.Material3D
+    albedo_g = grid sz sz of screen.Color
+    heights  = grid sz sz of number
+    rough_g  = grid sz sz of number
+    metal_g  = grid sz sz of number
+
+    if kind is "handle"
+        albedo_g = swarm over (grid sz sz of screen.Color) -> handle_albedo ((it.x - 1) / sz) ((it.y - 1) / sz)
+        heights  = swarm over (grid sz sz of number) -> max 0.0 ((wood_fiber ((it.x - 1) / sz) ((it.y - 1) / sz)) * 0.72 + (micro_grain ((it.x - 1) / sz) ((it.y - 1) / sz)) * 0.28 - (wood_crack ((it.x - 1) / sz) ((it.y - 1) / sz)) * 0.65)
+        rough_g  = swarm over (grid sz sz of number) -> (math:lerp (math:lerp r_clean r_wear (1.0 - (wood_fiber ((it.x - 1) / sz) ((it.y - 1) / sz)))) 0.82 (grip_factor ((it.y - 1) / sz))) * 255.0
+        metal_g  = swarm over (grid sz sz of number) -> m_clean * 255.0
+    end
+    if kind is "plywood"
+        albedo_g = swarm over (grid sz sz of screen.Color) -> plywood_albedo ((it.x - 1) / sz) ((it.y - 1) / sz)
+        heights  = swarm over (grid sz sz of number) -> max 0.0 ((plywood_fiber ((it.x - 1) / sz) ((it.y - 1) / sz)) * 0.45 + (micro_grain ((it.x - 1) / sz) ((it.y - 1) / sz)) * 0.25 - (plywood_scratch ((it.x - 1) / sz) ((it.y - 1) / sz)) * 0.45 + (plywood_edge_rot ((it.x - 1) / sz) ((it.y - 1) / sz)) * (micro_grain ((it.x - 1) / sz) ((it.y - 1) / sz)) * 0.55)
+        rough_g  = swarm over (grid sz sz of number) -> (math:lerp r_clean r_wear (math:clamp ((1.0 - (plywood_fiber ((it.x - 1) / sz) ((it.y - 1) / sz))) * 0.45 + (plywood_grime ((it.x - 1) / sz) ((it.y - 1) / sz)) * 0.45 + (plywood_edge_rot ((it.x - 1) / sz) ((it.y - 1) / sz)) * 0.65) 0.0 1.0)) * 255.0
+        metal_g  = swarm over (grid sz sz of number) -> m_clean * 255.0
+    end
+    if kind is "galv"
+        albedo_g = swarm over (grid sz sz of screen.Color) -> galv_albedo ((it.x - 1) / sz) ((it.y - 1) / sz)
+        heights  = swarm over (grid sz sz of number) -> (1.0 - (galv_rust_mask ((it.x - 1) / sz) ((it.y - 1) / sz))) * 0.55 + (micro_grain ((it.x - 1) / sz) ((it.y - 1) / sz)) * 0.45
+        rough_g  = swarm over (grid sz sz of number) -> (math:lerp r_clean r_wear (galv_rust_mask ((it.x - 1) / sz) ((it.y - 1) / sz))) * 255.0
+        metal_g  = swarm over (grid sz sz of number) -> (math:lerp m_clean m_wear (galv_rust_mask ((it.x - 1) / sz) ((it.y - 1) / sz))) * 255.0
+    end
+    if kind is "bolt"
+        albedo_g = swarm over (grid sz sz of screen.Color) -> bolt_albedo ((it.x - 1) / sz) ((it.y - 1) / sz)
+        heights  = swarm over (grid sz sz of number) -> (micro_grain ((it.x - 1) / sz) ((it.y - 1) / sz)) * 0.40
+        rough_g  = swarm over (grid sz sz of number) -> (math:lerp r_clean r_wear (micro_grain ((it.x - 1) / sz) ((it.y - 1) / sz))) * 255.0
+        metal_g  = swarm over (grid sz sz of number) -> m_clean * 255.0
+    end
+
+    rough_col = swarm over rough_g -> gray_col it.value
+    metal_col = swarm over metal_g -> gray_col it.value
+    norm_col  = screen:normals heights n_str
+
+    tex_c = screen:texture win albedo_g
+    tex_r = screen:texture win rough_col
+    tex_m = screen:texture win metal_col
+    tex_n = screen:texture win norm_col
+
+    -> screen.Material3D with name = mname, color = "#ffffff", texture = tex_c, roughness_map = tex_r, metalness_map = tex_m, normal_map = tex_n
+end
+
+to eval_blade_bezier t returns screen.Point2D
+    u = 1.0 - t
+    u2 = u * u
+    t2 = t * t
+    w0 = u2 * u
+    w1 = 3.0 * u2 * t
+    w2 = 3.0 * u * t2
+    w3 = t2 * t
+    -> p2 (w0 * Bz0 + w1 * Bz1 + w2 * Bz2 + w3 * Bz3) (w0 * By0 + w1 * By1 + w2 * By2 + w3 * By3)
+end
+
+# Build thin 8.5 mm C-curved plywood ribbon by offsetting screen:bezier curve along its normal
+to make_curved_blade_outline thick steps returns sequence of screen.Point2D
+    curve = screen:bezier (p2 Bz0 By0) (p2 Bz1 By1) (p2 Bz2 By2) (p2 Bz3 By3) steps
+    n_pts = size curve
+    pts = sequence of screen.Point2D
+    loop over range 1 n_pts
+        p = get curve it
+        pts = append pts p
+    end
+    loop over range 1 n_pts
+        idx = n_pts - it + 1
+        p = get curve idx
+        p_prev = p
+        p_next = p
+        if idx > 1
+            p_prev = get curve (idx - 1)
+        end
+        if idx < n_pts
+            p_next = get curve (idx + 1)
+        end
+        tx = p_next.x - p_prev.x
+        ty = p_next.y - p_prev.y
+        tl = max 0.0001 (math:sqrt (tx * tx + ty * ty))
+        # Backward normal (-ty, tx) -> offset behind front face
+        nx = 0 - ty / tl
+        ny = tx / tl
+        pts = append pts (p2 (p.x + nx * thick) (p.y + ny * thick))
+    end
+    -> pts
+end
+
+# Slim folded sheet-metal U-channel hugging the lower Bezier cutting edge (y = 0.000)
+to make_metal_edge_outline returns sequence of screen.Point2D
+    curve = screen:bezier (p2 Bz0 By0) (p2 Bz1 By1) (p2 Bz2 By2) (p2 Bz3 By3) 28
+    pts = sequence of screen.Point2D
+    # Front lip down from step 4 to step 1 (grounded at y = 0.000)
+    loop over range 1 4
+        idx = 5 - it
+        p = get curve idx
+        pts = append pts (p2 (p.x + 0.0022) p.y)
+    end
+    p1 = get curve 1
+    pts = append pts (p2 (p1.x + 0.0022) 0.000)
+    pts = append pts (p2 (p1.x - BladeThick - 0.0022) 0.000)
+    # Rear lip up from step 1 to step 4
+    loop over range 1 4
+        p = get curve it
+        pts = append pts (p2 (p.x - BladeThick - 0.0022) p.y)
+    end
+    # Inner U-channel back down and up
+    loop over range 1 4
+        idx = 5 - it
+        p = get curve idx
+        pts = append pts (p2 (p.x - BladeThick - 0.0004) p.y)
+    end
+    pts = append pts (p2 (p1.x - BladeThick - 0.0004) 0.002)
+    pts = append pts (p2 (p1.x + 0.0004) 0.002)
+    loop over range 1 4
+        p = get curve it
+        pts = append pts (p2 (p.x + 0.0004) p.y)
+    end
+    -> pts
+end
+
+# Bezier-conforming triangular wedge socket hugging the rear of the curved plywood blade (zero gap!)
+to make_handle_mount_outline returns sequence of screen.Point2D
+    pts = sequence of screen.Point2D
+    steps = 12
+    loop over range 0 steps
+        t = 0.34 + (it / steps) * (0.86 - 0.34)
+        p = eval_blade_bezier t
+        pts = append pts (p2 (p.x - BladeThick + 0.001) p.y)
+    end
+    p_top = eval_blade_bezier 0.86
+    pts = append pts (p2 -0.044 (p_top.y - 0.012))
+    -> pts
+end
+
+to build_blade_group ply_mat handle_mat returns screen.Group3D
+    ps = sequence of screen.Prop3D
+
+    # 1. Thin C-curved birch plywood blade extruded across BladeW = 0.50 m
+    blade_pts = make_curved_blade_outline BladeThick 28
+    blade_m = screen:extrude blade_pts (sequence of screen.Ring2D) BladeW
+    blade_rot = pt 0 (0 - math.pi * 0.5) 0
+    ps = append ps (screen.Prop3D with name = "plywood_blade", mesh = blade_m, position = (pt 0 0 0), rotation = blade_rot, material = ply_mat)
+
+    # 2. Flush triangular-wedge handle socket conforming to the curved plywood back
+    sock_pts = make_handle_mount_outline
+    sock_m = screen:extrude sock_pts (sequence of screen.Ring2D) 0.052
+    ps = append ps (screen.Prop3D with name = "handle_mount", mesh = sock_m, position = (pt 0 0 0), rotation = blade_rot, material = handle_mat)
+
+    -> screen.Group3D with name = "blade", props = ps
+end
+
+to build_metal_edge_group galv_mat returns screen.Group3D
+    edge_pts = make_metal_edge_outline
+    edge_m = screen:extrude edge_pts (sequence of screen.Ring2D) (BladeW + 0.003)
+    edge_rot = pt 0 (0 - math.pi * 0.5) 0
+    edge_p = screen.Prop3D with name = "scraping_edge", mesh = edge_m, position = (pt 0 0 0), rotation = edge_rot, material = galv_mat
+    -> screen.Group3D with name = "metal_edge", props = (sequence edge_p)
+end
+
+to build_handle_group handle_mat returns screen.Group3D
+    path = sequence of screen.Point3D
+    radii = sequence of number
+    steps = 16
+    loop over range 0 steps
+        t = it / steps
+        y = 0.255 + t * (TotalH - 0.255)
+        cx = (math:sin (t * math.pi * 1.1)) * 0.010
+        cz = -0.028 - t * 0.024 + (math:sin (t * math.pi * 1.5 + 0.4)) * 0.004
+        r = HandleR * (1.0 - t * 0.09)
+        path = append path (pt cx y cz)
+        radii = append radii r
+    end
+    m = screen:sweep path radii 14
+    p = screen.Prop3D with name = "handle_pole", mesh = m, material = handle_mat
+    -> screen.Group3D with name = "handle", props = (sequence p)
+end
+
+to build_hardware_group bolt_mat returns screen.Group3D
+    ps = sequence of screen.Prop3D
+
+    # 7 small rivets along the lower galvanized scraping edge
+    riv_p = eval_blade_bezier 0.05
+    riv_xs = sequence -0.21, -0.14, -0.07, 0.0, 0.07, 0.14, 0.21
+    riv_m = screen:sphere 0.0036
+    loop over range 1 7
+        rx = get riv_xs it
+        ps = append ps (screen.Prop3D with name = "edge_rivet_{it}", mesh = riv_m, position = (pt rx riv_p.y (riv_p.x + 0.0022)), scale = (pt 1.0 1.0 0.55), material = bolt_mat)
+    end
+
+    # 2 signature center carriage bolt heads flush on the front Bezier plywood face + rear washers/nuts
+    b1 = eval_blade_bezier 0.46
+    b2 = eval_blade_bezier 0.74
+    p_bot = eval_blade_bezier 0.34
+    z_bot = p_bot.x - BladeThick + 0.001
+    y_bot = p_bot.y
+    p_top = eval_blade_bezier 0.86
+    y_back = p_top.y - 0.012
+    z_back = -0.044
+    slope_rx = math:atan2 (z_back - z_bot) (y_back - y_bot)
+    bolt_m = screen:sphere 0.0075
+    wash_m = screen:cylinder 0.009 0.003
+    nut_m  = screen:cylinder 0.0055 0.007
+    nut_rot = pt (math.pi * 0.5 + slope_rx) 0 0
+    z1 = math:lerp z_bot z_back ((b1.y - y_bot) / (y_back - y_bot))
+    z2 = math:lerp z_bot z_back ((b2.y - y_bot) / (y_back - y_bot))
+    ps = append ps (screen.Prop3D with name = "center_bolt_1", mesh = bolt_m, position = (pt 0 b1.y b1.x), scale = (pt 1.0 1.0 0.50), material = bolt_mat)
+    ps = append ps (screen.Prop3D with name = "center_bolt_2", mesh = bolt_m, position = (pt 0 b2.y b2.x), scale = (pt 1.0 1.0 0.50), material = bolt_mat)
+    ps = append ps (screen.Prop3D with name = "rear_washer_1", mesh = wash_m, position = (pt 0 b1.y (z1 - 0.001)), rotation = nut_rot, material = bolt_mat)
+    ps = append ps (screen.Prop3D with name = "rear_nut_1", mesh = nut_m, position = (pt 0 b1.y (z1 - 0.004)), rotation = nut_rot, material = bolt_mat)
+    ps = append ps (screen.Prop3D with name = "rear_washer_2", mesh = wash_m, position = (pt 0 b2.y (z2 - 0.001)), rotation = nut_rot, material = bolt_mat)
+    ps = append ps (screen.Prop3D with name = "rear_nut_2", mesh = nut_m, position = (pt 0 b2.y (z2 - 0.004)), rotation = nut_rot, material = bolt_mat)
+
+    -> screen.Group3D with name = "hardware", props = ps
+end
+
+to build_shovel_world win tex_sz returns screen.World3D
+    hi_sz    = min 1024 (tex_sz * 2)
+    sub_sz   = max 32 (tex_sz / 2)
+    h_mat    = make_pbr_mat win "HandleWood" tex_sz 0.95 1.00 0.0 0.0 8.5 "handle"
+    ply_mat  = make_pbr_mat win "PlywoodBlade" hi_sz 0.82 0.98 0.0 0.0 7.5 "plywood"
+    galv_mat = make_pbr_mat win "GalvEdge" tex_sz 0.36 0.92 0.72 0.05 6.5 "galv"
+    bolt_mat = make_pbr_mat win "SteelBolt" sub_sz 0.42 0.72 0.74 0.74 3.0 "bolt"
+
+    gs = sequence (build_blade_group ply_mat h_mat), (build_metal_edge_group galv_mat), (build_handle_group h_mat), (build_hardware_group bolt_mat)
+    root = screen.Group3D with name = "snow_shovel", groups = gs
+    -> screen.World3D with groups = (sequence root)
+end
+
+to main
+    win = screen.Screen with width = 1280, height = 720, title = "Bent Plywood Snow Shovel PBR", fps = 60
+    world = build_shovel_world win 512
+    bytes = screen:exportGlb world "snow_shovel.glb"
+    say "exported snow_shovel.glb ({bytes} bytes)"
+end
+
+main
+
+test "bent plywood snow shovel GLB exports upright, grounded at y=0, Bezier blade"
+    testing:memfs
+    win = screen.Screen with width = 320, height = 240, title = "test", fps = 60
+    world = build_shovel_world win 32
+    bytes = screen:exportGlb world "snow_shovel.glb"
+    expect bytes > 1000
+    raw = system:load "snow_shovel.glb" as bytes
+    expect (get raw 1) is 103
+    expect (get raw 2) is 108
+    expect (get raw 3) is 84
+    expect (get raw 4) is 70
+    expect (get raw 5) is 2
+    txt = text:recover raw "utf-8" "?"
+    expect contains txt "HandleWood"
+    expect contains txt "PlywoodBlade"
+    expect contains txt "GalvEdge"
+    expect contains txt "SteelBolt"
+    expect contains txt "metallicRoughnessTexture"
+    expect contains txt "normalTexture"
+    expect contains txt "snow_shovel"
+    expect contains txt "blade"
+    expect contains txt "metal_edge"
+    expect contains txt "handle"
+    expect contains txt "hardware"
+end

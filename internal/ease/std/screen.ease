@@ -7,6 +7,8 @@
 #   - Blueprints (def): PascalCase; cohesive field groups are typed records (e.g. Point2D, Point3D)
 #   - Functions (to):   lowercase 1-word verbs
 
+import math
+
 def FpsMode      = number > 0 | "unlimited"
 def CursorMode   = "normal" | "locked"
 def EventKind    = "close" | "key" | "key_down" | "key_up" | "click" | "mouse_down" | "mouse_up" | "move" | "wheel"
@@ -17,6 +19,7 @@ def Pattern3D    = "solid" | "grid" | "checker" | "noise" | "edge"
 def ShadowMode   = "soft" | "none"
 def ToneMode     = "aces" | "neutral"
 def FontFamily   = "mono" | "sans" | "serif"
+def UVMode       = "meters" | "normalized"
 
 # Valid 8-bit color channel intensity (0..255).
 def Channel = number >= 0 and <= 255
@@ -165,6 +168,21 @@ def Ring2D
     points = sequence of Point2D
 end
 
+# Single-pass PBR texel sample for `screen:bakePbr` (`height`, `roughness`, `metalness` in 0..1).
+def PBRSample
+    color     = Color with r = 200, g = 200, b = 200
+    height    = 0.5
+    roughness = 0.8
+    metalness = 0.0
+end
+
+# Position, unit tangent, and unit normal at parameter `t` along a 2D Bezier curve.
+def CurveSample
+    position = Point2D
+    tangent  = Point2D with x = 1, y = 0
+    normal   = Point2D with x = 0, y = 1
+end
+
 def Mesh3D
     kind     = "custom"
     size     = Point3D
@@ -172,6 +190,7 @@ def Mesh3D
     segments = 24
     profile  = sequence of Point2D
     holes    = sequence of Ring2D
+    uv_mode  = UVMode with "meters"
 end
 
 def Material3D
@@ -278,6 +297,20 @@ to normals heights strength returns grid of Color
     -> screen_normals heights strength
 end
 
+# Bakes a single-pass `grid of PBRSample` into albedo, roughness, metalness, and normal maps in one pass and returns a ready `Material3D`.
+to bakePbr target name samples normal_strength returns Material3D
+    albedo_g = swarm over samples -> it.value.color
+    heights  = swarm over samples -> it.value.height
+    rough_g  = swarm over samples -> Color with r = (max 0 (min 255 (round (it.value.roughness * 255)))), g = (max 0 (min 255 (round (it.value.roughness * 255)))), b = (max 0 (min 255 (round (it.value.roughness * 255))))
+    metal_g  = swarm over samples -> Color with r = (max 0 (min 255 (round (it.value.metalness * 255)))), g = (max 0 (min 255 (round (it.value.metalness * 255)))), b = (max 0 (min 255 (round (it.value.metalness * 255))))
+    norm_g   = normals heights normal_strength
+    tex_c    = texture target albedo_g
+    tex_r    = texture target rough_g
+    tex_m    = texture target metal_g
+    tex_n    = texture target norm_g
+    -> Material3D with name = name, color = "#ffffff", texture = tex_c, roughness_map = tex_r, metalness_map = tex_m, normal_map = tex_n
+end
+
 # Evaluates a cubic Bezier curve from `p0` to `p3` with control points `p1`, `p2` into `max(1, floor(steps)) + 1` points.
 to bezier p0 p1 p2 p3 steps returns sequence of Point2D
     n = max 1 (floor steps)
@@ -294,6 +327,56 @@ to bezier p0 p1 p2 p3 steps returns sequence of Point2D
         px = w0 * p0.x + w1 * p1.x + w2 * p2.x + w3 * p3.x
         py = w0 * p0.y + w1 * p1.y + w2 * p2.y + w3 * p3.y
         pts = append pts (Point2D with x = px, y = py)
+    end
+    -> pts
+end
+
+# Samples position, unit tangent, and unit normal (`-ty, tx`) on a cubic Bezier at parameter `t` in [0, 1].
+to bezier_at p0 p1 p2 p3 t returns CurveSample
+    u = 1.0 - t
+    u2 = u * u
+    t2 = t * t
+    w0 = u2 * u
+    w1 = 3.0 * u2 * t
+    w2 = 3.0 * u * t2
+    w3 = t2 * t
+    px = w0 * p0.x + w1 * p1.x + w2 * p2.x + w3 * p3.x
+    py = w0 * p0.y + w1 * p1.y + w2 * p2.y + w3 * p3.y
+    dx = 3.0 * u2 * (p1.x - p0.x) + 6.0 * u * t * (p2.x - p1.x) + 3.0 * t2 * (p3.x - p2.x)
+    dy = 3.0 * u2 * (p1.y - p0.y) + 6.0 * u * t * (p2.y - p1.y) + 3.0 * t2 * (p3.y - p2.y)
+    dl = max 0.00001 (math:sqrt (dx * dx + dy * dy))
+    tx = dx / dl
+    ty = dy / dl
+    -> CurveSample with position = (Point2D with x = px, y = py), tangent = (Point2D with x = tx, y = ty), normal = (Point2D with x = 0 - ty, y = tx)
+end
+
+# Converts an open 2D polyline (`>= 2` points) into a closed thin shell outline offset by `thickness` along its normal.
+to offset_curve points thickness returns sequence of Point2D
+    n = size points
+    pts = sequence of Point2D
+    if n < 2
+        -> pts
+    end
+    loop over range 1 n
+        pts = append pts (get points it)
+    end
+    loop over range 1 n
+        idx = n - it + 1
+        p = get points idx
+        p_prev = p
+        p_next = p
+        if idx > 1
+            p_prev = get points (idx - 1)
+        end
+        if idx < n
+            p_next = get points (idx + 1)
+        end
+        tx = p_next.x - p_prev.x
+        ty = p_next.y - p_prev.y
+        tl = max 0.00001 (math:sqrt (tx * tx + ty * ty))
+        nx = 0 - ty / tl
+        ny = tx / tl
+        pts = append pts (Point2D with x = p.x + nx * thickness, y = p.y + ny * thickness)
     end
     -> pts
 end
@@ -353,6 +436,11 @@ end
 # Extrudes a closed 2D `outline` (`sequence of Point2D`, >= 3 points) with optional `holes` (`sequence of Ring2D`) along Z by `depth` (centered at `z = 0`, `[-depth/2 .. +depth/2]`).
 to extrude outline holes depth returns Mesh3D
     -> Mesh3D with kind = "extrude", size = (Point3D with x = 1, y = 1, z = depth), profile = outline, holes = holes
+end
+
+# Extrudes a closed 2D `outline` with optional `holes` along Z by `depth` using explicit `uv_mode` ("meters" or "normalized" [0..1]).
+to extrude_uv outline holes depth uv_mode returns Mesh3D
+    -> Mesh3D with kind = "extrude", size = (Point3D with x = 1, y = 1, z = depth), profile = outline, holes = holes, uv_mode = uv_mode
 end
 
 # Sweeps a circular tube of varying `radii` along a 3D `path` (`sequence of Point3D`, >= 2 points) with `segments` radial sides.

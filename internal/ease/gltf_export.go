@@ -278,19 +278,21 @@ func buildGLTFMeshForProp(p desktop.Prop3D) (desktop.MeshData3D, error) {
 	case desktop.WorldPrimLathe:
 		return desktop.BuildLatheMeshData(p.MeshProfile, p.MeshSegments), nil
 	case desktop.WorldPrimExtrude:
-		m := desktop.BuildExtrudeMeshData(p.MeshProfile, p.MeshHoles, p.MeshSize.Z)
-		wallUOff := float32(p.Pos.Z*0.61 + p.Pos.Y*0.37)
-		wallVOff := float32(p.Pos.X + p.Pos.Z*0.43)
-		capUOff := float32(p.Pos.X*0.67 + p.Pos.Z*0.41)
-		capVOff := float32(p.Pos.Y*0.79 + p.Pos.X*0.53)
-		vertCount := len(m.UVs) / 2
-		for i := range vertCount {
-			if i*3+2 < len(m.Normals) && math.Abs(float64(m.Normals[i*3+2])) < 0.5 {
-				m.UVs[i*2] += wallUOff
-				m.UVs[i*2+1] += wallVOff
-			} else {
-				m.UVs[i*2] += capUOff
-				m.UVs[i*2+1] += capVOff
+		m := desktop.BuildExtrudeMeshDataWithUV(p.MeshProfile, p.MeshHoles, p.MeshSize.Z, p.MeshUVMode == 1)
+		if p.MeshUVMode == 0 {
+			wallUOff := float32(p.Pos.Z*0.61 + p.Pos.Y*0.37)
+			wallVOff := float32(p.Pos.X + p.Pos.Z*0.43)
+			capUOff := float32(p.Pos.X*0.67 + p.Pos.Z*0.41)
+			capVOff := float32(p.Pos.Y*0.79 + p.Pos.X*0.53)
+			vertCount := len(m.UVs) / 2
+			for i := range vertCount {
+				if i*3+2 < len(m.Normals) && math.Abs(float64(m.Normals[i*3+2])) < 0.5 {
+					m.UVs[i*2] += wallUOff
+					m.UVs[i*2+1] += wallVOff
+				} else {
+					m.UVs[i*2] += capUOff
+					m.UVs[i*2+1] += capVOff
+				}
 			}
 		}
 		return m, nil

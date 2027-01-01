@@ -229,6 +229,9 @@ ease build sample.ease -o sample
 
 # Build a browser-ready bundle (index.html, ease_host.js, app.wasm)
 ease build sample.ease --target web -o dist
+
+# Render a headless 2x2 studio preview PNG (Front, Right, Back, 3/4 Iso) for 3D assets
+ease preview asset.ease -out preview.png
 ```
 
 You will also find a **VS Code Extension** (`ease-lang-<version>.vsix`) on the releases page providing `ease lsp` (diagnostics, hover, go-to-definition, outline, autocomplete), integrated debugging (`ease dap`), run/test actions, and syntax highlighting — see [`editors/vscode/README.md`](editors/vscode/README.md).

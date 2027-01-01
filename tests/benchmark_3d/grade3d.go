@@ -41,11 +41,17 @@ type gltfDoc struct {
 		} `json:"primitives"`
 	} `json:"meshes"`
 	Materials []struct {
-		Name                 string `json:"name"`
-		NormalTexture        *struct{ Index int `json:"index"` } `json:"normalTexture"`
+		Name          string `json:"name"`
+		NormalTexture *struct {
+			Index int `json:"index"`
+		} `json:"normalTexture"`
 		PbrMetallicRoughness struct {
-			BaseColorTexture         *struct{ Index int `json:"index"` } `json:"baseColorTexture"`
-			MetallicRoughnessTexture *struct{ Index int `json:"index"` } `json:"metallicRoughnessTexture"`
+			BaseColorTexture *struct {
+				Index int `json:"index"`
+			} `json:"baseColorTexture"`
+			MetallicRoughnessTexture *struct {
+				Index int `json:"index"`
+			} `json:"metallicRoughnessTexture"`
 		} `json:"pbrMetallicRoughness"`
 	} `json:"materials"`
 	Images []struct {
@@ -153,31 +159,30 @@ func transformPoint(m mat4, p [3]float64) [3]float64 {
 	}
 }
 
-// GradeGLB parses a glTF 2.0 binary (.glb) and scores it on a 0-100 scale.
-func GradeGLB(raw []byte) (GLBReport, error) {
-	var rep GLBReport
-	rep.FileBytes = len(raw)
+func parseGLBChunks(raw []byte) (gltfDoc, []byte, error) {
+	var doc gltfDoc
 	if len(raw) < 28 {
-		return rep, fmt.Errorf("GLB too short (%d bytes)", len(raw))
+		return doc, nil, fmt.Errorf("GLB too short (%d bytes)", len(raw))
 	}
 	if binary.LittleEndian.Uint32(raw[0:4]) != 0x46546C67 || binary.LittleEndian.Uint32(raw[4:8]) != 2 {
-		return rep, fmt.Errorf("invalid GLB magic or version")
+		return doc, nil, fmt.Errorf("invalid GLB magic or version")
 	}
 	jsonLen := int(binary.LittleEndian.Uint32(raw[12:16]))
 	if binary.LittleEndian.Uint32(raw[16:20]) != 0x4E4F534A || 20+jsonLen+8 > len(raw) {
-		return rep, fmt.Errorf("invalid GLB JSON chunk")
+		return doc, nil, fmt.Errorf("invalid GLB JSON chunk")
 	}
-	var doc gltfDoc
 	if err := json.Unmarshal(raw[20:20+jsonLen], &doc); err != nil {
-		return rep, fmt.Errorf("invalid glTF JSON: %w", err)
+		return doc, nil, fmt.Errorf("invalid glTF JSON: %w", err)
 	}
 	binOff := 20 + jsonLen
 	binLen := int(binary.LittleEndian.Uint32(raw[binOff : binOff+4]))
 	if binary.LittleEndian.Uint32(raw[binOff+4:binOff+8]) != 0x004E4942 || binOff+8+binLen > len(raw) {
-		return rep, fmt.Errorf("invalid GLB BIN chunk")
+		return doc, nil, fmt.Errorf("invalid GLB BIN chunk")
 	}
-	binBytes := raw[binOff+8 : binOff+8+binLen]
+	return doc, raw[binOff+8 : binOff+8+binLen], nil
+}
 
+func analyzeGLBNodes(doc *gltfDoc, rep *GLBReport) {
 	rep.NodeCount = len(doc.Nodes)
 	named := 0
 	for _, n := range doc.Nodes {
@@ -194,7 +199,6 @@ func GradeGLB(raw []byte) (GLBReport, error) {
 	if rep.NodeCount > 0 {
 		rep.NamedNodeRatio = float64(named) / float64(rep.NodeCount)
 	}
-
 	var depthOf func(int) int
 	depthOf = func(idx int) int {
 		if idx < 0 || idx >= len(doc.Nodes) {
@@ -216,7 +220,9 @@ func GradeGLB(raw []byte) (GLBReport, error) {
 			}
 		}
 	}
+}
 
+func computeGLBMeshStats(doc *gltfDoc) ([]int, [][2][3]float64) {
 	meshTris := make([]int, len(doc.Meshes))
 	meshBounds := make([][2][3]float64, len(doc.Meshes))
 	for mi, m := range doc.Meshes {
@@ -229,22 +235,42 @@ func GradeGLB(raw []byte) (GLBReport, error) {
 			} else if posIdx, ok := prim.Attributes["POSITION"]; ok && posIdx < len(doc.Accessors) {
 				meshTris[mi] += doc.Accessors[posIdx].Count / 3
 			}
-			if posIdx, ok := prim.Attributes["POSITION"]; ok && posIdx < len(doc.Accessors) {
-				acc := doc.Accessors[posIdx]
-				if len(acc.Min) == 3 && len(acc.Max) == 3 {
-					for k := range 3 {
-						mn[k] = math.Min(mn[k], acc.Min[k])
-						mx[k] = math.Max(mx[k], acc.Max[k])
-					}
-					hasB = true
-				}
+			posIdx, ok := prim.Attributes["POSITION"]
+			if !ok || posIdx >= len(doc.Accessors) {
+				continue
 			}
+			acc := doc.Accessors[posIdx]
+			if len(acc.Min) != 3 || len(acc.Max) != 3 {
+				continue
+			}
+			for k := range 3 {
+				mn[k] = math.Min(mn[k], acc.Min[k])
+				mx[k] = math.Max(mx[k], acc.Max[k])
+			}
+			hasB = true
 		}
 		if hasB {
 			meshBounds[mi] = [2][3]float64{mn, mx}
 		}
 	}
+	return meshTris, meshBounds
+}
 
+func expandBoxBounds(world mat4, b [2][3]float64, wMin, wMax *[3]float64) {
+	for cx := range 2 {
+		for cy := range 2 {
+			for cz := range 2 {
+				pt := transformPoint(world, [3]float64{b[cx][0], b[cy][1], b[cz][2]})
+				for k := range 3 {
+					wMin[k] = math.Min(wMin[k], pt[k])
+					wMax[k] = math.Max(wMax[k], pt[k])
+				}
+			}
+		}
+	}
+}
+
+func accumulateWorldBounds(doc *gltfDoc, meshTris []int, meshBounds [][2][3]float64, rep *GLBReport) bool {
 	hasWorldBounds := false
 	wMin := [3]float64{math.Inf(1), math.Inf(1), math.Inf(1)}
 	wMax := [3]float64{math.Inf(-1), math.Inf(-1), math.Inf(-1)}
@@ -261,19 +287,8 @@ func GradeGLB(raw []byte) (GLBReport, error) {
 			if meshTris[mi] > 12 {
 				rep.NonBoxMeshCount++
 			}
-			b := meshBounds[mi]
-			for cx := range 2 {
-				for cy := range 2 {
-					for cz := range 2 {
-						pt := transformPoint(world, [3]float64{b[cx][0], b[cy][1], b[cz][2]})
-						for k := range 3 {
-							wMin[k] = math.Min(wMin[k], pt[k])
-							wMax[k] = math.Max(wMax[k], pt[k])
-						}
-						hasWorldBounds = true
-					}
-				}
-			}
+			expandBoxBounds(world, meshBounds[mi], &wMin, &wMax)
+			hasWorldBounds = true
 		}
 		for _, ch := range n.Children {
 			walkNode(ch, world)
@@ -290,7 +305,10 @@ func GradeGLB(raw []byte) (GLBReport, error) {
 		rep.BoundsMax = wMax
 		rep.Grounded = math.Abs(wMin[1]) <= 0.05
 	}
+	return hasWorldBounds
+}
 
+func analyzeGLBMaterials(doc *gltfDoc, binBytes []byte, rep *GLBReport) {
 	rep.MaterialCount = len(doc.Materials)
 	for _, mat := range doc.Materials {
 		if mat.PbrMetallicRoughness.BaseColorTexture != nil {
@@ -303,60 +321,62 @@ func GradeGLB(raw []byte) (GLBReport, error) {
 			rep.HasNormalTex = true
 		}
 	}
-
 	rep.ImageCount = len(doc.Images)
 	for _, img := range doc.Images {
-		if img.BufferView >= 0 && img.BufferView < len(doc.BufferViews) {
-			bv := doc.BufferViews[img.BufferView]
-			if bv.ByteOffset >= 0 && bv.ByteOffset+bv.ByteLength <= len(binBytes) {
-				if cfg, err := png.DecodeConfig(bytes.NewReader(binBytes[bv.ByteOffset : bv.ByteOffset+bv.ByteLength])); err == nil {
-					rep.ValidPNGCount++
-					if cfg.Width > rep.MaxTexRes {
-						rep.MaxTexRes = cfg.Width
-					}
-					if cfg.Height > rep.MaxTexRes {
-						rep.MaxTexRes = cfg.Height
-					}
-				}
-			}
+		if img.BufferView < 0 || img.BufferView >= len(doc.BufferViews) {
+			continue
 		}
+		bv := doc.BufferViews[img.BufferView]
+		if bv.ByteOffset < 0 || bv.ByteOffset+bv.ByteLength > len(binBytes) {
+			continue
+		}
+		cfg, err := png.DecodeConfig(bytes.NewReader(binBytes[bv.ByteOffset : bv.ByteOffset+bv.ByteLength]))
+		if err != nil {
+			continue
+		}
+		rep.ValidPNGCount++
+		rep.MaxTexRes = max(rep.MaxTexRes, max(cfg.Width, cfg.Height))
 	}
+}
 
-	// Score breakdown (0-100):
-	// 1. Structure & Hierarchy (20 pts)
-	if rep.MaxHierarchyDepth >= 3 {
+func scoreGLBReport(doc *gltfDoc, hasWorldBounds bool, rep *GLBReport) {
+	switch {
+	case rep.MaxHierarchyDepth >= 3:
 		rep.StructureScore += 6
-	} else if rep.MaxHierarchyDepth >= 2 {
+	case rep.MaxHierarchyDepth >= 2:
 		rep.StructureScore += 4
 	}
-	if rep.NamedNodeRatio >= 0.85 {
+	switch {
+	case rep.NamedNodeRatio >= 0.85:
 		rep.StructureScore += 6
-	} else if rep.NamedNodeRatio >= 0.50 {
+	case rep.NamedNodeRatio >= 0.50:
 		rep.StructureScore += 3
 	}
-	if rep.MeshPropCount >= 30 {
+	switch {
+	case rep.MeshPropCount >= 30:
 		rep.StructureScore += 8
-	} else if rep.MeshPropCount >= 15 {
+	case rep.MeshPropCount >= 15:
 		rep.StructureScore += 5
-	} else if rep.MeshPropCount >= 5 {
+	case rep.MeshPropCount >= 5:
 		rep.StructureScore += 2
 	}
 
-	// 2. Geometry Sophistication (25 pts)
-	if rep.TotalTriangles >= 2000 {
+	switch {
+	case rep.TotalTriangles >= 2000:
 		rep.GeometryScore += 10
-	} else if rep.TotalTriangles >= 600 {
+	case rep.TotalTriangles >= 600:
 		rep.GeometryScore += 7
-	} else if rep.TotalTriangles >= 150 {
+	case rep.TotalTriangles >= 150:
 		rep.GeometryScore += 3
 	}
 	if rep.MeshPropCount > 0 {
 		ratio := float64(rep.NonBoxMeshCount) / float64(rep.MeshPropCount)
-		if ratio >= 0.6 {
+		switch {
+		case ratio >= 0.6:
 			rep.GeometryScore += 10
-		} else if ratio >= 0.25 {
+		case ratio >= 0.25:
 			rep.GeometryScore += 6
-		} else if rep.NonBoxMeshCount > 0 {
+		case rep.NonBoxMeshCount > 0:
 			rep.GeometryScore += 3
 		}
 	}
@@ -364,12 +384,12 @@ func GradeGLB(raw []byte) (GLBReport, error) {
 		rep.GeometryScore += 5
 	}
 
-	// 3. PBR & Texture Richness (35 pts)
-	if rep.MaterialCount >= 3 {
+	switch {
+	case rep.MaterialCount >= 3:
 		rep.PBRScore += 7
-	} else if rep.MaterialCount >= 2 {
+	case rep.MaterialCount >= 2:
 		rep.PBRScore += 4
-	} else if rep.MaterialCount >= 1 {
+	case rep.MaterialCount >= 1:
 		rep.PBRScore += 2
 	}
 	if rep.HasBaseColorTex {
@@ -381,28 +401,42 @@ func GradeGLB(raw []byte) (GLBReport, error) {
 	if rep.HasNormalTex {
 		rep.PBRScore += 6
 	}
-	if rep.MaxTexRes >= 512 {
+	switch {
+	case rep.MaxTexRes >= 512:
 		rep.PBRScore += 10
-	} else if rep.MaxTexRes >= 256 {
+	case rep.MaxTexRes >= 256:
 		rep.PBRScore += 8
-	} else if rep.MaxTexRes >= 128 {
+	case rep.MaxTexRes >= 128:
 		rep.PBRScore += 5
-	} else if rep.MaxTexRes >= 32 {
+	case rep.MaxTexRes >= 32:
 		rep.PBRScore += 2
 	}
 
-	// 4. Export Hygiene (20 pts)
 	if doc.Asset.Version == "2.0" {
 		rep.HygieneScore += 6
 	}
 	if rep.ImageCount == rep.ValidPNGCount {
 		rep.HygieneScore += 7
 	}
-	if hasWorldBounds && wMax[0] > wMin[0] && wMax[1] > wMin[1] {
+	if hasWorldBounds && rep.BoundsMax[0] > rep.BoundsMin[0] && rep.BoundsMax[1] > rep.BoundsMin[1] {
 		rep.HygieneScore += 7
 	}
-
 	rep.TotalScore = rep.StructureScore + rep.GeometryScore + rep.PBRScore + rep.HygieneScore
+}
+
+// GradeGLB parses a glTF 2.0 binary (.glb) and scores it on a 0-100 scale.
+func GradeGLB(raw []byte) (GLBReport, error) {
+	var rep GLBReport
+	rep.FileBytes = len(raw)
+	doc, binBytes, err := parseGLBChunks(raw)
+	if err != nil {
+		return rep, err
+	}
+	analyzeGLBNodes(&doc, &rep)
+	meshTris, meshBounds := computeGLBMeshStats(&doc)
+	hasWorldBounds := accumulateWorldBounds(&doc, meshTris, meshBounds, &rep)
+	analyzeGLBMaterials(&doc, binBytes, &rep)
+	scoreGLBReport(&doc, hasWorldBounds, &rep)
 	return rep, nil
 }
 
@@ -465,7 +499,7 @@ func gradeEaseFile(easePath, easeBin string) EaseRunReport {
 			rep.Error = mkErr.Error()
 			return rep
 		}
-		defer os.RemoveAll(tmpBinDir)
+		defer func() { _ = os.RemoveAll(tmpBinDir) }()
 		bin = filepath.Join(tmpBinDir, "ease.exe")
 		buildCtx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 		defer cancel()
@@ -477,14 +511,14 @@ func gradeEaseFile(easePath, easeBin string) EaseRunReport {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	if err := runEaseCmd(ctx, bin, "", "check", absEase); err != nil {
-		rep.Error = fmt.Sprintf("ease check failed: %v", err)
+	if checkErr := runEaseCmd(ctx, bin, "", "check", absEase); checkErr != nil {
+		rep.Error = fmt.Sprintf("ease check failed: %v", checkErr)
 		return rep
 	}
 	rep.CheckPass = true
 
-	if err := runEaseCmd(ctx, bin, "", "test", absEase); err != nil {
-		rep.Error = fmt.Sprintf("ease test failed: %v", err)
+	if testErr := runEaseCmd(ctx, bin, "", "test", absEase); testErr != nil {
+		rep.Error = fmt.Sprintf("ease test failed: %v", testErr)
 		return rep
 	}
 	rep.TestPass = true
@@ -494,11 +528,11 @@ func gradeEaseFile(easePath, easeBin string) EaseRunReport {
 		rep.Error = err.Error()
 		return rep
 	}
-	defer os.RemoveAll(tmpOut)
+	defer func() { _ = os.RemoveAll(tmpOut) }()
 
 	start := time.Now()
-	if err := runEaseCmd(ctx, bin, tmpOut, "run", absEase); err != nil {
-		rep.Error = fmt.Sprintf("ease run failed: %v", err)
+	if runErr := runEaseCmd(ctx, bin, tmpOut, "run", absEase); runErr != nil {
+		rep.Error = fmt.Sprintf("ease run failed: %v", runErr)
 		return rep
 	}
 	rep.BuildMs = time.Since(start).Milliseconds()

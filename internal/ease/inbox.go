@@ -3,6 +3,7 @@ package ease
 import (
 	"bufio"
 	"context"
+	"ease-lang/internal/desktop"
 	"errors"
 	"fmt"
 	"net"
@@ -321,6 +322,7 @@ type runtimeLifecycle struct {
 	nextTexHandle    uint32
 	pendingTextures  []screenTextureUpload
 	texPixels        map[uint32]glbTexture
+	captureWorld3D   func(world *desktop.World3D, textures map[uint32]desktop.PreviewTexture)
 	runDebug         *RunDebugServer
 	bgmMu            sync.Mutex
 	bgmCancel        context.CancelFunc

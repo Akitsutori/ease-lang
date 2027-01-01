@@ -171,7 +171,7 @@ func TestMesh3DExtrudeAndBevelUVs(t *testing.T) {
 	distinctWallNormals := map[[2]int]bool{}
 	for i := 0; i < len(ext.Normals)/3; i++ {
 		if math.Abs(float64(ext.Normals[i*3+2])) < 0.1 {
-			distinctWallNormals[[2]int{int(math.Round(float64(ext.Normals[i*3])*100)), int(math.Round(float64(ext.Normals[i*3+1])*100))}] = true
+			distinctWallNormals[[2]int{int(math.Round(float64(ext.Normals[i*3]) * 100)), int(math.Round(float64(ext.Normals[i*3+1]) * 100))}] = true
 		}
 	}
 	if len(distinctWallNormals) <= 2 {

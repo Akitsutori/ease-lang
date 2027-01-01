@@ -399,11 +399,12 @@ func jitReadPackedProp3D(mod api.Module, buf []byte, off int) (desktop.Prop3D, b
 		col = toDesktopRGBA(parseColor(cs))
 	}
 	return desktop.Prop3D{
-		MeshKind: kind,
-		MeshSize: desktop.Vec3{X: jitReadF32(buf, off+4), Y: jitReadF32(buf, off+8), Z: jitReadF32(buf, off+12)},
-		Pos:      desktop.Vec3{X: jitReadF32(buf, off+16), Y: jitReadF32(buf, off+20), Z: jitReadF32(buf, off+24)},
-		Rot:      desktop.Vec3{X: jitReadF32(buf, off+28), Y: jitReadF32(buf, off+32), Z: jitReadF32(buf, off+36)},
-		Scale:    desktop.Vec3{X: jitReadF32(buf, off+40), Y: jitReadF32(buf, off+44), Z: jitReadF32(buf, off+48)},
+		MeshKind:   kind,
+		MeshUVMode: buf[off+1],
+		MeshSize:   desktop.Vec3{X: jitReadF32(buf, off+4), Y: jitReadF32(buf, off+8), Z: jitReadF32(buf, off+12)},
+		Pos:        desktop.Vec3{X: jitReadF32(buf, off+16), Y: jitReadF32(buf, off+20), Z: jitReadF32(buf, off+24)},
+		Rot:        desktop.Vec3{X: jitReadF32(buf, off+28), Y: jitReadF32(buf, off+32), Z: jitReadF32(buf, off+36)},
+		Scale:      desktop.Vec3{X: jitReadF32(buf, off+40), Y: jitReadF32(buf, off+44), Z: jitReadF32(buf, off+48)},
 		Material: desktop.Material3D{
 			Color:        col,
 			Emissive:     toDesktopRGBA(parseColor(jitReadStr(mod, jitReadU32(buf, off+60), jitReadU32(buf, off+64)))),

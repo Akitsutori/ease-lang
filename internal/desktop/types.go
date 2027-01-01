@@ -1,5 +1,12 @@
 package desktop
 
+// PreviewTexture holds an uploaded RGBA8 texture snapshot for headless preview rendering.
+type PreviewTexture struct {
+	Width  int
+	Height int
+	RGBA   []byte
+}
+
 // RGBA represents an 8-bit sRGB color with alpha.
 type RGBA struct {
 	R, G, B, A uint8
@@ -94,6 +101,7 @@ type Prop3D struct {
 	MeshSegments int
 	MeshProfile  []Vec2
 	MeshHoles    [][]Vec2
+	MeshUVMode   uint8 // 0=meters, 1=normalized
 	Pos          Vec3
 	Rot          Vec3
 	Scale        Vec3

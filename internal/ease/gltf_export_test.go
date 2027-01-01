@@ -497,14 +497,16 @@ func TestAllScreenMesh3DConstructorsHaveRenderAndExportParity(t *testing.T) {
 		expr string
 		kind uint8
 	}{
-		"box":      {"screen:box 0.8 0.6 0.4", desktop.WorldPrimBox},
-		"sphere":   {"screen:sphere 0.5", desktop.WorldPrimSphere},
-		"cylinder": {"screen:cylinder 0.3 0.9", desktop.WorldPrimCylinder},
-		"capsule":  {"screen:capsule 0.25 0.8", desktop.WorldPrimCapsule},
-		"torus":    {"screen:torus 0.4 0.1", desktop.WorldPrimTorus},
-		"bevel":    {"screen:bevel 0.8 0.5 0.4 0.02", desktop.WorldPrimBevel},
-		"lathe":    {"screen:lathe prof 16", desktop.WorldPrimLathe},
-		"extrude":  {"screen:extrude prof (sequence (screen.Ring2D with points = hole)) 0.06", desktop.WorldPrimExtrude},
+		"box":        {"screen:box 0.8 0.6 0.4", desktop.WorldPrimBox},
+		"sphere":     {"screen:sphere 0.5", desktop.WorldPrimSphere},
+		"cylinder":   {"screen:cylinder 0.3 0.9", desktop.WorldPrimCylinder},
+		"capsule":    {"screen:capsule 0.25 0.8", desktop.WorldPrimCapsule},
+		"torus":      {"screen:torus 0.4 0.1", desktop.WorldPrimTorus},
+		"bevel":      {"screen:bevel 0.8 0.5 0.4 0.02", desktop.WorldPrimBevel},
+		"lathe":      {"screen:lathe prof 16", desktop.WorldPrimLathe},
+		"extrude":    {"screen:extrude prof (sequence (screen.Ring2D with points = hole)) 0.06", desktop.WorldPrimExtrude},
+		"extrude_uv": {"screen:extrude_uv prof (sequence (screen.Ring2D with points = hole)) 0.06 \"normalized\"", desktop.WorldPrimExtrude},
+		"sweep":      {"screen:sweep (sequence (screen.Point3D with x = 0, y = 0, z = 0), (screen.Point3D with x = 0.05, y = 0.5, z = 0.02), (screen.Point3D with x = 0, y = 1.0, z = 0)) (sequence 0.03, 0.02, 0.015) 8", desktop.WorldPrimSweep},
 	}
 
 	dir := t.TempDir()
@@ -1335,5 +1337,59 @@ run_test
 	js := string(raw[20 : 20+jsonLen])
 	if !strings.Contains(js, `"alphaMode":"MASK"`) || !strings.Contains(js, `"doubleSided":true`) {
 		t.Fatalf("expected alphaMode MASK and doubleSided true in glTF JSON, got: %s", js)
+	}
+}
+
+func TestScreenExportGlbNew3DEngineHelpers(t *testing.T) {
+	dir := t.TempDir()
+	outPath := filepath.ToSlash(filepath.Join(dir, "helpers.glb"))
+	src := `import math
+import screen
+import pbr
+
+to run_test
+    win = screen.Screen with width = 320, height = 240, title = "t", fps = 60
+    wood_mat = pbr:wood win "WoodTest" 16 120 96 74 0.5
+    metal_mat = pbr:metal win "MetalTest" 16 136 140 144 0.4
+    p0 = screen.Point2D with x = 0.0, y = 0.0
+    p1 = screen.Point2D with x = -0.05, y = 0.1
+    p2 = screen.Point2D with x = -0.04, y = 0.25
+    p3 = screen.Point2D with x = 0.05, y = 0.35
+    samp = screen:bezier_at p0 p1 p2 p3 0.5
+    if (abs (samp.normal.x * samp.normal.x + samp.normal.y * samp.normal.y - 1.0)) >= 0.001
+        say "bad_normal"
+    end
+    curve = screen:bezier p0 p1 p2 p3 10
+    shell = screen:offset_curve curve 0.01
+    blade = screen.Prop3D with name = "blade", mesh = (screen:extrude_uv shell (sequence of screen.Ring2D) 0.4 "normalized"), material = wood_mat
+    rivet = screen.Prop3D with name = "rivet", mesh = (screen:sphere 0.01), position = (screen.Point3D with x = 0, y = samp.position.y, z = samp.position.x), material = metal_mat
+    w = screen.World3D with props = (sequence blade, rivet)
+    n = screen:exportGlb w "` + outPath + `"
+    say n
+end
+run_test
+`
+	var buf bytes.Buffer
+	if _, err := EvalProgramWithOptions(src, "", EvalOptions{
+		Out:      &buf,
+		Headless: true,
+		Policy:   CapabilityPolicy{AllowAllWrite: true},
+	}); err != nil {
+		t.Fatalf("EvalProgramWithOptions failed: %v", err)
+	}
+	raw, err := os.ReadFile(outPath)
+	if err != nil {
+		t.Fatalf("read GLB: %v", err)
+	}
+	doc := validateGLBBytes(t, raw)
+	if len(doc.Meshes) != 2 || len(doc.Materials) != 2 {
+		t.Fatalf("expected 2 meshes and 2 materials, got %d meshes, %d mats", len(doc.Meshes), len(doc.Materials))
+	}
+	jsonLen := int(binary.LittleEndian.Uint32(raw[12:16]))
+	js := string(raw[20 : 20+jsonLen])
+	for _, want := range []string{`"WoodTest"`, `"MetalTest"`, `"metallicRoughnessTexture"`, `"normalTexture"`} {
+		if !strings.Contains(js, want) {
+			t.Fatalf("expected %s in glTF JSON", want)
+		}
 	}
 }

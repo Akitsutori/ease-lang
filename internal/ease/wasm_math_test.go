@@ -306,3 +306,59 @@ main
 		t.Fatalf("pnoise appears constant: distinct=%d (%v)", len(distinct), vals)
 	}
 }
+
+func TestWasmMathHelpersAndFbm(t *testing.T) {
+	src := `import math
+
+to fmt_num v returns text
+    r = round (v * 100000000)
+    -> "{r}"
+end
+
+to main
+    a1 = abs -4.25
+    a2 = abs 3.5
+    f1 = math:fract 3.75
+    f2 = math:fract -1.25
+    s1 = math:saturate -0.5
+    s2 = math:saturate 0.35
+    s3 = math:saturate 1.8
+    sm1 = math:smoothstep 0.2 0.8 0.1
+    sm2 = math:smoothstep 0.2 0.8 0.5
+    sm3 = math:smoothstep 0.2 0.8 0.9
+    fb0 = math:fbm 1.35 2.75 4 4 3
+    fbx = math:fbm (1.35 + 4) 2.75 4 4 3
+    fby = math:fbm 1.35 (2.75 + 3) 4 4 3
+    fbn = math:fbm 1.35 2.75 4 0 0
+
+    say "{fmt_num a1}"
+    say "{fmt_num a2}"
+    say "{fmt_num f1}"
+    say "{fmt_num f2}"
+    say "{fmt_num s1}"
+    say "{fmt_num s2}"
+    say "{fmt_num s3}"
+    say "{fmt_num sm1}"
+    say "{fmt_num sm2}"
+    say "{fmt_num sm3}"
+    say "{fmt_num fb0}"
+    say "{fmt_num fbx}"
+    say "{fmt_num fby}"
+    say "{fmt_num fbn}"
+end
+
+main
+`
+	goLines, wasmLines := runWasmMathTestSrc(t, src)
+	if len(goLines) != 14 || len(wasmLines) != 14 {
+		t.Fatalf("unexpected line counts: go=%d wasm=%d", len(goLines), len(wasmLines))
+	}
+	for i := range goLines {
+		if strings.TrimSpace(goLines[i]) != strings.TrimSpace(wasmLines[i]) {
+			t.Fatalf("Go vs WASM mismatch on line %d: go=%q wasm=%q", i, goLines[i], wasmLines[i])
+		}
+	}
+	if strings.TrimSpace(goLines[10]) != strings.TrimSpace(goLines[11]) || strings.TrimSpace(goLines[10]) != strings.TrimSpace(goLines[12]) {
+		t.Fatalf("periodic fbm mismatch: fb0=%q fbx=%q fby=%q", goLines[10], goLines[11], goLines[12])
+	}
+}

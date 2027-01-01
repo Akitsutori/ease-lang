@@ -1646,7 +1646,7 @@ func TestWasmExeAllGUIAndSynthExamples(t *testing.T) {
 		"15_image_filters.ease",
 	}
 	tmpDir := t.TempDir()
-	const maxSize = 65 * 1024 * 1024 / 10 // 6.5 MiB (includes cached PBR-lite 3D engine)
+	const maxSize = 70 * 1024 * 1024 / 10 // 7.0 MiB (includes cached PBR-lite 3D engine & std/pbr)
 
 	for _, name := range examples {
 		t.Run(name, func(t *testing.T) {
@@ -1673,7 +1673,7 @@ func TestWasmExeAllGUIAndSynthExamples(t *testing.T) {
 				t.Fatalf("read built exe %s: %v", outExe, err)
 			}
 			if len(exeBytes) > maxSize {
-				t.Fatalf("%s size %d bytes (%.2f MiB) exceeds 6.5 MiB limit", filepath.Base(outExe), len(exeBytes), float64(len(exeBytes))/(1024*1024))
+				t.Fatalf("%s size %d bytes (%.2f MiB) exceeds 7.0 MiB limit", filepath.Base(outExe), len(exeBytes), float64(len(exeBytes))/(1024*1024))
 			}
 			if !strings.HasSuffix(string(exeBytes), wasmExeMagic) {
 				t.Fatalf("%s missing %q trailer", filepath.Base(outExe), wasmExeMagic)
