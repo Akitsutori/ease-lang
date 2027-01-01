@@ -481,6 +481,7 @@ type GLRenderer struct {
 	fontUVs      map[rune]GlyphUV
 	overlay      []float32
 	ovAddRuns    []OverlayRun
+	spriteQuads  []SpriteQuad
 	ovAdditive   bool
 	fontVertsArr [3][]float32
 	telemetry    FrameTelemetry
@@ -694,8 +695,13 @@ func (g *GLRenderer) SetOverlayAddRuns(runs []OverlayRun) {
 	g.ovAddRuns = append(g.ovAddRuns[:0], runs...)
 }
 
-// SetSprites stores textured 2D sprite quads (Linux GL backend support pending).
-func (g *GLRenderer) SetSprites(_ []SpriteQuad) {}
+// SetSprites stores textured 2D sprite quads for the next frame.
+func (g *GLRenderer) SetSprites(quads []SpriteQuad) {
+	if g == nil {
+		return
+	}
+	g.spriteQuads = append(g.spriteQuads[:0], quads...)
+}
 
 func (g *GLRenderer) drawFontVerts(fv []float32) {
 	atlasW := float32(FontAtlasW)
@@ -949,8 +955,41 @@ func OpenWindowErr(cfg WindowConfig) (*Window, error) {
 	return win, nil
 }
 
-// SetIcons is currently a no-op on Linux X11.
-func (w *Window) SetIcons(_ []image.Image) {}
+// SetIcons publishes window icons to X11 via _NET_WM_ICON (ARGB32 little-endian).
+func (w *Window) SetIcons(icons []image.Image) {
+	if w == nil || w.x == nil || w.wid == 0 || len(icons) == 0 {
+		return
+	}
+	var pending [][]byte
+	netWMIcon, err1 := w.x.internAtom("_NET_WM_ICON", &pending)
+	cardinal, err2 := w.x.internAtom("CARDINAL", &pending)
+	if err1 != nil || err2 != nil || netWMIcon == 0 || cardinal == 0 {
+		return
+	}
+	var buf bytes.Buffer
+	for _, img := range icons {
+		if img == nil {
+			continue
+		}
+		b := img.Bounds()
+		iw, ih := b.Dx(), b.Dy()
+		if iw <= 0 || ih <= 0 {
+			continue
+		}
+		_ = binary.Write(&buf, binary.LittleEndian, uint32(iw))
+		_ = binary.Write(&buf, binary.LittleEndian, uint32(ih))
+		for y := b.Min.Y; y < b.Max.Y; y++ {
+			for x := b.Min.X; x < b.Max.X; x++ {
+				r, g, bl, a := img.At(x, y).RGBA()
+				argb := (a>>8)<<24 | (r>>8)<<16 | (g>>8)<<8 | (bl >> 8)
+				_ = binary.Write(&buf, binary.LittleEndian, uint32(argb))
+			}
+		}
+	}
+	if buf.Len() > 0 {
+		_ = w.x.changeProperty(w.wid, netWMIcon, cardinal, 32, buf.Bytes())
+	}
+}
 
 // GL returns the window's software renderer.
 func (w *Window) GL() *GLRenderer {

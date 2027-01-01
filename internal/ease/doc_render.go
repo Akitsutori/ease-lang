@@ -44,6 +44,9 @@ func RenderDocModule(mod *ModuleDoc) string {
 		b.WriteString("\nConstants:\n")
 		for _, c := range mod.Consts {
 			fmt.Fprintf(&b, "  def %s = %s\n", c.Name, c.Value)
+			if line := firstDocLine(c.Doc); line != "" {
+				fmt.Fprintf(&b, "    %s\n", line)
+			}
 		}
 	}
 
@@ -51,6 +54,9 @@ func RenderDocModule(mod *ModuleDoc) string {
 		b.WriteString("\nUnions:\n")
 		for _, u := range mod.Unions {
 			fmt.Fprintf(&b, "  def %s = %s\n", u.Name, strings.Join(u.Variants, " | "))
+			if line := firstDocLine(u.Doc); line != "" {
+				fmt.Fprintf(&b, "    %s\n", line)
+			}
 		}
 	}
 
@@ -66,6 +72,9 @@ func RenderDocModule(mod *ModuleDoc) string {
 				}
 			}
 			fmt.Fprintf(&b, "  def %s (%s)\n", r.Name, strings.Join(fieldNames, ", "))
+			if line := firstDocLine(r.Doc); line != "" {
+				fmt.Fprintf(&b, "    %s\n", line)
+			}
 		}
 	}
 
@@ -77,10 +86,23 @@ func RenderDocModule(mod *ModuleDoc) string {
 				fmt.Fprintf(&b, "  [%s]", fn.Capability)
 			}
 			b.WriteByte('\n')
+			if line := firstDocLine(fn.Doc); line != "" {
+				fmt.Fprintf(&b, "    %s\n", line)
+			}
 		}
 	}
 
 	return b.String()
+}
+
+func firstDocLine(doc string) string {
+	for _, line := range strings.Split(doc, "\n") {
+		t := strings.TrimSpace(line)
+		if t != "" {
+			return t
+		}
+	}
+	return ""
 }
 
 // RenderDocSymbols formats one or more matching symbols (showing a collision notice if len > 1).
