@@ -549,18 +549,18 @@ func cmdRun(args []string) int {
 }
 
 type runConfig struct {
-	file         string
-	ciMode       bool
-	traceMode    bool
-	jsonMode     bool
-	headlessMode bool
-	debugEnabled bool
-	debugPort    int
+	file           string
+	ciMode         bool
+	traceMode      bool
+	jsonMode       bool
+	headlessMode   bool
+	debugEnabled   bool
+	debugPort      int
 	glbMaxError    float64
 	glbMaxRelError float64
 	glbThinRadius  float64
 	glbSuffix      string
-	progArgs     []string
+	progArgs       []string
 }
 
 func parseRunLODFlag(args []string, idx *int, cfg *runConfig, errOut io.Writer) (bool, int) {
