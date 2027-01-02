@@ -1,0 +1,198 @@
+# Painted enamel metal material module — reuses `oil_drum/materials/corrosion.ease`.
+# Maps domain `PaintTone` and `FinishWear` unions onto calibrated `corr.Coat` recipes.
+
+import math
+import pbr
+import screen
+import testing
+import "../domain.ease" as dom
+import "../../oil_drum/materials/corrosion.ease" as corr
+
+to paint_swatch tone returns dom.Swatch
+    if tone is "vermilion"
+        -> dom.Swatch with r = 196, g = 66, b = 34
+    end
+    if tone is "cream"
+        -> dom.Swatch with r = 216, g = 216, b = 204
+    end
+    if tone is "turquoise"
+        -> dom.Swatch with r = 82, g = 166, b = 178
+    end
+    if tone is "mint"
+        -> dom.Swatch with r = 212, g = 224, b = 218
+    end
+    -> dom.Swatch with r = 224, g = 222, b = 210
+end
+
+to paint_coat tone wear seed returns corr.Coat
+    sw = paint_swatch tone
+    w = dom:wear_factor wear
+    rust = 0.02 + w * 0.22
+    bare = 0.06 + w * 0.24
+    grime = 0.12 + w * 0.24
+    rough = 0.28 + w * 0.18
+    -> corr.Coat with base_r = sw.r, base_g = sw.g, base_b = sw.b, paint_rough = rough, paint_metal = 0.14, grime = grime, bare_metal_amount = bare, edge_wear = 0.45 * w, bare_rough = 0.26, rust_amount = rust, streak_amount = 0.16 * w, seed = seed, patches = 0.22 * w, bleed = 0.24 * w, craters = 0.35 * w, tiles_u = 2, tiles_v = 2
+end
+
+to bake_enamel win name sz tone wear seed returns screen.Material3D
+    coat = paint_coat tone wear seed
+    -> corr:bake win name sz coat
+end
+
+# Soft rim/disc enamel coat: gentle dusty patina and fine wear matching the hand-modeled reference.
+to rim_coat tone wear seed returns corr.Coat
+    sw = paint_swatch tone
+    w = dom:wear_factor wear
+    -> corr.Coat with base_r = sw.r, base_g = sw.g, base_b = sw.b, paint_rough = 0.38, paint_metal = 0.12, grime = 0.20 + w * 0.14, bare_metal_amount = 0.04 + w * 0.08, edge_wear = 0.16 * w, bare_rough = 0.32, rust_amount = 0.008 + w * 0.022, streak_amount = 0.02, seed = seed, patches = 0.03, bleed = 0.60, craters = 0.10, tiles_u = 3, tiles_v = 3
+end
+
+to bake_rim_enamel win name sz tone wear seed returns screen.Material3D
+    -> corr:bake win name sz (rim_coat tone wear seed)
+end
+
+# Noise-modulated rust creeping from tube UV ends (0.0..0.12 and 0.88..1.0) for weld seams.
+to weld_rust_mask u v seed returns number
+    end_d = min v (1.0 - v)
+    jag = math:fbm (u * 12.0 + seed * 1.3) (v * 12.0 + seed * 0.7) 3 12 12
+    reach = 0.045 + jag * 0.095
+    -> 1.0 - (math:smoothstep (reach - 0.025) (reach + 0.015) end_d)
+end
+
+# Isotropic noise ratio for swept tubes (u wraps circumference, v runs long axis).
+to weld_enamel_sample u v tone wear seed returns screen.PBRSample
+    sw = paint_swatch tone
+    w = dom:wear_factor wear
+    patch_n = math:fbm (u * 3.0 + seed) (v * 14.0 + seed * 0.9) 4 3 14
+    grit = math:pnoise (u * 12.0 + seed) (v * 44.0 + seed * 1.9) 12 44
+    body_rust = (math:smoothstep (0.68 - w * 0.10) (0.76 - w * 0.08) patch_n) * (0.18 + w * 0.65)
+    body_bleed = math:smoothstep (0.60 - w * 0.10) (0.72 - w * 0.08) patch_n
+    wm = weld_rust_mask u v seed
+    rm = max wm body_rust
+    # Subtle warm stain bleeding around rust chips and weld edges.
+    br = sw.r * (1.0 - body_bleed * 0.24) + 118.0 * (body_bleed * 0.24)
+    bg = sw.g * (1.0 - body_bleed * 0.28) + 66.0 * (body_bleed * 0.28)
+    bb = sw.b * (1.0 - body_bleed * 0.30) + 42.0 * (body_bleed * 0.30)
+    # Matte dark brown / rust orange creeping from tube joints & chips.
+    rr = 74.0 + grit * 56.0
+    rg = 34.0 + grit * 24.0
+    rb = 18.0 + grit * 14.0
+    cr = br * (1.0 - rm) + rr * rm
+    cg = bg * (1.0 - rm) + rg * rm
+    cb = bb * (1.0 - rm) + rb * rm
+    rough = (0.30 + grit * 0.08) * (1.0 - rm) + (0.86 + grit * 0.09) * rm
+    met = 0.14 * (1.0 - rm) + (0.05 + grit * 0.10) * rm
+    h = math:saturate (0.52 + (grit - 0.5) * 0.14 - rm * 0.16)
+    -> screen.PBRSample with color = (pbr:rgb cr cg cb), height = h, roughness = (math:saturate rough), metalness = (math:saturate met)
+end
+
+to bake_weld_enamel win name sz tone wear seed returns screen.Material3D
+    samples = swarm over (grid sz sz of screen.PBRSample) -> weld_enamel_sample ((it.x - 1) / sz) ((it.y - 1) / sz) tone wear seed
+    base = screen:bakePbr win name samples 2.2
+    heights = swarm over samples -> it.value.height
+    nmap = screen:texture win (screen:normals heights 2.6)
+    -> screen.Material3D with name = name, color = "#ffffff", texture = base.texture, roughness_map = base.roughness_map, metalness_map = base.metalness_map, normal_map = nmap
+end
+
+test "paint_swatch covers every PaintTone union value with bright non-zero RGB"
+    tones = sequence "vermilion", "cream", "turquoise", "mint", "ivory"
+    loop over tones
+        sw = paint_swatch it
+        expect sw.r > 0
+        expect sw.g > 0
+        expect sw.b > 0
+    end
+end
+
+test "paint_coat scales rust, grime, and edge wear monotonically with FinishWear"
+    c_fresh = paint_coat "vermilion" "fresh" 1.0
+    c_played = paint_coat "vermilion" "played" 1.0
+    c_old = paint_coat "vermilion" "weathered" 1.0
+    expect c_fresh.rust_amount < c_played.rust_amount
+    expect c_played.rust_amount < c_old.rust_amount
+    expect c_fresh.grime < c_old.grime
+    expect c_fresh.bare_metal_amount < c_old.bare_metal_amount
+end
+
+test "weld_rust_mask targets tube UV ends and stays zero in the mid-span"
+    m_start = weld_rust_mask 0.35 0.02 1.7
+    m_end = weld_rust_mask 0.35 0.98 1.7
+    m_mid = weld_rust_mask 0.35 0.50 1.7
+    expect m_start > 0.7
+    expect m_end > 0.7
+    expect m_mid is 0.0
+    s_end = weld_enamel_sample 0.35 0.02 "cream" "fresh" 1.7
+    expect s_end.roughness >= 0.80
+    expect s_end.metalness <= 0.18
+end
+
+# Noise-modulated rust mask targeting a central weld/clamp joint at v = 0.50 (clears v = 0.25 and v = 0.75).
+to weld_center_rust_mask u v seed returns number
+    mid_d = abs (v - 0.50)
+    jag = math:fbm (u * 12.0 + seed * 1.3) (v * 12.0 + seed * 0.7) 3 12 12
+    reach = 0.045 + jag * 0.075
+    -> 1.0 - (math:smoothstep (reach - 0.025) (reach + 0.015) mid_d)
+end
+
+to weld_center_enamel_sample u v tone wear seed returns screen.PBRSample
+    sw = paint_swatch tone
+    w = dom:wear_factor wear
+    patch_n = math:fbm (u * 3.0 + seed) (v * 14.0 + seed * 0.9) 4 3 14
+    grit = math:pnoise (u * 12.0 + seed) (v * 44.0 + seed * 1.9) 12 44
+    body_rust = (math:smoothstep (0.68 - w * 0.10) (0.76 - w * 0.08) patch_n) * (0.18 + w * 0.65)
+    body_bleed = math:smoothstep (0.60 - w * 0.10) (0.72 - w * 0.08) patch_n
+    cm = weld_center_rust_mask u v seed
+    rm = max cm body_rust
+    br = sw.r * (1.0 - body_bleed * 0.24) + 118.0 * (body_bleed * 0.24)
+    bg = sw.g * (1.0 - body_bleed * 0.28) + 66.0 * (body_bleed * 0.28)
+    bb = sw.b * (1.0 - body_bleed * 0.30) + 42.0 * (body_bleed * 0.30)
+    rr = 74.0 + grit * 56.0
+    rg = 34.0 + grit * 24.0
+    rb = 18.0 + grit * 14.0
+    cr = br * (1.0 - rm) + rr * rm
+    cg = bg * (1.0 - rm) + rg * rm
+    cb = bb * (1.0 - rm) + rb * rm
+    rough = (0.30 + grit * 0.08) * (1.0 - rm) + (0.86 + grit * 0.09) * rm
+    met = 0.14 * (1.0 - rm) + (0.05 + grit * 0.10) * rm
+    h = math:saturate (0.52 + (grit - 0.5) * 0.14 - rm * 0.16)
+    -> screen.PBRSample with color = (pbr:rgb cr cg cb), height = h, roughness = (math:saturate rough), metalness = (math:saturate met)
+end
+
+to bake_weld_center_enamel win name sz tone wear seed returns screen.Material3D
+    samples = swarm over (grid sz sz of screen.PBRSample) -> weld_center_enamel_sample ((it.x - 1) / sz) ((it.y - 1) / sz) tone wear seed
+    base = screen:bakePbr win name samples 2.2
+    heights = swarm over samples -> it.value.height
+    nmap = screen:texture win (screen:normals heights 2.6)
+    -> screen.Material3D with name = name, color = "#ffffff", texture = base.texture, roughness_map = base.roughness_map, metalness_map = base.metalness_map, normal_map = nmap
+end
+
+def WeldU = number >= 0.0 and <= 1.0
+def WeldSeed = number >= 0.0 and <= 10.0
+
+def WeldSample
+    u    = WeldU with 0.35
+    seed = WeldSeed with 1.7
+end
+
+test "weld_center_rust_mask targets mid-span clamp joint at v = 0.50 and clears quarter spans"
+    given ws is WeldSample
+    m_mid = weld_center_rust_mask ws.u 0.50 ws.seed
+    m_q1 = weld_center_rust_mask ws.u 0.25 ws.seed
+    m_q3 = weld_center_rust_mask ws.u 0.75 ws.seed
+    expect m_mid > 0.5
+    expect m_q1 is 0.0
+    expect m_q3 is 0.0
+    s_mid = weld_center_enamel_sample ws.u 0.50 "cream" "fresh" ws.seed
+    expect s_mid.roughness >= 0.80
+    expect s_mid.metalness <= 0.18
+end
+
+test "bake_enamel produces valid Material3D PBR maps"
+    testing:memfs
+    win = screen.Screen with width = 128, height = 128, title = "t", fps = 60
+    mat = bake_enamel win "TestVermilion" 32 "vermilion" "played" 3.1
+    expect mat.name is "TestVermilion"
+    expect mat.texture > 0
+    expect mat.roughness_map > 0
+    expect mat.metalness_map > 0
+    expect mat.normal_map > 0
+end

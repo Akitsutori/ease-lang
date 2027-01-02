@@ -1,0 +1,194 @@
+# Molded vintage thermoplastic PBR material (contoured saddle, pedal blocks, protective grip flanges).
+
+import math
+import pbr
+import screen
+import testing
+import "../domain.ease" as dom
+
+to plastic_swatch tone returns dom.Swatch
+    if tone is "cobalt"
+        -> dom.Swatch with r = 42, g = 88, b = 156
+    end
+    if tone is "brick"
+        -> dom.Swatch with r = 188, g = 68, b = 48
+    end
+    -> dom.Swatch with r = 202, g = 104, b = 96
+end
+
+to plastic_sample u v tone wear seed returns screen.PBRSample
+    sw = plastic_swatch tone
+    w = dom:wear_factor wear
+    # Fine high-frequency micro-pebble grain (64x64 periodic) for calm matte thermoplastic.
+    pebble = math:pnoise (u * 64.0 + seed) (v * 64.0 + seed * 1.4) 64 64
+    scuff = math:fbm (u * 12.0 + seed * 0.8) (v * 12.0 + seed * 0.5) 3 12 12
+    scuff_m = (math:smoothstep 0.50 0.92 scuff) * w * 0.18
+
+    # Subtle dust tint blended gently toward the base swatch (no harsh beige marbling).
+    dust_r = sw.r * 0.72 + 132.0 * 0.28
+    dust_g = sw.g * 0.72 + 124.0 * 0.28
+    dust_b = sw.b * 0.72 + 114.0 * 0.28
+    shade = 0.96 + (pebble - 0.5) * 0.08
+    r = sw.r * shade * (1.0 - scuff_m) + dust_r * scuff_m
+    g = sw.g * shade * (1.0 - scuff_m) + dust_g * scuff_m
+    b = sw.b * shade * (1.0 - scuff_m) + dust_b * scuff_m
+
+    # Gentle micro-pebble height without deep scuff pits; matte isotropic roughness (no u-only band).
+    h = math:saturate (0.50 + (pebble - 0.5) * 0.18 - scuff_m * 0.04)
+    rough = math:saturate (0.58 + scuff_m * 0.18 + (pebble - 0.5) * 0.06 + (scuff - 0.5) * 0.04)
+    -> screen.PBRSample with color = (pbr:rgb r g b), height = h, roughness = rough, metalness = 0.03
+end
+
+to bake_plastic win name sz tone wear seed returns screen.Material3D
+    samples = swarm over (grid sz sz of screen.PBRSample) -> plastic_sample ((it.x - 1) / sz) ((it.y - 1) / sz) tone wear seed
+    base = screen:bakePbr win name samples 2.2
+    heights = swarm over samples -> it.value.height
+    nmap = screen:texture win (screen:normals heights 0.8)
+    -> screen.Material3D with name = name, color = "#ffffff", texture = base.texture, roughness_map = base.roughness_map, metalness_map = base.metalness_map, normal_map = nmap
+end
+
+test "plastic_sample covers all PlasticTone variants with valid dielectric PBR"
+    tones = sequence "cobalt", "brick", "coral"
+    loop over tones
+        s = plastic_sample 0.5 0.5 it "played" 2.3
+        expect s.metalness < 0.1
+        expect s.roughness >= 0.48
+        expect s.roughness <= 0.88
+        expect s.height >= 0.0
+        expect s.height <= 1.0
+    end
+end
+
+# --- TDD helpers for fine, matte, streak-free thermoplastic ---
+
+def PlasticStats
+    max_dr      = number
+    max_dg      = number
+    max_db      = number
+    max_jump    = number
+    col_r_span  = number
+    min_rough   = number
+    max_rough   = number
+    min_h       = number
+    max_h       = number
+end
+
+to sample_plastic_stats tone wear seed returns PlasticStats
+    sw = plastic_swatch tone
+    max_dr = 0.0
+    max_dg = 0.0
+    max_db = 0.0
+    max_jump = 0.0
+    min_rough = 2.0
+    max_rough = -1.0
+    min_h = 2.0
+    max_h = -1.0
+    # 8x8 grid over [0..1) plus neighbor at du = 0.08.
+    loop over range 0 7
+        u = it / 8.0
+        loop over range 0 7
+            v = it / 8.0
+            s = plastic_sample u v tone wear seed
+            sn = plastic_sample (math:fract (u + 0.08)) v tone wear seed
+            dr = abs (s.color.r - sw.r)
+            dg = abs (s.color.g - sw.g)
+            db = abs (s.color.b - sw.b)
+            if dr > max_dr
+                max_dr = dr
+            end
+            if dg > max_dg
+                max_dg = dg
+            end
+            if db > max_db
+                max_db = db
+            end
+            jr = abs (s.color.r - sn.color.r)
+            jg = abs (s.color.g - sn.color.g)
+            jb = abs (s.color.b - sn.color.b)
+            jm = max jr (max jg jb)
+            if jm > max_jump
+                max_jump = jm
+            end
+            if s.roughness < min_rough
+                min_rough = s.roughness
+            end
+            if s.roughness > max_rough
+                max_rough = s.roughness
+            end
+            if s.height < min_h
+                min_h = s.height
+            end
+            if s.height > max_h
+                max_h = s.height
+            end
+        end
+    end
+    # Measure mean roughness across u-columns to catch directional u-only polish bands.
+    us = sequence 0.1, 0.3, 0.5, 0.7, 0.9
+    col_min = 2.0
+    col_max = -1.0
+    loop over us
+        uu = it
+        acc = 0.0
+        loop over range 0 7
+            vv = it / 8.0
+            sc = plastic_sample uu vv tone wear seed
+            acc = acc + sc.roughness
+        end
+        mean_r = acc / 8.0
+        if mean_r < col_min
+            col_min = mean_r
+        end
+        if mean_r > col_max
+            col_max = mean_r
+        end
+    end
+    -> PlasticStats with max_dr = max_dr, max_dg = max_dg, max_db = max_db, max_jump = max_jump, col_r_span = (col_max - col_min), min_rough = min_rough, max_rough = max_rough, min_h = min_h, max_h = max_h
+end
+
+def PlasticSeed = number >= 0 and <= 10
+
+test "plastic stays close to swatch without harsh marbling or scuff jumps"
+    given wear is dom.FinishWear
+    given seed is PlasticSeed
+    given tone is dom.PlasticTone
+    st = sample_plastic_stats tone wear seed
+    lim = 32.0
+    if wear is "weathered"
+        lim = 45.0
+    end
+    expect st.max_dr <= lim
+    expect st.max_dg <= lim
+    expect st.max_db <= lim
+    expect st.max_jump <= 26.0
+end
+
+test "plastic has no directional u-only polish band and stays matte thermoplastic"
+    given wear is dom.FinishWear
+    given seed is PlasticSeed
+    given tone is dom.PlasticTone
+    st = sample_plastic_stats tone wear seed
+    expect st.col_r_span <= 0.05
+    expect st.min_rough >= 0.48
+    expect st.max_rough <= 0.88
+end
+
+test "plastic height carries fine subtle micro-pebble without deep scuff pits"
+    given wear is dom.FinishWear
+    given seed is PlasticSeed
+    given tone is dom.PlasticTone
+    st = sample_plastic_stats tone wear seed
+    expect st.min_h >= 0.38
+    expect st.max_h <= 0.62
+    expect (st.max_h - st.min_h) >= 0.08
+    expect (st.max_h - st.min_h) <= 0.24
+end
+
+test "bake_plastic produces valid PBR Material3D"
+    testing:memfs
+    win = screen.Screen with width = 128, height = 128, title = "t", fps = 60
+    mat = bake_plastic win "TestSaddle" 32 "cobalt" "played" 4.1
+    expect mat.name is "TestSaddle"
+    expect mat.texture > 0
+    expect mat.normal_map > 0
+end

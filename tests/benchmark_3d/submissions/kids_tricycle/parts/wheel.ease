@@ -1,0 +1,106 @@
+# Tricycle wheel builder module (supports both `spoked` and `disc` via `dom.WheelStyle`).
+# Every wheel rolls in the Y-Z plane (axle along +X) and rests exactly on y = 0.
+
+import math
+import screen
+import "../domain.ease" as dom
+
+to build_axle_rot returns screen.Point3D
+    -> dom:p3 0.0 0.0 (math.pi * 0.5)
+end
+
+to rim_profile major minor width returns sequence of screen.Point2D
+    r_out = major - minor * 0.35
+    r_in = major - minor * 0.88
+    hw = width * 0.5
+    -> sequence (dom:p2 r_in (0.0 - hw)), (dom:p2 r_out (0.0 - hw * 1.15)), (dom:p2 r_out (hw * 1.15)), (dom:p2 r_in hw)
+end
+
+to disc_cap_profile r_edge half_w returns sequence of screen.Point2D
+    -> sequence (dom:p2 0.0 (0.0 - half_w * 0.85)), (dom:p2 (r_edge * 0.82) (0.0 - half_w * 0.65)), (dom:p2 r_edge (0.0 - half_w * 0.35)), (dom:p2 r_edge (half_w * 0.35)), (dom:p2 (r_edge * 0.82) (half_w * 0.65)), (dom:p2 0.0 (half_w * 0.85))
+end
+
+to spoke_props prefix count_val r_inner r_outer offset_x spoke_mat returns sequence of screen.Prop3D
+    out = sequence of screen.Prop3D
+    mid_r = (r_inner + r_outer) * 0.5
+    spoke_len = r_outer - r_inner
+    loop over range 1 count_val
+        idx = it - 1
+        ang = (idx / count_val) * math.tau
+        py = mid_r * (math:cos ang)
+        pz = mid_r * (math:sin ang)
+        # Slight alternating dish toward +/- offset_x for authentic bicycle lacing.
+        dish = offset_x
+        if (idx % 2) is 1
+            dish = 0.0 - offset_x
+        end
+        p = screen.Prop3D with name = "{prefix}_spoke_{it}", mesh = (screen:cylinder 0.0028 spoke_len), position = (dom:p3 dish py pz), rotation = (dom:p3 ang 0.0 0.0), material = spoke_mat
+        out = append out p
+    end
+    -> out
+end
+
+to build_wheel name dims role style tire_mat rim_mat hub_mat spoke_mat returns screen.Group3D
+    major = dom:wheel_major_radius dims role
+    minor = dom:wheel_tire_minor dims role
+    cy = dom:wheel_center_y dims role
+    ax_rot = build_axle_rot
+    hub_w = 0.056
+    if role is "rear"
+        hub_w = 0.044
+    end
+
+    # Keep scale = (1, 1, 1) on torus primitives so OpenGL and glTF exports match identically.
+    tire = screen.Prop3D with name = "{name}_tire", mesh = (screen:torus major minor), rotation = ax_rot, material = tire_mat
+    rim_major = major - minor * 0.70
+    rim_minor = minor * 0.56
+    rim = screen.Prop3D with name = "{name}_rim", mesh = (screen:torus rim_major rim_minor), rotation = ax_rot, material = rim_mat
+    hub = screen.Prop3D with name = "{name}_hub", mesh = (screen:cylinder (minor * 0.90) hub_w), rotation = ax_rot, material = hub_mat
+    props = sequence tire, rim, hub
+
+    if style is "spoked"
+        sc = dims.front_spokes
+        if role is "rear"
+            sc = dims.rear_spokes
+        end
+        # End spokes safely inside the rim tube center (never poking through the tire or rim flank).
+        r_in = minor * 0.58
+        r_out = rim_major - rim_minor * 0.25
+        dish_x = min (hub_w * 0.14) (rim_minor * 0.42)
+        spokes = spoke_props name sc r_in r_out dish_x spoke_mat
+        loop over spokes
+            props = append props it
+        end
+    else
+        # Classic domed sheet-metal disc wheel + outer chrome axle nut.
+        disc = screen.Prop3D with name = "{name}_disc", mesh = (screen:lathe (disc_cap_profile (rim_major + rim_minor * 0.10) (minor * 0.80)) 28), rotation = ax_rot, material = rim_mat
+        nut = screen.Prop3D with name = "{name}_nut", mesh = (screen:cylinder 0.011 0.064), rotation = ax_rot, material = spoke_mat
+        props = append props disc
+        props = append props nut
+    end
+
+    -> screen.Group3D with name = name, position = (dom:p3 0.0 cy 0.0), props = props
+end
+
+test "spoked wheel contains tire, rim, hub, and exact spoke count with endpoints inside rim"
+    sp = dom:spec_for "classic"
+    m = screen.Material3D with name = "m"
+    g = build_wheel "front_wheel" sp.dims "front" "spoked" m m m m
+    expect g.position.y is sp.dims.front_radius
+    expect (size g.props) is (3 + sp.dims.front_spokes)
+    rim = get g.props 2
+    rim_maj = rim.mesh.size.x
+    rim_min = rim.mesh.size.y
+    sp1 = get g.props 4
+    sp1_r = (math:sqrt (sp1.position.y * sp1.position.y + sp1.position.z * sp1.position.z)) + sp1.mesh.size.y * 0.5
+    expect sp1_r < rim_maj
+    expect (abs sp1.position.x) < rim_min
+end
+
+test "disc wheel contains tire, rim, hub, disc cap, and axle nut"
+    sp = dom:spec_for "classic"
+    m = screen.Material3D with name = "m"
+    g = build_wheel "rear_left" sp.dims "rear" "disc" m m m m
+    expect g.position.y is sp.dims.rear_radius
+    expect (size g.props) is 5
+end

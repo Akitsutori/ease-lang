@@ -1,0 +1,88 @@
+# Contoured vintage molded-plastic saddle built via multi-ring loft (smooth rounded shell, no boxy edges).
+
+import screen
+import "../domain.ease" as dom
+import "./saddle_mount.ease" as sm
+
+to scale_ring pts sx sz z_shift returns sequence of screen.Point2D
+    out = sequence of screen.Point2D
+    loop over pts
+        out = append out (dom:p2 (it.x * sx) (it.y * sz + z_shift))
+    end
+    -> out
+end
+
+# Smooth vintage pear/heart contour in CW order (x, z) so `screen:loft` normals face OUTWARD & UPWARD
+# under glTF backface culling (appendSmoothRingsMesh computes (b-a) x (c-a) = +outward for CW rings).
+to saddle_outline returns sequence of screen.Point2D
+    -> sequence (dom:p2 0.0 0.120), (dom:p2 0.020 0.114), (dom:p2 0.036 0.068), (dom:p2 0.056 0.015), (dom:p2 0.092 -0.032), (dom:p2 0.104 -0.072), (dom:p2 0.094 -0.102), (dom:p2 0.062 -0.116), (dom:p2 0.0 -0.120), (dom:p2 -0.062 -0.116), (dom:p2 -0.094 -0.102), (dom:p2 -0.104 -0.072), (dom:p2 -0.092 -0.032), (dom:p2 -0.056 0.015), (dom:p2 -0.036 0.068), (dom:p2 -0.020 0.114)
+end
+
+to build_saddle spec saddle_mat hardware_mat returns screen.Group3D
+    -> build_saddle_with_mount spec 0.0 saddle_mat hardware_mat
+end
+
+to build_saddle_with_mount spec stub_rot_x saddle_mat hardware_mat returns screen.Group3D
+    d = spec.dims
+    sy = d.saddle_y
+    sz = d.saddle_z
+    base = saddle_outline
+
+    # 5-ring organic loft matching the thick contoured plastic shell of the hand-modeled reference.
+    r0 = scale_ring base 0.90 0.92 0.002
+    r1 = scale_ring base 1.00 1.00 0.0
+    r2 = scale_ring base 0.99 0.99 -0.001
+    r3 = scale_ring base 0.88 0.90 -0.005
+    r4 = scale_ring base 0.48 0.52 -0.010
+    rings = sequence (screen.Ring2D with points = r0), (screen.Ring2D with points = r1), (screen.Ring2D with points = r2), (screen.Ring2D with points = r3), (screen.Ring2D with points = r4)
+    heights = sequence -0.024, -0.012, 0.010, 0.019, 0.022
+    shell = screen.Prop3D with name = "saddle_pan", mesh = (screen:loft rings heights), position = (dom:p3 0.0 sy sz), material = saddle_mat
+
+    # Subtle rounded rear lip following the curved contour.
+    bolster = screen.Prop3D with name = "saddle_bolster", mesh = (screen:bevel 0.140 0.014 0.036 0.006), position = (dom:p3 0.0 (sy + 0.019) (sz - 0.078)), material = saddle_mat
+    # Two-piece under-seat mount (horizontal flange + coaxial socket).
+    mnt = sm:build_saddle_mount d stub_rot_x hardware_mat
+
+    -> screen.Group3D with name = "saddle_assembly", props = (sequence shell, bolster), groups = (sequence mnt)
+end
+
+# Helper to guarantee positive (CCW) signed area in (x, z) so loft normals point outward.
+to signed_area_xz pts returns number
+    n = size pts
+    acc = 0.0
+    loop over range 1 n
+        p1 = get pts it
+        j = it + 1
+        if j > n
+            j = 1
+        end
+        p2 = get pts j
+        acc = acc + (p1.x * p2.y - p2.x * p1.y)
+    end
+    -> acc * 0.5
+end
+
+test "saddle_outline is closed, CW (outward loft normals), symmetric, and wider at rear"
+    pts = saddle_outline
+    expect (size pts) >= 12
+    expect (signed_area_xz pts) < 0.0
+    max_x = 0.0
+    min_x = 0.0
+    loop over pts
+        max_x = max max_x it.x
+        min_x = min min_x it.x
+    end
+    expect (abs (max_x + min_x)) < 0.0001
+    expect max_x > 0.08
+    expect max_x < 0.14
+end
+
+test "build_saddle creates smooth lofted shell, bolster, and two-piece mount at spec saddle height"
+    sp = dom:spec_for "classic"
+    m = screen.Material3D with name = "m"
+    g = build_saddle sp m m
+    expect (size g.props) is 2
+    expect (size g.groups) is 1
+    first_p = first g.props
+    expect first_p.position.y is sp.dims.saddle_y
+end

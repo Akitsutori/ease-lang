@@ -1,0 +1,66 @@
+# Vintage circular head-tube emblem decal ("1" badge inspired by classic tricycle reference).
+
+import math
+import pbr
+import screen
+import testing
+
+# Signed distance to an axis-aligned rectangle centered at (cx, cy) with half-extents (hx, hy).
+to sd_box px py cx cy hx hy returns number
+    dx = (abs (px - cx)) - hx
+    dy = (abs (py - cy)) - hy
+    out_x = max dx 0.0
+    out_y = max dy 0.0
+    -> (math:sqrt (out_x * out_x + out_y * out_y)) + (min (max dx dy) 0.0)
+end
+
+to badge_color u v returns screen.Color
+    # Flip V so the "1" numeral stands upright on the +Z box face (serif upper-left, foot at bottom).
+    mu = u
+    mv = 1.0 - v
+    dx = mu - 0.5
+    dy = mv - 0.5
+    r = math:sqrt (dx * dx + dy * dy)
+    if r > 0.48
+        -> screen.Color with r = 0, g = 0, b = 0, a = 0
+    end
+    # Crisp cobalt outer ring & inner ivory disc.
+    if r > 0.40
+        -> screen.Color with r = 42, g = 96, b = 162, a = 255
+    end
+    # Stylized upright "1" numeral in cobalt blue (serif points upper-left, foot at bottom).
+    stem = sd_box mu mv 0.51 0.50 0.048 0.22
+    serif = sd_box mu mv 0.45 0.34 0.068 0.036
+    base = sd_box mu mv 0.50 0.71 0.115 0.034
+    if (stem <= 0.0) or (serif <= 0.0) or (base <= 0.0)
+        -> screen.Color with r = 38, g = 90, b = 154, a = 255
+    end
+    -> screen.Color with r = 236, g = 234, b = 224, a = 255
+end
+
+to bake_badge win name sz returns screen.Material3D
+    px = swarm over (grid sz sz of screen.Color) -> badge_color ((it.x - 1) / sz) ((it.y - 1) / sz)
+    tex = screen:texture win px
+    -> screen.Material3D with name = name, color = "#ffffff", texture = tex, roughness = 0.38, metalness = 0.08, alpha_mode = "mask"
+end
+
+test "badge_color is transparent outside circle, blue on rim and numeral, ivory inside"
+    outside = badge_color 0.02 0.02
+    rim = badge_color 0.50 0.06
+    disc = badge_color 0.25 0.50
+    num = badge_color 0.51 0.50
+    expect outside.a is 0
+    expect rim.a is 255
+    expect rim.b > rim.r
+    expect disc.r > 200
+    expect disc.g > 200
+    expect num.b > num.r
+end
+
+test "bake_badge creates alpha-masked Material3D"
+    testing:memfs
+    win = screen.Screen with width = 128, height = 128, title = "t", fps = 60
+    mat = bake_badge win "HeadBadge" 32
+    expect mat.texture > 0
+    expect mat.alpha_mode is "mask"
+end

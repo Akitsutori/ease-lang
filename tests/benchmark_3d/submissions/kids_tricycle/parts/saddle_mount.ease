@@ -1,0 +1,37 @@
+# Two-piece vintage saddle mount: horizontal flange plate under the saddle shell + coaxial socket for seat_stub.
+
+import math
+import screen
+import "../domain.ease" as dom
+
+# Two-piece vintage saddle mount: horizontal flange plate under the saddle shell + coaxial socket for seat_stub.
+to build_saddle_mount d stub_rot_x clamp_mat returns screen.Group3D
+    sy = d.saddle_y
+    sz = d.saddle_z
+    # Horizontal mounting flange bolted flush against the underside of the saddle shell.
+    flange = screen.Prop3D with name = "saddle_flange", mesh = (screen:bevel 0.062 0.008 0.072 0.002), position = (dom:p3 0.0 (sy - 0.026) sz), material = clamp_mat
+    # Coaxial cylindrical socket wrapping the seat_stub end cleanly with >= 2 mm wall thickness.
+    socket_r = max (0.0125 + 0.0035) (d.frame_tube_r + 0.0025)
+    socket = screen.Prop3D with name = "saddle_socket", mesh = (screen:cylinder socket_r 0.022), position = (dom:p3 0.0 (sy - 0.028) sz), rotation = (dom:p3 stub_rot_x 0.0 0.0), material = clamp_mat
+    -> screen.Group3D with name = "saddle_mount", props = (sequence flange, socket)
+end
+
+test "saddle_mount exposes horizontal flange and coaxial socket clearing seat_stub"
+    sp = dom:spec_for "classic"
+    d = sp.dims
+    m = screen.Material3D with name = "zinc"
+    rx = -0.45
+    g = build_saddle_mount d rx m
+    expect (size g.props) is 2
+    flange = get g.props 1
+    socket = get g.props 2
+    expect flange.name is "saddle_flange"
+    expect socket.name is "saddle_socket"
+    expect (abs flange.rotation.x) <= 0.01
+    expect (abs flange.rotation.z) <= 0.01
+    dot = (math:cos socket.rotation.x) * (math:cos rx) + (math:sin socket.rotation.x) * (math:sin rx)
+    expect (abs dot) >= 0.999
+    expect socket.mesh.size.x >= (0.0125 + 0.002)
+    top_edge = socket.position.y + 0.5 * socket.mesh.size.y * (abs (math:cos socket.rotation.x)) + socket.mesh.size.x * (abs (math:sin socket.rotation.x))
+    expect top_edge <= (d.saddle_y + 0.022 - 0.005)
+end

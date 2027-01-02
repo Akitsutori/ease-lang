@@ -1,0 +1,155 @@
+# Vintage Kids Tricycle — modular Ease 3D benchmark example.
+# Reuses `oil_drum/materials/corrosion.ease` via `materials/enamel_metal.ease`.
+# Builds two domain presets matching the two reference photos:
+#   - `classic` (vermilion frame, cream fork/handlebar, cobalt saddle/grips, brick pedals, disc rear wheels, "1" badge)
+#   - `pastel`  (turquoise frame, mint fork/handlebar, coral saddle/grips/pedals, spoked wheels)
+
+import screen
+import system
+import testing
+import text
+
+import "./domain.ease" as dom
+import "./materials/enamel_metal.ease" as enamel
+import "./materials/vulcanized_rubber.ease" as rubber
+import "./materials/molded_plastic.ease" as plastic
+import "./materials/bare_hardware.ease" as hardware
+import "./materials/badge_decal.ease" as badge
+
+import "./parts/wheel.ease" as wheel
+import "./parts/frame.ease" as frame
+import "./parts/fork_handlebar.ease" as fork_bar
+import "./parts/saddle.ease" as saddle
+import "./parts/cranks_pedals.ease" as cranks
+
+def TrikeMaterials
+    frame_mat    = screen.Material3D
+    fork_mat     = screen.Material3D
+    crown_mat    = screen.Material3D
+    rim_mat      = screen.Material3D
+    tire_mat     = screen.Material3D
+    grip_mat     = screen.Material3D
+    step_pad_mat = screen.Material3D
+    saddle_mat   = screen.Material3D
+    pedal_mat    = screen.Material3D
+    chrome_mat   = screen.Material3D
+    brass_mat    = screen.Material3D
+    zinc_mat     = screen.Material3D
+    badge_mat    = screen.Material3D
+end
+
+to bake_materials win spec sz returns TrikeMaterials
+    tag = spec.variant
+    m_small = max 16 (sz / 2)
+    m_frame = enamel:bake_weld_enamel win "TrikeFrame_{tag}" sz spec.frame_paint spec.wear 1.7
+    m_fork = enamel:bake_weld_enamel win "TrikeFork_{tag}" sz spec.fork_paint "fresh" 3.9
+    m_crown = enamel:bake_rim_enamel win "TrikeCrown_{tag}" m_small spec.fork_paint "played" 4.3
+    m_rim = enamel:bake_rim_enamel win "TrikeRim_{tag}" m_small spec.rim_paint "fresh" 6.1
+    m_tire = rubber:bake_rubber win "TrikeTire_{tag}" sz "charcoal" "tread" spec.wear 2.3
+    m_grip = rubber:bake_rubber win "TrikeGrip_{tag}" m_small spec.grip_tone "grip" spec.wear 4.7
+    m_pad = rubber:bake_rubber win "TrikeStepPad_{tag}" sz spec.grip_tone "step_pad" spec.wear 7.1
+    m_saddle = plastic:bake_plastic win "TrikeSaddle_{tag}" sz spec.saddle_tone spec.wear 5.2
+    m_pedal = plastic:bake_plastic win "TrikePedal_{tag}" m_small spec.pedal_tone spec.wear 8.4
+    m_chrome = hardware:bake_hardware win "TrikeChrome_{tag}" m_small "chrome" spec.wear 1.1
+    m_brass = hardware:bake_hardware win "TrikeBrass_{tag}" m_small "brass" spec.wear 2.8
+    m_zinc = hardware:bake_hardware win "TrikeZinc_{tag}" m_small "zinc" spec.wear 4.4
+    m_badge = badge:bake_badge win "TrikeBadge_{tag}" (max 32 m_small)
+    -> TrikeMaterials with frame_mat = m_frame, fork_mat = m_fork, crown_mat = m_crown, rim_mat = m_rim, tire_mat = m_tire, grip_mat = m_grip, step_pad_mat = m_pad, saddle_mat = m_saddle, pedal_mat = m_pedal, chrome_mat = m_chrome, brass_mat = m_brass, zinc_mat = m_zinc, badge_mat = m_badge
+end
+
+to build_tricycle name spec mats returns screen.Group3D
+    d = spec.dims
+    rz = dom:rear_z d
+    fz = dom:front_z d
+    lx = dom:rear_x d "left"
+    rx = dom:rear_x d "right"
+
+    hub_mat = mats.chrome_mat
+    if spec.variant is "pastel"
+        hub_mat = mats.pedal_mat
+    end
+    spoke_mat = mats.chrome_mat
+    if spec.variant is "pastel"
+        spoke_mat = mats.rim_mat
+    end
+    flange_mat = mats.grip_mat
+    if spec.variant is "pastel"
+        flange_mat = mats.pedal_mat
+    end
+
+    w_front = wheel:build_wheel "front_wheel" d "front" "spoked" mats.tire_mat mats.rim_mat mats.zinc_mat spoke_mat
+    w_front = w_front with position = (dom:p3 0.0 d.front_radius fz)
+
+    w_left = wheel:build_wheel "rear_wheel_left" d "rear" spec.rear_style mats.tire_mat mats.rim_mat hub_mat spoke_mat
+    w_left = w_left with position = (dom:p3 lx d.rear_radius rz)
+
+    w_right = wheel:build_wheel "rear_wheel_right" d "rear" spec.rear_style mats.tire_mat mats.rim_mat hub_mat spoke_mat
+    w_right = w_right with position = (dom:p3 rx d.rear_radius rz)
+
+    fr = frame:build_frame spec mats.frame_mat mats.crown_mat mats.step_pad_mat mats.brass_mat mats.badge_mat
+    fh = fork_bar:build_fork_handlebar_with_crown spec mats.fork_mat mats.crown_mat mats.grip_mat flange_mat mats.chrome_mat
+    stub_rx = 0.0 - (frame:backbone_slope_rad d d.saddle_z)
+    sd = saddle:build_saddle_with_mount spec stub_rx mats.saddle_mat mats.zinc_mat
+    dr = cranks:build_cranks_pedals spec 0.55 mats.chrome_mat mats.pedal_mat
+
+    -> screen.Group3D with name = name, groups = (sequence fr, fh, sd, dr, w_front, w_left, w_right)
+end
+
+to studio_world groups returns screen.World3D
+    cam = screen.Camera3D with position = (dom:p3 0.95 0.62 1.25), yaw = 0.66, pitch = -0.22, fov = 38
+    env = screen.Environment3D with sky = "#bcc8d6", horizon = "#dce1e7", ambient = 0.44, fog = 0.0, bloom = 0.08, exposure = 1.04
+    sun = screen.Sun3D with direction = (dom:p3 -0.52 -0.78 -0.42), color = "#fff6e8", intensity = 1.9
+    -> screen.World3D with camera = cam, sun = sun, environment = env, groups = groups
+end
+
+to main
+    win = screen.Screen with width = 1024, height = 768, title = "Kids Tricycle (Ease Modular 3D)", fps = 60
+    sp_c = dom:spec_for "classic"
+    sp_p = dom:spec_for "pastel"
+    say "baking classic & pastel tricycle PBR materials..."
+    mc = bake_materials win sp_c 512
+    mp = bake_materials win sp_p 512
+    trike_c = build_tricycle "kids_tricycle_classic" sp_c mc
+    trike_p = build_tricycle "kids_tricycle_pastel" sp_p mp
+
+    left_p = trike_c with position = (dom:p3 -0.34 0.0 0.0), rotation = (dom:p3 0.0 0.45 0.0)
+    right_p = trike_p with position = (dom:p3 0.34 0.0 0.0), rotation = (dom:p3 0.0 -0.45 0.0)
+
+    a = screen:exportGlb (studio_world (sequence trike_c)) "tests/benchmark_3d/submissions/kids_tricycle/kids_tricycle_classic.glb"
+    b = screen:exportGlb (studio_world (sequence trike_p)) "tests/benchmark_3d/submissions/kids_tricycle/kids_tricycle_pastel.glb"
+    c = screen:exportGlb (studio_world (sequence left_p, right_p)) "tests/benchmark_3d/submissions/kids_tricycle/kids_tricycle_pair.glb"
+    say "classic {a} pastel {b} pair {c}"
+end
+
+main
+
+test "kids_tricycle exports valid classic & pastel GLBs with PBR maps and named sub-assemblies"
+    testing:memfs
+    win = screen.Screen with width = 320, height = 240, title = "t", fps = 60
+    sp_c = dom:spec_for "classic"
+    sp_p = dom:spec_for "pastel"
+    tc = build_tricycle "kids_tricycle_classic" sp_c (bake_materials win sp_c 32)
+    tp = build_tricycle "kids_tricycle_pastel" sp_p (bake_materials win sp_p 32)
+    expect (size tc.groups) is 7
+    expect (size tp.groups) is 7
+    w = studio_world (sequence tc, tp)
+    n = screen:exportGlb w "pair.glb"
+    expect n > 50000
+    raw = system:load "pair.glb" as bytes
+    expect (get raw 1) is 103
+    expect (get raw 2) is 108
+    expect (get raw 3) is 84
+    expect (get raw 4) is 70
+    txt = text:recover raw "utf-8" "?"
+    expect contains txt "kids_tricycle_classic"
+    expect contains txt "kids_tricycle_pastel"
+    expect contains txt "frame_assembly"
+    expect contains txt "fork_handlebar_assembly"
+    expect contains txt "saddle_assembly"
+    expect contains txt "drivetrain_assembly"
+    expect contains txt "front_wheel"
+    expect contains txt "rear_wheel_left"
+    expect contains txt "rear_wheel_right"
+    expect contains txt "normalTexture"
+    expect contains txt "metallicRoughnessTexture"
+end

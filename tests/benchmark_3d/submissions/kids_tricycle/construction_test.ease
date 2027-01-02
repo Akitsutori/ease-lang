@@ -1,0 +1,1129 @@
+# Property-based construction invariants for `kids_tricycle` (TDD suite).
+# Uses constructive `BikeSample` proportions so every generated sample yields a valid `TrikeDimensions`.
+# No `expect` calls are nested inside `if` or `loop over` blocks.
+
+import math
+import screen
+import "./domain.ease" as dom
+import "./parts/fork_handlebar.ease" as fork_bar
+import "./parts/frame.ease" as frame
+import "./parts/cranks_pedals.ease" as cranks
+import "./kids_tricycle.ease" as trike
+
+def FrontRadiusD    = number >= 0.12 and <= 0.30
+def RearRatioD      = number >= 0.55 and <= 0.85
+def WheelbaseRatioD = number >= 2.6 and <= 4.0
+def RakeRadD        = number >= 0.0 and <= 0.35
+def TubeRatioD      = number >= 0.06 and <= 0.11
+def SpreadPadD      = number >= 0.008 and <= 0.030
+def CrankRatioD     = number >= 0.45 and <= 0.60
+def CrankAngleD     = number >= 0.0 and <= 6.28
+
+def BikeSample
+    front_radius    = FrontRadiusD with 0.165
+    rear_ratio      = RearRatioD with 0.70
+    wheelbase_ratio = WheelbaseRatioD with 3.40
+    rake_rad        = RakeRadD with 0.18
+    tube_ratio      = TubeRatioD with 0.094
+    fork_spread_pad = SpreadPadD with 0.013
+    crank_ratio     = CrankRatioD with 0.53
+    crank_angle     = CrankAngleD with 0.55
+    variant         = dom.TrikeVariant with "classic"
+end
+
+to sample_to_dims s returns dom.TrikeDimensions
+    fr = s.front_radius as number
+    f_minor = fr * 0.145
+    rr = fr * (s.rear_ratio as number)
+    r_minor = rr * 0.185
+    wb = fr * (s.wheelbase_ratio as number)
+    track = rr * 3.75
+    frame_r = fr * (s.tube_ratio as number)
+    fork_r = frame_r * 0.68
+    f_spread = f_minor + fork_r + (s.fork_spread_pad as number)
+    head_bot = fr * 2.0 + 0.042
+    head_top = head_bot + fr * 0.78
+    head_z = wb * 0.455
+    bar_w = fr * 2.52
+    bar_top = head_top + fr * 1.32
+    sad_y = head_bot + fr * 0.32
+    sad_z = 0.0 - wb * 0.21
+    c_len = fr * (s.crank_ratio as number)
+    pedal_x = f_spread + fork_r + 0.016
+    rake = s.rake_rad as number
+    -> dom.TrikeDimensions with front_radius = fr, front_tire_minor = f_minor, rear_radius = rr, rear_tire_minor = r_minor, wheelbase = wb, rear_track = track, head_z = head_z, head_top_y = head_top, head_bottom_y = head_bot, head_rake_rad = rake, frame_tube_r = frame_r, fork_tube_r = fork_r, fork_spread = f_spread, bar_width = bar_w, bar_top_y = bar_top, saddle_y = sad_y, saddle_z = sad_z, crank_len = c_len, pedal_offset_x = pedal_x, front_spokes = 12, rear_spokes = 12
+end
+
+to sample_to_spec s returns dom.TrikeSpec
+    base = dom:spec_for s.variant
+    -> base with dims = (sample_to_dims s)
+end
+
+to named_mats returns trike.TrikeMaterials
+    -> trike.TrikeMaterials with frame_mat = (screen.Material3D with name = "frame"), fork_mat = (screen.Material3D with name = "fork"), crown_mat = (screen.Material3D with name = "crown"), rim_mat = (screen.Material3D with name = "rim"), tire_mat = (screen.Material3D with name = "tire"), grip_mat = (screen.Material3D with name = "grip"), step_pad_mat = (screen.Material3D with name = "step_pad"), saddle_mat = (screen.Material3D with name = "saddle"), pedal_mat = (screen.Material3D with name = "pedal"), chrome_mat = (screen.Material3D with name = "chrome"), brass_mat = (screen.Material3D with name = "brass"), zinc_mat = (screen.Material3D with name = "zinc"), badge_mat = (screen.Material3D with name = "badge")
+end
+
+to vlen dx dy dz returns number
+    -> math:sqrt (dx * dx + dy * dy + dz * dz)
+end
+
+to seg_dot a b c returns number
+    ux = b.x - a.x
+    uy = b.y - a.y
+    uz = b.z - a.z
+    vx = c.x - b.x
+    vy = c.y - b.y
+    vz = c.z - b.z
+    lu = vlen ux uy uz
+    lv = vlen vx vy vz
+    if (lu <= 0.000001) or (lv <= 0.000001)
+        -> 1.0
+    end
+    -> (ux * vx + uy * vy + uz * vz) / (lu * lv)
+end
+
+to min_seg_dot pts returns number
+    n = size pts
+    best = 1.0
+    if n < 3
+        -> best
+    end
+    loop over range 1 (n - 2)
+        d = seg_dot (get pts it) (get pts (it + 1)) (get pts (it + 2))
+        if d < best
+            best = d
+        end
+    end
+    -> best
+end
+
+# Minimum discrete circumradius R = (|u|*|v|*|w|) / (2*|u x v|) across consecutive triples.
+to min_circum_r pts returns number
+    n = size pts
+    best = 99.0
+    if n < 3
+        -> best
+    end
+    loop over range 1 (n - 2)
+        a = get pts it
+        b = get pts (it + 1)
+        c = get pts (it + 2)
+        ux = b.x - a.x
+        uy = b.y - a.y
+        uz = b.z - a.z
+        vx = c.x - b.x
+        vy = c.y - b.y
+        vz = c.z - b.z
+        wx = c.x - a.x
+        wy = c.y - a.y
+        wz = c.z - a.z
+        lu = vlen ux uy uz
+        lv = vlen vx vy vz
+        lw = vlen wx wy wz
+        cx = uy * vz - uz * vy
+        cy = uz * vx - ux * vz
+        cz = ux * vy - uy * vx
+        area2 = vlen cx cy cz
+        if (lu >= 0.002) and (lv >= 0.002) and (area2 >= 0.0000001)
+            cr = (lu * lv * lw) / (2.0 * area2)
+            if cr < best
+                best = cr
+            end
+        end
+    end
+    -> best
+end
+
+to min_seg_dot_below_y pts max_y returns number
+    n = size pts
+    best = 1.0
+    if n < 3
+        -> best
+    end
+    loop over range 1 (n - 2)
+        p0 = get pts it
+        p1 = get pts (it + 1)
+        p2 = get pts (it + 2)
+        if p1.y <= max_y
+            d = seg_dot p0 p1 p2
+            if d < best
+                best = d
+            end
+        end
+    end
+    -> best
+end
+
+to max_abs_x_dev_below_y pts max_y target_x returns number
+    worst = 0.0
+    loop over pts
+        if it.y < max_y
+            dev = abs ((abs it.x) - target_x)
+            if dev > worst
+                worst = dev
+            end
+        end
+    end
+    -> worst
+end
+
+to avg_abs_slope pts i_start i_end returns number
+    acc = 0.0
+    cnt = 0.0
+    loop over range i_start i_end
+        p0 = get pts it
+        p1 = get pts (it + 1)
+        dz = abs (p1.z - p0.z)
+        if dz > 0.00001
+            acc = acc + (abs (p1.y - p0.y)) / dz
+            cnt = cnt + 1.0
+        end
+    end
+    if cnt <= 0.0
+        -> 0.0
+    end
+    -> acc / cnt
+end
+
+to find_prop props target_name returns screen.Prop3D
+    found = first props
+    loop over props
+        if it.name is target_name
+            found = it
+        end
+    end
+    -> found
+end
+
+to find_group groups target_name returns screen.Group3D
+    found = first groups
+    loop over groups
+        if it.name is target_name
+            found = it
+        end
+    end
+    -> found
+end
+
+to count_chrome_in_crown props y_min y_max returns number
+    hits = 0
+    loop over props
+        if (it.position.y > y_min) and (it.position.y < y_max)
+            if it.material.name is "chrome"
+                hits = hits + 1
+            end
+        end
+    end
+    -> hits
+end
+
+to max_min_cap_inner_x d ang returns number
+    m = screen.Material3D with name = "m"
+    sp = dom.TrikeSpec with dims = d
+    g = cranks:build_cranks_pedals sp ang m m
+    cl = get g.groups 1
+    cr = get g.groups 2
+    pl = first cl.groups
+    pr = first cr.groups
+    cap_l = find_prop pl.props "pedal_cap_in_left"
+    cap_r = find_prop pr.props "pedal_cap_in_right"
+    il = (abs cap_l.position.x) - cap_l.mesh.size.x * 0.5
+    ir = (abs cap_r.position.x) - cap_r.mesh.size.x * 0.5
+    -> min il ir
+end
+
+# Rotate local +Y axis (0, 1, 0) by Euler rotation.x: (0, cos rx, sin rx).
+to axis_y_dot_tangent rx ty tz returns number
+    ay = math:cos rx
+    az = math:sin rx
+    -> ay * ty + az * tz
+end
+
+# 1. Steering axis <-> front axle alignment
+test "steering axis aligns with fork crown and rakes forward to front axle"
+    given s is BikeSample
+    d = sample_to_dims s
+    cz = fork_bar:fork_crown_z d
+    cy = fork_bar:fork_crown_y d
+    expect (abs (cz - (dom:head_axis_z d cy))) <= 0.002
+    offset = (dom:front_z d) - (dom:head_axis_z d d.front_radius)
+    expect offset >= -0.002
+    expect offset <= (d.front_radius * 0.25)
+    bl = fork_bar:fork_blade_path d "left"
+    br = fork_bar:fork_blade_path d "right"
+    bl_first = first bl
+    bl_last = last bl
+    br_first = first br
+    br_last = last br
+    expect ((bl_last.z - bl_first.z) * (math:sin d.head_rake_rad)) >= -0.001
+    expect ((br_last.z - br_first.z) * (math:sin d.head_rake_rad)) >= -0.001
+end
+
+# 2. Cross-assembly axle alignment & grounding
+test "front wheel, drive axle, and fork tips share Z and all three wheels sit on y = 0"
+    given s is BikeSample
+    sp = sample_to_spec s
+    d = sp.dims
+    g = trike:build_tricycle "t" sp (named_mats)
+    wf = find_group g.groups "front_wheel"
+    wl = find_group g.groups "rear_wheel_left"
+    wr = find_group g.groups "rear_wheel_right"
+    dr = find_group g.groups "drivetrain_assembly"
+    axle = find_prop dr.props "front_drive_axle"
+    tip = last (fork_bar:fork_blade_path d "left")
+    expect (abs (wf.position.z - axle.position.z)) <= 0.001
+    expect (abs (wf.position.z - tip.z)) <= 0.001
+    expect (abs (wf.position.y - d.front_radius)) <= 0.001
+    expect (abs (wl.position.y - d.rear_radius)) <= 0.001
+    expect (abs (wr.position.y - d.rear_radius)) <= 0.001
+end
+
+# 3. Seat post, weld collars alignment & weld_head_spine material
+test "seat post and weld collars align perpendicular/tangent to backbone and head weld uses frame paint"
+    given s is BikeSample
+    sp = sample_to_spec s
+    d = sp.dims
+    mats = named_mats
+    fr = frame:build_frame sp mats.frame_mat mats.crown_mat mats.step_pad_mat mats.brass_mat mats.badge_mat
+    stub = find_prop fr.props "seat_stub"
+    weld_seat = find_prop fr.props "weld_seat_arch"
+    weld_rear = find_prop fr.props "weld_rear_axle"
+    weld_head = find_prop fr.props "weld_head_spine"
+    hs_top = find_prop fr.props "headset_top"
+    hs_bot = find_prop fr.props "headset_bottom"
+
+    slope = frame:backbone_slope_rad d d.saddle_z
+    ty = math:sin slope
+    tz = math:cos slope
+    stub_dot = axis_y_dot_tangent stub.rotation.x ty tz
+    expect (abs stub_dot) <= 0.20
+
+    half_h = stub.mesh.size.y * 0.5
+    stub_bot_y = stub.position.y - (math:cos stub.rotation.x) * half_h
+    stub_bot_z = stub.position.z - (math:sin stub.rotation.x) * half_h
+    stub_top_y = stub.position.y + (math:cos stub.rotation.x) * half_h
+    arch_y = frame:backbone_y_at d stub_bot_z
+    expect stub_bot_y <= arch_y
+    expect stub_top_y >= (d.saddle_y - 0.025)
+    expect stub_top_y <= d.saddle_y
+
+    ws_dot = axis_y_dot_tangent weld_seat.rotation.x ty tz
+    expect (abs ws_dot) <= 0.20
+
+    bp = frame:backbone_path d
+    bp_n = size bp
+    bp_prev = get bp (bp_n - 1)
+    bp_end = get bp bp_n
+    ey = bp_end.y - bp_prev.y
+    ez = bp_end.z - bp_prev.z
+    el = vlen 0.0 ey ez
+    wr_dot = axis_y_dot_tangent weld_rear.rotation.x (ey / el) (ez / el)
+    # Split weld_rear_axle verification by spec.has_step (flat deck ellipse vs round axle collar).
+    deck = find_prop fr.props "step_deck"
+    y_deck_top = deck.position.y + deck.mesh.size.y * 0.5
+    hit_z = bp_end.z
+    hit_dy = ey
+    hit_dz = ez
+    if sp.has_step is 1
+        found_d = 0
+        loop over range 1 (bp_n - 1)
+            if found_d is 0
+                pa = get bp it
+                pb = get bp (it + 1)
+                if (pa.y >= y_deck_top) and (pb.y <= y_deck_top)
+                    sdy = pa.y - pb.y
+                    frac = 0.0
+                    if sdy > 0.00001
+                        frac = (pa.y - y_deck_top) / sdy
+                    end
+                    hit_z = pa.z + (pb.z - pa.z) * frac
+                    hit_dy = pb.y - pa.y
+                    hit_dz = pb.z - pa.z
+                    found_d = 1
+                end
+            end
+        end
+    end
+    theta = math:atan2 (abs hit_dy) (max 0.0001 (abs hit_dz))
+    want_scale_z = 1.0 / (max 0.1 (math:sin theta))
+    step_ok = 1
+    if sp.has_step is 1
+        if ((abs weld_rear.rotation.x) > 0.01) or ((abs weld_rear.rotation.z) > 0.01)
+            step_ok = 0
+        end
+        if (abs (weld_rear.position.y - y_deck_top)) > 0.003
+            step_ok = 0
+        end
+        if (abs (weld_rear.position.z - hit_z)) > 0.004
+            step_ok = 0
+        end
+        if (abs (weld_rear.scale.z - want_scale_z)) > 0.10
+            step_ok = 0
+        end
+        if (abs (weld_rear.scale.x - 1.0)) > 0.05
+            step_ok = 0
+        end
+    end
+    if sp.has_step is 0
+        if (abs wr_dot) < 0.90
+            step_ok = 0
+        end
+    end
+    expect step_ok is 1
+
+    expect weld_head.material.name is "frame"
+    expect hs_top.material.name is "brass"
+    expect hs_bot.material.name is "brass"
+end
+
+# 4. Backbone curvature slope ratio
+test "backbone arch is flatter near head tube than near rear axle"
+    given s is BikeSample
+    d = sample_to_dims s
+    bp = frame:backbone_path d
+    n = size bp
+    third = max 2 (floor (n / 3))
+    front_slope = avg_abs_slope bp 1 third
+    rear_slope = avg_abs_slope bp (n - third) (n - 1)
+    expect front_slope < rear_slope
+end
+
+# 5. Crank axle fit, smooth bend, and pedal clearance
+test "crank arms emerge smoothly from drive axle and clear fork blades"
+    given s is BikeSample
+    d = sample_to_dims s
+    sp = sample_to_spec s
+    m = screen.Material3D with name = "m"
+    g = cranks:build_cranks_pedals sp s.crank_angle m m
+    axle = find_prop g.props "front_drive_axle"
+    path_r = cranks:crank_arm_path "right" d s.crank_angle
+    p0 = first path_r
+    half_axle = axle.mesh.size.y * 0.5
+    expect half_axle >= (abs p0.x)
+    expect half_axle <= ((abs p0.x) + 0.015)
+    expect (size path_r) >= 6
+    expect (min_seg_dot path_r) >= 0.70
+    expect (max_min_cap_inner_x d s.crank_angle) >= (d.fork_spread + d.fork_tube_r + 0.005)
+end
+
+# 6. U-fork without chrome crown collars and without bow-leg kink
+test "fork crown zone has no chrome collars and blades drop straight below shoulder"
+    given s is BikeSample
+    sp = sample_to_spec s
+    d = sp.dims
+    mats = named_mats
+    fh = fork_bar:build_fork_handlebar_with_crown sp mats.fork_mat mats.crown_mat mats.grip_mat mats.step_pad_mat mats.chrome_mat
+    expect (count_chrome_in_crown fh.props (d.front_radius * 2.0) (d.head_bottom_y + 0.01)) is 0
+    bl = fork_bar:fork_blade_path d "left"
+    br = fork_bar:fork_blade_path d "right"
+    tire_top = dom:front_tire_top_y d
+    expect (max_abs_x_dev_below_y bl tire_top d.fork_spread) <= 0.002
+    expect (max_abs_x_dev_below_y br tire_top d.fork_spread) <= 0.002
+    expect (min_seg_dot_below_y bl tire_top) >= 0.96
+    expect (min_seg_dot_below_y br tire_top) >= 0.96
+end
+
+# 7. Handlebar V-/trapezoid silhouette, smooth circumradius, no forward belly & straight grip ends
+test "handlebar sweeps smoothly into straight grip ends with horizontal T-base and no forward belly"
+    given s is BikeSample
+    sp = sample_to_spec s
+    d = sp.dims
+    r_bar = d.fork_tube_r * 1.05
+    hp = fork_bar:handlebar_path d
+    expect (min_seg_dot hp) >= 0.80
+    expect (min_circum_r hp) >= (2.8 * r_bar)
+    n = size hp
+    a0 = get hp 1
+    a1 = get hp 2
+    la = vlen (a1.x - a0.x) (a1.y - a0.y) (a1.z - a0.z)
+    expect ((abs (a1.z - a0.z)) / la) >= 0.92
+    expect ((abs (a1.y - a0.y)) / la) <= 0.25
+    expect ((abs (a1.x - a0.x)) / la) <= 0.25
+    b0 = get hp (n - 1)
+    b1 = get hp n
+    lb = vlen (b1.x - b0.x) (b1.y - b0.y) (b1.z - b0.z)
+    expect ((abs (b1.z - b0.z)) / lb) >= 0.92
+    expect ((abs (b1.y - b0.y)) / lb) <= 0.25
+    expect ((abs (b1.x - b0.x)) / lb) <= 0.25
+
+    u_base = find_u_base hp
+    bar_rise = d.bar_top_y - u_base.y
+    half_w = 0.0
+    loop over hp
+        if (abs it.x) > half_w
+            half_w = abs it.x
+        end
+    end
+
+    # Apex-only horizontal check (|mid.x| <= 0.015).
+    max_dy_rat = 0.0
+    max_dz_rat = 0.0
+    apex_cnt = 0
+    loop over range 1 (n - 1)
+        pa = get hp it
+        pb = get hp (it + 1)
+        mid_x = (pa.x + pb.x) * 0.5
+        if (abs mid_x) <= 0.015
+            sl = vlen (pb.x - pa.x) (pb.y - pa.y) (pb.z - pa.z)
+            if sl > 0.0001
+                dyr = (abs (pb.y - pa.y)) / sl
+                dzr = (abs (pb.z - pa.z)) / sl
+                if dyr > max_dy_rat
+                    max_dy_rat = dyr
+                end
+                if dzr > max_dz_rat
+                    max_dz_rat = dzr
+                end
+                apex_cnt = apex_cnt + 1
+            end
+        end
+    end
+    expect apex_cnt >= 1
+    expect max_dy_rat <= 0.20
+    expect max_dz_rat <= 0.15
+
+    # Narrow cradle base (no wide "football goal" crossbar at bottom).
+    max_base_x = 0.0
+    loop over hp
+        if it.y <= (u_base.y + 0.12 * bar_rise)
+            if (abs it.x) > max_base_x
+                max_base_x = abs it.x
+            end
+        end
+    end
+    expect max_base_x <= (0.45 * half_w)
+
+    # Trapezoid width at mid-height (interpolated on ascending left branch x <= 0).
+    y_mid = u_base.y + 0.50 * bar_rise
+    x_mid_abs = -1.0
+    loop over range 1 (n - 1)
+        pa = get hp it
+        pb = get hp (it + 1)
+        if ((pa.x <= 0.0) and (pb.x <= 0.0)) and (x_mid_abs < 0.0)
+            lo_p = pa
+            hi_p = pb
+            if pa.y > pb.y
+                lo_p = pb
+                hi_p = pa
+            end
+            if (lo_p.y <= y_mid) and (hi_p.y >= y_mid) and ((hi_p.y - lo_p.y) > 0.0001)
+                tf = (y_mid - lo_p.y) / (hi_p.y - lo_p.y)
+                x_mid_abs = abs (lo_p.x + (hi_p.x - lo_p.x) * tf)
+            end
+        end
+    end
+    expect x_mid_abs >= (0.35 * half_w)
+    expect x_mid_abs <= (0.80 * half_w)
+
+    # Diagonal outward arms (no vertical goalposts) & no forward belly ("slingshot").
+    min_arm_dxr = 1.0
+    max_arm_dxr = 0.0
+    min_arm_dx_out = 9.0
+    arm_cnt = 0
+    max_hp_z = -9.0
+    max_climb_slope = -9.0
+    loop over range 1 (n - 1)
+        pa = get hp it
+        pb = get hp (it + 1)
+        if pa.z > max_hp_z
+            max_hp_z = pa.z
+        end
+        if pb.z > max_hp_z
+            max_hp_z = pb.z
+        end
+        lo_p = pa
+        hi_p = pb
+        if pa.y > pb.y
+            lo_p = pb
+            hi_p = pa
+        end
+        mid_y = (lo_p.y + hi_p.y) * 0.5
+        if (mid_y >= (u_base.y + 0.22 * bar_rise)) and (mid_y <= (u_base.y + 0.72 * bar_rise))
+            dxy = math:sqrt ((hi_p.x - lo_p.x) * (hi_p.x - lo_p.x) + (hi_p.y - lo_p.y) * (hi_p.y - lo_p.y))
+            if dxy > 0.0005
+                adxr = (abs (hi_p.x - lo_p.x)) / dxy
+                if adxr < min_arm_dxr
+                    min_arm_dxr = adxr
+                end
+                if adxr > max_arm_dxr
+                    max_arm_dxr = adxr
+                end
+                d_out = (abs hi_p.x) - (abs lo_p.x)
+                if d_out < min_arm_dx_out
+                    min_arm_dx_out = d_out
+                end
+                arm_cnt = arm_cnt + 1
+            end
+        end
+        if (mid_y > (u_base.y + 0.04)) and (mid_y < (d.bar_top_y - 0.04))
+            dy_c = hi_p.y - lo_p.y
+            if dy_c > 0.001
+                slp = (hi_p.z - lo_p.z) / dy_c
+                if slp > max_climb_slope
+                    max_climb_slope = slp
+                end
+            end
+        end
+    end
+    expect arm_cnt >= 1
+    expect min_arm_dxr >= 0.25
+    expect max_arm_dxr <= 0.75
+    expect min_arm_dx_out >= -0.001
+    expect max_hp_z <= (u_base.z + 0.015)
+    expect max_climb_slope <= 0.10
+
+    mats = named_mats
+    fh = fork_bar:build_fork_handlebar_with_crown sp mats.fork_mat mats.crown_mat mats.grip_mat mats.step_pad_mat mats.chrome_mat
+    gl = find_group fh.groups "grip_assembly_left"
+    gr = find_group fh.groups "grip_assembly_right"
+    grip_l = find_prop gl.props "grip_left"
+    cap_l = find_prop gl.props "grip_cap_left"
+    cap_r = find_prop gr.props "grip_cap_right"
+    expect grip_l.mesh.size.x <= (r_bar * 1.45)
+    expect (not (cap_l.material.name is grip_l.material.name))
+    expect (not (cap_r.material.name is grip_l.material.name))
+end
+
+# Helpers for Scenario 8 & Scenario 9
+to pedal_part_max_r p tip_y tip_z returns number
+    dy = (abs (p.position.y - tip_y)) + p.mesh.size.y * 0.5
+    dz = (abs (p.position.z - tip_z)) + p.mesh.size.z * 0.5
+    -> math:sqrt (dy * dy + dz * dz)
+end
+
+to pedal_cage_sweep_r props s tip_y tip_z returns number
+    p_front = find_prop props "pedal_front_{s}"
+    p_rear = find_prop props "pedal_rear_{s}"
+    p_in = find_prop props "pedal_cap_in_{s}"
+    p_out = find_prop props "pedal_cap_out_{s}"
+    r0 = pedal_part_max_r p_front tip_y tip_z
+    r1 = pedal_part_max_r p_rear tip_y tip_z
+    r2 = pedal_part_max_r p_in tip_y tip_z
+    r3 = pedal_part_max_r p_out tip_y tip_z
+    -> max (max r0 r1) (max r2 r3)
+end
+
+to min_crank_pedal_clearance pts tip_y tip_z pedal_sweep_r pedal_inner_x r_arm returns number
+    n = size pts
+    best = 99.0
+    if n < 2
+        -> best
+    end
+    loop over range 1 (n - 1)
+        a = get pts it
+        b = get pts (it + 1)
+        loop over range 0 10
+            t = it / 10.0
+            qx = a.x + (b.x - a.x) * t
+            qy = a.y + (b.y - a.y) * t
+            qz = a.z + (b.z - a.z) * t
+            dist_yz = math:sqrt ((qy - tip_y) * (qy - tip_y) + (qz - tip_z) * (qz - tip_z))
+            if dist_yz < (pedal_sweep_r + r_arm)
+                clr = pedal_inner_x - ((abs qx) + r_arm)
+                if clr < best
+                    best = clr
+                end
+            end
+        end
+    end
+    -> best
+end
+
+# 8. Two-piece saddle mount: coaxial socket accepts seat_stub, horizontal flange clears saddle top
+test "seat post terminates cleanly inside coaxial saddle_socket under horizontal saddle_flange"
+    given s is BikeSample
+    sp = sample_to_spec s
+    d = sp.dims
+    g = trike:build_tricycle "t" sp (named_mats)
+    fr = find_group g.groups "frame_assembly"
+    sd = find_group g.groups "saddle_assembly"
+    mnt = find_group sd.groups "saddle_mount"
+    stub = find_prop fr.props "seat_stub"
+    flange = find_prop mnt.props "saddle_flange"
+    socket = find_prop mnt.props "saddle_socket"
+
+    stub_dy = math:cos stub.rotation.x
+    stub_dz = math:sin stub.rotation.x
+    sock_dy = math:cos socket.rotation.x
+    sock_dz = math:sin socket.rotation.x
+    half_len = stub.mesh.size.y * 0.5
+    top_y = stub.position.y + half_len * stub_dy
+    top_z = stub.position.z + half_len * stub_dz
+    bot_y = stub.position.y - half_len * stub_dy
+    bot_z = stub.position.z - half_len * stub_dz
+
+    # Coaxial alignment & radial offset in (y, z) plane.
+    expect (abs (stub_dy * sock_dy + stub_dz * sock_dz)) >= 0.999
+    axis_dist = abs ((socket.position.y - stub.position.y) * stub_dz - (socket.position.z - stub.position.z) * stub_dy)
+    expect axis_dist <= 0.001
+
+    # Top face of seat_stub lies inside saddle_socket axial span, and socket wall >= 2 mm.
+    sock_half = socket.mesh.size.y * 0.5
+    top_proj = (top_y - socket.position.y) * sock_dy + (top_z - socket.position.z) * sock_dz
+    expect top_proj >= (0.0 - sock_half)
+    expect top_proj <= sock_half
+    expect socket.mesh.size.x >= (stub.mesh.size.x + 0.002)
+
+    # Horizontal flange plate & socket stays cleanly below top surface of saddle shell.
+    expect (abs flange.rotation.x) <= 0.01
+    expect (abs flange.rotation.z) <= 0.01
+    sock_top_edge = socket.position.y + sock_half * (abs sock_dy) + socket.mesh.size.x * (abs sock_dz)
+    saddle_top_y = d.saddle_y + 0.022
+    expect sock_top_edge <= (saddle_top_y - 0.005)
+
+    # Bottom of seat_stub stays inside the backbone tube (never protrudes past underside).
+    arch_at_bot = frame:backbone_y_at d bot_z
+    expect bot_y >= (arch_at_bot - d.frame_tube_r)
+end
+
+# 9. Full 360-degree pedal spin clearance around spindle against crank arm, fork, and ground
+test "pedals spin freely 360 degrees around spindle without hitting crank arm, fork, or ground"
+    given s is BikeSample
+    sp = sample_to_spec s
+    d = sp.dims
+    m = screen.Material3D with name = "m"
+    g = cranks:build_cranks_pedals sp s.crank_angle m m
+    r_arm = 0.0065
+
+    cl = find_group g.groups "crank_left"
+    cr = find_group g.groups "crank_right"
+    pl = find_group cl.groups "pedal_left"
+    pr = find_group cr.groups "pedal_right"
+
+    path_l = cranks:crank_arm_path "left" d s.crank_angle
+    path_r = cranks:crank_arm_path "right" d s.crank_angle
+    last_l = last path_l
+    last_r = last path_r
+
+    sp_l = find_prop pl.props "pedal_spindle_left"
+    sp_r = find_prop pr.props "pedal_spindle_right"
+    in_l = find_prop pl.props "pedal_cap_in_left"
+    in_r = find_prop pr.props "pedal_cap_in_right"
+
+    inner_x_l = (abs in_l.position.x) - in_l.mesh.size.x * 0.5
+    inner_x_r = (abs in_r.position.x) - in_r.mesh.size.x * 0.5
+    sweep_l = pedal_cage_sweep_r pl.props "left" last_l.y last_l.z
+    sweep_r = pedal_cage_sweep_r pr.props "right" last_r.y last_r.z
+
+    clr_l = min_crank_pedal_clearance path_l last_l.y last_l.z sweep_l inner_x_l r_arm
+    clr_r = min_crank_pedal_clearance path_r last_r.y last_r.z sweep_r inner_x_r r_arm
+    expect clr_l >= 0.002
+    expect clr_r >= 0.002
+
+    # Pedal spindle stays anchored at the crank tip.
+    expect ((abs sp_l.position.x) - sp_l.mesh.size.y * 0.5) <= ((abs last_l.x) + 0.001)
+    expect ((abs sp_r.position.x) - sp_r.mesh.size.y * 0.5) <= ((abs last_r.x) + 0.001)
+
+    # Same inner X clears the outer face of each fork blade.
+    fork_outer = d.fork_spread + d.fork_tube_r
+    expect (inner_x_l - fork_outer) >= 0.005
+    expect (inner_x_r - fork_outer) >= 0.005
+
+    # Ground clearance at lowest crank position (crank_angle = 1.5 * pi).
+    g_low = cranks:build_cranks_pedals sp (1.5 * math.pi) m m
+    cr_low = find_group g_low.groups "crank_right"
+    pr_low = find_group cr_low.groups "pedal_right"
+    tip_low = last (cranks:crank_arm_path "right" d (1.5 * math.pi))
+    sweep_low = pedal_cage_sweep_r pr_low.props "right" tip_low.y tip_low.z
+    expect (tip_low.y - sweep_low) >= 0.005
+end
+
+# 10. Fork crown weld collars concentric with fork blade tops and fully seated on flat crown faces
+test "fork crown weld collars sit concentrically on blades and inside flat crown underside"
+    given s is BikeSample
+    sp = sample_to_spec s
+    d = sp.dims
+    mats = named_mats
+    fh = fork_bar:build_fork_handlebar_with_crown sp mats.fork_mat mats.crown_mat mats.grip_mat mats.step_pad_mat mats.chrome_mat
+    crown = find_prop fh.props "fork_crown"
+    wl = find_prop fh.props "weld_crown_left"
+    wr = find_prop fh.props "weld_crown_right"
+    top_l = first (fork_bar:fork_blade_path d "left")
+    top_r = first (fork_bar:fork_blade_path d "right")
+
+    # Concentricity with blade tops & underside fit measured in fork_crown's local tilted frame.
+    crx = crown.rotation.x
+    top_l_loc = to_crown_local top_l crown.position crx
+    top_r_loc = to_crown_local top_r crown.position crx
+    wl_loc = to_crown_local wl.position crown.position crx
+    wr_loc = to_crown_local wr.position crown.position crx
+    expect (abs (wl_loc.x - top_l_loc.x)) <= 0.001
+    expect (abs (wl_loc.z - top_l_loc.z)) <= 0.001
+    expect (abs (wr_loc.x - top_r_loc.x)) <= 0.001
+    expect (abs (wr_loc.z - top_r_loc.z)) <= 0.001
+
+    crown_half_h = crown.mesh.size.y * 0.5
+    minor_r = wl.mesh.size.y
+    major_r = wl.mesh.size.x
+    ring_out_r = major_r + minor_r
+    expect wl_loc.y >= (0.0 - crown_half_h - minor_r)
+    expect wl_loc.y <= (0.0 - crown_half_h + minor_r)
+    expect wr_loc.y >= (0.0 - crown_half_h - minor_r)
+    expect wr_loc.y <= (0.0 - crown_half_h + minor_r)
+    expect top_l_loc.y >= (0.0 - crown_half_h - 0.001)
+    expect top_r_loc.y >= (0.0 - crown_half_h - 0.001)
+
+    # Full flat underside support inside the chamfered bevel margin.
+    bevel_r = crown.mesh.radius
+    flat_half_w = crown.mesh.size.x * 0.5 - bevel_r
+    flat_half_d = crown.mesh.size.z * 0.5 - bevel_r
+    expect ((abs top_l_loc.x) + ring_out_r) <= (flat_half_w + 0.0005)
+    expect ((abs top_r_loc.x) + ring_out_r) <= (flat_half_w + 0.0005)
+    expect ((abs top_l_loc.z) + ring_out_r) <= (flat_half_d + 0.0005)
+    expect ((abs top_r_loc.z) + ring_out_r) <= (flat_half_d + 0.0005)
+
+    # Flat top face of fork_crown fully supports headset_bottom without brass poking past the bevel.
+    hs_bot_r = 1.42 * d.frame_tube_r
+    expect hs_bot_r <= (flat_half_d + 0.001)
+end
+
+# --- Scenario 11 helpers: cross-assembly steering axis & local fork_crown frame ---
+
+to to_crown_local p crown_pos rx returns screen.Point3D
+    vx = p.x - crown_pos.x
+    vy = p.y - crown_pos.y
+    vz = p.z - crown_pos.z
+    cx = math:cos rx
+    sx = math:sin rx
+    -> dom:p3 vx (vy * cx + vz * sx) ((0.0 - vy) * sx + vz * cx)
+end
+
+to perp_yz px py pz ay az returns number
+    -> abs (py * az - pz * ay)
+end
+
+to part_steer_dot rx ay az returns number
+    -> abs ((math:cos rx) * ay + (math:sin rx) * az)
+end
+
+# 11. Unified steering axis across frame + fork stack & planar tilted fork_crown mount
+test "entire steering stack shares one tilted axis and joins planar crown faces cleanly"
+    given s is BikeSample
+    sp = sample_to_spec s
+    d = sp.dims
+    g = trike:build_tricycle "t" sp (named_mats)
+    fr = find_group g.groups "frame_assembly"
+    fh = find_group g.groups "fork_handlebar_assembly"
+
+    ht = find_prop fr.props "head_tube"
+    hs_top = find_prop fr.props "headset_top"
+    hs_lock = find_prop fr.props "headset_locknut"
+    hs_bot = find_prop fr.props "headset_bottom"
+    stem = find_prop fh.props "handlebar_stem"
+    crown = find_prop fh.props "fork_crown"
+    wl = find_prop fh.props "weld_crown_left"
+    wr = find_prop fh.props "weld_crown_right"
+
+    steer_rx = 0.0 - d.head_rake_rad
+    ay = math:cos steer_rx
+    az = math:sin steer_rx
+    oy = ht.position.y
+    oz = ht.position.z
+
+    # Aggregated coaxiality over all 8 steering-stack parts.
+    stack = sequence ht, hs_top, hs_lock, hs_bot, stem, crown, wl, wr
+    min_dot = 1.0
+    max_perp = 0.0
+    loop over stack
+        dt = part_steer_dot it.rotation.x ay az
+        if dt < min_dot
+            min_dot = dt
+        end
+        pd = perp_yz 0.0 (it.position.y - oy) (it.position.z - oz) ay az
+        if pd > max_perp
+            max_perp = pd
+        end
+    end
+    expect min_dot >= 0.999
+    expect max_perp <= 0.002
+
+    # Centered parts stay strictly on x = 0.
+    centered = sequence ht, hs_top, hs_lock, hs_bot, stem, crown
+    max_abs_x = 0.0
+    loop over centered
+        ax = abs it.position.x
+        if ax > max_abs_x
+            max_abs_x = ax
+        end
+    end
+    expect max_abs_x <= 0.001
+
+    # Planar contacts in fork_crown's local tilted coordinate frame.
+    crx = crown.rotation.x
+    crown_h = crown.mesh.size.y
+    bevel_r = crown.mesh.radius
+    flat_half_w = crown.mesh.size.x * 0.5 - bevel_r
+    flat_half_d = crown.mesh.size.z * 0.5 - bevel_r
+    hs_bot_local = to_crown_local hs_bot.position crown.position crx
+    hs_bot_half = hs_bot.mesh.size.y * 0.5
+    expect (hs_bot_local.y - hs_bot_half) <= (crown_h * 0.5 + 0.001)
+    expect (hs_bot_local.y - hs_bot_half) >= (crown_h * 0.5 - 0.006)
+    expect hs_bot.mesh.size.x <= (flat_half_d + 0.001)
+
+    bl = fork_bar:fork_blade_path d "left"
+    br = fork_bar:fork_blade_path d "right"
+    top_l = get bl 1
+    p1_l = get bl 2
+    top_r = get br 1
+    p1_r = get br 2
+
+    top_l_loc = to_crown_local top_l crown.position crx
+    top_r_loc = to_crown_local top_r crown.position crx
+    wl_loc = to_crown_local wl.position crown.position crx
+    wr_loc = to_crown_local wr.position crown.position crx
+    minor_r = wl.mesh.size.y
+    ring_out_r = wl.mesh.size.x + minor_r
+
+    expect (abs (wl_loc.x - top_l_loc.x)) <= 0.001
+    expect (abs (wl_loc.z - top_l_loc.z)) <= 0.001
+    expect (abs (wr_loc.x - top_r_loc.x)) <= 0.001
+    expect (abs (wr_loc.z - top_r_loc.z)) <= 0.001
+    expect wl_loc.y >= (0.0 - crown_h * 0.5 - minor_r)
+    expect wl_loc.y <= (0.0 - crown_h * 0.5 + minor_r)
+    expect wr_loc.y >= (0.0 - crown_h * 0.5 - minor_r)
+    expect wr_loc.y <= (0.0 - crown_h * 0.5 + minor_r)
+    expect ((abs wl_loc.x) + ring_out_r) <= (flat_half_w + 0.0005)
+    expect ((abs wr_loc.x) + ring_out_r) <= (flat_half_w + 0.0005)
+    expect ((abs wl_loc.z) + ring_out_r) <= (flat_half_d + 0.0005)
+    expect ((abs wr_loc.z) + ring_out_r) <= (flat_half_d + 0.0005)
+
+    # Upper fork blade entry segment runs perpendicular to tilted crown underside (|dot| >= 0.96).
+    expect top_l_loc.y >= (0.0 - crown_h * 0.5 - 0.002)
+    expect top_l_loc.y <= (crown_h * 0.5)
+    expect top_r_loc.y >= (0.0 - crown_h * 0.5 - 0.002)
+    expect top_r_loc.y <= (crown_h * 0.5)
+    ll = vlen (p1_l.x - top_l.x) (p1_l.y - top_l.y) (p1_l.z - top_l.z)
+    lr = vlen (p1_r.x - top_r.x) (p1_r.y - top_r.y) (p1_r.z - top_r.z)
+    dir0_l = abs (((p1_l.y - top_l.y) * ay + (p1_l.z - top_l.z) * az) / ll)
+    dir0_r = abs (((p1_r.y - top_r.y) * ay + (p1_r.z - top_r.z) * az) / lr)
+    expect dir0_l >= 0.96
+    expect dir0_r >= 0.96
+end
+
+# --- Scenario 12 & 13 helpers: gooseneck stem & Rodrigues steering sweep ---
+
+to find_u_base pts returns screen.Point3D
+    best = first pts
+    best_ax = abs best.x
+    loop over pts
+        ax = abs it.x
+        if ax < best_ax
+            best = it
+            best_ax = ax
+        end
+    end
+    -> best
+end
+
+to rodrigues_z p pivot ay az ang returns number
+    vx = p.x - pivot.x
+    vy = p.y - pivot.y
+    vz = p.z - pivot.z
+    ca = math:cos ang
+    sa = math:sin ang
+    # steer_axis = (0, ay, az) -> (steer_axis x v).z = -ay * vx
+    cz = (0.0 - ay) * vx
+    dot_av = ay * vy + az * vz
+    rz = vz * ca + cz * sa + az * dot_av * (1.0 - ca)
+    -> pivot.z + rz
+end
+
+# 12. Higher strictly-rising gooseneck stem with straight quill shaft above locknut & flush weld_bar_tee
+test "gooseneck stem rises strictly monotonically from straight shaft to horizontal T-bar joint"
+    given s is BikeSample
+    sp = sample_to_spec s
+    d = sp.dims
+    r_bar = d.fork_tube_r * 1.05
+    g = trike:build_tricycle "t" sp (named_mats)
+    fr = find_group g.groups "frame_assembly"
+    fh = find_group g.groups "fork_handlebar_assembly"
+    locknut = find_prop fr.props "headset_locknut"
+    gn_prop = find_prop fh.props "handlebar_gooseneck"
+    tee = find_prop fh.props "weld_bar_tee"
+    gn = fork_bar:gooseneck_path d
+    hp = fork_bar:handlebar_path d
+    u_base = find_u_base hp
+
+    expect gn_prop.name is "handlebar_gooseneck"
+    expect (size gn) >= 8
+    expect (min_seg_dot gn) >= 0.85
+    expect (min_circum_r gn) >= (2.8 * r_bar)
+
+    steer_rx = 0.0 - d.head_rake_rad
+    ay = math:cos steer_rx
+    az = math:sin steer_rx
+    nut_half = locknut.mesh.size.y * 0.5
+    nut_top_y = locknut.position.y + nut_half * ay
+    nut_top_z = locknut.position.z + nut_half * az
+
+    # Visible straight quill shaft above headset_locknut within [0 .. 0.16 * front_radius].
+    p_end = last gn
+    gn_n = size gn
+    max_shaft_err = 0.0
+    max_shaft_proj = -1.0
+    min_dy = 9.0
+    loop over gn
+        vy = it.y - nut_top_y
+        vz = it.z - nut_top_z
+        proj = vy * ay + vz * az
+        if proj > max_shaft_proj
+            max_shaft_proj = proj
+        end
+        if (proj >= 0.0) and (proj <= (0.16 * d.front_radius))
+            perp = abs (vy * (0.0 - az) + vz * ay)
+            if perp > max_shaft_err
+                max_shaft_err = perp
+            end
+        end
+    end
+    expect max_shaft_proj >= (0.16 * d.front_radius)
+    expect max_shaft_err <= 0.004
+
+    # Strictly monotonically rising (no faucet / siphon dip at end).
+    loop over range 1 (gn_n - 1)
+        qa = get gn it
+        qb = get gn (it + 1)
+        dy_g = qb.y - qa.y
+        if dy_g < min_dy
+            min_dy = dy_g
+        end
+    end
+    expect min_dy >= -0.0005
+
+    # Balanced rise/forward ratio above locknut.
+    rise_above_nut = u_base.y - nut_top_y
+    headroom = d.bar_top_y - nut_top_y
+    u_fwd = u_base.z - (dom:head_axis_z d u_base.y)
+    expect u_fwd >= (0.20 * d.front_radius)
+    expect u_fwd <= (0.45 * d.front_radius)
+    expect rise_above_nut >= (0.80 * u_fwd)
+    expect rise_above_nut >= (0.20 * headroom)
+    expect rise_above_nut <= (0.45 * headroom)
+
+    # Final gooseneck segment rises steeply from below into u_base (no flat butt-joint).
+    expect (vlen (p_end.x - u_base.x) (p_end.y - u_base.y) (p_end.z - u_base.z)) <= 0.003
+    gn_prev = get gn (gn_n - 1)
+    gn_len = vlen (p_end.x - gn_prev.x) (p_end.y - gn_prev.y) (p_end.z - gn_prev.z)
+    gn_dy = (p_end.y - gn_prev.y) / gn_len
+    gn_dz = (p_end.z - gn_prev.z) / gn_len
+    expect gn_dy >= 0.45
+
+    # weld_bar_tee sits flush around the stem neck just below u_base (no protruding half-ring).
+    expect tee.name is "weld_bar_tee"
+    expect (abs (axis_y_dot_tangent tee.rotation.x gn_dy gn_dz)) >= 0.96
+    tee_back = (u_base.y - tee.position.y) * gn_dy + (u_base.z - tee.position.z) * gn_dz
+    expect tee_back >= (0.55 * r_bar)
+    expect tee_back <= (1.15 * r_bar)
+    expect tee.mesh.size.x <= (1.15 * r_bar)
+    expect tee.mesh.size.y <= 0.0038
+end
+
+# 13. Ergonomics: neutral steering lever, cockpit reach & +/-45-deg steer clearance
+test "grips track handlebar ends with neutral steering lever, cockpit reach, and 45-deg steer clearance"
+    given s is BikeSample
+    sp = sample_to_spec s
+    d = sp.dims
+    g = trike:build_tricycle "t" sp (named_mats)
+    fr = find_group g.groups "frame_assembly"
+    fh = find_group g.groups "fork_handlebar_assembly"
+    gl = find_group fh.groups "grip_assembly_left"
+    gr = find_group fh.groups "grip_assembly_right"
+    ht = find_prop fr.props "head_tube"
+
+    grip_l = find_prop gl.props "grip_left"
+    cap_l = find_prop gl.props "grip_cap_left"
+    cap_r = find_prop gr.props "grip_cap_right"
+    flange_l = find_prop gl.props "grip_flange_left"
+    flange_r = find_prop gr.props "grip_flange_right"
+
+    hp = fork_bar:handlebar_path d
+    hp_l = first hp
+    hp_r = last hp
+    expect (vlen (flange_l.position.x - hp_l.x) (flange_l.position.y - hp_l.y) (flange_l.position.z - hp_l.z)) <= 0.015
+    expect (vlen (flange_r.position.x - hp_r.x) (flange_r.position.y - hp_r.y) (flange_r.position.z - hp_r.z)) <= 0.015
+
+    # Neutral steering lever (no wheelbarrow tiller effect).
+    expect (abs (grip_l.position.z - (dom:head_axis_z d grip_l.position.y))) <= (0.35 * d.front_radius)
+
+    # Cockpit reach (grip rear edge to saddle center).
+    rear_l = dom:p3 cap_l.position.x cap_l.position.y (cap_l.position.z - cap_l.mesh.size.x * 0.5)
+    rear_r = dom:p3 cap_r.position.x cap_r.position.y (cap_r.position.z - cap_r.mesh.size.x * 0.5)
+    cockpit_span = d.head_z - d.saddle_z
+    expect (rear_l.z - d.saddle_z) >= (0.50 * cockpit_span)
+
+    # +/-45 degree steering sweep around steer_axis keeps grips clear of saddle.
+    steer_rx = 0.0 - d.head_rake_rad
+    ay = math:cos steer_rx
+    az = math:sin steer_rx
+    z0 = rodrigues_z rear_l ht.position ay az 0.7854
+    z1 = rodrigues_z rear_l ht.position ay az -0.7854
+    z2 = rodrigues_z rear_r ht.position ay az 0.7854
+    z3 = rodrigues_z rear_r ht.position ay az -0.7854
+    min_rot_z = min (min z0 z1) (min z2 z3)
+    expect (min_rot_z - d.saddle_z) >= (0.22 * cockpit_span)
+end
+
+# Helper: 3D perpendicular distance from point p to line (orig, unit_dir).
+to line_perp_dist3 p orig dx dy dz returns number
+    vx = p.x - orig.x
+    vy = p.y - orig.y
+    vz = p.z - orig.z
+    proj = vx * dx + vy * dy + vz * dz
+    px = vx - proj * dx
+    py = vy - proj * dy
+    pz = vz - proj * dz
+    -> math:sqrt (px * px + py * py + pz * pz)
+end
+
+# 14. Exact 3D cylinder-cylinder intersection saddle weld curve on head_tube
+test "weld_head_spine forms exact 3D saddle curve flush on head_tube wall around backbone tube"
+    given s is BikeSample
+    sp = sample_to_spec s
+    d = sp.dims
+    mats = named_mats
+    fr = frame:build_frame sp mats.frame_mat mats.crown_mat mats.step_pad_mat mats.brass_mat mats.badge_mat
+    ht = find_prop fr.props "head_tube"
+    wh = find_prop fr.props "weld_head_spine"
+    expect wh.material.name is "frame"
+
+    curve = frame:weld_head_saddle_path d
+    cn = size curve
+    expect cn >= 20
+    first_c = first curve
+    last_c = last curve
+    expect (vlen (first_c.x - last_c.x) (first_c.y - last_c.y) (first_c.z - last_c.z)) <= 0.0005
+
+    r_head = d.frame_tube_r * 1.18
+    r_spine = d.frame_tube_r
+    steer_rx = 0.0 - d.head_rake_rad
+    ay = math:cos steer_rx
+    az = math:sin steer_rx
+    bp = frame:backbone_path d
+    p0 = get bp 1
+    p1 = get bp 2
+    bl = vlen (p1.x - p0.x) (p1.y - p0.y) (p1.z - p0.z)
+    t0x = (p1.x - p0.x) / bl
+    t0y = (p1.y - p0.y) / bl
+    t0z = (p1.z - p0.z) / bl
+
+    max_head_err = 0.0
+    min_spine_r = 9.0
+    max_spine_r = 0.0
+    loop over curve
+        dh = line_perp_dist3 it ht.position 0.0 ay az
+        he = abs (dh - r_head)
+        if he > max_head_err
+            max_head_err = he
+        end
+        ds = line_perp_dist3 it p0 t0x t0y t0z
+        if ds < min_spine_r
+            min_spine_r = ds
+        end
+        if ds > max_spine_r
+            max_spine_r = ds
+        end
+    end
+    expect max_head_err <= 0.0018
+    expect min_spine_r >= (0.92 * r_spine)
+    expect max_spine_r <= (1.15 * r_spine)
+end

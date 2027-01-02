@@ -1,0 +1,274 @@
+# Tricycle main frame, head tube, brass headset nuts, emblem badge, rear axle bridge, and step deck.
+
+import math
+import screen
+import "../domain.ease" as dom
+
+# Exact 3D cylinder-cylinder intersection saddle curve where backbone_path enters head_tube.
+to weld_head_saddle_path d returns sequence of screen.Point3D
+    r_head = d.frame_tube_r * 1.18
+    r_spine = d.frame_tube_r
+    hm = (d.head_top_y + d.head_bottom_y) * 0.5
+    oy = hm
+    oz = d.head_z
+    steer_rx = 0.0 - d.head_rake_rad
+    ay = math:cos steer_rx
+    az = math:sin steer_rx
+    # Rearward unit normal perpendicular to steer_axis in the YZ plane: (0, -sin(rake), -cos(rake)).
+    bn_y = az
+    bn_z = 0.0 - ay
+
+    bp = backbone_path d
+    p0 = get bp 1
+    p1 = get bp 2
+    bl = math:sqrt ((p1.y - p0.y) * (p1.y - p0.y) + (p1.z - p0.z) * (p1.z - p0.z))
+    t0y = (p1.y - p0.y) / bl
+    t0z = (p1.z - p0.z) / bl
+    # Unit normal perpendicular to t0 in YZ plane.
+    perp_y = t0z
+    perp_z = 0.0 - t0y
+    t0_dot_bn = t0y * bn_y + t0z * bn_z
+
+    out = sequence of screen.Point3D
+    segs = 24
+    loop over range 0 segs
+        # Start seam on the shadowed underside (perp_y < 0 => +pi/2) instead of the visible flank.
+        a = (it / segs) * math.tau + math.pi * 0.5
+        px = r_spine * (math:cos a)
+        sy = r_spine * (math:sin a)
+        qy = p0.y + sy * perp_y
+        qz = p0.z + sy * perp_z
+        z_wall = math:sqrt (max 0.0 (r_head * r_head - px * px))
+        q_dot_bn = (qy - oy) * bn_y + (qz - oz) * bn_z
+        s_hit = (z_wall - q_dot_bn) / t0_dot_bn
+        out = append out (dom:p3 px (qy + s_hit * t0y) (qz + s_hit * t0z))
+    end
+    -> out
+end
+
+# Smooth curved backbone spine sweeping from head tube down to the rear axle center.
+to backbone_path d returns sequence of screen.Point3D
+    hm = (d.head_top_y + d.head_bottom_y) * 0.5
+    y0 = hm + 0.012
+    z0 = (dom:head_axis_z d y0) - 0.008
+    z1 = dom:rear_z d
+    y1 = d.rear_radius + 0.006
+    # Sample cubic Bezier in the (z, y) plane for an organic arched steel tube.
+    pts2 = screen:bezier (dom:p2 z0 y0) (dom:p2 (z0 - 0.16) (y0 + 0.018)) (dom:p2 (z1 + 0.13) (y1 + 0.185)) (dom:p2 z1 y1) 18
+    out = sequence of screen.Point3D
+    loop over pts2
+        out = append out (dom:p3 0.0 it.y it.x)
+    end
+    -> out
+end
+
+to uniform_radii count_val r returns sequence of number
+    out = sequence of number
+    loop over range 1 count_val
+        out = append out r
+    end
+    -> out
+end
+
+# Interpolate the backbone arch height y at a given z coordinate so seat_stub always seats solidly.
+to backbone_y_at d target_z returns number
+    pts = backbone_path d
+    prev = first pts
+    found = 0
+    best_y = prev.y
+    loop over pts
+        if found is 0
+            if (it.z <= target_z) and (prev.z >= target_z)
+                dz = prev.z - it.z
+                t = 0.0
+                if dz > 0.0001
+                    t = (prev.z - target_z) / dz
+                end
+                best_y = prev.y + (it.y - prev.y) * t
+                found = 1
+            end
+        end
+        prev = it
+    end
+    -> best_y
+end
+
+# Tangent pitch angle of the backbone arch at target_z so collars/welds hug the curved tube.
+to backbone_slope_rad d target_z returns number
+    y_a = backbone_y_at d (target_z + 0.015)
+    y_b = backbone_y_at d (target_z - 0.015)
+    -> math:atan2 (y_a - y_b) 0.030
+end
+
+to build_frame spec frame_mat step_mat step_pad_mat brass_mat badge_mat returns screen.Group3D
+    d = spec.dims
+    rz = dom:rear_z d
+    ry = d.rear_radius
+    hm = (d.head_top_y + d.head_bottom_y) * 0.5
+    ht_h = d.head_top_y - d.head_bottom_y
+
+    spine_pts = backbone_path d
+    spine_mesh = screen:sweep spine_pts (uniform_radii (size spine_pts) d.frame_tube_r) 16
+    spine = screen.Prop3D with name = "frame_spine", mesh = spine_mesh, material = frame_mat
+
+    # Head tube angled slightly back by head_rake_rad.
+    head_tube = screen.Prop3D with name = "head_tube", mesh = (screen:cylinder (d.frame_tube_r * 1.18) ht_h), position = (dom:p3 0.0 hm d.head_z), rotation = (dom:p3 (0.0 - d.head_rake_rad) 0.0 0.0), material = frame_mat
+
+    # Stepped brass headset bearing cups & locknuts aligned strictly on the raked head-tube axis.
+    top_cup_y = d.head_top_y + 0.005
+    top_nut_y = d.head_top_y + 0.019
+    bot_y = d.head_bottom_y - 0.008
+    nut_top = screen.Prop3D with name = "headset_top", mesh = (screen:cylinder (d.frame_tube_r * 1.50) 0.014), position = (dom:p3 0.0 top_cup_y (dom:head_axis_z d top_cup_y)), rotation = (dom:p3 (0.0 - d.head_rake_rad) 0.0 0.0), material = brass_mat
+    lock_top = screen.Prop3D with name = "headset_locknut", mesh = (screen:cylinder (d.frame_tube_r * 1.32) 0.014), position = (dom:p3 0.0 top_nut_y (dom:head_axis_z d top_nut_y)), rotation = (dom:p3 (0.0 - d.head_rake_rad) 0.0 0.0), material = brass_mat
+    nut_bot = screen.Prop3D with name = "headset_bottom", mesh = (screen:cylinder (d.frame_tube_r * 1.42) 0.016), position = (dom:p3 0.0 bot_y (dom:head_axis_z d bot_y)), rotation = (dom:p3 (0.0 - d.head_rake_rad) 0.0 0.0), material = brass_mat
+
+    # Rear axle tube connecting left and right rear wheels.
+    axle_tube = screen.Prop3D with name = "rear_axle_tube", mesh = (screen:cylinder (d.frame_tube_r * 0.72) (d.rear_track + 0.03)), position = (dom:p3 0.0 ry rz), rotation = (dom:p3 0.0 0.0 (math.pi * 0.5)), material = frame_mat
+
+    # Continuous seat-post perpendicular to the backbone, passing strictly through the center of saddle_clamp
+    # (y = d.saddle_y - 0.028, z = d.saddle_z) and terminating cleanly inside it without poking into the saddle shell.
+    seat_slope = backbone_slope_rad d d.saddle_z
+    stub_rx = 0.0 - seat_slope
+    cos_rx = math:cos stub_rx
+    sin_rx = math:sin stub_rx
+    clamp_cy = d.saddle_y - 0.028
+    clamp_cz = d.saddle_z
+    post_top_y = clamp_cy + 0.008 * cos_rx
+    post_top_z = clamp_cz + 0.008 * sin_rx
+    # Fine march downward along (-cos_rx, -sin_rx) from saddle_clamp center until meeting the backbone centerline.
+    hit_y = backbone_y_at d clamp_cz
+    hit_z = clamp_cz
+    found_hit = 0
+    loop over range 1 160
+        if found_hit is 0
+            dist_step = it * 0.0015
+            cy = clamp_cy - dist_step * cos_rx
+            cz = clamp_cz - dist_step * sin_rx
+            ay = backbone_y_at d cz
+            if cy <= ay
+                hit_y = cy
+                hit_z = cz
+                found_hit = 1
+            end
+        end
+    end
+    # Bury bottom 1 mm below the spine intersection so it stays strictly inside even the thinnest tube.
+    post_bot_y = hit_y - 0.001 * cos_rx
+    post_bot_z = hit_z - 0.001 * sin_rx
+    dy_p = post_top_y - post_bot_y
+    dz_p = post_top_z - post_bot_z
+    post_len = math:sqrt (dy_p * dy_p + dz_p * dz_p)
+    post_mid_y = (post_bot_y + post_top_y) * 0.5
+    post_mid_z = (post_bot_z + post_top_z) * 0.5
+    seat_stub = screen.Prop3D with name = "seat_stub", mesh = (screen:cylinder 0.0125 post_len), position = (dom:p3 0.0 post_mid_y post_mid_z), rotation = (dom:p3 stub_rx 0.0 0.0), material = frame_mat
+
+    # Weld beads / collars seated cleanly and aligned with each tube junction.
+    weld_pts = weld_head_saddle_path d
+    weld_head = screen.Prop3D with name = "weld_head_spine", mesh = (screen:sweep weld_pts (uniform_radii (size weld_pts) 0.0034) 10), material = frame_mat
+    weld_seat_y = hit_y + d.frame_tube_r * 0.90 * cos_rx
+    weld_seat_z = hit_z + d.frame_tube_r * 0.90 * sin_rx
+    weld_seat = screen.Prop3D with name = "weld_seat_arch", mesh = (screen:torus 0.0145 0.0038), position = (dom:p3 0.0 weld_seat_y weld_seat_z), rotation = (dom:p3 stub_rx 0.0 0.0), material = frame_mat
+
+    bp_n = size spine_pts
+    bp_prev = get spine_pts (bp_n - 1)
+    bp_end = get spine_pts bp_n
+    rear_weld_rx = math:atan2 (bp_end.z - bp_prev.z) (bp_end.y - bp_prev.y)
+    rear_weld_y = ry + 0.006
+    rear_weld_z = rz
+    rear_weld_scale = dom:p3 1.0 1.0 1.0
+    if spec.has_step is 1
+        # Flat horizontal elliptical collar where the angled backbone pierces step_deck top.
+        y_deck_top = (ry + 0.002) + 0.011
+        hit_d_z = bp_end.z
+        hit_d_dy = bp_end.y - bp_prev.y
+        hit_d_dz = bp_end.z - bp_prev.z
+        found_d = 0
+        loop over range 1 (bp_n - 1)
+            if found_d is 0
+                pa = get spine_pts it
+                pb = get spine_pts (it + 1)
+                if (pa.y >= y_deck_top) and (pb.y <= y_deck_top)
+                    sdy = pa.y - pb.y
+                    frac = 0.0
+                    if sdy > 0.00001
+                        frac = (pa.y - y_deck_top) / sdy
+                    end
+                    hit_d_z = pa.z + (pb.z - pa.z) * frac
+                    hit_d_dy = pb.y - pa.y
+                    hit_d_dz = pb.z - pa.z
+                    found_d = 1
+                end
+            end
+        end
+        theta = math:atan2 (abs hit_d_dy) (max 0.0001 (abs hit_d_dz))
+        ell_sz = 1.0 / (max 0.1 (math:sin theta))
+        rear_weld_y = y_deck_top
+        rear_weld_z = hit_d_z
+        rear_weld_rx = 0.0
+        rear_weld_scale = dom:p3 1.0 1.0 ell_sz
+    end
+    weld_rear = screen.Prop3D with name = "weld_rear_axle", mesh = (screen:torus (d.frame_tube_r * 1.04) 0.0046), position = (dom:p3 0.0 rear_weld_y rear_weld_z), rotation = (dom:p3 rear_weld_rx 0.0 0.0), scale = rear_weld_scale, material = frame_mat
+
+    props = sequence spine, head_tube, nut_top, lock_top, nut_bot, axle_tube, seat_stub, weld_head, weld_seat, weld_rear
+
+    if spec.has_badge is 1
+        # Mount badge cleanly in front of the raked head tube; brass backing stays strictly behind it.
+        # screen:disc yields a real circular silhouette with planar [0..1]x[0..1] UVs (no square alpha corners).
+        badge_z = (dom:head_axis_z d hm) + d.frame_tube_r * 1.62
+        mount_rot = dom:p3 (math.pi * 0.5 - d.head_rake_rad) 0.0 0.0
+        face_rot = dom:p3 (0.0 - d.head_rake_rad) 0.0 0.0
+        badge_mount = screen.Prop3D with name = "head_badge_mount", mesh = (screen:cylinder 0.0260 0.005), position = (dom:p3 0.0 hm (badge_z - 0.0045)), rotation = mount_rot, material = brass_mat
+        badge_disc = screen.Prop3D with name = "head_badge", mesh = (screen:disc 0.025 28), position = (dom:p3 0.0 hm (badge_z + 0.0005)), rotation = face_rot, material = badge_mat
+        props = append props badge_mount
+        props = append props badge_disc
+    end
+
+    if spec.has_step is 1
+        # Wide painted rear step bridge with blue anti-slip waffle-diamond rubber pads.
+        # Use extrude_uv "normalized" so UVs are exact [0..1]x[0..1] on +Y (unlike bevel's meter UVs + pos offset).
+        step_w = d.rear_track - 0.09
+        deck = screen.Prop3D with name = "step_deck", mesh = (screen:bevel step_w 0.022 0.095 0.006), position = (dom:p3 0.0 (ry + 0.002) rz), material = step_mat
+        pad_outline = sequence (dom:p2 -0.0555 -0.036), (dom:p2 0.0555 -0.036), (dom:p2 0.0575 -0.034), (dom:p2 0.0575 0.034), (dom:p2 0.0555 0.036), (dom:p2 -0.0555 0.036), (dom:p2 -0.0575 0.034), (dom:p2 -0.0575 -0.034)
+        pad_mesh = screen:extrude_uv pad_outline (sequence of screen.Ring2D) 0.006 "normalized"
+        pad_rot = dom:p3 (0.0 - math.pi * 0.5) 0.0 0.0
+        pad_l = screen.Prop3D with name = "step_pad_left", mesh = pad_mesh, position = (dom:p3 (0.0 - step_w * 0.28) (ry + 0.015) rz), rotation = pad_rot, material = step_pad_mat
+        pad_r = screen.Prop3D with name = "step_pad_right", mesh = pad_mesh, position = (dom:p3 (step_w * 0.28) (ry + 0.015) rz), rotation = pad_rot, material = step_pad_mat
+        props = append props deck
+        props = append props pad_l
+        props = append props pad_r
+    end
+
+    -> screen.Group3D with name = "frame_assembly", props = props
+end
+
+test "backbone_path starts near head tube and terminates at rear axle"
+    sp = dom:spec_for "classic"
+    pts = backbone_path sp.dims
+    first_p = first pts
+    last_p = last pts
+    expect (size pts) >= 12
+    expect (abs (last_p.z - (dom:rear_z sp.dims))) < 0.001
+    expect (abs (last_p.y - (sp.dims.rear_radius + 0.006))) < 0.001
+    expect first_p.z > last_p.z
+    expect first_p.y > last_p.y
+end
+
+test "classic frame includes badge and step deck, pastel omits both, and seat_stub seats on arch"
+    m = screen.Material3D with name = "m"
+    sp_c = dom:spec_for "classic"
+    sp_p = dom:spec_for "pastel"
+    g_classic = build_frame sp_c m m m m m
+    g_pastel = build_frame sp_p m m m m m
+    expect (size g_classic.props) is 15
+    expect (size g_pastel.props) is 10
+    stub = get g_classic.props 7
+    cos_r = math:cos stub.rotation.x
+    sin_r = math:sin stub.rotation.x
+    stub_bot = stub.position.y - stub.mesh.size.y * 0.5 * cos_r
+    stub_bot_z = stub.position.z - stub.mesh.size.y * 0.5 * sin_r
+    stub_top = stub.position.y + stub.mesh.size.y * 0.5 * cos_r
+    arch_y_at_bot = backbone_y_at sp_c.dims stub_bot_z
+    expect stub_bot <= arch_y_at_bot
+    expect stub_top >= sp_c.dims.saddle_y - 0.022
+    expect stub_top <= sp_c.dims.saddle_y - 0.010
+end

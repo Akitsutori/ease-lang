@@ -1,0 +1,69 @@
+# Bare metallic hardware PBR material (chrome spokes/cranks, brass headset nuts, zinc axles).
+
+import math
+import pbr
+import screen
+import testing
+import "../domain.ease" as dom
+
+to metal_swatch kind_val returns dom.Swatch
+    if kind_val is "brass"
+        -> dom.Swatch with r = 186, g = 148, b = 78
+    end
+    if kind_val is "zinc"
+        -> dom.Swatch with r = 166, g = 168, b = 172
+    end
+    -> dom.Swatch with r = 212, g = 214, b = 218
+end
+
+to hardware_base_rough kind_val returns number
+    if kind_val is "brass"
+        -> 0.30
+    end
+    if kind_val is "zinc"
+        -> 0.42
+    end
+    -> 0.20
+end
+
+to hardware_sample u v kind_val wear seed returns screen.PBRSample
+    sw = metal_swatch kind_val
+    w = dom:wear_factor wear
+    brush = math:pnoise (u * 6.0 + seed) (v * 38.0 + seed * 1.9) 6 38
+    tarnish = math:fbm (u * 7.0 + seed * 0.4) (v * 7.0 + seed * 1.1) 3 7 7
+    tm = (math:smoothstep 0.50 0.85 tarnish) * w * 0.45
+    base_r = hardware_base_rough kind_val
+
+    r = sw.r * (0.92 + brush * 0.14) * (1.0 - tm) + 92.0 * tm
+    g = sw.g * (0.92 + brush * 0.14) * (1.0 - tm) + 74.0 * tm
+    b = sw.b * (0.92 + brush * 0.14) * (1.0 - tm) + 54.0 * tm
+    h = math:saturate (0.5 + (brush - 0.5) * 0.25 - tm * 0.15)
+    rough = math:saturate (base_r + tm * 0.38 + (brush - 0.5) * 0.08)
+    met = math:saturate (0.94 - tm * 0.55)
+    -> screen.PBRSample with color = (pbr:rgb r g b), height = h, roughness = rough, metalness = met
+end
+
+to bake_hardware win name sz kind_val wear seed returns screen.Material3D
+    samples = swarm over (grid sz sz of screen.PBRSample) -> hardware_sample ((it.x - 1) / sz) ((it.y - 1) / sz) kind_val wear seed
+    base = screen:bakePbr win name samples 2.2
+    heights = swarm over samples -> it.value.height
+    nmap = screen:texture win (screen:normals heights 1.4)
+    -> screen.Material3D with name = name, color = "#ffffff", texture = base.texture, roughness_map = base.roughness_map, metalness_map = base.metalness_map, normal_map = nmap
+end
+
+test "chrome is smoother and brighter than zinc and brass is warm-tinted"
+    ch = hardware_sample 0.3 0.3 "chrome" "fresh" 1.0
+    zn = hardware_sample 0.3 0.3 "zinc" "fresh" 1.0
+    br = hardware_sample 0.3 0.3 "brass" "fresh" 1.0
+    expect ch.roughness < zn.roughness
+    expect ch.metalness > 0.8
+    expect br.color.r > br.color.b
+end
+
+test "bake_hardware creates valid PBR textures"
+    testing:memfs
+    win = screen.Screen with width = 128, height = 128, title = "t", fps = 60
+    mat = bake_hardware win "TestBrass" 32 "brass" "played" 5.5
+    expect mat.texture > 0
+    expect mat.metalness_map > 0
+end

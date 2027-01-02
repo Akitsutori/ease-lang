@@ -1,0 +1,98 @@
+# Front-wheel drive crank arms (180 deg opposed) and framed vintage block pedals.
+
+import math
+import screen
+import "../domain.ease" as dom
+
+to build_pedal_unit s pos chrome_mat pedal_mat returns screen.Group3D
+    sg = dom:side_sign s
+    pw = 0.072
+    ph = 0.022
+    pd = 0.052
+    # Shift pedal cage outward along spindle so it clears the 6.5 mm crank arm through a full 360-deg spin.
+    spindle_gap = 0.011
+    px = pos.x + sg * (spindle_gap + pw * 0.52)
+    sp_in_x = pos.x - sg * 0.003
+    sp_out_x = pos.x + sg * (spindle_gap + pw + 0.008)
+    sp_len = abs (sp_out_x - sp_in_x)
+    sp_cx = (sp_in_x + sp_out_x) * 0.5
+
+    spindle = screen.Prop3D with name = "pedal_spindle_{s}", mesh = (screen:cylinder 0.0048 sp_len), position = (dom:p3 sp_cx pos.y pos.z), rotation = (dom:p3 0.0 0.0 (math.pi * 0.5)), material = chrome_mat
+    front_rail = screen.Prop3D with name = "pedal_front_{s}", mesh = (screen:bevel pw ph 0.012 0.003), position = (dom:p3 px pos.y (pos.z + pd * 0.36)), material = pedal_mat
+    rear_rail = screen.Prop3D with name = "pedal_rear_{s}", mesh = (screen:bevel pw ph 0.012 0.003), position = (dom:p3 px pos.y (pos.z - pd * 0.36)), material = pedal_mat
+    outer_cap = screen.Prop3D with name = "pedal_cap_out_{s}", mesh = (screen:bevel 0.010 ph pd 0.003), position = (dom:p3 (px + sg * pw * 0.46) pos.y pos.z), material = pedal_mat
+    inner_cap = screen.Prop3D with name = "pedal_cap_in_{s}", mesh = (screen:bevel 0.010 ph pd 0.003), position = (dom:p3 (px - sg * pw * 0.46) pos.y pos.z), material = pedal_mat
+    -> screen.Group3D with name = "pedal_{s}", props = (sequence spindle, front_rail, rear_rail, outer_cap, inner_cap)
+end
+
+# Smoothly bent forged steel crank arm emerging from the front drive axle and sweeping to the pedal tip.
+to crank_arm_path s d crank_angle returns sequence of screen.Point3D
+    sg = dom:side_sign s
+    ang = crank_angle
+    if s is "left"
+        ang = crank_angle + math.pi
+    end
+    ax_x = sg * (d.fork_spread + 0.008)
+    tip_x = sg * d.pedal_offset_x
+    dx = tip_x - ax_x
+    ay = d.front_radius
+    az = dom:front_z d
+    dy = d.crank_len * (math:sin ang)
+    dz = d.crank_len * (math:cos ang)
+    # 9-point smooth quarter-arc + straight arm (avoids sharp 90-deg sweep normal flipping).
+    out = sequence of screen.Point3D
+    steps = 8
+    loop over range 0 steps
+        t = it / steps
+        # Ease-out in X (leaves axle smoothly then settles at pedal_offset_x) + ease-in in (Y,Z).
+        px = ax_x + dx * (math:sin (t * math.pi * 0.5))
+        r_f = 1.0 - (math:cos (t * math.pi * 0.5))
+        py = ay + dy * r_f
+        pz = az + dz * r_f
+        out = append out (dom:p3 px py pz)
+    end
+    -> out
+end
+
+to build_crank_side s d crank_angle chrome_mat pedal_mat returns screen.Group3D
+    arm_path = crank_arm_path s d crank_angle
+    arm_radii = sequence 0.0065, 0.0064, 0.0063, 0.0062, 0.0061, 0.0060, 0.0059, 0.0059, 0.0058
+    arm = screen.Prop3D with name = "crank_arm_{s}", mesh = (screen:sweep arm_path arm_radii 12), material = chrome_mat
+    pedal = build_pedal_unit s (last arm_path) chrome_mat pedal_mat
+    -> screen.Group3D with name = "crank_{s}", props = (sequence arm), groups = (sequence pedal)
+end
+
+to build_cranks_pedals spec crank_angle chrome_mat pedal_mat returns screen.Group3D
+    d = spec.dims
+    c_left = build_crank_side "left" d crank_angle chrome_mat pedal_mat
+    c_right = build_crank_side "right" d crank_angle chrome_mat pedal_mat
+    axle = screen.Prop3D with name = "front_drive_axle", mesh = (screen:cylinder 0.0072 ((d.fork_spread + 0.014) * 2.0)), position = (dom:p3 0.0 d.front_radius (dom:front_z d)), rotation = (dom:p3 0.0 0.0 (math.pi * 0.5)), material = chrome_mat
+    -> screen.Group3D with name = "drivetrain_assembly", props = (sequence axle), groups = (sequence c_left, c_right)
+end
+
+test "crank arms are 180 degrees opposed and pedals clear both spokes and fork blades"
+    variants = sequence "classic", "pastel"
+    loop over variants
+        sp = dom:spec_for it
+        d = sp.dims
+        m = screen.Material3D with name = "m"
+        g = build_cranks_pedals sp 0.45 m m
+        expect (size g.groups) is 2
+        cl = get g.groups 1
+        cr = get g.groups 2
+        pl = first cl.groups
+        pr = first cr.groups
+        sp_l = first pl.props
+        sp_r = first pr.props
+        # Pedal rails stay well above ground y = 0.
+        expect sp_l.position.y > 0.03
+        expect sp_r.position.y > 0.03
+        expect (abs ((sp_l.position.y + sp_r.position.y) * 0.5 - d.front_radius)) < 0.001
+        # Inner edge of pedal cap stays outside the fork blade outer face (and spokes).
+        in_cap_l = get pl.props 5
+        in_cap_r = get pr.props 5
+        fork_outer = d.fork_spread + d.fork_tube_r
+        expect ((abs in_cap_l.position.x) - 0.005) > (fork_outer + 0.005)
+        expect ((abs in_cap_r.position.x) - 0.005) > (fork_outer + 0.005)
+    end
+end

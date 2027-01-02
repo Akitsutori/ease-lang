@@ -1,0 +1,523 @@
+# Procedural vulcanized rubber PBR material (tire tread, ribbed grips, anti-slip step pads).
+
+import math
+import pbr
+import screen
+import testing
+import "../domain.ease" as dom
+
+def RubberSurface = "tread" | "grip" | "grip_cap" | "step_pad"
+def TREAD_GROOVES  = 8
+def PAD_BORDER_U   = 0.055
+def PAD_BORDER_V   = 0.088
+def PAD_DIAMONDS_U = 11
+def PAD_DIAMONDS_V = 7
+
+to rubber_swatch tone returns dom.Swatch
+    if tone is "cobalt"
+        -> dom.Swatch with r = 46, g = 92, b = 158
+    end
+    if tone is "coral"
+        -> dom.Swatch with r = 186, g = 92, b = 88
+    end
+    -> dom.Swatch with r = 44, g = 46, b = 50
+end
+
+# Torus UV convention (BuildUnitTorusVerts / buildGLTFTorusMesh):
+#   u in [0..1] runs around wheel circumference.
+#   v = 0.0 / 1.0 is the OUTER tread crown (cos 0 = +1).
+#   v = 0.25 / 0.75 are the smooth sidewalls (cos = 0).
+#   v = 0.50 is the inner bead against the rim (cos pi = -1).
+to tread_distance v returns number
+    -> min v (1.0 - v)
+end
+
+to rubber_rib u v kind_val returns number
+    if kind_val is "tread"
+        dt = tread_distance v
+        # Keep sidewalls (dt > 0.225) smooth like a real molded vintage rubber tire.
+        tread_zone = 1.0 - (math:smoothstep 0.175 0.225 dt)
+        if tread_zone <= 0.001
+            -> 0.55
+        end
+        # 5 crisp straight circumferential ribs + fine dense transverse sipes (matching hand-modeled reference).
+        circ_g0 = math:smoothstep 0.004 0.011 (abs (dt - 0.032))
+        circ_g1 = math:smoothstep 0.004 0.011 (abs (dt - 0.088))
+        circ_g2 = math:smoothstep 0.004 0.011 (abs (dt - 0.142))
+        circ_ribs = circ_g0 * circ_g1 * circ_g2
+        # Crisp transverse tread grooves: TREAD_GROOVES=8 tiled 6x in U => 48 total grooves, exact 64 px/period at 512 px.
+        # Transition width 0.080 * 64 = 5.12 texels => ~3 px inside (0.15..0.85), max_step ~0.27..0.33.
+        pitch = u * TREAD_GROOVES
+        cell = pitch - (floor pitch)
+        cross_lug = (math:smoothstep 0.065 0.145 cell) * (1.0 - (math:smoothstep 0.855 0.935 cell))
+        grooved = circ_ribs * cross_lug
+        -> 0.55 * (1.0 - tread_zone) + (0.08 + 0.92 * grooved) * tread_zone
+    end
+    if kind_val is "grip"
+        # Crisp axial ribs along the handlebar grip.
+        -> 0.25 + 0.75 * (math:smoothstep -0.2 0.5 (math:sin (v * 20.0 * math.tau)))
+    end
+    if kind_val is "grip_cap"
+        # Smooth molded rubber end cap (no ribs).
+        -> 0.50
+    end
+    # Crisp 4-way-symmetric waffle-diamond tread with raised 4-side border frame (proportional to 115x72 mm pad).
+    edge_u = min u (1.0 - u)
+    edge_v = min v (1.0 - v)
+    if (edge_u <= PAD_BORDER_U) or (edge_v <= PAD_BORDER_V)
+        -> 1.0
+    end
+    # Narrow crisp recessed channel separating the raised frame from the inner diamond field.
+    ch_u = math:smoothstep 0.0 0.014 (edge_u - PAD_BORDER_U)
+    ch_v = math:smoothstep 0.0 0.022 (edge_v - PAD_BORDER_V)
+    ch_mask = ch_u * ch_v
+    p = (u - 0.5) * PAD_DIAMONDS_U + (v - 0.5) * PAD_DIAMONDS_V + 0.5
+    q = (u - 0.5) * PAD_DIAMONDS_U - (v - 0.5) * PAD_DIAMONDS_V + 0.5
+    fp = p - (floor p)
+    fq = q - (floor q)
+    g1 = min fp (1.0 - fp)
+    g2 = min fq (1.0 - fq)
+    # Deep valley 0.06, flat plateau 1.0; ~4.6 px AA ramp along 512-px row (no aliasing, no mush).
+    diamond = math:smoothstep 0.080 0.180 (min g1 g2)
+    -> 0.06 + 0.94 * diamond * ch_mask
+end
+
+# Seamless tire tread profile: crisp straight ribs & dense cross sipes on crown, smooth dusty sidewalls.
+to rubber_sample u v tone kind_val wear seed returns screen.PBRSample
+    sw = rubber_swatch tone
+    w = dom:wear_factor wear
+    grain = math:pnoise (u * 64.0 + seed) (v * 64.0 + seed * 1.7) 64 64
+    dust = math:fbm (u * 10.0 + seed * 0.5) (v * 10.0 + seed * 0.9) 3 10 10
+    dust_m = (math:smoothstep 0.45 0.85 dust) * w * 0.36
+    rib = rubber_rib u v kind_val
+
+    shade = 0.44 + 0.68 * rib + (grain - 0.5) * 0.10
+    r = sw.r * shade * (1.0 - dust_m) + 122.0 * dust_m * (0.45 + 0.55 * rib)
+    g = sw.g * shade * (1.0 - dust_m) + 114.0 * dust_m * (0.45 + 0.55 * rib)
+    b = sw.b * shade * (1.0 - dust_m) + 102.0 * dust_m * (0.45 + 0.55 * rib)
+    h = math:saturate (0.06 + 0.88 * rib + (grain - 0.5) * 0.06)
+    rough = math:saturate (0.94 - rib * 0.20 + dust_m * 0.06)
+    -> screen.PBRSample with color = (pbr:rgb r g b), height = h, roughness = rough, metalness = 0.02
+end
+
+to bake_rubber win name sz tone kind_val wear seed returns screen.Material3D
+    samples = swarm over (grid sz sz of screen.PBRSample) -> rubber_sample ((it.x - 1) / sz) ((it.y - 1) / sz) tone kind_val wear seed
+    base = screen:bakePbr win name samples 2.2
+    heights = swarm over samples -> it.value.height
+    bump_strength = 3.8
+    uv_s = screen.Point2D with x = 1.0, y = 1.0
+    if kind_val is "tread"
+        bump_strength = 7.5
+        uv_s = screen.Point2D with x = 6.0, y = 1.0
+    end
+    if kind_val is "step_pad"
+        bump_strength = 7.0
+    end
+    nmap = screen:texture win (screen:normals heights bump_strength)
+    -> screen.Material3D with name = name, color = "#ffffff", texture = base.texture, roughness_map = base.roughness_map, metalness_map = base.metalness_map, normal_map = nmap, uv_scale = uv_s
+end
+
+test "rubber_sample stays in valid PBR ranges across tones and surface kinds"
+    kinds = sequence "tread", "grip", "step_pad"
+    tones = sequence "charcoal", "cobalt", "coral"
+    loop over kinds
+        k = it
+        loop over tones
+            s = rubber_sample 0.25 0.5 it k "played" 1.3
+            expect s.height >= 0.0
+            expect s.height <= 1.0
+            expect s.roughness >= 0.65
+            expect s.roughness <= 1.0
+            expect s.metalness <= 0.05
+        end
+    end
+end
+
+test "tire tread places sharp ribs on outer torus crown (v ~ 0) and keeps sidewalls (v = 0.25) smooth"
+    crown_hi = rubber_sample (0.5 / TREAD_GROOVES) 0.0 "charcoal" "tread" "fresh" 1.0
+    crown_gr = rubber_sample (0.5 / TREAD_GROOVES) 0.032 "charcoal" "tread" "fresh" 1.0
+    crown_xs = rubber_sample 0.0 0.0 "charcoal" "tread" "fresh" 1.0
+    side_a = rubber_sample 0.0 0.25 "charcoal" "tread" "fresh" 1.0
+    side_b = rubber_sample (0.5 / TREAD_GROOVES) 0.25 "charcoal" "tread" "fresh" 1.0
+    expect (crown_hi.height - crown_gr.height) >= 0.55
+    expect (crown_hi.height - crown_xs.height) >= 0.45
+    expect (abs (side_a.height - side_b.height)) < 0.08
+end
+
+# --- TDD helpers for crisp, alias-free transverse tire grooves ---
+
+def GrooveCheck
+    count_val   = number
+    max_min     = number
+    mass_spread = number
+    max_step    = number
+    min_ramp_px = number
+end
+
+to analyze_tread_ring sz returns GrooveCheck
+    # Sample v = 0.0 identically to bake_rubber: u = (i - 1) / sz.
+    ribs = sequence of number
+    first_hi = 0
+    loop over range 1 sz
+        u = (it - 1) / sz
+        rv = rubber_rib u 0.0 "tread"
+        ribs = append ribs rv
+        if (first_hi is 0) and (rv >= 0.90)
+            first_hi = it
+        end
+    end
+    if first_hi is 0
+        first_hi = 1
+    end
+    # Build cyclic array starting on a solid lug so the wrap-around groove at u = 0 is never split.
+    cyc = sequence of number
+    loop over range 0 (sz - 1)
+        idx = ((first_hi - 1 + it) % sz) + 1
+        cyc = append cyc (get ribs idx)
+    end
+    cnt = 0
+    in_g = 0
+    cur_min = 1.0
+    cur_mass = 0.0
+    max_g_min = 0.0
+    min_mass = 9999.0
+    max_mass = -1.0
+    max_st = 0.0
+    in_ramp = 0
+    cur_ramp = 0
+    min_ramp = 9999
+
+    loop over range 1 sz
+        rv = get cyc it
+        prev_idx = it - 1
+        if prev_idx < 1
+            prev_idx = sz
+        end
+        pv = get cyc prev_idx
+        st = abs (rv - pv)
+        if st > max_st
+            max_st = st
+        end
+        if (rv > 0.15) and (rv < 0.85)
+            in_ramp = 1
+            cur_ramp = cur_ramp + 1
+        end
+        if not ((rv > 0.15) and (rv < 0.85))
+            if in_ramp is 1
+                if cur_ramp < min_ramp
+                    min_ramp = cur_ramp
+                end
+                in_ramp = 0
+                cur_ramp = 0
+            end
+        end
+        if rv < 0.5
+            if in_g is 0
+                in_g = 1
+                cnt = cnt + 1
+                cur_min = rv
+                cur_mass = 1.0 - rv
+            end
+            if (in_g is 1) and (it > 0)
+                if rv < cur_min
+                    cur_min = rv
+                end
+                cur_mass = cur_mass + (1.0 - rv)
+            end
+        end
+        if rv >= 0.5
+            if in_g is 1
+                if cur_min > max_g_min
+                    max_g_min = cur_min
+                end
+                if cur_mass < min_mass
+                    min_mass = cur_mass
+                end
+                if cur_mass > max_mass
+                    max_mass = cur_mass
+                end
+                in_g = 0
+            end
+        end
+    end
+    # Close trailing ramp if active at wrap.
+    if in_ramp is 1
+        if cur_ramp < min_ramp
+            min_ramp = cur_ramp
+        end
+    end
+    if min_ramp is 9999
+        min_ramp = 0
+    end
+    spread = 0.0
+    if max_mass >= min_mass
+        spread = max_mass - min_mass
+    end
+    -> GrooveCheck with count_val = cnt, max_min = max_g_min, mass_spread = spread, max_step = max_st, min_ramp_px = min_ramp
+end
+
+to cross_groove_v_spread returns number
+    vs = sequence 0.0, 0.015, 0.032, 0.06, 0.115, 0.145
+    hi = -1.0
+    lo = 2.0
+    loop over vs
+        rv = rubber_rib 0.0 it "tread"
+        if rv > hi
+            hi = rv
+        end
+        if rv < lo
+            lo = rv
+        end
+    end
+    -> hi - lo
+end
+
+test "cross groove depth matches circumferential groove depth"
+    given wear is dom.FinishWear
+    given seed is number >= 0 and <= 10
+    rib_xs = rubber_rib 0.0 0.0 "tread"
+    rib_gr = rubber_rib (0.5 / TREAD_GROOVES) 0.032 "tread"
+    expect (abs (rib_xs - rib_gr)) <= 0.01
+    xs = rubber_sample 0.0 0.0 "charcoal" "tread" wear seed
+    gr = rubber_sample (0.5 / TREAD_GROOVES) 0.032 "charcoal" "tread" wear seed
+    expect (abs (xs.height - gr.height)) <= 0.07
+    expect (abs (xs.color.r - gr.color.r)) <= 10
+    expect (abs (xs.roughness - gr.roughness)) <= 0.05
+end
+
+test "512-px tread bake ring keeps all cross grooves phase-consistent"
+    res = analyze_tread_ring 512
+    expect res.count_val is TREAD_GROOVES
+    expect res.max_min <= 0.12
+    expect res.mass_spread <= 0.10
+end
+
+test "512-px tread cross groove edges stay sharp without sub-pixel aliasing"
+    res = analyze_tread_ring 512
+    expect res.max_step >= 0.25
+    expect res.max_step <= 0.55
+    expect res.min_ramp_px >= 2
+end
+
+test "cross groove stays flat across the entire tread width"
+    expect cross_groove_v_spread <= 0.01
+end
+
+# --- TDD helpers for crisp waffle-diamond step_pad with raised 4-side border frame ---
+
+def PadStats
+    min_border_rib = number
+    min_inner_rib  = number
+    max_inner_rib  = number
+    flat_ratio     = number
+    max_step       = number
+    min_ramp_px    = number
+    max_sym_err    = number
+end
+
+to analyze_pad_surface returns PadStats
+    # 1. Raised 4-side border frame inside [0.01 .. border - 0.01].
+    min_b = 1.0
+    bu_lo = 0.01
+    bu_hi = PAD_BORDER_U - 0.01
+    bv_lo = 0.01
+    bv_hi = PAD_BORDER_V - 0.01
+    loop over range 0 15
+        t = (it + 0.5) / 16.0
+        r_l = rubber_rib (bu_lo + (bu_hi - bu_lo) * 0.5) t "step_pad"
+        r_r = rubber_rib (1.0 - (bu_lo + (bu_hi - bu_lo) * 0.5)) t "step_pad"
+        r_t = rubber_rib t (bv_lo + (bv_hi - bv_lo) * 0.5) "step_pad"
+        r_b = rubber_rib t (1.0 - (bv_lo + (bv_hi - bv_lo) * 0.5)) "step_pad"
+        m = min (min r_l r_r) (min r_t r_b)
+        if m < min_b
+            min_b = m
+        end
+    end
+
+    # 2. Inner field contrast & plateau/valley flatness (32x32 grid inside border + channel).
+    u0 = PAD_BORDER_U + 0.03
+    u1 = 1.0 - u0
+    v0 = PAD_BORDER_V + 0.04
+    v1 = 1.0 - v0
+    min_i = 1.0
+    max_i = 0.0
+    flat_cnt = 0.0
+    tot_cnt = 0.0
+    loop over range 0 31
+        uu = u0 + (u1 - u0) * (it / 31.0)
+        loop over range 0 31
+            vv = v0 + (v1 - v0) * (it / 31.0)
+            rv = rubber_rib uu vv "step_pad"
+            if rv < min_i
+                min_i = rv
+            end
+            if rv > max_i
+                max_i = rv
+            end
+            if (rv <= 0.18) or (rv >= 0.82)
+                flat_cnt = flat_cnt + 1.0
+            end
+            tot_cnt = tot_cnt + 1.0
+        end
+    end
+
+    # 3. Sharp, controlled edge width across horizontal inner row v = 0.50 at sz = 512.
+    sz = 512
+    row = sequence of number
+    loop over range 1 sz
+        uu = (it - 1) / sz
+        row = append row (rubber_rib uu 0.50 "step_pad")
+    end
+    max_st = 0.0
+    in_ramp = 0
+    cur_ramp = 0
+    min_ramp = 9999
+    i_lo = floor (u0 * sz)
+    i_hi = floor (u1 * sz)
+    loop over range i_lo i_hi
+        rv = get row it
+        pv = get row (it - 1)
+        st = abs (rv - pv)
+        if st > max_st
+            max_st = st
+        end
+        if (rv > 0.15) and (rv < 0.85)
+            in_ramp = 1
+            cur_ramp = cur_ramp + 1
+        end
+        if not ((rv > 0.15) and (rv < 0.85))
+            if in_ramp is 1
+                if cur_ramp < min_ramp
+                    min_ramp = cur_ramp
+                end
+                in_ramp = 0
+                cur_ramp = 0
+            end
+        end
+    end
+    if min_ramp is 9999
+        min_ramp = 0
+    end
+
+    # 4. 4-way mirror symmetry across full [0..1] pad (including border frame).
+    max_sym = 0.0
+    loop over range 0 10
+        uu = it / 10.0
+        loop over range 0 10
+            vv = it / 10.0
+            r0 = rubber_rib uu vv "step_pad"
+            rx = rubber_rib (1.0 - uu) vv "step_pad"
+            ry = rubber_rib uu (1.0 - vv) "step_pad"
+            er = max (abs (r0 - rx)) (abs (r0 - ry))
+            if er > max_sym
+                max_sym = er
+            end
+        end
+    end
+
+    -> PadStats with min_border_rib = min_b, min_inner_rib = min_i, max_inner_rib = max_i, flat_ratio = (flat_cnt / tot_cnt), max_step = max_st, min_ramp_px = min_ramp, max_sym_err = max_sym
+end
+
+test "step_pad has raised 4-side border frame proportional to 115x72 mm pad"
+    st = analyze_pad_surface
+    expect st.min_border_rib >= 0.90
+    expect (abs ((PAD_BORDER_V / PAD_BORDER_U) - (0.115 / 0.072))) <= 0.15
+end
+
+test "step_pad inner field has deep valleys, crisp flat diamond plateaus, and high PBR contrast"
+    given wear is dom.FinishWear
+    given seed is number >= 0 and <= 10
+    st = analyze_pad_surface
+    expect st.min_inner_rib <= 0.12
+    expect st.max_inner_rib >= 0.90
+    expect st.flat_ratio >= 0.60
+    # Center of a diamond plateau (u=0.5, v=0.5) vs valley at diagonal boundary.
+    hi = rubber_sample 0.50 0.50 "cobalt" "step_pad" wear seed
+    lo = rubber_sample (0.50 + 0.5 / PAD_DIAMONDS_U) 0.50 "cobalt" "step_pad" wear seed
+    expect (hi.height - lo.height) >= 0.65
+    expect (lo.roughness - hi.roughness) >= 0.12
+end
+
+test "step_pad 512-px inner row has sharp alias-free diamond flanks"
+    st = analyze_pad_surface
+    expect st.max_step >= 0.22
+    expect st.max_step <= 0.55
+    expect st.min_ramp_px >= 2
+end
+
+test "step_pad is 4-way mirror symmetric across full pad including border"
+    st = analyze_pad_surface
+    expect st.max_sym_err <= 0.01
+end
+
+def UnitUD = number >= 0.0 and <= 1.0
+def SeedD  = number >= 0.0 and <= 10.0
+
+def TreadSample
+    u    = UnitUD with 0.25
+    wear = dom.FinishWear with "played"
+    seed = SeedD with 1.0
+end
+
+def CapSample
+    u = UnitUD with 0.25
+    v = UnitUD with 0.25
+end
+
+to shoulder_height_span u wear seed returns number
+    hi = -1.0
+    lo = 2.0
+    dts = sequence 0.16, 0.175, 0.19, 0.205, 0.22
+    us = sequence u, (math:fract (u + 0.5 / 48.0))
+    loop over dts
+        dv = it
+        loop over us
+            s = rubber_sample it dv "charcoal" "tread" wear seed
+            if s.height > hi
+                hi = s.height
+            end
+            if s.height < lo
+                lo = s.height
+            end
+        end
+    end
+    -> hi - lo
+end
+
+to grip_cap_height_span u v returns number
+    hi = -1.0
+    lo = 2.0
+    dv_list = sequence 0.0, 0.0125, 0.025, 0.0375
+    loop over dv_list
+        s = rubber_sample u (math:fract (v + it)) "cobalt" "grip_cap" "fresh" 1.0
+        if s.height > hi
+            hi = s.height
+        end
+        if s.height < lo
+            lo = s.height
+        end
+    end
+    -> hi - lo
+end
+
+test "tire shoulder carries measurable lug relief while sidewall remains smooth"
+    given t is TreadSample
+    expect (shoulder_height_span t.u t.wear t.seed) >= 0.20
+    side_a = rubber_sample t.u 0.25 "charcoal" "tread" t.wear t.seed
+    side_b = rubber_sample (math:fract (t.u + 0.5 / 48.0)) 0.25 "charcoal" "tread" t.wear t.seed
+    expect (abs (side_a.height - side_b.height)) < 0.08
+end
+
+test "grip_cap rubber variant stays smooth across UV space"
+    given c is CapSample
+    expect (grip_cap_height_span c.u c.v) < 0.08
+end
+
+test "bake_rubber uploads all PBR textures"
+    testing:memfs
+    win = screen.Screen with width = 128, height = 128, title = "t", fps = 60
+    mat = bake_rubber win "TestTire" 32 "charcoal" "tread" "played" 2.0
+    expect mat.texture > 0
+    expect mat.normal_map > 0
+    expect mat.roughness_map > 0
+end
