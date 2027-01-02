@@ -64,6 +64,53 @@ type GLBReport struct {
 	Errors            []string          `json:"errors,omitempty"`
 }
 
+type glbNode struct {
+	Name        string     `json:"name"`
+	Mesh        *int       `json:"mesh"`
+	Children    []int      `json:"children"`
+	Translation [3]float64 `json:"translation"`
+	Rotation    [4]float64 `json:"rotation"`
+	Scale       []float64  `json:"scale"`
+	Matrix      []float64  `json:"matrix"`
+}
+
+type glbPrimitive struct {
+	Attributes map[string]int `json:"attributes"`
+	Indices    *int           `json:"indices"`
+	Material   *int           `json:"material"`
+	Mode       *int           `json:"mode"`
+}
+
+type glbMaterial struct {
+	Name        string   `json:"name"`
+	AlphaMode   string   `json:"alphaMode"`
+	AlphaCutoff *float64 `json:"alphaCutoff"`
+	DoubleSided bool     `json:"doubleSided"`
+	PBR         struct {
+		BaseColorFactor []float64 `json:"baseColorFactor"`
+		BaseColorTex    *struct {
+			Index      int `json:"index"`
+			Extensions struct {
+				Transform *struct {
+					Scale []float64 `json:"scale"`
+				} `json:"KHR_texture_transform"`
+			} `json:"extensions"`
+		} `json:"baseColorTexture"`
+		MetallicFactor  *float64 `json:"metallicFactor"`
+		RoughnessFactor *float64 `json:"roughnessFactor"`
+		MRTex           *struct {
+			Index int `json:"index"`
+		} `json:"metallicRoughnessTexture"`
+	} `json:"pbrMetallicRoughness"`
+	NormalTex *struct {
+		Index int `json:"index"`
+	} `json:"normalTexture"`
+	EmissiveTex *struct {
+		Index int `json:"index"`
+	} `json:"emissiveTexture"`
+	EmissiveFactor []float64 `json:"emissiveFactor"`
+}
+
 type glbDoc struct {
 	Asset struct {
 		Version string `json:"version"`
@@ -72,54 +119,13 @@ type glbDoc struct {
 	Scenes []struct {
 		Nodes []int `json:"nodes"`
 	} `json:"scenes"`
-	Nodes []struct {
-		Name        string     `json:"name"`
-		Mesh        *int       `json:"mesh"`
-		Children    []int      `json:"children"`
-		Translation [3]float64 `json:"translation"`
-		Rotation    [4]float64 `json:"rotation"`
-		Scale       []float64  `json:"scale"`
-		Matrix      []float64  `json:"matrix"`
-	} `json:"nodes"`
+	Nodes  []glbNode `json:"nodes"`
 	Meshes []struct {
-		Name       string `json:"name"`
-		Primitives []struct {
-			Attributes map[string]int `json:"attributes"`
-			Indices    *int           `json:"indices"`
-			Material   *int           `json:"material"`
-			Mode       *int           `json:"mode"`
-		} `json:"primitives"`
+		Name       string         `json:"name"`
+		Primitives []glbPrimitive `json:"primitives"`
 	} `json:"meshes"`
-	Materials []struct {
-		Name        string   `json:"name"`
-		AlphaMode   string   `json:"alphaMode"`
-		AlphaCutoff *float64 `json:"alphaCutoff"`
-		DoubleSided bool     `json:"doubleSided"`
-		PBR         struct {
-			BaseColorFactor []float64 `json:"baseColorFactor"`
-			BaseColorTex    *struct {
-				Index      int `json:"index"`
-				Extensions struct {
-					Transform *struct {
-						Scale []float64 `json:"scale"`
-					} `json:"KHR_texture_transform"`
-				} `json:"extensions"`
-			} `json:"baseColorTexture"`
-			MetallicFactor  *float64 `json:"metallicFactor"`
-			RoughnessFactor *float64 `json:"roughnessFactor"`
-			MRTex           *struct {
-				Index int `json:"index"`
-			} `json:"metallicRoughnessTexture"`
-		} `json:"pbrMetallicRoughness"`
-		NormalTex *struct {
-			Index int `json:"index"`
-		} `json:"normalTexture"`
-		EmissiveTex *struct {
-			Index int `json:"index"`
-		} `json:"emissiveTexture"`
-		EmissiveFactor []float64 `json:"emissiveFactor"`
-	} `json:"materials"`
-	Textures []struct {
+	Materials []glbMaterial `json:"materials"`
+	Textures  []struct {
 		Source *int `json:"source"`
 	} `json:"textures"`
 	Images []struct {
@@ -399,28 +405,14 @@ func glbNodeWorldMatrices(doc glbDoc) []mat4d {
 	return worlds
 }
 
-// InspectGLB validates a binary glTF 2.0 (.glb) file and reports triangle counts, bounding box,
-// normal-vs-winding mismatches, materials, and embedded texture dimensions.
-func InspectGLB(data []byte) (GLBReport, error) {
-	doc, bin, err := parseGLBChunks(data)
-	if err != nil {
-		return GLBReport{OK: false, Errors: []string{err.Error()}}, err
-	}
-	rep := GLBReport{
-		OK:        true,
-		Nodes:     len(doc.Nodes),
-		Meshes:    len(doc.Meshes),
-		Materials: len(doc.Materials),
-		Images:    len(doc.Images),
-		MinPos:    [3]float64{math.Inf(1), math.Inf(1), math.Inf(1)},
-		MaxPos:    [3]float64{math.Inf(-1), math.Inf(-1), math.Inf(-1)},
-	}
+func collectGLBMaterialsInfo(doc glbDoc) []GLBMaterialInfo {
+	out := make([]GLBMaterialInfo, 0, len(doc.Materials))
 	for _, m := range doc.Materials {
 		am := m.AlphaMode
 		if am == "" {
 			am = "OPAQUE"
 		}
-		rep.MaterialsInfo = append(rep.MaterialsInfo, GLBMaterialInfo{
+		out = append(out, GLBMaterialInfo{
 			Name:        m.Name,
 			AlphaMode:   am,
 			DoubleSided: m.DoubleSided,
@@ -429,6 +421,11 @@ func InspectGLB(data []byte) (GLBReport, error) {
 			HasNormTex:  m.NormalTex != nil,
 		})
 	}
+	return out
+}
+
+func collectGLBImagesInfo(doc glbDoc, bin []byte) []GLBImageInfo {
+	out := make([]GLBImageInfo, 0, len(doc.Images))
 	for i, img := range doc.Images {
 		info := GLBImageInfo{Index: i, Mime: img.MimeType}
 		if img.BufferView != nil && *img.BufferView >= 0 && *img.BufferView < len(doc.BufferViews) {
@@ -442,9 +439,148 @@ func InspectGLB(data []byte) (GLBReport, error) {
 				}
 			}
 		}
-		rep.ImagesInfo = append(rep.ImagesInfo, info)
+		out = append(out, info)
 	}
+	return out
+}
 
+func expandGLBBounds(rep *GLBReport, hasPos *bool, pos [][3]float32, wm mat4d) {
+	for _, p := range pos {
+		wp := mat4TransformPoint(wm, p)
+		if !*hasPos {
+			rep.MinPos = [3]float64{float64(wp[0]), float64(wp[1]), float64(wp[2])}
+			rep.MaxPos = rep.MinPos
+			*hasPos = true
+			continue
+		}
+		for k := range 3 {
+			rep.MinPos[k] = math.Min(rep.MinPos[k], float64(wp[k]))
+			rep.MaxPos[k] = math.Max(rep.MaxPos[k], float64(wp[k]))
+		}
+	}
+}
+
+func readGLBIndices(doc glbDoc, bin []byte, prim glbPrimitive, posLen int) ([]uint32, error) {
+	if prim.Indices != nil {
+		return readAccessorIndices(doc, bin, *prim.Indices)
+	}
+	indices := make([]uint32, posLen)
+	for k := range posLen {
+		indices[k] = uint32(k)
+	}
+	return indices, nil
+}
+
+func checkGLBPrimitiveNormals(issue *GLBMeshIssue, pos, nrm [][3]float32, indices []uint32) {
+	for _, nv := range nrm {
+		l := math.Sqrt(float64(nv[0]*nv[0] + nv[1]*nv[1] + nv[2]*nv[2]))
+		if math.IsNaN(l) || l < 1e-5 {
+			issue.ZeroLengthNormals++
+		}
+	}
+	for ti := 0; ti+2 < len(indices); ti += 3 {
+		ia, ib, ic := int(indices[ti]), int(indices[ti+1]), int(indices[ti+2])
+		if ia >= len(pos) || ib >= len(pos) || ic >= len(pos) || ia >= len(nrm) || ib >= len(nrm) || ic >= len(nrm) {
+			continue
+		}
+		pa, pb, pc := pos[ia], pos[ib], pos[ic]
+		e1 := Vec3{float64(pb[0] - pa[0]), float64(pb[1] - pa[1]), float64(pb[2] - pa[2])}
+		e2 := Vec3{float64(pc[0] - pa[0]), float64(pc[1] - pa[1]), float64(pc[2] - pa[2])}
+		fn := vecCross(e1, e2)
+		fl := math.Sqrt(vecDot(fn, fn))
+		if fl < 1e-10 {
+			continue
+		}
+		fn = Vec3{fn.X / fl, fn.Y / fl, fn.Z / fl}
+		for _, iv := range []int{ia, ib, ic} {
+			vn := Vec3{float64(nrm[iv][0]), float64(nrm[iv][1]), float64(nrm[iv][2])}
+			d := vecDot(fn, vn)
+			if d < issue.MinNormalDot {
+				issue.MinNormalDot = d
+			}
+			if d < -0.05 {
+				issue.BadNormalDots++
+			}
+		}
+	}
+}
+
+func inspectGLBPrimitive(rep *GLBReport, doc glbDoc, bin []byte, node glbNode, pi int, prim glbPrimitive, wm mat4d, hasPos *bool) {
+	if prim.Mode != nil && *prim.Mode != 4 {
+		return // skip non-triangle primitives
+	}
+	posAcc, ok := prim.Attributes["POSITION"]
+	if !ok {
+		rep.Errors = append(rep.Errors, fmt.Sprintf("node %q mesh %d prim %d missing POSITION", node.Name, *node.Mesh, pi))
+		rep.OK = false
+		return
+	}
+	pos, pErr := readAccessorVec3(doc, bin, posAcc)
+	if pErr != nil {
+		rep.Errors = append(rep.Errors, fmt.Sprintf("node %q: %v", node.Name, pErr))
+		rep.OK = false
+		return
+	}
+	expandGLBBounds(rep, hasPos, pos, wm)
+
+	nrmAcc, hasNormals := prim.Attributes["NORMAL"]
+	var nrm [][3]float32
+	if hasNormals {
+		var nErr error
+		nrm, nErr = readAccessorVec3(doc, bin, nrmAcc)
+		if nErr != nil {
+			rep.Errors = append(rep.Errors, fmt.Sprintf("node %q: %v", node.Name, nErr))
+			rep.OK = false
+			hasNormals = false
+		}
+	}
+	_, hasUVs := prim.Attributes["TEXCOORD_0"]
+
+	indices, iErr := readGLBIndices(doc, bin, prim, len(pos))
+	if iErr != nil {
+		rep.Errors = append(rep.Errors, fmt.Sprintf("node %q: %v", node.Name, iErr))
+		rep.OK = false
+		return
+	}
+	tris := len(indices) / 3
+	rep.Triangles += tris
+	issue := GLBMeshIssue{
+		Node:         node.Name,
+		Mesh:         *node.Mesh,
+		Primitive:    pi,
+		Triangles:    tris,
+		MinNormalDot: 1.0,
+		HasNormals:   hasNormals,
+		HasUVs:       hasUVs,
+	}
+	if hasNormals {
+		checkGLBPrimitiveNormals(&issue, pos, nrm, indices)
+	}
+	if issue.BadNormalDots > 0 || issue.ZeroLengthNormals > 0 || !hasNormals {
+		rep.BadNormalDots += issue.BadNormalDots
+		rep.ZeroLengthNormals += issue.ZeroLengthNormals
+		rep.MeshIssues = append(rep.MeshIssues, issue)
+	}
+}
+
+// InspectGLB validates a binary glTF 2.0 (.glb) file and reports triangle counts, bounding box,
+// normal-vs-winding mismatches, materials, and embedded texture dimensions.
+func InspectGLB(data []byte) (GLBReport, error) {
+	doc, bin, err := parseGLBChunks(data)
+	if err != nil {
+		return GLBReport{OK: false, Errors: []string{err.Error()}}, err
+	}
+	rep := GLBReport{
+		OK:            true,
+		Nodes:         len(doc.Nodes),
+		Meshes:        len(doc.Meshes),
+		Materials:     len(doc.Materials),
+		Images:        len(doc.Images),
+		MinPos:        [3]float64{math.Inf(1), math.Inf(1), math.Inf(1)},
+		MaxPos:        [3]float64{math.Inf(-1), math.Inf(-1), math.Inf(-1)},
+		MaterialsInfo: collectGLBMaterialsInfo(doc),
+		ImagesInfo:    collectGLBImagesInfo(doc, bin),
+	}
 	worlds := glbNodeWorldMatrices(doc)
 	hasPos := false
 	for ni, node := range doc.Nodes {
@@ -452,113 +588,8 @@ func InspectGLB(data []byte) (GLBReport, error) {
 			continue
 		}
 		mesh := doc.Meshes[*node.Mesh]
-		wm := worlds[ni]
 		for pi, prim := range mesh.Primitives {
-			if prim.Mode != nil && *prim.Mode != 4 {
-				continue // skip non-triangle primitives
-			}
-			posAcc, ok := prim.Attributes["POSITION"]
-			if !ok {
-				rep.Errors = append(rep.Errors, fmt.Sprintf("node %q mesh %d prim %d missing POSITION", node.Name, *node.Mesh, pi))
-				rep.OK = false
-				continue
-			}
-			pos, pErr := readAccessorVec3(doc, bin, posAcc)
-			if pErr != nil {
-				rep.Errors = append(rep.Errors, fmt.Sprintf("node %q: %v", node.Name, pErr))
-				rep.OK = false
-				continue
-			}
-			for _, p := range pos {
-				wp := mat4TransformPoint(wm, p)
-				if !hasPos {
-					rep.MinPos = [3]float64{float64(wp[0]), float64(wp[1]), float64(wp[2])}
-					rep.MaxPos = rep.MinPos
-					hasPos = true
-				} else {
-					for k := range 3 {
-						rep.MinPos[k] = math.Min(rep.MinPos[k], float64(wp[k]))
-						rep.MaxPos[k] = math.Max(rep.MaxPos[k], float64(wp[k]))
-					}
-				}
-			}
-			nrmAcc, hasNormals := prim.Attributes["NORMAL"]
-			var nrm [][3]float32
-			if hasNormals {
-				var nErr error
-				nrm, nErr = readAccessorVec3(doc, bin, nrmAcc)
-				if nErr != nil {
-					rep.Errors = append(rep.Errors, fmt.Sprintf("node %q: %v", node.Name, nErr))
-					rep.OK = false
-					hasNormals = false
-				}
-			}
-			_, hasUVs := prim.Attributes["TEXCOORD_0"]
-
-			var indices []uint32
-			if prim.Indices != nil {
-				var iErr error
-				indices, iErr = readAccessorIndices(doc, bin, *prim.Indices)
-				if iErr != nil {
-					rep.Errors = append(rep.Errors, fmt.Sprintf("node %q: %v", node.Name, iErr))
-					rep.OK = false
-					continue
-				}
-			} else {
-				indices = make([]uint32, len(pos))
-				for k := range pos {
-					indices[k] = uint32(k)
-				}
-			}
-			tris := len(indices) / 3
-			rep.Triangles += tris
-			issue := GLBMeshIssue{
-				Node:         node.Name,
-				Mesh:         *node.Mesh,
-				Primitive:    pi,
-				Triangles:    tris,
-				MinNormalDot: 1.0,
-				HasNormals:   hasNormals,
-				HasUVs:       hasUVs,
-			}
-			if hasNormals {
-				for _, nv := range nrm {
-					l := math.Sqrt(float64(nv[0]*nv[0] + nv[1]*nv[1] + nv[2]*nv[2]))
-					if math.IsNaN(l) || l < 1e-5 {
-						issue.ZeroLengthNormals++
-					}
-				}
-				for ti := 0; ti+2 < len(indices); ti += 3 {
-					ia, ib, ic := int(indices[ti]), int(indices[ti+1]), int(indices[ti+2])
-					if ia >= len(pos) || ib >= len(pos) || ic >= len(pos) || ia >= len(nrm) || ib >= len(nrm) || ic >= len(nrm) {
-						continue
-					}
-					pa, pb, pc := pos[ia], pos[ib], pos[ic]
-					e1 := Vec3{float64(pb[0] - pa[0]), float64(pb[1] - pa[1]), float64(pb[2] - pa[2])}
-					e2 := Vec3{float64(pc[0] - pa[0]), float64(pc[1] - pa[1]), float64(pc[2] - pa[2])}
-					fn := vecCross(e1, e2)
-					fl := math.Sqrt(vecDot(fn, fn))
-					if fl < 1e-10 {
-						continue
-					}
-					fn = Vec3{fn.X / fl, fn.Y / fl, fn.Z / fl}
-					for _, iv := range []int{ia, ib, ic} {
-						vn := Vec3{float64(nrm[iv][0]), float64(nrm[iv][1]), float64(nrm[iv][2])}
-						d := vecDot(fn, vn)
-						if d < issue.MinNormalDot {
-							issue.MinNormalDot = d
-						}
-						if d < -0.05 {
-							issue.BadNormalDots++
-						}
-					}
-				}
-			}
-			if issue.BadNormalDots > 0 || issue.ZeroLengthNormals > 0 || !hasNormals {
-				rep.BadNormalDots += issue.BadNormalDots
-				rep.ZeroLengthNormals += issue.ZeroLengthNormals
-				rep.MeshIssues = append(rep.MeshIssues, issue)
-			}
+			inspectGLBPrimitive(&rep, doc, bin, node, pi, prim, worlds[ni], &hasPos)
 		}
 	}
 	if !hasPos {
@@ -638,6 +669,182 @@ func linearToSRGBByte(v float64) byte {
 	return colorByte(1.055*math.Pow(v, 1.0/2.4) - 0.055)
 }
 
+type glbTexLoader struct {
+	doc          glbDoc
+	bin          []byte
+	textures     map[uint32]PreviewTexture
+	texCache     map[int]uint32
+	mrRoughCache map[int]uint32
+	mrMetalCache map[int]uint32
+	nextHandle   uint32
+}
+
+func newGLBTexLoader(doc glbDoc, bin []byte) *glbTexLoader {
+	return &glbTexLoader{
+		doc:          doc,
+		bin:          bin,
+		textures:     make(map[uint32]PreviewTexture),
+		texCache:     make(map[int]uint32),
+		mrRoughCache: make(map[int]uint32),
+		mrMetalCache: make(map[int]uint32),
+		nextHandle:   1,
+	}
+}
+
+func (l *glbTexLoader) upload(pt PreviewTexture) uint32 {
+	h := l.nextHandle
+	l.nextHandle++
+	l.textures[h] = pt
+	return h
+}
+
+func (l *glbTexLoader) getTex(idx int) uint32 {
+	if h, ok := l.texCache[idx]; ok {
+		return h
+	}
+	pt, ok := decodeGLBTextureRGBA(l.doc, l.bin, idx)
+	if !ok {
+		return 0
+	}
+	h := l.upload(pt)
+	l.texCache[idx] = h
+	return h
+}
+
+func (l *glbTexLoader) getMR(idx int) (uint32, uint32) {
+	if rh, ok := l.mrRoughCache[idx]; ok {
+		return rh, l.mrMetalCache[idx]
+	}
+	pt, ok := decodeGLBTextureRGBA(l.doc, l.bin, idx)
+	if !ok {
+		return 0, 0
+	}
+	rPt, mPt := splitGLBMetallicRoughness(pt)
+	rh, mh := l.upload(rPt), l.upload(mPt)
+	l.mrRoughCache[idx] = rh
+	l.mrMetalCache[idx] = mh
+	return rh, mh
+}
+
+func decodeGLBMaterial(gm glbMaterial, loader *glbTexLoader) Material3D {
+	var dblSided uint8
+	if gm.DoubleSided {
+		dblSided = 1
+	}
+	m := Material3D{
+		Color:       RGBA{255, 255, 255, 255},
+		Roughness:   1.0,
+		Metalness:   1.0,
+		Opacity:     1.0,
+		DoubleSided: dblSided,
+	}
+	if len(gm.PBR.BaseColorFactor) >= 3 {
+		m.Color.R = linearToSRGBByte(gm.PBR.BaseColorFactor[0])
+		m.Color.G = linearToSRGBByte(gm.PBR.BaseColorFactor[1])
+		m.Color.B = linearToSRGBByte(gm.PBR.BaseColorFactor[2])
+		if len(gm.PBR.BaseColorFactor) >= 4 {
+			m.Opacity = gm.PBR.BaseColorFactor[3]
+		}
+	}
+	if gm.PBR.RoughnessFactor != nil {
+		m.Roughness = *gm.PBR.RoughnessFactor
+	} else if gm.PBR.MRTex == nil {
+		m.Roughness = 0.7
+	}
+	if gm.PBR.MetallicFactor != nil {
+		m.Metalness = *gm.PBR.MetallicFactor
+	} else if gm.PBR.MRTex == nil {
+		m.Metalness = 0.0
+	}
+	switch strings.ToUpper(gm.AlphaMode) {
+	case "OPAQUE":
+		m.AlphaMode = 1
+	case "MASK":
+		m.AlphaMode = 2
+	case "BLEND":
+		m.AlphaMode = 3
+	}
+	applyGLBMaterialTextures(&m, gm, loader)
+	return m
+}
+
+func applyGLBMaterialTextures(m *Material3D, gm glbMaterial, loader *glbTexLoader) {
+	if gm.PBR.BaseColorTex != nil {
+		m.Texture = loader.getTex(gm.PBR.BaseColorTex.Index)
+		if t := gm.PBR.BaseColorTex.Extensions.Transform; t != nil && len(t.Scale) >= 2 {
+			m.UVScale = Vec2{X: t.Scale[0], Y: t.Scale[1]}
+		}
+	}
+	if gm.PBR.MRTex != nil {
+		m.RoughnessMap, m.MetalnessMap = loader.getMR(gm.PBR.MRTex.Index)
+	}
+	if gm.NormalTex != nil {
+		m.NormalMap = loader.getTex(gm.NormalTex.Index)
+	}
+	if gm.EmissiveTex != nil {
+		m.EmissiveMap = loader.getTex(gm.EmissiveTex.Index)
+	}
+	if len(gm.EmissiveFactor) >= 3 {
+		ef := math.Max(gm.EmissiveFactor[0], math.Max(gm.EmissiveFactor[1], gm.EmissiveFactor[2]))
+		if ef > 0 {
+			m.Glow = ef
+			m.Emissive = RGBA{
+				R: linearToSRGBByte(gm.EmissiveFactor[0] / ef),
+				G: linearToSRGBByte(gm.EmissiveFactor[1] / ef),
+				B: linearToSRGBByte(gm.EmissiveFactor[2] / ef),
+				A: 255,
+			}
+		}
+	}
+}
+
+func buildGLBMeshData(doc glbDoc, bin []byte, prim glbPrimitive, wm mat4d) (*MeshData3D, bool, error) {
+	if prim.Mode != nil && *prim.Mode != 4 {
+		return nil, false, nil
+	}
+	posAcc, ok := prim.Attributes["POSITION"]
+	if !ok {
+		return nil, false, nil
+	}
+	pos, err := readAccessorVec3(doc, bin, posAcc)
+	if err != nil {
+		return nil, false, err
+	}
+	var nrm [][3]float32
+	if nAcc, hasN := prim.Attributes["NORMAL"]; hasN {
+		nrm, _ = readAccessorVec3(doc, bin, nAcc)
+	}
+	var uv [][2]float32
+	if uAcc, hasU := prim.Attributes["TEXCOORD_0"]; hasU {
+		uv, _ = readAccessorVec2(doc, bin, uAcc)
+	}
+	indices, err := readGLBIndices(doc, bin, prim, len(pos))
+	if err != nil {
+		return nil, false, err
+	}
+	md := &MeshData3D{
+		Positions: make([]float32, len(pos)*3),
+		Normals:   make([]float32, len(pos)*3),
+		UVs:       make([]float32, len(pos)*2),
+		Indices:   indices,
+	}
+	for i, p := range pos {
+		wp := mat4TransformPoint(wm, p)
+		md.Positions[i*3], md.Positions[i*3+1], md.Positions[i*3+2] = wp[0], wp[1], wp[2]
+		if i < len(nrm) {
+			wn := mat4TransformNormal(wm, nrm[i])
+			md.Normals[i*3], md.Normals[i*3+1], md.Normals[i*3+2] = wn[0], wn[1], wn[2]
+		} else {
+			md.Normals[i*3+1] = 1
+		}
+		if i < len(uv) {
+			md.UVs[i*2], md.UVs[i*2+1] = uv[i][0], uv[i][1]
+		}
+	}
+	md.MinPos, md.MaxPos = computeMeshBounds3D(md.Positions)
+	return md, true, nil
+}
+
 // LoadGLBToWorld3D decodes a binary glTF 2.0 (.glb) file into a renderable desktop.World3D
 // and texture map so `ease preview file.glb` renders the exact exported artifact.
 func LoadGLBToWorld3D(data []byte) (*World3D, map[uint32]PreviewTexture, error) {
@@ -645,113 +852,11 @@ func LoadGLBToWorld3D(data []byte) (*World3D, map[uint32]PreviewTexture, error) 
 	if err != nil {
 		return nil, nil, err
 	}
-	textures := make(map[uint32]PreviewTexture)
-	texCache := make(map[int]uint32)
-	mrRoughCache := make(map[int]uint32)
-	mrMetalCache := make(map[int]uint32)
-	nextHandle := uint32(1)
-	upload := func(pt PreviewTexture) uint32 {
-		h := nextHandle
-		nextHandle++
-		textures[h] = pt
-		return h
-	}
-	getTex := func(idx int) uint32 {
-		if h, ok := texCache[idx]; ok {
-			return h
-		}
-		pt, ok := decodeGLBTextureRGBA(doc, bin, idx)
-		if !ok {
-			return 0
-		}
-		h := upload(pt)
-		texCache[idx] = h
-		return h
-	}
-	getMR := func(idx int) (uint32, uint32) {
-		if rh, ok := mrRoughCache[idx]; ok {
-			return rh, mrMetalCache[idx]
-		}
-		pt, ok := decodeGLBTextureRGBA(doc, bin, idx)
-		if !ok {
-			return 0, 0
-		}
-		rPt, mPt := splitGLBMetallicRoughness(pt)
-		rh, mh := upload(rPt), upload(mPt)
-		mrRoughCache[idx] = rh
-		mrMetalCache[idx] = mh
-		return rh, mh
-	}
-
+	loader := newGLBTexLoader(doc, bin)
 	mats := make([]Material3D, len(doc.Materials))
 	for i, gm := range doc.Materials {
-		var dblSided uint8
-		if gm.DoubleSided {
-			dblSided = 1
-		}
-		m := Material3D{
-			Color:       RGBA{255, 255, 255, 255},
-			Roughness:   1.0,
-			Metalness:   1.0,
-			Opacity:     1.0,
-			DoubleSided: dblSided,
-		}
-		if len(gm.PBR.BaseColorFactor) >= 3 {
-			m.Color.R = linearToSRGBByte(gm.PBR.BaseColorFactor[0])
-			m.Color.G = linearToSRGBByte(gm.PBR.BaseColorFactor[1])
-			m.Color.B = linearToSRGBByte(gm.PBR.BaseColorFactor[2])
-			if len(gm.PBR.BaseColorFactor) >= 4 {
-				m.Opacity = gm.PBR.BaseColorFactor[3]
-			}
-		}
-		if gm.PBR.RoughnessFactor != nil {
-			m.Roughness = *gm.PBR.RoughnessFactor
-		} else if gm.PBR.MRTex == nil {
-			m.Roughness = 0.7
-		}
-		if gm.PBR.MetallicFactor != nil {
-			m.Metalness = *gm.PBR.MetallicFactor
-		} else if gm.PBR.MRTex == nil {
-			m.Metalness = 0.0
-		}
-		switch strings.ToUpper(gm.AlphaMode) {
-		case "OPAQUE":
-			m.AlphaMode = 1
-		case "MASK":
-			m.AlphaMode = 2
-		case "BLEND":
-			m.AlphaMode = 3
-		}
-		if gm.PBR.BaseColorTex != nil {
-			m.Texture = getTex(gm.PBR.BaseColorTex.Index)
-			if t := gm.PBR.BaseColorTex.Extensions.Transform; t != nil && len(t.Scale) >= 2 {
-				m.UVScale = Vec2{X: t.Scale[0], Y: t.Scale[1]}
-			}
-		}
-		if gm.PBR.MRTex != nil {
-			m.RoughnessMap, m.MetalnessMap = getMR(gm.PBR.MRTex.Index)
-		}
-		if gm.NormalTex != nil {
-			m.NormalMap = getTex(gm.NormalTex.Index)
-		}
-		if gm.EmissiveTex != nil {
-			m.EmissiveMap = getTex(gm.EmissiveTex.Index)
-		}
-		if len(gm.EmissiveFactor) >= 3 {
-			ef := math.Max(gm.EmissiveFactor[0], math.Max(gm.EmissiveFactor[1], gm.EmissiveFactor[2]))
-			if ef > 0 {
-				m.Glow = ef
-				m.Emissive = RGBA{
-					R: linearToSRGBByte(gm.EmissiveFactor[0] / ef),
-					G: linearToSRGBByte(gm.EmissiveFactor[1] / ef),
-					B: linearToSRGBByte(gm.EmissiveFactor[2] / ef),
-					A: 255,
-				}
-			}
-		}
-		mats[i] = m
+		mats[i] = decodeGLBMaterial(gm, loader)
 	}
-
 	worlds := glbNodeWorldMatrices(doc)
 	world := &World3D{
 		Env: Environment3D{
@@ -768,65 +873,19 @@ func LoadGLBToWorld3D(data []byte) (*World3D, map[uint32]PreviewTexture, error) 
 			Shadows:   1,
 		},
 	}
-
 	for ni, node := range doc.Nodes {
 		if node.Mesh == nil || *node.Mesh < 0 || *node.Mesh >= len(doc.Meshes) {
 			continue
 		}
 		mesh := doc.Meshes[*node.Mesh]
-		wm := worlds[ni]
 		for pi, prim := range mesh.Primitives {
-			if prim.Mode != nil && *prim.Mode != 4 {
-				continue
-			}
-			posAcc, ok := prim.Attributes["POSITION"]
-			if !ok {
-				continue
-			}
-			pos, err := readAccessorVec3(doc, bin, posAcc)
+			md, ok, err := buildGLBMeshData(doc, bin, prim, worlds[ni])
 			if err != nil {
 				return nil, nil, err
 			}
-			var nrm [][3]float32
-			if nAcc, hasN := prim.Attributes["NORMAL"]; hasN {
-				nrm, _ = readAccessorVec3(doc, bin, nAcc)
+			if !ok {
+				continue
 			}
-			var uv [][2]float32
-			if uAcc, hasU := prim.Attributes["TEXCOORD_0"]; hasU {
-				uv, _ = readAccessorVec2(doc, bin, uAcc)
-			}
-			var indices []uint32
-			if prim.Indices != nil {
-				indices, err = readAccessorIndices(doc, bin, *prim.Indices)
-				if err != nil {
-					return nil, nil, err
-				}
-			} else {
-				indices = make([]uint32, len(pos))
-				for k := range pos {
-					indices[k] = uint32(k)
-				}
-			}
-			md := &MeshData3D{
-				Positions: make([]float32, len(pos)*3),
-				Normals:   make([]float32, len(pos)*3),
-				UVs:       make([]float32, len(pos)*2),
-				Indices:   indices,
-			}
-			for i, p := range pos {
-				wp := mat4TransformPoint(wm, p)
-				md.Positions[i*3], md.Positions[i*3+1], md.Positions[i*3+2] = wp[0], wp[1], wp[2]
-				if i < len(nrm) {
-					wn := mat4TransformNormal(wm, nrm[i])
-					md.Normals[i*3], md.Normals[i*3+1], md.Normals[i*3+2] = wn[0], wn[1], wn[2]
-				} else {
-					md.Normals[i*3+1] = 1
-				}
-				if i < len(uv) {
-					md.UVs[i*2], md.UVs[i*2+1] = uv[i][0], uv[i][1]
-				}
-			}
-			md.MinPos, md.MaxPos = computeMeshBounds3D(md.Positions)
 			mat := Material3D{Color: RGBA{220, 220, 220, 255}, Roughness: 0.7, Opacity: 1.0}
 			if prim.Material != nil && *prim.Material >= 0 && *prim.Material < len(mats) {
 				mat = mats[*prim.Material]
@@ -842,5 +901,5 @@ func LoadGLBToWorld3D(data []byte) (*World3D, map[uint32]PreviewTexture, error) 
 	if len(world.Props) == 0 {
 		return nil, nil, errors.New("glb contains no renderable triangle meshes")
 	}
-	return world, textures, nil
+	return world, loader.textures, nil
 }
