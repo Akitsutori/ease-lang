@@ -1,0 +1,135 @@
+# Modular elliptical helical wire bindings (`upper` and `lower` collars) + real twisted pigtail ties.
+# Uses `screen:sweep` along exact elliptical helix paths derived from `dom:band_coil_rx/rz` so zero
+# wire turns sink into the twig bundle and zero gaps float outside it.
+
+import math
+import screen
+import "../domain.ease" as dom
+
+def CoilStepsPerTurn = 18
+def WireSegs         = 6
+
+# Total vertical height occupied by one tightly wound wire band.
+to band_height d band returns number
+    turns = dom:band_turns d band
+    -> turns * d.wire_r * 2.02
+end
+
+# Continuous elliptical helix path wrapping a binding band tightly around the broom whisk.
+to coil_helix_path d band returns sequence of screen.Point3D
+    turns = dom:band_turns d band
+    by = dom:band_y d band
+    bh = band_height d band
+    y0 = by - bh * 0.5
+    rx = dom:band_coil_rx d band
+    rz = dom:band_coil_rz d band
+    total_steps = max 8 (floor (turns * CoilStepsPerTurn))
+    pts = sequence of screen.Point3D
+    loop over range 0 total_steps
+        t = it / total_steps
+        ang = t * turns * math.tau
+        y = y0 + t * bh
+        c = dom:bundle_center_at d y
+        # Slight inward tension swell on middle turns so wire visually cinches the twigs.
+        cinch = 1.0 - 0.018 * (math:sin (t * math.pi))
+        px = c.x + (math:cos ang) * rx * cinch
+        pz = c.z + (math:sin ang) * rz * cinch
+        pts = append pts (dom:p3 px y pz)
+    end
+    -> pts
+end
+
+to uniform_radii total r returns sequence of number
+    out = sequence of number
+    loop over range 1 total
+        out = append out r
+    end
+    -> out
+end
+
+# Intertwined 2-strand twisted pigtail wire tie emerging flush from the final coil exit point.
+to build_pigtail_props d band wire_mat returns sequence of screen.Prop3D
+    coil = coil_helix_path d band
+    anchor = last coil
+    # Anchor sits at angle 0 (+X side of ellipse); twist gently outward-right and downward.
+    twist_len = 0.026
+    r_tw = d.wire_r * 0.85
+    steps = 10
+    p_a = sequence of screen.Point3D
+    p_b = sequence of screen.Point3D
+    loop over range 0 steps
+        t = it / steps
+        a = t * math.tau * 2.2
+        # Tuck flush along the outward slope of the bundle flank instead of jutting straight down.
+        slope_x = 0.004
+        if band is "lower"
+            slope_x = 0.006
+        end
+        bx = anchor.x + t * slope_x
+        by = anchor.y - t * twist_len
+        bz = anchor.z + t * 0.005
+        ox = (math:cos a) * r_tw * (1.0 - t * 0.30)
+        oz = (math:sin a) * r_tw * (1.0 - t * 0.30)
+        p_a = append p_a (dom:p3 (bx + ox) by (bz + oz))
+        p_b = append p_b (dom:p3 (bx - ox) by (bz - oz))
+    end
+    rad_a = uniform_radii (size p_a) (d.wire_r * 0.82)
+    rad_b = uniform_radii (size p_b) (d.wire_r * 0.82)
+    ma = screen:sweep p_a rad_a WireSegs
+    mb = screen:sweep p_b rad_b WireSegs
+    pa = screen.Prop3D with name = "wire_twist_{band}_a", mesh = ma, material = wire_mat
+    pb = screen.Prop3D with name = "wire_twist_{band}_b", mesh = mb, material = wire_mat
+    -> sequence pa, pb
+end
+
+to build_band_props d band wire_mat returns sequence of screen.Prop3D
+    pts = coil_helix_path d band
+    rs = uniform_radii (size pts) d.wire_r
+    mesh = screen:sweep pts rs WireSegs
+    coil = screen.Prop3D with name = "wire_coil_{band}", mesh = mesh, material = wire_mat
+    out = sequence coil
+    twists = build_pigtail_props d band wire_mat
+    loop over twists
+        out = append out it
+    end
+    -> out
+end
+
+to build_binding spec wire_mat returns screen.Group3D
+    d = spec.dims
+    ps = sequence of screen.Prop3D
+    up = build_band_props d "upper" wire_mat
+    lo = build_band_props d "lower" wire_mat
+    loop over up
+        ps = append ps it
+    end
+    loop over lo
+        ps = append ps it
+    end
+    -> screen.Group3D with name = "binding", props = ps
+end
+
+test "helical wire bands wrap strictly outside twigs and pigtails attach flush"
+    given band is dom.BindingBand
+    sp = dom:spec_for "courtyard"
+    d = sp.dims
+    pts = coil_helix_path d band
+    by = dom:band_y d band
+    bh = band_height d band
+    p0 = first pts
+    pn = last pts
+    expect (abs (p0.y - (by - bh * 0.5))) <= 0.0005
+    expect (abs (pn.y - (by + bh * 0.5))) <= 0.0005
+    expect pn.x > (dom:bundle_rx_at d by) + d.twig_r_root
+    m = screen.Material3D with name = "BindingWire"
+    tw = build_pigtail_props d band m
+    expect (size tw) is 2
+end
+
+test "binding group emits upper and lower coils plus twisted pigtails"
+    sp = dom:spec_for "courtyard"
+    m = screen.Material3D with name = "BindingWire"
+    g = build_binding sp m
+    expect g.name is "binding"
+    expect (size g.props) is 6
+end

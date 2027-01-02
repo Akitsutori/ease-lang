@@ -1,0 +1,223 @@
+# Modular curved birch twig generator with optional Y-forked side shoot (Reisigbesen hallmark).
+# Every twig is constrained mathematically to pass strictly inside both upper and lower wire binding coils
+# and flare organically below the lower band according to its TwigTier and deterministic seed.
+
+import math
+import screen
+import "../domain.ease" as dom
+
+def TwigSegs = 6
+
+# Deterministic pseudo-random value in [-1, 1] from integer index and seed.
+to hash_signed idx seed phase returns number
+    -> math:sin (idx * 12.9898 + seed * 4.173 + phase * 3.11)
+end
+
+# Radial scale multiplier relative to the bundle envelope for each layered TwigTier.
+to tier_envelope_scale tier returns number
+    if tier is "inner"
+        -> 0.90
+    end
+    if tier is "mid"
+        -> 1.00
+    end
+    -> 1.07
+end
+
+# Bottom tip height for a twig given tier, index, angle, and asymmetric sweeping wear.
+to twig_tip_y spec tier idx ang returns number
+    wear = dom:twig_wear_factor spec ang
+    h_var = (hash_signed idx spec.seed 1.3) * 0.016 + (math:cos (idx * 5.7 + spec.seed)) * 0.009
+    base_lift = 0.014
+    if tier is "inner"
+        base_lift = 0.036
+    end
+    if tier is "mid"
+        base_lift = 0.020
+    end
+    # Ensure a grounded cluster of unworn outer hero twigs sits right at y = 0.000.
+    raw_y = max 0.0 (base_lift + h_var + wear * 0.056)
+    if (tier is "outer") and ((idx is 10) or (idx is 11))
+        -> 0.0
+    end
+    -> raw_y
+end
+
+# Bottom radial flare multiplier for a twig outside the lower wire collar.
+to twig_bot_flare spec tier idx ang returns number
+    wear = dom:twig_wear_factor spec ang
+    j = (hash_signed idx spec.seed 2.9) * 0.09
+    t_scale = 0.84
+    if tier is "mid"
+        t_scale = 1.02
+    end
+    if tier is "outer"
+        t_scale = 1.18
+    end
+    -> t_scale + j + wear * 0.14
+end
+
+# Root height inside the crowned shoulder above the upper wire band.
+to twig_top_y d tier idx returns number
+    j = (math:sin (idx * 3.7)) * 0.008
+    if tier is "inner"
+        -> d.bundle_top_y - 0.020 + j * 0.5
+    end
+    if tier is "mid"
+        -> d.bundle_top_y - 0.012 + j * 0.7
+    end
+    -> d.bundle_top_y - 0.006 + j
+end
+
+# Evaluates a smooth 3D birch-twig spine from shoulder -> upper band -> lower band -> splayed tip.
+# Control points inside the upper/lower bands derive directly from `dom:bundle_rx_at` / `dom:bundle_rz_at`.
+to twig_path spec tier idx ang returns sequence of screen.Point3D
+    d = spec.dims
+    ca = math:cos ang
+    sa = math:sin ang
+    env_sc = tier_envelope_scale tier
+    r_pad = d.twig_r_root * 0.55
+
+    y_top = twig_top_y d tier idx
+    y_up  = d.upper_band_y
+    y_lo  = d.lower_band_y
+    y_tip = twig_tip_y spec tier idx ang
+    y_mid = (y_lo + y_tip) * 0.48
+
+    # Inside the upper and lower bands: hug envelope tightly so twigs sit cleanly INSIDE the wire coils.
+    c_top = dom:bundle_center_at d y_top
+    r_top_x = (dom:bundle_rx_at d y_top) * (min 1.0 env_sc) + r_pad * 0.4
+    r_top_z = (dom:bundle_rz_at d y_top) * (min 1.0 env_sc) + r_pad * 0.4
+    p_top = dom:p3 (c_top.x + ca * r_top_x) y_top (c_top.z + sa * r_top_z)
+
+    c_up = dom:bundle_center_at d y_up
+    r_up_x = (dom:bundle_rx_at d y_up) * (min 1.02 env_sc) + r_pad * 0.45
+    r_up_z = (dom:bundle_rz_at d y_up) * (min 1.02 env_sc) + r_pad * 0.45
+    p_up = dom:p3 (c_up.x + ca * r_up_x) y_up (c_up.z + sa * r_up_z)
+
+    c_lo = dom:bundle_center_at d y_lo
+    r_lo_x = (dom:bundle_rx_at d y_lo) * (min 1.02 env_sc) + r_pad * 0.45
+    r_lo_z = (dom:bundle_rz_at d y_lo) * (min 1.02 env_sc) + r_pad * 0.45
+    p_lo = dom:p3 (c_lo.x + ca * r_lo_x) y_lo (c_lo.z + sa * r_lo_z)
+
+    # Below the lower band: organic outward bow + subtle tangential sway.
+    flare = twig_bot_flare spec tier idx ang
+    sway = (hash_signed idx spec.seed 5.2) * 0.024
+    tx = 0.0 - sa
+    tz = ca
+    bow = 0.016 + (0.5 + 0.5 * (hash_signed idx spec.seed 7.1)) * 0.018
+    mid_rx = (dom:bundle_rx_at d y_mid) * (0.98 + (flare - 0.98) * 0.58) + bow
+    mid_rz = (dom:bundle_rz_at d y_mid) * (0.98 + (flare - 0.98) * 0.58) + bow * 0.7
+    p_mid = dom:p3 (c_lo.x + ca * mid_rx + tx * sway * 0.45) y_mid (c_lo.z + sa * mid_rz + tz * sway * 0.45)
+
+    bot_rx = (dom:bundle_rx_at d y_tip) * flare + 0.008
+    bot_rz = (dom:bundle_rz_at d y_tip) * flare + 0.005
+    p_tip = dom:p3 (c_lo.x + ca * bot_rx + tx * sway) y_tip (c_lo.z + sa * bot_rz + tz * sway)
+
+    # Join a clean upper segment with a smooth lower cubic Bezier curve.
+    lo_curve = screen:bezier3d p_lo (v3_lerp_approx p_lo p_mid 0.5) p_mid p_tip 4
+    pts = sequence p_top, p_up
+    loop over lo_curve
+        pts = append pts it
+    end
+    -> pts
+end
+
+to v3_lerp_approx a b t returns screen.Point3D
+    -> dom:p3 (math:lerp a.x b.x t) (math:lerp a.y b.y t) (math:lerp a.z b.z t)
+end
+
+to twig_radii d path_len scale_f returns sequence of number
+    r0 = d.twig_r_root * scale_f
+    r1 = d.twig_r_tip * scale_f
+    rs = sequence of number
+    n = max 2 (floor path_len)
+    loop over range 1 n
+        t = (it - 1) / (n - 1)
+        # Taper smoothly from sturdy bound butt down to fine sweeping birch tip.
+        r = math:lerp r0 r1 (math:pow t 0.85)
+        rs = append rs r
+    end
+    -> rs
+end
+
+# Optional Y-forked side shoot branching off an outer hero twig below the lower binding band.
+to build_fork_shoot spec idx ang main_pts twig_mat returns sequence of screen.Prop3D
+    out = sequence of screen.Prop3D
+    n = size main_pts
+    if n < 5
+        -> out
+    end
+    p_root = get main_pts 4
+    p_end = get main_pts n
+    side_sg = 1.0
+    if (hash_signed idx spec.seed 9.4) < 0.0
+        side_sg = -1.0
+    end
+    ca = math:cos ang
+    sa = math:sin ang
+    tx = 0.0 - sa
+    tz = ca
+    # Shoot branches gently outward and slightly tangentially, staying cleanly above y = 0.015.
+    shoot_y_mid = math:lerp p_root.y (max 0.045 (p_end.y + 0.035)) 0.5
+    shoot_y_tip = max 0.025 (p_end.y + 0.040 + (0.5 + 0.5 * (hash_signed idx spec.seed 11.2)) * 0.075)
+    p_m = dom:p3 (p_root.x + ca * 0.020 + tx * side_sg * 0.014) shoot_y_mid (p_root.z + sa * 0.014 + tz * side_sg * 0.012)
+    p_t = dom:p3 (p_root.x + ca * 0.040 + tx * side_sg * 0.030) shoot_y_tip (p_root.z + sa * 0.026 + tz * side_sg * 0.024)
+    fp = screen:bezier3d p_root p_m (v3_lerp_approx p_m p_t 0.6) p_t 3
+    fr = twig_radii spec.dims (size fp) 0.56
+    fmesh = screen:sweep fp fr 5
+    out = append out (screen.Prop3D with name = "twig_fork_{idx}", mesh = fmesh, material = twig_mat)
+    -> out
+end
+
+# Builds one full birch twig prop (plus optional forked side shoot for selected outer hero twigs).
+to build_twig_props spec tier idx ang scale_f with_fork twig_mat returns sequence of screen.Prop3D
+    pts = twig_path spec tier idx ang
+    rs = twig_radii spec.dims (size pts) scale_f
+    mesh = screen:sweep pts rs TwigSegs
+    main_p = screen.Prop3D with name = "twig_{tier}_{idx}", mesh = mesh, material = twig_mat
+    out = sequence main_p
+    if with_fork is 1
+        forks = build_fork_shoot spec idx ang pts twig_mat
+        loop over forks
+            out = append out it
+        end
+    end
+    -> out
+end
+
+test "twigs stay inside wire coils at upper and lower bands and obey wear asymmetry"
+    given tier is dom.TwigTier
+    sp = dom:spec_for "courtyard"
+    d = sp.dims
+    pts = twig_path sp tier 4 0.35
+    p_up = get pts 2
+    p_lo = get pts 3
+    expect (abs p_up.x) <= (dom:band_coil_rx d "upper")
+    expect (abs p_lo.x) <= (dom:band_coil_rx d "lower")
+    expect (abs p_up.z) <= (dom:band_coil_rz d "upper")
+    expect (abs p_lo.z) <= (dom:band_coil_rz d "lower")
+    expect (last pts).y >= 0.0
+end
+
+test "twig wear lifts worn side tips higher than grounded unworn hero twigs"
+    sp = dom:spec_for "courtyard"
+    y_worn = twig_tip_y sp "outer" 1 0.0
+    y_grounded = twig_tip_y sp "outer" 10 math.pi
+    expect y_grounded is 0.0
+    expect y_worn > y_grounded
+end
+
+test "distinct seeds produce varied twig paths and forks emit extra prop"
+    sp1 = dom:spec_for "courtyard"
+    sp2 = sp1 with seed = 9.7
+    p1 = last (twig_path sp1 "outer" 3 1.2)
+    p2 = last (twig_path sp2 "outer" 3 1.2)
+    diff = (abs (p1.x - p2.x)) + (abs (p1.z - p2.z))
+    expect diff > 0.002
+    m = screen.Material3D with name = "TwigBark"
+    no_f = build_twig_props sp1 "outer" 3 1.2 1.0 0 m
+    has_f = build_twig_props sp1 "outer" 3 1.2 1.0 1 m
+    expect (size no_f) is 1
+    expect (size has_f) is 2
+end

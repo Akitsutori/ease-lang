@@ -1,0 +1,70 @@
+# Modular birch/hazel broom handle derived strictly from `dom:handle_pos` and `dom:handle_radius_at`.
+# Single continuous `screen:sweep` with wedged lower base buried inside the wire collar and smooth domed top.
+
+import math
+import screen
+import "../domain.ease" as dom
+
+def HandleSteps = 22
+def HandleSegs  = 14
+
+to handle_ts steps returns sequence of number
+    n = max 4 (floor steps)
+    ts = sequence of number
+    loop over range 0 (n - 1)
+        ts = append ts ((it / n) * 0.985)
+    end
+    # Tight hemispherical dowel cap rings so the top reads blunt and rounded, never pointy.
+    ts = append ts 0.986
+    ts = append ts 0.991
+    ts = append ts 0.996
+    ts = append ts 1.000
+    -> ts
+end
+
+to handle_path d steps returns sequence of screen.Point3D
+    ts = handle_ts steps
+    pts = sequence of screen.Point3D
+    loop over ts
+        pts = append pts (dom:handle_pos d it)
+    end
+    -> pts
+end
+
+to handle_radii d steps returns sequence of number
+    ts = handle_ts steps
+    rs = sequence of number
+    loop over ts
+        rs = append rs (dom:handle_radius_at d it)
+    end
+    -> rs
+end
+
+to build_handle spec handle_mat returns screen.Group3D
+    d = spec.dims
+    pts = handle_path d HandleSteps
+    rs = handle_radii d HandleSteps
+    mesh = screen:sweep pts rs HandleSegs
+    pole = screen.Prop3D with name = "handle_pole", mesh = mesh, material = handle_mat
+    -> screen.Group3D with name = "handle", props = (sequence pole)
+end
+
+test "handle embeds coaxially inside bundle, rises to total_height, and closes its top dome"
+    sp = dom:spec_for "courtyard"
+    d = sp.dims
+    pts = handle_path d HandleSteps
+    rs = handle_radii d HandleSteps
+    p0 = first pts
+    p1 = get pts 2
+    p_end = last pts
+    expect p0.y <= d.upper_band_y - 0.10
+    expect (abs p0.x) <= 0.0001
+    expect (abs p1.x) <= 0.0001
+    expect (abs (p_end.y - d.total_height)) <= 0.001
+    expect (last rs) < 0.005
+    expect (first rs) < (get rs 8)
+    m = screen.Material3D with name = "HandleWood"
+    grp = build_handle sp m
+    expect grp.name is "handle"
+    expect (size grp.props) is 1
+end

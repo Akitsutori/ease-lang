@@ -1,0 +1,239 @@
+# Domain model for a courtyard birch-twig broom (Reisigbesen).
+# Right-handed coordinates (+X right, +Y up, +Z toward viewer); ground plane is y = 0.
+# Single source of truth for the handle spline, elliptical bundle envelope, wire bands, and wear.
+
+import math
+import screen
+
+# --- Constrained physical domains ---
+
+def Meters     = number > 0 and <= 2.5
+def NonNegM    = number >= 0 and <= 2.5
+def OffsetM    = number >= -0.5 and <= 0.5
+def AngleRad   = number >= -6.3 and <= 6.3
+def Unit01     = number >= 0.0 and <= 1.0
+def InteriorT  = number >= 0.1 and <= 0.9
+def ByteLevel  = number >= 0 and <= 255
+def TexSize    = number >= 16 and <= 1024
+def BandTurns  = number >= 2 and <= 10
+def TwigTotal  = number >= 12 and <= 80
+def SeedVal    = number >= 0.0 and <= 100.0
+
+# --- Typed domain unions ---
+
+def BroomVariant = "courtyard" | "weathered"
+def TwigTier     = "inner" | "mid" | "outer"
+def BindingBand  = "upper" | "lower"
+def WearSide     = "left" | "right"
+def WoodZone     = "raw" | "grip" | "wedged"
+
+def Swatch
+    r = ByteLevel with 90
+    g = ByteLevel with 70
+    b = ByteLevel with 54
+end
+
+# --- Complete physical geometry specification (all values pure literals) ---
+
+def BroomDimensions
+    total_height  = Meters with 1.50
+    handle_base_y = Meters with 0.405
+    handle_r_base = Meters with 0.0175
+    handle_r_top  = Meters with 0.0145
+    bundle_top_y  = Meters with 0.585
+    core_bot_y    = Meters with 0.145
+    upper_band_y  = Meters with 0.520
+    lower_band_y  = Meters with 0.392
+    upper_turns   = BandTurns with 5
+    lower_turns   = BandTurns with 4
+    wire_r        = Meters with 0.0022
+    bundle_x_gain = Meters with 1.24
+    bundle_z_gain = Meters with 0.72
+    twig_r_root   = Meters with 0.0036
+    twig_r_tip    = Meters with 0.0011
+    core_segs     = 28
+    spray_cards   = 22
+    spray_attach_v = Unit01 with 0.92
+end
+
+def BroomSpec
+    variant  = BroomVariant with "courtyard"
+    wear     = Unit01 with 0.65
+    seed     = SeedVal with 1.7
+    wear_dir = WearSide with "right"
+    dims     = BroomDimensions
+end
+
+# --- Shared geometry helpers ---
+
+to p2 x y returns screen.Point2D
+    -> screen.Point2D with x = x, y = y
+end
+
+to p3 x y z returns screen.Point3D
+    -> screen.Point3D with x = x, y = y, z = z
+end
+
+to wear_sign side returns number
+    if side is "left"
+        -> -1.0
+    end
+    -> 1.0
+end
+
+# Smooth single-source-of-truth handle centerline for t in [0, 1].
+# t = 0 is the wedged base buried inside the bundle between the two wire bands (y = 0.405);
+# t = 1 is the top rounded dome of the handle (y = total_height).
+# Exits the upper collar nearly coaxially so there is no kink at the wire waist.
+to handle_pos d t returns screen.Point3D
+    u = math:clamp t 0.0 1.0
+    y = d.handle_base_y + u * (d.total_height - d.handle_base_y)
+    # Ramp curve smoothly above the collar (u > 0.12) so the embedded base sits straight inside the bundle.
+    free = math:smoothstep 0.08 0.38 u
+    cx = free * ((math:sin (u * math.pi * 1.12)) * 0.014 - (math:sin (u * math.pi * 2.15)) * 0.004)
+    cz = free * ((math:sin (u * math.pi * 1.35 + 0.35)) * 0.007)
+    -> p3 cx y cz
+end
+
+# Handle parameter t corresponding to world height y (clamped to [0, 1]).
+to handle_t_at_y d y returns number
+    span = max 0.001 (d.total_height - d.handle_base_y)
+    -> math:clamp ((y - d.handle_base_y) / span) 0.0 1.0
+end
+
+# Handle radius along t in [0, 1]: gently tapered pole with wedged base and rounded dome tip.
+to handle_radius_at d t returns number
+    u = math:clamp t 0.0 1.0
+    # Linear taper from thicker grip bottom to slightly slimmer top end.
+    r = math:lerp d.handle_r_base d.handle_r_top u
+    # Subtle natural swell along hand-worn shaft.
+    r = r + 0.0008 * (math:sin (u * math.pi * 2.6 + 0.4))
+    # Subtle taper only inside the embedded wedge (u < 0.08) so it drives firmly into the twigs.
+    if u < 0.08
+        r = r * (0.76 + 0.24 * (u / 0.08))
+    end
+    # Blunt rounded hemisphere dowel cap across the very top (u > 0.986 ~ 1.5 cm, never a pencil point).
+    if u > 0.986
+        k = (u - 0.986) / 0.014
+        r = max 0.0012 (r * (math:sqrt (max 0.0 (1.0 - k * k * 0.94))))
+    end
+    -> r
+end
+
+# Elliptical bundle core base radius (before X/Z aspect multipliers) at height y.
+# Pinched smoothly at the upper collar (y ~ 0.520), gently waisted near the lower collar (y ~ 0.392),
+# flaring naturally toward the sweeping tips (y = 0.00..0.14).
+to bundle_base_r_at d y returns number
+    t_top = math:clamp ((d.bundle_top_y - y) / d.bundle_top_y) 0.0 1.0
+    # Smooth concave flare from tight waist (~0.025 m) down to broad whisk (~0.095 m at y = 0).
+    flare = 0.025 + 0.072 * (math:pow t_top 1.18)
+    # Slight shoulder bulge above the upper collar so bundled twig butts crown neatly around the handle.
+    if y > d.upper_band_y
+        sh = math:clamp ((y - d.upper_band_y) / (max 0.001 (d.bundle_top_y - d.upper_band_y))) 0.0 1.0
+        flare = 0.0255 + 0.0085 * (math:sin (sh * math.pi * 0.85))
+    end
+    # Slight cinched compression directly underneath the upper and lower binding bands.
+    u_pinch = math:exp (0.0 - ((y - d.upper_band_y) * (y - d.upper_band_y)) / 0.0008)
+    l_pinch = math:exp (0.0 - ((y - d.lower_band_y) * (y - d.lower_band_y)) / 0.0012)
+    flare = flare - u_pinch * 0.0038 - l_pinch * 0.0032
+    -> max 0.018 flare
+end
+
+to bundle_rx_at d y returns number
+    -> (bundle_base_r_at d y) * d.bundle_x_gain
+end
+
+to bundle_rz_at d y returns number
+    -> (bundle_base_r_at d y) * d.bundle_z_gain
+end
+
+# Bundle centerline stays aligned with the embedded handle axis throughout the collared zone.
+to bundle_center_at d y returns screen.Point3D
+    hp = handle_pos d (handle_t_at_y d y)
+    -> p3 hp.x y hp.z
+end
+
+to band_y d band returns number
+    if band is "upper"
+        -> d.upper_band_y
+    end
+    -> d.lower_band_y
+end
+
+to band_turns d band returns number
+    if band is "upper"
+        -> d.upper_turns
+    end
+    -> d.lower_turns
+end
+
+# Outer wire coil centerline X/Z radii: wraps strictly outside the outer twigs + wire radius.
+# Guarantees twigs pass inside the wire collar with zero floating gaps and zero sunken coils.
+to band_coil_rx d band returns number
+    by = band_y d band
+    -> (bundle_rx_at d by) + d.twig_r_root * 1.45 + d.wire_r * 0.95
+end
+
+to band_coil_rz d band returns number
+    by = band_y d band
+    -> (bundle_rz_at d by) + d.twig_r_root * 1.45 + d.wire_r * 0.95
+end
+
+# Asymmetric sweeping-wear factor in [0, 1] around the whisk angle (cos-aligned to wear_dir).
+to twig_wear_factor spec ang returns number
+    sg = wear_sign spec.wear_dir
+    bias = (math:cos ang) * sg
+    -> (math:clamp ((bias + 0.30) / 1.30) 0.0 1.0) * spec.wear
+end
+
+# Spec preset factory.
+to spec_for variant returns BroomSpec
+    if variant is "weathered"
+        wd = BroomDimensions with total_height = 1.48, bundle_top_y = 0.580, upper_band_y = 0.515, lower_band_y = 0.386, upper_turns = 6, lower_turns = 5
+        -> BroomSpec with variant = "weathered", wear = 0.85, seed = 4.3, wear_dir = "right", dims = wd
+    end
+    -> BroomSpec
+end
+
+# --- Property-based domain tests ---
+
+test "handle_pos is coaxial inside bundle and strictly monotonic in Y"
+    given t is InteriorT
+    sp = spec_for "courtyard"
+    d = sp.dims
+    p0 = handle_pos d 0.0
+    p1 = handle_pos d 0.08
+    pt_lo = handle_pos d (t - 0.05)
+    pt_hi = handle_pos d (t + 0.05)
+    # Embedded lower handle stays dead-straight inside the bundle collar.
+    expect (abs p0.x) <= 0.0001
+    expect (abs p0.z) <= 0.0001
+    expect (abs p1.x) <= 0.0001
+    expect (abs p1.z) <= 0.0001
+    # Handle base sits deep below upper binding band, between lower and upper bands or right at lower.
+    expect d.handle_base_y < d.upper_band_y - 0.08
+    # Strictly rising along +Y.
+    expect pt_hi.y > pt_lo.y
+end
+
+test "bundle envelope flares toward ground and wire coils sit strictly outside bundle core"
+    given band is BindingBand
+    sp = spec_for "courtyard"
+    d = sp.dims
+    by = band_y d band
+    expect (bundle_rx_at d 0.05) > (bundle_rx_at d d.lower_band_y)
+    expect (bundle_rx_at d d.lower_band_y) > (bundle_rx_at d d.upper_band_y)
+    expect (band_coil_rx d band) > (bundle_rx_at d by) + d.twig_r_root
+    expect (band_coil_rz d band) > (bundle_rz_at d by) + d.twig_r_root
+end
+
+test "handle top dome closes smoothly and base tapers cleanly"
+    sp = spec_for "courtyard"
+    d = sp.dims
+    r_bot = handle_radius_at d 0.0
+    r_mid = handle_radius_at d 0.5
+    r_top = handle_radius_at d 1.0
+    expect r_bot < r_mid
+    expect r_top < 0.005
+    expect r_top > 0.0
+end

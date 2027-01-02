@@ -1,0 +1,109 @@
+# Procedural PBR material for the birch/hazel broom handle.
+# Features sawtooth annual rings, longitudinal fibers, drying cracks, hand-rubbed grip patina,
+# subtle knots, and collar-insertion darkening at v -> 0.
+
+import math
+import pbr
+import screen
+import testing
+import "../domain.ease" as dom
+
+def WoodU = number >= 0.0 and <= 1.0
+def WoodV = number >= 0.0 and <= 1.0
+def WoodSeed = number >= 0.0 and <= 20.0
+
+def WoodProbe
+    u    = WoodU with 0.35
+    v    = WoodV with 0.55
+    seed = WoodSeed with 1.7
+end
+
+# Smooth hand-rubbed patina factor along shaft v in [0, 1] (v ~ 0.42..0.82).
+to grip_patina v returns number
+    lo = math:smoothstep 0.38 0.50 v
+    hi = 1.0 - (math:smoothstep 0.74 0.88 v)
+    -> lo * hi
+end
+
+# Darkening where the handle enters the dirty twig collar at the base (v < 0.16).
+to collar_stain v returns number
+    -> 1.0 - (math:smoothstep 0.06 0.20 v)
+end
+
+to wood_sample u v seed wear returns screen.PBRSample
+    s = seed
+    warp = (math:fbm (u * 3.0 + s) (v * 3.0 + s * 1.7) 3 3 3) * 0.42
+    # Subtle localized wood knot on the upper shaft.
+    du = u - 0.36
+    dv = (v - 0.68) * 2.4
+    kd = math:sqrt (du * du + dv * dv)
+    knot = 1.0 - (math:smoothstep 0.015 0.065 kd)
+    ring_phase = math:fract (u * 5.0 + warp * 2.8 + v * 1.0 + knot * 1.8)
+    latewood = math:clamp ((ring_phase - 0.70) * 3.4) 0.0 1.0
+    fibers = math:fbm (u * 26.0 + warp * 1.6 + s * 0.5) (v * 4.0 + s * 0.9) 4 26 4
+    micro = math:fbm (u * 28.0 + 3.1 + s) (v * 28.0 + 7.3 + s) 3 28 28
+    crack_n = math:fbm (u * 24.0 + 4.1 + s * 0.7) (v * 3.0 + 1.3 + s * 0.3) 3 24 3
+    crack = math:clamp ((crack_n - 0.68) * 9.0) 0.0 1.0
+
+    gf = grip_patina v
+    cf = collar_stain v
+    fiber_tone = math:clamp ((1.0 - latewood) * 0.58 + fibers * 0.42) 0.0 1.0
+    mul = 0.72 + fiber_tone * 0.46 + (micro - 0.5) * 0.14
+    # Rich aged hazel/birch raw #7B6754 -> hand-rubbed grip #524235 -> dirty collar #3A2F27.
+    r = (math:lerp 123.0 82.0 (gf * (0.65 + wear * 0.35))) * mul
+    g = (math:lerp 103.0 66.0 (gf * (0.65 + wear * 0.35))) * mul
+    b = (math:lerp 84.0 53.0 (gf * (0.65 + wear * 0.35))) * mul
+    r = math:lerp r 58.0 (cf * 0.58)
+    g = math:lerp g 47.0 (cf * 0.58)
+    b = math:lerp b 39.0 (cf * 0.58)
+    # Dark knot heart & subtle hairline drying checks (no harsh vertical stripe).
+    r = math:lerp r 52.0 (knot * 0.50)
+    g = math:lerp g 39.0 (knot * 0.50)
+    b = math:lerp b 29.0 (knot * 0.50)
+    r = math:lerp r 46.0 (crack * 0.35)
+    g = math:lerp g 37.0 (crack * 0.35)
+    b = math:lerp b 30.0 (crack * 0.35)
+
+    h = math:saturate (fiber_tone * 0.62 + micro * 0.28 + knot * 0.10 - crack * 0.22)
+    # Hand-rubbed grip is slightly satin-polished (0.66..0.78) vs matte weathered raw wood (0.86..0.96).
+    rough_raw = math:lerp 0.86 0.96 (1.0 - fiber_tone)
+    rough_grip = math:lerp 0.64 0.78 (1.0 - micro)
+    rough = math:saturate (math:lerp rough_raw rough_grip (gf * 0.85))
+    -> screen.PBRSample with color = (pbr:rgb r g b), height = h, roughness = rough, metalness = 0.0
+end
+
+to bake_handle_wood win name sz seed wear returns screen.Material3D
+    samples = swarm over (grid sz sz of screen.PBRSample) -> wood_sample ((it.x - 1) / sz) ((it.y - 1) / sz) seed wear
+    base = screen:bakePbr win name samples 6.5
+    -> screen.Material3D with name = name, color = "#ffffff", texture = base.texture, roughness_map = base.roughness_map, metalness_map = base.metalness_map, normal_map = base.normal_map
+end
+
+test "grip patina lowers roughness and darkens handle compared to raw shaft"
+    s_raw = wood_sample 0.20 0.89 1.7 0.65
+    s_grip = wood_sample 0.20 0.60 1.7 0.65
+    s_alt = wood_sample 0.20 0.60 7.9 0.65
+    expect s_grip.roughness < s_raw.roughness
+    expect s_grip.color.r < s_raw.color.r
+    expect s_raw.color.r > s_raw.color.b
+    expect (abs (s_grip.color.r - s_alt.color.r)) + (abs (s_grip.color.g - s_alt.color.g)) > 0
+end
+
+test "wood_sample stays calibrated and non-metallic across UVs"
+    given wp is WoodProbe
+    sm = wood_sample wp.u wp.v wp.seed 0.65
+    expect sm.metalness is 0.0
+    expect sm.roughness >= 0.60
+    expect sm.roughness <= 0.99
+    expect sm.color.r >= sm.color.b
+end
+
+test "bake_handle_wood returns full PBR texture handles"
+    testing:memfs
+    win = screen.Screen with width = 128, height = 128, title = "t", fps = 60
+    m = bake_handle_wood win "HandleWood" 32 1.7 0.65
+    expect m.name is "HandleWood"
+    expect m.texture > 0
+    expect m.roughness_map > 0
+    expect m.metalness_map > 0
+    expect m.normal_map > 0
+end

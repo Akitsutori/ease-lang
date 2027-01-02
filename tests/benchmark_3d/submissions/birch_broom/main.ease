@@ -1,0 +1,89 @@
+# Modular Courtyard Birch-Twig Broom (Reisigbesen) — Hero Scene Composition.
+# Applies the 3-tier domain-driven, PBR-calibrated, TDD-verified methodology from `kids_tricycle` and `monstera`.
+
+import math
+import screen
+import system
+import testing
+import text
+
+import "./domain.ease" as dom
+import "./materials/birch_wood.ease" as wood_mat_mod
+import "./materials/birch_twig.ease" as twig_mat_mod
+import "./materials/binding_wire.ease" as wire_mat_mod
+import "./parts/handle.ease" as handle_mod
+import "./parts/bundle.ease" as bundle_mod
+import "./parts/binding.ease" as binding_mod
+
+def BroomMaterials
+    handle_mat = screen.Material3D
+    bark_mat   = screen.Material3D
+    core_mat   = screen.Material3D
+    spray_mat  = screen.Material3D
+    wire_mat   = screen.Material3D
+end
+
+to bake_materials win spec sz returns BroomMaterials
+    handle_sz = min 512 sz
+    sub_sz    = max 32 (floor (sz / 2))
+    h_mat = wood_mat_mod:bake_handle_wood win "HandleWood" handle_sz spec.seed spec.wear
+    t_mat = twig_mat_mod:bake_twig_bark win "TwigBark" sz (spec.seed + 1.1)
+    c_mat = twig_mat_mod:bake_twig_core win "TwigCore" sub_sz (spec.seed + 2.3)
+    s_mat = twig_mat_mod:bake_twig_spray win "TwigSpray" sz (spec.seed + 3.7)
+    w_mat = wire_mat_mod:bake_binding_wire win "BindingWire" sub_sz (spec.seed + 5.1) 0.32
+    -> BroomMaterials with handle_mat = h_mat, bark_mat = t_mat, core_mat = c_mat, spray_mat = s_mat, wire_mat = w_mat
+end
+
+to build_broom name spec mats returns screen.Group3D
+    h_grp = handle_mod:build_handle spec mats.handle_mat
+    b_grp = bundle_mod:build_bundle spec mats.core_mat mats.bark_mat mats.spray_mat
+    w_grp = binding_mod:build_binding spec mats.wire_mat
+    -> screen.Group3D with name = name, groups = (sequence h_grp, b_grp, w_grp)
+end
+
+to build_broom_world win tex_sz returns screen.World3D
+    sp = dom:spec_for "courtyard"
+    mats = bake_materials win sp tex_sz
+    root = build_broom "birch_broom" sp mats
+    cam = screen.Camera3D with position = (dom:p3 0.25 0.72 2.25), yaw = 0.11, pitch = -0.02, fov = 38
+    env = screen.Environment3D with sky = "#bcc8d6", horizon = "#dfe4ea", ambient = 0.46, fog = 0.0, bloom = 0.06, exposure = 1.04
+    sun = screen.Sun3D with direction = (dom:p3 -0.48 -0.78 -0.42), color = "#fff6e8", intensity = 1.85
+    -> screen.World3D with camera = cam, sun = sun, environment = env, groups = (sequence root)
+end
+
+to main
+    win = screen.Screen with width = 1024, height = 768, title = "Birch Broom (Modular Ease 3D)", fps = 60
+    world = build_broom_world win 512
+    n = screen:exportGlb world "tests/benchmark_3d/submissions/birch_broom/birch_broom.glb"
+    say "exported birch_broom.glb ({n} bytes)"
+end
+
+main
+
+test "modular birch broom exports valid glTF 2.0 with PBR maps and alpha-cutout twig sprays"
+    testing:memfs
+    win = screen.Screen with width = 320, height = 240, title = "test", fps = 60
+    world = build_broom_world win 32
+    n = screen:exportGlb world "birch_broom.glb"
+    expect n > 10000
+    raw = system:load "birch_broom.glb" as bytes
+    expect (get raw 1) is 103
+    expect (get raw 2) is 108
+    expect (get raw 3) is 84
+    expect (get raw 4) is 70
+    expect (get raw 5) is 2
+    txt = text:recover raw "utf-8" "?"
+    expect contains txt "HandleWood"
+    expect contains txt "TwigBark"
+    expect contains txt "TwigCore"
+    expect contains txt "TwigSpray"
+    expect contains txt "BindingWire"
+    expect contains txt "\"alphaMode\":\"MASK\""
+    expect contains txt "\"doubleSided\":true"
+    expect contains txt "metallicRoughnessTexture"
+    expect contains txt "normalTexture"
+    expect contains txt "birch_broom"
+    expect contains txt "handle"
+    expect contains txt "bundle"
+    expect contains txt "binding"
+end

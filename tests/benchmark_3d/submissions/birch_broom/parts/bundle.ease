@@ -1,0 +1,176 @@
+# Modular birch-twig bundle assembly:
+#   1. Fluted organic elliptical core (`screen:loft`) tucked tightly around the handle & inside wire bands.
+#   2. 3-tier layered curved birch twigs (inner fill / mid structural / outer hero + Y-fork shoots).
+#   3. Curved, draped double-sided alpha-cutout twig-spray sheets (`screen:surface`, never flat boxes!).
+
+import math
+import screen
+import "../domain.ease" as dom
+import "./twig.ease" as twig
+
+# Generates one fluted elliptical horizontal Ring2D centered at `(cx, cz)`.
+# Uses `(sin a, cos a)` so rings are CCW viewed from +Y (matching `BuildLoftMeshData`).
+to fluted_ellipse_ring rx rz flute_amp flutes segs phase cx cz returns screen.Ring2D
+    pts = sequence of screen.Point2D
+    loop over range 0 (segs - 1)
+        a = (it / segs) * math.tau
+        wave = 1.0 + flute_amp * (math:sin (a * flutes + phase))
+        px = cx + (math:sin a) * rx * wave
+        pz = cz + (math:cos a) * rz * wave
+        pts = append pts (dom:p2 px pz)
+    end
+    -> screen.Ring2D with points = pts
+end
+
+# Fluted organic inner fibrous core running from `core_bot_y` up to `bundle_top_y`.
+to build_core_prop spec core_mat returns screen.Prop3D
+    d = spec.dims
+    segs = d.core_segs
+    flutes = 20
+    # 9 vertical stations capturing bottom whisk flare, cinched lower/upper bands, and crowned butt shoulder.
+    fracs = sequence 0.0, 0.14, 0.34, 0.56, 0.65, 0.78, 0.85, 0.94, 1.0
+    rings = sequence of screen.Ring2D
+    heights = sequence of number
+    loop over fracs
+        f = it
+        y = math:lerp d.core_bot_y d.bundle_top_y f
+        c = dom:bundle_center_at d y
+        # Slightly smaller than `bundle_rx_at` so outer twigs sit visibly proud; softly taper bottom into sprays.
+        taper = 0.92
+        if f > 0.92
+            taper = 0.78
+        end
+        if f < 0.16
+            taper = 0.74
+        end
+        if f is 0.0
+            taper = 0.52
+        end
+        rx = (dom:bundle_rx_at d y) * taper
+        rz = (dom:bundle_rz_at d y) * taper
+        amp = 0.055 - f * 0.025
+        phase = f * 1.4
+        rings = append rings (fluted_ellipse_ring rx rz amp flutes segs phase c.x c.z)
+        heights = append heights y
+    end
+    mesh = screen:loft rings heights
+    -> screen.Prop3D with name = "core_bundle", mesh = mesh, material = core_mat
+end
+
+# Evaluates one draped, curved 3D point on an alpha-cutout twig-spray sheet (`u` in [0..1] across arc, `v` in [0..1] tip->collar).
+# Follows the exact elliptical cross-section from upper binding collar down to the splayed whisk bottom.
+to spray_sheet_pt spec ang half_arc tip_y top_y flare_bias u v returns screen.Point3D
+    d = spec.dims
+    # Smooth fan taper: narrower arc around the cinched upper collar, wider sweeping arc near bottom tips.
+    arc_scale = math:lerp 1.0 0.48 (math:smoothstep 0.25 0.95 v)
+    theta = ang + (u - 0.5) * 2.0 * half_arc * arc_scale
+    y = math:lerp tip_y top_y v
+    c = dom:bundle_center_at d y
+    # Keep spray sheet tucked cleanly inside the wire bands at the collar and flaring gently below.
+    lower_t = 1.0 - (math:smoothstep 0.0 d.lower_band_y y)
+    r_gain = 0.98 + lower_t * flare_bias
+    rx = (dom:bundle_rx_at d y) * r_gain + 0.0012
+    rz = (dom:bundle_rz_at d y) * r_gain + 0.0012
+    # Gentle outward convex pillow along sheet center so overlapping cards catch soft volume shading.
+    cup = (1.0 - (abs (u - 0.5) * 2.0)) * 0.0045 * lower_t
+    px = c.x + (math:cos theta) * (rx + cup)
+    pz = c.z + (math:sin theta) * (rz + cup * 0.7)
+    -> dom:p3 px y pz
+end
+
+to build_spray_sheet_mesh spec ang half_arc tip_y top_y flare_bias returns screen.Mesh3D
+    pts = swarm over (grid 7 9 of screen.Point3D) -> spray_sheet_pt spec ang half_arc tip_y top_y flare_bias ((it.x - 1) / 6) ((it.y - 1) / 8)
+    m = screen:surface pts
+    -> screen.Mesh3D with kind = "surface", holes = m.holes
+end
+
+to build_bundle spec core_mat twig_mat spray_mat returns screen.Group3D
+    d = spec.dims
+    ps = sequence of screen.Prop3D
+
+    # 1. Fluted organic inner core.
+    ps = append ps (build_core_prop spec core_mat)
+
+    # 2. Tier A: 12 inner structural twigs (deep body fill).
+    inner_n = 12
+    loop over range 1 inner_n
+        idx = it
+        ang = ((idx - 1) / inner_n) * math.tau + 0.13
+        ts = twig:build_twig_props spec "inner" idx ang 0.92 0 twig_mat
+        loop over ts
+            ps = append ps it
+        end
+    end
+
+    # 3. Tier B: 16 mid-layer bowed twigs.
+    mid_n = 16
+    loop over range 1 mid_n
+        idx = it
+        ang = ((idx - 1) / mid_n) * math.tau + 0.21 + (math:sin (idx * 6.1)) * 0.05
+        sc = 0.94 + (math:cos (idx * 3.7)) * 0.08
+        ts = twig:build_twig_props spec "mid" idx ang sc 0 twig_mat
+        loop over ts
+            ps = append ps it
+        end
+    end
+
+    # 4. Tier C: 20 outer hero twigs (with natural Y-forked side shoots on every second twig!).
+    outer_n = 20
+    loop over range 1 outer_n
+        idx = it
+        ang = ((idx - 1) / outer_n) * math.tau + (math:sin (idx * 7.31)) * 0.055
+        sc = 1.00 + (math:sin (idx * 4.9)) * 0.11
+        with_fork = 0
+        if ((idx - (floor (idx / 2)) * 2) is 1)
+            with_fork = 1
+        end
+        ts = twig:build_twig_props spec "outer" idx ang sc with_fork twig_mat
+        loop over ts
+            ps = append ps it
+        end
+    end
+
+    # 5. Staggered curved double-sided alpha-cutout twig-spray sheets (`screen:surface`).
+    # Top ends sit above upper_band_y so solid `TwigAttachV = 0.92` lands right inside the binding waist.
+    card_n = d.spray_cards
+    top_y = d.bundle_top_y - 0.014
+    loop over range 1 card_n
+        idx = it
+        ang = ((idx - 1) / card_n) * math.tau + (math:sin (idx * 5.3)) * 0.04
+        wear = dom:twig_wear_factor spec ang
+        tip_y = max 0.002 (0.004 + wear * 0.048 + (0.5 + 0.5 * (math:cos (idx * 4.1))) * 0.014)
+        half_arc = 0.48 + (math:sin (idx * 3.1)) * 0.06
+        # Alternate slightly between inner lush layer hiding core cut and outer feathery layer.
+        flare_bias = 0.04
+        if ((idx - (floor (idx / 2)) * 2) is 0)
+            flare_bias = 0.17
+        end
+        cmesh = build_spray_sheet_mesh spec ang half_arc tip_y top_y flare_bias
+        ps = append ps (screen.Prop3D with name = "twig_spray_{idx}", mesh = cmesh, material = spray_mat)
+    end
+
+    -> screen.Group3D with name = "bundle", props = ps
+end
+
+test "bundle builds fluted core, 3-tier twigs with forks, and curved spray sheets"
+    sp = dom:spec_for "courtyard"
+    m = screen.Material3D with name = "m"
+    grp = build_bundle sp m m m
+    expect grp.name is "bundle"
+    # 1 core + 12 inner + 16 mid + 20 outer + 10 forks + 22 spray sheets = 81 props
+    expect (size grp.props) is 81
+    core = first grp.props
+    expect core.mesh.kind is "loft"
+end
+
+test "curved spray sheets stay strictly inside wire coils at upper and lower bands"
+    sp = dom:spec_for "courtyard"
+    d = sp.dims
+    top_y = d.bundle_top_y - 0.014
+    v_up = (d.upper_band_y - 0.010) / (top_y - 0.010)
+    v_lo = (d.lower_band_y - 0.010) / (top_y - 0.010)
+    p_up = spray_sheet_pt sp 0.0 0.40 0.010 top_y 0.12 0.5 v_up
+    p_lo = spray_sheet_pt sp 0.0 0.40 0.010 top_y 0.12 0.5 v_lo
+    expect p_up.x < (dom:band_coil_rx d "upper")
+    expect p_lo.x < (dom:band_coil_rx d "lower")
+end
