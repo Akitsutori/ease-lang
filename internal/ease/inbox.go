@@ -323,6 +323,10 @@ type runtimeLifecycle struct {
 	pendingTextures  []screenTextureUpload
 	texPixels        map[uint32]glbTexture
 	captureWorld3D   func(world *desktop.World3D, textures map[uint32]desktop.PreviewTexture)
+	glbMaxError      float64
+	glbMaxRelError   float64
+	glbThinRadius    float64
+	glbPathSuffix    string
 	runDebug         *RunDebugServer
 	bgmMu            sync.Mutex
 	bgmCancel        context.CancelFunc

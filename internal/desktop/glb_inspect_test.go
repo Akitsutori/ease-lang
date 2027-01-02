@@ -409,3 +409,56 @@ func TestLoadGLBToWorld3DEquivalence(t *testing.T) {
 		t.Fatalf("unexpected m2 fallback: %+v", m2)
 	}
 }
+
+func TestGLBReportBudgetAndTopTriGroups(t *testing.T) {
+	var bin bytes.Buffer
+	pOff, pLen := writeFloats(&bin, []float32{0, 0, 0, 1, 0, 0, 0, 1, 0})
+	padBin4(&bin)
+	glb := encodeCustomGLB(t, map[string]any{
+		"asset": map[string]string{"version": "2.0"},
+		"nodes": []map[string]any{
+			{"name": "wheel_spoke_1", "mesh": 0},
+			{"name": "wheel_spoke_2", "mesh": 0},
+			{"name": "wheel_spoke_3", "mesh": 0},
+			{"name": "frame", "mesh": 0},
+		},
+		"meshes": []map[string]any{
+			{"primitives": []map[string]any{{"attributes": map[string]int{"POSITION": 0}}}},
+		},
+		"materials": []map[string]any{
+			{"name": "m0"},
+			{"name": "m1"},
+		},
+		"buffers":     []map[string]any{{"byteLength": bin.Len()}},
+		"bufferViews": []map[string]any{{"buffer": 0, "byteOffset": pOff, "byteLength": pLen}},
+		"accessors":   []map[string]any{{"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3"}},
+	}, bin.Bytes())
+
+	rep, err := InspectGLB(glb)
+	if err != nil {
+		t.Fatalf("InspectGLB failed: %v", err)
+	}
+	if len(rep.NodeTris) != 4 || rep.Triangles != 4 {
+		t.Fatalf("expected 4 NodeTris / 4 Triangles, got %+v", rep.NodeTris)
+	}
+
+	groups := rep.TopTriGroups(1)
+	if len(groups) != 1 || groups[0].Key != "wheel_spoke_*" || groups[0].Count != 3 || groups[0].Triangles != 3 {
+		t.Fatalf("unexpected top group: %+v", groups)
+	}
+	allGroups := rep.TopTriGroups(0)
+	if len(allGroups) != 2 || allGroups[1].Key != "frame" || allGroups[1].Count != 1 {
+		t.Fatalf("unexpected all groups: %+v", allGroups)
+	}
+
+	// Passing budget leaves OK=true.
+	if errs := rep.ApplyBudget(GLBBudget{MaxTris: 4, MaxMeshes: 1, MaxMaterials: 2}); len(errs) != 0 || !rep.OK {
+		t.Fatalf("expected passing budget, got errs=%v ok=%v", errs, rep.OK)
+	}
+
+	// Exceeding budget records all violations and sets OK=false.
+	errs := rep.ApplyBudget(GLBBudget{MaxTris: 3, MaxMeshes: 0, MaxMaterials: 1})
+	if len(errs) != 2 || rep.OK {
+		t.Fatalf("expected 2 budget errors & OK=false, got errs=%v ok=%v", errs, rep.OK)
+	}
+}

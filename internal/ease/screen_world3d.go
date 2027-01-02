@@ -608,6 +608,7 @@ func (ev *Evaluator) execScreenExportGlb(args []Value, line, col int) (Value, er
 	if strings.TrimSpace(pathStr) == "" {
 		return nil, newError("RuntimeError", line, col, ev.source, "screen:exportGlb requires a non-empty output file path", "Example: screen:exportGlb world \"cabinet.glb\"")
 	}
+	pathStr = applyGLBPathSuffix(pathStr, ev.rt.glbPathSuffix)
 	if ev.activeMemFS() == nil {
 		if capErr := ev.policy.CheckPath(CapFSWrite, pathStr); capErr != nil {
 			return nil, newError("RuntimeError", line, col, ev.source, capErr.Error(), "Pass '--allow-write=<dir>' to permit writing this path.")
@@ -619,7 +620,11 @@ func (ev *Evaluator) execScreenExportGlb(args []Value, line, col int) (Value, er
 	texCopy := make(map[uint32]glbTexture, len(ev.rt.texPixels))
 	maps.Copy(texCopy, ev.rt.texPixels)
 	ev.rt.screenMu.Unlock()
-	glbBytes, err := encodeWorld3DToGLB(scene, texCopy)
+	glbBytes, err := encodeWorld3DToGLBWithOptions(scene, texCopy, GLBExportOptions{
+		MaxError:    ev.rt.glbMaxError,
+		MaxRelError: ev.rt.glbMaxRelError,
+		ThinRadius:  ev.rt.glbThinRadius,
+	})
 	if err != nil {
 		return nil, newError("RuntimeError", line, col, ev.source, "screen:exportGlb failed: "+err.Error(), "")
 	}

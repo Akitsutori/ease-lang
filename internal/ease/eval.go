@@ -735,6 +735,10 @@ type EvalOptions struct {
 	StepResults        *[]StepOutcome
 	Policy             CapabilityPolicy
 	CaptureWorld3D     func(world *desktop.World3D, textures map[uint32]desktop.PreviewTexture)
+	GLBMaxError        float64
+	GLBMaxRelError     float64
+	GLBThinRadius      float64
+	GLBPathSuffix      string
 }
 
 // EvalProgramWithOptions parses and executes `source` resolved relative to `filePath` with `opts`.
@@ -817,6 +821,10 @@ func evalProgramWithEvalOptions(source string, filePath string, opts EvalOptions
 	ev.SetHeadlessAudio(opts.Headless)
 	ev.SetTrace(opts.Trace)
 	ev.rt.captureWorld3D = opts.CaptureWorld3D
+	ev.rt.glbMaxError = opts.GLBMaxError
+	ev.rt.glbMaxRelError = opts.GLBMaxRelError
+	ev.rt.glbThinRadius = opts.GLBThinRadius
+	ev.rt.glbPathSuffix = opts.GLBPathSuffix
 	ev.logTrace("parsed %d def(s), %d function(s), %d check block(s), %d top-level statement(s)",
 		len(prog.Defs), len(prog.Functions), len(prog.Checks), len(prog.Body))
 	res, execErr := ev.ExecStatements(prog.Body, ev.global)

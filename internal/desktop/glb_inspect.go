@@ -2,6 +2,7 @@ package desktop
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -11,6 +12,7 @@ import (
 	_ "image/jpeg"
 	_ "image/png"
 	"math"
+	"slices"
 	"strings"
 )
 
@@ -46,6 +48,27 @@ type GLBImageInfo struct {
 	Bytes  int    `json:"bytes"`
 }
 
+// GLBNodeTriStat records triangle count for a single glTF mesh primitive instance.
+type GLBNodeTriStat struct {
+	Node      string `json:"node"`
+	Mesh      int    `json:"mesh"`
+	Triangles int    `json:"triangles"`
+}
+
+// GLBTriGroup aggregates triangle counts across numbered sibling nodes (e.g. *_spoke_*).
+type GLBTriGroup struct {
+	Key       string `json:"key"`
+	Count     int    `json:"count"`
+	Triangles int    `json:"triangles"`
+}
+
+// GLBBudget defines optional maximum asset complexity limits (0 = unchecked).
+type GLBBudget struct {
+	MaxTris      int
+	MaxMeshes    int
+	MaxMaterials int
+}
+
 // GLBReport holds deterministic geometry, normal, winding, and material validation results for a .glb file.
 type GLBReport struct {
 	OK                bool              `json:"ok"`
@@ -61,7 +84,72 @@ type GLBReport struct {
 	MeshIssues        []GLBMeshIssue    `json:"mesh_issues,omitempty"`
 	MaterialsInfo     []GLBMaterialInfo `json:"materials_info,omitempty"`
 	ImagesInfo        []GLBImageInfo    `json:"images_info,omitempty"`
+	NodeTris          []GLBNodeTriStat  `json:"node_tris,omitempty"`
+	TopGroups         []GLBTriGroup     `json:"top_groups,omitempty"`
+	Compare           *GLBCompareReport `json:"compare,omitempty"`
 	Errors            []string          `json:"errors,omitempty"`
+}
+
+func triGroupKey(name string) string {
+	idx := strings.LastIndexByte(name, '_')
+	if idx <= 0 || idx == len(name)-1 {
+		return name
+	}
+	suffix := name[idx+1:]
+	for i := range len(suffix) {
+		if suffix[i] < '0' || suffix[i] > '9' {
+			return name
+		}
+	}
+	return name[:idx+1] + "*"
+}
+
+// TopTriGroups aggregates numbered sibling nodes (e.g. wheel_spoke_1..12 -> wheel_spoke_*)
+// sorted descending by total triangles. Pass limit <= 0 for all groups.
+func (r GLBReport) TopTriGroups(limit int) []GLBTriGroup {
+	byKey := make(map[string]GLBTriGroup)
+	for _, nt := range r.NodeTris {
+		key := triGroupKey(nt.Node)
+		g := byKey[key]
+		g.Key = key
+		g.Count++
+		g.Triangles += nt.Triangles
+		byKey[key] = g
+	}
+	out := make([]GLBTriGroup, 0, len(byKey))
+	for _, g := range byKey {
+		out = append(out, g)
+	}
+	slices.SortFunc(out, func(a, b GLBTriGroup) int {
+		if c := cmp.Compare(b.Triangles, a.Triangles); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.Key, b.Key)
+	})
+	if limit > 0 && len(out) > limit {
+		return out[:limit]
+	}
+	return out
+}
+
+// ApplyBudget validates r against positive limits in b, appending violations to r.Errors
+// and flipping r.OK to false when any limit is exceeded.
+func (r *GLBReport) ApplyBudget(b GLBBudget) []string {
+	var violations []string
+	if b.MaxTris > 0 && r.Triangles > b.MaxTris {
+		violations = append(violations, fmt.Sprintf("budget max-tris exceeded: %d > %d", r.Triangles, b.MaxTris))
+	}
+	if b.MaxMeshes > 0 && r.Meshes > b.MaxMeshes {
+		violations = append(violations, fmt.Sprintf("budget max-meshes exceeded: %d > %d", r.Meshes, b.MaxMeshes))
+	}
+	if b.MaxMaterials > 0 && r.Materials > b.MaxMaterials {
+		violations = append(violations, fmt.Sprintf("budget max-materials exceeded: %d > %d", r.Materials, b.MaxMaterials))
+	}
+	if len(violations) > 0 {
+		r.Errors = append(r.Errors, violations...)
+		r.OK = false
+	}
+	return violations
 }
 
 type glbNode struct {
@@ -544,6 +632,11 @@ func inspectGLBPrimitive(rep *GLBReport, doc glbDoc, bin []byte, node glbNode, p
 	}
 	tris := len(indices) / 3
 	rep.Triangles += tris
+	rep.NodeTris = append(rep.NodeTris, GLBNodeTriStat{
+		Node:      node.Name,
+		Mesh:      *node.Mesh,
+		Triangles: tris,
+	})
 	issue := GLBMeshIssue{
 		Node:         node.Name,
 		Mesh:         *node.Mesh,

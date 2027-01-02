@@ -294,26 +294,209 @@ func checkNonEmptySource(src string) error {
 	return ease.NewEmptyFileError(src)
 }
 
-func cmdCheckWithWriters(args []string, out, errOut io.Writer) int {
-	file := ""
-	jsonMode := false
-	glbMode := false
-	for _, a := range args {
-		switch a {
+type checkArgs struct {
+	file        string
+	jsonMode    bool
+	glbMode     bool
+	top         int
+	budget      desktop.GLBBudget
+	comparePath string
+	cmpBudget   desktop.GLBCompareBudget
+}
+
+func isCheckIntFlag(key string) bool {
+	switch key {
+	case "--max-tris", "-max-tris", "--max-meshes", "-max-meshes",
+		"--max-materials", "-max-materials", "--top", "-top":
+		return true
+	}
+	return false
+}
+
+func isCheckFloatFlag(key string) bool {
+	switch key {
+	case "--max-hausdorff-ratio", "--max-bbox-ratio", "--max-area-ratio", "--max-volume-ratio":
+		return true
+	}
+	return false
+}
+
+func parseCheckIntFlag(key, raw string, ca *checkArgs, errOut io.Writer) bool {
+	n, err := strconv.Atoi(raw)
+	if err != nil || n < 0 {
+		fmt.Fprintf(errOut, "check: invalid %s %q\n", key, raw)
+		return false
+	}
+	switch key {
+	case "--max-tris", "-max-tris":
+		ca.budget.MaxTris = n
+	case "--max-meshes", "-max-meshes":
+		ca.budget.MaxMeshes = n
+	case "--max-materials", "-max-materials":
+		ca.budget.MaxMaterials = n
+	case "--top", "-top":
+		ca.top = n
+	}
+	return true
+}
+
+func parseCheckFloatFlag(key, raw string, ca *checkArgs, errOut io.Writer) bool {
+	v, err := strconv.ParseFloat(raw, 64)
+	if err != nil || v < 0 {
+		fmt.Fprintf(errOut, "check: invalid %s %q\n", key, raw)
+		return false
+	}
+	switch key {
+	case "--max-hausdorff-ratio":
+		ca.cmpBudget.MaxHausdorffRatio = v
+	case "--max-bbox-ratio":
+		ca.cmpBudget.MaxBBoxDeltaRatio = v
+	case "--max-area-ratio":
+		ca.cmpBudget.MaxAreaDeltaRatio = v
+	case "--max-volume-ratio":
+		ca.cmpBudget.MaxVolDeltaRatio = v
+	}
+	return true
+}
+
+func takeFlagValue(args []string, idx *int, key, val string, hasEq bool, errOut io.Writer) (string, bool) {
+	if hasEq {
+		return val, true
+	}
+	if *idx+1 >= len(args) {
+		fmt.Fprintf(errOut, "check: missing value after %s\n", key)
+		return "", false
+	}
+	*idx++
+	return args[*idx], true
+}
+
+func parseCheckArgs(args []string, errOut io.Writer) (checkArgs, int) {
+	var ca checkArgs
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		key, val, hasEq := splitFlagToken(a)
+		if isCheckIntFlag(key) {
+			v, ok := takeFlagValue(args, &i, key, val, hasEq, errOut)
+			if !ok || !parseCheckIntFlag(key, v, &ca, errOut) {
+				return ca, 2
+			}
+			continue
+		}
+		if isCheckFloatFlag(key) {
+			v, ok := takeFlagValue(args, &i, key, val, hasEq, errOut)
+			if !ok || !parseCheckFloatFlag(key, v, &ca, errOut) {
+				return ca, 2
+			}
+			continue
+		}
+		switch key {
+		case "--compare":
+			v, ok := takeFlagValue(args, &i, key, val, hasEq, errOut)
+			if !ok || strings.TrimSpace(v) == "" {
+				return ca, 2
+			}
+			ca.comparePath = v
 		case "--json":
-			jsonMode = true
+			ca.jsonMode = true
 		case "--glb", "-glb":
-			glbMode = true
+			ca.glbMode = true
 		default:
-			if file == "" && !strings.HasPrefix(a, "-") {
-				file = a
+			if ca.file == "" && !strings.HasPrefix(a, "-") {
+				ca.file = a
 			}
 		}
 	}
-	if file == "" {
-		fmt.Fprintln(errOut, "Usage: ease check [--glb] <file.ease|file.glb> [--json]")
-		return 2
+	if ca.file == "" {
+		fmt.Fprintln(errOut, "Usage: ease check [--glb] <file.ease|file.glb> [--json] [--max-tris N] [--max-meshes N] [--max-materials N] [--top N] [--compare <ref.glb>] [--max-hausdorff-ratio R] [--max-bbox-ratio R] [--max-area-ratio R] [--max-volume-ratio R]")
+		return ca, 2
 	}
+	return ca, 0
+}
+
+func applyGLBCompare(ca checkArgs, src []byte, rep *desktop.GLBReport) {
+	if ca.comparePath == "" {
+		return
+	}
+	refData, err := os.ReadFile(ca.comparePath)
+	if err != nil {
+		rep.Errors = append(rep.Errors, fmt.Sprintf("compare read %q: %v", ca.comparePath, err))
+		rep.OK = false
+		return
+	}
+	cmpRep, err := desktop.CompareGLB(refData, src, ca.cmpBudget)
+	if err != nil {
+		rep.Errors = append(rep.Errors, fmt.Sprintf("compare failed: %v", err))
+		rep.OK = false
+		return
+	}
+	rep.Compare = &cmpRep
+	if !cmpRep.OK {
+		rep.Errors = append(rep.Errors, cmpRep.Errors...)
+		rep.OK = false
+	}
+}
+
+func runCheckGLB(ca checkArgs, src []byte, out, errOut io.Writer) int {
+	rep, inspectErr := desktop.InspectGLB(src)
+	if inspectErr == nil {
+		if ca.top > 0 {
+			rep.TopGroups = rep.TopTriGroups(ca.top)
+		}
+		rep.ApplyBudget(ca.budget)
+		applyGLBCompare(ca, src, &rep)
+	}
+	if ca.jsonMode {
+		writeJSON(out, rep)
+	} else if inspectErr != nil {
+		fmt.Fprintf(errOut, "FAIL: %s: %v\n", ca.file, inspectErr)
+	} else {
+		status := "OK"
+		if !rep.OK {
+			status = "FAIL"
+		}
+		fmt.Fprintf(out, "%s: %s (%d nodes, %d meshes, %d tris, %d materials, %d images, badNormalDots=%d, zeroNormals=%d, bounds=[%.3f,%.3f,%.3f]..[%.3f,%.3f,%.3f])\n",
+			status, ca.file, rep.Nodes, rep.Meshes, rep.Triangles, rep.Materials, rep.Images,
+			rep.BadNormalDots, rep.ZeroLengthNormals,
+			rep.MinPos[0], rep.MinPos[1], rep.MinPos[2],
+			rep.MaxPos[0], rep.MaxPos[1], rep.MaxPos[2])
+		if rep.Compare != nil {
+			c := rep.Compare
+			fmt.Fprintf(out, "  compare vs %s: tris=%d->%d (%.1f%%), hausdorff=%.4fm (%.3f%% diag), rms=%.4fm (%.3f%% diag), bbox=%.4fm (%.3f%% diag), areaDelta=%.2f%%, volDelta=%.2f%%, mats=%d->%d, imgs=%d->%d\n",
+				ca.comparePath, c.RefTris, c.CandTris, c.TriRatio*100.0,
+				c.HausdorffDist, c.HausdorffRatio*100.0,
+				c.RMSDist, c.RMSRatio*100.0,
+				c.BBoxDelta, c.BBoxDeltaRatio*100.0,
+				c.AreaDeltaRatio*100.0, c.VolDeltaRatio*100.0,
+				c.RefMaterials, c.CandMaterials, c.RefImages, c.CandImages)
+		}
+		if ca.top > 0 && len(rep.TopGroups) > 0 {
+			fmt.Fprintf(out, "  top %d triangle groups:\n", len(rep.TopGroups))
+			denom := float64(max(1, rep.Triangles))
+			for _, g := range rep.TopGroups {
+				fmt.Fprintf(out, "    %6d tris (%5.1f%%)  %2dx  %s\n", g.Triangles, float64(g.Triangles)*100.0/denom, g.Count, g.Key)
+			}
+		}
+		for _, iss := range rep.MeshIssues {
+			fmt.Fprintf(errOut, "  issue node=%q mesh=%d prim=%d tris=%d badNormalDots=%d zeroNormals=%d minDot=%.3f hasNormals=%v\n",
+				iss.Node, iss.Mesh, iss.Primitive, iss.Triangles, iss.BadNormalDots, iss.ZeroLengthNormals, iss.MinNormalDot, iss.HasNormals)
+		}
+		for _, e := range rep.Errors {
+			fmt.Fprintf(errOut, "  error: %s\n", e)
+		}
+	}
+	if inspectErr != nil || !rep.OK {
+		return 1
+	}
+	return 0
+}
+
+func cmdCheckWithWriters(args []string, out, errOut io.Writer) int {
+	ca, code := parseCheckArgs(args, errOut)
+	if code != 0 {
+		return code
+	}
+	file, jsonMode, glbMode := ca.file, ca.jsonMode, ca.glbMode
 
 	src, err := os.ReadFile(file)
 	if err != nil {
@@ -325,33 +508,7 @@ func cmdCheckWithWriters(args []string, out, errOut io.Writer) int {
 		return 1
 	}
 	if glbMode || strings.EqualFold(filepath.Ext(file), ".glb") || (len(src) >= 4 && string(src[:4]) == "glTF") {
-		rep, inspectErr := desktop.InspectGLB(src)
-		if jsonMode {
-			writeJSON(out, rep)
-		} else if inspectErr != nil {
-			fmt.Fprintf(errOut, "FAIL: %s: %v\n", file, inspectErr)
-		} else {
-			status := "OK"
-			if !rep.OK {
-				status = "FAIL"
-			}
-			fmt.Fprintf(out, "%s: %s (%d nodes, %d meshes, %d tris, %d materials, %d images, badNormalDots=%d, zeroNormals=%d, bounds=[%.3f,%.3f,%.3f]..[%.3f,%.3f,%.3f])\n",
-				status, file, rep.Nodes, rep.Meshes, rep.Triangles, rep.Materials, rep.Images,
-				rep.BadNormalDots, rep.ZeroLengthNormals,
-				rep.MinPos[0], rep.MinPos[1], rep.MinPos[2],
-				rep.MaxPos[0], rep.MaxPos[1], rep.MaxPos[2])
-			for _, iss := range rep.MeshIssues {
-				fmt.Fprintf(errOut, "  issue node=%q mesh=%d prim=%d tris=%d badNormalDots=%d zeroNormals=%d minDot=%.3f hasNormals=%v\n",
-					iss.Node, iss.Mesh, iss.Primitive, iss.Triangles, iss.BadNormalDots, iss.ZeroLengthNormals, iss.MinNormalDot, iss.HasNormals)
-			}
-			for _, e := range rep.Errors {
-				fmt.Fprintf(errOut, "  error: %s\n", e)
-			}
-		}
-		if inspectErr != nil || !rep.OK {
-			return 1
-		}
-		return 0
+		return runCheckGLB(ca, src, out, errOut)
 	}
 	if emptyErr := checkNonEmptySource(string(src)); emptyErr != nil {
 		if jsonMode {
@@ -399,7 +556,61 @@ type runConfig struct {
 	headlessMode bool
 	debugEnabled bool
 	debugPort    int
+	glbMaxError    float64
+	glbMaxRelError float64
+	glbThinRadius  float64
+	glbSuffix      string
 	progArgs     []string
+}
+
+func parseRunLODFlag(args []string, idx *int, cfg *runConfig, errOut io.Writer) (bool, int) {
+	key, val, hasEq := splitFlagToken(args[*idx])
+	switch key {
+	case "--glb-max-error":
+		v, ok := takeFlagValue(args, idx, key, val, hasEq, errOut)
+		if !ok {
+			return true, 2
+		}
+		f, err := strconv.ParseFloat(v, 64)
+		if err != nil || f < 0 {
+			fmt.Fprintf(errOut, "Invalid --glb-max-error value %q (must be >= 0)\n", v)
+			return true, 2
+		}
+		cfg.glbMaxError = f
+		return true, 0
+	case "--glb-max-rel-error":
+		v, ok := takeFlagValue(args, idx, key, val, hasEq, errOut)
+		if !ok {
+			return true, 2
+		}
+		f, err := strconv.ParseFloat(v, 64)
+		if err != nil || f < 0 {
+			fmt.Fprintf(errOut, "Invalid --glb-max-rel-error value %q (must be >= 0)\n", v)
+			return true, 2
+		}
+		cfg.glbMaxRelError = f
+		return true, 0
+	case "--glb-thin-radius":
+		v, ok := takeFlagValue(args, idx, key, val, hasEq, errOut)
+		if !ok {
+			return true, 2
+		}
+		f, err := strconv.ParseFloat(v, 64)
+		if err != nil || f < 0 {
+			fmt.Fprintf(errOut, "Invalid --glb-thin-radius value %q (must be >= 0)\n", v)
+			return true, 2
+		}
+		cfg.glbThinRadius = f
+		return true, 0
+	case "--glb-suffix":
+		v, ok := takeFlagValue(args, idx, key, val, hasEq, errOut)
+		if !ok {
+			return true, 2
+		}
+		cfg.glbSuffix = v
+		return true, 0
+	}
+	return false, 0
 }
 
 func parseRunArgs(args []string, errOut io.Writer) (runConfig, int) {
@@ -413,6 +624,12 @@ func parseRunArgs(args []string, errOut io.Writer) (runConfig, int) {
 		}
 		if a == "--" {
 			afterDashDash = true
+			continue
+		}
+		if matched, code := parseRunLODFlag(args, &i, &cfg, errOut); matched {
+			if code != 0 {
+				return cfg, code
+			}
 			continue
 		}
 		switch a {
@@ -456,23 +673,26 @@ func parseRunArgs(args []string, errOut io.Writer) (runConfig, int) {
 		}
 	}
 	if cfg.file == "" {
-		fmt.Fprintln(errOut, "Usage: ease run <file.ease> [--json] [--ci] [--headless] [--debug] [--debug-port <n>] [--trace] [-- args...]")
+		fmt.Fprintln(errOut, "Usage: ease run <file.ease> [--json] [--ci] [--headless] [--debug] [--debug-port <n>] [--trace] [--glb-max-error <m>] [--glb-suffix <s>] [-- args...]")
 		return cfg, 2
 	}
 	return cfg, 0
 }
 
-func tryRunWasmFastPath(src, file string, debugEnabled, traceMode, jsonMode, headlessMode bool, progArgs []string, out, errOut io.Writer) (bool, int) {
+func tryRunWasmFastPath(src, file string, debugEnabled, traceMode, jsonMode, headlessMode bool, progArgs []string, glbOpts ease.GLBExportOptions, out, errOut io.Writer) (bool, int) {
 	jitFrames := 0
 	if rawJF := strings.TrimSpace(os.Getenv("EASE_RUN_HEADLESS_FRAMES")); rawJF != "" {
 		if n, convErr := strconv.Atoi(rawJF); convErr == nil && n > 0 {
 			jitFrames = n
 		}
 	}
+	if headlessMode && jitFrames == 0 && (glbOpts.MaxError > 0 || glbOpts.MaxRelError > 0 || glbOpts.PathSuffix != "") {
+		jitFrames = 1
+	}
 	if debugEnabled || traceMode || jsonMode || (headlessMode && jitFrames == 0) || len(progArgs) > 0 {
 		return false, 0
 	}
-	handled, code, jitErr := ease.TryRunWasmGUI(src, file, out, errOut, jitFrames)
+	handled, code, jitErr := ease.TryRunWasmGUIWithOptions(src, file, out, errOut, jitFrames, glbOpts)
 	if handled && jitErr != nil {
 		fmt.Fprintln(errOut, jitErr)
 	}
@@ -553,9 +773,19 @@ func cmdRunWithWriters(args []string, out, errOut io.Writer) int {
 			SuppressStepOutput: jsonMode,
 			StepResults:        &stepResults,
 			Policy:             policy,
+			GLBMaxError:        cfg.glbMaxError,
+			GLBMaxRelError:     cfg.glbMaxRelError,
+			GLBThinRadius:      cfg.glbThinRadius,
+			GLBPathSuffix:      cfg.glbSuffix,
 		})
 	} else {
-		if handled, code := tryRunWasmFastPath(string(src), file, debugEnabled, traceMode, jsonMode, headlessMode, progArgs, out, errOut); handled {
+		glbOpts := ease.GLBExportOptions{
+			MaxError:    cfg.glbMaxError,
+			MaxRelError: cfg.glbMaxRelError,
+			ThinRadius:  cfg.glbThinRadius,
+			PathSuffix:  cfg.glbSuffix,
+		}
+		if handled, code := tryRunWasmFastPath(string(src), file, debugEnabled, traceMode, jsonMode, headlessMode, progArgs, glbOpts, out, errOut); handled {
 			return code
 		}
 		inR := io.Reader(os.Stdin)
@@ -573,6 +803,10 @@ func cmdRunWithWriters(args []string, out, errOut io.Writer) int {
 			SuppressStepOutput: jsonMode,
 			StepResults:        &stepResults,
 			Policy:             policy,
+			GLBMaxError:        cfg.glbMaxError,
+			GLBMaxRelError:     cfg.glbMaxRelError,
+			GLBThinRadius:      cfg.glbThinRadius,
+			GLBPathSuffix:      cfg.glbSuffix,
 		})
 	}
 	if errEval != nil {

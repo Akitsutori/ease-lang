@@ -181,8 +181,21 @@ func TestBurnBarrelShaderGLSL(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	src := string(b) + "\nto dump_sh\n    say (shader:compile barrel_surface)\n    say \"---FIRE---\"\n    say (shader:compile (fire_surface 2.4 5.5 2.4))\nend\ndump_sh\n"
-	out, err := evalEaseShaderCode(t, src)
+	absPath, err := filepath.Abs("../../examples/burn_barrel.ease")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Run in repo root so relative imports work, but avoid overwriting examples/burn_barrel.glb.
+	tmpDir := t.TempDir()
+	src := strings.ReplaceAll(string(b), `"examples/burn_barrel.glb"`, `"`+filepath.ToSlash(filepath.Join(tmpDir, "burn_barrel.glb"))+`"`)
+	src += "\nto dump_sh\n    say (shader:compile barrel_cutout_surface)\n    say \"---FIRE---\"\n    say (shader:compile (fire_surface 2.4 5.5 2.4))\nend\ndump_sh\n"
+	var outBuf strings.Builder
+	_, err = EvalProgramWithOptions(src, absPath, EvalOptions{
+		Out:      &outBuf,
+		Headless: true,
+		Policy:   CapabilityPolicy{AllowAllWrite: true},
+	})
+	out := strings.TrimSpace(outBuf.String())
 	if err != nil {
 		t.Fatalf("eval error: %v\nout=%s", err, out)
 	}

@@ -25,6 +25,11 @@ const wasmRunMaxMemoryPages = 32768 // 2 GiB
 // TryRunWasmGUI runs a screen-using Ease program via the in-process wazero JIT + internal/desktop OpenGL 3.3 backend.
 // Returns handled=false if the program is not eligible so callers can fall back to the AST evaluator.
 func TryRunWasmGUI(source, sourcePath string, out, errOut io.Writer, headlessFrames int) (bool, int, error) {
+	return TryRunWasmGUIWithOptions(source, sourcePath, out, errOut, headlessFrames, GLBExportOptions{})
+}
+
+// TryRunWasmGUIWithOptions runs a screen-using Ease program via the wazero JIT with optional GLB export LOD settings.
+func TryRunWasmGUIWithOptions(source, sourcePath string, out, errOut io.Writer, headlessFrames int, glbOpts GLBExportOptions) (bool, int, error) {
 	if runtime.GOOS != "windows" && headlessFrames <= 0 {
 		return false, 0, nil
 	}
@@ -47,14 +52,14 @@ func TryRunWasmGUI(source, sourcePath string, out, errOut io.Writer, headlessFra
 		resCh := make(chan int, 1)
 		errCh := make(chan error, 1)
 		MainThreadDispatch(func() {
-			code, runErr := runWasmBytesDesktop(wasmBytes, out, errOut, 0)
+			code, runErr := runWasmBytesDesktopOpts(wasmBytes, out, errOut, 0, glbOpts)
 			resCh <- code
 			errCh <- runErr
 		})
 		return true, <-resCh, <-errCh
 	}
 
-	code, runErr := runWasmBytesDesktop(wasmBytes, out, errOut, headlessFrames)
+	code, runErr := runWasmBytesDesktopOpts(wasmBytes, out, errOut, headlessFrames, glbOpts)
 	return true, code, runErr
 }
 
@@ -74,6 +79,7 @@ type wasmJITState struct {
 	fontVertsArr   [3][]float32
 	nextTexHandle  uint32
 	texPixels      map[uint32]glbTexture
+	glbOpts        GLBExportOptions
 	rt             wazero.Runtime
 	compiledMod    wazero.CompiledModule
 	parWorkers     []api.Module
@@ -562,6 +568,7 @@ func (s *wasmJITState) hostExportGlb(_ context.Context, mod api.Module, ptr, len
 	if pathStr == "" {
 		return 0
 	}
+	pathStr = applyGLBPathSuffix(pathStr, s.glbOpts.PathSuffix)
 	_, scene, okDec := jitDecodeWorld3D(mod, buf)
 	if !okDec {
 		return 0
@@ -569,7 +576,7 @@ func (s *wasmJITState) hostExportGlb(_ context.Context, mod api.Module, ptr, len
 	if exportSceneProbe != nil {
 		exportSceneProbe(scene)
 	}
-	glbBytes, err := encodeWorld3DToGLB(scene, s.texPixels)
+	glbBytes, err := encodeWorld3DToGLBWithOptions(scene, s.texPixels, s.glbOpts)
 	if err != nil {
 		return 0
 	}
@@ -1155,6 +1162,10 @@ func (s *wasmJITState) hostGridProjDispatch(ctx context.Context, mod api.Module,
 }
 
 func runWasmBytesDesktop(wasmBytes []byte, out, errOut io.Writer, headlessFrames int) (int, error) {
+	return runWasmBytesDesktopOpts(wasmBytes, out, errOut, headlessFrames, GLBExportOptions{})
+}
+
+func runWasmBytesDesktopOpts(wasmBytes []byte, out, errOut io.Writer, headlessFrames int, glbOpts GLBExportOptions) (int, error) {
 	ctx := context.Background()
 	rt := wazero.NewRuntimeWithConfig(ctx, wazero.NewRuntimeConfigCompiler().WithMemoryLimitPages(wasmRunMaxMemoryPages))
 	defer func() { _ = rt.Close(ctx) }()
@@ -1164,6 +1175,7 @@ func runWasmBytesDesktop(wasmBytes []byte, out, errOut io.Writer, headlessFrames
 		out:            out,
 		errOut:         errOut,
 		headlessFrames: headlessFrames,
+		glbOpts:        glbOpts,
 		startMono:      time.Now(),
 	}
 	defer func() {

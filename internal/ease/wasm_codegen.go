@@ -488,6 +488,13 @@ func computeIntLocals(body []Stmt, params []string) map[string]bool {
 	return candidates
 }
 
+func (wc *wasmCompiler) curModPrefix() string {
+	if wc.curFn != nil {
+		return wc.curFn.modAlias
+	}
+	return ""
+}
+
 func (wc *wasmCompiler) emitAssignVar(c *wasmCodeBuf, name string, valExpr Expr, label string) error {
 	if _, isTake := valExpr.(*TakeExpr); isTake {
 		return nil
@@ -495,7 +502,7 @@ func (wc *wasmCompiler) emitAssignVar(c *wasmCodeBuf, name string, valExpr Expr,
 	if len(wc.constParams) > 0 {
 		delete(wc.constParams, name)
 	}
-	wt := wc.inferExprTypeWithEnv(valExpr, wc.curEnvTypes(), "")
+	wt := wc.inferExprTypeWithEnv(valExpr, wc.curEnvTypes(), wc.curModPrefix())
 	if wt.kind == wkVoid {
 		wt = wasmTypeInfo{kind: wkNum}
 	}

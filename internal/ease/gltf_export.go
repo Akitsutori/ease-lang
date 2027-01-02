@@ -10,6 +10,7 @@ import (
 	"maps"
 	"math"
 	"slices"
+	"strings"
 
 	"ease-lang/internal/desktop"
 )
@@ -116,8 +117,158 @@ func appendGLTFVert(m *gltfMeshData, px, py, pz, nx, ny, nz, u, v float32) {
 	m.UVs = append(m.UVs, u, v)
 }
 
+// GLBExportOptions controls optional export-time tessellation LOD and output naming.
+// Zero values preserve the exact hero default segment counts and path.
+type GLBExportOptions struct {
+	// MaxError bounds absolute chordal (sagitta) deviation in meters for curved primitives.
+	// 0 disables chordal reduction and keeps full hero precision.
+	MaxError float64
+	// MaxRelError optionally caps chordal error as a fraction of radius (e.g. 0.015 = 1.5%, >= 19 sides)
+	// so small circular features (badges, headset rings, hubs) never collapse into visible hexagons.
+	MaxRelError float64
+	// ThinRadius sets the world radius threshold (meters) below which cylinders simplify to open 4-sided wires.
+	// Defaults to MaxError * 2 when 0.
+	ThinRadius float64
+	// PathSuffix inserts a suffix before the file extension (e.g. "a.glb" + "_game" -> "a_game.glb").
+	PathSuffix string
+}
+
+func effectiveChordalError(radius float64, opts GLBExportOptions) float64 {
+	errLim := opts.MaxError
+	if opts.MaxRelError > 0 && radius > 0 {
+		relLim := radius * opts.MaxRelError
+		if errLim <= 0 || relLim < errLim {
+			errLim = relLim
+		}
+	}
+	return errLim
+}
+
+func applyGLBPathSuffix(pathStr, suffix string) string {
+	if suffix == "" {
+		return pathStr
+	}
+	if dot := strings.LastIndexByte(pathStr, '.'); dot > strings.LastIndexAny(pathStr, `/\`) {
+		return pathStr[:dot] + suffix + pathStr[dot:]
+	}
+	return pathStr + suffix
+}
+
+func chordalSegments(defaultSegs, minSegs int, radius, maxError float64) int {
+	if maxError <= 0 || radius <= 0 || defaultSegs <= minSegs {
+		return defaultSegs
+	}
+	if maxError >= radius {
+		return minSegs
+	}
+	ang := math.Acos(1.0 - maxError/radius)
+	if ang <= 1e-6 {
+		return defaultSegs
+	}
+	n := int(math.Ceil(math.Pi / ang))
+	if n < minSegs {
+		return minSegs
+	}
+	if n > defaultSegs {
+		return defaultSegs
+	}
+	return n
+}
+
+func maxPropScale(s desktop.Vec3) float64 {
+	m := math.Max(math.Abs(s.X), math.Max(math.Abs(s.Y), math.Abs(s.Z)))
+	if m <= 0 {
+		return 1.0
+	}
+	return m
+}
+
+func maxProfileRadius(profile []desktop.Vec2) float64 {
+	var maxR float64
+	for _, pt := range profile {
+		if r := math.Abs(pt.X); r > maxR {
+			maxR = r
+		}
+	}
+	return maxR
+}
+
+func maxSweepRadius(packed []desktop.Vec2) float64 {
+	var maxR float64
+	for i := 1; i < len(packed); i += 2 {
+		if r := math.Abs(packed[i].Y); r > maxR {
+			maxR = r
+		}
+	}
+	return maxR
+}
+
+type sweepSample struct {
+	x, y, z, r float64
+}
+
+func sweepSampleError(p, a, b sweepSample) float64 {
+	dx, dy, dz := b.x-a.x, b.y-a.y, b.z-a.z
+	lenSq := dx*dx + dy*dy + dz*dz
+	t := 0.0
+	if lenSq > 1e-18 {
+		t = ((p.x-a.x)*dx + (p.y-a.y)*dy + (p.z-a.z)*dz) / lenSq
+		t = math.Max(0, math.Min(1, t))
+	}
+	ex := p.x - (a.x + dx*t)
+	ey := p.y - (a.y + dy*t)
+	ez := p.z - (a.z + dz*t)
+	posErr := math.Sqrt(ex*ex + ey*ey + ez*ez)
+	radErr := math.Abs(p.r - (a.r + (b.r-a.r)*t))
+	return math.Max(posErr, radErr)
+}
+
+func rdpSweepMark(pts []sweepSample, start, end int, maxErr float64, keep []bool) {
+	if end-start <= 1 {
+		return
+	}
+	bestIdx := -1
+	bestErr := -1.0
+	for i := start + 1; i < end; i++ {
+		if e := sweepSampleError(pts[i], pts[start], pts[end]); e > bestErr {
+			bestErr = e
+			bestIdx = i
+		}
+	}
+	if bestErr > maxErr && bestIdx > start {
+		keep[bestIdx] = true
+		rdpSweepMark(pts, start, bestIdx, maxErr, keep)
+		rdpSweepMark(pts, bestIdx, end, maxErr, keep)
+	}
+}
+
+// simplifySweepPacked runs 3D+radius Ramer-Douglas-Peucker simplification on a packed sweep spine.
+func simplifySweepPacked(packed []desktop.Vec2, maxError float64) []desktop.Vec2 {
+	n := len(packed) / 2
+	if maxError <= 0 || n <= 2 {
+		return packed
+	}
+	pts := make([]sweepSample, n)
+	for i := range n {
+		pts[i] = sweepSample{x: packed[i*2].X, y: packed[i*2].Y, z: packed[i*2+1].X, r: packed[i*2+1].Y}
+	}
+	keep := make([]bool, n)
+	keep[0], keep[n-1] = true, true
+	rdpSweepMark(pts, 0, n-1, maxError, keep)
+	out := make([]desktop.Vec2, 0, len(packed))
+	for i := range n {
+		if keep[i] {
+			out = append(out, packed[i*2], packed[i*2+1])
+		}
+	}
+	return out
+}
+
 func buildGLTFSphereMesh(r float64) gltfMeshData {
-	const segs, rings = 32, 22
+	return buildGLTFSphereMeshSegs(r, 32, 22)
+}
+
+func buildGLTFSphereMeshSegs(r float64, segs, rings int) gltfMeshData {
 	var m gltfMeshData
 	for i := 0; i <= rings; i++ {
 		v := float64(i) / float64(rings)
@@ -145,7 +296,10 @@ func buildGLTFSphereMesh(r float64) gltfMeshData {
 }
 
 func buildGLTFCylinderMesh(r, h float64) gltfMeshData {
-	const segs = 20
+	return buildGLTFCylinderMeshSegs(r, h, 20, true)
+}
+
+func buildGLTFCylinderMeshSegs(r, h float64, segs int, includeCaps bool) gltfMeshData {
 	hy := float32(h * 0.5)
 	rf := float32(r)
 	var m gltfMeshData
@@ -161,6 +315,10 @@ func buildGLTFCylinderMesh(r, h float64) gltfMeshData {
 		a := j * 2
 		// CCW outward winding.
 		m.Indices = append(m.Indices, a, a+1, a+2, a+1, a+3, a+2)
+	}
+	if !includeCaps {
+		m.MinPos, m.MaxPos = computeMeshBounds(m.Positions)
+		return m
 	}
 	// Top and bottom caps
 	topCenter := uint32(len(m.Positions) / 3)
@@ -184,7 +342,10 @@ func buildGLTFCylinderMesh(r, h float64) gltfMeshData {
 }
 
 func buildGLTFCapsuleMesh(r, h float64) gltfMeshData {
-	const segs, hemiRings = 20, 7
+	return buildGLTFCapsuleMeshSegs(r, h, 20, 7)
+}
+
+func buildGLTFCapsuleMeshSegs(r, h float64, segs, hemiRings int) gltfMeshData {
 	hy := float32(h * 0.25)
 	rf := float32(r)
 	var m gltfMeshData
@@ -225,7 +386,10 @@ func buildGLTFCapsuleMesh(r, h float64) gltfMeshData {
 }
 
 func buildGLTFTorusMesh(majR, minR float64) gltfMeshData {
-	const majSegs, minSegs = 48, 20
+	return buildGLTFTorusMeshSegs(majR, minR, 48, 20)
+}
+
+func buildGLTFTorusMeshSegs(majR, minR float64, majSegs, minSegs int) gltfMeshData {
 	var m gltfMeshData
 	for i := 0; i <= majSegs; i++ {
 		u := float64(i) / float64(majSegs)
@@ -254,32 +418,84 @@ func buildGLTFTorusMesh(majR, minR float64) gltfMeshData {
 }
 
 func buildGLTFMeshForProp(p desktop.Prop3D) (desktop.MeshData3D, error) {
-	md, err := buildGLTFMeshForPropRaw(p)
+	return buildGLTFMeshForPropOpts(p, GLBExportOptions{})
+}
+
+func buildGLTFMeshForPropOpts(p desktop.Prop3D, opts GLBExportOptions) (desktop.MeshData3D, error) {
+	md, err := buildGLTFMeshForPropRawOpts(p, opts)
 	if err != nil {
 		return desktop.MeshData3D{}, err
 	}
 	return desktop.ApplyMeshDeform(md, p.MeshDeform), nil
 }
 
-func buildGLTFMeshForPropRaw(p desktop.Prop3D) (desktop.MeshData3D, error) {
+func buildGLTFMeshForPropRawOpts(p desktop.Prop3D, opts GLBExportOptions) (desktop.MeshData3D, error) {
+	sc := maxPropScale(p.Scale)
 	switch p.MeshKind {
 	case desktop.WorldPrimBox:
 		return desktop.BuildBoxMeshData(p.MeshSize.X, p.MeshSize.Y, p.MeshSize.Z), nil
 	case desktop.WorldPrimSphere:
-		m := buildGLTFSphereMesh(math.Max(0.001, p.MeshSize.X))
+		r := math.Max(0.001, p.MeshSize.X)
+		errLim := effectiveChordalError(r*sc, opts)
+		segs := chordalSegments(32, 8, r*sc, errLim)
+		rings := 22
+		if errLim > 0 {
+			rings = max(6, (segs*22+16)/32)
+		}
+		m := buildGLTFSphereMeshSegs(r, segs, rings)
 		return desktop.MeshData3D{Positions: m.Positions, Normals: m.Normals, UVs: m.UVs, Indices: m.Indices, MinPos: m.MinPos, MaxPos: m.MaxPos}, nil
 	case desktop.WorldPrimCylinder:
-		m := buildGLTFCylinderMesh(math.Max(0.001, p.MeshSize.X), math.Max(0.001, p.MeshSize.Y))
+		r := math.Max(0.001, p.MeshSize.X)
+		h := math.Max(0.001, p.MeshSize.Y)
+		worldR := r * sc
+		thinR := opts.ThinRadius
+		if thinR <= 0 && opts.MaxError > 0 {
+			thinR = opts.MaxError * 2.0
+		}
+		thin := thinR > 0 && worldR <= thinR+1e-6
+		minSegs := 6
+		errLim := effectiveChordalError(worldR, opts)
+		if thin {
+			minSegs = 4
+			errLim = opts.MaxError
+			if errLim <= 0 {
+				errLim = worldR
+			}
+		}
+		segs := chordalSegments(20, minSegs, worldR, errLim)
+		m := buildGLTFCylinderMeshSegs(r, h, segs, !thin)
 		return desktop.MeshData3D{Positions: m.Positions, Normals: m.Normals, UVs: m.UVs, Indices: m.Indices, MinPos: m.MinPos, MaxPos: m.MaxPos}, nil
 	case desktop.WorldPrimCapsule:
-		m := buildGLTFCapsuleMesh(math.Max(0.001, p.MeshSize.X), math.Max(0.001, p.MeshSize.Y))
+		r := math.Max(0.001, p.MeshSize.X)
+		h := math.Max(0.001, p.MeshSize.Y)
+		errLim := effectiveChordalError(r*sc, opts)
+		segs := chordalSegments(20, 6, r*sc, errLim)
+		hemiRings := 7
+		if errLim > 0 {
+			hemiRings = max(3, (segs*7+10)/20)
+		}
+		m := buildGLTFCapsuleMeshSegs(r, h, segs, hemiRings)
 		return desktop.MeshData3D{Positions: m.Positions, Normals: m.Normals, UVs: m.UVs, Indices: m.Indices, MinPos: m.MinPos, MaxPos: m.MaxPos}, nil
 	case desktop.WorldPrimTorus:
-		m := buildGLTFTorusMesh(math.Max(0.001, p.MeshSize.X), math.Max(0.001, p.MeshSize.Y))
+		majR := math.Max(0.001, p.MeshSize.X)
+		minR := math.Max(0.001, p.MeshSize.Y)
+		minTubeSegs := 5
+		if opts.MaxError > 0 && minR*sc <= opts.MaxError*1.2 {
+			minTubeSegs = 4
+		}
+		majErr := effectiveChordalError((majR+minR)*sc, opts)
+		minErr := opts.MaxError
+		majSegs := chordalSegments(48, 8, (majR+minR)*sc, majErr)
+		minSegs := chordalSegments(20, minTubeSegs, minR*sc, minErr)
+		m := buildGLTFTorusMeshSegs(majR, minR, majSegs, minSegs)
 		return desktop.MeshData3D{Positions: m.Positions, Normals: m.Normals, UVs: m.UVs, Indices: m.Indices, MinPos: m.MinPos, MaxPos: m.MaxPos}, nil
 	case desktop.WorldPrimBevel:
-		m := desktop.BuildBevelMeshData(p.MeshSize.X, p.MeshSize.Y, p.MeshSize.Z, p.MeshRadius)
-		if p.MeshRadius > 1e-6 {
+		rad := p.MeshRadius
+		if opts.MaxError > 0 && rad*sc <= opts.MaxError*2.0 {
+			rad = 0
+		}
+		m := desktop.BuildBevelMeshData(p.MeshSize.X, p.MeshSize.Y, p.MeshSize.Z, rad)
+		if rad > 1e-6 {
 			uOff := float32(p.Pos.X*0.73 + p.Pos.Z*0.47)
 			vOff := float32(p.Pos.Y*0.89 + p.Pos.X*0.31 + p.Pos.Z*0.23)
 			for i := 0; i+1 < len(m.UVs); i += 2 {
@@ -289,7 +505,17 @@ func buildGLTFMeshForPropRaw(p desktop.Prop3D) (desktop.MeshData3D, error) {
 		}
 		return m, nil
 	case desktop.WorldPrimLathe:
-		return desktop.BuildLatheMeshData(p.MeshProfile, p.MeshSegments), nil
+		segs := p.MeshSegments
+		if segs > 8 && (opts.MaxError > 0 || opts.MaxRelError > 0) {
+			worldR := maxProfileRadius(p.MeshProfile) * sc
+			errLim := effectiveChordalError(worldR, opts)
+			minSegs := 8
+			if opts.MaxError > 0 && opts.MaxRelError == 0 && worldR <= opts.MaxError*5.0 {
+				minSegs = 6
+			}
+			segs = chordalSegments(segs, minSegs, worldR, errLim)
+		}
+		return desktop.BuildLatheMeshData(p.MeshProfile, segs), nil
 	case desktop.WorldPrimExtrude:
 		m := desktop.BuildExtrudeMeshDataWithUV(p.MeshProfile, p.MeshHoles, p.MeshSize.Z, p.MeshUVMode == 1)
 		if p.MeshUVMode == 0 {
@@ -310,7 +536,15 @@ func buildGLTFMeshForPropRaw(p desktop.Prop3D) (desktop.MeshData3D, error) {
 		}
 		return m, nil
 	case desktop.WorldPrimSweep:
-		return desktop.BuildSweepMeshData(p.MeshProfile, p.MeshSegments), nil
+		segs := p.MeshSegments
+		prof := p.MeshProfile
+		if opts.MaxError > 0 {
+			prof = simplifySweepPacked(prof, opts.MaxError/sc)
+			if segs > 6 {
+				segs = chordalSegments(segs, 6, maxSweepRadius(prof)*sc, opts.MaxError)
+			}
+		}
+		return desktop.BuildSweepMeshData(prof, segs), nil
 	case desktop.WorldPrimSweepProfile:
 		return desktop.BuildSweepProfileMeshData(p.MeshProfile, p.MeshHoles), nil
 	case desktop.WorldPrimLoft:
@@ -363,6 +597,7 @@ type glbEncoder struct {
 	matIndex             map[desktop.Material3D]int
 	accIndex             map[gltfAccessorKey]int
 	usesTextureTransform bool
+	opts                 GLBExportOptions
 }
 
 func (e *glbEncoder) textureHasTransparency(handle uint32) bool {
@@ -820,7 +1055,7 @@ func computeMeshVertexAO(md desktop.MeshData3D) []float32 {
 }
 
 func (e *glbEncoder) addMesh(p desktop.Prop3D, matIdx int) (int, error) {
-	md, err := buildGLTFMeshForProp(p)
+	md, err := buildGLTFMeshForPropOpts(p, e.opts)
 	if err != nil {
 		return 0, err
 	}
@@ -974,6 +1209,10 @@ func (e *glbEncoder) addGroupNode(g glbGroup) (int, error) {
 }
 
 func encodeWorld3DToGLB(scene glbScene, textures map[uint32]glbTexture) ([]byte, error) {
+	return encodeWorld3DToGLBWithOptions(scene, textures, GLBExportOptions{})
+}
+
+func encodeWorld3DToGLBWithOptions(scene glbScene, textures map[uint32]glbTexture, opts GLBExportOptions) ([]byte, error) {
 	enc := &glbEncoder{
 		doc: gltfDoc{
 			Asset: map[string]string{"version": "2.0", "generator": "ease-lang"},
@@ -983,6 +1222,7 @@ func encodeWorld3DToGLB(scene glbScene, textures map[uint32]glbTexture) ([]byte,
 		texIndex: make(map[uint32]int),
 		matIndex: make(map[desktop.Material3D]int),
 		accIndex: make(map[gltfAccessorKey]int),
+		opts:     opts,
 	}
 	var rootNodes []int
 	for _, p := range scene.Props {
