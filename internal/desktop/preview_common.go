@@ -32,7 +32,27 @@ func rotateEulerZXY(p Vec3, r Vec3) Vec3 {
 	}
 }
 
+// PreviewOptions configures headless studio preview rendering (2x2 contact sheet or targeted close-up).
+type PreviewOptions struct {
+	TileSize  int
+	Zoom      float64
+	Cull      bool   // enable backface culling for glTF 2.0 parity
+	Single    bool   // render a single view instead of a 2x2 contact sheet
+	HasYaw    bool
+	YawDeg    float64
+	HasPitch  bool
+	PitchDeg  float64
+	HasDist   bool
+	Dist      float64
+	HasTarget bool
+	Target    Vec3
+}
+
 func propLocalBounds(prop Prop3D) (Vec3, Vec3) {
+	if prop.CustomMesh != nil {
+		return Vec3{float64(prop.CustomMesh.MinPos[0]), float64(prop.CustomMesh.MinPos[1]), float64(prop.CustomMesh.MinPos[2])},
+			Vec3{float64(prop.CustomMesh.MaxPos[0]), float64(prop.CustomMesh.MaxPos[1]), float64(prop.CustomMesh.MaxPos[2])}
+	}
 	switch prop.MeshKind {
 	case WorldPrimBox, WorldPrimBevel:
 		hx, hy, hz := prop.MeshSize.X*0.5, prop.MeshSize.Y*0.5, prop.MeshSize.Z*0.5
@@ -127,13 +147,17 @@ func clampPreviewTileSize(tileSize int) int {
 }
 
 func renderPreviewSheetWithRenderer(r previewRenderer, world *World3D, textures map[uint32]PreviewTexture, tileSize int, zoom float64) (*image.NRGBA, error) {
+	return renderPreviewWithRenderer(r, world, textures, PreviewOptions{TileSize: tileSize, Zoom: zoom})
+}
+
+func renderPreviewWithRenderer(r previewRenderer, world *World3D, textures map[uint32]PreviewTexture, opts PreviewOptions) (*image.NRGBA, error) {
 	if r == nil {
 		return nil, errors.New("preview renderer is nil")
 	}
 	if world == nil || len(world.Props) == 0 {
 		return nil, errors.New("no 3D props captured in World3D")
 	}
-	tileSize = clampPreviewTileSize(tileSize)
+	tileSize := clampPreviewTileSize(opts.TileSize)
 
 	for id, tex := range textures {
 		if tex.Width > 0 && tex.Height > 0 && len(tex.RGBA) >= tex.Width*tex.Height*4 {
@@ -147,28 +171,19 @@ func renderPreviewSheetWithRenderer(r previewRenderer, world *World3D, textures 
 		Y: (bMin.Y + bMax.Y) * 0.5,
 		Z: (bMin.Z + bMax.Z) * 0.5,
 	}
+	if opts.HasTarget {
+		center = opts.Target
+	}
 	dx, dy, dz := bMax.X-bMin.X, bMax.Y-bMin.Y, bMax.Z-bMin.Z
 	radius := math.Max(0.05, 0.5*math.Sqrt(dx*dx+dy*dy+dz*dz))
 	fovDeg := 45.0
 	dist := math.Max(0.3, (radius/math.Sin((fovDeg*math.Pi/180.0)*0.5))*1.28)
-	if zoom > 0 {
-		dist /= zoom
+	if opts.HasDist && opts.Dist > 0 {
+		dist = opts.Dist
+	} else if opts.Zoom > 0 {
+		dist /= opts.Zoom
 	}
 
-	type viewAngle struct {
-		yaw   float64
-		pitch float64
-		qx    int
-		qy    int
-	}
-	views := []viewAngle{
-		{yaw: 0.0, pitch: -0.18, qx: 0, qy: 0},            // Front
-		{yaw: math.Pi * 0.5, pitch: -0.15, qx: 1, qy: 0},  // Right side
-		{yaw: math.Pi, pitch: -0.18, qx: 0, qy: 1},        // Back
-		{yaw: math.Pi * 0.25, pitch: -0.32, qx: 1, qy: 1}, // 3/4 Iso
-	}
-
-	sheet := image.NewNRGBA(image.Rect(0, 0, tileSize*2, tileSize*2))
 	studioEnv := Environment3D{
 		Sky:      RGBA{218, 226, 236, 255},
 		Horizon:  RGBA{188, 198, 212, 255},
@@ -185,20 +200,21 @@ func renderPreviewSheetWithRenderer(r previewRenderer, world *World3D, textures 
 		Shadows:   1,
 	}
 
-	for _, v := range views {
-		cp := math.Cos(v.pitch)
+	renderOne := func(yaw, pitch float64) ([]byte, error) {
+		cp := math.Cos(pitch)
 		camPos := Vec3{
-			X: center.X + dist*math.Sin(v.yaw)*cp,
-			Y: center.Y - dist*math.Sin(v.pitch),
-			Z: center.Z + dist*math.Cos(v.yaw)*cp,
+			X: center.X + dist*math.Sin(yaw)*cp,
+			Y: center.Y - dist*math.Sin(pitch),
+			Z: center.Z + dist*math.Cos(yaw)*cp,
 		}
 		viewWorld := *world
 		viewWorld.Env = studioEnv
 		viewWorld.Sun = studioSun
+		viewWorld.CullBackfaces = opts.Cull || world.CullBackfaces
 		viewWorld.Cam = Camera3D{
 			Pos:    camPos,
-			Yaw:    v.yaw,
-			Pitch:  v.pitch,
+			Yaw:    yaw,
+			Pitch:  pitch,
 			Roll:   0,
 			FOVDeg: fovDeg,
 		}
@@ -208,9 +224,48 @@ func renderPreviewSheetWithRenderer(r previewRenderer, world *World3D, textures 
 		if glErr != 0 || len(pix) < tileSize*tileSize*4 {
 			return nil, errors.New("ReadPixelsRGBA failed during preview render")
 		}
-		blitTileFlippedY(sheet, v.qx*tileSize, v.qy*tileSize, tileSize, pix)
+		return pix, nil
 	}
 
+	useSingle := opts.Single || opts.HasYaw || opts.HasPitch || opts.HasDist || opts.HasTarget
+	if useSingle {
+		yaw := math.Pi * 0.20
+		if opts.HasYaw {
+			yaw = opts.YawDeg * math.Pi / 180.0
+		}
+		pitch := -0.22
+		if opts.HasPitch {
+			pitch = opts.PitchDeg * math.Pi / 180.0
+		}
+		pix, err := renderOne(yaw, pitch)
+		if err != nil {
+			return nil, err
+		}
+		img := image.NewNRGBA(image.Rect(0, 0, tileSize, tileSize))
+		blitTileFlippedY(img, 0, 0, tileSize, pix)
+		return img, nil
+	}
+
+	type viewAngle struct {
+		yaw   float64
+		pitch float64
+		qx    int
+		qy    int
+	}
+	views := []viewAngle{
+		{yaw: 0.0, pitch: -0.18, qx: 0, qy: 0},            // Front
+		{yaw: math.Pi * 0.5, pitch: -0.15, qx: 1, qy: 0},  // Right side
+		{yaw: math.Pi, pitch: -0.18, qx: 0, qy: 1},        // Back
+		{yaw: math.Pi * 0.25, pitch: -0.32, qx: 1, qy: 1}, // 3/4 Iso
+	}
+	sheet := image.NewNRGBA(image.Rect(0, 0, tileSize*2, tileSize*2))
+	for _, v := range views {
+		pix, err := renderOne(v.yaw, v.pitch)
+		if err != nil {
+			return nil, err
+		}
+		blitTileFlippedY(sheet, v.qx*tileSize, v.qy*tileSize, tileSize, pix)
+	}
 	drawPreviewDividers(sheet, tileSize)
 	return sheet, nil
 }

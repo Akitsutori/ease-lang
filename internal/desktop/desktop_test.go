@@ -409,3 +409,166 @@ func TestDesktopPCMMixerPolyphonyAndClamping(t *testing.T) {
 		t.Fatalf("unexpected UnpackBlitRGBA output: %v", dst)
 	}
 }
+
+func TestLoftNormalsMatchOutwardWinding(t *testing.T) {
+	// Ring going +Z -> +X -> -Z -> -X (CCW viewed from +Y, negative signed area in (x,z)) matches saddle_outline.
+	// Taper top ring sharply (like saddle_pan r3 -> r4) so cap normal bugs are caught immediately.
+	base := make([]Vec2, 16)
+	top := make([]Vec2, 16)
+	for i := range base {
+		a := float64(i) * (2 * math.Pi / float64(len(base)))
+		base[i] = Vec2{X: math.Sin(a) * 0.1, Y: math.Cos(a) * 0.1}
+		top[i] = Vec2{X: math.Sin(a) * 0.048, Y: math.Cos(a)*0.052 - 0.01}
+	}
+	md := BuildLoftMeshData([][]Vec2{base, base, top}, []Vec2{{X: -0.02}, {X: 0.01}, {X: 0.013}})
+	if len(md.Indices) == 0 || len(md.Indices)%3 != 0 {
+		t.Fatalf("invalid loft index count: %d", len(md.Indices))
+	}
+	// Check every triangle's geometric winding normal agrees with each vertex's smooth normal,
+	// and side-wall normals point radially outward from the Y axis.
+	for i := 0; i < len(md.Indices); i += 3 {
+		ia, ib, ic := int(md.Indices[i]), int(md.Indices[i+1]), int(md.Indices[i+2])
+		pa := Vec3{float64(md.Positions[ia*3]), float64(md.Positions[ia*3+1]), float64(md.Positions[ia*3+2])}
+		pb := Vec3{float64(md.Positions[ib*3]), float64(md.Positions[ib*3+1]), float64(md.Positions[ib*3+2])}
+		pc := Vec3{float64(md.Positions[ic*3]), float64(md.Positions[ic*3+1]), float64(md.Positions[ic*3+2])}
+		fn := vecCross(Vec3{pb.X - pa.X, pb.Y - pa.Y, pb.Z - pa.Z}, Vec3{pc.X - pa.X, pc.Y - pa.Y, pc.Z - pa.Z})
+		fnLen := math.Sqrt(vecDot(fn, fn))
+		if fnLen < 1e-9 {
+			continue
+		}
+		fn = Vec3{fn.X / fnLen, fn.Y / fnLen, fn.Z / fnLen}
+		isFlatCap := math.Abs(pa.Y-pb.Y) < 1e-6 && math.Abs(pa.Y-pc.Y) < 1e-6
+		for _, iv := range []int{ia, ib, ic} {
+			vn := Vec3{float64(md.Normals[iv*3]), float64(md.Normals[iv*3+1]), float64(md.Normals[iv*3+2])}
+			minDot := 0.0
+			if isFlatCap {
+				minDot = 0.99
+			}
+			if d := vecDot(fn, vn); d < minDot {
+				t.Fatalf("triangle %d vertex %d normal %+v disagrees with winding normal %+v (dot=%.3f < %.2f)", i/3, iv, vn, fn, d, minDot)
+			}
+			// Side wall vertices have |vn.Y| < 0.5; check they point radially outward.
+			if math.Abs(vn.Y) < 0.5 {
+				px, pz := float64(md.Positions[iv*3]), float64(md.Positions[iv*3+2])
+				if rad := vn.X*px + vn.Z*pz; rad <= 0 {
+					t.Fatalf("side vertex %d normal %+v points inward at (%.3f, %.3f)", iv, vn, px, pz)
+				}
+			}
+		}
+	}
+}
+
+func TestAllMeshBuildersNormalParity(t *testing.T) {
+	// Circle ring going +Z -> +X -> -Z -> -X (CCW viewed from +Y) for loft.
+	ccwXZ := make([]Vec2, 16)
+	ccwXY := make([]Vec2, 16)
+	for i := range 16 {
+		a := float64(i) * (2 * math.Pi / 16.0)
+		ccwXZ[i] = Vec2{X: math.Sin(a) * 0.12, Y: math.Cos(a) * 0.12}
+		ccwXY[i] = Vec2{X: math.Cos(a) * 0.05, Y: math.Sin(a) * 0.05}
+	}
+	surfaceRows := make([][]Vec2, 4)
+	for r := range 4 {
+		row := make([]Vec2, 0, 8)
+		for c := range 4 {
+			x := float64(c-1) * 0.1
+			y := float64(r-1) * 0.1
+			z := 0.02 * math.Sin(float64(c))
+			row = append(row, Vec2{X: x, Y: y}, Vec2{X: z, Y: 0})
+		}
+		surfaceRows[r] = row
+	}
+	cases := []struct {
+		name string
+		md   MeshData3D
+	}{
+		{"box", BuildBoxMeshData(0.3, 0.2, 0.4)},
+		{"bevel", BuildBevelMeshData(0.3, 0.2, 0.4, 0.02)},
+		{"lathe", BuildLatheMeshData([]Vec2{{0.0, 0.0}, {0.1, 0.0}, {0.12, 0.15}, {0.08, 0.3}, {0.0, 0.3}}, 16)},
+		{"extrude_meters", BuildExtrudeMeshDataWithUV(ccwXY, nil, 0.04, false)},
+		{"extrude_norm", BuildExtrudeMeshDataWithUV(ccwXY, nil, 0.04, true)},
+		{"sweep", BuildSweepMeshData([]Vec2{{0, 0}, {0, 0.02}, {0.1, 0.2}, {0.05, 0.02}, {0.0, 0.4}, {0.1, 0.02}}, 12)},
+		{"sweep_profile", BuildSweepProfileMeshData(ccwXY, [][]Vec2{{{0, 0}, {0, 1}, {0.04, 0.25}, {0.02, 0.8}, {0, 0.5}, {0, 0.5}}})},
+		{"loft", BuildLoftMeshData([][]Vec2{ccwXZ, ccwXZ}, []Vec2{{X: -0.05}, {X: 0.05}})},
+		{"patch", BuildPatchMeshData(0.3, 0.4, 8, []Vec2{{8, -0.08}, {0.04, 0.1}, {0.01, 0}})},
+		{"surface", BuildSurfaceMeshData(surfaceRows)},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if len(tc.md.Indices) == 0 || len(tc.md.Indices)%3 != 0 {
+				t.Fatalf("invalid index count: %d", len(tc.md.Indices))
+			}
+			bad := 0
+			minDot := 1.0
+			for i := 0; i < len(tc.md.Indices); i += 3 {
+				ia, ib, ic := int(tc.md.Indices[i]), int(tc.md.Indices[i+1]), int(tc.md.Indices[i+2])
+				pa := Vec3{float64(tc.md.Positions[ia*3]), float64(tc.md.Positions[ia*3+1]), float64(tc.md.Positions[ia*3+2])}
+				pb := Vec3{float64(tc.md.Positions[ib*3]), float64(tc.md.Positions[ib*3+1]), float64(tc.md.Positions[ib*3+2])}
+				pc := Vec3{float64(tc.md.Positions[ic*3]), float64(tc.md.Positions[ic*3+1]), float64(tc.md.Positions[ic*3+2])}
+				fn := vecCross(Vec3{pb.X - pa.X, pb.Y - pa.Y, pb.Z - pa.Z}, Vec3{pc.X - pa.X, pc.Y - pa.Y, pc.Z - pa.Z})
+				fl := math.Sqrt(vecDot(fn, fn))
+				if fl < 1e-10 {
+					continue
+				}
+				fn = Vec3{fn.X / fl, fn.Y / fl, fn.Z / fl}
+				for _, iv := range []int{ia, ib, ic} {
+					vn := Vec3{float64(tc.md.Normals[iv*3]), float64(tc.md.Normals[iv*3+1]), float64(tc.md.Normals[iv*3+2])}
+					d := vecDot(fn, vn)
+					if d < minDot {
+						minDot = d
+					}
+					if d < -0.01 {
+						bad++
+					}
+				}
+			}
+			if bad > 0 {
+				t.Errorf("%s: %d triangle/vertex normals disagree with winding (minDot=%.3f)", tc.name, bad, minDot)
+			}
+		})
+	}
+}
+
+func TestCylinderCapPlanarUVs(t *testing.T) {
+	verts := BuildUnitCylinderVerts(16)
+	if len(verts) == 0 || len(verts)%24 != 0 {
+		t.Fatalf("unexpected cylinder vertex float count: %d", len(verts))
+	}
+	foundTopCenter := false
+	foundBotRim := false
+	for i := 0; i < len(verts); i += 8 {
+		px, py, pz := verts[i], verts[i+1], verts[i+2]
+		nx, ny, nz := verts[i+3], verts[i+4], verts[i+5]
+		u, v := verts[i+6], verts[i+7]
+		if math.Abs(float64(ny)) > 0.5 {
+			wantU := float32(px*0.5 + 0.5)
+			wantV := float32(pz*0.5 + 0.5)
+			if math.Abs(float64(u-wantU)) > 1e-4 || math.Abs(float64(v-wantV)) > 1e-4 {
+				t.Fatalf("cap vertex (%.2f,%.2f,%.2f) n=(%.1f,%.1f,%.1f) has non-planar UV (%.3f,%.3f), want (%.3f,%.3f)", px, py, pz, nx, ny, nz, u, v, wantU, wantV)
+			}
+			if ny > 0 && math.Abs(float64(px)) < 1e-4 && math.Abs(float64(pz)) < 1e-4 {
+				foundTopCenter = true
+			}
+			if ny < 0 && math.Abs(float64(px*px+pz*pz)-1.0) < 1e-3 {
+				foundBotRim = true
+			}
+		}
+	}
+	if !foundTopCenter || !foundBotRim {
+		t.Fatalf("missing cap vertices: topCenter=%v botRim=%v", foundTopCenter, foundBotRim)
+	}
+	// Verify cap triangle winding matches cap normal (+Y top, -Y bottom).
+	for i := 0; i < len(verts); i += 24 {
+		ny := verts[i+4]
+		if math.Abs(float64(ny)) < 0.5 {
+			continue
+		}
+		p0 := Vec3{float64(verts[i]), float64(verts[i+1]), float64(verts[i+2])}
+		p1 := Vec3{float64(verts[i+8]), float64(verts[i+9]), float64(verts[i+10])}
+		p2 := Vec3{float64(verts[i+16]), float64(verts[i+17]), float64(verts[i+18])}
+		fn := vecCross(Vec3{p1.X - p0.X, p1.Y - p0.Y, p1.Z - p0.Z}, Vec3{p2.X - p0.X, p2.Y - p0.Y, p2.Z - p0.Z})
+		if fn.Y*float64(ny) <= 0 {
+			t.Fatalf("cylinder cap triangle winding flips normal: ny=%.1f fn.Y=%.4f", ny, fn.Y)
+		}
+	}
+}

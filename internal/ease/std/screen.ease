@@ -503,6 +503,13 @@ to ring_points radius segments returns sequence of Point2D
     -> pts
 end
 
+# Thin circular disc facing +Z with planar [0..1]x[0..1] UVs (ideal for round badges, dials, lids, and decals).
+to disc r segs returns Mesh3D
+    n = max 12 (floor segs)
+    ring = ring_points r n
+    -> Mesh3D with kind = "extrude", size = (Point3D with x = 1, y = 1, z = 0.002), profile = ring, holes = (sequence of Ring2D), uv_mode = "normalized"
+end
+
 # Generates a 3D helical spine along `+Y` (`turns` full revolutions across `height` at `radius`).
 to helix_path radius height turns steps returns sequence of Point3D
     n = max 2 (floor steps)

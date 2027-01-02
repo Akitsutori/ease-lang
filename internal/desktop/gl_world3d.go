@@ -203,6 +203,10 @@ func buildLightVPOrtho(sunDir, target Vec3, half, near, far float64) [16]float32
 }
 
 func propLocalHalfExtents(p Prop3D) (Vec3, Vec3) {
+	if p.CustomMesh != nil {
+		return Vec3{float64(p.CustomMesh.MinPos[0]), float64(p.CustomMesh.MinPos[1]), float64(p.CustomMesh.MinPos[2])},
+			Vec3{float64(p.CustomMesh.MaxPos[0]), float64(p.CustomMesh.MaxPos[1]), float64(p.CustomMesh.MaxPos[2])}
+	}
 	sx, sy, sz := math.Abs(p.Scale.X), math.Abs(p.Scale.Y), math.Abs(p.Scale.Z)
 	switch p.MeshKind {
 	case WorldPrimBox, WorldPrimBevel:
@@ -271,7 +275,7 @@ func BuildAutoFitLightVPMatrix(sunDir, camPos Vec3, props []Prop3D) [16]float32 
 	var minW, maxW Vec3
 	hasOpaque := false
 	for _, p := range props {
-		if p.Material.Blend != 0 || p.Material.Blended() || p.MeshKind == 0 {
+		if p.Material.Blend != 0 || p.Material.Blended() || (p.MeshKind == 0 && p.CustomMesh == nil) {
 			continue
 		}
 		lMin, lMax := propLocalHalfExtents(p)
@@ -370,10 +374,29 @@ func BuildUnitSphereVerts(segs, rings int) []float32 {
 }
 
 // BuildUnitCylinderVerts generates a radius-1, height-1 cylinder centered at the origin.
+// Side walls wrap cylindrically in [0..1]; top and bottom caps use planar [0..1]x[0..1] UVs
+// matching buildGLTFCylinderMesh so circular decals, lids, and dials map without polar distortion.
 func BuildUnitCylinderVerts(segs int) []float32 {
 	v := pushRingPNU(nil, segs, -0.5, 1, 0.5, 1, 0, 0, 0, 0, 1)
 	for _, sign := range []float32{1, -1} {
-		v = pushRingPNU(v, segs, 0, 1, 0, 0, sign, sign, sign*0.5, 0, 1)
+		py := sign * 0.5
+		for s := range segs {
+			th0 := float64(s) / float64(segs) * 2 * math.Pi
+			th1 := float64(s+1) / float64(segs) * 2 * math.Pi
+			c0, s0 := float32(math.Cos(th0)), float32(math.Sin(th0))
+			c1, s1 := float32(math.Cos(th1)), float32(math.Sin(th1))
+			if sign > 0 {
+				// Top cap (+Y outward winding: center, (c1,s1), (c0,s0)).
+				v = pushPNU(v, 0, py, 0, 0, 1, 0, 0.5, 0.5)
+				v = pushPNU(v, c1, py, s1, 0, 1, 0, c1*0.5+0.5, s1*0.5+0.5)
+				v = pushPNU(v, c0, py, s0, 0, 1, 0, c0*0.5+0.5, s0*0.5+0.5)
+			} else {
+				// Bottom cap (-Y outward winding: center, (c0,s0), (c1,s1)).
+				v = pushPNU(v, 0, py, 0, 0, -1, 0, 0.5, 0.5)
+				v = pushPNU(v, c0, py, s0, 0, -1, 0, c0*0.5+0.5, s0*0.5+0.5)
+				v = pushPNU(v, c1, py, s1, 0, -1, 0, c1*0.5+0.5, s1*0.5+0.5)
+			}
+		}
 	}
 	return v
 }

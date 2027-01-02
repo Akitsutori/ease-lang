@@ -125,8 +125,10 @@ type Prop3D struct {
 	MeshSegments int
 	MeshProfile  []Vec2
 	MeshHoles    [][]Vec2
-	MeshUVMode   uint8      // 0=meters, 1=normalized
-	MeshDeform   [5]float64 // arch, cup, twist, wave, noise
+	MeshUVMode   uint8       // 0=meters, 1=normalized
+	MeshDeform   [5]float64  // arch, cup, twist, wave, noise
+	CustomMesh   *MeshData3D // optional prebuilt triangle mesh (used by GLB preview)
+	CustomKey    string      // cache key for CustomMesh
 	Pos          Vec3
 	Rot          Vec3
 	Scale        Vec3
@@ -135,11 +137,12 @@ type Prop3D struct {
 
 // World3D is a complete declarative 3D scene rendered via RenderWorld.
 type World3D struct {
-	Cam    Camera3D
-	Sun    Sun3D
-	Env    Environment3D
-	Props  []Prop3D
-	Lights []Mesh3DLight
+	Cam           Camera3D
+	Sun           Sun3D
+	Env           Environment3D
+	Props         []Prop3D
+	Lights        []Mesh3DLight
+	CullBackfaces bool // when true, enables GL_CULL_FACE on single-sided props for glTF parity
 }
 
 // FrameTelemetry captures per-frame GPU draw statistics for runtime verification.

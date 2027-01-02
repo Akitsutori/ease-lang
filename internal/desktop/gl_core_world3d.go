@@ -227,6 +227,21 @@ func (c *world3dCore) uploadPrimVerts(verts []float32) world3dPrimMesh {
 }
 
 func (c *world3dCore) resolvePropMesh(prop Prop3D) (world3dPrimMesh, Vec3) {
+	if prop.CustomMesh != nil && len(prop.CustomMesh.Positions) > 0 && len(prop.CustomMesh.Indices) > 0 {
+		if c.dynPrims == nil {
+			c.dynPrims = make(map[string]world3dPrimMesh)
+		}
+		key := prop.CustomKey
+		if key == "" {
+			key = fmt.Sprintf("custom:%p", prop.CustomMesh)
+		}
+		if pm, ok := c.dynPrims[key]; ok {
+			return pm, prop.Scale
+		}
+		pm := c.uploadPrimVerts(InterleavedPNU(*prop.CustomMesh))
+		c.dynPrims[key] = pm
+		return pm, prop.Scale
+	}
 	if prop.MeshKind == WorldPrimBevel || prop.MeshKind == WorldPrimLathe || prop.MeshKind == WorldPrimExtrude || prop.MeshKind == WorldPrimSweep || prop.MeshKind == WorldPrimSweepProfile || prop.MeshKind == WorldPrimLoft || prop.MeshKind == WorldPrimPatch || prop.MeshKind == WorldPrimSurface || HasMeshDeform(prop.MeshDeform) {
 		var key string
 		defKey := ""
@@ -476,6 +491,11 @@ func (c *world3dCore) renderWorld(w *World3D, width, height int, userTex map[uin
 	var activeProg uint32
 	boundFrame := make(map[uint32]world3dUniforms)
 	drawWithProg := func(prop Prop3D) (int, int) {
+		if w.CullBackfaces && prop.Material.DoubleSided == 0 {
+			glCall(p.glEnable, glCoreCullFace)
+		} else {
+			glCall(p.glDisable, glCoreCullFace)
+		}
 		prog, u := c.resolveProg(prop.Material.Shader)
 		if prog != activeProg {
 			glCall(p.glUseProgram, uintptr(prog))

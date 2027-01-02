@@ -225,7 +225,7 @@ func buildGLTFCapsuleMesh(r, h float64) gltfMeshData {
 }
 
 func buildGLTFTorusMesh(majR, minR float64) gltfMeshData {
-	const majSegs, minSegs = 24, 14
+	const majSegs, minSegs = 48, 20
 	var m gltfMeshData
 	for i := 0; i <= majSegs; i++ {
 		u := float64(i) / float64(majSegs)

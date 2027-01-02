@@ -23,7 +23,7 @@ Coordinate system: **Right-handed** (`+X` right, `+Y` up, `+Z` toward viewer, `1
 **Camera:** `screen:aim cam`->Point3D, `screen:project cam win p`->Point2D (behind: -10000), `screen:render win world`.
 
 **Meshes** (all return Mesh3D)
-- `screen:box w h d`, `sphere r`, `cylinder r h`, `capsule r h`, `torus R r`, `bevel w h d r`
+- `screen:box w h d`, `sphere r`, `cylinder r h`, `capsule r h`, `torus R r`, `bevel w h d r`, `disc r segs`
 - `screen:lathe prof segs`, `extrude out holes d` (UVs in `"meters"`), `extrude_uv out holes d uv_mode`
 - `screen:sweep path radii segs`, `sweep_profile prof path scales twists`, `loft rings heights`
 - `screen:patch w h sx sy arch cup twist wave`, `surface grid_pt3`, `deform mesh arch cup twist wave`, `displace mesh amp`
@@ -34,7 +34,9 @@ Coordinate system: **Right-handed** (`+X` right, `+Y` up, `+Z` toward viewer, `1
 
 **`pbr` presets** (return a calibrated `screen.Material3D`): `wood`, `plywood`, `leather`, `metal`, `painted_metal`, `brass`, `concrete`, `rust`, `glow_rune` (arguments in §5). Helpers: `rgb r g b`, `rgba r g b a`, `sample col h rough met`. Smart layers: `SurfaceCtx` (`u`, `v`, `curvature`, `ao`, `normal_y`, `height_y`, `seed`), `pbr:layer a b mask`, `corrosion`/`corrosion_mask`, `edge_wear`/`edge_wear_mask`, `moss`/`moss_mask`, `dust`/`dust_mask`.
 
-**CLI:** `ease preview file.ease [-out preview.png] [-zoom 2.5]` renders a headless 2x2 studio sheet. Tiled materials (`uv_scale`) need periodic noise `math:fbm (u*px) (v*py) oct px py`.
+**CLI:**
+- `ease check --glb asset.glb [--json]` — validates glTF 2.0 chunks, triangle count, bounds, embedded image sizes, `badNormalDots` (normal vs. winding parity), and `zeroLengthNormals`.
+- `ease preview file.ease|file.glb [-out preview.png] [-size px] [-zoom f] [-cull] [-single] [-yaw deg] [-pitch deg] [-dist m] [-target x,y,z]` — renders a headless 2×2 studio sheet or single targeted close-up directly from `.ease` or `.glb`. Pass `-cull` for glTF backface-culling parity! Tiled materials (`uv_scale`) need periodic noise `math:fbm (u*px) (v*py) oct px py`.
 
 ---
 
@@ -68,10 +70,11 @@ Reusable organic or repeated parts (leaves, planks, rivets, stones, twigs) must 
 - Main scenes should build **2–3 material variants** (young/mid/aged or clean/worn) so repeated parts never look copy-pasted.
 
 ### Verification Loop Per Tier (Deterministic Math First — No Vision-Token Waste)
-Do **not** rely on image preview diffing to catch geometry or triangulation bugs; it is expensive and misses missing back/top triangles. Verify with **deterministic `test` assertions** first:
+Do **not** rely on image preview diffing to catch geometry or triangulation bugs; it is expensive and misses missing back/top triangles. Verify with **deterministic checks** first:
 1. Run `ease test parts/<part>.ease` asserting: bounding box/grounding (`y = 0`), hole/feature counts, distinct coordinates across different `seed`s, contact distance `<= 2 mm`.
 2. Run `ease test main.ease` asserting valid glTF 2.0 export (`glTF` magic, expected material names, `metallicRoughnessTexture`, `normalTexture`).
-3. Keep `ease preview main.ease -out preview.png` for **human** review when requested.
+3. Run `ease check --glb asset.glb` asserting `badNormalDots=0`, `zeroNormals=0`, expected bounds, and image sizes — catches inverted/inside-out meshes before rendering.
+4. For decals, tire treads, seams, and final QA, render the **exported `.glb`** directly with backface culling enabled: `ease preview asset.glb -cull -out preview.png` (and targeted close-ups via `-single -yaw <deg> -pitch <deg> -dist <m> -target <x,y,z>`). Note: live Ease OpenGL windows disable culling by default, so `.ease` previews alone can hide inverted faces.
 
 ---
 
@@ -89,12 +92,14 @@ Do **not** rely on image preview diffing to catch geometry or triangulation bugs
 | Bent thin shell (blade, guard, fender) | `screen:bezier` + `screen:offset_curve` | Sample mounts with `screen:bezier_at` (`sample.position`, `sample.normal`). |
 | Bent shaft, forged arm, twig, cable, hose | `screen:sweep path radii segs` | Continuous smooth normals, zero segment seams. |
 | Bulbous / fluted organic body (straw, pumpkin, vessel) | `screen:loft rings heights` | Pass star-fluted `Ring2D`s (see §5). |
+| Thin round badge, dial, lid, circular decal | `screen:disc r segs` | Facing `+Z`, planar `[0..1]×[0..1]` UVs, real circular silhouette (no square alpha-mask corners). |
+| Torus ring, tire, O-ring, gasket | `screen:torus R r` | Always keep `scale = (1, 1, 1)` for OpenGL/glTF parity (vertex shader offsets `scale.y` along tube normal). |
 | Tight cloth/wire wrap around a handle | Stacked `screen:torus` coils | **Do not** use `sweep_profile` with flat rectangles on tight helices — parallel transport twists the ribbon. |
 | Ribbon, horn, curved chamfered rail | `screen:sweep_profile prof path scales twists` | Best on gentle curves; set `sided = "double"` on thin ribbons. |
 
 ---
 
-## 4. Top-8 Ease Syntax & Type Guardrails (Zero-Retry Rules)
+## 4. Top-11 Ease Syntax & Type Guardrails (Zero-Retry Rules)
 
 1. **No built-in param names:** Never name parameters `count`, `size`, `type`, `kind` (use `total`, `sz`, `mode`, `shape`).
 2. **Assign every non-void call:** `n = screen:exportGlb world "out.glb"` (bare call is a compile error).
@@ -102,9 +107,11 @@ Do **not** rely on image preview diffing to catch geometry or triangulation bugs
 4. **Global math built-ins:** Use `abs`, `min`, `max`, `floor`, `round` — **`math:abs` does not exist**.
 5. **Typed `PBRSample` return:** Inside `to fn ... returns screen.PBRSample`, return `screen.PBRSample with color = ..., height = ..., roughness = ..., metalness = ...` directly.
 6. **Sequence mixing:** Use `append seq item` for single props instead of `concat (sequence p) props` (avoids `Prop3D` vs `screen.Prop3D` mismatch).
-7. **Preview entry point:** `ease preview` requires a top-level `main` call inside the target `.ease` file that calls `screen:render` or `screen:exportGlb`.
+7. **Preview entry point:** `ease preview file.ease` requires a top-level `main` call inside the target `.ease` file that calls `screen:render` or `screen:exportGlb`. Previewing `.glb` skips baking completely and runs in milliseconds.
 8. **WASM parity:** Build small `Ring2D` lists with `append` rather than multi-element inline record literals inside stdlib-style helpers.
 9. **Qualified `returns screen.<Rec>`:** Returning `-> screen:extrude_uv ...` or `-> base with ...` (where `base` came from `screen:bakePbr`) directly can fail typecheck; construct `-> screen.Mesh3D with ...` / `-> screen.Material3D with ...` explicitly.
+10. **No `expect` inside `if`/`loop` and no `else if`:** Keep `expect` at top level of `test` blocks (use guard clauses or boolean accumulators), and write separate `if ... end` blocks instead of `else if`.
+11. **`ease.exe` vs `go run ./cmd/ease`:** Rebuilt `ease.exe` embeds stdlib & host stub (`-tags embedwasmhost`); after changing `internal/desktop/` or `internal/ease/`, use `go run ./cmd/ease` or rebuild `ease.exe` so stale binaries do not run old engine code.
 
 ---
 
@@ -163,6 +170,15 @@ A 256 px texture stretched once around a 1.8 m drum is ~7 mm per texel. Do not u
 - **Not in `.glb`:** glTF has no detail or height maps. For a file-only deliverable, bake pores into albedo/normal or model real depth.
 - **Avoid comic outlines:** do not darken chip edges in albedo and keep normal strength about 2; the step in the normal map already reads as an edge.
 
+### Primitive UV Cheat Sheet (Verify Before Writing Texture Math)
+| Primitive | `u` axis | `v` axis | Critical Rule |
+|---|---|---|---|
+| `torus R r` | Around major circle | Around tube cross-section | **`v = 0` / `1` = outer tread crown** (`dist = min v (1.0 - v)`), `v = 0.25 / 0.75` = smooth sidewalls, `v = 0.5` = inner bead against rim. |
+| `cylinder r h` | Side: circumference; Cap: planar X | Side: height; Cap: planar Z | Both OpenGL and glTF use **planar `[0..1]×[0..1]`** UVs on caps (`cx*0.5+0.5, cz*0.5+0.5`). |
+| `disc r segs` | Planar X `[0..1]` | Planar Y `[0..1]` | Thin circular `+Z` badge/decal; flip `mv = 1.0 - v` if texture row `y = 1` is top of image. |
+| `box` / `bevel` | Face horizontal `[0..1]` | Face vertical `[0..1]` | On `+Z` front face, `v = 0` is bottom; flip `mv = 1.0 - v` for upright text/emblems. |
+| `loft` / `sweep` / `lathe` | Around circumference | Along length/height | Keep noise frequencies **isotropic** (e.g. lower `u`, higher `v` on long tubes) to avoid stretched rust; `BuildLoftMeshData` auto-orients rings CCW from `+Y` (`signed_area_xz < 0`). |
+
 ### Copy-Ready: Fluted Organic Ring + Longitudinal Straw (`loft`)
 ```ease
 to fluted_ring radius flute_amp flutes segs phase returns screen.Ring2D
@@ -170,7 +186,8 @@ to fluted_ring radius flute_amp flutes segs phase returns screen.Ring2D
     loop over range 0 (segs - 1)
         a = (it / segs) * math.tau
         r = radius + flute_amp * (math:sin (a * flutes + phase))
-        pts = append pts (screen.Point2D with x = (math:cos a) * r, y = (math:sin a) * r)
+        # (sin a, cos a) yields CCW rings viewed from +Y (signed_area_xz < 0); BuildLoftMeshData also auto-orients.
+        pts = append pts (screen.Point2D with x = (math:sin a) * r, y = (math:cos a) * r)
     end
     -> screen.Ring2D with points = pts
 end

@@ -1081,7 +1081,8 @@ func appendSmoothRingsMesh(rings [][]Vec3, vCoords []float32, capEnds bool) Mesh
 			default:
 				ti = Vec3{pos[i+1][j].X - pos[i-1][j].X, pos[i+1][j].Y - pos[i-1][j].Y, pos[i+1][j].Z - pos[i-1][j].Z}
 			}
-			c := vecCross(ti, tj)
+			// Match outward triangle winding (b-a) x (c-a) = tj x ti so smooth normals agree with backface culling.
+			c := vecCross(tj, ti)
 			l := math.Sqrt(vecDot(c, c))
 			if l > 1e-9 {
 				nrm[i][j] = Vec3{c.X / l, c.Y / l, c.Z / l}
@@ -1120,16 +1121,25 @@ func appendSmoothRingsMesh(rings [][]Vec3, vCoords []float32, capEnds bool) Mesh
 			}
 			inv := 1.0 / float64(mCount)
 			ctr := Vec3{cx * inv, cy * inv, cz * inv}
-			var dir Vec3
-			if flip {
-				dir = Vec3{rings[0][0].X - rings[1][0].X, rings[0][0].Y - rings[1][0].Y, rings[0][0].Z - rings[1][0].Z}
-			} else {
-				dir = Vec3{rings[n-1][0].X - rings[n-2][0].X, rings[n-1][0].Y - rings[n-2][0].Y, rings[n-1][0].Z - rings[n-2][0].Z}
+			// Compute cap normal from the cap ring's own triangle fan so tapered lofts stay flat-shaded upward/downward.
+			var fnSum Vec3
+			for j := range mCount {
+				a := rings[idx][j]
+				b := rings[idx][(j+1)%mCount]
+				va := Vec3{a.X - ctr.X, a.Y - ctr.Y, a.Z - ctr.Z}
+				vb := Vec3{b.X - ctr.X, b.Y - ctr.Y, b.Z - ctr.Z}
+				var tri Vec3
+				if flip {
+					tri = vecCross(vb, va)
+				} else {
+					tri = vecCross(va, vb)
+				}
+				fnSum = Vec3{fnSum.X + tri.X, fnSum.Y + tri.Y, fnSum.Z + tri.Z}
 			}
-			dl := math.Sqrt(vecDot(dir, dir))
+			dl := math.Sqrt(vecDot(fnSum, fnSum))
 			fn := [3]float32{0, 1, 0}
 			if dl > 1e-9 {
-				fn = [3]float32{float32(dir.X / dl), float32(dir.Y / dl), float32(dir.Z / dl)}
+				fn = [3]float32{float32(fnSum.X / dl), float32(fnSum.Y / dl), float32(fnSum.Z / dl)}
 			}
 			cIdx := appendMeshVert(&m, [3]float32{float32(ctr.X), float32(ctr.Y), float32(ctr.Z)}, fn, [2]float32{0.5, 0.5})
 			rStart := uint32(len(m.Positions) / 3)
@@ -1236,6 +1246,9 @@ func BuildLoftMeshData(rings2D [][]Vec2, heights []Vec2) MeshData3D {
 	if mCount < 3 {
 		return BuildBoxMeshData(0.1, 0.1, 0.1)
 	}
+	// Auto-orient rings so they are CCW viewed from +Y (negative signed area in (x,z))
+	// matching appendSmoothRingsMesh's outward winding and smooth normals regardless of caller order.
+	reverseRings := signedArea2D(rings2D[0]) > 0
 	rings := make([][]Vec3, n)
 	vCoords := make([]float32, n)
 	for i := range n {
@@ -1247,7 +1260,11 @@ func BuildLoftMeshData(rings2D [][]Vec2, heights []Vec2) MeshData3D {
 		rr := resampleRing2D(rings2D[i], mCount)
 		ring3 := make([]Vec3, mCount)
 		for j, q := range rr {
-			ring3[j] = Vec3{X: q.X, Y: y, Z: q.Y}
+			dst := j
+			if reverseRings {
+				dst = mCount - 1 - j
+			}
+			ring3[dst] = Vec3{X: q.X, Y: y, Z: q.Y}
 		}
 		rings[i] = ring3
 	}

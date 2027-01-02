@@ -16,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	"ease-lang/internal/desktop"
 	"ease-lang/internal/ease"
 )
 
@@ -296,10 +297,13 @@ func checkNonEmptySource(src string) error {
 func cmdCheckWithWriters(args []string, out, errOut io.Writer) int {
 	file := ""
 	jsonMode := false
+	glbMode := false
 	for _, a := range args {
 		switch a {
 		case "--json":
 			jsonMode = true
+		case "--glb", "-glb":
+			glbMode = true
 		default:
 			if file == "" && !strings.HasPrefix(a, "-") {
 				file = a
@@ -307,7 +311,7 @@ func cmdCheckWithWriters(args []string, out, errOut io.Writer) int {
 		}
 	}
 	if file == "" {
-		fmt.Fprintln(errOut, "Usage: ease check <file.ease> [--json]")
+		fmt.Fprintln(errOut, "Usage: ease check [--glb] <file.ease|file.glb> [--json]")
 		return 2
 	}
 
@@ -319,6 +323,35 @@ func cmdCheckWithWriters(args []string, out, errOut io.Writer) int {
 			fmt.Fprintf(errOut, "Cannot read %q: %v\n", file, err)
 		}
 		return 1
+	}
+	if glbMode || strings.EqualFold(filepath.Ext(file), ".glb") || (len(src) >= 4 && string(src[:4]) == "glTF") {
+		rep, inspectErr := desktop.InspectGLB(src)
+		if jsonMode {
+			writeJSON(out, rep)
+		} else if inspectErr != nil {
+			fmt.Fprintf(errOut, "FAIL: %s: %v\n", file, inspectErr)
+		} else {
+			status := "OK"
+			if !rep.OK {
+				status = "FAIL"
+			}
+			fmt.Fprintf(out, "%s: %s (%d nodes, %d meshes, %d tris, %d materials, %d images, badNormalDots=%d, zeroNormals=%d, bounds=[%.3f,%.3f,%.3f]..[%.3f,%.3f,%.3f])\n",
+				status, file, rep.Nodes, rep.Meshes, rep.Triangles, rep.Materials, rep.Images,
+				rep.BadNormalDots, rep.ZeroLengthNormals,
+				rep.MinPos[0], rep.MinPos[1], rep.MinPos[2],
+				rep.MaxPos[0], rep.MaxPos[1], rep.MaxPos[2])
+			for _, iss := range rep.MeshIssues {
+				fmt.Fprintf(errOut, "  issue node=%q mesh=%d prim=%d tris=%d badNormalDots=%d zeroNormals=%d minDot=%.3f hasNormals=%v\n",
+					iss.Node, iss.Mesh, iss.Primitive, iss.Triangles, iss.BadNormalDots, iss.ZeroLengthNormals, iss.MinNormalDot, iss.HasNormals)
+			}
+			for _, e := range rep.Errors {
+				fmt.Fprintf(errOut, "  error: %s\n", e)
+			}
+		}
+		if inspectErr != nil || !rep.OK {
+			return 1
+		}
+		return 0
 	}
 	if emptyErr := checkNonEmptySource(string(src)); emptyErr != nil {
 		if jsonMode {
