@@ -119,6 +119,7 @@ Build recognizable 3D objects from 2–3 `Prop3D` primitives derived from one do
 ---
 
 ## 5. Declarative 3D Assets & glTF Export (`.glb`)
+For game-asset budgets (`<= 5.000` tris, `1` mesh, `1` material) and the `ease check --glb --max-tris --max-meshes --max-materials --top` gate, see `skills/ease-3d-assets/SKILL.md` §7.
 
 > **Standalone 3D Game Assets:** For photorealistic `.glb` props, procedural PBR weathering (`256×256`–`512×512`), and multi-file asset composition, use `skills/ease-3d-assets/SKILL.md` instead of the game-loop recipes above.
 

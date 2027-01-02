@@ -14,9 +14,10 @@ Coordinate system: **Right-handed** (`+X` right, `+Y` up, `+Z` toward viewer, `1
 `llms.txt` covers the language only; all 3D signatures live here. `screen.<Type>` records are built with `with`.
 
 **Types**
-- `World3D` (`camera`, `sun`, `environment`, `props`, `groups`, `lights`), `Sun3D`, `Environment3D`
+- `World3D` (`camera`, `sun`, `environment`, `props`, `groups`, `lights`), - `Sun3D` (`direction`, `color`, `intensity`, `shadows`), `Environment3D` (`sky`, `horizon`, `ambient`, `fog`, `bloom`, `exposure`, `tonemap`), `Camera3D` (`position`, `yaw`, `pitch`, `roll`, `fov`)
 - `Group3D` (opt `name`, `position`, `rotation`, `scale`, `props`, `groups`), `Prop3D` (opt `name`, `mesh`, `material`, `position`, `rotation`, `scale`)
-- `Material3D` (opt `name`, `color`, `roughness`, `metalness`, `emissive`, `glow`, `opacity`, `pattern` `"solid"|"grid"|"checker"|"noise"|"edge"`, `blend`, `texture`, `roughness_map`, `metalness_map`, `normal_map`, `emissive_map`, `sided`, `uv_scale`, `alpha_mode` `"auto"|"opaque"|"mask"|"blend"`)
+- `Material3D` (opt `name`, `color` **hex `text`** e.g. `"#ad3e20"` — NOT `screen.Color`, `roughness`, `metalness`, `emissive`, `glow`, `opacity`, `pattern` `"solid"|"grid"|"checker"|"noise"|"edge"`, `blend`, `texture`, `roughness_map`, `metalness_map`, `normal_map`, `emissive_map`, `sided`, `uv_scale`, `alpha_mode` `"auto"|"opaque"|"mask"|"blend"`)
+- Construct `screen.Prop3D with ...` and `screen.Group3D with ...` (record literals, **never** `screen:prop` / `screen:group`).
 - Ease renderers only, omitted from `.glb`: `Material3D` fields `detail_normal_map`, `detail_roughness_map`, `detail_scale`, `height_map`, `parallax_depth` (see §5)
 - `Ring2D` (`points`), `UVMode` (`"meters"|"normalized"`), `SidedMode` (`"single"|"double"`), `PBRSample` (`color`, `height`, `roughness`, `metalness`)
 
@@ -25,7 +26,7 @@ Coordinate system: **Right-handed** (`+X` right, `+Y` up, `+Z` toward viewer, `1
 **Meshes** (all return Mesh3D)
 - `screen:box w h d`, `sphere r`, `cylinder r h`, `capsule r h`, `torus R r`, `bevel w h d r`, `disc r segs`
 - `screen:lathe prof segs`, `extrude out holes d` (UVs in `"meters"`), `extrude_uv out holes d uv_mode`
-- `screen:sweep path radii segs`, `sweep_profile prof path scales twists`, `loft rings heights`
+- `screen:sweep path radii segs` (`radii` length must match `path` length), `sweep_profile prof path scales twists`, `loft rings heights`
 - `screen:patch w h sx sy arch cup twist wave`, `surface grid_pt3`, `deform mesh arch cup twist wave`, `displace mesh amp`
 - `screen:decal_patch lathe_prof y0 y1 angle span offset` (cutout overlay on a lathe wall; radians, 0 = front)
 - `screen:helix_path r h turns steps` returns `sequence of Point3D` (sweep paths)
@@ -35,7 +36,8 @@ Coordinate system: **Right-handed** (`+X` right, `+Y` up, `+Z` toward viewer, `1
 **`pbr` presets** (return a calibrated `screen.Material3D`): `wood`, `plywood`, `leather`, `metal`, `painted_metal`, `brass`, `concrete`, `rust`, `glow_rune` (arguments in §5). Helpers: `rgb r g b`, `rgba r g b a`, `sample col h rough met`. Smart layers: `SurfaceCtx` (`u`, `v`, `curvature`, `ao`, `normal_y`, `height_y`, `seed`), `pbr:layer a b mask`, `corrosion`/`corrosion_mask`, `edge_wear`/`edge_wear_mask`, `moss`/`moss_mask`, `dust`/`dust_mask`.
 
 **CLI:**
-- `ease check --glb asset.glb [--json]` — validates glTF 2.0 chunks, triangle count, bounds, embedded image sizes, `badNormalDots` (normal vs. winding parity), and `zeroLengthNormals`.
+- `ease check --glb asset.glb [--json] [--max-tris N] [--max-meshes N] [--max-materials N] [--top N] [--compare hero.glb] [--max-hausdorff-ratio R] [--max-bbox-ratio R] [--max-area-ratio R] [--max-volume-ratio R]` — validates glTF 2.0 chunks, triangle count, bounds, embedded image sizes, `badNormalDots`, and `zeroLengthNormals`. Optional budget flags fail with exit `1` when exceeded; `--top N` prints the largest triangle groups (`wheel_spoke_1..12` → `wheel_spoke_*`); `--compare hero.glb` measures bidirectional BVH point-to-triangle Hausdorff/RMS distance, bbox delta, surface-area delta, and signed-volume delta against a reference GLB without GPU rendering.
+- `ease run --glb-max-error <meters> [--glb-max-rel-error <ratio>] [--glb-thin-radius <meters>] [--glb-suffix <s>] file.ease` — exports chordal-error-bounded game-LOD `.glb` files (scaling `torus`, `sphere`, `cylinder`, `capsule`, `lathe`, and `sweep` incl. 3D+radius RDP spine simplification, while keeping low-poly shapes intact and hero `.ease`/`.glb` files untouched). Use `--glb-max-rel-error` (e.g. `0.015` = 1.5%) so small circular features (badges, headset rings, hubs) stay round instead of turning hexagonal, and `--glb-thin-radius` (e.g. `0.004`) so wires/spokes collapse to open 4-sided tubes. Zero limits preserve exact hero defaults.
 - `ease preview file.ease|file.glb [-out preview.png] [-size px] [-zoom f] [-cull] [-single] [-yaw deg] [-pitch deg] [-dist m] [-target x,y,z]` — renders a headless 2×2 studio sheet or single targeted close-up directly from `.ease` or `.glb`. Pass `-cull` for glTF backface-culling parity! Tiled materials (`uv_scale`) need periodic noise `math:fbm (u*px) (v*py) oct px py`.
 
 ---
@@ -48,6 +50,14 @@ Never jump straight into coding or default to a generic template. List 4 items f
 2. **Parts list:** Every visible sub-part + exact mount/contact point (e.g. collar, side arms, beads, lantern + chain, wrap + leaves, pommel).
 3. **Materials & UV axis:** Per zone: Hex albedo, `metalness`, `roughness`, **fiber/grain direction** (`u` = circumference, `v` = height/length).
 4. **Centerline rule:** For curved/bent objects, define ONE spline function (`to shaft_pos t returns screen.Point3D`). Derive **every** attached ring, wrap, bead, pommel, and bracket from `shaft_pos t` — never hardcode offsets.
+5. **Strict Domain Modeling (`domain.ease` first):** Before writing geometry functions, define closed unions for variants/sides/states (e.g. `def Side = "left" | "right"`), constrained numeric domains (`def Unit01 = number >= 0.0 and <= 1.0`, `def Radius = number > 0.0`), and pure `def` dimension/anchor constants (record literals only — no user-function calls inside `def`). Never pass raw unchecked strings or magic offsets through sub-assemblies.
+
+### Physical Construction Laws (Think Like a Mechanical Engineer)
+Never roll arbitrary coordinates and hope the preview looks right. Before writing or fixing an assembly, verify **constructibility** with mathematical invariants:
+1. **Continuous curves & kink freedom:** Define curved frames/tubes via ONE pure spline function `to curve_pos t returns screen.Point3D` (`t` in `Unit01`). Derive attached mounts, stubs, and weld rings from `curve_pos t`. Assert strictly monotonic slope/smooth curvature (`given t is TInterior`) so no accidental S-bend or kink appears.
+2. **Coaxial stems & perpendicular weld rings:** Steering stems exit the headset coaxially before bending smoothly forward (small `dz/dy` at `t = 0`). Every `torus` weld ring wraps **perpendicular** to the tube it joins (check the axis of its thin bounding dimension against the tube tangent).
+3. **Non-penetration & stacked-hardware clearance:** Stacked fasteners (washer, nut, bolt head) sit at `|x| - half_w >= host_outer_face` — never buried inside a disc or bracket. Seats, fenders, and racks clear underlying curved tubes across their full overlap range (`top_of_tube < bottom_of_seat`).
+4. **Visible material contrast:** On dark rubbers/paints, verify **both** height-map delta and final RGB albedo contrast in tests, then confirm with one `-cull -single` close-up render.
 
 ---
 
@@ -56,10 +66,10 @@ Never jump straight into coding or default to a generic template. List 4 items f
 Do **not** build complex assets as one monolith. Small details vanish at 12 px in a full-scene preview; isolated part previews render them at full `768×768`.
 
 ### 3-Tier Directory Layout (`my_asset/`)
-- **Tier 1 — Atom Parts (`parts/*.ease`):** Reusable single objects (`nail.ease`, `screw.ease`, `tin_can.ease`, `horseshoe.ease`, `board.ease`, `lantern.ease`).
-  - Export **pure** functions (`to build_lantern silver_mat glow_mat returns screen.Group3D`).
-  - **No top-level `main` call** inside importable part files (prevents side-effect exports/renders on `import`).
-  - Include a `test` block asserting dimensions, bounds, and contact points.
+- **Tier 1 — Atom Parts (`parts/*.ease`) & Reusable Materials (`materials/*.ease`, optional):** Reusable single objects (`nail.ease`, `screw.ease`, `tin_can.ease`, `horseshoe.ease`, `board.ease`, `lantern.ease`) and — when the prompt calls for specific weathering, treads, grain, or decals — pure procedural material modules (`corrosion.ease`, `rubber_tread.ease`, `enamel_metal.ease`, `badge_decal.ease`).
+  - Export **pure** functions (`to build_lantern silver_mat glow_mat returns screen.Group3D`, or `to bake_tread win name sz returns screen.Material3D`).
+  - **No top-level `main` call** inside importable part/material files (prevents side-effect exports/renders on `import`).
+  - Include a `test` block asserting dimensions, bounds, and contact points (for parts) or non-constant PBR variation (for materials).
 - **Tier 2 — Sub-Assemblies (`sub/*.ease`):** Import verified atoms (`import "../parts/horseshoe.ease" as hs`), verify flush joints/contacts with `test` + `ease preview`.
 - **Tier 3 — Hero Scene (`main.ease`):** Pure composition of Tier 1/2 groups + `build_asset_world win tex_sz` + top-level `main` exporting `.glb` and calling `screen:render`.
 
@@ -69,11 +79,17 @@ Reusable organic or repeated parts (leaves, planks, rivets, stones, twigs) must 
 - **Material:** `seed`, wear/yellowing factor, UV offset (`to build_leaf_mat win name sz seed yellowing uv_ox uv_oy returns screen.Material3D`).
 - Main scenes should build **2–3 material variants** (young/mid/aged or clean/worn) so repeated parts never look copy-pasted.
 
+### Test-First (TDD) & Property-Based (`given`) Tests (Before Implementation)
+Do **not** defer tests until after geometry is written — lock invariants first so silent sign, grounding, and color bugs cannot slip past the compiler:
+1. Write `test` blocks with leading **`given`** parameters referencing named `def` unions or ranges (e.g. `def Side = "left" | "right"`, then `given side is Side`; never inline `"left" | "right"` in `given`; or `given seed is number >= 1.0 and <= 10.0`) **before** implementing each part function.
+2. Assert **mirroring/sign invariants** (left `x < 0` vs. right `x > 0`, outward vs. inward hardware offsets), **grounding (`y = 0`)**, **contact distance (`<= 2 mm`)**, **non-grayscale albedo** for painted materials, **procedural texture invariants** (e.g. corrosion/wear masks higher at seam/weld ends than mid-span, periodic tread/grain contrast between crown and sidewall, `alpha = 0` outside cutouts and `255` on anchors, distinct output across `seed`s), **curved spline endpoint/symmetry invariants**, and **deterministic variation across `seed`s**.
+3. Run `ease test` red → implement the minimal module → confirm green before moving to the next tier.
+
 ### Verification Loop Per Tier (Deterministic Math First — No Vision-Token Waste)
 Do **not** rely on image preview diffing to catch geometry or triangulation bugs; it is expensive and misses missing back/top triangles. Verify with **deterministic checks** first:
 1. Run `ease test parts/<part>.ease` asserting: bounding box/grounding (`y = 0`), hole/feature counts, distinct coordinates across different `seed`s, contact distance `<= 2 mm`.
 2. Run `ease test main.ease` asserting valid glTF 2.0 export (`glTF` magic, expected material names, `metallicRoughnessTexture`, `normalTexture`).
-3. Run `ease check --glb asset.glb` asserting `badNormalDots=0`, `zeroNormals=0`, expected bounds, and image sizes — catches inverted/inside-out meshes before rendering.
+3. Run `ease check --glb asset.glb --top 12` (add `--max-tris`, `--max-meshes`, `--max-materials` for game targets) asserting `badNormalDots=0`, `zeroNormals=0`, expected bounds, budget compliance, and image sizes — catches inverted/inside-out meshes and runaway tessellation before rendering.
 4. For decals, tire treads, seams, and final QA, render the **exported `.glb`** directly with backface culling enabled: `ease preview asset.glb -cull -out preview.png` (and targeted close-ups via `-single -yaw <deg> -pitch <deg> -dist <m> -target <x,y,z>`). Note: live Ease OpenGL windows disable culling by default, so `.ease` previews alone can hide inverted faces.
 
 ---
@@ -103,10 +119,10 @@ Do **not** rely on image preview diffing to catch geometry or triangulation bugs
 
 1. **No built-in param names:** Never name parameters `count`, `size`, `type`, `kind` (use `total`, `sz`, `mode`, `shape`).
 2. **Assign every non-void call:** `n = screen:exportGlb world "out.glb"` (bare call is a compile error).
-3. **`grid` literal syntax:** `grid X Y of T with <val> end` (no `of X by Y`, no `->` inside grid literal).
-4. **Global math built-ins:** Use `abs`, `min`, `max`, `floor`, `round` — **`math:abs` does not exist**.
-5. **Typed `PBRSample` return:** Inside `to fn ... returns screen.PBRSample`, return `screen.PBRSample with color = ..., height = ..., roughness = ..., metalness = ...` directly.
-6. **Sequence mixing:** Use `append seq item` for single props instead of `concat (sequence p) props` (avoids `Prop3D` vs `screen.Prop3D` mismatch).
+3. **`grid` syntax:** Fixed literals use `grid X Y of T with <val> end`; dynamic procedural textures use `swarm over (grid sz sz of T) -> helper ((it.x - 1) / sz) ((it.y - 1) / sz) ...` (1-based `it.x`/`it.y`). Never populate a grid with a multi-line `loop over` containing `->`.
+4. **Global math built-ins & imports:** Use `abs`, `min`, `max`, `floor`, `round` — **`math:abs` does not exist**. Import only what the file actually calls (`import math`, `import screen`, `import pbr` when using `pbr:*`; add `system`/`testing`/`text` only if used in a `test` block).
+5. **Typed `PBRSample` return:** Inside `to fn ... returns screen.PBRSample`, return `screen.PBRSample with color = (pbr:rgb r g b), height = ..., roughness = ..., metalness = ...` directly (`PBRSample.color` is `screen.Color`, while `Material3D.color` is hex `text`).
+6. **Sequence mixing, `with` & `if` syntax:** Use `append seq item` for single props. Never put a newline directly after `with` (keep fields comma-separated on the same line, wrap only after `,`, no closing `end`). Never write inline `x = if c then a else b end` — assign a default first, then override inside `if c ... end`. Keep `def` constants 100% pure (literals/records only — no user-function calls).
 7. **Preview entry point:** `ease preview file.ease` requires a top-level `main` call inside the target `.ease` file that calls `screen:render` or `screen:exportGlb`. Previewing `.glb` skips baking completely and runs in milliseconds.
 8. **WASM parity:** Build small `Ring2D` lists with `append` rather than multi-element inline record literals inside stdlib-style helpers.
 9. **Qualified `returns screen.<Rec>`:** Returning `-> screen:extrude_uv ...` or `-> base with ...` (where `base` came from `screen:bakePbr`) directly can fail typecheck; construct `-> screen.Mesh3D with ...` / `-> screen.Material3D with ...` explicitly.
@@ -137,7 +153,7 @@ s1 = pbr:layer s0 (pbr:edge_wear ctx 188 192 198) (pbr:edge_wear_mask ctx 0.55)
 s2 = pbr:layer s1 (pbr:moss ctx) (pbr:moss_mask ctx 0.45)
 s3 = pbr:layer s2 (pbr:dust ctx) (pbr:dust_mask ctx 0.30)
 ```
-Bake the stacked `grid sz sz of screen.PBRSample` once via `screen:bakePbr`.
+Bake the stacked `grid sz sz of screen.PBRSample` once via `screen:bakePbr`. Keep reusable surface patterns (e.g. rust/corrosion masks, tire treads along `torus` `v = 0 / 1`, decals) in optional `materials/*.ease` modules so multiple parts/assets can import and share them **when the prompt asks for those surface details** — do not force weathering onto clean assets.
 
 ### Custom Material Rules
 - Use **native `math:fbm x y octaves px py`** (`px, py >= 1` for seamless tiling) + `math:fract`, `math:saturate`, `math:smoothstep`. Bake all 4 maps in one pass via `screen:bakePbr win name samples normal_strength`.
@@ -239,4 +255,27 @@ test "valid glTF 2.0 export with PBR maps"
     expect contains txt "metallicRoughnessTexture"
     expect contains txt "normalTexture"
 end
+```
+
+---
+
+## 7. Game-LOD & Export-Budgets (Measure Before Optimizing)
+
+Before simplifying silhouettes or replacing spokes with alpha cards, **measure the exported `.glb`** — primitive tessellation in `internal/ease/gltf_export.go` is usually far more expensive than visible detail (e.g. tire treads are already textures at 0 extra triangles).
+
+### Current Default Triangle Costs (`internal/ease/gltf_export.go`)
+| Constructor | Default Tessellation | Triangles per Prop | Game-Budget Watch-Out |
+|---|---|---:|---|
+| `screen:torus R r` | `48 × 20` | **`1.920`** | Biggest hidden cost: even tiny weld rings or grip flanges emit `1.920` tris each. |
+| `screen:sphere r` | `32 × 22` | **`1.408`** | Avoid for small end caps, bolts, or rivets. |
+| `screen:capsule r h` | `20 × 15` | `~600` | Overkill for tiny pins. |
+| `screen:cylinder r h` | `20` sides + caps | `80` | Adds up quickly on `24–50` spokes (`1.920–4.000` tris). |
+| `screen:lathe` / `sweep` | caller `segs` | varies | Reduce `segs` and path point count for `game` builds. |
+
+### Fast, Low-Cost Verification Workflow
+1. **Use two bake resolutions:** Pass `tex_sz = 32` or `64` inside `test` blocks and geometry iterations (`< 2 s`), reserving `256` / `512` for final `.glb` exports.
+2. **Keep `hero` and `game` separate via export-time LOD:** Model once at full precision and export game variants with `ease run --headless --glb-max-error 0.002 --glb-suffix _game my_asset.ease` so hero `.glb` files remain untouched.
+3. **Gate budget & geometric fidelity deterministically (milliseconds, zero vision tokens):** Run `ease check --glb asset_game.glb --max-tris 5000 --compare asset.glb --max-hausdorff-ratio 0.005 --max-bbox-ratio 0.005 --top 12` (add `--json` or call `desktop.InspectGLB` / `desktop.CompareGLB` in Go tests) to verify triangle budgets, `bad_normal_dots`, `zero_length_normals`, Hausdorff/RMS surface error, bounds, area, and signed volume.
+4. **Do one final rendered check for perceptual parity:** Pure geometric metrics catch silhouette, shift, shrink, collapse, and winding bugs cheaply, but cannot *guarantee* perceptual/shading equivalence — always inspect one `ease preview asset_game.glb -cull` render against the hero reference before shipping.
+5. **Still planned (not yet implemented):** A generic `ease pack-glb --merge --atlas` packer (single mesh + texture atlas) and `ease preview --compare`; do not invoke those flags before they land.
 ```
