@@ -27,10 +27,10 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
 
@@ -38,7 +38,7 @@ jobs:
         run: go install golang.org/x/tools/gopls@latest
 
       - name: Setup Node.js (for WASM parity & JS checks)
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 20
 
@@ -54,7 +54,7 @@ jobs:
         run: go run ./tools/ci ${{ matrix.race_flag }} ${{ matrix.vscode_flag }} -src-bundle "${{ runner.os == 'Linux' && format('ease_{0}_src.txt', steps.ver.outputs.version) || '' }}" -version "${{ steps.ver.outputs.version }}" -out "${{ steps.ver.outputs.asset_name }}"
 
       - name: Upload build artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ${{ steps.ver.outputs.asset_name }}
           path: ${{ steps.ver.outputs.asset_name }}
@@ -62,7 +62,7 @@ jobs:
 
       - name: Upload VS Code extension artifact
         if: runner.os == 'Linux'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ease-vscode-vsix
           path: editors/vscode/*.vsix
@@ -70,7 +70,7 @@ jobs:
 
       - name: Upload source bundle artifact
         if: runner.os == 'Linux'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ease-src-bundle
           path: ease_${{ steps.ver.outputs.version }}_src.txt
@@ -82,13 +82,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Download build artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           path: dist
           merge-multiple: true
 
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           files: dist/*
           generate_release_notes: true
