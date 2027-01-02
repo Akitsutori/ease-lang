@@ -1,0 +1,100 @@
+import math
+import pbr
+import screen
+
+def WearLevel = "fresh" | "played" | "weathered"
+
+def EnamelParams
+  rust_amount = 0.0
+  chip_amount = 0.0
+  grime = 0.0
+end
+
+to enamel_params wear returns EnamelParams
+  p = match wear
+    "fresh" -> EnamelParams with rust_amount = 0.05, chip_amount = 0.02, grime = 0.03
+    "played" -> EnamelParams with rust_amount = 0.35, chip_amount = 0.18, grime = 0.15
+    "weathered" -> EnamelParams with rust_amount = 0.75, chip_amount = 0.45, grime = 0.35
+    else -> EnamelParams with rust_amount = 0.05, chip_amount = 0.02, grime = 0.03
+  end
+  -> p
+end
+
+to weld_rust_mask u v seed returns number
+  edge = (1.0 - (math:smoothstep 0.0 0.08 v)) + (math:smoothstep 0.92 1.0 v)
+  noise = math:fbm (u * 12.0 + seed) (v * 12.0 + seed) 4 12 12
+  -> math:clamp (edge * (0.35 + 0.65 * noise)) 0.0 1.0
+end
+
+to chip_mask u v seed thresh returns number
+  n = math:fbm (u * 20.0 + seed) (v * 20.0 + seed) 4 20 20
+  -> math:clamp ((n - thresh) * 14.0) 0.0 1.0
+end
+
+to enamel_sample u v r g b wear seed returns screen.PBRSample
+  p = enamel_params wear
+  rust = weld_rust_mask u v seed
+  chip = chip_mask u v seed 0.55
+  macro = math:fbm (u * 4.0 + seed) (v * 4.0 + seed) 3 4 4
+  meso = math:fbm (u * 12.0 + seed) (v * 12.0 + seed) 3 12 12
+  micro = math:fbm (u * 28.0 + seed) (v * 28.0 + seed) 3 28 28
+  height = math:clamp ((macro * 0.4 + meso * 0.35 + micro * 0.25) * (1.0 - p.grime)) 0.0 1.0
+  rust_mix = rust * (0.6 + 0.4 * p.rust_amount)
+  chip_mix = chip * (0.5 + 0.5 * p.chip_amount)
+  cr = math:lerp r 116.0 rust_mix
+  cr = math:lerp cr 165.0 chip_mix
+  cg = math:lerp g 56.0 rust_mix
+  cg = math:lerp cg 168.0 chip_mix
+  cb = math:lerp b 30.0 rust_mix
+  cb = math:lerp cb 174.0 chip_mix
+  rough = math:clamp (0.34 + (0.88 - 0.34) * rust_mix + (0.26 - 0.34) * chip_mix + p.grime * 0.15) 0.0 1.0
+  metal = math:clamp (0.12 + (0.04 - 0.12) * rust_mix + (0.88 - 0.12) * chip_mix) 0.0 1.0
+  -> screen.PBRSample with color = (pbr:rgb cr cg cb), height = height, roughness = rough, metalness = metal
+end
+
+to bake_enamel win name sz r g b wear seed returns screen.Material3D
+  samples = swarm over (grid sz sz of screen.PBRSample) -> enamel_sample ((it.x - 1) / sz) ((it.y - 1) / sz) r g b wear seed
+  base = screen:bakePbr win name samples 2.0
+  -> screen.Material3D with name = name, color = "#ffffff", texture = base.texture, roughness_map = base.roughness_map, metalness_map = base.metalness_map, normal_map = base.normal_map
+end
+
+test "enamel_params monotonic"
+  fresh = enamel_params "fresh"
+  played = enamel_params "played"
+  weathered = enamel_params "weathered"
+  expect fresh.rust_amount < played.rust_amount
+  expect played.rust_amount < weathered.rust_amount
+  expect fresh.chip_amount < played.chip_amount
+  expect played.chip_amount < weathered.chip_amount
+  expect fresh.grime < played.grime
+  expect played.grime < weathered.grime
+end
+
+test "weld_rust_mask ends vs midspan"
+  m_low = weld_rust_mask 0.3 0.02 1.0
+  m_high = weld_rust_mask 0.3 0.98 1.0
+  m_mid = weld_rust_mask 0.3 0.5 1.0
+  expect m_low > 0.3
+  expect m_high > 0.3
+  expect m_mid < 0.15
+  expect m_low > m_mid
+  expect m_high > m_mid
+  m_low2 = weld_rust_mask 0.3 0.02 7.0
+  expect m_low is not m_low2
+end
+
+test "enamel_sample bounded and non-grayscale"
+  given wear is WearLevel
+  s = enamel_sample 0.3 0.5 173 62 32 wear 1.0
+  expect s.roughness >= 0.0
+  expect s.roughness <= 1.0
+  expect s.metalness >= 0.0
+  expect s.metalness <= 1.0
+  expect not (s.color.r is s.color.g and s.color.g is s.color.b)
+end
+
+test "bake_enamel returns material with name"
+  win = screen.Screen with width = 320, height = 240, title = "t", fps = 60
+  mat = bake_enamel win "enamel_test" 16 173 62 32 "weathered" 1.0
+  expect mat.name is "enamel_test"
+end

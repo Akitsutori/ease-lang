@@ -1,0 +1,53 @@
+import screen
+import system
+import testing
+import text
+import "./domain.ease" as dom
+import "./parts/wheels.ease" as wheels
+import "./parts/frame.ease" as frame
+import "./parts/fork_handlebar.ease" as fh
+import "./parts/saddle.ease" as saddle
+import "./parts/drivetrain.ease" as dt
+
+to build_asset_world win tex_sz returns screen.World3D
+  mats = dom:build_materials win tex_sz
+  frame_g = frame:build_frame mats
+  fh_g = fh:build_fork_handlebar mats
+  saddle_g = saddle:build_saddle mats
+  dt_g = dt:build_drivetrain mats
+  w_front = wheels:build_front_wheel mats
+  w_left = wheels:build_rear_wheel "left" mats
+  w_right = wheels:build_rear_wheel "right" mats
+  root = screen.Group3D with name = "kids_tricycle_classic", position = (screen.Point3D with x = 0.0, y = 0.0, z = 0.0), groups = (sequence frame_g, fh_g, saddle_g, dt_g, w_front, w_left, w_right)
+  sun = screen.Sun3D with direction = (screen.Point3D with x = 1.5, y = 2.5, z = 1.0), color = "#ffffff", intensity = 1.0
+  environment = screen.Environment3D with sky = "#94a3b8", horizon = "#475569"
+  camera = screen.Camera3D with position = (screen.Point3D with x = 0.95, y = 0.72, z = 1.05), yaw = 0.75, pitch = -0.12, roll = 0.0, fov = 0.9
+  -> screen.World3D with camera = camera, sun = sun, environment = environment, groups = (sequence root)
+end
+
+to main
+  win = screen.Screen with width = 800, height = 600, title = "Bonsai Tricycle", fps = 60
+  w = build_asset_world win 256
+  n = screen:exportGlb w "tests/benchmark_3d/submissions/bonsai_tricycle_exp/bonsai_tricycle_game.glb"
+  say "exported {n} bytes"
+end
+
+test "valid glTF 2.0 export with PBR maps"
+  testing:memfs
+  win = screen.Screen with width = 320, height = 240, title = "t", fps = 60
+  w = build_asset_world win 32
+  n = screen:exportGlb w "asset.glb"
+  expect n > 1000
+  raw = system:load "asset.glb" as bytes
+  expect (get raw 1) is 103
+  expect (get raw 2) is 108
+  expect (get raw 3) is 84
+  expect (get raw 4) is 70
+  txt = text:recover raw "utf-8" "?"
+  expect contains txt "metallicRoughnessTexture"
+  expect contains txt "normalTexture"
+  root = first w.groups
+  expect size root.groups is 7
+end
+
+main

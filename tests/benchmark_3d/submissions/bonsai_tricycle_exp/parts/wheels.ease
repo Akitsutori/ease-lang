@@ -1,0 +1,82 @@
+import math
+import screen
+import "../domain.ease" as dom
+
+def Side = "left" | "right"
+
+to build_front_wheel mats returns screen.Group3D
+  props = sequence of screen.Prop3D
+  tire = screen:torus 0.140 0.0245
+  rim = screen:torus 0.1225 0.014
+  hub = screen:cylinder 0.0225 0.056
+  props = append props (screen.Prop3D with name = "front_wheel_tire", mesh = tire, material = mats.tire_mat, position = (dom:p3 0.0 0.0 0.0), rotation = (dom:rot3 0.0 0.0 90.0), scale = (dom:p3 1.0 1.0 1.0))
+  props = append props (screen.Prop3D with name = "front_wheel_rim", mesh = rim, material = mats.rim_mat, position = (dom:p3 0.0 0.0 0.0), rotation = (dom:rot3 0.0 0.0 90.0), scale = (dom:p3 1.0 1.0 1.0))
+  props = append props (screen.Prop3D with name = "front_wheel_hub", mesh = hub, material = mats.zinc_mat, position = (dom:p3 0.0 0.0 0.0), rotation = (dom:rot3 0.0 0.0 90.0), scale = (dom:p3 1.0 1.0 1.0))
+  loop over range 1 12
+    a = (it - 1) * 30.0
+    x = -0.006
+    if (it % 2) is 1
+      x = 0.006
+    end
+    y = 0.067 * math:cos (a * math.pi / 180.0)
+    z = 0.067 * math:sin (a * math.pi / 180.0)
+    spoke = screen:cylinder 0.003 0.105
+    props = append props (screen.Prop3D with name = "front_wheel_spoke_{it}", mesh = spoke, material = mats.chrome_mat, position = (dom:p3 x y z), rotation = (dom:rot3 a 0.0 0.0), scale = (dom:p3 1.0 1.0 1.0))
+  end
+  -> screen.Group3D with name = "front_wheel", position = (dom:p3 0.0 0.165 0.304), props = props
+end
+
+to build_rear_wheel side mats returns screen.Group3D
+  side_sign = 1.0
+  if side is "left"
+    side_sign = -1.0
+  end
+  group_name = "rear_wheel_right"
+  if side is "left"
+    group_name = "rear_wheel_left"
+  end
+  washer_rot = -90.0
+  if side is "left"
+    washer_rot = 90.0
+  end
+  props = sequence of screen.Prop3D
+  tire = screen:torus 0.092 0.023
+  rim = screen:torus 0.0735 0.0135
+  hub = screen:cylinder 0.0215 0.024
+  disc = screen:cylinder 0.075 0.033
+  washer = screen:cylinder 0.0185 0.003
+  bolt = screen:cylinder 0.011 0.007
+  props = append props (screen.Prop3D with name = "rear_wheel_{side}_tire", mesh = tire, material = mats.tire_mat, position = (dom:p3 0.0 0.0 0.0), rotation = (dom:rot3 0.0 0.0 90.0), scale = (dom:p3 1.0 1.0 1.0))
+  props = append props (screen.Prop3D with name = "rear_wheel_{side}_rim", mesh = rim, material = mats.rim_mat, position = (dom:p3 0.0 0.0 0.0), rotation = (dom:rot3 0.0 0.0 90.0), scale = (dom:p3 1.0 1.0 1.0))
+  props = append props (screen.Prop3D with name = "rear_wheel_{side}_hub", mesh = hub, material = mats.chrome_mat, position = (dom:p3 (side_sign * -0.008) 0.0 0.0), rotation = (dom:rot3 0.0 0.0 90.0), scale = (dom:p3 1.0 1.0 1.0))
+  props = append props (screen.Prop3D with name = "rear_wheel_{side}_disc", mesh = disc, material = mats.rim_mat, position = (dom:p3 0.0 0.0 0.0), rotation = (dom:rot3 0.0 0.0 90.0), scale = (dom:p3 1.0 1.0 1.0))
+  props = append props (screen.Prop3D with name = "rear_washer_{side}", mesh = washer, material = mats.brass_mat, position = (dom:p3 (side_sign * 0.018) 0.0 0.0), rotation = (dom:rot3 0.0 0.0 washer_rot), scale = (dom:p3 1.0 1.0 1.0))
+  props = append props (screen.Prop3D with name = "rear_bolt_head_{side}", mesh = bolt, material = mats.matte_alu_mat, position = (dom:p3 (side_sign * 0.023) 0.0 0.0), rotation = (dom:rot3 0.0 0.0 90.0), scale = (dom:p3 1.0 1.0 1.0))
+  -> screen.Group3D with name = group_name, position = (dom:p3 (side_sign * 0.220) 0.115 -0.305), props = props
+end
+
+test "wheels geometry and positions"
+  win = screen.Screen with width = 320, height = 240, title = "t", fps = 60
+  mats = dom:build_materials win 16
+  front = build_front_wheel mats
+  rear_left = build_rear_wheel "left" mats
+  rear_right = build_rear_wheel "right" mats
+  expect front.name is "front_wheel"
+  expect front.position.y is 0.165
+  expect size front.props is 15
+  expect rear_left.position.x < 0.0
+  expect rear_right.position.x > 0.0
+  expect rear_left.position.y is 0.115
+  expect size rear_left.props is 6
+end
+
+test "rear wheel clearance"
+  given side is Side
+  win = screen.Screen with width = 320, height = 240, title = "t", fps = 60
+  mats = dom:build_materials win 16
+  rear = build_rear_wheel side mats
+  washer = filter rear.props where it.name is "rear_washer_{side}"
+  bolt = filter rear.props where it.name is "rear_bolt_head_{side}"
+  expect (abs (first washer).position.x - 0.0015) >= 0.0163
+  expect (abs (first bolt).position.x - 0.0035) >= (abs (first washer).position.x + 0.0015 - 0.0002)
+end

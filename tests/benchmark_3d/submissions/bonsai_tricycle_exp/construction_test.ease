@@ -1,0 +1,231 @@
+# construction_test.ease — Physical Construction Laws (Property-Based TDD Gate)
+# Authored by Versuchsleiter (Gemini) to lock physical invariants BEFORE Bonsai fixes code.
+# NO asset implementation lives here — only red->green physical laws!
+
+import math
+import screen
+
+import "./domain.ease" as dom
+import "./parts/frame.ease" as frame
+import "./parts/wheels.ease" as wheels
+import "./parts/fork_handlebar.ease" as fh
+import "./parts/saddle.ease" as saddle
+import "./materials/rubber_tread.ease" as rub
+
+def Side = "left" | "right"
+def Unit01 = number >= 0.0 and <= 1.0
+def SpineT = number >= 0.05 and <= 0.85
+
+# Helper: find a named prop inside a Group3D (returns a sentinel prop with name="" if absent).
+to find_prop g target returns screen.Prop3D
+  found = screen.Prop3D with name = ""
+  loop over g.props
+    if it.name is target
+      found = it
+    end
+  end
+  -> screen.Prop3D with name = found.name, mesh = found.mesh, material = found.material, position = found.position, rotation = found.rotation, scale = found.scale
+end
+
+# ---------------------------------------------------------------------------
+# Law 1: Grounding (all 3 wheels rest at y = 0 within 2 mm)
+# ---------------------------------------------------------------------------
+test "law 1: all three wheels grounded at y = 0"
+  win = screen.Screen with width = 320, height = 240, title = "t", fps = 60
+  mats = dom:build_materials win 16
+  wf = wheels:build_front_wheel mats
+  wl = wheels:build_rear_wheel "left" mats
+  wr = wheels:build_rear_wheel "right" mats
+  expect (abs (wf.position.y - 0.1645)) <= 0.002
+  expect (abs (wl.position.y - 0.115)) <= 0.002
+  expect (abs (wr.position.y - 0.115)) <= 0.002
+end
+
+# ---------------------------------------------------------------------------
+# Law 2: Weld ring orientation (E32/E40/E41/E42 — torus perpendicular to tube!)
+# ---------------------------------------------------------------------------
+test "law 2: weld rings wrap perpendicular to spine and seat stub"
+  win = screen.Screen with width = 320, height = 240, title = "t", fps = 60
+  mats = dom:build_materials win 16
+  fg = frame:build_frame mats
+  whs = find_prop fg "weld_head_spine"
+  wsa = find_prop fg "weld_seat_arch"
+  wra = find_prop fg "weld_rear_axle"
+  stub = find_prop fg "seat_stub"
+  expect whs.name is "weld_head_spine"
+  # E40: upright AND tilted to match spine tangent (NOT flat 90 deg to ground!)
+  expect (abs whs.rotation.x) > 1.2
+  expect (abs (whs.rotation.x - (dom:deg 90.0))) > 0.08
+  # E42: seat weld ring coaxial with seat stub (same tilt, centered on X=0)
+  expect (abs (wsa.rotation.x - stub.rotation.x)) < 0.02
+  expect (abs wsa.position.x) <= 0.0005
+  expect (abs stub.position.x) <= 0.0005
+  # E41: rear weld ring wraps perpendicular to rising spine tangent (0.5..1.0 rad)
+  expect (abs wra.rotation.x) > 0.5
+  expect (abs wra.rotation.x) < 1.1
+end
+
+# ---------------------------------------------------------------------------
+# Law 3: Hardware non-penetration / clearance (E33 — washer outside disc!)
+# ---------------------------------------------------------------------------
+test "law 3: rear washer and bolt clear disc outer face"
+  given side is Side
+  win = screen.Screen with width = 320, height = 240, title = "t", fps = 60
+  mats = dom:build_materials win 16
+  rw = wheels:build_rear_wheel side mats
+  disc_half_w = 0.0165
+  washer_half_w = 0.0015
+  bolt_half_w = 0.0035
+  washer = find_prop rw ("rear_washer_" + side)
+  bolt = find_prop rw ("rear_bolt_head_" + side)
+  expect washer.name is ("rear_washer_" + side)
+  expect bolt.name is ("rear_bolt_head_" + side)
+  # Inner face of washer must sit at or outside disc outer face (>= 0.0165)
+  expect ((abs washer.position.x) - washer_half_w) >= (disc_half_w - 0.0002)
+  # Inner face of bolt head must sit at or outside washer outer face
+  expect ((abs bolt.position.x) - bolt_half_w) >= ((abs washer.position.x) + washer_half_w - 0.0002)
+end
+
+# ---------------------------------------------------------------------------
+# Law 4: Smooth concave-down arch & saddle clearance (E35 + E36)
+# Checked on frame:spine_pos t (Bonsai must export pure spine_pos t!)
+# ---------------------------------------------------------------------------
+test "law 4: frame spine smooth concave-down arch with saddle clearance"
+  given t is SpineT
+  dt = 0.05
+  p0 = frame:spine_pos (t - dt)
+  p1 = frame:spine_pos t
+  p2 = frame:spine_pos (t + dt)
+  s1 = (p1.y - p0.y) / (p1.z - p0.z)
+  s2 = (p2.y - p1.y) / (p2.z - p1.z)
+  # Centered on X=0
+  expect (abs p1.x) <= 0.0005
+  # Strictly forward (+Z) and concave down (decreasing slope, zero inflection/kink!)
+  expect (p2.z - p1.z) > 0.0
+  expect (p1.z - p0.z) > 0.0
+  expect s2 < s1
+  expect (s1 - s2) < 0.8
+end
+
+test "law 4b: saddle pan sits above frame spine across front nose overlap"
+  win = screen.Screen with width = 320, height = 240, title = "t", fps = 60
+  mats = dom:build_materials win 16
+  sg = saddle:build_saddle mats
+  pan = find_prop sg "saddle_pan"
+  pan_bottom = pan.position.y - 0.023
+  # Sample spine at front nose overlap (t = 0.50 .. 0.62 covers z around -0.03 .. +0.04)
+  sp = frame:spine_pos 0.565
+  expect (sp.y + 0.0155) < (pan_bottom + 0.002)
+end
+
+test "law 4d: saddle pan uses sculpted teardrop silhouette (E43)"
+  expect (saddle:saddle_half_width 1.0) <= 0.040
+  expect (saddle:saddle_half_width (-1.0)) >= 0.095
+  expect (saddle:saddle_half_width 0.85) < ((saddle:saddle_half_width (-0.5)) * 0.55)
+  win = screen.Screen with width = 320, height = 240, title = "t", fps = 60
+  mats = dom:build_materials win 16
+  sg = saddle:build_saddle mats
+  pan = find_prop sg "saddle_pan"
+  expect (pan.position.y - 0.018) >= 0.402
+end
+
+test "law 4c: spine rear end seats inside rear_axle_tube center (E41)"
+  win = screen.Screen with width = 320, height = 240, title = "t", fps = 60
+  mats = dom:build_materials win 16
+  fg = frame:build_frame mats
+  rear = find_prop fg "rear_axle_tube"
+  sp0 = frame:spine_pos 0.0
+  dx = sp0.x - rear.position.x
+  dy = sp0.y - rear.position.y
+  dz = sp0.z - rear.position.z
+  expect (math:sqrt (dx * dx + dy * dy + dz * dz)) <= 0.002
+end
+
+# ---------------------------------------------------------------------------
+# Law 5: Centered, vertical swan-neck stem meeting clamp (E37)
+# Checked on fh:gooseneck_pos t (Bonsai must export pure gooseneck_pos t!)
+# ---------------------------------------------------------------------------
+test "law 5: gooseneck stem centered, coaxial at base, meets clamp"
+  given t is Unit01
+  p = fh:gooseneck_pos t
+  expect (abs p.x) <= 0.0005
+  base = fh:gooseneck_pos 0.0
+  low = fh:gooseneck_pos 0.15
+  top = fh:gooseneck_pos 1.0
+  # Rises vertically/coaxially out of headset locknut at base (small dz/dy)
+  dy = low.y - base.y
+  dz = abs (low.z - base.z)
+  expect dy > 0.005
+  expect (dz / dy) < 0.35
+  # Meets handlebar clamp center (0.0, 0.611, 0.296) within 3 mm
+  dx_c = top.x - 0.0
+  dy_c = top.y - 0.611
+  dz_c = top.z - 0.296
+  expect (math:sqrt (dx_c * dx_c + dy_c * dy_c + dz_c * dz_c)) <= 0.003
+end
+
+test "law 5b: handlebar curve symmetric, smooth at clamp, meets grips (E44)"
+  given s is Unit01
+  p_l = fh:handlebar_pos s
+  p_r = fh:handlebar_pos (1.0 - s)
+  expect (abs (p_l.x + p_r.x)) <= 0.0005
+  expect (abs (p_l.y - p_r.y)) <= 0.0005
+  expect (abs (p_l.z - p_r.z)) <= 0.0005
+  # Center flatness (zero V-kink across clamp at s = 0.5)
+  c0 = fh:handlebar_pos 0.50
+  c1 = fh:handlebar_pos 0.55
+  expect (abs (c1.y - c0.y)) < 0.004
+  expect (abs (c1.z - c0.z)) < 0.004
+  # Ends meet grip inner collars (+-0.126, 0.699, 0.209)
+  end_r = fh:handlebar_pos 1.0
+  expect (abs (end_r.x - 0.126)) <= 0.001
+  expect (abs (end_r.y - 0.699)) <= 0.001
+  expect (abs (end_r.z - 0.209)) <= 0.001
+end
+
+# ---------------------------------------------------------------------------
+# Law 6: Visible tire tread contrast (E34 — height AND albedo RGB contrast!)
+# ---------------------------------------------------------------------------
+test "law 6: tire tread has strong height and RGB contrast on crown, smooth sidewall"
+  given u is Unit01
+  h_wall = rub:tread_height u 0.25 2.3
+  expect (abs (h_wall - 0.5)) < 0.08
+  # Check full circumference contrast on crown (v = 0.02)
+  h_min = 1.0
+  h_max = 0.0
+  r_min = 255.0
+  r_max = 0.0
+  loop over range 0 63
+    uu = it / 64.0
+    hh = rub:tread_height uu 0.02 2.3
+    ss = rub:rubber_sample uu 0.02 58 60 64 "tread" 2.3
+    if hh < h_min
+      h_min = hh
+    end
+    if hh > h_max
+      h_max = hh
+    end
+    if ss.color.r < r_min
+      r_min = ss.color.r
+    end
+    if ss.color.r > r_max
+      r_max = ss.color.r
+    end
+  end
+  expect (h_max - h_min) >= 0.65
+  expect (r_max - r_min) >= 20.0
+end
+
+test "law 6b: tire tread has crisp square-shouldered lug transitions (E39)"
+  max_step = 0.0
+  prev = rub:tread_height 0.0 0.02 2.3
+  loop over range 1 128
+    cur = rub:tread_height (it / 256.0) 0.02 2.3
+    delta = abs (cur - prev)
+    if delta > max_step
+      max_step = delta
+    end
+    prev = cur
+  end
+  expect max_step >= 0.45
+end

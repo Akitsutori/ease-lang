@@ -1,0 +1,79 @@
+import math
+import screen
+import "../domain.ease" as dom
+
+def SaddlePart = "saddle_pan" | "saddle_bolster" | "saddle_flange" | "saddle_socket"
+def SaddlePanY = 0.425
+def SaddlePanZ = -0.115
+def SaddlePanDepth = 0.240
+def SaddlePanThickness = 0.036
+def SaddlePanHalfLen = 0.120
+def SaddlePanRearHalfW = 0.104
+def SaddlePanNoseHalfW = 0.032
+def SaddlePanOutlinePts = 24
+
+to saddle_half_width nz returns number
+  clamped_nz = math:clamp nz -1.0 1.0
+  t = (1.0 - clamped_nz) / 2.0
+  w = SaddlePanNoseHalfW + (SaddlePanRearHalfW - SaddlePanNoseHalfW) * (math:pow t 0.6)
+  -> w
+end
+
+to build_saddle_outline returns sequence of screen.Point2D
+  pts = sequence of screen.Point2D
+  loop over range 0 (SaddlePanOutlinePts - 1)
+    a = (it / SaddlePanOutlinePts) * math.tau
+    nz = math:cos a
+    w = saddle_half_width nz
+    pts = append pts (screen.Point2D with x = (w * math:sin a), y = (SaddlePanHalfLen * nz))
+  end
+  -> pts
+end
+
+to build_saddle mats returns screen.Group3D
+  outline = build_saddle_outline
+  holes = sequence of screen.Ring2D
+  pan = screen:extrude outline holes SaddlePanThickness
+  bolster = screen:bevel 0.120 0.012 0.028 0.005
+  flange = screen:bevel 0.062 0.006 0.072 0.002
+  socket = screen:cylinder 0.018 0.032
+  flange_prop = screen.Prop3D with name = "saddle_flange", mesh = flange, material = mats.frame_mat, position = (dom:p3 0.0 0.400 -0.115)
+  socket_prop = screen.Prop3D with name = "saddle_socket", mesh = socket, material = mats.frame_mat, position = (dom:p3 0.0 0.388 -0.115)
+  mount = screen.Group3D with name = "saddle_mount", position = (dom:p3 0.0 0.0 0.0), props = (sequence flange_prop, socket_prop)
+  pan_prop = screen.Prop3D with name = "saddle_pan", mesh = pan, material = mats.saddle_mat, position = (dom:p3 0.0 SaddlePanY SaddlePanZ), rotation = (dom:rot3 90.0 0.0 0.0)
+  bolster_prop = screen.Prop3D with name = "saddle_bolster", mesh = bolster, material = mats.saddle_mat, position = (dom:p3 0.0 0.443 -0.205)
+  -> screen.Group3D with name = "saddle_assembly", position = (dom:p3 0.0 0.0 0.0), props = (sequence pan_prop, bolster_prop), groups = (sequence mount)
+end
+
+test "saddle_assembly"
+  given nz is number >= -1.0 and <= 1.0
+  mats = dom.TrikeMats with
+    frame_mat = (screen.Material3D with name = "TrikeFrame_classic", color = "#ad3e20", roughness = 0.46, metalness = 0.13),
+    saddle_mat = (screen.Material3D with name = "TrikeSaddle_classic", color = "#295596", roughness = 0.58, metalness = 0.03)
+  end
+  saddle = build_saddle mats
+  expect saddle.name is "saddle_assembly"
+  expect size saddle.props is 2
+  expect size saddle.groups is 1
+  pan = get saddle.props 1
+  bolster = get saddle.props 2
+  mount = get saddle.groups 1
+  flange = get mount.props 1
+  socket = get mount.props 2
+  expect pan.name is "saddle_pan"
+  expect bolster.name is "saddle_bolster"
+  expect mount.name is "saddle_mount"
+  expect flange.name is "saddle_flange"
+  expect socket.name is "saddle_socket"
+  expect pan.position.y is 0.425
+  expect bolster.position.y is 0.443
+  expect flange.position.y is 0.400
+  expect socket.position.y is 0.388
+  expect pan.position.z is -0.115
+  expect bolster.position.z is -0.205
+  expect saddle_half_width 0.85 < saddle_half_width (-0.5) * 0.55
+  expect saddle_half_width 1.0 is 0.032
+  expect saddle_half_width -1.0 is 0.104
+  expect (saddle_half_width nz) >= 0.032
+  expect (saddle_half_width nz) <= 0.104
+end

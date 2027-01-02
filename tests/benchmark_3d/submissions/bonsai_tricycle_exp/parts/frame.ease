@@ -1,0 +1,131 @@
+import math
+import screen
+import "../domain.ease" as dom
+
+def WeldAngleRad = number >= -3.15 and <= 3.15
+def SpineT = number >= 0.05 and <= 0.85
+
+to spine_pos t returns screen.Point3D
+  z = -0.305 + 0.545 * t
+  y = 0.115 + 0.333 * (1.72 * t - 0.72 * t * t)
+  -> screen.Point3D with x = 0.0, y = y, z = z
+end
+
+to spine_rot_x t returns number
+  p0 = spine_pos t
+  p1 = spine_pos (min 1.0 (t + 0.01))
+  ang_rad = math:atan2 (p1.y - p0.y) (p1.z - p0.z)
+  -> 90.0 - ang_rad * 180.0 / math.pi
+end
+
+to build_frame mats returns screen.Group3D
+  spine_pts = sequence of screen.Point3D
+  spine_radii = sequence of number
+  loop over range 0 16
+    spine_pts = append spine_pts (spine_pos (it / 16.0))
+    spine_radii = append spine_radii 0.0155
+  end
+  spine = screen:sweep spine_pts spine_radii 12
+  head_tube = screen:cylinder 0.018 0.128
+  headset_top = screen:cylinder 0.023 0.014
+  headset_locknut = screen:cylinder 0.0205 0.014
+  headset_bottom = screen:cylinder 0.022 0.016
+  rear_axle_tube = screen:cylinder 0.011 0.470
+  seat_top = screen.Point3D with x = 0.0, y = 0.400, z = -0.115
+  seat_base = spine_pos 0.36
+  dv_y = seat_top.y - seat_base.y
+  dv_z = seat_top.z - seat_base.z
+  seat_len = math:sqrt (dv_y * dv_y + dv_z * dv_z)
+  seat_mid = screen.Point3D with x = (seat_base.x + seat_top.x) / 2.0, y = (seat_base.y + seat_top.y) / 2.0, z = (seat_base.z + seat_top.z) / 2.0
+  seat_tilt_deg = math:atan2 dv_z dv_y * 180.0 / math.pi
+  seat_stub = screen:cylinder 0.0125 seat_len
+  weld_head_spine = screen:torus 0.016 0.003
+  weld_seat_arch = screen:torus 0.0145 0.0035
+  weld_rear_axle = screen:torus 0.017 0.004
+  head_badge_mount = screen:cylinder 0.026 0.005
+  head_badge = screen:disc 0.025 24
+  step_deck = screen:bevel 0.350 0.022 0.095 0.004
+  step_pad_left = screen:bevel 0.115 0.072 0.006 0.002
+  step_pad_right = screen:bevel 0.115 0.072 0.006 0.002
+  weld_rear_pos = spine_pos 0.02
+  weld_head_pos = spine_pos 0.96
+  weld_seat_pos = screen.Point3D with x = 0.0, y = (seat_base.y + dv_y * 0.14), z = (seat_base.z + dv_z * 0.14)
+  props = sequence of screen.Prop3D
+  props = append props (screen.Prop3D with name = "frame_spine", mesh = spine, material = mats.frame_mat)
+  props = append props (screen.Prop3D with name = "head_tube", mesh = head_tube, material = mats.frame_mat, position = dom:p3 0.0 0.436 0.255, rotation = dom:rot3 -10.3 0.0 0.0)
+  props = append props (screen.Prop3D with name = "headset_top", mesh = headset_top, material = mats.brass_mat, position = dom:p3 0.0 0.505 0.242, rotation = dom:rot3 -10.3 0.0 0.0)
+  props = append props (screen.Prop3D with name = "headset_locknut", mesh = headset_locknut, material = mats.brass_mat, position = dom:p3 0.0 0.519 0.240, rotation = dom:rot3 -10.3 0.0 0.0)
+  props = append props (screen.Prop3D with name = "headset_bottom", mesh = headset_bottom, material = mats.brass_mat, position = dom:p3 0.0 0.364 0.268, rotation = dom:rot3 -10.3 0.0 0.0)
+  props = append props (screen.Prop3D with name = "rear_axle_tube", mesh = rear_axle_tube, material = mats.frame_mat, position = dom:p3 0.0 0.115 -0.305, rotation = dom:rot3 0.0 0.0 90.0)
+  props = append props (screen.Prop3D with name = "seat_stub", mesh = seat_stub, material = mats.frame_mat, position = seat_mid, rotation = dom:rot3 seat_tilt_deg 0.0 0.0)
+  props = append props (screen.Prop3D with name = "weld_head_spine", mesh = weld_head_spine, material = mats.frame_mat, position = weld_head_pos, rotation = dom:rot3 (spine_rot_x 0.96) 0.0 0.0)
+  props = append props (screen.Prop3D with name = "weld_seat_arch", mesh = weld_seat_arch, material = mats.frame_mat, position = weld_seat_pos, rotation = dom:rot3 seat_tilt_deg 0.0 0.0)
+  props = append props (screen.Prop3D with name = "weld_rear_axle", mesh = weld_rear_axle, material = mats.frame_mat, position = weld_rear_pos, rotation = dom:rot3 (spine_rot_x 0.02) 0.0 0.0)
+  props = append props (screen.Prop3D with name = "head_badge_mount", mesh = head_badge_mount, material = mats.brass_mat, position = dom:p3 0.0 0.436 0.276, rotation = dom:rot3 79.7 0.0 0.0)
+  props = append props (screen.Prop3D with name = "head_badge", mesh = head_badge, material = mats.badge_mat, position = dom:p3 0.0 0.436 0.281, rotation = dom:rot3 -10.3 0.0 0.0)
+  props = append props (screen.Prop3D with name = "step_deck", mesh = step_deck, material = mats.crown_mat, position = dom:p3 0.0 0.117 -0.305)
+  props = append props (screen.Prop3D with name = "step_pad_left", mesh = step_pad_left, material = mats.step_pad_mat, position = dom:p3 -0.098 0.130 -0.305, rotation = dom:rot3 -90.0 0.0 0.0)
+  props = append props (screen.Prop3D with name = "step_pad_right", mesh = step_pad_right, material = mats.step_pad_mat, position = dom:p3 0.098 0.130 -0.305, rotation = dom:rot3 -90.0 0.0 0.0)
+  -> screen.Group3D with name = "frame_assembly", position = dom:p3 0.0 0.0 0.0, props = props
+end
+
+test "frame assembly structure"
+  win = screen.Screen with width = 320, height = 240, title = "frame", fps = 60
+  mats = dom:build_materials win 16
+  frame = build_frame mats
+  expect frame.name is "frame_assembly"
+  expect size frame.props is 15
+end
+
+test "spine spline concavity and weld orientations"
+  given t is SpineT
+  p1 = spine_pos t
+  p2 = spine_pos (t + 0.1)
+  p3 = spine_pos (t + 0.2)
+  s1 = (p2.y - p1.y) / (p2.z - p1.z)
+  s2 = (p3.y - p2.y) / (p3.z - p2.z)
+  expect s2 < s1
+  expect abs p1.x <= 0.0005
+  win = screen.Screen with width = 320, height = 240, title = "frame", fps = 60
+  mats = dom:build_materials win 16
+  frame = build_frame mats
+  whs = first (filter frame.props where it.name is "weld_head_spine")
+  expect abs whs.rotation.x > 1.2
+end
+
+test "E41 rear gap: spine starts inside rear axle tube"
+  win = screen.Screen with width = 320, height = 240, title = "frame", fps = 60
+  mats = dom:build_materials win 16
+  frame = build_frame mats
+  rear = first (filter frame.props where it.name is "rear_axle_tube")
+  start = spine_pos 0.0
+  spine_end = spine_pos 1.0
+  expect abs (start.x - rear.position.x) < 0.001
+  expect abs (start.y - rear.position.y) < 0.001
+  expect abs (start.z - rear.position.z) < 0.001
+  expect abs (spine_end.x - 0.0) < 0.001
+  expect abs (spine_end.y - 0.448) < 0.001
+  expect abs (spine_end.z - 0.240) < 0.001
+  mid = spine_pos 0.569
+  expect mid.y + 0.0155 < 0.402
+end
+
+test "E40 weld_head_spine perpendicular to spine"
+  win = screen.Screen with width = 320, height = 240, title = "frame", fps = 60
+  mats = dom:build_materials win 16
+  frame = build_frame mats
+  whs = first (filter frame.props where it.name is "weld_head_spine")
+  expect abs (whs.rotation.x - (math.pi / 2.0)) > 0.08
+  expect abs (whs.rotation.x - (spine_rot_x 0.96 * math.pi / 180.0)) < 0.02
+end
+
+test "E42 coaxial seat_stub and weld_seat_arch"
+  win = screen.Screen with width = 320, height = 240, title = "frame", fps = 60
+  mats = dom:build_materials win 16
+  frame = build_frame mats
+  stub = first (filter frame.props where it.name is "seat_stub")
+  wsa = first (filter frame.props where it.name is "weld_seat_arch")
+  expect abs (wsa.rotation.x - stub.rotation.x) < 0.02
+  expect abs (wsa.rotation.z - stub.rotation.z) < 0.02
+  expect abs wsa.position.x <= 0.0005
+end

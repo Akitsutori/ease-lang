@@ -1,0 +1,171 @@
+import math
+import screen
+import pbr
+
+# ---------------------------------------------------------------------------
+# domain.ease — shared constants, helpers, and material constructors for the
+# classic kids tricycle (kids_tricycle_classic_game.glb).
+#
+# No top-level main call: this file is imported by sub-assemblies and the hero
+# scene. All geometry is right-handed (+X right, +Y up, +Z toward viewer),
+# 1.0 = 1.0 m, and the lowest contact point rests at y = 0.
+# ---------------------------------------------------------------------------
+
+# --- Rotation / point helpers ------------------------------------------------
+# Ease rotations are in radians; the GLB brief lists degrees, so `deg` converts.
+
+to deg d returns number
+  -> d * math.pi / 180.0
+end
+
+to p3 x y z returns screen.Point3D
+  -> screen.Point3D with x = x, y = y, z = z
+end
+
+to rot3 rx ry rz returns screen.Point3D
+  -> screen.Point3D with x = (deg rx), y = (deg ry), z = (deg rz)
+end
+
+# --- Shared dimension constants (from the GLB Structural Brief) --------------
+
+def GroundY = 0.0
+
+# Front wheel
+def FrontWheelCenter = screen.Point3D with x = 0.0, y = 0.165, z = 0.304
+def FrontTireRadius = 0.1645
+def FrontTireDiameter = 0.329
+def FrontRimDiameter = 0.273
+def FrontHubDiameter = 0.045
+def FrontWheelWidth = 0.056
+
+# Rear wheels (left / right)
+def RearWheelCenterX = 0.220
+def RearWheelCenter = screen.Point3D with x = 0.0, y = 0.115, z = -0.305
+def RearTireRadius = 0.115
+def RearTireDiameter = 0.230
+def RearRimDiameter = 0.174
+def RearHubDiameter = 0.043
+def RearDiscDiameter = 0.150
+
+# Head tube
+def HeadTubeCenter = screen.Point3D with x = 0.0, y = 0.436, z = 0.255
+def HeadTubeRotX = -10.3
+def HeadTubeLength = 0.128
+def HeadTubeDiameter = 0.036
+
+# Rear axle tube
+def RearAxleTubeCenter = screen.Point3D with x = 0.0, y = 0.115, z = -0.305
+def RearAxleTubeLength = 0.470
+def RearAxleTubeDiameter = 0.022
+
+# Seat stub
+def SeatStubCenter = screen.Point3D with x = 0.0, y = 0.371, z = -0.096
+def SeatStubRotX = -36.6
+def SeatStubLength = 0.079
+def SeatStubDiameter = 0.025
+
+# Step deck
+def StepDeckCenter = screen.Point3D with x = 0.0, y = 0.117, z = -0.305
+def StepDeckW = 0.350
+def StepDeckH = 0.022
+def StepDeckD = 0.095
+
+# Saddle pan
+def SaddlePanCenter = screen.Point3D with x = 0.0, y = 0.425, z = -0.115
+def SaddlePanW = 0.208
+def SaddlePanH = 0.046
+def SaddlePanD = 0.240
+
+# Front drive axle
+def FrontDriveAxleCenter = screen.Point3D with x = 0.0, y = 0.165, z = 0.304
+def FrontDriveAxleLength = 0.137
+def FrontDriveAxleDiameter = 0.014
+
+# --- Material bundle type ----------------------------------------------------
+
+def TrikeMats
+  frame_mat = screen.Material3D
+  brass_mat = screen.Material3D
+  badge_mat = screen.Material3D
+  crown_mat = screen.Material3D
+  step_pad_mat = screen.Material3D
+  fork_mat = screen.Material3D
+  grip_mat = screen.Material3D
+  grip_cap_mat = screen.Material3D
+  saddle_mat = screen.Material3D
+  chrome_mat = screen.Material3D
+  pedal_mat = screen.Material3D
+  tire_mat = screen.Material3D
+  rim_mat = screen.Material3D
+  zinc_mat = screen.Material3D
+  matte_alu_mat = screen.Material3D
+end
+
+# --- Per-pixel PBR sample helpers (pure, used by swarm projections) ----------
+
+to solid_sample u v r g b rough met amp returns screen.PBRSample
+  micro = math:fbm (u * 8.0) (v * 8.0) 2 8 8
+  f = 0.94 + micro * 0.12
+  -> screen.PBRSample with color = (pbr:rgb (math:clamp (r * f) 0.0 255.0) (math:clamp (g * f) 0.0 255.0) (math:clamp (b * f) 0.0 255.0)), height = (0.5 + micro * amp), roughness = rough, metalness = met
+end
+
+to badge_color u v returns screen.Color
+  dx = u - 0.5
+  dy = v - 0.5
+  dist = math:sqrt (dx * dx + dy * dy)
+  if dist > 0.48
+    -> screen.Color with r = 0, g = 0, b = 0, a = 0
+  end
+  if dist > 0.44
+    -> screen.Color with r = 173, g = 62, b = 32, a = 255
+  end
+  -> screen.Color with r = 166, g = 184, b = 201, a = 255
+end
+
+# --- Material constructors ---------------------------------------------------
+
+to bake_solid_pbr win name sz r g b rough met amp returns screen.Material3D
+  samples = swarm over (grid sz sz of screen.PBRSample) -> solid_sample ((it.x - 1) / sz) ((it.y - 1) / sz) r g b rough met amp
+  base = screen:bakePbr win name samples 1.0
+  -> screen.Material3D with name = name, color = "#ffffff", texture = base.texture, roughness_map = base.roughness_map, metalness_map = base.metalness_map, normal_map = base.normal_map
+end
+
+to make_badge_mat win sz returns screen.Material3D
+  tex = swarm over (grid sz sz of screen.Color) -> badge_color ((it.x - 1) / sz) ((it.y - 1) / sz)
+  handle = screen:texture win tex
+  -> screen.Material3D with name = "TrikeBadge_classic", color = "#a6b8c9", roughness = 0.38, metalness = 0.08, texture = handle, alpha_mode = "mask", sided = "double"
+end
+
+to build_materials win tex_sz returns TrikeMats
+  frame = bake_solid_pbr win "TrikeFrame_classic" tex_sz 173 62 32 0.46 0.13 0.15
+  brass = bake_solid_pbr win "TrikeBrass_classic" tex_sz 181 144 76 0.31 0.92 0.15
+  badge = make_badge_mat win tex_sz
+  crown = bake_solid_pbr win "TrikeCrown_classic" tex_sz 196 192 179 0.43 0.11 0.15
+  step_pad = bake_solid_pbr win "TrikeStepPad_classic" tex_sz 42 81 136 0.82 0.02 0.15
+  fork = bake_solid_pbr win "TrikeFork_classic" tex_sz 191 178 163 0.45 0.13 0.15
+  grip = bake_solid_pbr win "TrikeGrip_classic" tex_sz 38 73 123 0.84 0.02 0.15
+  grip_cap = bake_solid_pbr win "TrikeGrip_classic_cap" tex_sz 38 73 123 0.84 0.02 0.15
+  saddle = bake_solid_pbr win "TrikeSaddle_classic" tex_sz 41 85 150 0.58 0.03 0.15
+  chrome = bake_solid_pbr win "TrikeChrome_classic" tex_sz 205 207 210 0.21 0.93 0.15
+  pedal = bake_solid_pbr win "TrikePedal_classic" tex_sz 180 65 46 0.58 0.03 0.15
+  tire = bake_solid_pbr win "TrikeTire_classic" tex_sz 37 39 42 0.83 0.02 0.15
+  rim = bake_solid_pbr win "TrikeRim_classic" tex_sz 204 199 187 0.42 0.11 0.15
+  zinc = bake_solid_pbr win "TrikeZinc_classic" tex_sz 161 163 166 0.43 0.92 0.15
+  matte_alu = screen.Material3D with name = "matte_alu", color = "#86909a", roughness = 0.58, metalness = 0.50
+  -> TrikeMats with frame_mat = frame, brass_mat = brass, badge_mat = badge, crown_mat = crown, step_pad_mat = step_pad, fork_mat = fork, grip_mat = grip, grip_cap_mat = grip_cap, saddle_mat = saddle, chrome_mat = chrome, pedal_mat = pedal, tire_mat = tire, rim_mat = rim, zinc_mat = zinc, matte_alu_mat = matte_alu
+end
+
+# --- Test block ---------------------------------------------------------------
+
+test "domain constants grounded"
+  expect FrontTireRadius is 0.1645
+  expect RearTireRadius is 0.115
+  expect deg 90.0 > 1.5
+  expect GroundY is 0.0
+  expect FrontWheelCenter.y is 0.165
+  expect RearWheelCenter.y is 0.115
+  win = screen.Screen with width = 320, height = 240, title = "t", fps = 60
+  mats = build_materials win 16
+  expect mats.frame_mat.name is "TrikeFrame_classic"
+  expect mats.badge_mat.alpha_mode is "mask"
+end

@@ -1,0 +1,147 @@
+import math
+import pbr
+import screen
+
+def RubberMode = "tread" | "grip" | "step_pad"
+def Unit01 = number >= 0.0 and <= 1.0
+
+to tread_height u v seed returns number
+  crown_dist = min v (1.0 - v)
+  crown_mask = math:smoothstep 0.19 0.11 crown_dist
+  lug = 0.5 + 0.5 * math:sin (u * math.tau * 32.0 + abs (v - 0.5) * 6.0 + seed)
+  chevron = math:smoothstep 0.44 0.56 lug
+  pattern = chevron * (0.75 + 0.25 * (0.5 + 0.5 * math:sin (v * math.tau * 3.0 + seed * 0.5)))
+  micro = math:fbm (u * 28.0) (v * 28.0) 3 28 28
+  base = 0.05 + pattern * 0.90
+  result = base * crown_mask + 0.5 * (1.0 - crown_mask)
+  result = result + (micro - 0.5) * 0.025
+  -> math:clamp result 0.0 1.0
+end
+
+to rubber_height u v mode seed returns number
+  if mode is "tread"
+    -> tread_height u v seed
+  end
+  if mode is "grip"
+    rib = 0.5 + 0.5 * math:sin (v * math.tau * 8.0 + seed)
+    micro = math:fbm (u * 28.0) (v * 28.0) 3 28 28
+    result = 0.5 + (rib - 0.5) * 0.5
+    result = result + (micro - 0.5) * 0.06
+    -> math:clamp result 0.0 1.0
+  end
+  -> math:clamp (0.5 + (abs (math:sin (u * math.tau * 4.0 + seed)) + abs (math:sin (v * math.tau * 4.0 + seed))) * 0.25 - 0.25) 0.0 1.0
+end
+
+to rubber_sample u v r g b mode seed returns screen.PBRSample
+  h = rubber_height u v mode seed
+  micro = math:fbm (u * 28.0) (v * 28.0) 3 28 28
+  height = h * 0.7 + micro * 0.3
+  roughness = math:clamp (0.78 + (1.0 - h) * 0.16) 0.78 0.94
+  color = pbr:rgb (r * 0.85) (g * 0.85) (b * 0.85)
+  if mode is "tread"
+    ao = 0.28 + h * 0.72
+    wear = 32.0 * h
+    color = pbr:rgb (min 255.0 (r * ao + wear)) (min 255.0 (g * ao + wear)) (min 255.0 (b * ao + wear))
+    roughness = math:clamp (0.95 - (h - 0.5) * 0.54) 0.68 0.95
+  end
+  -> screen.PBRSample with color = color, height = height, roughness = roughness, metalness = 0.02
+end
+
+to bake_rubber win name sz r g b mode seed returns screen.Material3D
+  samples = swarm over (grid sz sz of screen.PBRSample) -> rubber_sample ((it.x - 1) / sz) ((it.y - 1) / sz) r g b mode seed
+  strength = 2.6
+  if mode is "tread"
+    strength = 7.0
+  end
+  base = screen:bakePbr win name samples strength
+  -> screen.Material3D with name = name, color = "#ffffff", texture = base.texture, roughness_map = base.roughness_map, metalness_map = base.metalness_map, normal_map = base.normal_map
+end
+
+test "tread_height crown contrast"
+  crown_vals = loop over (range 1 64) -> tread_height (it / 64.0) 0.02 1.0
+  wall_vals = loop over (range 1 64) -> tread_height (it / 64.0) 0.25 1.0
+  crown_max = 0.0
+  crown_min = 1.0
+  wall_max = 0.0
+  wall_min = 1.0
+  loop over crown_vals
+    if it > crown_max
+      crown_max = it
+    end
+    if it < crown_min
+      crown_min = it
+    end
+  end
+  loop over wall_vals
+    if it > wall_max
+      wall_max = it
+    end
+    if it < wall_min
+      wall_min = it
+    end
+  end
+  crown_delta = crown_max - crown_min
+  wall_delta = wall_max - wall_min
+  expect crown_delta >= 0.65
+  expect wall_delta < 0.1
+  expect abs (tread_height 0.3 0.25 1.0 - 0.5) < 0.08
+end
+
+test "tread_height seed variation"
+  a = tread_height 0.3 0.02 1.0
+  b = tread_height 0.3 0.02 2.0
+  expect not (a is b)
+end
+
+test "rubber_sample bounded"
+  given u is Unit01
+  given mode is RubberMode
+  s = rubber_sample u 0.5 120 120 120 mode 1.0
+  expect s.height >= 0.0
+  expect s.height <= 1.0
+  expect s.metalness is 0.02
+  expect s.color.r > 0.0
+  lo = 0.78
+  hi = 0.94
+  if mode is "tread"
+    lo = 0.68
+    hi = 0.95
+  end
+  expect s.roughness >= lo
+  expect s.roughness <= hi
+end
+
+test "tread albedo contrast dark rubber"
+  vals = loop over (range 1 64) -> rubber_sample (it / 64.0) 0.02 58 60 64 "tread" 1.0
+  r_max = 0.0
+  r_min = 255.0
+  loop over vals
+    if it.color.r > r_max
+      r_max = it.color.r
+    end
+    if it.color.r < r_min
+      r_min = it.color.r
+    end
+  end
+  expect (r_max - r_min) >= 20.0
+end
+
+test "bake_rubber name match"
+  win = screen.Screen with width = 320, height = 240, title = "t", fps = 60
+  mat = bake_rubber win "rubber_tread" 16 120 120 120 "tread" 1.0
+  expect mat.name is "rubber_tread"
+end
+
+test "tread edge sharpness on crown"
+  max_step = 0.0
+  prev = tread_height 0.0 0.02 1.0
+  loop over range 1 128
+    cur = tread_height (it / 256.0) 0.02 1.0
+    delta = abs (cur - prev)
+    if delta > max_step
+      max_step = delta
+    end
+    prev = cur
+  end
+  expect max_step >= 0.45
+end

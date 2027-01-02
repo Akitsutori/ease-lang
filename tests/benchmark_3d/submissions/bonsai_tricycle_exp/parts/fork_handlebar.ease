@@ -1,0 +1,235 @@
+import math
+import screen
+import "../domain.ease" as dom
+
+def Side = "left" | "right"
+def Unit01 = number >= 0.0 and <= 1.0
+
+to gooseneck_pos t returns screen.Point3D
+  u = 1.0 - t
+  y = u * u * u * 0.515 + 3.0 * u * u * t * 0.565 + 3.0 * u * t * t * 0.611 + t * t * t * 0.611
+  z = u * u * u * 0.240 + 3.0 * u * u * t * 0.242 + 3.0 * u * t * t * 0.258 + t * t * t * 0.296
+  -> screen.Point3D with x = 0.0, y = y, z = z
+end
+
+to half_bar_pos t returns screen.Point3D
+  u = 1.0 - t
+  x = u * u * u * 0.0 + 3.0 * u * u * t * 0.055 + 3.0 * u * t * t * 0.095 + t * t * t * 0.126
+  y = u * u * u * 0.611 + 3.0 * u * u * t * 0.611 + 3.0 * u * t * t * 0.648 + t * t * t * 0.699
+  z = u * u * u * 0.296 + 3.0 * u * u * t * 0.296 + 3.0 * u * t * t * 0.265 + t * t * t * 0.209
+  -> screen.Point3D with x = x, y = y, z = z
+end
+
+to handlebar_pos s returns screen.Point3D
+  t = (s - 0.5) * 2.0
+  sign = 1.0
+  if s < 0.5
+    t = (0.5 - s) * 2.0
+    sign = -1.0
+  end
+  p = half_bar_pos t
+  -> screen.Point3D with x = sign * p.x, y = p.y, z = p.z
+end
+
+to build_grip_assembly side mats returns screen.Group3D
+  sx = 1.0
+  ry = -29.8
+  if side is "left"
+    sx = -1.0
+    ry = 29.8
+  end
+  grip = screen.Prop3D with
+    name = "grip_" + side,
+    mesh = screen:cylinder 0.015 0.073,
+    material = mats.grip_mat,
+    position = dom:p3 (sx * 0.142) 0.693 0.181,
+    rotation = dom:rot3 (-100.3) ry 0.0
+  end
+  cap = screen.Prop3D with
+    name = "grip_cap_" + side,
+    mesh = screen:sphere 0.015,
+    material = mats.grip_cap_mat,
+    position = dom:p3 (sx * 0.158) 0.687 0.152
+  end
+  flange = screen.Prop3D with
+    name = "grip_flange_" + side,
+    mesh = screen:cylinder 0.036 0.010,
+    material = mats.grip_mat,
+    position = dom:p3 (sx * 0.126) 0.699 0.209,
+    rotation = dom:rot3 (-100.3) ry 0.0
+  end
+  collar = screen.Prop3D with
+    name = "grip_collar_" + side,
+    mesh = screen:cylinder 0.016 0.008,
+    material = mats.grip_mat,
+    position = dom:p3 (sx * 0.126) 0.699 0.209,
+    rotation = dom:rot3 (-100.3) ry 0.0
+  end
+  props = sequence grip, cap, flange, collar
+  loop over range 1 6
+    a = (it / 6.0) * math.tau
+    rib = screen.Prop3D with
+      name = "grip_spoke_" + side + "_" + (it as text),
+      mesh = screen:cylinder 0.003 0.024,
+      material = mats.grip_mat,
+      position = dom:p3 (sx * 0.126) 0.699 0.209,
+      rotation = dom:rot3 (a * 180.0 / math.pi) 0.0 0.0
+    end
+    props = append props rib
+  end
+  -> screen.Group3D with name = "grip_assembly_" + side, props = props
+end
+
+to build_fork_handlebar mats returns screen.Group3D
+  crown = screen.Prop3D with
+    name = "fork_crown",
+    mesh = screen:bevel 0.144 0.048 0.015 0.004,
+    material = mats.crown_mat,
+    position = dom:p3 0.0 0.350 0.271,
+    rotation = dom:rot3 (-100.3) 0.0 0.0
+  end
+  weld_left = screen.Prop3D with
+    name = "weld_crown_left",
+    mesh = screen:torus 0.012 0.0035,
+    material = mats.crown_mat,
+    position = dom:p3 (-0.048) 0.342 0.272,
+    rotation = dom:rot3 (-10.3) 0.0 0.0
+  end
+  weld_right = screen.Prop3D with
+    name = "weld_crown_right",
+    mesh = screen:torus 0.012 0.0035,
+    material = mats.crown_mat,
+    position = dom:p3 0.048 0.342 0.272,
+    rotation = dom:rot3 (-10.3) 0.0 0.0
+  end
+  fork_left = screen.Prop3D with
+    name = "fork_left",
+    mesh = screen:sweep (sequence (dom:p3 (-0.048) 0.342 0.272), (dom:p3 (-0.048) 0.155 0.305)) (sequence 0.010, 0.010) 10,
+    material = mats.fork_mat
+  end
+  fork_r_top = dom:p3 0.048 0.342 0.272
+  fork_r_bot = dom:p3 0.048 0.155 0.305
+  fork_r_pts = sequence fork_r_top, fork_r_bot
+  fork_r_rad = sequence 0.010, 0.010
+  fork_right = screen.Prop3D with
+    name = "fork_right",
+    mesh = screen:sweep fork_r_pts fork_r_rad 10,
+    material = mats.fork_mat
+  end
+  bushing_left = screen.Prop3D with
+    name = "fork_axle_bushing_left",
+    mesh = screen:cylinder 0.0085 0.027,
+    material = mats.fork_mat,
+    position = dom:p3 (-0.048) 0.165 0.304,
+    rotation = dom:rot3 0.0 0.0 90.0
+  end
+  bushing_right = screen.Prop3D with
+    name = "fork_axle_bushing_right",
+    mesh = screen:cylinder 0.0085 0.027,
+    material = mats.fork_mat,
+    position = dom:p3 0.048 0.165 0.304,
+    rotation = dom:rot3 0.0 0.0 90.0
+  end
+  cap_left = screen.Prop3D with
+    name = "fork_cap_left",
+    mesh = screen:cylinder 0.0105 0.005,
+    material = mats.fork_mat,
+    position = dom:p3 (-0.048) 0.150 0.307,
+    rotation = dom:rot3 (-10.3) 0.0 0.0
+  end
+  cap_right = screen.Prop3D with
+    name = "fork_cap_right",
+    mesh = screen:cylinder 0.0105 0.005,
+    material = mats.fork_mat,
+    position = dom:p3 0.048 0.150 0.307,
+    rotation = dom:rot3 (-10.3) 0.0 0.0
+  end
+  stem = screen.Prop3D with
+    name = "handlebar_stem",
+    mesh = screen:cylinder 0.012 0.050,
+    material = mats.crown_mat,
+    position = dom:p3 0.0 0.502 0.243,
+    rotation = dom:rot3 (-10.3) 0.0 0.0
+  end
+  gooseneck_path = sequence of screen.Point3D
+  gooseneck_radii = sequence of number
+  loop over range 0 10
+    p = gooseneck_pos (it / 10.0)
+    gooseneck_path = append gooseneck_path p
+    gooseneck_radii = append gooseneck_radii 0.0105
+  end
+  gooseneck = screen.Prop3D with
+    name = "handlebar_gooseneck",
+    mesh = screen:sweep gooseneck_path gooseneck_radii 10,
+    material = mats.fork_mat
+  end
+  collar = screen.Prop3D with
+    name = "handlebar_stem_collar",
+    mesh = screen:cylinder 0.013 0.009,
+    material = mats.crown_mat,
+    position = dom:p3 0.0 0.604 0.281,
+    rotation = dom:rot3 62.6 0.0 0.0
+  end
+  clamp = screen.Prop3D with
+    name = "handlebar_clamp",
+    mesh = screen:cylinder 0.0135 0.026,
+    material = mats.crown_mat,
+    position = dom:p3 0.0 0.611 0.296,
+    rotation = dom:rot3 0.0 0.0 90.0
+  end
+  tube_path = sequence of screen.Point3D
+  tube_radii = sequence of number
+  loop over range 0 20
+    p = handlebar_pos (it / 20.0)
+    tube_path = append tube_path p
+    tube_radii = append tube_radii 0.0105
+  end
+  tube = screen.Prop3D with
+    name = "handlebar_tube",
+    mesh = screen:sweep tube_path tube_radii 14,
+    material = mats.fork_mat
+  end
+  props = sequence crown, weld_left, weld_right, fork_left, fork_right, bushing_left, bushing_right, cap_left, cap_right, stem, gooseneck, collar, clamp, tube
+  groups = sequence (build_grip_assembly "left" mats), (build_grip_assembly "right" mats)
+  -> screen.Group3D with name = "fork_handlebar_assembly", position = dom:p3 0.0 0.0 0.0, props = props, groups = groups
+end
+
+test "fork and handlebar structure"
+  given side is Side
+  mats = dom.TrikeMats with
+    crown_mat = screen.Material3D with color = "#c4c0b3", roughness = 0.43, metalness = 0.11
+    fork_mat = screen.Material3D with color = "#bfb2a3", roughness = 0.45, metalness = 0.13
+    grip_mat = screen.Material3D with color = "#26497b", roughness = 0.84, metalness = 0.02
+    grip_cap_mat = screen.Material3D with color = "#26497b", roughness = 0.84, metalness = 0.02
+  end
+  ga = build_grip_assembly side mats
+  expect ga.name is "grip_assembly_" + side
+  grip = first ga.props
+  expected_sign = -1.0
+  if side is "right"
+    expected_sign = 1.0
+  end
+  expect (grip.position.x * expected_sign) > 0.0
+  fh = build_fork_handlebar mats
+  expect fh.name is "fork_handlebar_assembly"
+  expect size fh.props is 14
+  expect size fh.groups is 2
+end
+
+test "gooseneck spline"
+  given t is Unit01
+  p = gooseneck_pos t
+  expect abs p.x <= 0.0005
+end
+
+test "handlebar curve"
+  given s is Unit01
+  expect abs ((handlebar_pos s).x + (handlebar_pos (1.0 - s)).x) <= 0.0005
+  expect abs ((handlebar_pos 0.55).y - (handlebar_pos 0.50).y) < 0.004
+  expect abs ((handlebar_pos 0.55).z - (handlebar_pos 0.50).z) < 0.004
+  expect abs ((handlebar_pos 0.0).x + 0.126) <= 0.0005
+  expect abs ((handlebar_pos 1.0).x - 0.126) <= 0.0005
+  expect abs ((handlebar_pos 0.5).x) <= 0.0005
+  expect abs ((handlebar_pos 0.5).y - 0.611) <= 0.0005
+  expect abs ((handlebar_pos 0.5).z - 0.296) <= 0.0005
+end
