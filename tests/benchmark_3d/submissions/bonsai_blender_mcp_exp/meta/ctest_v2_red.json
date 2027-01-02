@@ -1,0 +1,950 @@
+{
+  "glb": "tests\\benchmark_3d\\submissions\\bonsai_blender_mcp_exp\\bonsai_blender_game_v2.glb",
+  "total": 367,
+  "passed": 219,
+  "failed": 148,
+  "categories": {
+    "A_ease_gate": {
+      "passed": 1,
+      "failed": 2
+    },
+    "A_gltf_spec": {
+      "passed": 17,
+      "failed": 1
+    },
+    "A_mesh_uv": {
+      "passed": 0,
+      "failed": 91
+    },
+    "B_hierarchy": {
+      "passed": 28,
+      "failed": 0
+    },
+    "C_grounding": {
+      "passed": 7,
+      "failed": 3
+    },
+    "D_bbox": {
+      "passed": 79,
+      "failed": 25
+    },
+    "E_torus": {
+      "passed": 6,
+      "failed": 6
+    },
+    "F_joints": {
+      "passed": 28,
+      "failed": 6
+    },
+    "G_clearance": {
+      "passed": 7,
+      "failed": 0
+    },
+    "G_spokes": {
+      "passed": 0,
+      "failed": 12
+    },
+    "G_symmetry": {
+      "passed": 13,
+      "failed": 0
+    },
+    "H_materials": {
+      "passed": 29,
+      "failed": 1
+    },
+    "H_pixels": {
+      "passed": 4,
+      "failed": 1
+    }
+  },
+  "failures": [
+    {
+      "cat": "A_gltf_spec",
+      "name": "zero_negative_texCoord_slots",
+      "pass": false,
+      "detail": "40 invalid slots: ['TrikeChrome_classic.baseColorTexture=-1', 'TrikeChrome_classic.metallicRoughnessTexture=-1', 'TrikeChrome_classic.normalTexture=-1', 'TrikePedal_classic.baseColorTexture=-1']"
+    },
+    {
+      "cat": "A_mesh_uv",
+      "name": "has_TEXCOORD_0:crank_arm_left",
+      "pass": false,
+      "detail": "mat=TrikeChrome_classic missing TEXCOORD_0"
+    },
+    {
+      "cat": "A_mesh_uv",
+      "name": "has_TEXCOORD_0:pedal_cap_in_left",
+      "pass": false,
+      "detail": "mat=TrikePedal_classic missing TEXCOORD_0"
+    },
+    {
+      "cat": "A_mesh_uv",
+      "name": "has_TEXCOORD_0:pedal_cap_out_left",
+      "pass": false,
+      "detail": "mat=TrikePedal_classic missing TEXCOORD_0"
+    },
+    {
+      "cat": "A_mesh_uv",
+      "name": "has_TEXCOORD_0:pedal_front_left",
+      "pass": false,
+      "detail": "mat=TrikePedal_classic missing TEXCOORD_0"
+    },
+    {
+      "cat": "A_mesh_uv",
+      "name": "has_TEXCOORD_0:pedal_rear_left",
+      "pass": false,
+      "detail": "mat=TrikePedal_classic missing TEXCOORD_0"
+    },
+    {
+      "cat": "A_mesh_uv",
+      "name": "has_TEXCOORD_0:pedal_spindle_left",
+      "pass": false,
+      "detail": "mat=TrikeChrome_classic missing TEXCOORD_0"
+    },
+    {
+      "cat": "A_mesh_uv",
+      "name": "has_TEXCOORD_0:crank_arm_right",
+      "pass": false,
+      "detail": "mat=TrikeChrome_classic missing TEXCOORD_0"
+    },
+    {
+      "cat": "A_mesh_uv",
+      "name": "has_TEXCOORD_0:pedal_cap_in_right",
+      "pass": false,
+      "detail": "mat=TrikePedal_classic missing TEXCOORD_0"
+    },
+    {
+      "cat": "A_mesh_uv",
+      "name": "has_TEXCOORD_0:pedal_cap_out_right",
+      "pass": false,
+      "detail": "mat=TrikePedal_classic missing TEXCOORD_0"
+    },
+    {
+      "cat": "A_mesh_uv",
+      "name": "has_TEXCOORD_0:pedal_front_right",
+      "pass": false,
+      "detail": "mat=TrikePedal_classic missing TEXCOORD_0"
+    },
+    {
+      "cat": "A_mesh_uv",
+      "name": "has_TEXCOORD_0:pedal_rear_right",
+      "pass": false,
+      "detail": "mat=TrikePedal_classic missing TEXCOORD_0"
+    },
+    {
+      "cat": "A_mesh_uv",
+      "name": "has_TEXCOORD_0:pedal_spindle_right",
+      "pass": false,
+      "detail": "mat=TrikeChrome_classic missing TEXCOORD_0"
+    },
+    {
+      "cat": "A_mesh_uv",
+      "name": "has_TEXCOORD_0:front_drive_axle",
+      "pass": false,
+      "detail": "mat=TrikeChrome_classic missing TEXCOORD_0"
+    },
+    {
+      "cat": "A_mesh_uv",
+      "name": "has_TEXCOORD_0:fork_axle_bushing_left",
+      "pass": false,
+      "detail": "mat=TrikeFork_classic missing TEXCOORD_0"
+    },
+    {
+      "cat": "A_mesh_uv",
+      "name": "has_TEXCOORD_0:fork_axle_bushing_right",
+      "pass": false,
+      "detail": "mat=TrikeFork_classic missing TEXCOORD_0"
+    },
+    {
+      "cat": "A_mesh_uv",
+      "name": "has_TEXCOORD_0:fork_cap_left",
+      "pass": false,
+      "detail": "mat=TrikeFork_classic missing TEXCOORD_0"
+    },
+    {
+      "cat": "A_mesh_uv",
+      "name": "has_TEXCOORD_0:fork_cap_right",
+      "pass": false,
+      "detail": "mat=TrikeFork_classic missing TEXCOORD_0"
+    },
+    {
+      "cat": "A_mesh_uv",
+      "name": "has_TEXCOORD_0:fork_crown",
+      "pass": false,
+      "detail": "mat=TrikeCrown_classic missing TEXCOORD_0"
+    },
+    {
+      "cat": "A_mesh_uv",
+      "name": "has_TEXCOORD_0:fork_left",
+      "pass": false,
+      "detail": "mat=TrikeFork_classic missing TEXCOORD_0"
+    },
+    {
+      "cat": "A_mesh_uv",
+      "name": "has_TEXCOORD_0:fork_right",
+      "pass": false,
+      "detail": "mat=TrikeFork_classic missing TEXCOORD_0"
+    },
+    {
+      "cat": "A_mesh_uv",
+      "name": "has_TEXCOORD_0:grip_cap_left",
+      "pass": false,
+      "detail": "mat=TrikeGrip_classic_cap missing TEXCOORD_0"
+    },
+    {
+      "cat": "A_mesh_uv",
+      "name": "has_TEXCOORD_0:grip_collar_left",
+      "pass": false,
+      "detail": "mat=TrikeGrip_classic missing TEXCOORD_0"
+    },
+    {
+      "cat": "A_mesh_uv",
+      "name": "has_TEXCOORD_0:grip_flange_left",
+      "pass": false,
+      "detail": "mat=TrikeGrip_classic missing TEXCOORD_0"
+    },
+    {
+      "cat": "A_mesh_uv",
+      "name": "has_TEXCOORD_0:grip_left",
+      "pass": false,
+      "detail": "mat=TrikeGrip_classic missing TEXCOORD_0"
+    },
+    {
+      "cat": "A_mesh_uv",
+      "name": "has_TEXCOORD_0:grip_spoke_left_1",
+      "pass": false,
+      "detail": "mat=TrikeGrip_classic missing TEXCOORD_0"
+    },
+    {
+      "cat": "A_mesh_uv",
+      "name": "has_TEXCOORD_0:grip_spoke_left_2",
+      "pass": false,
+      "detail": "mat=TrikeGrip_classic missing TEXCOORD_0"
+    },
+    {
+      "cat": "A_mesh_uv",
+      "name": "has_TEXCOORD_0:grip_spoke_left_3",
+      "pass": false,
+      "detail": "mat=TrikeGrip_classic missing TEXCOORD_0"
+    },
+    {
+      "cat": "A_mesh_uv",
+      "name": "has_TEXCOORD_0:grip_spoke_left_4",
+      "pass": false,
+      "detail": "mat=TrikeGrip_classic missing TEXCOORD_0"
+    },
+    {
+      "cat": "A_mesh_uv",
+      "name": "has_TEXCOORD_0:grip_spoke_left_5",
+      "pass": false,
+      "detail": "mat=TrikeGrip_classic missing TEXCOORD_0"
+    },
+    {
+      "cat": "A_mesh_uv",
+      "name": "has_TEXCOORD_0:grip_spoke_left_6",
+      "pass": false,
+      "detail": "mat=TrikeGrip_classic missing TEXCOORD_0"
+    },
+    {
+      "cat": "A_mesh_uv",
+      "name": "has_TEXCOORD_0:grip_cap_right",
+      "pass": false,
+      "detail": "mat=TrikeGrip_classic_cap missing TEXCOORD_0"
+    },
+    {
+      "cat": "A_mesh_uv",
+      "name": "has_TEXCOORD_0:grip_collar_right",
+      "pass": false,
+      "detail": "mat=TrikeGrip_classic missing TEXCOORD_0"
+    },
+    {
+      "cat": "A_mesh_uv",
+      "name": "has_TEXCOORD_0:grip_flange_right",
+      "pass": false,
+      "detail": "mat=TrikeGrip_classic missing TEXCOORD_0"
+    },
+    {
+      "cat": "A_mesh_uv",
+      "name": "has_TEXCOORD_0:grip_right",
+      "pass": false,
+      "detail": "mat=TrikeGrip_classic missing TEXCOORD_0"
+    },
+    {
+      "cat": "A_mesh_uv",
+      "name": "has_TEXCOORD_0:grip_spoke_right_1",
+      "pass": false,
+      "detail": "mat=TrikeGrip_classic missing TEXCOORD_0"
+    },
+    {
+      "cat": "A_mesh_uv",
+      "name": "has_TEXCOORD_0:grip_spoke_right_2",
+      "pass": false,
+      "detail": "mat=TrikeGrip_classic missing TEXCOORD_0"
+    },
+    {
+      "cat": "A_mesh_uv",
+      "name": "has_TEXCOORD_0:grip_spoke_right_3",
+      "pass": false,
+      "detail": "mat=TrikeGrip_classic missing TEXCOORD_0"
+    },
+    {
+      "cat": "A_mesh_uv",
+      "name": "has_TEXCOORD_0:grip_spoke_right_4",
+      "pass": false,
+      "detail": "mat=TrikeGrip_classic missing TEXCOORD_0"
+    },
+    {
+      "cat": "A_mesh_uv",
+      "name": "has_TEXCOORD_0:grip_spoke_right_5",
+      "pass": false,
+      "detail": "mat=TrikeGrip_classic missing TEXCOORD_0"
+    },
+    {
+      "cat": "A_mesh_uv",
+      "name": "has_TEXCOORD_0:grip_spoke_right_6",
+      "pass": false,
+      "detail": "mat=TrikeGrip_classic missing TEXCOORD_0"
+    },
+    {
+      "cat": "A_mesh_uv",
+      "name": "has_TEXCOORD_0:handlebar_clamp",
+      "pass": false,
+      "detail": "mat=TrikeCrown_classic missing TEXCOORD_0"
+    },
+    {
+      "cat": "A_mesh_uv",
+      "name": "has_TEXCOORD_0:handlebar_gooseneck",
+      "pass": false,
+      "detail": "mat=TrikeFork_classic missing TEXCOORD_0"
+    },
+    {
+      "cat": "A_mesh_uv",
+      "name": "has_TEXCOORD_0:handlebar_stem",
+      "pass": false,
+      "detail": "mat=TrikeCrown_classic missing TEXCOORD_0"
+    },
+    {
+      "cat": "A_mesh_uv",
+      "name": "has_TEXCOORD_0:handlebar_stem_collar",
+      "pass": false,
+      "detail": "mat=TrikeCrown_classic missing TEXCOORD_0"
+    },
+    {
+      "cat": "A_mesh_uv",
+      "name": "has_TEXCOORD_0:handlebar_tube",
+      "pass": false,
+      "detail": "mat=TrikeFork_classic missing TEXCOORD_0"
+    },
+    {
+      "cat": "A_mesh_uv",
+      "name": "has_TEXCOORD_0:weld_crown_left",
+      "pass": false,
+      "detail": "mat=TrikeCrown_classic missing TEXCOORD_0"
+    },
+    {
+      "cat": "A_mesh_uv",
+      "name": "has_TEXCOORD_0:weld_crown_right",
+      "pass": false,
+      "detail": "mat=TrikeCrown_classic missing TEXCOORD_0"
+    },
+    {
+      "cat": "A_mesh_uv",
+      "name": "has_TEXCOORD_0:frame_spine",
+      "pass": false,
+      "detail": "mat=TrikeFrame_classic missing TEXCOORD_0"
+    },
+    {
+      "cat": "A_mesh_uv",
+      "name": "has_TEXCOORD_0:head_badge",
+      "pass": false,
+      "detail": "mat=TrikeBadge_classic missing TEXCOORD_0"
+    },
+    {
+      "cat": "A_mesh_uv",
+      "name": "has_TEXCOORD_0:head_badge_mount",
+      "pass": false,
+      "detail": "mat=TrikeBrass_classic missing TEXCOORD_0"
+    },
+    {
+      "cat": "A_mesh_uv",
+      "name": "has_TEXCOORD_0:head_tube",
+      "pass": false,
+      "detail": "mat=TrikeFrame_classic missing TEXCOORD_0"
+    },
+    {
+      "cat": "A_mesh_uv",
+      "name": "has_TEXCOORD_0:headset_bottom",
+      "pass": false,
+      "detail": "mat=TrikeBrass_classic missing TEXCOORD_0"
+    },
+    {
+      "cat": "A_mesh_uv",
+      "name": "has_TEXCOORD_0:headset_locknut",
+      "pass": false,
+      "detail": "mat=TrikeBrass_classic missing TEXCOORD_0"
+    },
+    {
+      "cat": "A_mesh_uv",
+      "name": "has_TEXCOORD_0:headset_top",
+      "pass": false,
+      "detail": "mat=TrikeBrass_classic missing TEXCOORD_0"
+    },
+    {
+      "cat": "A_mesh_uv",
+      "name": "has_TEXCOORD_0:rear_axle_tube",
+      "pass": false,
+      "detail": "mat=TrikeFrame_classic missing TEXCOORD_0"
+    },
+    {
+      "cat": "A_mesh_uv",
+      "name": "has_TEXCOORD_0:seat_stub",
+      "pass": false,
+      "detail": "mat=TrikeFrame_classic missing TEXCOORD_0"
+    },
+    {
+      "cat": "A_mesh_uv",
+      "name": "has_TEXCOORD_0:step_deck",
+      "pass": false,
+      "detail": "mat=TrikeCrown_classic missing TEXCOORD_0"
+    },
+    {
+      "cat": "A_mesh_uv",
+      "name": "has_TEXCOORD_0:step_pad_left",
+      "pass": false,
+      "detail": "mat=TrikeStepPad_classic missing TEXCOORD_0"
+    },
+    {
+      "cat": "A_mesh_uv",
+      "name": "has_TEXCOORD_0:step_pad_right",
+      "pass": false,
+      "detail": "mat=TrikeStepPad_classic missing TEXCOORD_0"
+    },
+    {
+      "cat": "A_mesh_uv",
+      "name": "has_TEXCOORD_0:weld_head_spine",
+      "pass": false,
+      "detail": "mat=TrikeFrame_classic missing TEXCOORD_0"
+    },
+    {
+      "cat": "A_mesh_uv",
+      "name": "has_TEXCOORD_0:weld_rear_axle",
+      "pass": false,
+      "detail": "mat=TrikeFrame_classic missing TEXCOORD_0"
+    },
+    {
+      "cat": "A_mesh_uv",
+      "name": "has_TEXCOORD_0:weld_seat_arch",
+      "pass": false,
+      "detail": "mat=TrikeFrame_classic missing TEXCOORD_0"
+    },
+    {
+      "cat": "A_mesh_uv",
+      "name": "has_TEXCOORD_0:front_wheel_hub",
+      "pass": false,
+      "detail": "mat=TrikeZinc_classic missing TEXCOORD_0"
+    },
+    {
+      "cat": "A_mesh_uv",
+      "name": "has_TEXCOORD_0:front_wheel_rim",
+      "pass": false,
+      "detail": "mat=TrikeRim_classic missing TEXCOORD_0"
+    },
+    {
+      "cat": "A_mesh_uv",
+      "name": "has_TEXCOORD_0:front_wheel_spoke_1",
+      "pass": false,
+      "detail": "mat=TrikeChrome_classic missing TEXCOORD_0"
+    },
+    {
+      "cat": "A_mesh_uv",
+      "name": "has_TEXCOORD_0:front_wheel_spoke_2",
+      "pass": false,
+      "detail": "mat=TrikeChrome_classic missing TEXCOORD_0"
+    },
+    {
+      "cat": "A_mesh_uv",
+      "name": "has_TEXCOORD_0:front_wheel_spoke_3",
+      "pass": false,
+      "detail": "mat=TrikeChrome_classic missing TEXCOORD_0"
+    },
+    {
+      "cat": "A_mesh_uv",
+      "name": "has_TEXCOORD_0:front_wheel_spoke_4",
+      "pass": false,
+      "detail": "mat=TrikeChrome_classic missing TEXCOORD_0"
+    },
+    {
+      "cat": "A_mesh_uv",
+      "name": "has_TEXCOORD_0:front_wheel_spoke_5",
+      "pass": false,
+      "detail": "mat=TrikeChrome_classic missing TEXCOORD_0"
+    },
+    {
+      "cat": "A_mesh_uv",
+      "name": "has_TEXCOORD_0:front_wheel_spoke_6",
+      "pass": false,
+      "detail": "mat=TrikeChrome_classic missing TEXCOORD_0"
+    },
+    {
+      "cat": "A_mesh_uv",
+      "name": "has_TEXCOORD_0:front_wheel_spoke_7",
+      "pass": false,
+      "detail": "mat=TrikeChrome_classic missing TEXCOORD_0"
+    },
+    {
+      "cat": "A_mesh_uv",
+      "name": "has_TEXCOORD_0:front_wheel_spoke_8",
+      "pass": false,
+      "detail": "mat=TrikeChrome_classic missing TEXCOORD_0"
+    },
+    {
+      "cat": "A_mesh_uv",
+      "name": "has_TEXCOORD_0:front_wheel_spoke_9",
+      "pass": false,
+      "detail": "mat=TrikeChrome_classic missing TEXCOORD_0"
+    },
+    {
+      "cat": "A_mesh_uv",
+      "name": "has_TEXCOORD_0:front_wheel_spoke_10",
+      "pass": false,
+      "detail": "mat=TrikeChrome_classic missing TEXCOORD_0"
+    },
+    {
+      "cat": "A_mesh_uv",
+      "name": "has_TEXCOORD_0:front_wheel_spoke_11",
+      "pass": false,
+      "detail": "mat=TrikeChrome_classic missing TEXCOORD_0"
+    },
+    {
+      "cat": "A_mesh_uv",
+      "name": "has_TEXCOORD_0:front_wheel_spoke_12",
+      "pass": false,
+      "detail": "mat=TrikeChrome_classic missing TEXCOORD_0"
+    },
+    {
+      "cat": "A_mesh_uv",
+      "name": "has_TEXCOORD_0:front_wheel_tire",
+      "pass": false,
+      "detail": "mat=TrikeTire_classic missing TEXCOORD_0"
+    },
+    {
+      "cat": "A_mesh_uv",
+      "name": "has_TEXCOORD_0:rear_washer_left",
+      "pass": false,
+      "detail": "mat=TrikeBrass_classic missing TEXCOORD_0"
+    },
+    {
+      "cat": "A_mesh_uv",
+      "name": "has_TEXCOORD_0:rear_wheel_left_disc",
+      "pass": false,
+      "detail": "mat=TrikeRim_classic missing TEXCOORD_0"
+    },
+    {
+      "cat": "A_mesh_uv",
+      "name": "has_TEXCOORD_0:rear_wheel_left_hub",
+      "pass": false,
+      "detail": "mat=TrikeChrome_classic missing TEXCOORD_0"
+    },
+    {
+      "cat": "A_mesh_uv",
+      "name": "has_TEXCOORD_0:rear_wheel_left_rim",
+      "pass": false,
+      "detail": "mat=TrikeRim_classic missing TEXCOORD_0"
+    },
+    {
+      "cat": "A_mesh_uv",
+      "name": "has_TEXCOORD_0:rear_wheel_left_tire",
+      "pass": false,
+      "detail": "mat=TrikeTire_classic missing TEXCOORD_0"
+    },
+    {
+      "cat": "A_mesh_uv",
+      "name": "has_TEXCOORD_0:rear_washer_right",
+      "pass": false,
+      "detail": "mat=TrikeBrass_classic missing TEXCOORD_0"
+    },
+    {
+      "cat": "A_mesh_uv",
+      "name": "has_TEXCOORD_0:rear_wheel_right_disc",
+      "pass": false,
+      "detail": "mat=TrikeRim_classic missing TEXCOORD_0"
+    },
+    {
+      "cat": "A_mesh_uv",
+      "name": "has_TEXCOORD_0:rear_wheel_right_hub",
+      "pass": false,
+      "detail": "mat=TrikeChrome_classic missing TEXCOORD_0"
+    },
+    {
+      "cat": "A_mesh_uv",
+      "name": "has_TEXCOORD_0:rear_wheel_right_rim",
+      "pass": false,
+      "detail": "mat=TrikeRim_classic missing TEXCOORD_0"
+    },
+    {
+      "cat": "A_mesh_uv",
+      "name": "has_TEXCOORD_0:rear_wheel_right_tire",
+      "pass": false,
+      "detail": "mat=TrikeTire_classic missing TEXCOORD_0"
+    },
+    {
+      "cat": "A_mesh_uv",
+      "name": "has_TEXCOORD_0:saddle_bolster",
+      "pass": false,
+      "detail": "mat=TrikeSaddle_classic missing TEXCOORD_0"
+    },
+    {
+      "cat": "A_mesh_uv",
+      "name": "has_TEXCOORD_0:saddle_flange",
+      "pass": false,
+      "detail": "mat=TrikeFrame_classic missing TEXCOORD_0"
+    },
+    {
+      "cat": "A_mesh_uv",
+      "name": "has_TEXCOORD_0:saddle_socket",
+      "pass": false,
+      "detail": "mat=TrikeFrame_classic missing TEXCOORD_0"
+    },
+    {
+      "cat": "A_mesh_uv",
+      "name": "has_TEXCOORD_0:saddle_pan",
+      "pass": false,
+      "detail": "mat=TrikeSaddle_classic missing TEXCOORD_0"
+    },
+    {
+      "cat": "A_ease_gate",
+      "name": "ease_check_ok_true",
+      "pass": false,
+      "detail": "ok=False"
+    },
+    {
+      "cat": "A_ease_gate",
+      "name": "bad_normal_dots_zero",
+      "pass": false,
+      "detail": "got 750"
+    },
+    {
+      "cat": "C_grounding",
+      "name": "global_minY_grounded",
+      "pass": false,
+      "detail": "minY=-0.3000"
+    },
+    {
+      "cat": "C_grounding",
+      "name": "global_minZ_-0.419",
+      "pass": false,
+      "detail": "minZ=-0.4655"
+    },
+    {
+      "cat": "C_grounding",
+      "name": "frame_spine_above_ground_ge_0.095",
+      "pass": false,
+      "detail": "minY=-0.3000"
+    },
+    {
+      "cat": "D_bbox",
+      "name": "size_ok:frame_spine",
+      "pass": false,
+      "detail": "got=(0.031,0.538,0.353) exp=(0.031,0.353,0.563)"
+    },
+    {
+      "cat": "D_bbox",
+      "name": "center_ok:frame_spine",
+      "pass": false,
+      "detail": "got=(0.000,-0.031,-0.289) exp=(0.000,0.288,-0.036)"
+    },
+    {
+      "cat": "D_bbox",
+      "name": "size_ok:rear_axle_tube",
+      "pass": false,
+      "detail": "got=(0.022,0.470,0.022) exp=(0.470,0.022,0.022)"
+    },
+    {
+      "cat": "D_bbox",
+      "name": "size_ok:weld_head_spine",
+      "pass": false,
+      "detail": "got=(0.056,0.018,0.056) exp=(0.038,0.037,0.018)"
+    },
+    {
+      "cat": "D_bbox",
+      "name": "size_ok:step_deck",
+      "pass": false,
+      "detail": "got=(0.175,0.047,0.011) exp=(0.350,0.022,0.095)"
+    },
+    {
+      "cat": "D_bbox",
+      "name": "size_ok:step_pad_left",
+      "pass": false,
+      "detail": "got=(0.058,0.036,0.003) exp=(0.115,0.006,0.072)"
+    },
+    {
+      "cat": "D_bbox",
+      "name": "size_ok:step_pad_right",
+      "pass": false,
+      "detail": "got=(0.058,0.036,0.003) exp=(0.115,0.006,0.072)"
+    },
+    {
+      "cat": "D_bbox",
+      "name": "size_ok:fork_crown",
+      "pass": false,
+      "detail": "got=(0.144,0.144,0.048) exp=(0.144,0.023,0.050)"
+    },
+    {
+      "cat": "D_bbox",
+      "name": "size_ok:fork_left",
+      "pass": false,
+      "detail": "got=(0.020,0.187,0.053) exp=(0.020,0.204,0.056)"
+    },
+    {
+      "cat": "D_bbox",
+      "name": "size_ok:fork_right",
+      "pass": false,
+      "detail": "got=(0.020,0.187,0.053) exp=(0.020,0.204,0.056)"
+    },
+    {
+      "cat": "D_bbox",
+      "name": "size_ok:grip_left",
+      "pass": false,
+      "detail": "got=(0.030,0.030,0.073) exp=(0.064,0.042,0.082)"
+    },
+    {
+      "cat": "D_bbox",
+      "name": "size_ok:grip_right",
+      "pass": false,
+      "detail": "got=(0.030,0.030,0.073) exp=(0.064,0.042,0.082)"
+    },
+    {
+      "cat": "D_bbox",
+      "name": "size_ok:saddle_bolster",
+      "pass": false,
+      "detail": "got=(0.070,0.018,0.007) exp=(0.140,0.014,0.036)"
+    },
+    {
+      "cat": "D_bbox",
+      "name": "size_ok:saddle_flange",
+      "pass": false,
+      "detail": "got=(0.031,0.036,0.003) exp=(0.062,0.006,0.072)"
+    },
+    {
+      "cat": "D_bbox",
+      "name": "size_ok:front_drive_axle",
+      "pass": false,
+      "detail": "got=(0.127,0.072,0.014) exp=(0.137,0.014,0.014)"
+    },
+    {
+      "cat": "D_bbox",
+      "name": "size_ok:pedal_spindle_left",
+      "pass": false,
+      "detail": "got=(0.087,0.049,0.010) exp=(0.094,0.010,0.010)"
+    },
+    {
+      "cat": "D_bbox",
+      "name": "size_ok:pedal_front_left",
+      "pass": false,
+      "detail": "got=(0.036,0.006,0.011) exp=(0.072,0.022,0.012)"
+    },
+    {
+      "cat": "D_bbox",
+      "name": "size_ok:pedal_rear_left",
+      "pass": false,
+      "detail": "got=(0.036,0.006,0.011) exp=(0.072,0.022,0.012)"
+    },
+    {
+      "cat": "D_bbox",
+      "name": "size_ok:pedal_cap_out_left",
+      "pass": false,
+      "detail": "got=(0.005,0.026,0.011) exp=(0.010,0.022,0.052)"
+    },
+    {
+      "cat": "D_bbox",
+      "name": "size_ok:pedal_cap_in_left",
+      "pass": false,
+      "detail": "got=(0.005,0.026,0.011) exp=(0.010,0.022,0.052)"
+    },
+    {
+      "cat": "D_bbox",
+      "name": "size_ok:pedal_spindle_right",
+      "pass": false,
+      "detail": "got=(0.087,0.049,0.010) exp=(0.094,0.010,0.010)"
+    },
+    {
+      "cat": "D_bbox",
+      "name": "size_ok:pedal_front_right",
+      "pass": false,
+      "detail": "got=(0.036,0.006,0.011) exp=(0.072,0.022,0.012)"
+    },
+    {
+      "cat": "D_bbox",
+      "name": "size_ok:pedal_rear_right",
+      "pass": false,
+      "detail": "got=(0.036,0.006,0.011) exp=(0.072,0.022,0.012)"
+    },
+    {
+      "cat": "D_bbox",
+      "name": "size_ok:pedal_cap_out_right",
+      "pass": false,
+      "detail": "got=(0.005,0.026,0.011) exp=(0.010,0.022,0.052)"
+    },
+    {
+      "cat": "D_bbox",
+      "name": "size_ok:pedal_cap_in_right",
+      "pass": false,
+      "detail": "got=(0.005,0.026,0.011) exp=(0.010,0.022,0.052)"
+    },
+    {
+      "cat": "E_torus",
+      "name": "round_tube:front_wheel_tire",
+      "pass": false,
+      "detail": "tube_r=[0.0011..0.0346] exp=0.0245 spread=1.37"
+    },
+    {
+      "cat": "E_torus",
+      "name": "round_tube:front_wheel_rim",
+      "pass": false,
+      "detail": "tube_r=[0.0008..0.0198] exp=0.0140 spread=1.36"
+    },
+    {
+      "cat": "E_torus",
+      "name": "round_tube:rear_wheel_left_tire",
+      "pass": false,
+      "detail": "tube_r=[0.0001..0.0325] exp=0.0230 spread=1.41"
+    },
+    {
+      "cat": "E_torus",
+      "name": "round_tube:rear_wheel_left_rim",
+      "pass": false,
+      "detail": "tube_r=[0.0005..0.0191] exp=0.0135 spread=1.38"
+    },
+    {
+      "cat": "E_torus",
+      "name": "round_tube:rear_wheel_right_tire",
+      "pass": false,
+      "detail": "tube_r=[0.0001..0.0325] exp=0.0230 spread=1.41"
+    },
+    {
+      "cat": "E_torus",
+      "name": "round_tube:rear_wheel_right_rim",
+      "pass": false,
+      "detail": "tube_r=[0.0005..0.0191] exp=0.0135 spread=1.38"
+    },
+    {
+      "cat": "F_joints",
+      "name": "contact:frame_spine<->head_tube",
+      "pass": false,
+      "detail": "aabb_gap=363.12mm limit=12.0mm"
+    },
+    {
+      "cat": "F_joints",
+      "name": "contact:frame_spine<->seat_stub",
+      "pass": false,
+      "detail": "aabb_gap=93.84mm limit=10.0mm"
+    },
+    {
+      "cat": "F_joints",
+      "name": "contact:frame_spine<->weld_head_spine",
+      "pass": false,
+      "detail": "aabb_gap=379.16mm limit=10.0mm"
+    },
+    {
+      "cat": "F_joints",
+      "name": "contact:frame_spine<->weld_seat_arch",
+      "pass": false,
+      "detail": "aabb_gap=100.71mm limit=10.0mm"
+    },
+    {
+      "cat": "F_joints",
+      "name": "contact:rear_wheel_left_hub<->rear_axle_tube",
+      "pass": false,
+      "detail": "aabb_gap=189.00mm limit=8.0mm"
+    },
+    {
+      "cat": "F_joints",
+      "name": "contact:rear_wheel_right_hub<->rear_axle_tube",
+      "pass": false,
+      "detail": "aabb_gap=189.00mm limit=8.0mm"
+    },
+    {
+      "cat": "G_spokes",
+      "name": "radial_span:spoke_1",
+      "pass": false,
+      "detail": "r=[0.083..0.088]"
+    },
+    {
+      "cat": "G_spokes",
+      "name": "radial_span:spoke_2",
+      "pass": false,
+      "detail": "r=[0.083..0.088]"
+    },
+    {
+      "cat": "G_spokes",
+      "name": "radial_span:spoke_3",
+      "pass": false,
+      "detail": "r=[0.083..0.088]"
+    },
+    {
+      "cat": "G_spokes",
+      "name": "radial_span:spoke_4",
+      "pass": false,
+      "detail": "r=[0.083..0.088]"
+    },
+    {
+      "cat": "G_spokes",
+      "name": "radial_span:spoke_5",
+      "pass": false,
+      "detail": "r=[0.083..0.088]"
+    },
+    {
+      "cat": "G_spokes",
+      "name": "radial_span:spoke_6",
+      "pass": false,
+      "detail": "r=[0.083..0.087]"
+    },
+    {
+      "cat": "G_spokes",
+      "name": "radial_span:spoke_7",
+      "pass": false,
+      "detail": "r=[0.083..0.088]"
+    },
+    {
+      "cat": "G_spokes",
+      "name": "radial_span:spoke_8",
+      "pass": false,
+      "detail": "r=[0.083..0.088]"
+    },
+    {
+      "cat": "G_spokes",
+      "name": "radial_span:spoke_9",
+      "pass": false,
+      "detail": "r=[0.083..0.087]"
+    },
+    {
+      "cat": "G_spokes",
+      "name": "radial_span:spoke_10",
+      "pass": false,
+      "detail": "r=[0.083..0.088]"
+    },
+    {
+      "cat": "G_spokes",
+      "name": "radial_span:spoke_11",
+      "pass": false,
+      "detail": "r=[0.083..0.087]"
+    },
+    {
+      "cat": "G_spokes",
+      "name": "radial_span:spoke_12",
+      "pass": false,
+      "detail": "r=[0.083..0.088]"
+    },
+    {
+      "cat": "H_materials",
+      "name": "alpha_ds:TrikeBadge_classic",
+      "pass": false,
+      "detail": "alpha=BLEND/MASK ds=True/True"
+    },
+    {
+      "cat": "H_pixels",
+      "name": "badge_center_opaque",
+      "pass": false,
+      "detail": "center_a=38"
+    }
+  ]
+}
