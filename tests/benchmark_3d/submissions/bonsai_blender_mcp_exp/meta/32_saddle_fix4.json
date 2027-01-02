@@ -1,0 +1,9 @@
+{
+  "turn": 32,
+  "phase": "S1",
+  "module": "saddle",
+  "tool_seconds": 0.062,
+  "passed": false,
+  "error_class": "API",
+  "note": "B29 repeated (3813 comp tok)"
+}

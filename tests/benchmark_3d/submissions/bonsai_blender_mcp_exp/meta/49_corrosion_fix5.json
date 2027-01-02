@@ -1,0 +1,9 @@
+{
+  "turn": 49,
+  "phase": "PC",
+  "module": "corrosion",
+  "tool_seconds": 0.054,
+  "passed": false,
+  "error_class": "MAT",
+  "note": "15/16 PASS: base color r > g failed"
+}

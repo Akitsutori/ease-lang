@@ -1,0 +1,9 @@
+{
+  "turn": 30,
+  "phase": "S1",
+  "module": "saddle",
+  "tool_seconds": 0.066,
+  "passed": false,
+  "error_class": "API",
+  "note": "AttributeError: Mesh has no attribute type in _cleanup (use obj.type == 'MESH')"
+}

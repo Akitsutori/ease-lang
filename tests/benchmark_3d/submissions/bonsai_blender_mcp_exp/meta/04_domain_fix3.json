@@ -1,0 +1,9 @@
+{
+  "turn": 4,
+  "phase": "S1",
+  "module": "domain",
+  "tool_seconds": 0.074,
+  "passed": false,
+  "error_class": "API",
+  "note": "AttributeError: NodeSocketColor has no attribute connect (must use nt.links.new)"
+}

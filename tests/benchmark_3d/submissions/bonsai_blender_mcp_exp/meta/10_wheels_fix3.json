@@ -1,0 +1,9 @@
+{
+  "turn": 10,
+  "phase": "S1",
+  "module": "wheels",
+  "tool_seconds": 0.079,
+  "passed": false,
+  "error_class": "API",
+  "note": "AttributeError: BMVertSeq has no attribute add (must be bm.verts.new)"
+}

@@ -1,0 +1,9 @@
+{
+  "turn": 11,
+  "phase": "S1",
+  "module": "wheels",
+  "tool_seconds": 0.064,
+  "passed": false,
+  "error_class": "API",
+  "note": "IndexError: bm.verts.ensure_lookup_table() missing before indexing bm.verts[...]"
+}

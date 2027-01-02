@@ -1,0 +1,9 @@
+{
+  "turn": 53,
+  "phase": "PC",
+  "module": "rubber_tread",
+  "tool_seconds": 0.039,
+  "passed": false,
+  "error_class": "TST",
+  "note": "B48: meshgrid indexing='ij' caused arr[64,:,:3] to sample groove u=0.5"
+}

@@ -1,0 +1,9 @@
+{
+  "turn": 13,
+  "phase": "S1",
+  "module": "wheels",
+  "tool_seconds": 0.108,
+  "passed": false,
+  "error_class": "API",
+  "note": "AttributeError: Object has no attribute collection (RETRY LIMIT 6/6 REACHED)"
+}

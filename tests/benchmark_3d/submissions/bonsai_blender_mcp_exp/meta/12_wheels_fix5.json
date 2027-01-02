@@ -1,0 +1,9 @@
+{
+  "turn": 12,
+  "phase": "S1",
+  "module": "wheels",
+  "tool_seconds": 0.093,
+  "passed": false,
+  "error_class": "API",
+  "note": "AttributeError: parent.children is a read-only tuple (must use child.parent = parent)"
+}

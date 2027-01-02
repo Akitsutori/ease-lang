@@ -1,0 +1,9 @@
+{
+  "turn": 42,
+  "phase": "S1",
+  "module": "main",
+  "tool_seconds": 0.086,
+  "passed": false,
+  "error_class": "API",
+  "note": "TypeError: build_frame_assembly() missing 1 required positional argument: mats"
+}

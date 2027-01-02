@@ -1,0 +1,9 @@
+{
+  "turn": 37,
+  "phase": "S1",
+  "module": "drivetrain",
+  "tool_seconds": 0.025,
+  "passed": false,
+  "error_class": "API",
+  "note": "AttributeError: mathutils.Vector has no attribute distance (use (b - a).length)"
+}

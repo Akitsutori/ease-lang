@@ -1,0 +1,9 @@
+{
+  "turn": 54,
+  "phase": "PC",
+  "module": "rubber_tread",
+  "tool_seconds": 0.054,
+  "passed": true,
+  "error_class": "",
+  "note": "6/6 PASS (4T, 32959 tok -12.4% vs Ease, already includes Law-6 contrast)"
+}

@@ -1,0 +1,9 @@
+{
+  "turn": 22,
+  "phase": "S1",
+  "module": "frame",
+  "tool_seconds": 0.072,
+  "passed": false,
+  "error_class": "API",
+  "note": "AttributeError: bmesh.ops.create_torus doesn't exist"
+}

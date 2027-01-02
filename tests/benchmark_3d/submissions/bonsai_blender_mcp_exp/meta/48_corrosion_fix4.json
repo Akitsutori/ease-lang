@@ -1,0 +1,9 @@
+{
+  "turn": 48,
+  "phase": "PC",
+  "module": "corrosion",
+  "tool_seconds": 0.023,
+  "passed": false,
+  "error_class": "TST",
+  "note": "14/16 PASS: B44 n.type == ShaderNodeTexImage instead of TEX_IMAGE"
+}

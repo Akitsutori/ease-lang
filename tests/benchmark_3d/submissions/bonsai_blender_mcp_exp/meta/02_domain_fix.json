@@ -1,0 +1,9 @@
+{
+  "turn": 2,
+  "phase": "S1",
+  "module": "domain",
+  "tool_seconds": 0.544,
+  "passed": false,
+  "error_class": "API",
+  "note": "StopIteration: n.type == 'MATERIAL_OUTPUT' instead of 'OUTPUT_MATERIAL'"
+}

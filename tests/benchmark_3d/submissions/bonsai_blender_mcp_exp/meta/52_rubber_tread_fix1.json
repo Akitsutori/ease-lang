@@ -1,0 +1,9 @@
+{
+  "turn": 52,
+  "phase": "PC",
+  "module": "rubber_tread",
+  "tool_seconds": 0.053,
+  "passed": false,
+  "error_class": "MAT",
+  "note": "5/6 PASS: crown albedo contrast < 0.075 (exact mirror of Ease E34!)"
+}

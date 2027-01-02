@@ -1,0 +1,9 @@
+{
+  "turn": 46,
+  "phase": "PC",
+  "module": "corrosion",
+  "tool_seconds": 0.021,
+  "passed": false,
+  "error_class": "API",
+  "note": "KeyError: bsdf.outputs['Surface'] (must be 'BSDF')"
+}

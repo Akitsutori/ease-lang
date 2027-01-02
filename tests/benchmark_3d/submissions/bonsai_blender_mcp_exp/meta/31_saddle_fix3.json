@@ -1,0 +1,9 @@
+{
+  "turn": 31,
+  "phase": "S1",
+  "module": "saddle",
+  "tool_seconds": 0.062,
+  "passed": false,
+  "error_class": "API",
+  "note": "B29: bpy.data.meshes.remove(mesh, do_unlink=True) also deletes parent Object"
+}

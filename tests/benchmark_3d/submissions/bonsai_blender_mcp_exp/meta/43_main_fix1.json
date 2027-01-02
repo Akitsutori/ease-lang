@@ -1,0 +1,9 @@
+{
+  "turn": 43,
+  "phase": "S1",
+  "module": "main",
+  "tool_seconds": 2.726,
+  "passed": true,
+  "error_class": "",
+  "note": "v1_solid.glb EXPORTED! 108 objects, 6/7 PASS (minY=-0.300; MCP live CTX bug B39 logged)"
+}

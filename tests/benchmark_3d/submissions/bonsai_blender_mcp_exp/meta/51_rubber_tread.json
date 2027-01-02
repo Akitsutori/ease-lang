@@ -1,0 +1,9 @@
+{
+  "turn": 51,
+  "phase": "PC",
+  "module": "rubber_tread",
+  "tool_seconds": 0.066,
+  "passed": false,
+  "error_class": "API",
+  "note": "AttributeError: ShaderNodeNormalMap has no attribute normal_strength (use inputs['Strength'].default_value)"
+}

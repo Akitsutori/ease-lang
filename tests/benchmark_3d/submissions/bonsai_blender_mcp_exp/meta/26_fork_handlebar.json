@@ -1,0 +1,9 @@
+{
+  "turn": 26,
+  "phase": "S1",
+  "module": "fork_handlebar",
+  "tool_seconds": 0.066,
+  "passed": false,
+  "error_class": "GEO",
+  "note": "0 runtime errors! 6/11 PASS: grip parts parented to root (36 vs 16) + fork tube vertex-center assert"
+}

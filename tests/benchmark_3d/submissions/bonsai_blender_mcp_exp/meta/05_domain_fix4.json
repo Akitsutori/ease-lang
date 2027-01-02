@@ -1,0 +1,9 @@
+{
+  "turn": 5,
+  "phase": "S1",
+  "module": "domain",
+  "tool_seconds": 0.064,
+  "passed": false,
+  "error_class": "API",
+  "note": "KeyError: 'G' in ShaderNodeSeparateColor.outputs (must be 'Green' / 'Blue')"
+}

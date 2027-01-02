@@ -1,0 +1,9 @@
+{
+  "turn": 15,
+  "phase": "S1",
+  "module": "wheels",
+  "tool_seconds": 0.039,
+  "passed": false,
+  "error_class": "API",
+  "note": "ValueError: assigned 4x4 Matrix to Object.rotation_euler (missing .to_euler())"
+}

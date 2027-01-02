@@ -1,0 +1,9 @@
+{
+  "turn": 8,
+  "phase": "S1",
+  "module": "wheels",
+  "tool_seconds": 0.099,
+  "passed": false,
+  "error_class": "API",
+  "note": "TypeError: FRONT_WHEEL is a dict of 5 keys, unpacked as 5 args to gltf_to_blender_pos"
+}

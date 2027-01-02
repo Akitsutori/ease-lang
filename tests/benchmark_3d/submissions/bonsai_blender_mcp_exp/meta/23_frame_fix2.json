@@ -1,0 +1,9 @@
+{
+  "turn": 23,
+  "phase": "S1",
+  "module": "frame",
+  "tool_seconds": 0.065,
+  "passed": false,
+  "error_class": "TST",
+  "note": "17/20 PASS: step_pad_left/right x sign and head_tube name assert"
+}

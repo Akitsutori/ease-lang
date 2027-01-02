@@ -1,0 +1,9 @@
+{
+  "turn": 9,
+  "phase": "S1",
+  "module": "wheels",
+  "tool_seconds": 0.099,
+  "passed": false,
+  "error_class": "API",
+  "note": "TypeError: mathutils.Vector() takes 1 tuple arg, not 3 positional args"
+}

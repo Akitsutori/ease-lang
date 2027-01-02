@@ -1,0 +1,9 @@
+{
+  "turn": 55,
+  "phase": "PC",
+  "module": "badge_decal",
+  "tool_seconds": 0.058,
+  "passed": false,
+  "error_class": "API",
+  "note": "ValueError: numpy broadcast shape (128,128,128) missing parens before [..., None]"
+}

@@ -1,0 +1,9 @@
+{
+  "turn": 34,
+  "phase": "S1",
+  "module": "saddle",
+  "tool_seconds": 0.088,
+  "passed": false,
+  "error_class": "GEO",
+  "note": "3/4 PASS: saddle_pan half-sized (z=[0.414,0.436] vs [0.402,0.448], len=0.12 vs 0.24)"
+}

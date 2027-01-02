@@ -1,0 +1,9 @@
+{
+  "turn": 45,
+  "phase": "PC",
+  "module": "corrosion",
+  "tool_seconds": 0.042,
+  "passed": false,
+  "error_class": "API",
+  "note": "ValueError: shader node.location is 2D (x,y), not 3D (x,y,z)"
+}

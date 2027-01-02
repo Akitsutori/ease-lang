@@ -1,0 +1,9 @@
+{
+  "turn": 35,
+  "phase": "S1",
+  "module": "saddle",
+  "tool_seconds": 0.063,
+  "passed": false,
+  "error_class": "TST",
+  "note": "B31: pan.bound_box is local, geometry itself exact [0.4023,0.4477]"
+}

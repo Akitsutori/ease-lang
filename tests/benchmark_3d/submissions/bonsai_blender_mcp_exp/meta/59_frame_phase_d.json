@@ -1,0 +1,9 @@
+{
+  "turn": 59,
+  "phase": "PD",
+  "module": "frame_laws",
+  "tool_seconds": 0.085,
+  "passed": false,
+  "error_class": "API",
+  "note": "TypeError: Vector.length is a float property, not callable t.length()"
+}

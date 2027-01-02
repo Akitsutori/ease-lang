@@ -1,0 +1,9 @@
+{
+  "turn": 50,
+  "phase": "PC",
+  "module": "corrosion",
+  "tool_seconds": 0.036,
+  "passed": true,
+  "error_class": "",
+  "note": "17/17 PASS (7T, 72568 tok, 457.46s vs Ease 2T, 38545 tok, 120.47s)"
+}

@@ -1,0 +1,9 @@
+{
+  "turn": 18,
+  "phase": "S1",
+  "module": "wheels",
+  "tool_seconds": 0.052,
+  "passed": false,
+  "error_class": "TST",
+  "note": "4/8 PASS: obj.children is alphabetically sorted in Blender (indexed hub/tire instead of tire/bolt)"
+}

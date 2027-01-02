@@ -1,0 +1,9 @@
+{
+  "turn": 57,
+  "phase": "PC",
+  "module": "badge_decal",
+  "tool_seconds": 0.059,
+  "passed": true,
+  "error_class": "",
+  "note": "9/9 PASS (3T, 22553 tok -37.1% vs Ease 35829)"
+}

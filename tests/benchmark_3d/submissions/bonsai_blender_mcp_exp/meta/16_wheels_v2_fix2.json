@@ -1,0 +1,9 @@
+{
+  "turn": 16,
+  "phase": "S1",
+  "module": "wheels",
+  "tool_seconds": 0.022,
+  "passed": false,
+  "error_class": "API",
+  "note": "AttributeError: Object has no attribute materials (must be obj.data.materials.append)"
+}

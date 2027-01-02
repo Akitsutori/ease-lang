@@ -1,0 +1,9 @@
+{
+  "turn": 17,
+  "phase": "S1",
+  "module": "wheels",
+  "tool_seconds": 0.036,
+  "passed": false,
+  "error_class": "API",
+  "note": "AttributeError: Object has no attribute update_world_matrices (use bpy.context.view_layer.update())"
+}

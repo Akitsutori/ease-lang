@@ -1,0 +1,9 @@
+{
+  "turn": 19,
+  "phase": "S1",
+  "module": "wheels",
+  "tool_seconds": 0.059,
+  "passed": false,
+  "error_class": "API",
+  "note": "ReferenceError in run_tests cleanup loop (removed Object before checking obj.data.type)"
+}
