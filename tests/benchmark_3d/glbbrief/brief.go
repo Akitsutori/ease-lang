@@ -351,14 +351,8 @@ func isNearOne(v vec3, eps float64) bool {
 	return math.Abs(v[0]-1) < eps && math.Abs(v[1]-1) < eps && math.Abs(v[2]-1) < eps
 }
 
-// BuildBrief converts a raw .glb byte slice into a compact Markdown structural brief.
-func BuildBrief(data []byte, sourceName string) (string, error) {
-	doc, bin, err := parseGLB(data)
-	if err != nil {
-		return "", err
-	}
-
-	var mats []matBrief
+func buildMaterialBriefs(doc gltfDoc, bin []byte) []matBrief {
+	mats := make([]matBrief, 0, len(doc.Materials))
 	for i, m := range doc.Materials {
 		mb := matBrief{
 			Index:       i,
@@ -398,128 +392,157 @@ func BuildBrief(data []byte, sourceName string) (string, error) {
 		}
 		mats = append(mats, mb)
 	}
+	return mats
+}
 
-	var totalTris int
-	var gMin, gMax vec3
-	hasGlobal := false
-	var treeLines []string
-
-	var walk func(idx, depth int, parentXF transform)
-	walk = func(idx, depth int, parentXF transform) {
-		if idx < 0 || idx >= len(doc.Nodes) {
-			return
-		}
-		n := doc.Nodes[idx]
-		local := nodeLocalTransform(n.Translation, n.Rotation, n.Scale)
-		world := parentXF.apply(local)
-		indent := strings.Repeat("  ", depth)
-		name := n.Name
-		if name == "" {
-			name = fmt.Sprintf("node_%d", idx)
-		}
-		euler := quatToEulerDeg(n.Rotation)
-		var parts []string
-		if !isNearZero(local.t, 0.0005) {
-			parts = append(parts, "pos="+fmtV(local.t))
-		}
-		if !isNearZero(euler, 0.1) {
-			parts = append(parts, fmt.Sprintf("rot=(%.1f,%.1f,%.1f)deg", euler[0], euler[1], euler[2]))
-		}
-		if !isNearOne(local.s, 0.0005) {
-			parts = append(parts, "scale="+fmtV(local.s))
-		}
-		if n.Mesh != nil {
-			lMin, lMax, tris, matName, ok := meshBoundsAndTris(doc, *n.Mesh)
-			totalTris += tris
-			if matName != "" {
-				parts = append(parts, "mat="+matName)
-			}
-			parts = append(parts, fmt.Sprintf("tris=%d", tris))
-			if ok {
-				size := vec3{lMax[0] - lMin[0], lMax[1] - lMin[1], lMax[2] - lMin[2]}
-				wMin, wMax := transformBox(world, lMin, lMax)
-				parts = append(parts, "size="+fmtV(size))
-				parts = append(parts, fmt.Sprintf("wbox=[%s..%s]", fmtV(wMin), fmtV(wMax)))
-				if !hasGlobal {
-					gMin, gMax = wMin, wMax
-					hasGlobal = true
-				} else {
-					for i := range 3 {
-						gMin[i] = math.Min(gMin[i], wMin[i])
-						gMax[i] = math.Max(gMax[i], wMax[i])
-					}
-				}
-			}
-		} else {
-			parts = append(parts, "group")
-		}
-		treeLines = append(treeLines, fmt.Sprintf("%s- %s: %s", indent, name, strings.Join(parts, " ")))
-		for _, ch := range n.Children {
-			walk(ch, depth+1, world)
-		}
-	}
-
-	var roots []int
+func collectSceneRoots(doc gltfDoc) []int {
 	if doc.Scene >= 0 && doc.Scene < len(doc.Scenes) {
-		roots = doc.Scenes[doc.Scene].Nodes
-	} else {
-		isChild := make(map[int]bool)
-		for _, n := range doc.Nodes {
-			for _, ch := range n.Children {
-				isChild[ch] = true
-			}
-		}
-		for i := range doc.Nodes {
-			if !isChild[i] {
-				roots = append(roots, i)
-			}
-		}
-		sort.Ints(roots)
+		return doc.Scenes[doc.Scene].Nodes
 	}
-	for _, r := range roots {
-		walk(r, 0, identityTransform())
+	isChild := make(map[int]bool)
+	for _, n := range doc.Nodes {
+		for _, ch := range n.Children {
+			isChild[ch] = true
+		}
+	}
+	var roots []int
+	for i := range doc.Nodes {
+		if !isChild[i] {
+			roots = append(roots, i)
+		}
+	}
+	sort.Ints(roots)
+	return roots
+}
+
+type briefWalker struct {
+	doc       gltfDoc
+	totalTris int
+	gMin      vec3
+	gMax      vec3
+	hasGlobal bool
+	treeLines []string
+}
+
+func (w *briefWalker) expandGlobal(wMin, wMax vec3) {
+	if !w.hasGlobal {
+		w.gMin, w.gMax = wMin, wMax
+		w.hasGlobal = true
+		return
+	}
+	for i := range 3 {
+		w.gMin[i] = math.Min(w.gMin[i], wMin[i])
+		w.gMax[i] = math.Max(w.gMax[i], wMax[i])
+	}
+}
+
+func (w *briefWalker) describeNode(idx int, local, world transform) string {
+	n := w.doc.Nodes[idx]
+	name := n.Name
+	if name == "" {
+		name = fmt.Sprintf("node_%d", idx)
+	}
+	euler := quatToEulerDeg(n.Rotation)
+	var parts []string
+	if !isNearZero(local.t, 0.0005) {
+		parts = append(parts, "pos="+fmtV(local.t))
+	}
+	if !isNearZero(euler, 0.1) {
+		parts = append(parts, fmt.Sprintf("rot=(%.1f,%.1f,%.1f)deg", euler[0], euler[1], euler[2]))
+	}
+	if !isNearOne(local.s, 0.0005) {
+		parts = append(parts, "scale="+fmtV(local.s))
+	}
+	if n.Mesh == nil {
+		parts = append(parts, "group")
+		return fmt.Sprintf("%s: %s", name, strings.Join(parts, " "))
+	}
+	lMin, lMax, tris, matName, ok := meshBoundsAndTris(w.doc, *n.Mesh)
+	w.totalTris += tris
+	if matName != "" {
+		parts = append(parts, "mat="+matName)
+	}
+	parts = append(parts, fmt.Sprintf("tris=%d", tris))
+	if ok {
+		size := vec3{lMax[0] - lMin[0], lMax[1] - lMin[1], lMax[2] - lMin[2]}
+		wMin, wMax := transformBox(world, lMin, lMax)
+		parts = append(parts, "size="+fmtV(size))
+		parts = append(parts, fmt.Sprintf("wbox=[%s..%s]", fmtV(wMin), fmtV(wMax)))
+		w.expandGlobal(wMin, wMax)
+	}
+	return fmt.Sprintf("%s: %s", name, strings.Join(parts, " "))
+}
+
+func (w *briefWalker) walk(idx, depth int, parentXF transform) {
+	if idx < 0 || idx >= len(w.doc.Nodes) {
+		return
+	}
+	n := w.doc.Nodes[idx]
+	local := nodeLocalTransform(n.Translation, n.Rotation, n.Scale)
+	world := parentXF.apply(local)
+	indent := strings.Repeat("  ", depth)
+	w.treeLines = append(w.treeLines, fmt.Sprintf("%s- %s", indent, w.describeNode(idx, local, world)))
+	for _, ch := range n.Children {
+		w.walk(ch, depth+1, world)
+	}
+}
+
+func formatMaterialLine(m matBrief) string {
+	flags := []string{}
+	if m.AlphaMode != "OPAQUE" {
+		flags = append(flags, "alpha="+m.AlphaMode)
+	}
+	if m.DoubleSided {
+		flags = append(flags, "doubleSided")
+	}
+	maps := []string{}
+	if m.HasBaseTex {
+		maps = append(maps, "base")
+	}
+	if m.HasMRTex {
+		maps = append(maps, "mr")
+	}
+	if m.HasNormTex {
+		maps = append(maps, "norm")
+	}
+	extra := ""
+	if len(flags) > 0 {
+		extra += " " + strings.Join(flags, " ")
+	}
+	if len(maps) > 0 {
+		extra += " maps=[" + strings.Join(maps, ",") + "]"
+	}
+	return fmt.Sprintf("- %s: color=%s roughness=%.2f metalness=%.2f%s\n",
+		m.Name, m.HexColor, m.Roughness, m.Metalness, extra)
+}
+
+// BuildBrief converts a raw .glb byte slice into a compact Markdown structural brief.
+func BuildBrief(data []byte, sourceName string) (string, error) {
+	doc, bin, err := parseGLB(data)
+	if err != nil {
+		return "", err
+	}
+	mats := buildMaterialBriefs(doc, bin)
+	walker := &briefWalker{doc: doc}
+	for _, r := range collectSceneRoots(doc) {
+		walker.walk(r, 0, identityTransform())
 	}
 
 	var sb strings.Builder
 	fmt.Fprintf(&sb, "# GLB Structural Brief: %s\n", sourceName)
 	fmt.Fprintf(&sb, "- Nodes: %d | Meshes: %d | Materials: %d | Triangles: %d\n",
-		len(doc.Nodes), len(doc.Meshes), len(doc.Materials), totalTris)
-	if hasGlobal {
-		span := vec3{gMax[0] - gMin[0], gMax[1] - gMin[1], gMax[2] - gMin[2]}
+		len(doc.Nodes), len(doc.Meshes), len(doc.Materials), walker.totalTris)
+	if walker.hasGlobal {
+		span := vec3{walker.gMax[0] - walker.gMin[0], walker.gMax[1] - walker.gMin[1], walker.gMax[2] - walker.gMin[2]}
 		fmt.Fprintf(&sb, "- World bounds: min=%s max=%s size=%s (1 unit = 1 m, +Y up, ground y=0)\n",
-			fmtV(gMin), fmtV(gMax), fmtV(span))
+			fmtV(walker.gMin), fmtV(walker.gMax), fmtV(span))
 	}
 	sb.WriteString("\n## Materials (mean sampled from embedded textures where present)\n")
 	for _, m := range mats {
-		flags := []string{}
-		if m.AlphaMode != "OPAQUE" {
-			flags = append(flags, "alpha="+m.AlphaMode)
-		}
-		if m.DoubleSided {
-			flags = append(flags, "doubleSided")
-		}
-		maps := []string{}
-		if m.HasBaseTex {
-			maps = append(maps, "base")
-		}
-		if m.HasMRTex {
-			maps = append(maps, "mr")
-		}
-		if m.HasNormTex {
-			maps = append(maps, "norm")
-		}
-		extra := ""
-		if len(flags) > 0 {
-			extra += " " + strings.Join(flags, " ")
-		}
-		if len(maps) > 0 {
-			extra += " maps=[" + strings.Join(maps, ",") + "]"
-		}
-		fmt.Fprintf(&sb, "- %s: color=%s roughness=%.2f metalness=%.2f%s\n",
-			m.Name, m.HexColor, m.Roughness, m.Metalness, extra)
+		sb.WriteString(formatMaterialLine(m))
 	}
 	sb.WriteString("\n## Scene Hierarchy\n")
-	for _, line := range treeLines {
+	for _, line := range walker.treeLines {
 		sb.WriteString(line)
 		sb.WriteByte('\n')
 	}

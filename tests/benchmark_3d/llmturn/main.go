@@ -77,7 +77,7 @@ func main() {
 		os.Exit(1)
 	}
 	var tr turnRequest
-	if err := json.Unmarshal(rawReq, &tr); err != nil {
+	if err = json.Unmarshal(rawReq, &tr); err != nil {
 		fmt.Fprintf(os.Stderr, "parse req: %v\n", err)
 		os.Exit(1)
 	}
@@ -110,7 +110,7 @@ func main() {
 		os.Exit(1)
 	}
 	var parsed chatResp
-	if err := json.Unmarshal(respBody, &parsed); err != nil {
+	if err = json.Unmarshal(respBody, &parsed); err != nil {
 		fmt.Fprintf(os.Stderr, "parse resp: %v\n", err)
 		os.Exit(1)
 	}
@@ -126,17 +126,17 @@ func main() {
 	}
 	if *outCode != "" {
 		code := llama.ExtractCode(ch.Message.Content)
-		if err := os.MkdirAll(filepath.Dir(*outCode), 0o755); err != nil {
+		if err = os.MkdirAll(filepath.Dir(*outCode), 0o755); err != nil {
 			fmt.Fprintf(os.Stderr, "mkdir out: %v\n", err)
 			os.Exit(1)
 		}
-		if err := os.WriteFile(*outCode, []byte(code+"\n"), 0o644); err != nil {
+		if err = os.WriteFile(*outCode, []byte(code+"\n"), 0o644); err != nil {
 			fmt.Fprintf(os.Stderr, "write out: %v\n", err)
 			os.Exit(1)
 		}
 	}
 	if *logPath != "" {
-		if err := os.MkdirAll(filepath.Dir(*logPath), 0o755); err != nil {
+		if err = os.MkdirAll(filepath.Dir(*logPath), 0o755); err != nil {
 			fmt.Fprintf(os.Stderr, "mkdir log: %v\n", err)
 			os.Exit(1)
 		}
