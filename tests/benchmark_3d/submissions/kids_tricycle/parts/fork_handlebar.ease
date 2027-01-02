@@ -13,30 +13,56 @@ to uniform_r n r returns sequence of number
 end
 
 # Fork crown sits directly under headset_bottom along the raked steering axis, safely above the front tire top.
+to fork_crown_h_for d returns number
+    -> max 0.012 (d.fork_tube_r * 1.4)
+end
+
 to fork_crown_h returns number
-    -> 0.022
+    -> 0.015
 end
 
 to fork_crown_y d returns number
     hs_bot_y = d.head_bottom_y - 0.008
     # Seat top face of fork_crown 1 mm into headset_bottom along steer_axis for every rake angle.
-    dist_along = 0.008 + (fork_crown_h) * 0.5 - 0.001
+    dist_along = 0.008 + (fork_crown_h_for d) * 0.5 - 0.001
     val = hs_bot_y - dist_along * (math:cos d.head_rake_rad)
     -> val as number
+end
+
+# Closed counter-clockwise 2D stadium/oval outline in XY centered at (0, 0).
+to make_stadium_outline cap_x r_end half_segs returns sequence of screen.Point2D
+    out = sequence of screen.Point2D
+    loop over range 0 half_segs
+        ang = (0.0 - math.pi * 0.5) + math.pi * (it / half_segs)
+        out = append out (dom:p2 (cap_x + r_end * (math:cos ang)) (r_end * (math:sin ang)))
+    end
+    loop over range 0 half_segs
+        ang = math.pi * 0.5 + math.pi * (it / half_segs)
+        out = append out (dom:p2 ((0.0 - cap_x) + r_end * (math:cos ang)) (r_end * (math:sin ang)))
+    end
+    -> out
 end
 
 to fork_crown_z d returns number
     -> dom:head_axis_z d (fork_crown_y d)
 end
 
-# U-fork blades drop straight from the flat fork crown underside along the raked steering axis at exact fork_spread.
+# Parametric through-axle bushing radius sized cleanly between front_drive_axle and fork_tube_r.
+to fork_bushing_radius d returns number
+    r_axle = min 0.0072 (max 0.0020 (0.82 * d.fork_tube_r - 0.0012))
+    -> math:clamp (r_axle + 0.0018) (r_axle + 0.0010) (0.82 * d.fork_tube_r)
+end
+
+# U-fork blades drop straight from the flat fork crown underside along the raked steering axis,
+# passing strictly through the front axle and extending below it for a credible bored fork end.
 to fork_blade_path d s returns sequence of screen.Point3D
     sg = dom:side_sign s
     sx = sg * d.fork_spread
     cy_top = fork_crown_y d
     shoulder_y = (dom:front_tire_top_y d) + 0.012
     mid_y = (shoulder_y + d.front_radius) * 0.5
-    -> sequence (dom:p3 sx cy_top (dom:head_axis_z d cy_top)), (dom:p3 sx shoulder_y (dom:head_axis_z d shoulder_y)), (dom:p3 sx mid_y (dom:head_axis_z d mid_y)), (dom:p3 sx d.front_radius (dom:front_z d))
+    y_end = d.front_radius - ((fork_bushing_radius d) + 0.0068)
+    -> sequence (dom:p3 sx cy_top (dom:head_axis_z d cy_top)), (dom:p3 sx shoulder_y (dom:head_axis_z d shoulder_y)), (dom:p3 sx mid_y (dom:head_axis_z d mid_y)), (dom:p3 sx y_end (dom:head_axis_z d y_end))
 end
 
 # Proportional vintage grip length scaling cleanly with front_radius (classic ~0.073 m).
@@ -44,7 +70,15 @@ to grip_length d returns number
     -> d.front_radius * 0.44
 end
 
-# Forward gooseneck T-base rising high above headset_locknut (0.44 * headroom) and ahead of steer_axis (0.33 * fr).
+to as_p3_seq src returns sequence of screen.Point3D
+    out = sequence of screen.Point3D
+    loop over src
+        out = append out (dom:p3 it.x it.y it.z)
+    end
+    -> out
+end
+
+# Forward gooseneck clamp center rising high above headset_locknut (0.44 * headroom) and ahead of steer_axis (0.44 * fr).
 to gooseneck_tip d returns screen.Point3D
     steer_rx = 0.0 - d.head_rake_rad
     ay = math:cos steer_rx
@@ -52,13 +86,70 @@ to gooseneck_tip d returns screen.Point3D
     nut_ty = nut_cy + 0.007 * ay
     headroom = d.bar_top_y - nut_ty
     u_y = nut_ty + 0.44 * headroom
-    u_z = (dom:head_axis_z d u_y) + 0.33 * d.front_radius
+    u_z = (dom:head_axis_z d u_y) + 0.44 * d.front_radius
     -> dom:p3 0.0 u_y u_z
 end
 
-# Smooth strictly-rising gooseneck stem: visible straight quill shaft (0.165 * fr above locknut),
-# single exact circular bend (R >= 2.8 * r_bar), and tangent-continuous upward riser stub into u_base.
+# Ergonomic grip pitch coupled to steering rake and capped at 0.18 rad (~10.3 deg).
+to grip_tilt_rad d returns number
+    -> min d.head_rake_rad 0.18
+end
+
+# Cruiser outward-yaw (~30 deg) fanning grips rearward-outward ergonomically.
+to grip_yaw_rad returns number
+    -> 0.52
+end
+
+# Unit grip direction vector (flange -> cap) for side s ("left" or "right").
+to grip_dir_for d s returns screen.Point3D
+    sg = dom:side_sign s
+    yaw = grip_yaw_rad
+    tilt = grip_tilt_rad d
+    ct = math:cos tilt
+    st = math:sin tilt
+    -> dom:p3 (sg * (math:sin yaw) * ct) (0.0 - st) (0.0 - (math:cos yaw) * ct)
+end
+
+# Rounds a single 3D corner (a, b, c) with per-corner radius using std screen:v3_* helpers.
+to bend_corner_r a b c radius arc_segs returns sequence of screen.Point3D
+    out = sequence of screen.Point3D
+    ab = screen:v3_sub a b
+    cb = screen:v3_sub c b
+    d_in = screen:v3_norm ab
+    d_out = screen:v3_norm cb
+    cos_t = math:clamp (screen:v3_dot d_in d_out) -1.0 1.0
+    theta = math:atan2 (math:sqrt (max 0.0 (1.0 - cos_t * cos_t))) cos_t
+    if (theta >= (math.pi - 0.001)) or (theta <= 0.001)
+        -> append out b
+    end
+    half_t = theta * 0.5
+    tan_h = math:tan half_t
+    sin_h = math:sin half_t
+    t_cap = 0.49 * (min (screen:v3_len ab) (screen:v3_len cb))
+    t_dist = min (radius / tan_h) t_cap
+    r_eff = t_dist * tan_h
+    p_in = screen:v3_add b (screen:v3_scale d_in t_dist)
+    p_out = screen:v3_add b (screen:v3_scale d_out t_dist)
+    bis = screen:v3_norm (screen:v3_add d_in d_out)
+    center = screen:v3_add b (screen:v3_scale bis (r_eff / sin_h))
+    e1 = screen:v3_norm (screen:v3_sub p_in center)
+    raw2 = screen:v3_sub p_out center
+    e2 = screen:v3_norm (screen:v3_sub raw2 (screen:v3_scale e1 (screen:v3_dot raw2 e1)))
+    n = max 2 (floor arc_segs)
+    sweep_ang = math.pi - theta
+    loop over range 0 n
+        ang = (it / n) * sweep_ang
+        dir = screen:v3_add (screen:v3_scale e1 (math:cos ang)) (screen:v3_scale e2 (math:sin ang))
+        pt = screen:v3_add center (screen:v3_scale dir r_eff)
+        out = append out (dom:p3 pt.x pt.y pt.z)
+    end
+    -> out
+end
+
+# Smooth strictly-rising gooseneck stem built with screen:bend_path:
+# straight quill shaft above locknut -> single circular bend -> upward arrival into clamp underside.
 to gooseneck_path d returns sequence of screen.Point3D
+    r_bar = d.fork_tube_r * 1.05
     steer_rx = 0.0 - d.head_rake_rad
     ay = math:cos steer_rx
     az = math:sin steer_rx
@@ -66,133 +157,122 @@ to gooseneck_path d returns sequence of screen.Point3D
     nut_cz = dom:head_axis_z d nut_cy
     nut_ty = nut_cy + 0.007 * ay
     nut_tz = nut_cz + 0.007 * az
-    p0y = nut_cy - 0.004 * ay
-    p0z = nut_cz - 0.004 * az
-    shaft = 0.165 * d.front_radius
-    p1y = nut_ty + shaft * ay
-    p1z = nut_tz + shaft * az
+    p0 = dom:p3 0.0 (nut_cy - 0.004 * ay) (nut_cz - 0.004 * az)
     tip = gooseneck_tip d
-
-    # Solve exact tangent-continuous circular arc + straight riser stub ending upward at ey = 0.465.
-    a0 = steer_rx
-    ey = 0.465
+    ey = 0.46
     ez = math:sqrt (1.0 - ey * ey)
-    a1 = math:atan2 ez ey
-    ny = 0.0 - az
-    nz = ay
-    n1y = 0.0 - ez
-    n1z = ey
-    v1y = ny - n1y
-    v1z = nz - n1z
-    dy = tip.y - p1y
-    dz = tip.z - p1z
-    det = v1y * ez - v1z * ey
-    r_arc = (dy * ez - dz * ey) / det
-    s_stub = (v1y * dz - v1z * dy) / det
-    cy = p1y + r_arc * ny
-    cz = p1z + r_arc * nz
-
-    out = sequence (dom:p3 0.0 p0y p0z), (dom:p3 0.0 nut_ty nut_tz), (dom:p3 0.0 p1y p1z)
-    steps = 10
-    loop over range 1 steps
-        ang = (a1 - a0) * (it / steps)
-        ca = math:cos ang
-        sa = math:sin ang
-        py = cy - r_arc * ca * ny + r_arc * sa * ay
-        pz = cz - r_arc * ca * nz + r_arc * sa * az
-        out = append out (dom:p3 0.0 py pz)
-    end
-    if s_stub > 0.001
-        out = append out tip
-    end
-    -> out
+    det = ay * ez - az * ey
+    ry = tip.y - nut_ty
+    rz = tip.z - nut_tz
+    s1 = (ry * ez - rz * ey) / det
+    p_bend = dom:p3 0.0 (nut_ty + s1 * ay) (nut_tz + s1 * az)
+    raw_pts = sequence of screen.Point3D
+    raw_pts = append raw_pts p0
+    raw_pts = append raw_pts p_bend
+    raw_pts = append raw_pts tip
+    -> as_p3_seq (screen:bend_path raw_pts (2.95 * r_bar) 10)
 end
 
-# Classic vintage V-/trapezoid handlebar: narrow sweeping bottom cradle at u_base -> diagonal outward arms ->
-# smooth 3D degree-4 Bezier shoulder (min_R >= 2.8 * r_bar) into straight horizontal -Z grip ends.
+# Smooth Harley/cruiser handlebar: short horizontal clamp span, swept-back outward arms,
+# generous upper bend (R_top >= 5.0 * r_bar) directly into outward-yawed (~30 deg) tilted grip ends.
 to handlebar_path d returns sequence of screen.Point3D
+    r_bar = d.fork_tube_r * 1.05
     tip = gooseneck_tip d
     bar_rise = d.bar_top_y - tip.y
-    grip_y = d.bar_top_y - 0.004
-    grip_len = grip_length d
     hw = min (d.bar_width * 0.5) (bar_rise * 1.15)
-    p0x = 0.0 - hw
+    yaw = grip_yaw_rad
+    tilt = grip_tilt_rad d
+    wl = grip_dir_for d "left"
 
-    # Pull grip lead-in back behind tip.z so the upper bend stays wide and graceful with neutral steering lever.
-    raw_grip_z = (dom:head_axis_z d grip_y) + grip_len * 0.36 + 0.33 * d.front_radius
-    grip_z = min (tip.z - 0.50 * bar_rise - 0.008) raw_grip_z
-    lead_z = grip_z + 0.008
-    dz_bar = tip.z - lead_z
+    r_bot = 3.05 * r_bar
+    r_top = 5.6 * r_bar
+    l_tail = max (1.30 * r_top) 0.022
+    tcy = d.bar_top_y - 0.008
+    tcz = tip.z - 0.22 * bar_rise
+    tcx = max (hw * 0.72) (hw - l_tail * (math:sin yaw) * (math:cos tilt))
+    flat_x = max 0.028 (0.34 * tcx)
 
-    # Degree-4 Bezier left wing from horizontal -Z grip (t=0) to horizontal +X cradle apex (t=1).
-    q0x = p0x
-    q0y = grip_y
-    q0z = lead_z
-    q1x = p0x
-    q1y = grip_y
-    q1z = lead_z + dz_bar * 1.05
-    q2x = p0x * 0.64
-    q2y = grip_y - 0.50 * bar_rise
-    q2z = tip.z
-    q3x = p0x * 0.52
-    q3y = tip.y
-    q3z = tip.z
-    q4x = 0.0
-    q4y = tip.y
-    q4z = tip.z
+    gl_pt = dom:p3 ((0.0 - tcx) + l_tail * wl.x) (tcy + l_tail * wl.y) (tcz + l_tail * wl.z)
+    kl_top = dom:p3 (0.0 - tcx) tcy tcz
+    kl_bot = dom:p3 (0.0 - flat_x) tip.y tip.z
+    kr_bot = dom:p3 flat_x tip.y tip.z
+    kr_top = dom:p3 tcx tcy tcz
+    gr_pt = dom:p3 (0.0 - gl_pt.x) gl_pt.y gl_pt.z
 
-    left_pts = sequence (dom:p3 p0x grip_y grip_z)
-    steps = 24
-    loop over range 0 steps
-        t = it / steps
-        mt = 1.0 - t
-        b0 = mt * mt * mt * mt
-        b1 = 4.0 * mt * mt * mt * t
-        b2 = 6.0 * mt * mt * t * t
-        b3 = 4.0 * mt * t * t * t
-        b4 = t * t * t * t
-        px = b0 * q0x + b1 * q1x + b2 * q2x + b3 * q3x + b4 * q4x
-        py = b0 * q0y + b1 * q1y + b2 * q2y + b3 * q3y + b4 * q4y
-        pz = b0 * q0z + b1 * q1z + b2 * q2z + b3 * q3z + b4 * q4z
-        left_pts = append left_pts (dom:p3 px py pz)
+    a1 = bend_corner_r gl_pt kl_top kl_bot r_top 12
+    a2 = bend_corner_r kl_top kl_bot kr_bot r_bot 10
+    a3 = bend_corner_r kl_bot kr_bot kr_top r_bot 10
+    a4 = bend_corner_r kr_bot kr_top gr_pt r_top 12
+
+    out = sequence of screen.Point3D
+    out = append out gl_pt
+    loop over a1
+        out = append out it
     end
-
-    out = left_pts
-    n = size left_pts
-    loop over range 2 n
-        idx = n - it + 1
-        p = get left_pts idx
-        out = append out (dom:p3 (0.0 - p.x) p.y p.z)
+    loop over a2
+        out = append out it
     end
+    # Exact horizontal center clamp anchors inside the straight bottom span (monotone in X).
+    if (last a2).x < -0.011
+        out = append out (dom:p3 -0.010 tip.y tip.z)
+    end
+    out = append out (dom:p3 0.0 tip.y tip.z)
+    if (first a3).x > 0.011
+        out = append out (dom:p3 0.010 tip.y tip.z)
+    end
+    loop over a3
+        out = append out it
+    end
+    loop over a4
+        out = append out it
+    end
+    out = append out gr_pt
     -> out
 end
 
 to build_grip_group s d anchor_pt grip_mat flange_mat has_flange returns screen.Group3D
     grip_r = d.fork_tube_r * 1.05 * 1.35
     grip_len = grip_length d
+    sg = dom:side_sign s
+    yaw = grip_yaw_rad
+    tilt = grip_tilt_rad d
+    ct = math:cos tilt
+    st = math:sin tilt
+    cy = math:cos (0.0 - sg * yaw)
+    sy = math:sin (0.0 - sg * yaw)
+    gd = grip_dir_for d s
+    # R_y(-sg*yaw) * R_x(-(pi/2 + tilt)) maps local +Y strictly onto want_dir (gd).
+    grip_rot = dom:p3 (0.0 - (math.pi * 0.5 + tilt)) (0.0 - sg * yaw) 0.0
     gx = anchor_pt.x
     gy = anchor_pt.y
     gz = anchor_pt.z
-    grip_rot = dom:p3 (math.pi * 0.5) 0.0 0.0
     cap_mat = grip_mat with name = "{grip_mat.name}_cap", roughness = 0.44, normal_map = 0
 
-    # Tapered ribbed grip sleeve + smooth rounded outer end cap.
-    sleeve = screen.Prop3D with name = "grip_{s}", mesh = (screen:cylinder grip_r grip_len), position = (dom:p3 gx gy (gz - grip_len * 0.36)), rotation = grip_rot, material = grip_mat
-    cap = screen.Prop3D with name = "grip_cap_{s}", mesh = (screen:sphere (grip_r * 1.02)), position = (dom:p3 gx gy (gz - grip_len * 0.82)), material = cap_mat
+    sleeve = screen.Prop3D with name = "grip_{s}", mesh = (screen:cylinder grip_r grip_len), position = (dom:p3 (gx + grip_len * 0.36 * gd.x) (gy + grip_len * 0.36 * gd.y) (gz + grip_len * 0.36 * gd.z)), rotation = grip_rot, material = grip_mat
+    cap = screen.Prop3D with name = "grip_cap_{s}", mesh = (screen:sphere (grip_r * 1.02)), position = (dom:p3 (gx + grip_len * 0.82 * gd.x) (gy + grip_len * 0.82 * gd.y) (gz + grip_len * 0.82 * gd.z)), material = cap_mat
     props = sequence sleeve, cap
 
     if has_flange is 1
-        # Open spoked flange guard inspired by reference 1 & safety flange from reference 2.
-        flange_z = gz + grip_len * 0.09
-        ring = screen.Prop3D with name = "grip_flange_{s}", mesh = (screen:torus 0.031 0.0052), position = (dom:p3 gx gy flange_z), rotation = grip_rot, material = flange_mat
-        hub = screen.Prop3D with name = "grip_collar_{s}", mesh = (screen:cylinder (grip_r * 1.08) 0.008), position = (dom:p3 gx gy flange_z), rotation = grip_rot, material = flange_mat
+        flange_off = 0.0 - grip_len * 0.09
+        fx = gx + flange_off * gd.x
+        fy = gy + flange_off * gd.y
+        fz = gz + flange_off * gd.z
+        ring = screen.Prop3D with name = "grip_flange_{s}", mesh = (screen:torus 0.031 0.0052), position = (dom:p3 fx fy fz), rotation = grip_rot, material = flange_mat
+        hub = screen.Prop3D with name = "grip_collar_{s}", mesh = (screen:cylinder (grip_r * 1.08) 0.008), position = (dom:p3 fx fy fz), rotation = grip_rot, material = flange_mat
         props = append props ring
         props = append props hub
+        # Local spoke plane orthonormal axes perpendicular to grip_dir under R_y(-sg*yaw) * R_x(-tilt).
         loop over range 1 6
             ang = ((it - 1) / 6.0) * math.tau
-            px = gx + 0.022 * (math:cos ang)
-            py = gy + 0.022 * (math:sin ang)
-            sp = screen.Prop3D with name = "grip_spoke_{s}_{it}", mesh = (screen:cylinder 0.0032 0.024), position = (dom:p3 px py flange_z), rotation = (dom:p3 0.0 0.0 (ang + math.pi * 0.5)), material = flange_mat
+            u_x = 0.022 * (math:cos ang)
+            u_y = 0.022 * (math:sin ang)
+            # Apply R_x(-tilt) then R_y(-sg*yaw) to (u_x, u_y, 0).
+            rx_y = u_y * ct
+            rx_z = 0.0 - u_y * st
+            px = fx + u_x * cy + rx_z * sy
+            py = fy + rx_y
+            pz = fz - u_x * sy + rx_z * cy
+            sp = screen.Prop3D with name = "grip_spoke_{s}_{it}", mesh = (screen:cylinder 0.0032 0.024), position = (dom:p3 px py pz), rotation = (dom:p3 (0.0 - tilt) (0.0 - sg * yaw) (ang + math.pi * 0.5)), material = flange_mat
             props = append props sp
         end
     end
@@ -213,62 +293,83 @@ to build_fork_handlebar_with_crown spec fork_mat crown_mat grip_mat flange_mat c
     top_l = first blade_l_pts
     top_r = first blade_r_pts
 
-    # Parametric crown block tilted strictly on the steering axis so headset_bottom and both weld collars sit flush.
+    # Flat stadium-extruded fork crown tilted so local +Z (extrude axis) matches steer_axis cleanly.
     ring_maj = d.fork_tube_r * 1.12
     ring_min = 0.0036
     ring_out = ring_maj + ring_min
-    bevel_r = 0.004
-    crown_h = fork_crown_h
+    crown_h = fork_crown_h_for d
     steer_rx = 0.0 - d.head_rake_rad
     steer_ay = math:cos steer_rx
     steer_az = math:sin steer_rx
     hs_bot_r = 1.42 * d.frame_tube_r
-    flat_half_w = (max (abs top_l.x) (abs top_r.x)) + ring_out + 0.0015
-    flat_half_d = max (ring_out + 0.0015) hs_bot_r
-    crown_w = (flat_half_w + bevel_r) * 2.0
-    crown_d = (flat_half_d + bevel_r) * 2.0
-    crown_rot = dom:p3 steer_rx 0.0 0.0
+    cap_x = max (abs top_l.x) (abs top_r.x)
+    r_end = max (ring_out + 0.0025) (hs_bot_r + 0.0020)
+    outline = make_stadium_outline cap_x r_end 14
+    crown_rot = dom:p3 (0.0 - math.pi * 0.5 - d.head_rake_rad) 0.0 0.0
+    collar_rot = dom:p3 steer_rx 0.0 0.0
 
-    crown = screen.Prop3D with name = "fork_crown", mesh = (screen:bevel crown_w crown_h crown_d bevel_r), position = (dom:p3 0.0 crown_y crown_z), rotation = crown_rot, material = crown_mat
+    crown = screen.Prop3D with name = "fork_crown", mesh = (screen:extrude outline (sequence of screen.Ring2D) crown_h), position = (dom:p3 0.0 crown_y crown_z), rotation = crown_rot, material = crown_mat
 
     # Concentric painted weld collars placed along -steer_axis onto the tilted underside of fork_crown.
     drop = crown_h * 0.5 + 0.0005
-    wl = screen.Prop3D with name = "weld_crown_left", mesh = (screen:torus ring_maj ring_min), position = (dom:p3 top_l.x (top_l.y - drop * steer_ay) (top_l.z - drop * steer_az)), rotation = crown_rot, material = crown_mat
-    wr = screen.Prop3D with name = "weld_crown_right", mesh = (screen:torus ring_maj ring_min), position = (dom:p3 top_r.x (top_r.y - drop * steer_ay) (top_r.z - drop * steer_az)), rotation = crown_rot, material = crown_mat
+    wl = screen.Prop3D with name = "weld_crown_left", mesh = (screen:torus ring_maj ring_min), position = (dom:p3 top_l.x (top_l.y - drop * steer_ay) (top_l.z - drop * steer_az)), rotation = collar_rot, material = crown_mat
+    wr = screen.Prop3D with name = "weld_crown_right", mesh = (screen:torus ring_maj ring_min), position = (dom:p3 top_r.x (top_r.y - drop * steer_ay) (top_r.z - drop * steer_az)), rotation = collar_rot, material = crown_mat
 
     fork_l = screen.Prop3D with name = "fork_left", mesh = (screen:sweep blade_l_pts (uniform_r (size blade_l_pts) d.fork_tube_r) 14), material = fork_mat
     fork_r = screen.Prop3D with name = "fork_right", mesh = (screen:sweep blade_r_pts (uniform_r (size blade_r_pts) d.fork_tube_r) 14), material = fork_mat
 
-    # Front axle cap plates at the bottom of the fork blades.
-    cap_l = screen.Prop3D with name = "fork_end_left", mesh = (screen:cylinder 0.014 0.008), position = (dom:p3 (0.0 - d.fork_spread) d.front_radius (dom:front_z d)), rotation = (dom:p3 0.0 0.0 (math.pi * 0.5)), material = chrome_mat
-    cap_r = screen.Prop3D with name = "fork_end_right", mesh = (screen:cylinder 0.014 0.008), position = (dom:p3 d.fork_spread d.front_radius (dom:front_z d)), rotation = (dom:p3 0.0 0.0 (math.pi * 0.5)), material = chrome_mat
+    # Slim through-axle bushings centered on the fork blades + chamfered painted lathe bottom end caps.
+    r_bush = fork_bushing_radius d
+    bush_len = 2.0 * d.fork_tube_r + 0.006
+    bush_rot = dom:p3 0.0 0.0 (math.pi * 0.5)
+    fz = dom:front_z d
+    bush_l = screen.Prop3D with name = "fork_axle_bushing_left", mesh = (screen:cylinder r_bush bush_len), position = (dom:p3 (0.0 - d.fork_spread) d.front_radius fz), rotation = bush_rot, material = fork_mat
+    bush_r = screen.Prop3D with name = "fork_axle_bushing_right", mesh = (screen:cylinder r_bush bush_len), position = (dom:p3 d.fork_spread d.front_radius fz), rotation = bush_rot, material = fork_mat
+
+    bot_l = last blade_l_pts
+    bot_r = last blade_r_pts
+    cap_prof = sequence (dom:p2 0.0 -0.0040), (dom:p2 (d.fork_tube_r * 0.72) -0.0040), (dom:p2 d.fork_tube_r -0.0016), (dom:p2 d.fork_tube_r 0.0005)
+    cap_mesh = screen:lathe cap_prof 20
+    cap_l = screen.Prop3D with name = "fork_cap_left", mesh = cap_mesh, position = bot_l, rotation = collar_rot, material = fork_mat
+    cap_r = screen.Prop3D with name = "fork_cap_right", mesh = cap_mesh, position = bot_r, rotation = collar_rot, material = fork_mat
 
     # Quill stem rising strictly along the raked head-tube axis.
     stem_mid_y = d.head_top_y + 0.002
     stem = screen.Prop3D with name = "handlebar_stem", mesh = (screen:cylinder (d.fork_tube_r * 1.15) 0.050), position = (dom:p3 0.0 stem_mid_y (dom:head_axis_z d stem_mid_y)), rotation = (dom:p3 (0.0 - d.head_rake_rad) 0.0 0.0), material = crown_mat
 
-    # Curved rising gooseneck stem sweeping forward from handlebar_stem into a welded T-joint at u_base.
+    # Curved rising gooseneck stem built with screen:bend_path into a chrome clamp housing with bolt.
     gn_pts = gooseneck_path d
     gn_n = size gn_pts
-    gn_prev = get gn_pts (gn_n - 1)
     u_tip = last gn_pts
-    gooseneck = screen.Prop3D with name = "handlebar_gooseneck", mesh = (screen:sweep gn_pts (uniform_r gn_n (d.fork_tube_r * 1.05)) 14), material = fork_mat
-
-    # Sleek welded T-collar coaxial with final gooseneck tangent seated flush at -0.85 * r_bar below u_base.
     r_bar = d.fork_tube_r * 1.05
+    gooseneck = screen.Prop3D with name = "handlebar_gooseneck", mesh = (screen:sweep gn_pts (uniform_r gn_n r_bar) 14), material = fork_mat
+
+    # Simple white-painted lathe T-sleeve with soft chamfered shoulders and flush stem collar.
+    gn_prev = get gn_pts (gn_n - 1)
     gn_end_rx = math:atan2 (u_tip.z - gn_prev.z) (u_tip.y - gn_prev.y)
-    tee_ey = math:cos gn_end_rx
-    tee_ez = math:sin gn_end_rx
-    tee_pull = 0.85 * r_bar
-    tee = screen.Prop3D with name = "weld_bar_tee", mesh = (screen:torus (r_bar * 1.02) 0.0030), position = (dom:p3 0.0 (u_tip.y - tee_pull * tee_ey) (u_tip.z - tee_pull * tee_ez)), rotation = (dom:p3 gn_end_rx 0.0 0.0), material = fork_mat
+    stem_ey = math:cos gn_end_rx
+    stem_ez = math:sin gn_end_rx
+
+    clamp_w = r_bar * 2.4
+    r_outer = r_bar + 0.0028
+    r_in = r_bar * 0.96
+    chamf = 0.0022
+    # Use crown_mat (same white fork_paint without UV-end weld rust) so short sleeves stay cleanly painted.
+    clamp_prof = sequence (dom:p2 r_in (0.0 - clamp_w * 0.5)), (dom:p2 r_outer (0.0 - clamp_w * 0.5 + chamf)), (dom:p2 r_outer (clamp_w * 0.5 - chamf)), (dom:p2 r_in (clamp_w * 0.5))
+    clamp = screen.Prop3D with name = "handlebar_clamp", mesh = (screen:lathe clamp_prof 28), position = u_tip, rotation = (dom:p3 0.0 0.0 (math.pi * 0.5)), material = crown_mat
+
+    collar_r = r_bar + 0.0022
+    collar_len = 0.009
+    stem_pull = collar_len * 0.5 + r_outer - 0.0022
+    stem_collar = screen.Prop3D with name = "handlebar_stem_collar", mesh = (screen:cylinder collar_r collar_len), position = (dom:p3 0.0 (u_tip.y - stem_pull * stem_ey) (u_tip.z - stem_pull * stem_ez)), rotation = (dom:p3 gn_end_rx 0.0 0.0), material = crown_mat
 
     bar_pts = handlebar_path d
-    bar = screen.Prop3D with name = "handlebar_tube", mesh = (screen:sweep bar_pts (uniform_r (size bar_pts) (d.fork_tube_r * 1.05)) 16), material = fork_mat
+    bar = screen.Prop3D with name = "handlebar_tube", mesh = (screen:sweep bar_pts (uniform_r (size bar_pts) r_bar) 16), material = fork_mat
 
     g_left = build_grip_group "left" d (first bar_pts) grip_mat flange_mat spec.has_flange
     g_right = build_grip_group "right" d (last bar_pts) grip_mat flange_mat spec.has_flange
 
-    -> screen.Group3D with name = "fork_handlebar_assembly", props = (sequence crown, wl, wr, fork_l, fork_r, cap_l, cap_r, stem, gooseneck, tee, bar), groups = (sequence g_left, g_right)
+    -> screen.Group3D with name = "fork_handlebar_assembly", props = (sequence crown, wl, wr, fork_l, fork_r, bush_l, bush_r, cap_l, cap_r, stem, gooseneck, stem_collar, clamp, bar), groups = (sequence g_left, g_right)
 end
 
 # Returns the smallest |x| among blade points below the front tire top (measures sidewall clearance).
@@ -300,11 +401,12 @@ test "fork blades are symmetric, arch above the tire crown, and straddle the tir
         min_clear_x = d.front_tire_minor + d.fork_tube_r
         expect (min_blade_abs_x bl (dom:front_tire_top_y d)) >= min_clear_x
         expect (min_blade_abs_x br (dom:front_tire_top_y d)) >= min_clear_x
-        # Blade tips meet front axle symmetrically.
+        # Blade tips extend credibly below the front axle symmetrically along head_axis_z.
+        r_bush = fork_bushing_radius d
         expect (abs (pl.x + pr.x)) < 0.0001
-        expect pl.y is d.front_radius
-        expect pr.y is d.front_radius
-        expect pl.z is (dom:front_z d)
+        expect (d.front_radius - pl.y) >= (r_bush + 0.005)
+        expect (abs (pl.y - pr.y)) < 0.0001
+        expect (abs (pl.z - (dom:head_axis_z d pl.y))) < 0.0001
     end
 end
 
@@ -325,6 +427,6 @@ test "build_fork_handlebar aligns crown with head tube and has clamp & symmetric
     g = build_fork_handlebar sp m m m m
     crown = first g.props
     expect (abs (crown.position.z - (dom:head_axis_z d crown.position.y))) < 0.0001
-    expect (size g.props) is 11
+    expect (size g.props) is 14
     expect (size g.groups) is 2
 end

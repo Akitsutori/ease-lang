@@ -22,7 +22,11 @@ to build_saddle spec saddle_mat hardware_mat returns screen.Group3D
     -> build_saddle_with_mount spec 0.0 saddle_mat hardware_mat
 end
 
-to build_saddle_with_mount spec stub_rot_x saddle_mat hardware_mat returns screen.Group3D
+to build_saddle_with_mount spec stub_rot_x saddle_mat frame_mat returns screen.Group3D
+    -> build_saddle_with_mount_capped spec stub_rot_x 0.010 saddle_mat frame_mat
+end
+
+to build_saddle_with_mount_capped spec stub_rot_x max_extra saddle_mat frame_mat returns screen.Group3D
     d = spec.dims
     sy = d.saddle_y
     sz = d.saddle_z
@@ -40,8 +44,8 @@ to build_saddle_with_mount spec stub_rot_x saddle_mat hardware_mat returns scree
 
     # Subtle rounded rear lip following the curved contour.
     bolster = screen.Prop3D with name = "saddle_bolster", mesh = (screen:bevel 0.140 0.014 0.036 0.006), position = (dom:p3 0.0 (sy + 0.019) (sz - 0.078)), material = saddle_mat
-    # Two-piece under-seat mount (horizontal flange + coaxial socket).
-    mnt = sm:build_saddle_mount d stub_rot_x hardware_mat
+    # Two-piece under-seat mount (frame-painted thinner flange + extended coaxial socket).
+    mnt = sm:build_saddle_mount_capped d stub_rot_x max_extra frame_mat
 
     -> screen.Group3D with name = "saddle_assembly", props = (sequence shell, bolster), groups = (sequence mnt)
 end

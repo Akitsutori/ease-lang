@@ -20,6 +20,57 @@ to disc_cap_profile r_edge half_w returns sequence of screen.Point2D
     -> sequence (dom:p2 0.0 (0.0 - half_w * 0.85)), (dom:p2 (r_edge * 0.82) (0.0 - half_w * 0.65)), (dom:p2 r_edge (0.0 - half_w * 0.35)), (dom:p2 r_edge (half_w * 0.35)), (dom:p2 (r_edge * 0.82) (half_w * 0.65)), (dom:p2 0.0 (half_w * 0.85))
 end
 
+# Thin chamfered lathe washer profile (base y = 0 against wheel disc, chamfered outer face y = washer_t).
+to washer_profile r_washer washer_t chamf returns sequence of screen.Point2D
+    -> sequence (dom:p2 0.0 0.0), (dom:p2 r_washer 0.0), (dom:p2 r_washer (washer_t - chamf)), (dom:p2 (r_washer - chamf) washer_t), (dom:p2 0.0 washer_t)
+end
+
+# Regular CCW 6-sided hexagon outline for rear disc wheel bolt heads.
+to make_hex_outline r_hex returns sequence of screen.Point2D
+    out = sequence of screen.Point2D
+    loop over range 0 5
+        ang = it * (math.pi / 3.0)
+        out = append out (dom:p2 (r_hex * (math:cos ang)) (r_hex * (math:sin ang)))
+    end
+    -> out
+end
+
+to build_disc_rear_wheel name side dims tire_mat rim_mat hub_mat brass_mat bolt_mat returns screen.Group3D
+    major = dom:wheel_major_radius dims "rear"
+    minor = dom:wheel_tire_minor dims "rear"
+    cy = dom:wheel_center_y dims "rear"
+    sg = dom:side_sign side
+    ax_rot = build_axle_rot
+
+    tire = screen.Prop3D with name = "{name}_tire", mesh = (screen:torus major minor), rotation = ax_rot, material = tire_mat
+    rim_major = major - minor * 0.70
+    rim_minor = minor * 0.56
+    rim = screen.Prop3D with name = "{name}_rim", mesh = (screen:torus rim_major rim_minor), rotation = ax_rot, material = rim_mat
+    # Keep inner axle hub tucked behind the outer white disc face so it connects cleanly to rear_axle_tube.
+    hub = screen.Prop3D with name = "{name}_hub", mesh = (screen:cylinder (minor * 0.90) 0.024), position = (dom:p3 (0.0 - sg * 0.008) 0.0 0.0), rotation = ax_rot, material = hub_mat
+
+    r_edge = rim_major + rim_minor * 0.10
+    half_w = minor * 0.80
+    disc = screen.Prop3D with name = "{name}_disc", mesh = (screen:lathe (disc_cap_profile r_edge half_w) 28), rotation = ax_rot, material = rim_mat
+
+    # Thin chamfered brass washer seated 0.5 mm into the domed disc outer surface at r_washer.
+    r_washer = 0.0185
+    washer_t = 0.0030
+    chamf = 0.0008
+    disc_x_at_r = half_w * (0.85 - 0.20 * (r_washer / (r_edge * 0.82)))
+    w_back = disc_x_at_r - 0.0005
+    washer = screen.Prop3D with name = "rear_washer_{side}", mesh = (screen:lathe (washer_profile r_washer washer_t chamf) 28), position = (dom:p3 (sg * w_back) 0.0 0.0), rotation = (dom:p3 0.0 0.0 (0.0 - sg * math.pi * 0.5)), material = brass_mat
+
+    # Matte aluminum hexagonal bolt head seated 0.3 mm into the brass washer outer face.
+    r_hex = 0.0110
+    bolt_h = 0.0068
+    w_front = w_back + washer_t
+    b_cx = w_front - 0.0003 + bolt_h * 0.5
+    bolt = screen.Prop3D with name = "rear_bolt_head_{side}", mesh = (screen:extrude (make_hex_outline r_hex) (sequence of screen.Ring2D) bolt_h), position = (dom:p3 (sg * b_cx) 0.0 0.0), rotation = (dom:p3 0.0 (sg * math.pi * 0.5) 0.0), material = bolt_mat
+
+    -> screen.Group3D with name = name, position = (dom:p3 0.0 cy 0.0), props = (sequence tire, rim, hub, disc, washer, bolt)
+end
+
 to spoke_props prefix count_val r_inner r_outer offset_x spoke_mat returns sequence of screen.Prop3D
     out = sequence of screen.Prop3D
     mid_r = (r_inner + r_outer) * 0.5
@@ -41,6 +92,13 @@ to spoke_props prefix count_val r_inner r_outer offset_x spoke_mat returns seque
 end
 
 to build_wheel name dims role style tire_mat rim_mat hub_mat spoke_mat returns screen.Group3D
+    if style is "disc"
+        side = "right"
+        if contains name "left"
+            side = "left"
+        end
+        -> build_disc_rear_wheel name side dims tire_mat rim_mat hub_mat spoke_mat spoke_mat
+    end
     major = dom:wheel_major_radius dims role
     minor = dom:wheel_tire_minor dims role
     cy = dom:wheel_center_y dims role
@@ -58,25 +116,17 @@ to build_wheel name dims role style tire_mat rim_mat hub_mat spoke_mat returns s
     hub = screen.Prop3D with name = "{name}_hub", mesh = (screen:cylinder (minor * 0.90) hub_w), rotation = ax_rot, material = hub_mat
     props = sequence tire, rim, hub
 
-    if style is "spoked"
-        sc = dims.front_spokes
-        if role is "rear"
-            sc = dims.rear_spokes
-        end
-        # End spokes safely inside the rim tube center (never poking through the tire or rim flank).
-        r_in = minor * 0.58
-        r_out = rim_major - rim_minor * 0.25
-        dish_x = min (hub_w * 0.14) (rim_minor * 0.42)
-        spokes = spoke_props name sc r_in r_out dish_x spoke_mat
-        loop over spokes
-            props = append props it
-        end
-    else
-        # Classic domed sheet-metal disc wheel + outer chrome axle nut.
-        disc = screen.Prop3D with name = "{name}_disc", mesh = (screen:lathe (disc_cap_profile (rim_major + rim_minor * 0.10) (minor * 0.80)) 28), rotation = ax_rot, material = rim_mat
-        nut = screen.Prop3D with name = "{name}_nut", mesh = (screen:cylinder 0.011 0.064), rotation = ax_rot, material = spoke_mat
-        props = append props disc
-        props = append props nut
+    sc = dims.front_spokes
+    if role is "rear"
+        sc = dims.rear_spokes
+    end
+    # End spokes safely inside the rim tube center (never poking through the tire or rim flank).
+    r_in = minor * 0.58
+    r_out = rim_major - rim_minor * 0.25
+    dish_x = min (hub_w * 0.14) (rim_minor * 0.42)
+    spokes = spoke_props name sc r_in r_out dish_x spoke_mat
+    loop over spokes
+        props = append props it
     end
 
     -> screen.Group3D with name = name, position = (dom:p3 0.0 cy 0.0), props = props
@@ -97,10 +147,15 @@ test "spoked wheel contains tire, rim, hub, and exact spoke count with endpoints
     expect (abs sp1.position.x) < rim_min
 end
 
-test "disc wheel contains tire, rim, hub, disc cap, and axle nut"
+test "disc wheel contains tire, rim, hub, disc cap, brass washer, and matte alu hex bolt head"
     sp = dom:spec_for "classic"
     m = screen.Material3D with name = "m"
     g = build_wheel "rear_left" sp.dims "rear" "disc" m m m m
     expect g.position.y is sp.dims.rear_radius
-    expect (size g.props) is 5
+    expect (size g.props) is 6
+    washer = get g.props 5
+    bolt = get g.props 6
+    expect washer.mesh.kind is "lathe"
+    expect bolt.mesh.kind is "extrude"
+    expect (size bolt.mesh.profile) is 6
 end

@@ -25,39 +25,92 @@ to build_pedal_unit s pos chrome_mat pedal_mat returns screen.Group3D
     -> screen.Group3D with name = "pedal_{s}", props = (sequence spindle, front_rail, rear_rail, outer_cap, inner_cap)
 end
 
-# Smoothly bent forged steel crank arm emerging from the front drive axle and sweeping to the pedal tip.
+# Helper: map local (x_abs, radial_r) along crank angle into world Point3D.
+to crank_pt sg ay az sy sz x_abs r_rad returns screen.Point3D
+    -> dom:p3 (sg * x_abs) (ay + sy * r_rad) (az + sz * r_rad)
+end
+
+# Smooth G1-continuous forged steel crank arm:
+# Straight entry along X -> circular arc R_in (2.6 * r_crank) -> gentle diagonal straight (81.9 deg)
+# -> circular arc R_out (2.3 * r_crank) -> straight coaxial exit into pedal spindle.
 to crank_arm_path s d crank_angle returns sequence of screen.Point3D
     sg = dom:side_sign s
     ang = crank_angle
     if s is "left"
         ang = crank_angle + math.pi
     end
-    ax_x = sg * (d.fork_spread + 0.008)
-    tip_x = sg * d.pedal_offset_x
-    dx = tip_x - ax_x
     ay = d.front_radius
     az = dom:front_z d
-    dy = d.crank_len * (math:sin ang)
-    dz = d.crank_len * (math:cos ang)
-    # 9-point smooth quarter-arc + straight arm (avoids sharp 90-deg sweep normal flipping).
+    sy = math:sin ang
+    sz = math:cos ang
+
+    bush_outer_x = d.fork_spread + d.fork_tube_r + 0.003
+    r_crank = 0.0065
+    x0 = bush_outer_x + 0.0035
+    s_in = 0.0035
+    s_out = 0.0035
+    r_in = r_crank * 2.6
+    r_out = r_crank * 2.3
+    alpha = 1.43
+    ca = math:cos alpha
+    sa = math:sin alpha
+    arc_steps = 8
+
+    x1 = x0 + s_in
+    dr1 = r_in * (1.0 - ca)
+    dr2 = r_out * (1.0 - ca)
+    diag_r = max 0.004 (d.crank_len - dr1 - dr2)
+    diag_len = diag_r / sa
+
     out = sequence of screen.Point3D
-    steps = 8
-    loop over range 0 steps
-        t = it / steps
-        # Ease-out in X (leaves axle smoothly then settles at pedal_offset_x) + ease-in in (Y,Z).
-        px = ax_x + dx * (math:sin (t * math.pi * 0.5))
-        r_f = 1.0 - (math:cos (t * math.pi * 0.5))
-        py = ay + dy * r_f
-        pz = az + dz * r_f
-        out = append out (dom:p3 px py pz)
+    out = append out (crank_pt sg ay az sy sz x0 0.0)
+    out = append out (crank_pt sg ay az sy sz x1 0.0)
+
+    # Inner circular arc R_in (center at (x1, r_in), th: 0 -> alpha).
+    loop over range 1 arc_steps
+        th = (it / arc_steps) * alpha
+        px = x1 + r_in * (math:sin th)
+        pr = r_in * (1.0 - (math:cos th))
+        out = append out (crank_pt sg ay az sy sz px pr)
+    end
+
+    # Diagonal straight mid-span (~81.9 deg from X, |dx|/len = cos(1.43) ~ 0.14).
+    xa1 = x1 + r_in * sa
+    xs2 = xa1 + diag_len * ca
+    rs2 = dr1 + diag_r
+    out = append out (crank_pt sg ay az sy sz xs2 rs2)
+
+    # Outer circular arc R_out (center at (x2c, r2c), th: alpha -> 0).
+    x2c = xs2 + r_out * sa
+    r2c = rs2 - r_out * ca
+    loop over range 1 arc_steps
+        th = alpha * (1.0 - it / arc_steps)
+        px = x2c - r_out * (math:sin th)
+        pr = r2c + r_out * (math:cos th)
+        out = append out (crank_pt sg ay az sy sz px pr)
+    end
+
+    # Coaxial exit straight into pedal spindle.
+    out = append out (crank_pt sg ay az sy sz (x2c + s_out) d.crank_len)
+    -> out
+end
+
+to crank_radii_seq n r_start r_end returns sequence of number
+    out = sequence of number
+    if n <= 1
+        -> append out r_start
+    end
+    loop over range 0 (n - 1)
+        t = it / (n - 1)
+        out = append out (r_start + (r_end - r_start) * t)
     end
     -> out
 end
 
 to build_crank_side s d crank_angle chrome_mat pedal_mat returns screen.Group3D
     arm_path = crank_arm_path s d crank_angle
-    arm_radii = sequence 0.0065, 0.0064, 0.0063, 0.0062, 0.0061, 0.0060, 0.0059, 0.0059, 0.0058
-    arm = screen.Prop3D with name = "crank_arm_{s}", mesh = (screen:sweep arm_path arm_radii 12), material = chrome_mat
+    arm_radii = crank_radii_seq (size arm_path) 0.0065 0.0058
+    arm = screen.Prop3D with name = "crank_arm_{s}", mesh = (screen:sweep arm_path arm_radii 14), material = chrome_mat
     pedal = build_pedal_unit s (last arm_path) chrome_mat pedal_mat
     -> screen.Group3D with name = "crank_{s}", props = (sequence arm), groups = (sequence pedal)
 end
@@ -66,7 +119,10 @@ to build_cranks_pedals spec crank_angle chrome_mat pedal_mat returns screen.Grou
     d = spec.dims
     c_left = build_crank_side "left" d crank_angle chrome_mat pedal_mat
     c_right = build_crank_side "right" d crank_angle chrome_mat pedal_mat
-    axle = screen.Prop3D with name = "front_drive_axle", mesh = (screen:cylinder 0.0072 ((d.fork_spread + 0.014) * 2.0)), position = (dom:p3 0.0 d.front_radius (dom:front_z d)), rotation = (dom:p3 0.0 0.0 (math.pi * 0.5)), material = chrome_mat
+    r_axle = min 0.0072 (max 0.0020 (0.82 * d.fork_tube_r - 0.0012))
+    bush_outer_x = d.fork_spread + d.fork_tube_r + 0.003
+    half_axle = bush_outer_x + 0.0070
+    axle = screen.Prop3D with name = "front_drive_axle", mesh = (screen:cylinder r_axle (half_axle * 2.0)), position = (dom:p3 0.0 d.front_radius (dom:front_z d)), rotation = (dom:p3 0.0 0.0 (math.pi * 0.5)), material = chrome_mat
     -> screen.Group3D with name = "drivetrain_assembly", props = (sequence axle), groups = (sequence c_left, c_right)
 end
 

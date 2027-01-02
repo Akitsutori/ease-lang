@@ -101,6 +101,10 @@ to backbone_slope_rad d target_z returns number
 end
 
 to build_frame spec frame_mat step_mat step_pad_mat brass_mat badge_mat returns screen.Group3D
+    -> build_frame_with_headset spec frame_mat step_mat step_pad_mat brass_mat brass_mat badge_mat
+end
+
+to build_frame_with_headset spec frame_mat step_mat step_pad_mat headset_cup_mat headset_locknut_mat badge_mat returns screen.Group3D
     d = spec.dims
     rz = dom:rear_z d
     ry = d.rear_radius
@@ -114,13 +118,13 @@ to build_frame spec frame_mat step_mat step_pad_mat brass_mat badge_mat returns 
     # Head tube angled slightly back by head_rake_rad.
     head_tube = screen.Prop3D with name = "head_tube", mesh = (screen:cylinder (d.frame_tube_r * 1.18) ht_h), position = (dom:p3 0.0 hm d.head_z), rotation = (dom:p3 (0.0 - d.head_rake_rad) 0.0 0.0), material = frame_mat
 
-    # Stepped brass headset bearing cups & locknuts aligned strictly on the raked head-tube axis.
+    # Stepped headset bearing cups & locknuts aligned strictly on the raked head-tube axis.
     top_cup_y = d.head_top_y + 0.005
     top_nut_y = d.head_top_y + 0.019
     bot_y = d.head_bottom_y - 0.008
-    nut_top = screen.Prop3D with name = "headset_top", mesh = (screen:cylinder (d.frame_tube_r * 1.50) 0.014), position = (dom:p3 0.0 top_cup_y (dom:head_axis_z d top_cup_y)), rotation = (dom:p3 (0.0 - d.head_rake_rad) 0.0 0.0), material = brass_mat
-    lock_top = screen.Prop3D with name = "headset_locknut", mesh = (screen:cylinder (d.frame_tube_r * 1.32) 0.014), position = (dom:p3 0.0 top_nut_y (dom:head_axis_z d top_nut_y)), rotation = (dom:p3 (0.0 - d.head_rake_rad) 0.0 0.0), material = brass_mat
-    nut_bot = screen.Prop3D with name = "headset_bottom", mesh = (screen:cylinder (d.frame_tube_r * 1.42) 0.016), position = (dom:p3 0.0 bot_y (dom:head_axis_z d bot_y)), rotation = (dom:p3 (0.0 - d.head_rake_rad) 0.0 0.0), material = brass_mat
+    nut_top = screen.Prop3D with name = "headset_top", mesh = (screen:cylinder (d.frame_tube_r * 1.50) 0.014), position = (dom:p3 0.0 top_cup_y (dom:head_axis_z d top_cup_y)), rotation = (dom:p3 (0.0 - d.head_rake_rad) 0.0 0.0), material = headset_cup_mat
+    lock_top = screen.Prop3D with name = "headset_locknut", mesh = (screen:cylinder (d.frame_tube_r * 1.32) 0.014), position = (dom:p3 0.0 top_nut_y (dom:head_axis_z d top_nut_y)), rotation = (dom:p3 (0.0 - d.head_rake_rad) 0.0 0.0), material = headset_locknut_mat
+    nut_bot = screen.Prop3D with name = "headset_bottom", mesh = (screen:cylinder (d.frame_tube_r * 1.42) 0.016), position = (dom:p3 0.0 bot_y (dom:head_axis_z d bot_y)), rotation = (dom:p3 (0.0 - d.head_rake_rad) 0.0 0.0), material = headset_cup_mat
 
     # Rear axle tube connecting left and right rear wheels.
     axle_tube = screen.Prop3D with name = "rear_axle_tube", mesh = (screen:cylinder (d.frame_tube_r * 0.72) (d.rear_track + 0.03)), position = (dom:p3 0.0 ry rz), rotation = (dom:p3 0.0 0.0 (math.pi * 0.5)), material = frame_mat
@@ -169,13 +173,11 @@ to build_frame spec frame_mat step_mat step_pad_mat brass_mat badge_mat returns 
     weld_seat_z = hit_z + d.frame_tube_r * 0.90 * sin_rx
     weld_seat = screen.Prop3D with name = "weld_seat_arch", mesh = (screen:torus 0.0145 0.0038), position = (dom:p3 0.0 weld_seat_y weld_seat_z), rotation = (dom:p3 stub_rx 0.0 0.0), material = frame_mat
 
+    props = sequence spine, head_tube, nut_top, lock_top, nut_bot, axle_tube, seat_stub, weld_head, weld_seat
+
     bp_n = size spine_pts
     bp_prev = get spine_pts (bp_n - 1)
     bp_end = get spine_pts bp_n
-    rear_weld_rx = math:atan2 (bp_end.z - bp_prev.z) (bp_end.y - bp_prev.y)
-    rear_weld_y = ry + 0.006
-    rear_weld_z = rz
-    rear_weld_scale = dom:p3 1.0 1.0 1.0
     if spec.has_step is 1
         # Flat horizontal elliptical collar where the angled backbone pierces step_deck top.
         y_deck_top = (ry + 0.002) + 0.011
@@ -202,14 +204,37 @@ to build_frame spec frame_mat step_mat step_pad_mat brass_mat badge_mat returns 
         end
         theta = math:atan2 (abs hit_d_dy) (max 0.0001 (abs hit_d_dz))
         ell_sz = 1.0 / (max 0.1 (math:sin theta))
-        rear_weld_y = y_deck_top
-        rear_weld_z = hit_d_z
-        rear_weld_rx = 0.0
-        rear_weld_scale = dom:p3 1.0 1.0 ell_sz
+        weld_rear = screen.Prop3D with name = "weld_rear_axle", mesh = (screen:torus (d.frame_tube_r * 1.04) 0.0046), position = (dom:p3 0.0 y_deck_top hit_d_z), scale = (dom:p3 1.0 1.0 ell_sz), material = frame_mat
+        props = append props weld_rear
     end
-    weld_rear = screen.Prop3D with name = "weld_rear_axle", mesh = (screen:torus (d.frame_tube_r * 1.04) 0.0046), position = (dom:p3 0.0 rear_weld_y rear_weld_z), rotation = (dom:p3 rear_weld_rx 0.0 0.0), scale = rear_weld_scale, material = frame_mat
+    if spec.has_step is 0
+        # Wide chamfered lathe rear axle sleeve in frame paint + flush coaxial spine collar (no torus).
+        r_spine = d.frame_tube_r
+        r_axle = r_spine * 0.72
+        sleeve_w = r_spine * 4.0
+        r_outer = max (r_axle + 0.0040) (r_spine + 0.0025)
+        r_in = r_axle * 0.98
+        chamf = 0.0035
+        sleeve_prof = sequence (dom:p2 r_in (0.0 - sleeve_w * 0.5)), (dom:p2 r_outer (0.0 - sleeve_w * 0.5 + chamf)), (dom:p2 r_outer (sleeve_w * 0.5 - chamf)), (dom:p2 r_in (sleeve_w * 0.5))
+        rear_sleeve = screen.Prop3D with name = "rear_axle_sleeve", mesh = (screen:lathe sleeve_prof 28), position = (dom:p3 0.0 ry rz), rotation = (dom:p3 0.0 0.0 (math.pi * 0.5)), material = frame_mat
 
-    props = sequence spine, head_tube, nut_top, lock_top, nut_bot, axle_tube, seat_stub, weld_head, weld_seat, weld_rear
+        end_rx = math:atan2 (bp_end.z - bp_prev.z) (bp_end.y - bp_prev.y)
+        end_dy = math:cos end_rx
+        end_dz = math:sin end_rx
+        collar_r = r_spine + 0.0018
+        collar_len = max 0.009 (r_spine * 1.0)
+        dy0 = bp_end.y - ry
+        dz0 = bp_end.z - rz
+        dot0 = dy0 * end_dy + dz0 * end_dz
+        d0_sq = dy0 * dy0 + dz0 * dz0
+        s_exit = dot0 + (math:sqrt (max 0.0 (dot0 * dot0 + r_outer * r_outer - d0_sq)))
+        plunge = min 0.0068 (r_outer * 0.44)
+        s_col = s_exit + collar_len * 0.5 - plunge
+        spine_collar = screen.Prop3D with name = "rear_spine_collar", mesh = (screen:cylinder collar_r collar_len), position = (dom:p3 0.0 (bp_end.y - s_col * end_dy) (bp_end.z - s_col * end_dz)), rotation = (dom:p3 end_rx 0.0 0.0), material = frame_mat
+
+        props = append props rear_sleeve
+        props = append props spine_collar
+    end
 
     if spec.has_badge is 1
         # Mount badge cleanly in front of the raked head tube; brass backing stays strictly behind it.
@@ -217,7 +242,7 @@ to build_frame spec frame_mat step_mat step_pad_mat brass_mat badge_mat returns 
         badge_z = (dom:head_axis_z d hm) + d.frame_tube_r * 1.62
         mount_rot = dom:p3 (math.pi * 0.5 - d.head_rake_rad) 0.0 0.0
         face_rot = dom:p3 (0.0 - d.head_rake_rad) 0.0 0.0
-        badge_mount = screen.Prop3D with name = "head_badge_mount", mesh = (screen:cylinder 0.0260 0.005), position = (dom:p3 0.0 hm (badge_z - 0.0045)), rotation = mount_rot, material = brass_mat
+        badge_mount = screen.Prop3D with name = "head_badge_mount", mesh = (screen:cylinder 0.0260 0.005), position = (dom:p3 0.0 hm (badge_z - 0.0045)), rotation = mount_rot, material = headset_cup_mat
         badge_disc = screen.Prop3D with name = "head_badge", mesh = (screen:disc 0.025 28), position = (dom:p3 0.0 hm (badge_z + 0.0005)), rotation = face_rot, material = badge_mat
         props = append props badge_mount
         props = append props badge_disc
@@ -260,7 +285,7 @@ test "classic frame includes badge and step deck, pastel omits both, and seat_st
     g_classic = build_frame sp_c m m m m m
     g_pastel = build_frame sp_p m m m m m
     expect (size g_classic.props) is 15
-    expect (size g_pastel.props) is 10
+    expect (size g_pastel.props) is 11
     stub = get g_classic.props 7
     cos_r = math:cos stub.rotation.x
     sin_r = math:sin stub.rotation.x

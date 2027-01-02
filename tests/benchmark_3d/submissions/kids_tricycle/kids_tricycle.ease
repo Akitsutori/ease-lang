@@ -4,6 +4,7 @@
 #   - `classic` (vermilion frame, cream fork/handlebar, cobalt saddle/grips, brick pedals, disc rear wheels, "1" badge)
 #   - `pastel`  (turquoise frame, mint fork/handlebar, coral saddle/grips/pedals, spoked wheels)
 
+import math
 import screen
 import system
 import testing
@@ -77,19 +78,43 @@ to build_tricycle name spec mats returns screen.Group3D
         flange_mat = mats.pedal_mat
     end
 
+    matte_alu_mat = screen.Material3D with name = "matte_alu", color = "#c0c6cc", roughness = 0.58, metalness = 0.50
+
     w_front = wheel:build_wheel "front_wheel" d "front" "spoked" mats.tire_mat mats.rim_mat mats.zinc_mat spoke_mat
     w_front = w_front with position = (dom:p3 0.0 d.front_radius fz)
 
     w_left = wheel:build_wheel "rear_wheel_left" d "rear" spec.rear_style mats.tire_mat mats.rim_mat hub_mat spoke_mat
-    w_left = w_left with position = (dom:p3 lx d.rear_radius rz)
-
     w_right = wheel:build_wheel "rear_wheel_right" d "rear" spec.rear_style mats.tire_mat mats.rim_mat hub_mat spoke_mat
+    if spec.rear_style is "disc"
+        w_left = wheel:build_disc_rear_wheel "rear_wheel_left" "left" d mats.tire_mat mats.rim_mat hub_mat mats.brass_mat matte_alu_mat
+        w_right = wheel:build_disc_rear_wheel "rear_wheel_right" "right" d mats.tire_mat mats.rim_mat hub_mat mats.brass_mat matte_alu_mat
+    end
+    w_left = w_left with position = (dom:p3 lx d.rear_radius rz)
     w_right = w_right with position = (dom:p3 rx d.rear_radius rz)
 
-    fr = frame:build_frame spec mats.frame_mat mats.crown_mat mats.step_pad_mat mats.brass_mat mats.badge_mat
+    headset_cup_mat = mats.brass_mat
+    headset_locknut_mat = mats.brass_mat
+    if spec.variant is "pastel"
+        headset_cup_mat = mats.pedal_mat
+        headset_locknut_mat = matte_alu_mat
+    end
+
+    fr = frame:build_frame_with_headset spec mats.frame_mat mats.crown_mat mats.step_pad_mat headset_cup_mat headset_locknut_mat mats.badge_mat
     fh = fork_bar:build_fork_handlebar_with_crown spec mats.fork_mat mats.crown_mat mats.grip_mat flange_mat mats.chrome_mat
     stub_rx = 0.0 - (frame:backbone_slope_rad d d.saddle_z)
-    sd = saddle:build_saddle_with_mount spec stub_rx mats.saddle_mat mats.zinc_mat
+    weld_seat = first fr.props
+    loop over fr.props
+        if it.name is "weld_seat_arch"
+            weld_seat = it
+        end
+    end
+    sdy = math:cos stub_rx
+    sdz = math:sin stub_rx
+    weld_top_y = weld_seat.position.y + weld_seat.mesh.size.y * sdy
+    weld_top_z = weld_seat.position.z + weld_seat.mesh.size.y * sdz
+    old_bot_proj = ((d.saddle_y - 0.028 - 0.011 * sdy) - weld_top_y) * sdy + ((d.saddle_z - 0.011 * sdz) - weld_top_z) * sdz
+    max_sock_extra = max 0.0 (old_bot_proj - 0.005)
+    sd = saddle:build_saddle_with_mount_capped spec stub_rx max_sock_extra mats.saddle_mat mats.frame_mat
     dr = cranks:build_cranks_pedals spec 0.55 mats.chrome_mat mats.pedal_mat
 
     -> screen.Group3D with name = name, groups = (sequence fr, fh, sd, dr, w_front, w_left, w_right)

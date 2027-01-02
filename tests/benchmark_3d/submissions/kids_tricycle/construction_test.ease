@@ -259,6 +259,28 @@ test "steering axis aligns with fork crown and rakes forward to front axle"
     expect ((br_last.z - br_first.z) * (math:sin d.head_rake_rad)) >= -0.001
 end
 
+# Helper: linearly interpolate Z along a path at height target_y.
+to path_z_at_y pts target_y returns number
+    prev = first pts
+    found = 0
+    best_z = prev.z
+    loop over pts
+        if found is 0
+            if (prev.y >= target_y) and (it.y <= target_y)
+                dy = prev.y - it.y
+                t = 0.0
+                if dy > 0.000001
+                    t = (prev.y - target_y) / dy
+                end
+                best_z = prev.z + (it.z - prev.z) * t
+                found = 1
+            end
+        end
+        prev = it
+    end
+    -> best_z
+end
+
 # 2. Cross-assembly axle alignment & grounding
 test "front wheel, drive axle, and fork tips share Z and all three wheels sit on y = 0"
     given s is BikeSample
@@ -270,26 +292,236 @@ test "front wheel, drive axle, and fork tips share Z and all three wheels sit on
     wr = find_group g.groups "rear_wheel_right"
     dr = find_group g.groups "drivetrain_assembly"
     axle = find_prop dr.props "front_drive_axle"
-    tip = last (fork_bar:fork_blade_path d "left")
+    fork_z_at_axle = path_z_at_y (fork_bar:fork_blade_path d "left") d.front_radius
     expect (abs (wf.position.z - axle.position.z)) <= 0.001
-    expect (abs (wf.position.z - tip.z)) <= 0.001
+    expect (abs (wf.position.z - fork_z_at_axle)) <= 0.001
     expect (abs (wf.position.y - d.front_radius)) <= 0.001
     expect (abs (wl.position.y - d.rear_radius)) <= 0.001
     expect (abs (wr.position.y - d.rear_radius)) <= 0.001
 end
 
-# 3. Seat post, weld collars alignment & weld_head_spine material
+# Helper: validate elliptical weld_rear_axle on step_deck (has_step is 1).
+to check_step_deck_weld fr d returns number
+    if (has_prop_named fr.props "weld_rear_axle") is 0
+        -> 0
+    end
+    weld_rear = find_prop fr.props "weld_rear_axle"
+    deck = find_prop fr.props "step_deck"
+    bp = frame:backbone_path d
+    bp_n = size bp
+    bp_prev = get bp (bp_n - 1)
+    bp_end = get bp bp_n
+    y_deck_top = deck.position.y + deck.mesh.size.y * 0.5
+    hit_z = bp_end.z
+    hit_dy = bp_end.y - bp_prev.y
+    hit_dz = bp_end.z - bp_prev.z
+    found_d = 0
+    loop over range 1 (bp_n - 1)
+        if found_d is 0
+            pa = get bp it
+            pb = get bp (it + 1)
+            if (pa.y >= y_deck_top) and (pb.y <= y_deck_top)
+                sdy = pa.y - pb.y
+                frac = 0.0
+                if sdy > 0.00001
+                    frac = (pa.y - y_deck_top) / sdy
+                end
+                hit_z = pa.z + (pb.z - pa.z) * frac
+                hit_dy = pb.y - pa.y
+                hit_dz = pb.z - pa.z
+                found_d = 1
+            end
+        end
+    end
+    theta = math:atan2 (abs hit_dy) (max 0.0001 (abs hit_dz))
+    want_scale_z = 1.0 / (max 0.1 (math:sin theta))
+    ok = 1
+    if ((abs weld_rear.rotation.x) > 0.01) or ((abs weld_rear.rotation.z) > 0.01)
+        ok = 0
+    end
+    if (abs (weld_rear.position.y - y_deck_top)) > 0.003
+        ok = 0
+    end
+    if (abs (weld_rear.position.z - hit_z)) > 0.004
+        ok = 0
+    end
+    if (abs (weld_rear.scale.z - want_scale_z)) > 0.10
+        ok = 0
+    end
+    if (abs (weld_rear.scale.x - 1.0)) > 0.05
+        ok = 0
+    end
+    -> ok
+end
+
+# Helper: validate wide chamfered lathe rear_axle_sleeve on pastel (has_step is 0).
+to check_rear_axle_sleeve fr d returns number
+    if (has_prop_named fr.props "rear_axle_sleeve") is 0
+        -> 0
+    end
+    if (has_prop_named fr.props "weld_rear_axle") is 1
+        -> 0
+    end
+    sleeve = find_prop fr.props "rear_axle_sleeve"
+    axle = find_prop fr.props "rear_axle_tube"
+    r_axle = axle.mesh.size.x
+    r_spine = d.frame_tube_r
+    ok = 1
+    if not (sleeve.mesh.kind is "lathe")
+        ok = 0
+    end
+    s_axis = rot_yxz_axis_y sleeve.rotation.x sleeve.rotation.y sleeve.rotation.z
+    if (abs s_axis.x) < 0.999
+        ok = 0
+    end
+    if (abs sleeve.position.x) > 0.001
+        ok = 0
+    end
+    if (abs (sleeve.position.y - axle.position.y)) > 0.002
+        ok = 0
+    end
+    if (abs (sleeve.position.z - axle.position.z)) > 0.002
+        ok = 0
+    end
+    prof = sleeve.mesh.profile
+    if (size prof) < 4
+        -> 0
+    end
+    min_py = (first prof).y
+    max_py = (first prof).y
+    r_max = 0.0
+    loop over prof
+        if it.y < min_py
+            min_py = it.y
+        end
+        if it.y > max_py
+            max_py = it.y
+        end
+        if it.x > r_max
+            r_max = it.x
+        end
+    end
+    sleeve_w = max_py - min_py
+    if (sleeve_w < (3.2 * r_spine)) or (sleeve_w > (5.0 * r_spine))
+        ok = 0
+    end
+    if (r_max < (r_axle + 0.0030)) or (r_max < (r_spine + 0.0018))
+        ok = 0
+    end
+    if r_max > ((max r_axle r_spine) + 0.0065)
+        ok = 0
+    end
+    if ((first prof).x >= (r_max - 0.001)) or ((last prof).x >= (r_max - 0.001))
+        ok = 0
+    end
+    min_bar_y = 99.0
+    max_bar_y = -99.0
+    loop over prof
+        if it.x >= (r_max - 0.0005)
+            if it.y < min_bar_y
+                min_bar_y = it.y
+            end
+            if it.y > max_bar_y
+                max_bar_y = it.y
+            end
+        end
+    end
+    half_barrel_w = (max_bar_y - min_bar_y) * 0.5
+    if half_barrel_w < (r_spine + 0.002)
+        ok = 0
+    end
+    # Ensure sleeve stays clear of rear wheel inner hub/tire zone.
+    if (sleeve_w * 0.5) >= (d.rear_track * 0.5 - d.rear_tire_minor - 0.005)
+        ok = 0
+    end
+    # Backbone end enters sleeve cleanly.
+    bp = frame:backbone_path d
+    bp_n = size bp
+    bp_prev = get bp (bp_n - 1)
+    bp_end = get bp bp_n
+    if (abs bp_end.x) > 0.001
+        ok = 0
+    end
+    end_yz = vlen 0.0 (bp_end.y - axle.position.y) (bp_end.z - axle.position.z)
+    if end_yz > (r_max - 0.001)
+        ok = 0
+    end
+    # Optional rear_spine_collar coaxial & flush check.
+    if (has_prop_named fr.props "rear_spine_collar") is 1
+        collar = find_prop fr.props "rear_spine_collar"
+        ey = bp_end.y - bp_prev.y
+        ez = bp_end.z - bp_prev.z
+        el = vlen 0.0 ey ez
+        edy = ey / el
+        edz = ez / el
+        c_axis = rot_yxz_axis_y collar.rotation.x collar.rotation.y collar.rotation.z
+        if (abs (c_axis.y * edy + c_axis.z * edz)) < 0.99
+            ok = 0
+        end
+        if collar.mesh.size.x > (r_max - 0.0002)
+            ok = 0
+        end
+        if (collar.material.name is "brass") or (collar.material.name is "chrome")
+            ok = 0
+        end
+        if (collar.material.roughness < 0.40) or (collar.material.metalness > 0.30)
+            ok = 0
+        end
+        c_pull = (axle.position.y - collar.position.y) * edy + (axle.position.z - collar.position.z) * edz
+        c_top = c_pull - collar.mesh.size.y * 0.5
+        if (c_top > (r_max - 0.0005)) or (c_top < 0.0)
+            ok = 0
+        end
+    end
+    # Painted frame finish (no brass/chrome shine).
+    if (sleeve.material.name is "brass") or (sleeve.material.name is "chrome")
+        ok = 0
+    end
+    if (sleeve.material.roughness < 0.40) or (sleeve.material.metalness > 0.30)
+        ok = 0
+    end
+    -> ok
+end
+
+# Count props carrying a given material name across 3 levels of Group3D nesting.
+to count_mat_in_props props target_name returns number
+    cnt = 0
+    loop over props
+        if it.material.name is target_name
+            cnt = cnt + 1
+        end
+    end
+    -> cnt
+end
+
+to count_mat_in_group grp target_name returns number
+    cnt = count_mat_in_props grp.props target_name
+    loop over grp.groups
+        cnt = cnt + (count_mat_in_props it.props target_name)
+        loop over it.groups
+            cnt = cnt + (count_mat_in_props it.props target_name)
+            loop over it.groups
+                cnt = cnt + (count_mat_in_props it.props target_name)
+            end
+        end
+    end
+    -> cnt
+end
+
+# 3. Seat post, weld collars alignment & variant-specific headset materials
 test "seat post and weld collars align perpendicular/tangent to backbone and head weld uses frame paint"
     given s is BikeSample
     sp = sample_to_spec s
     d = sp.dims
     mats = named_mats
-    fr = frame:build_frame sp mats.frame_mat mats.crown_mat mats.step_pad_mat mats.brass_mat mats.badge_mat
+    trike_g = trike:build_tricycle "t" sp mats
+    fr = find_group trike_g.groups "frame_assembly"
+    dr = find_group trike_g.groups "drivetrain_assembly"
     stub = find_prop fr.props "seat_stub"
     weld_seat = find_prop fr.props "weld_seat_arch"
-    weld_rear = find_prop fr.props "weld_rear_axle"
     weld_head = find_prop fr.props "weld_head_spine"
     hs_top = find_prop fr.props "headset_top"
+    hs_lock = find_prop fr.props "headset_locknut"
     hs_bot = find_prop fr.props "headset_bottom"
 
     slope = frame:backbone_slope_rad d d.saddle_z
@@ -310,70 +542,60 @@ test "seat post and weld collars align perpendicular/tangent to backbone and hea
     ws_dot = axis_y_dot_tangent weld_seat.rotation.x ty tz
     expect (abs ws_dot) <= 0.20
 
-    bp = frame:backbone_path d
-    bp_n = size bp
-    bp_prev = get bp (bp_n - 1)
-    bp_end = get bp bp_n
-    ey = bp_end.y - bp_prev.y
-    ez = bp_end.z - bp_prev.z
-    el = vlen 0.0 ey ez
-    wr_dot = axis_y_dot_tangent weld_rear.rotation.x (ey / el) (ez / el)
-    # Split weld_rear_axle verification by spec.has_step (flat deck ellipse vs round axle collar).
-    deck = find_prop fr.props "step_deck"
-    y_deck_top = deck.position.y + deck.mesh.size.y * 0.5
-    hit_z = bp_end.z
-    hit_dy = ey
-    hit_dz = ez
+    rear_ok = 0
     if sp.has_step is 1
-        found_d = 0
-        loop over range 1 (bp_n - 1)
-            if found_d is 0
-                pa = get bp it
-                pb = get bp (it + 1)
-                if (pa.y >= y_deck_top) and (pb.y <= y_deck_top)
-                    sdy = pa.y - pb.y
-                    frac = 0.0
-                    if sdy > 0.00001
-                        frac = (pa.y - y_deck_top) / sdy
-                    end
-                    hit_z = pa.z + (pb.z - pa.z) * frac
-                    hit_dy = pb.y - pa.y
-                    hit_dz = pb.z - pa.z
-                    found_d = 1
-                end
-            end
-        end
-    end
-    theta = math:atan2 (abs hit_dy) (max 0.0001 (abs hit_dz))
-    want_scale_z = 1.0 / (max 0.1 (math:sin theta))
-    step_ok = 1
-    if sp.has_step is 1
-        if ((abs weld_rear.rotation.x) > 0.01) or ((abs weld_rear.rotation.z) > 0.01)
-            step_ok = 0
-        end
-        if (abs (weld_rear.position.y - y_deck_top)) > 0.003
-            step_ok = 0
-        end
-        if (abs (weld_rear.position.z - hit_z)) > 0.004
-            step_ok = 0
-        end
-        if (abs (weld_rear.scale.z - want_scale_z)) > 0.10
-            step_ok = 0
-        end
-        if (abs (weld_rear.scale.x - 1.0)) > 0.05
-            step_ok = 0
-        end
+        rear_ok = check_step_deck_weld fr d
     end
     if sp.has_step is 0
-        if (abs wr_dot) < 0.90
-            step_ok = 0
-        end
+        rear_ok = check_rear_axle_sleeve fr d
     end
-    expect step_ok is 1
+    expect rear_ok is 1
 
     expect weld_head.material.name is "frame"
-    expect hs_top.material.name is "brass"
-    expect hs_bot.material.name is "brass"
+
+    # Variant-specific headset & pedal material checks.
+    hs_mat_ok = 1
+    if sp.variant is "classic"
+        if (not (hs_top.material.name is mats.brass_mat.name)) or (not (hs_bot.material.name is mats.brass_mat.name)) or (not (hs_lock.material.name is mats.brass_mat.name))
+            hs_mat_ok = 0
+        end
+        cl = find_group dr.groups "crank_left"
+        pl = find_group cl.groups "pedal_left"
+        p_front = find_prop pl.props "pedal_front_left"
+        if not (p_front.material.name is mats.pedal_mat.name)
+            hs_mat_ok = 0
+        end
+    else
+        # Pastel: coral plastic cups (shared with rear hub cap/flange), matte alu locknut, zero brass anywhere.
+        if (not (hs_top.material.name is mats.pedal_mat.name)) or (not (hs_bot.material.name is mats.pedal_mat.name))
+            hs_mat_ok = 0
+        end
+        if (hs_top.material.name is mats.brass_mat.name) or (hs_top.material.name is mats.grip_mat.name)
+            hs_mat_ok = 0
+        end
+        if (hs_top.material.metalness > 0.15) or (hs_top.material.roughness < 0.45)
+            hs_mat_ok = 0
+        end
+        if (hs_bot.material.metalness > 0.15) or (hs_bot.material.roughness < 0.45)
+            hs_mat_ok = 0
+        end
+        if (hs_lock.material.name is mats.brass_mat.name) or (hs_lock.material.name is mats.chrome_mat.name)
+            hs_mat_ok = 0
+        end
+        if not (hs_lock.material.name is "matte_alu")
+            hs_mat_ok = 0
+        end
+        if (hs_lock.material.metalness < 0.35) or (hs_lock.material.metalness > 0.65)
+            hs_mat_ok = 0
+        end
+        if (hs_lock.material.roughness < 0.48) or (hs_lock.material.roughness > 0.72)
+            hs_mat_ok = 0
+        end
+        if (count_mat_in_group trike_g mats.brass_mat.name) is not 0
+            hs_mat_ok = 0
+        end
+    end
+    expect hs_mat_ok is 1
 end
 
 # 4. Backbone curvature slope ratio
@@ -388,7 +610,137 @@ test "backbone arch is flatter near head tube than near rear axle"
     expect front_slope < rear_slope
 end
 
-# 5. Crank axle fit, smooth bend, and pedal clearance
+# Helper: aggregate crank arm geometry & clearance invariants for side s.
+to check_crank_arm_side s d crank_angle r_crank bush_outer_x returns number
+    pts = cranks:crank_arm_path s d crank_angle
+    n = size pts
+    if n < 14
+        -> 0
+    end
+    ay = d.front_radius
+    az = dom:front_z d
+    ok = 1
+    p0 = get pts 1
+    p1 = get pts 2
+    pn_prev = get pts (n - 1)
+    pn = get pts n
+
+    # 1. Exact coaxial horizontal entry/exit along X.
+    l0 = vlen (p1.x - p0.x) (p1.y - p0.y) (p1.z - p0.z)
+    if l0 <= 0.0001
+        -> 0
+    end
+    if ((abs (p1.x - p0.x)) / l0) < 0.99
+        ok = 0
+    end
+    if ((math:sqrt ((p1.y - p0.y) * (p1.y - p0.y) + (p1.z - p0.z) * (p1.z - p0.z))) / l0) > 0.08
+        ok = 0
+    end
+    if (math:sqrt ((p0.y - ay) * (p0.y - ay) + (p0.z - az) * (p0.z - az))) > 0.001
+        ok = 0
+    end
+    ll = vlen (pn.x - pn_prev.x) (pn.y - pn_prev.y) (pn.z - pn_prev.z)
+    if ll <= 0.0001
+        -> 0
+    end
+    if ((abs (pn.x - pn_prev.x)) / ll) < 0.99
+        ok = 0
+    end
+    if ((math:sqrt ((pn.y - pn_prev.y) * (pn.y - pn_prev.y) + (pn.z - pn_prev.z) * (pn.z - pn_prev.z))) / ll) > 0.08
+        ok = 0
+    end
+
+    # 2. Smooth bends: min segment dot >= 0.92 and min circumradius >= 2.2 * r_crank.
+    if (min_seg_dot pts) < 0.92
+        ok = 0
+    end
+    min_r = 99.0
+    loop over range 1 (n - 2)
+        a = get pts it
+        b = get pts (it + 1)
+        c = get pts (it + 2)
+        ux = b.x - a.x
+        uy = b.y - a.y
+        uz = b.z - a.z
+        vx = c.x - b.x
+        vy = c.y - b.y
+        vz = c.z - b.z
+        wx = c.x - a.x
+        wy = c.y - a.y
+        wz = c.z - a.z
+        lu = vlen ux uy uz
+        lv = vlen vx vy vz
+        lw = vlen wx wy wz
+        cx = uy * vz - uz * vy
+        cy = uz * vx - ux * vz
+        cz = ux * vy - uy * vx
+        area2 = vlen cx cy cz
+        if (lu >= 0.0015) and (lv >= 0.0015) and (area2 >= 0.00000001)
+            rad = (lu * lv * lw) / (2.0 * area2)
+            if rad < min_r
+                min_r = rad
+            end
+        end
+    end
+    if min_r < (2.2 * r_crank)
+        ok = 0
+    end
+
+    # 3. Gentle diagonal mid-span (25%..75% radial crank_len): 0.10 <= |dx|/len <= 0.55.
+    mid_cnt = 0
+    min_dxr = 1.0
+    max_dxr = 0.0
+    # 4. Exact curved-surface clearance against bushing outer face + compact bend width.
+    if (abs p0.x) < (bush_outer_x + 0.0025)
+        ok = 0
+    end
+    min_wall_gap = 99.0
+    first_r3_gap = -1.0
+    loop over range 1 (n - 1)
+        a = get pts it
+        b = get pts (it + 1)
+        sl = vlen (b.x - a.x) (b.y - a.y) (b.z - a.z)
+        if sl > 0.0001
+            my = 0.5 * (a.y + b.y)
+            mz = 0.5 * (a.z + b.z)
+            mr = math:sqrt ((my - ay) * (my - ay) + (mz - az) * (mz - az))
+            if (mr >= (0.25 * d.crank_len)) and (mr <= (0.75 * d.crank_len))
+                dxr = (abs (b.x - a.x)) / sl
+                if dxr < min_dxr
+                    min_dxr = dxr
+                end
+                if dxr > max_dxr
+                    max_dxr = dxr
+                end
+                mid_cnt = mid_cnt + 1
+            end
+            sin_phi = (math:sqrt ((b.y - a.y) * (b.y - a.y) + (b.z - a.z) * (b.z - a.z))) / sl
+            if (sin_phi >= 0.05) or (mr >= 0.001)
+                wall_x = (abs (0.5 * (a.x + b.x))) - r_crank * sin_phi
+                wg = wall_x - bush_outer_x
+                if wg < min_wall_gap
+                    min_wall_gap = wg
+                end
+            end
+        end
+        pr = math:sqrt ((b.y - ay) * (b.y - ay) + (b.z - az) * (b.z - az))
+        if (first_r3_gap < 0.0) and (pr >= 0.003)
+            first_r3_gap = ((abs b.x) - r_crank) - bush_outer_x
+        end
+    end
+    if (mid_cnt < 1) or (min_dxr < 0.10) or (max_dxr > 0.55)
+        ok = 0
+    end
+    if min_wall_gap < 0.0025
+        ok = 0
+    end
+    if (first_r3_gap < 0.0) or (first_r3_gap > 0.015)
+        ok = 0
+    end
+    -> ok
+end
+
+# 5. Crank axle fit, smooth two-arc bend, diagonal mid-span, and curved-surface bushing clearance
 test "crank arms emerge smoothly from drive axle and clear fork blades"
     given s is BikeSample
     d = sample_to_dims s
@@ -401,8 +753,11 @@ test "crank arms emerge smoothly from drive axle and clear fork blades"
     half_axle = axle.mesh.size.y * 0.5
     expect half_axle >= (abs p0.x)
     expect half_axle <= ((abs p0.x) + 0.015)
-    expect (size path_r) >= 6
-    expect (min_seg_dot path_r) >= 0.70
+
+    r_crank = 0.0065
+    bush_outer_x = d.fork_spread + d.fork_tube_r + 0.003
+    expect (check_crank_arm_side "left" d s.crank_angle r_crank bush_outer_x) is 1
+    expect (check_crank_arm_side "right" d s.crank_angle r_crank bush_outer_x) is 1
     expect (max_min_cap_inner_x d s.crank_angle) >= (d.fork_spread + d.fork_tube_r + 0.005)
 end
 
@@ -423,31 +778,95 @@ test "fork crown zone has no chrome collars and blades drop straight below shoul
     expect (min_seg_dot_below_y br tire_top) >= 0.96
 end
 
-# 7. Handlebar V-/trapezoid silhouette, smooth circumradius, no forward belly & straight grip ends
+# Helper: minimum discrete circumradius on points with y >= min_y.
+to min_circum_r_above_y pts min_y returns number
+    n = size pts
+    best = 99.0
+    if n < 3
+        -> best
+    end
+    loop over range 1 (n - 2)
+        a = get pts it
+        b = get pts (it + 1)
+        c = get pts (it + 2)
+        if b.y >= min_y
+            ux = b.x - a.x
+            uy = b.y - a.y
+            uz = b.z - a.z
+            vx = c.x - b.x
+            vy = c.y - b.y
+            vz = c.z - b.z
+            wx = c.x - a.x
+            wy = c.y - a.y
+            wz = c.z - a.z
+            lu = vlen ux uy uz
+            lv = vlen vx vy vz
+            lw = vlen wx wy wz
+            cx = uy * vz - uz * vy
+            cy = uz * vx - ux * vz
+            cz = ux * vy - uy * vx
+            area2 = vlen cx cy cz
+            if (lu >= 0.002) and (lv >= 0.002) and (area2 >= 0.0000001)
+                cr = (lu * lv * lw) / (2.0 * area2)
+                if cr < best
+                    best = cr
+                end
+            end
+        end
+    end
+    -> best
+end
+
+# 7. Handlebar cruiser V-/trapezoid silhouette, large upper bend radius, no forward belly & swept outward grip ends
 test "handlebar sweeps smoothly into straight grip ends with horizontal T-base and no forward belly"
     given s is BikeSample
     sp = sample_to_spec s
     d = sp.dims
     r_bar = d.fork_tube_r * 1.05
+    mats = named_mats
+    fh = fork_bar:build_fork_handlebar_with_crown sp mats.fork_mat mats.crown_mat mats.grip_mat mats.step_pad_mat mats.chrome_mat
+    gl = find_group fh.groups "grip_assembly_left"
+    gr = find_group fh.groups "grip_assembly_right"
+    cap_l = find_prop gl.props "grip_cap_left"
+    flange_l = find_prop gl.props "grip_flange_left"
+    cap_r = find_prop gr.props "grip_cap_right"
+    flange_r = find_prop gr.props "grip_flange_right"
+
+    dlx = cap_l.position.x - flange_l.position.x
+    dly = cap_l.position.y - flange_l.position.y
+    dlz = cap_l.position.z - flange_l.position.z
+    gll = vlen dlx dly dlz
+    gdl_x = dlx / gll
+    gdl_y = dly / gll
+    gdl_z = dlz / gll
+
+    drx = cap_r.position.x - flange_r.position.x
+    dry = cap_r.position.y - flange_r.position.y
+    drz = cap_r.position.z - flange_r.position.z
+    grl = vlen drx dry drz
+    gdr_x = drx / grl
+    gdr_y = dry / grl
+    gdr_z = drz / grl
+
     hp = fork_bar:handlebar_path d
+    u_base = find_u_base hp
+    bar_rise = d.bar_top_y - u_base.y
     expect (min_seg_dot hp) >= 0.80
     expect (min_circum_r hp) >= (2.8 * r_bar)
+    expect (min_circum_r_above_y hp (u_base.y + 0.60 * bar_rise)) >= (4.5 * r_bar)
+
     n = size hp
+    # First segment runs from rear-left grip tip forward to bend; a0 - a1 points along grip_dir_left.
     a0 = get hp 1
     a1 = get hp 2
-    la = vlen (a1.x - a0.x) (a1.y - a0.y) (a1.z - a0.z)
-    expect ((abs (a1.z - a0.z)) / la) >= 0.92
-    expect ((abs (a1.y - a0.y)) / la) <= 0.25
-    expect ((abs (a1.x - a0.x)) / la) <= 0.25
+    la = vlen (a0.x - a1.x) (a0.y - a1.y) (a0.z - a1.z)
+    expect (((a0.x - a1.x) * gdl_x + (a0.y - a1.y) * gdl_y + (a0.z - a1.z) * gdl_z) / la) >= 0.995
+    # Last segment runs from right bend back to rear-right grip tip; b1 - b0 points along grip_dir_right.
     b0 = get hp (n - 1)
     b1 = get hp n
     lb = vlen (b1.x - b0.x) (b1.y - b0.y) (b1.z - b0.z)
-    expect ((abs (b1.z - b0.z)) / lb) >= 0.92
-    expect ((abs (b1.y - b0.y)) / lb) <= 0.25
-    expect ((abs (b1.x - b0.x)) / lb) <= 0.25
+    expect (((b1.x - b0.x) * gdr_x + (b1.y - b0.y) * gdr_y + (b1.z - b0.z) * gdr_z) / lb) >= 0.995
 
-    u_base = find_u_base hp
-    bar_rise = d.bar_top_y - u_base.y
     half_w = 0.0
     loop over hp
         if (abs it.x) > half_w
@@ -455,7 +874,31 @@ test "handlebar sweeps smoothly into straight grip ends with horizontal T-base a
         end
     end
 
-    # Apex-only horizontal check (|mid.x| <= 0.015).
+    # Mid-arm segment at ~0.50 * bar_rise turns smoothly toward grip_dir (dot >= 0.25, no sharp elbow).
+    y_mid_arm = u_base.y + 0.50 * bar_rise
+    mid_arm_dot = -2.0
+    loop over range 1 (n - 1)
+        pa = get hp it
+        pb = get hp (it + 1)
+        if ((pa.x <= 0.0) and (pb.x <= 0.0)) and (mid_arm_dot < -1.5)
+            lo_p = pa
+            hi_p = pb
+            if pa.y > pb.y
+                lo_p = pb
+                hi_p = pa
+            end
+            if (lo_p.y <= y_mid_arm) and (hi_p.y >= y_mid_arm)
+                slm = vlen (hi_p.x - lo_p.x) (hi_p.y - lo_p.y) (hi_p.z - lo_p.z)
+                if slm > 0.0001
+                    mid_arm_dot = ((hi_p.x - lo_p.x) * gdl_x + (hi_p.y - lo_p.y) * gdl_y + (hi_p.z - lo_p.z) * gdl_z) / slm
+                end
+            end
+        end
+    end
+    expect mid_arm_dot >= 0.25
+
+    # Short straight horizontal center section for handlebar_clamp (|mid.x| <= 0.012).
+    min_dx_rat = 1.0
     max_dy_rat = 0.0
     max_dz_rat = 0.0
     apex_cnt = 0
@@ -463,11 +906,15 @@ test "handlebar sweeps smoothly into straight grip ends with horizontal T-base a
         pa = get hp it
         pb = get hp (it + 1)
         mid_x = (pa.x + pb.x) * 0.5
-        if (abs mid_x) <= 0.015
+        if (abs mid_x) <= 0.012
             sl = vlen (pb.x - pa.x) (pb.y - pa.y) (pb.z - pa.z)
             if sl > 0.0001
+                dxr = (abs (pb.x - pa.x)) / sl
                 dyr = (abs (pb.y - pa.y)) / sl
                 dzr = (abs (pb.z - pa.z)) / sl
+                if dxr < min_dx_rat
+                    min_dx_rat = dxr
+                end
                 if dyr > max_dy_rat
                     max_dy_rat = dyr
                 end
@@ -479,8 +926,9 @@ test "handlebar sweeps smoothly into straight grip ends with horizontal T-base a
         end
     end
     expect apex_cnt >= 1
-    expect max_dy_rat <= 0.20
-    expect max_dz_rat <= 0.15
+    expect min_dx_rat >= 0.97
+    expect max_dy_rat <= 0.10
+    expect max_dz_rat <= 0.10
 
     # Narrow cradle base (no wide "football goal" crossbar at bottom).
     max_base_x = 0.0
@@ -674,6 +1122,35 @@ test "seat post terminates cleanly inside coaxial saddle_socket under horizontal
     # Bottom of seat_stub stays inside the backbone tube (never protrudes past underside).
     arch_at_bot = frame:backbone_y_at d bot_z
     expect bot_y >= (arch_at_bot - d.frame_tube_r)
+
+    # Frame-painted finish on both saddle mount parts (no bare zinc/chrome metal).
+    expect flange.material.name is "frame"
+    expect socket.material.name is "frame"
+    expect flange.material.roughness >= 0.40
+    expect flange.material.metalness <= 0.30
+    expect socket.material.roughness >= 0.40
+    expect socket.material.metalness <= 0.30
+
+    # Flange is 25% thinner (0.75 * 0.008) with top face kept flush against saddle underside (d.saddle_y - 0.022).
+    old_flange_h = 0.008
+    old_socket_h = 0.022
+    expect (abs (flange.mesh.size.y - old_flange_h * 0.75)) <= 0.0005
+    expect (abs ((flange.position.y + 0.5 * flange.mesh.size.y) - (d.saddle_y - 0.022))) <= 0.0005
+
+    # Socket extends ~1 cm downward (capped safely to leave >= 5 mm seat_stub neck above weld_seat_arch).
+    weld_seat = find_prop fr.props "weld_seat_arch"
+    weld_top_y = weld_seat.position.y + weld_seat.mesh.size.y * sock_dy
+    weld_top_z = weld_seat.position.z + weld_seat.mesh.size.y * sock_dz
+    sock_bot_y = socket.position.y - sock_half * sock_dy
+    sock_bot_z = socket.position.z - sock_half * sock_dz
+    neck_gap = (sock_bot_y - weld_top_y) * sock_dy + (sock_bot_z - weld_top_z) * sock_dz
+    expect socket.mesh.size.y >= old_socket_h
+    expect socket.mesh.size.y <= (old_socket_h + 0.011)
+    # Full +1 cm extension when there is enough neck room; always keeps >= 0.005 m stub visible if room allows.
+    old_bot_proj = ((d.saddle_y - 0.028 - old_socket_h * 0.5 * sock_dy) - weld_top_y) * sock_dy + ((d.saddle_z - old_socket_h * 0.5 * sock_dz) - weld_top_z) * sock_dz
+    want_extra = max 0.0 (min 0.010 (old_bot_proj - 0.005))
+    expect (abs (socket.mesh.size.y - (old_socket_h + want_extra))) <= 0.001
+    expect (neck_gap >= 0.0049) or (socket.mesh.size.y <= (old_socket_h + 0.0005))
 end
 
 # 9. Full 360-degree pedal spin clearance around spindle against crank arm, fork, and ground
@@ -728,7 +1205,27 @@ test "pedals spin freely 360 degrees around spindle without hitting crank arm, f
     expect (tip_low.y - sweep_low) >= 0.005
 end
 
-# 10. Fork crown weld collars concentric with fork blade tops and fully seated on flat crown faces
+# Extract (cap_x, r_end) from a stadium 2D outline profile in XY.
+to stadium_dims profile returns screen.Point2D
+    max_x = 0.0
+    max_y = 0.0
+    loop over profile
+        if (abs it.x) > max_x
+            max_x = abs it.x
+        end
+        if (abs it.y) > max_y
+            max_y = abs it.y
+        end
+    end
+    -> dom:p2 (max 0.0 (max_x - max_y)) max_y
+end
+
+to stadium_seg_dist lx ly cap_x returns number
+    dx = max 0.0 ((abs lx) - cap_x)
+    -> math:sqrt (dx * dx + ly * ly)
+end
+
+# 10. Flat stadium-extruded fork crown with concentric weld collars & full support
 test "fork crown weld collars sit concentrically on blades and inside flat crown underside"
     given s is BikeSample
     sp = sample_to_spec s
@@ -741,40 +1238,44 @@ test "fork crown weld collars sit concentrically on blades and inside flat crown
     top_l = first (fork_bar:fork_blade_path d "left")
     top_r = first (fork_bar:fork_blade_path d "right")
 
-    # Concentricity with blade tops & underside fit measured in fork_crown's local tilted frame.
+    # Stadium extrude along local Z (flat proportion, no bevel Lego block).
+    expect crown.mesh.kind is "extrude"
+    crown_h = crown.mesh.size.z
+    expect crown_h >= 0.009
+    expect crown_h <= (max 0.012 (1.7 * d.fork_tube_r))
+    sdim = stadium_dims crown.mesh.profile
+    cap_x = sdim.x
+    r_end = sdim.y
+
+    # Concentricity with blade tops & underside fit measured in fork_crown's local Z-extruded frame.
     crx = crown.rotation.x
     top_l_loc = to_crown_local top_l crown.position crx
     top_r_loc = to_crown_local top_r crown.position crx
     wl_loc = to_crown_local wl.position crown.position crx
     wr_loc = to_crown_local wr.position crown.position crx
     expect (abs (wl_loc.x - top_l_loc.x)) <= 0.001
-    expect (abs (wl_loc.z - top_l_loc.z)) <= 0.001
+    expect (abs (wl_loc.y - top_l_loc.y)) <= 0.001
     expect (abs (wr_loc.x - top_r_loc.x)) <= 0.001
-    expect (abs (wr_loc.z - top_r_loc.z)) <= 0.001
+    expect (abs (wr_loc.y - top_r_loc.y)) <= 0.001
 
-    crown_half_h = crown.mesh.size.y * 0.5
+    crown_half_h = crown_h * 0.5
     minor_r = wl.mesh.size.y
     major_r = wl.mesh.size.x
     ring_out_r = major_r + minor_r
-    expect wl_loc.y >= (0.0 - crown_half_h - minor_r)
-    expect wl_loc.y <= (0.0 - crown_half_h + minor_r)
-    expect wr_loc.y >= (0.0 - crown_half_h - minor_r)
-    expect wr_loc.y <= (0.0 - crown_half_h + minor_r)
-    expect top_l_loc.y >= (0.0 - crown_half_h - 0.001)
-    expect top_r_loc.y >= (0.0 - crown_half_h - 0.001)
+    expect wl_loc.z >= (0.0 - crown_half_h - minor_r)
+    expect wl_loc.z <= (0.0 - crown_half_h + minor_r)
+    expect wr_loc.z >= (0.0 - crown_half_h - minor_r)
+    expect wr_loc.z <= (0.0 - crown_half_h + minor_r)
+    expect top_l_loc.z >= (0.0 - crown_half_h - 0.001)
+    expect top_r_loc.z >= (0.0 - crown_half_h - 0.001)
 
-    # Full flat underside support inside the chamfered bevel margin.
-    bevel_r = crown.mesh.radius
-    flat_half_w = crown.mesh.size.x * 0.5 - bevel_r
-    flat_half_d = crown.mesh.size.z * 0.5 - bevel_r
-    expect ((abs top_l_loc.x) + ring_out_r) <= (flat_half_w + 0.0005)
-    expect ((abs top_r_loc.x) + ring_out_r) <= (flat_half_w + 0.0005)
-    expect ((abs top_l_loc.z) + ring_out_r) <= (flat_half_d + 0.0005)
-    expect ((abs top_r_loc.z) + ring_out_r) <= (flat_half_d + 0.0005)
+    # Full flat underside support inside the stadium outline.
+    expect ((stadium_seg_dist wl_loc.x wl_loc.y cap_x) + ring_out_r) <= (r_end + 0.0005)
+    expect ((stadium_seg_dist wr_loc.x wr_loc.y cap_x) + ring_out_r) <= (r_end + 0.0005)
 
-    # Flat top face of fork_crown fully supports headset_bottom without brass poking past the bevel.
+    # Flat top face of fork_crown fully supports headset_bottom without brass overhanging.
     hs_bot_r = 1.42 * d.frame_tube_r
-    expect hs_bot_r <= (flat_half_d + 0.001)
+    expect hs_bot_r <= (r_end + 0.0005)
 end
 
 # --- Scenario 11 helpers: cross-assembly steering axis & local fork_crown frame ---
@@ -820,8 +1321,8 @@ test "entire steering stack shares one tilted axis and joins planar crown faces 
     oy = ht.position.y
     oz = ht.position.z
 
-    # Aggregated coaxiality over all 8 steering-stack parts.
-    stack = sequence ht, hs_top, hs_lock, hs_bot, stem, crown, wl, wr
+    # Aggregated coaxiality over all 8 steering-stack parts (crown uses local Z normal from extrude).
+    stack = sequence ht, hs_top, hs_lock, hs_bot, stem, wl, wr
     min_dot = 1.0
     max_perp = 0.0
     loop over stack
@@ -833,6 +1334,14 @@ test "entire steering stack shares one tilted axis and joins planar crown faces 
         if pd > max_perp
             max_perp = pd
         end
+    end
+    crown_z_dot = abs ((0.0 - (math:sin crown.rotation.x)) * ay + (math:cos crown.rotation.x) * az)
+    if crown_z_dot < min_dot
+        min_dot = crown_z_dot
+    end
+    crown_pd = perp_yz 0.0 (crown.position.y - oy) (crown.position.z - oz) ay az
+    if crown_pd > max_perp
+        max_perp = crown_pd
     end
     expect min_dot >= 0.999
     expect max_perp <= 0.002
@@ -848,17 +1357,16 @@ test "entire steering stack shares one tilted axis and joins planar crown faces 
     end
     expect max_abs_x <= 0.001
 
-    # Planar contacts in fork_crown's local tilted coordinate frame.
+    # Planar contacts in fork_crown's local Z-extruded tilted coordinate frame.
     crx = crown.rotation.x
-    crown_h = crown.mesh.size.y
-    bevel_r = crown.mesh.radius
-    flat_half_w = crown.mesh.size.x * 0.5 - bevel_r
-    flat_half_d = crown.mesh.size.z * 0.5 - bevel_r
+    crown_h = crown.mesh.size.z
+    sdim = stadium_dims crown.mesh.profile
+    cap_x = sdim.x
+    r_end = sdim.y
     hs_bot_local = to_crown_local hs_bot.position crown.position crx
     hs_bot_half = hs_bot.mesh.size.y * 0.5
-    expect (hs_bot_local.y - hs_bot_half) <= (crown_h * 0.5 + 0.001)
-    expect (hs_bot_local.y - hs_bot_half) >= (crown_h * 0.5 - 0.006)
-    expect hs_bot.mesh.size.x <= (flat_half_d + 0.001)
+    expect (abs ((hs_bot_local.z - hs_bot_half) - (crown_h * 0.5))) <= 0.002
+    expect hs_bot.mesh.size.x <= (r_end + 0.0005)
 
     bl = fork_bar:fork_blade_path d "left"
     br = fork_bar:fork_blade_path d "right"
@@ -875,23 +1383,21 @@ test "entire steering stack shares one tilted axis and joins planar crown faces 
     ring_out_r = wl.mesh.size.x + minor_r
 
     expect (abs (wl_loc.x - top_l_loc.x)) <= 0.001
-    expect (abs (wl_loc.z - top_l_loc.z)) <= 0.001
+    expect (abs (wl_loc.y - top_l_loc.y)) <= 0.001
     expect (abs (wr_loc.x - top_r_loc.x)) <= 0.001
-    expect (abs (wr_loc.z - top_r_loc.z)) <= 0.001
-    expect wl_loc.y >= (0.0 - crown_h * 0.5 - minor_r)
-    expect wl_loc.y <= (0.0 - crown_h * 0.5 + minor_r)
-    expect wr_loc.y >= (0.0 - crown_h * 0.5 - minor_r)
-    expect wr_loc.y <= (0.0 - crown_h * 0.5 + minor_r)
-    expect ((abs wl_loc.x) + ring_out_r) <= (flat_half_w + 0.0005)
-    expect ((abs wr_loc.x) + ring_out_r) <= (flat_half_w + 0.0005)
-    expect ((abs wl_loc.z) + ring_out_r) <= (flat_half_d + 0.0005)
-    expect ((abs wr_loc.z) + ring_out_r) <= (flat_half_d + 0.0005)
+    expect (abs (wr_loc.y - top_r_loc.y)) <= 0.001
+    expect wl_loc.z >= (0.0 - crown_h * 0.5 - minor_r)
+    expect wl_loc.z <= (0.0 - crown_h * 0.5 + minor_r)
+    expect wr_loc.z >= (0.0 - crown_h * 0.5 - minor_r)
+    expect wr_loc.z <= (0.0 - crown_h * 0.5 + minor_r)
+    expect ((stadium_seg_dist wl_loc.x wl_loc.y cap_x) + ring_out_r) <= (r_end + 0.0005)
+    expect ((stadium_seg_dist wr_loc.x wr_loc.y cap_x) + ring_out_r) <= (r_end + 0.0005)
 
     # Upper fork blade entry segment runs perpendicular to tilted crown underside (|dot| >= 0.96).
-    expect top_l_loc.y >= (0.0 - crown_h * 0.5 - 0.002)
-    expect top_l_loc.y <= (crown_h * 0.5)
-    expect top_r_loc.y >= (0.0 - crown_h * 0.5 - 0.002)
-    expect top_r_loc.y <= (crown_h * 0.5)
+    expect top_l_loc.z >= (0.0 - crown_h * 0.5 - 0.002)
+    expect top_l_loc.z <= (crown_h * 0.5)
+    expect top_r_loc.z >= (0.0 - crown_h * 0.5 - 0.002)
+    expect top_r_loc.z <= (crown_h * 0.5)
     ll = vlen (p1_l.x - top_l.x) (p1_l.y - top_l.y) (p1_l.z - top_l.z)
     lr = vlen (p1_r.x - top_r.x) (p1_r.y - top_r.y) (p1_r.z - top_r.z)
     dir0_l = abs (((p1_l.y - top_l.y) * ay + (p1_l.z - top_l.z) * az) / ll)
@@ -928,8 +1434,31 @@ to rodrigues_z p pivot ay az ang returns number
     -> pivot.z + rz
 end
 
-# 12. Higher strictly-rising gooseneck stem with straight quill shaft above locknut & flush weld_bar_tee
-test "gooseneck stem rises strictly monotonically from straight shaft to horizontal T-bar joint"
+to has_prop_named props target returns number
+    found = 0
+    loop over props
+        if it.name is target
+            found = 1
+        end
+    end
+    -> found
+end
+
+to rot_yxz_axis_y rx ry rz returns screen.Point3D
+    crx = math:cos rx
+    srx = math:sin rx
+    cry = math:cos ry
+    sry = math:sin ry
+    crz = math:cos rz
+    srz = math:sin rz
+    ax = (0.0 - cry) * srz + sry * srx * crz
+    ay = crx * crz
+    az = sry * srz + cry * srx * crz
+    -> dom:p3 ax ay az
+end
+
+# 12. Higher strictly-rising gooseneck stem with straight quill shaft & white painted lathe T-sleeve
+test "gooseneck stem rises strictly monotonically from straight shaft to painted lathe T-sleeve"
     given s is BikeSample
     sp = sample_to_spec s
     d = sp.dims
@@ -939,7 +1468,8 @@ test "gooseneck stem rises strictly monotonically from straight shaft to horizon
     fh = find_group g.groups "fork_handlebar_assembly"
     locknut = find_prop fr.props "headset_locknut"
     gn_prop = find_prop fh.props "handlebar_gooseneck"
-    tee = find_prop fh.props "weld_bar_tee"
+    clamp = find_prop fh.props "handlebar_clamp"
+    stem_collar = find_prop fh.props "handlebar_stem_collar"
     gn = fork_bar:gooseneck_path d
     hp = fork_bar:handlebar_path d
     u_base = find_u_base hp
@@ -1000,25 +1530,151 @@ test "gooseneck stem rises strictly monotonically from straight shaft to horizon
     expect rise_above_nut >= (0.20 * headroom)
     expect rise_above_nut <= (0.45 * headroom)
 
-    # Final gooseneck segment rises steeply from below into u_base (no flat butt-joint).
-    expect (vlen (p_end.x - u_base.x) (p_end.y - u_base.y) (p_end.z - u_base.z)) <= 0.003
+    # Gooseneck terminates cleanly in/at the T-sleeve (no gap) from below.
+    expect (vlen (p_end.x - u_base.x) (p_end.y - u_base.y) (p_end.z - u_base.z)) <= 0.022
     gn_prev = get gn (gn_n - 1)
     gn_len = vlen (p_end.x - gn_prev.x) (p_end.y - gn_prev.y) (p_end.z - gn_prev.z)
+    gn_dx = (p_end.x - gn_prev.x) / gn_len
     gn_dy = (p_end.y - gn_prev.y) / gn_len
     gn_dz = (p_end.z - gn_prev.z) / gn_len
     expect gn_dy >= 0.45
 
-    # weld_bar_tee sits flush around the stem neck just below u_base (no protruding half-ring).
-    expect tee.name is "weld_bar_tee"
-    expect (abs (axis_y_dot_tangent tee.rotation.x gn_dy gn_dz)) >= 0.96
-    tee_back = (u_base.y - tee.position.y) * gn_dy + (u_base.z - tee.position.z) * gn_dz
-    expect tee_back >= (0.55 * r_bar)
-    expect tee_back <= (1.15 * r_bar)
-    expect tee.mesh.size.x <= (1.15 * r_bar)
-    expect tee.mesh.size.y <= 0.0038
+    # No duck-bill clamp ears or bolt/hex hardware remain.
+    expect (has_prop_named fh.props "handlebar_clamp_bolt") is 0
+    expect (has_prop_named fh.props "handlebar_clamp_bolt_head") is 0
+    expect (has_prop_named fh.props "handlebar_clamp_nut") is 0
+
+    # Slim rotationally symmetric lathe T-sleeve centered on u_base along world X.
+    expect clamp.name is "handlebar_clamp"
+    expect clamp.mesh.kind is "lathe"
+    clamp_axis = rot_yxz_axis_y clamp.rotation.x clamp.rotation.y clamp.rotation.z
+    expect (abs clamp_axis.x) >= 0.999
+    expect (vlen (clamp.position.x - u_base.x) (clamp.position.y - u_base.y) (clamp.position.z - u_base.z)) <= 0.004
+
+    prof = clamp.mesh.profile
+    expect (size prof) >= 4
+    min_py = (first prof).y
+    max_py = (first prof).y
+    r_max = 0.0
+    loop over prof
+        if it.y < min_py
+            min_py = it.y
+        end
+        if it.y > max_py
+            max_py = it.y
+        end
+        if it.x > r_max
+            r_max = it.x
+        end
+    end
+    clamp_w = max_py - min_py
+    expect clamp_w >= (2.0 * r_bar)
+    expect clamp_w <= (3.0 * r_bar)
+    expect r_max >= (r_bar + 0.0018)
+    expect r_max <= (r_bar + 0.0038)
+    expect (first prof).x < (r_max - 0.001)
+    expect (last prof).x < (r_max - 0.001)
+
+    # Flush coaxial stem collar tucked cleanly against/into the back of handlebar_clamp.
+    expect stem_collar.name is "handlebar_stem_collar"
+    col_axis = rot_yxz_axis_y stem_collar.rotation.x stem_collar.rotation.y stem_collar.rotation.z
+    expect (abs (col_axis.x * gn_dx + col_axis.y * gn_dy + col_axis.z * gn_dz)) >= 0.999
+    col_pull = (u_base.x - stem_collar.position.x) * gn_dx + (u_base.y - stem_collar.position.y) * gn_dy + (u_base.z - stem_collar.position.z) * gn_dz
+    col_half = stem_collar.mesh.size.y * 0.5
+    col_top_to_center = col_pull - col_half
+    expect col_top_to_center <= (r_max - 0.0005)
+    expect col_top_to_center >= 0.0
+    expect stem_collar.mesh.size.x <= (r_max - 0.0002)
+
+    # Non-chrome painted matte finish on both T-sleeve and stem collar.
+    expect (not (clamp.material.name is "chrome"))
+    expect (not (stem_collar.material.name is "chrome"))
+    expect clamp.material.metalness <= 0.25
+    expect clamp.material.roughness >= 0.45
+    expect stem_collar.material.metalness <= 0.25
+    expect stem_collar.material.roughness >= 0.45
 end
 
-# 13. Ergonomics: neutral steering lever, cockpit reach & +/-45-deg steer clearance
+# Helper: unit direction of grip from flange to cap, plus R_y*R_x local +Y axis check.
+to rot_yx_axis_y rx ry returns screen.Point3D
+    srx = math:sin rx
+    -> dom:p3 (srx * (math:sin ry)) (math:cos rx) (srx * (math:cos ry))
+end
+
+# 15. Cruiser outward-yaw (24..36 deg) & ergonomic rearward-downward tilt coupled to steering rake
+test "grips sweep outward with cruiser yaw and rearward-downward tilt"
+    given s is BikeSample
+    sp = sample_to_spec s
+    d = sp.dims
+    g = trike:build_tricycle "t" sp (named_mats)
+    fh = find_group g.groups "fork_handlebar_assembly"
+    gl = find_group fh.groups "grip_assembly_left"
+    gr = find_group fh.groups "grip_assembly_right"
+    grip_l = find_prop gl.props "grip_left"
+    cap_l = find_prop gl.props "grip_cap_left"
+    flange_l = find_prop gl.props "grip_flange_left"
+    grip_r = find_prop gr.props "grip_right"
+    cap_r = find_prop gr.props "grip_cap_right"
+    flange_r = find_prop gr.props "grip_flange_right"
+
+    target_tilt = min d.head_rake_rad 0.18
+
+    dlx = cap_l.position.x - flange_l.position.x
+    dly = cap_l.position.y - flange_l.position.y
+    dlz = cap_l.position.z - flange_l.position.z
+    ll = vlen dlx dly dlz
+    gdl_x = dlx / ll
+    gdl_y = dly / ll
+    gdl_z = dlz / ll
+
+    drx = cap_r.position.x - flange_r.position.x
+    dry = cap_r.position.y - flange_r.position.y
+    drz = cap_r.position.z - flange_r.position.z
+    lr = vlen drx dry drz
+    gdr_x = drx / lr
+    gdr_y = dry / lr
+    gdr_z = drz / lr
+
+    # Outward yaw relative to -Z (left dx < 0, right dx > 0), range [24..36 deg] = [0.42..0.63 rad].
+    yaw_l = math:atan2 (0.0 - gdl_x) (0.0 - gdl_z)
+    yaw_r = math:atan2 gdr_x (0.0 - gdr_z)
+    expect yaw_l >= 0.42
+    expect yaw_l <= 0.63
+    expect yaw_r >= 0.42
+    expect yaw_r <= 0.63
+    expect (abs (yaw_l - yaw_r)) <= 0.02
+
+    # Tilt computed via asin(clamp(-gy, -1, 1)) using atan2(v, sqrt(1-v^2)).
+    vl = math:clamp (0.0 - gdl_y) -1.0 1.0
+    vr = math:clamp (0.0 - gdr_y) -1.0 1.0
+    tilt_l = math:atan2 vl (math:sqrt (max 0.0 (1.0 - vl * vl)))
+    tilt_r = math:atan2 vr (math:sqrt (max 0.0 (1.0 - vr * vr)))
+    expect tilt_l >= (target_tilt - 0.05)
+    expect tilt_l <= (target_tilt + 0.05)
+    expect (abs (tilt_l - tilt_r)) <= 0.02
+
+    # Grip sleeve and flange axes align cleanly with the rotated grip ray.
+    al = rot_yx_axis_y grip_l.rotation.x grip_l.rotation.y
+    fl = rot_yx_axis_y flange_l.rotation.x flange_l.rotation.y
+    ar = rot_yx_axis_y grip_r.rotation.x grip_r.rotation.y
+    fr_ax = rot_yx_axis_y flange_r.rotation.x flange_r.rotation.y
+    expect (abs (al.x * gdl_x + al.y * gdl_y + al.z * gdl_z)) >= 0.995
+    expect (abs (fl.x * gdl_x + fl.y * gdl_y + fl.z * gdl_z)) >= 0.995
+    expect (abs (ar.x * gdr_x + ar.y * gdr_y + ar.z * gdr_z)) >= 0.995
+    expect (abs (fr_ax.x * gdr_x + fr_ax.y * gdr_y + fr_ax.z * gdr_z)) >= 0.995
+
+    # On classic/pastel rakes (<= 0.18 rad), grips remain orthogonal to steer_axis.
+    steer_rx = 0.0 - d.head_rake_rad
+    ay = math:cos steer_rx
+    az = math:sin steer_rx
+    perp_err = 0.0
+    if d.head_rake_rad <= 0.18
+        perp_err = max (abs (gdl_y * ay + gdl_z * az)) (abs (gdr_y * ay + gdr_z * az))
+    end
+    expect perp_err <= 0.06
+end
+
+# 13. Ergonomics: neutral steering lever, cockpit reach & +/-45-deg steer clearance on rotated grip tips
 test "grips track handlebar ends with neutral steering lever, cockpit reach, and 45-deg steer clearance"
     given s is BikeSample
     sp = sample_to_spec s
@@ -1045,11 +1701,21 @@ test "grips track handlebar ends with neutral steering lever, cockpit reach, and
     # Neutral steering lever (no wheelbarrow tiller effect).
     expect (abs (grip_l.position.z - (dom:head_axis_z d grip_l.position.y))) <= (0.35 * d.front_radius)
 
-    # Cockpit reach (grip rear edge to saddle center).
-    rear_l = dom:p3 cap_l.position.x cap_l.position.y (cap_l.position.z - cap_l.mesh.size.x * 0.5)
-    rear_r = dom:p3 cap_r.position.x cap_r.position.y (cap_r.position.z - cap_r.mesh.size.x * 0.5)
+    # True grip cap tip along rotated grip direction.
+    dlx = cap_l.position.x - flange_l.position.x
+    dly = cap_l.position.y - flange_l.position.y
+    dlz = cap_l.position.z - flange_l.position.z
+    ll = vlen dlx dly dlz
+    drx = cap_r.position.x - flange_r.position.x
+    dry = cap_r.position.y - flange_r.position.y
+    drz = cap_r.position.z - flange_r.position.z
+    lr = vlen drx dry drz
+    cap_r_l = cap_l.mesh.size.x
+    cap_r_r = cap_r.mesh.size.x
+    rear_l = dom:p3 (cap_l.position.x + cap_r_l * dlx / ll) (cap_l.position.y + cap_r_l * dly / ll) (cap_l.position.z + cap_r_l * dlz / ll)
+    rear_r = dom:p3 (cap_r.position.x + cap_r_r * drx / lr) (cap_r.position.y + cap_r_r * dry / lr) (cap_r.position.z + cap_r_r * drz / lr)
     cockpit_span = d.head_z - d.saddle_z
-    expect (rear_l.z - d.saddle_z) >= (0.50 * cockpit_span)
+    expect ((min rear_l.z rear_r.z) - d.saddle_z) >= (0.45 * cockpit_span)
 
     # +/-45 degree steering sweep around steer_axis keeps grips clear of saddle.
     steer_rx = 0.0 - d.head_rake_rad
@@ -1126,4 +1792,323 @@ test "weld_head_spine forms exact 3D saddle curve flush on head_tube wall around
     expect max_head_err <= 0.0018
     expect min_spine_r >= (0.92 * r_spine)
     expect max_spine_r <= (1.15 * r_spine)
+end
+
+# --- Scenario 16 helpers: lower fork end caps & through-axle bushings ---
+
+to prop_max_radius p returns number
+    if p.mesh.kind is "lathe"
+        rm = 0.0
+        loop over p.mesh.profile
+            if it.x > rm
+                rm = it.x
+            end
+        end
+        -> rm as number
+    end
+    -> p.mesh.size.x as number
+end
+
+# Distance from point (py, pz) to infinite 2D line through a->b in YZ plane.
+to point_line_dist_yz py pz a b returns number
+    dy = b.y - a.y
+    dz = b.z - a.z
+    ln = math:sqrt (dy * dy + dz * dz)
+    if ln <= 0.000001
+        -> 99.0
+    end
+    -> (abs ((py - a.y) * dz - (pz - a.z) * dy)) / ln
+end
+
+# Count oversized non-hub metal props near the lower fork ends (|x| ~ fork_spread +- 0.025, YZ dist <= 0.015).
+to count_oversized_fork_end_rings props fork_spread axle_y axle_z r_fork returns number
+    bad = 0
+    loop over props
+        dist_yz = math:sqrt ((it.position.y - axle_y) * (it.position.y - axle_y) + (it.position.z - axle_z) * (it.position.z - axle_z))
+        if ((abs ((abs it.position.x) - fork_spread)) <= 0.025) and (dist_yz <= 0.015) and ((it.material.name is "chrome") or (it.material.name is "zinc") or (it.material.name is "brass"))
+            if (prop_max_radius it) > (r_fork + 0.0005)
+                bad = bad + 1
+            end
+        end
+    end
+    -> bad
+end
+
+# 16. Extended lower fork blades with closed end caps & slim through-axle bushings (no thick notched ring)
+test "fork blades extend below front axle with closed end caps and slim centered through-bushings"
+    given s is BikeSample
+    sp = sample_to_spec s
+    d = sp.dims
+    r_fork = d.fork_tube_r
+    fz = dom:front_z d
+    g = trike:build_tricycle "t" sp (named_mats)
+    fh = find_group g.groups "fork_handlebar_assembly"
+    dr = find_group g.groups "drivetrain_assembly"
+    axle = find_prop dr.props "front_drive_axle"
+    r_axle = axle.mesh.size.x
+
+    # 1. No thick notched silver ring (fork_end_*) remains near lower fork ends.
+    expect (has_prop_named fh.props "fork_end_left") is 0
+    expect (has_prop_named fh.props "fork_end_right") is 0
+    expect (count_oversized_fork_end_rings fh.props d.fork_spread d.front_radius fz r_fork) is 0
+
+    # 2. Both through-bushings exist, align coaxially with X, and frame the fork blade cleanly.
+    expect (has_prop_named fh.props "fork_axle_bushing_left") is 1
+    expect (has_prop_named fh.props "fork_axle_bushing_right") is 1
+    bl_bush = find_prop fh.props "fork_axle_bushing_left"
+    br_bush = find_prop fh.props "fork_axle_bushing_right"
+    r_bush = bl_bush.mesh.size.x
+    bush_len = bl_bush.mesh.size.y
+
+    bl_axis = rot_yxz_axis_y bl_bush.rotation.x bl_bush.rotation.y bl_bush.rotation.z
+    br_axis = rot_yxz_axis_y br_bush.rotation.x br_bush.rotation.y br_bush.rotation.z
+    expect (abs bl_axis.x) >= 0.999
+    expect (abs br_axis.x) >= 0.999
+    expect (abs (bl_bush.position.y - d.front_radius)) <= 0.001
+    expect (abs (bl_bush.position.z - fz)) <= 0.001
+    expect (abs (br_bush.position.y - d.front_radius)) <= 0.001
+    expect (abs (br_bush.position.z - fz)) <= 0.001
+    expect (abs (bl_bush.position.x + d.fork_spread)) <= 0.0015
+    expect (abs (br_bush.position.x - d.fork_spread)) <= 0.0015
+
+    # Realistic wall thickness layering: bushing > axle, bushing <= 0.88 * fork_tube_r.
+    expect r_bush >= (r_axle + 0.0010)
+    expect r_bush <= (0.88 * r_fork)
+    expect bush_len >= (2.0 * r_fork + 0.004)
+    expect bush_len <= (2.0 * r_fork + 0.010)
+
+    # Clear of front hub on classic/pastel (larger fork spreads); bushings painted in fork_mat.
+    expect bl_bush.material.name is "fork"
+    expect br_bush.material.name is "fork"
+    expect ((d.fork_spread < 0.038) or ((d.fork_spread - 0.5 * bush_len) >= 0.028))
+
+    # front_drive_axle covers the gap seamlessly into the crank start point.
+    cp_r = cranks:crank_arm_path "right" d s.crank_angle
+    half_axle = axle.mesh.size.y * 0.5
+    p0_cr = first cp_r
+    expect half_axle >= (abs p0_cr.x)
+    expect half_axle <= ((abs p0_cr.x) + 0.015)
+
+    # 3. Fork blades extend credibly below axle center with exact axis crossing & ground clearance.
+    bl = fork_bar:fork_blade_path d "left"
+    br = fork_bar:fork_blade_path d "right"
+    n_b = size bl
+    pl_prev = get bl (n_b - 1)
+    pl_end = get bl n_b
+    pr_end = last br
+    expect (abs (pl_end.y - pr_end.y)) <= 0.0005
+    expect (d.front_radius - pl_end.y) >= (r_bush + 0.005)
+    expect (d.front_radius - pl_end.y) <= (r_bush + 0.015)
+    expect (point_line_dist_yz d.front_radius fz pl_prev pl_end) <= 0.0015
+    expect (pl_end.y - r_fork) >= (0.50 * d.front_radius)
+
+    # 4. Closed painted end caps sit concentrically on both blade bottoms.
+    expect (has_prop_named fh.props "fork_cap_left") is 1
+    expect (has_prop_named fh.props "fork_cap_right") is 1
+    cap_l = find_prop fh.props "fork_cap_left"
+    cap_r = find_prop fh.props "fork_cap_right"
+    expect (vlen (cap_l.position.x - pl_end.x) (cap_l.position.y - pl_end.y) (cap_l.position.z - pl_end.z)) <= 0.0015
+    expect (vlen (cap_r.position.x - pr_end.x) (cap_r.position.y - pr_end.y) (cap_r.position.z - pr_end.z)) <= 0.0015
+    expect (prop_max_radius cap_l) <= (r_fork + 0.0003)
+    expect (prop_max_radius cap_r) <= (r_fork + 0.0003)
+    expect cap_l.material.name is "fork"
+    expect cap_r.material.name is "fork"
+end
+
+# --- Scenario 17 helpers: classic rear disc hub brass washer & matte alu hex bolt head ---
+
+to rot_yxz_axis_z rx ry rz returns screen.Point3D
+    crx = math:cos rx
+    srx = math:sin rx
+    cry = math:cos ry
+    sry = math:sin ry
+    -> dom:p3 (sry * crx) (0.0 - srx) (cry * crx)
+end
+
+# Compute axial disc outer X at radial distance r on rear disc_cap_profile.
+to disc_outer_x_at d r returns number
+    major = dom:wheel_major_radius d "rear"
+    minor = dom:wheel_tire_minor d "rear"
+    rim_major = major - minor * 0.70
+    rim_minor = minor * 0.56
+    r_edge = rim_major + rim_minor * 0.10
+    half_w = minor * 0.80
+    -> half_w * (0.85 - 0.20 * (r / (r_edge * 0.82)))
+end
+
+to check_classic_rear_cap w_grp side d mats returns number
+    sg = dom:side_sign side
+    w_name = "rear_washer_{side}"
+    b_name = "rear_bolt_head_{side}"
+    if (has_prop_named w_grp.props w_name) is 0
+        -> 0
+    end
+    if (has_prop_named w_grp.props b_name) is 0
+        -> 0
+    end
+    if (has_prop_named w_grp.props "{w_grp.name}_nut") is 1
+        -> 0
+    end
+    washer = find_prop w_grp.props w_name
+    bolt = find_prop w_grp.props b_name
+    ok = 1
+    # 1. Thin chamfered brass lathe washer along X.
+    if not (washer.mesh.kind is "lathe")
+        ok = 0
+    end
+    wa = rot_yxz_axis_y washer.rotation.x washer.rotation.y washer.rotation.z
+    if (abs wa.x) < 0.999
+        ok = 0
+    end
+    if (abs washer.position.y) > 0.001
+        ok = 0
+    end
+    if (abs washer.position.z) > 0.001
+        ok = 0
+    end
+    if not (washer.material.name is mats.brass_mat.name)
+        ok = 0
+    end
+    prof = washer.mesh.profile
+    if (size prof) < 4
+        -> 0
+    end
+    min_y = (first prof).y
+    max_y = (first prof).y
+    r_w = 0.0
+    outer_face_r = 0.0
+    loop over prof
+        if it.y < min_y
+            min_y = it.y
+        end
+        if it.y > max_y
+            max_y = it.y
+        end
+        if it.x > r_w
+            r_w = it.x
+        end
+    end
+    loop over prof
+        if (abs (it.y - max_y)) <= 0.0001
+            if it.x > outer_face_r
+                outer_face_r = it.x
+            end
+        end
+    end
+    washer_t = max_y - min_y
+    if (washer_t < 0.0020) or (washer_t > 0.0040)
+        ok = 0
+    end
+    if outer_face_r >= (r_w - 0.0003)
+        ok = 0
+    end
+    # 2. Hexagonal matte alu bolt head (extrude, 6 points) along X.
+    if not (bolt.mesh.kind is "extrude")
+        ok = 0
+    end
+    if (size bolt.mesh.profile) is not 6
+        ok = 0
+    end
+    ba = rot_yxz_axis_z bolt.rotation.x bolt.rotation.y bolt.rotation.z
+    if (abs ba.x) < 0.999
+        ok = 0
+    end
+    if (abs bolt.position.y) > 0.001
+        ok = 0
+    end
+    if (abs bolt.position.z) > 0.001
+        ok = 0
+    end
+    r_hex = 0.0
+    loop over bolt.mesh.profile
+        pr = math:sqrt (it.x * it.x + it.y * it.y)
+        if pr > r_hex
+            r_hex = pr
+        end
+    end
+    bolt_h = bolt.mesh.size.z
+    if (r_w < (1.35 * r_hex)) or (r_w > (1.85 * r_hex))
+        ok = 0
+    end
+    if (bolt_h < (0.50 * r_hex)) or (bolt_h > (0.78 * r_hex))
+        ok = 0
+    end
+    if (bolt.material.name is mats.chrome_mat.name) or (bolt.material.name is mats.brass_mat.name)
+        ok = 0
+    end
+    if (bolt.material.roughness < 0.48) or (bolt.material.roughness > 0.72)
+        ok = 0
+    end
+    if (bolt.material.metalness < 0.35) or (bolt.material.metalness > 0.65)
+        ok = 0
+    end
+    # 3. Flush coaxial seating on disc outer face (washer back embeds slightly, bolt back embeds ~0.3 mm).
+    disc_x = disc_outer_x_at d r_w
+    w_back = (abs washer.position.x) + min_y
+    w_front = (abs washer.position.x) + max_y
+    b_back = (abs bolt.position.x) - bolt_h * 0.5
+    if (w_back > (disc_x + 0.0002)) or (w_back < (disc_x - 0.0015))
+        ok = 0
+    end
+    if (abs (b_back - w_front)) > 0.0008
+        ok = 0
+    end
+    if (sg * washer.position.x) <= 0.0
+        ok = 0
+    end
+    if (sg * bolt.position.x) <= 0.0
+        ok = 0
+    end
+    -> ok
+end
+
+to check_pastel_rear_hub_unchanged w_grp mats returns number
+    if (has_prop_named w_grp.props "{w_grp.name}_hub") is 0
+        -> 0
+    end
+    if (has_prop_named w_grp.props "rear_washer_left") is 1
+        -> 0
+    end
+    if (has_prop_named w_grp.props "rear_washer_right") is 1
+        -> 0
+    end
+    hub = find_prop w_grp.props "{w_grp.name}_hub"
+    if not (hub.material.name is mats.pedal_mat.name)
+        -> 0
+    end
+    -> 1
+end
+
+# 17. Classic rear disc hubs get thin brass chamfered washer + matte alu hex bolt head; pastel stays untouched
+test "classic rear wheels mount brass washer and matte alu hex bolt while pastel stays unchanged"
+    given s is BikeSample
+    sp = sample_to_spec s
+    d = sp.dims
+    mats = named_mats
+    g = trike:build_tricycle "t" sp mats
+    wl = find_group g.groups "rear_wheel_left"
+    wr = find_group g.groups "rear_wheel_right"
+    ok = 0
+    if sp.rear_style is "disc"
+        ok_l = check_classic_rear_cap wl "left" d mats
+        ok_r = check_classic_rear_cap wr "right" d mats
+        sym_ok = 0
+        if (ok_l is 1) and (ok_r is 1)
+            wal = find_prop wl.props "rear_washer_left"
+            war = find_prop wr.props "rear_washer_right"
+            bhl = find_prop wl.props "rear_bolt_head_left"
+            bhr = find_prop wr.props "rear_bolt_head_right"
+            if ((abs (wal.position.x + war.position.x)) <= 0.001) and ((abs (bhl.position.x + bhr.position.x)) <= 0.001)
+                sym_ok = 1
+            end
+        end
+        ok = sym_ok
+    else
+        ok_pl = check_pastel_rear_hub_unchanged wl mats
+        ok_pr = check_pastel_rear_hub_unchanged wr mats
+        if (ok_pl is 1) and (ok_pr is 1)
+            ok = 1
+        end
+    end
+    expect ok is 1
 end
