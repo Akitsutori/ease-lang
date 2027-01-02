@@ -11,7 +11,7 @@ func toDesktopRGBA(c rgba) desktop.RGBA {
 }
 
 func readHostProp3D(buf []byte, off *int, readStr func(ptr, length uint32) string) (desktop.Prop3D, bool) {
-	if *off+168 > len(buf) {
+	if *off+196 > len(buf) {
 		return desktop.Prop3D{}, false
 	}
 	base := *off
@@ -25,21 +25,28 @@ func readHostProp3D(buf []byte, off *int, readStr func(ptr, length uint32) strin
 		MeshRadius:   readF32LE(buf, base+108),
 		MeshSegments: int(readU32LE(buf, base+112)),
 		Material: desktop.Material3D{
-			Color:        toDesktopRGBA(resolveColor(readStr(readU32LE(buf, base+52), readU32LE(buf, base+56)))),
-			Emissive:     toDesktopRGBA(resolveColor(readStr(readU32LE(buf, base+60), readU32LE(buf, base+64)))),
-			Roughness:    readF32LE(buf, base+68),
-			Metalness:    readF32LE(buf, base+72),
-			Glow:         readF32LE(buf, base+76),
-			Opacity:      readF32LE(buf, base+80),
-			Pattern:      buf[base+84],
-			Blend:        buf[base+85],
-			Texture:      readU32LE(buf, base+88),
-			RoughnessMap: readU32LE(buf, base+124),
-			MetalnessMap: readU32LE(buf, base+128),
-			NormalMap:    readU32LE(buf, base+132),
-			EmissiveMap:  readU32LE(buf, base+144),
-			DoubleSided:  buf[base+2],
-			UVScale:      desktop.Vec2{X: readF32LE(buf, base+136), Y: readF32LE(buf, base+140)},
+			Color:              toDesktopRGBA(resolveColor(readStr(readU32LE(buf, base+52), readU32LE(buf, base+56)))),
+			Emissive:           toDesktopRGBA(resolveColor(readStr(readU32LE(buf, base+60), readU32LE(buf, base+64)))),
+			Roughness:          readF32LE(buf, base+68),
+			Metalness:          readF32LE(buf, base+72),
+			Glow:               readF32LE(buf, base+76),
+			Opacity:            readF32LE(buf, base+80),
+			Pattern:            buf[base+84],
+			Blend:              buf[base+85],
+			Texture:            readU32LE(buf, base+88),
+			RoughnessMap:       readU32LE(buf, base+124),
+			MetalnessMap:       readU32LE(buf, base+128),
+			NormalMap:          readU32LE(buf, base+132),
+			EmissiveMap:        readU32LE(buf, base+144),
+			DoubleSided:        buf[base+2],
+			AlphaMode:          buf[base+3],
+			UVScale:            desktop.Vec2{X: readF32LE(buf, base+136), Y: readF32LE(buf, base+140)},
+			DetailNormalMap:    readU32LE(buf, base+168),
+			DetailRoughnessMap: readU32LE(buf, base+172),
+			DetailScale:        readF32LE(buf, base+176),
+			HeightMap:          readU32LE(buf, base+180),
+			ParallaxDepth:      readF32LE(buf, base+184),
+			Shader:             readStr(readU32LE(buf, base+188), readU32LE(buf, base+192)),
 		},
 	}
 	profLen := int(readU32LE(buf, base+116))
@@ -51,7 +58,7 @@ func readHostProp3D(buf []byte, off *int, readStr func(ptr, length uint32) strin
 		readF32LE(buf, base+160),
 		readF32LE(buf, base+164),
 	}
-	*off += 168
+	*off += 196
 	if profLen < 0 || holeCount < 0 || *off+profLen*8 > len(buf) {
 		return desktop.Prop3D{}, false
 	}

@@ -1,6 +1,9 @@
 package desktop
 
-import "math"
+import (
+	"math"
+	"strings"
+)
 
 // Unit primitive vertex format: pos(3) + normal(3) + uv(2) = 8 float32 per vertex.
 const (
@@ -40,17 +43,30 @@ const (
 		"vWorldPos=worldP;vWorldNorm=worldN;vUV=aUV;vCamZ=depth;vLightPos=uLightVP*vec4(worldP,1.0);" +
 		"gl_Position=vec4(x3*uScale.x,y3*uScale.y,ndcZ,depth);}\n\x00"
 
-	GLWorld3DFS = "#version 330 core\n" +
+	glWorld3DVS = GLWorld3DVS
+)
+
+var (
+	GLWorld3DFS = BuildWorld3DFragmentShader("") + "\x00"
+	glWorld3DFS = GLWorld3DFS
+)
+
+// BuildWorld3DFragmentShader builds the #version 330 core fragment shader for World3D,
+// optionally injecting a compiled user shader (`evalUserShader(...)`).
+func BuildWorld3DFragmentShader(userGLSL string) string {
+	const baseFS = "#version 330 core\n" +
 		"in vec3 vWorldPos,vWorldNorm;in vec2 vUV;in float vCamZ;in vec4 vLightPos;" +
 		"uniform sampler2D uShadowMap,uTex,uRoughMap,uMetalMap,uNormalMap,uEmissiveMap;" +
 		"uniform int uHasShadow,uHasTex,uHasRoughMap,uHasMetalMap,uHasNormalMap,uHasEmissiveMap;uniform vec2 uUVScale;" +
 		"uniform sampler2D uDetailNormalMap,uDetailRoughMap,uHeightMap;uniform int uHasDetailNormal,uHasDetailRough,uHasHeight,uAlphaMode;uniform float uDetailScale,uParallax;" +
 		"uniform vec3 uCamPos,uBaseColor,uEmissive,uSunDir,uSunColor,uSkyColor,uHorizonColor;" +
-		"uniform float uGlow,uRoughness,uMetalness,uOpacity,uSunIntensity,uAmbient,uFog,uExposure;" +
+		"uniform float uGlow,uRoughness,uMetalness,uOpacity,uSunIntensity,uAmbient,uFog,uExposure,uTime;" +
 		"uniform int uPattern,uAdditive,uTonemap,uLightCount;uniform vec4 uLightPosI[16];uniform vec3 uLightCol[16];out vec4 fragColor;" +
 		"const float PI=3.14159265;" +
 		"vec3 toLin(vec3 c){return pow(max(c,vec3(0.0)),vec3(2.2));}" +
 		"float hash21(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}" +
+		"float _easeNoise2(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.0-2.0*f);float a=hash21(i),b=hash21(i+vec2(1.0,0.0)),c=hash21(i+vec2(0.0,1.0)),d=hash21(i+vec2(1.0,1.0));return mix(mix(a,b,f.x),mix(c,d,f.x),f.y);}" +
+		"float _easeNoise3(vec3 p){vec3 i=floor(p),f=fract(p);f=f*f*(3.0-2.0*f);float n0=_easeNoise2(p.xy+i.z*17.0),n1=_easeNoise2(p.xy+(i.z+1.0)*17.0);return mix(n0,n1,f.z);}" +
 		"float calcShadow(float ndl){if(uHasShadow==0)return 1.0;vec3 proj=vLightPos.xyz/max(vLightPos.w,0.0001);proj=proj*0.5+0.5;" +
 		"if(proj.z>1.0||proj.x<0.0||proj.x>1.0||proj.y<0.0||proj.y>1.0)return 1.0;float bias=max(0.004*(1.0-ndl),0.0012);" +
 		"vec2 texel=1.0/vec2(textureSize(uShadowMap,0));float lit=0.0;" +
@@ -65,12 +81,12 @@ const (
 		"return (kD*albedo/PI+spec)*ndl;}" +
 		"vec3 sampleEnv(vec3 dir,vec3 sky,vec3 hor,vec3 gnd,float rough){" +
 		"float band=mix(0.12,0.75,rough);float up=smoothstep(0.0,band,dir.y),dn=smoothstep(0.0,-band,dir.y);" +
-		"return mix(mix(hor,sky,up),gnd,dn);}" +
+		"return mix(mix(hor,sky,up),gnd,dn);}\n" +
+		"//__USER_SHADER_DECL__\n" +
 		"void main(){vec2 uvScale=(uUVScale.x==0.0&&uUVScale.y==0.0)?vec2(1.0):uUVScale;vec2 uv=vUV*uvScale,d1=dFdx(uv),d2=dFdy(uv);" +
 		"vec2 e1=dFdx(vUV)*uDetailScale,e2=dFdy(vUV)*uDetailScale,shift=vec2(0.0);" +
 		"vec3 N=normalize(vWorldNorm),V=normalize(uCamPos-vWorldPos),dp1=dFdx(vWorldPos),dp2=dFdy(vWorldPos),p2=cross(dp2,N),p1=cross(N,dp1);" +
 		"vec3 T=p2*d1.x+p1*d2.x,B=p2*d1.y+p1*d2.y;float det=dot(dp1,p2);" +
-		// Parallax: T/det and B/det are the UV gradients per metre, so the depth is metric.
 		"if(uHasHeight!=0&&uParallax>0.0&&abs(det)>1e-20){vec2 full=vec2(dot(T,-V),dot(B,-V))/det*(uParallax/max(abs(dot(V,N)),0.25));" +
 		"float at=0.0,depth=1.0-textureGrad(uHeightMap,uv,d1,d2).r,prev=depth;" +
 		"for(int i=0;i<8;i++){if(at>=depth)break;at+=0.125;prev=depth;depth=1.0-textureGrad(uHeightMap,uv+full*at,d1,d2).r;}" +
@@ -90,9 +106,11 @@ const (
 		"if(uHasDetailNormal!=0)mapN=normalize(vec3(mapN.xy+(textureGrad(uDetailNormalMap,duv,e1,e2).xy*2.0-1.0)*dw,mapN.z));" +
 		"mapN.y=-mapN.y;float maxTB=max(dot(T,T),dot(B,B));" +
 		"if(maxTB>1e-24){float invmax=inversesqrt(maxTB);N=normalize(mat3(T*invmax,B*invmax,N)*mapN);}}" +
-		"if(uAdditive!=0){fragColor=vec4((toLin(uBaseColor)+toLin(uEmissive)*max(uGlow,1.0))*exp(-max(vCamZ,0.0)*max(uFog,0.0)),clamp(uOpacity,0.0,1.0)*pow(abs(dot(N,V)),1.5));return;}" +
 		"float rough=uHasRoughMap!=0?textureGrad(uRoughMap,uv,d1,d2).g:uRoughness,metal=clamp(uHasMetalMap!=0?textureGrad(uMetalMap,uv,d1,d2).b:uMetalness,0.0,1.0);" +
-		"if(uHasDetailRough!=0)rough+=(textureGrad(uDetailRoughMap,duv,e1,e2).g-128.0/255.0)*(uHasNormalMap!=0?textureGrad(uNormalMap,uv,d1,d2).a:1.0);rough=clamp(rough,0.05,1.0);" +
+		"if(uHasDetailRough!=0)rough+=(textureGrad(uDetailRoughMap,duv,e1,e2).g-128.0/255.0)*(uHasNormalMap!=0?textureGrad(uNormalMap,uv,d1,d2).a:1.0);\n" +
+		"//__USER_SHADER_CALL__\n" +
+		"if(uAdditive!=0){__USER_SHADER_ADD__return;}" +
+		"rough=clamp(rough,0.05,1.0);" +
 		"vec3 skyL=toLin(uSkyColor),horL=toLin(uHorizonColor),gndL=horL*0.22,F0=mix(vec3(0.04),albL,metal);" +
 		"float ndv=max(dot(N,V),0.001);vec3 R=reflect(-V,N),F_ibl=fresnelSchlickRough(ndv,F0,rough),kD_ibl=(vec3(1.0)-F_ibl)*(1.0-metal);" +
 		"vec3 diffEnv=mix(gndL,mix(horL,skyL,0.5*N.y+0.5),smoothstep(-0.35,0.35,N.y));" +
@@ -102,10 +120,22 @@ const (
 		"lit+=pbrDirect(N,V,L,albL,F0,rough,metal)*toLin(uSunColor)*(uSunIntensity*2.6)*calcShadow(ndl);" +
 		"for(int i=0;i<16;i++){if(i>=uLightCount)break;vec3 ld=uLightPosI[i].xyz-vWorldPos;float d2=dot(ld,ld);vec3 pl=ld*inversesqrt(max(d2,0.0001));" +
 		"lit+=pbrDirect(N,V,pl,albL,F0,rough,metal)*toLin(uLightCol[i])*(uLightPosI[i].w*2.4/(1.0+d2*0.14));}" +
-		"fragColor=vec4(mix(lit+emitL,horL,clamp(1.0-exp(-max(vCamZ,0.0)*max(uFog,0.0)),0.0,1.0)),alpha);}\n\x00"
+		"fragColor=vec4(mix(lit+emitL,horL,clamp(1.0-exp(-max(vCamZ,0.0)*max(uFog,0.0)),0.0,1.0)),alpha);}\n"
 
-	glWorld3DVS = GLWorld3DVS
-	glWorld3DFS = GLWorld3DFS
+	if userGLSL == "" {
+		s := strings.Replace(baseFS, "//__USER_SHADER_DECL__\n", "", 1)
+		s = strings.Replace(s, "//__USER_SHADER_CALL__\n", "", 1)
+		return strings.Replace(s, "__USER_SHADER_ADD__", "fragColor=vec4((toLin(uBaseColor)+toLin(uEmissive)*max(uGlow,1.0))*exp(-max(vCamZ,0.0)*max(uFog,0.0)),clamp(uOpacity,0.0,1.0)*pow(abs(dot(N,V)),1.5));", 1)
+	}
+	s := strings.Replace(baseFS, "//__USER_SHADER_DECL__", userGLSL, 1)
+	call := "bool _uDisc=false;evalUserShader(uv,N,V,uTime,albL,emitL,rough,metal,alpha,_uDisc);if(_uDisc)discard;"
+	s = strings.Replace(s, "//__USER_SHADER_CALL__", call, 1)
+	return strings.Replace(s, "__USER_SHADER_ADD__", "fragColor=vec4((albL+emitL)*exp(-max(vCamZ,0.0)*max(uFog,0.0)),clamp(alpha,0.0,1.0));", 1)
+}
+
+const (
+	_ = 0
+	// Keep remaining constants in their own const block below.
 
 	GLWorldShadowVS = "#version 330 core\n" +
 		"layout(location=0)in vec3 aPos;layout(location=1)in vec3 aNorm;uniform mat4 uLightVP;uniform vec3 uObjPos,uObjRot,uObjScale;uniform int uIsTorus;" +

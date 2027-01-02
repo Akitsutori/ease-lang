@@ -1,0 +1,477 @@
+# Declarative shader node graph (`import shader`) and single GLSL transpiler.
+# Pure `def` data nodes compiled once into an `evalUserShader(...)` GLSL function.
+
+def Node
+    op    = ""
+    id    = ""
+    x     = 0.0
+    y     = 0.0
+    z     = 0.0
+    a     = sequence of Node
+end
+
+def Surface
+    color        = Node
+    emissive     = Node
+    roughness    = Node
+    metalness    = Node
+    opacity      = Node
+    alpha_cutoff = 0.0
+end
+
+# --- Input & constant constructors ---
+
+to uv returns Node
+    -> Node with op = "uv"
+end
+
+to time returns Node
+    -> Node with op = "time"
+end
+
+to normal returns Node
+    -> Node with op = "normal"
+end
+
+to float val returns Node
+    -> Node with op = "float", x = val
+end
+
+to vec2 vx vy returns Node
+    -> Node with op = "vec2", x = vx, y = vy
+end
+
+to vec3 vx vy vz returns Node
+    -> Node with op = "vec3", x = vx, y = vy, z = vz
+end
+
+to rgb r g b returns Node
+    -> Node with op = "vec3", x = r, y = g, z = b
+end
+
+# --- Math, noise, fresnel & vector constructors ---
+
+to fresnel power returns Node
+    -> Node with op = "fresnel", a = (sequence power)
+end
+
+to noise coords returns Node
+    -> Node with op = "noise", a = (sequence coords)
+end
+
+to mix a b t returns Node
+    -> Node with op = "mix", a = (sequence a, b, t)
+end
+
+to mul a b returns Node
+    -> Node with op = "mul", a = (sequence a, b)
+end
+
+to add a b returns Node
+    -> Node with op = "add", a = (sequence a, b)
+end
+
+to sub a b returns Node
+    -> Node with op = "sub", a = (sequence a, b)
+end
+
+to smoothstep edge0 edge1 val returns Node
+    -> Node with op = "smoothstep", a = (sequence edge0, edge1, val)
+end
+
+to step_fn edge val returns Node
+    -> Node with op = "step", a = (sequence edge, val)
+end
+
+to clamp val lo hi returns Node
+    -> Node with op = "clamp", a = (sequence val, lo, hi)
+end
+
+to pow base exp returns Node
+    -> Node with op = "pow", a = (sequence base, exp)
+end
+
+to sin val returns Node
+    -> Node with op = "sin", a = (sequence val)
+end
+
+to cos val returns Node
+    -> Node with op = "cos", a = (sequence val)
+end
+
+to abs_val val returns Node
+    -> Node with op = "abs", a = (sequence val)
+end
+
+to fract val returns Node
+    -> Node with op = "fract", a = (sequence val)
+end
+
+to x v returns Node
+    -> Node with op = "x", a = (sequence v)
+end
+
+to y v returns Node
+    -> Node with op = "y", a = (sequence v)
+end
+
+to z v returns Node
+    -> Node with op = "z", a = (sequence v)
+end
+
+to vec2_xy nx ny returns Node
+    -> Node with op = "vec2_xy", a = (sequence nx, ny)
+end
+
+to vec3_xyz nx ny nz returns Node
+    -> Node with op = "vec3_xyz", a = (sequence nx, ny, nz)
+end
+
+# --- Single validating GLSL transpiler ---
+
+def EmitState
+    lines = sequence of text
+    next  = 0
+    err   = ""
+    vtype = ""
+    vname = ""
+end
+
+to fmt_f v returns text
+    s = "{v}"
+    if (contains s ".") or (contains s "e") or (contains s "E")
+        -> s
+    end
+    -> "{s}.0"
+end
+
+to fail_state st msg returns EmitState
+    -> st with err = msg, vtype = "", vname = ""
+end
+
+to binop_type ta tb op returns text
+    if ta is tb
+        -> ta
+    end
+    if (ta is "float") and ((tb is "vec2") or (tb is "vec3"))
+        -> tb
+    end
+    if (tb is "float") and ((ta is "vec2") or (ta is "vec3"))
+        -> ta
+    end
+    -> ""
+end
+
+to glsl_binop op returns text
+    if op is "mul"
+        -> "*"
+    end
+    if op is "add"
+        -> "+"
+    end
+    -> "-"
+end
+
+to emit_temp st rtype expr returns EmitState
+    idx = st.next
+    vn = "_t{idx}"
+    line = "    {rtype} {vn} = {expr};"
+    -> st with lines = (append st.lines line), next = idx + 1, vtype = rtype, vname = vn
+end
+
+to has_id trail target returns number
+    if target is ""
+        -> 0
+    end
+    loop over trail
+        if it is target
+            -> 1
+        end
+    end
+    -> 0
+end
+
+to emit_node node st depth trail returns EmitState
+    if st.err is not ""
+        -> st
+    end
+    if depth > 48
+        -> fail_state st "shader error: cycle detected (recursion depth > 48)"
+    end
+    if (has_id trail node.id) is 1
+        -> fail_state st "shader error: cycle detected at node '{node.id}'"
+    end
+    next_trail = trail
+    if node.id is not ""
+        next_trail = append trail node.id
+    end
+    op = node.op
+    if op is "uv"
+        -> st with vtype = "vec2", vname = "uv"
+    end
+    if op is "time"
+        -> st with vtype = "float", vname = "time"
+    end
+    if op is "normal"
+        -> st with vtype = "vec3", vname = "N"
+    end
+    if op is "float"
+        -> st with vtype = "float", vname = (fmt_f node.x)
+    end
+    if op is "vec2"
+        fx = fmt_f node.x
+        fy = fmt_f node.y
+        -> st with vtype = "vec2", vname = "vec2({fx}, {fy})"
+    end
+    if op is "vec3"
+        fx = fmt_f node.x
+        fy = fmt_f node.y
+        fz = fmt_f node.z
+        -> st with vtype = "vec3", vname = "vec3({fx}, {fy}, {fz})"
+    end
+
+    argc = size node.a
+    if op is "fresnel"
+        if argc < 1
+            -> fail_state st "shader error: fresnel requires 1 input (power)"
+        end
+        s1 = emit_node (get node.a 1) st (depth + 1) next_trail
+        if s1.err is not ""
+            -> s1
+        end
+        if s1.vtype is not "float"
+            -> fail_state s1 "shader error: fresnel power expects float, got {s1.vtype}"
+        end
+        -> emit_temp s1 "float" "pow(1.0 - clamp(abs(dot(N, V)), 0.0, 1.0), {s1.vname})"
+    end
+
+    if op is "noise"
+        if argc < 1
+            -> fail_state st "shader error: noise requires 1 input (coords)"
+        end
+        s1 = emit_node (get node.a 1) st (depth + 1) next_trail
+        if s1.err is not ""
+            -> s1
+        end
+        if s1.vtype is "vec2"
+            -> emit_temp s1 "float" "_easeNoise2({s1.vname})"
+        end
+        if s1.vtype is "vec3"
+            -> emit_temp s1 "float" "_easeNoise3({s1.vname})"
+        end
+        -> fail_state s1 "shader error: noise coords expects vec2 or vec3, got {s1.vtype}"
+    end
+
+    if (op is "mul") or (op is "add") or (op is "sub")
+        if argc < 2
+            -> fail_state st "shader error: {op} requires 2 inputs"
+        end
+        s1 = emit_node (get node.a 1) st (depth + 1) next_trail
+        if s1.err is not ""
+            -> s1
+        end
+        s2 = emit_node (get node.a 2) s1 (depth + 1) next_trail
+        if s2.err is not ""
+            -> s2
+        end
+        rt = binop_type s1.vtype s2.vtype op
+        if rt is ""
+            -> fail_state s2 "shader error: {op} type mismatch ({s1.vtype} and {s2.vtype})"
+        end
+        sym = glsl_binop op
+        -> emit_temp s2 rt "({s1.vname} {sym} {s2.vname})"
+    end
+
+    if op is "mix"
+        if argc < 3
+            -> fail_state st "shader error: mix requires 3 inputs (a, b, t)"
+        end
+        s1 = emit_node (get node.a 1) st (depth + 1) next_trail
+        if s1.err is not ""
+            -> s1
+        end
+        s2 = emit_node (get node.a 2) s1 (depth + 1) next_trail
+        if s2.err is not ""
+            -> s2
+        end
+        s3 = emit_node (get node.a 3) s2 (depth + 1) next_trail
+        if s3.err is not ""
+            -> s3
+        end
+        if s1.vtype is not s2.vtype
+            -> fail_state s3 "shader error: mix inputs a ({s1.vtype}) and b ({s2.vtype}) must match"
+        end
+        if s3.vtype is not "float"
+            -> fail_state s3 "shader error: mix factor t expects float, got {s3.vtype}"
+        end
+        -> emit_temp s3 s1.vtype "mix({s1.vname}, {s2.vname}, {s3.vname})"
+    end
+
+    if (op is "smoothstep") or (op is "clamp")
+        if argc < 3
+            -> fail_state st "shader error: {op} requires 3 inputs"
+        end
+        s1 = emit_node (get node.a 1) st (depth + 1) next_trail
+        if s1.err is not ""
+            -> s1
+        end
+        s2 = emit_node (get node.a 2) s1 (depth + 1) next_trail
+        if s2.err is not ""
+            -> s2
+        end
+        s3 = emit_node (get node.a 3) s2 (depth + 1) next_trail
+        if s3.err is not ""
+            -> s3
+        end
+        if (s1.vtype is not "float") or (s2.vtype is not "float") or (s3.vtype is not "float")
+            -> fail_state s3 "shader error: {op} expects float inputs, got ({s1.vtype}, {s2.vtype}, {s3.vtype})"
+        end
+        -> emit_temp s3 "float" "{op}({s1.vname}, {s2.vname}, {s3.vname})"
+    end
+
+    if (op is "step") or (op is "pow")
+        if argc < 2
+            -> fail_state st "shader error: {op} requires 2 inputs"
+        end
+        s1 = emit_node (get node.a 1) st (depth + 1) next_trail
+        if s1.err is not ""
+            -> s1
+        end
+        s2 = emit_node (get node.a 2) s1 (depth + 1) next_trail
+        if s2.err is not ""
+            -> s2
+        end
+        if (s1.vtype is not "float") or (s2.vtype is not "float")
+            -> fail_state s2 "shader error: {op} expects float inputs, got ({s1.vtype}, {s2.vtype})"
+        end
+        -> emit_temp s2 "float" "{op}({s1.vname}, {s2.vname})"
+    end
+
+    if (op is "sin") or (op is "cos") or (op is "abs") or (op is "fract")
+        if argc < 1
+            -> fail_state st "shader error: {op} requires 1 input"
+        end
+        s1 = emit_node (get node.a 1) st (depth + 1) next_trail
+        if s1.err is not ""
+            -> s1
+        end
+        if s1.vtype is not "float"
+            -> fail_state s1 "shader error: {op} expects float, got {s1.vtype}"
+        end
+        -> emit_temp s1 "float" "{op}({s1.vname})"
+    end
+
+    if (op is "x") or (op is "y") or (op is "z")
+        if argc < 1
+            -> fail_state st "shader error: {op} requires 1 vector input"
+        end
+        s1 = emit_node (get node.a 1) st (depth + 1) next_trail
+        if s1.err is not ""
+            -> s1
+        end
+        if op is "z"
+            if s1.vtype is not "vec3"
+                -> fail_state s1 "shader error: z swizzle expects vec3, got {s1.vtype}"
+            end
+            -> emit_temp s1 "float" "({s1.vname}).z"
+        end
+        if (s1.vtype is not "vec2") and (s1.vtype is not "vec3")
+            -> fail_state s1 "shader error: {op} swizzle expects vec2 or vec3, got {s1.vtype}"
+        end
+        -> emit_temp s1 "float" "({s1.vname}).{op}"
+    end
+
+    if op is "vec2_xy"
+        if argc < 2
+            -> fail_state st "shader error: vec2_xy requires 2 float inputs"
+        end
+        s1 = emit_node (get node.a 1) st (depth + 1) next_trail
+        if s1.err is not ""
+            -> s1
+        end
+        s2 = emit_node (get node.a 2) s1 (depth + 1) next_trail
+        if s2.err is not ""
+            -> s2
+        end
+        if (s1.vtype is not "float") or (s2.vtype is not "float")
+            -> fail_state s2 "shader error: vec2_xy expects (float, float), got ({s1.vtype}, {s2.vtype})"
+        end
+        -> emit_temp s2 "vec2" "vec2({s1.vname}, {s2.vname})"
+    end
+
+    if op is "vec3_xyz"
+        if argc < 3
+            -> fail_state st "shader error: vec3_xyz requires 3 float inputs"
+        end
+        s1 = emit_node (get node.a 1) st (depth + 1) next_trail
+        if s1.err is not ""
+            -> s1
+        end
+        s2 = emit_node (get node.a 2) s1 (depth + 1) next_trail
+        if s2.err is not ""
+            -> s2
+        end
+        s3 = emit_node (get node.a 3) s2 (depth + 1) next_trail
+        if s3.err is not ""
+            -> s3
+        end
+        if (s1.vtype is not "float") or (s2.vtype is not "float") or (s3.vtype is not "float")
+            -> fail_state s3 "shader error: vec3_xyz expects (float, float, float), got ({s1.vtype}, {s2.vtype}, {s3.vtype})"
+        end
+        -> emit_temp s3 "vec3" "vec3({s1.vname}, {s2.vname}, {s3.vname})"
+    end
+
+    -> fail_state st "shader error: unknown node kind '{op}'"
+end
+
+to emit_slot st node slot_name expected_type out_var returns EmitState
+    if st.err is not ""
+        -> st
+    end
+    if node.op is ""
+        -> st
+    end
+    s1 = emit_node node st 0 (sequence of text)
+    if s1.err is not ""
+        -> s1
+    end
+    if s1.vtype is not expected_type
+        -> fail_state s1 "shader error: slot '{slot_name}' expects {expected_type}, got {s1.vtype}"
+    end
+    line = "    {out_var} = {s1.vname};"
+    -> s1 with lines = (append s1.lines line)
+end
+
+to compile_internal surf returns EmitState
+    st = EmitState
+    st = emit_slot st surf.color "color" "vec3" "outColor"
+    st = emit_slot st surf.emissive "emissive" "vec3" "outEmissive"
+    st = emit_slot st surf.roughness "roughness" "float" "outRough"
+    st = emit_slot st surf.metalness "metalness" "float" "outMetal"
+    st = emit_slot st surf.opacity "opacity" "float" "outAlpha"
+    if st.err is not ""
+        -> st
+    end
+    if surf.alpha_cutoff > 0.0
+        cf = fmt_f surf.alpha_cutoff
+        st = st with lines = (append st.lines "    if (outAlpha < {cf}) outDiscard = true;")
+    end
+    -> st
+end
+
+# Validate a Surface graph; returns "" if valid or a clear error message.
+to validate surf returns text
+    st = compile_internal surf
+    -> st.err
+end
+
+# Compile a Surface graph once into an evalUserShader(...) GLSL body.
+to compile surf returns text
+    st = compile_internal surf
+    if st.err is not ""
+        -> "__EASE_SHADER_ERROR__:{st.err}"
+    end
+    body = join st.lines "\n"
+    hdr = "void evalUserShader(vec2 uv, vec3 N, vec3 V, float time, inout vec3 outColor, inout vec3 outEmissive, inout float outRough, inout float outMetal, inout float outAlpha, out bool outDiscard) \{"
+    -> "{hdr}\n    outDiscard = false;\n{body}\n\}"
+end

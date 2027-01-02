@@ -1,0 +1,294 @@
+import math
+import screen
+import shader
+import system
+import testing
+import text
+import "../tests/benchmark_3d/submissions/oil_drum/materials/corrosion.ease" as corr
+
+# Burn Barrel: reuses the 200 L steel drum profile and `materials/corrosion.ease` PBR textures
+# from `tests/benchmark_3d/submissions/oil_drum`, combined with `import shader` for:
+#   1) seamless corroded rust-cutout holes on the barrel wall (leaving corrosion PBR intact),
+#   2) animated live flame tongues inside the open-top barrel (0 lines of GLSL).
+
+def DrumR    = 0.29
+def HoopA    = 0.30
+def HoopB    = 0.58
+def DrumH    = 0.88
+def Segments = 48
+
+to p2 x y returns screen.Point2D
+    -> screen.Point2D with x = x, y = y
+end
+
+to p3 x y z returns screen.Point3D
+    -> screen.Point3D with x = x, y = y, z = z
+end
+
+to hoop_bulge y yc returns number
+    d = (abs (y - yc)) / 0.038
+    if d >= 1.0
+        -> 0.0
+    end
+    -> 0.012 * (0.5 + 0.5 * (math:cos (d * math.pi)))
+end
+
+to hoop_points pts yc returns sequence of screen.Point2D
+    out = append pts (p2 DrumR (yc - 0.05))
+    loop over range 0 4
+        y = yc + (it - 2) * 0.019
+        out = append out (p2 (DrumR + (hoop_bulge y yc)) y)
+    end
+    -> append out (p2 DrumR (yc + 0.05))
+end
+
+# Open-top hollow drum profile adapted from oil_drum.ease:
+# wraps over the top rim and down the inside wall to an inner floor at y = 0.12 so the top is truly open.
+to barrel_profile returns sequence of screen.Point2D
+    pts = sequence (p2 0.262 0.0)
+    pts = append pts (p2 0.294 0.016)
+    pts = append pts (p2 0.290 0.032)
+    pts = append pts (p2 DrumR 0.06)
+    pts = hoop_points pts HoopA
+    pts = hoop_points pts HoopB
+    pts = append pts (p2 DrumR 0.82)
+    pts = append pts (p2 0.290 0.844)
+    pts = append pts (p2 0.300 0.866)
+    pts = append pts (p2 0.288 0.880)
+    pts = append pts (p2 0.274 0.874)
+    pts = append pts (p2 0.272 0.840)
+    pts = append pts (p2 0.272 0.12)
+    pts = append pts (p2 0.0 0.12)
+    -> pts
+end
+
+# Texture v of height y along the drum profile (matching oil_drum.ease).
+to wall_v y returns number
+    pts = barrel_profile
+    prev = first pts
+    walked = 0.0
+    at = 0.0 - 1.0
+    loop over pts
+        seg = math:sqrt ((it.x - prev.x) * (it.x - prev.x) + (it.y - prev.y) * (it.y - prev.y))
+        if at < 0
+            if it.y >= y
+                part = 0.0
+                if it.y > prev.y
+                    part = (y - prev.y) / (it.y - prev.y)
+                end
+                at = walked + seg * part
+            end
+        end
+        walked = walked + seg
+        prev = it
+    end
+    -> at / walked
+end
+
+# Align corrosion wear (bare hoops & rolled rims) to the burn barrel profile.
+to on_wall coat returns corr.Coat
+    -> coat with band_a = (wall_v HoopA), band_b = (wall_v HoopB), band_w = 0.020, rim_low = (wall_v 0.032), rim_high = (wall_v 0.856)
+end
+
+# Seamless 3D cylindrical noise sample (eliminates lathe u=0/1 seam).
+to cyl_n cx cz y fr fy returns shader.Node
+    px = shader:mul cx (shader:float fr)
+    py = shader:mul y (shader:float fy)
+    pz = shader:mul cz (shader:float fr)
+    -> shader:noise (shader:vec3_xyz px py pz)
+end
+
+# Minimal cutout-only shader: leaves corrosion.ease PBR (albedo/rough/metal/normal) untouched.
+to barrel_cutout_surface returns shader.Surface
+    u = shader:uv
+    ux = shader:x u
+    uy = shader:y u
+    ang = shader:mul ux (shader:float math.tau)
+    cx = shader:cos ang
+    cz = shader:sin ang
+
+    n1 = cyl_n cx cz uy 2.6 4.0
+    n2 = cyl_n cx cz uy 7.0 10.5
+    n3 = cyl_n cx cz uy 16.0 24.0
+    pat = shader:add (shader:add (shader:mul n1 (shader:float 0.58)) (shader:mul n2 (shader:float 0.28))) (shader:mul n3 (shader:float 0.14))
+
+    # Only cut holes on the outer/inner mid-to-upper wall (never on the bottom floor).
+    zone_low = shader:smoothstep (shader:float 0.16) (shader:float 0.28) uy
+    zone_high = shader:sub (shader:float 1.0) (shader:smoothstep (shader:float 0.52) (shader:float 0.62) uy)
+    hole_zone = shader:mul zone_low zone_high
+    cut_val = shader:sub (shader:float 1.0) (shader:mul hole_zone (shader:smoothstep (shader:float 0.64) (shader:float 0.70) pat))
+
+    -> shader.Surface with opacity = cut_val, alpha_cutoff = 0.5
+end
+
+# Bake corrosion.ease PBR maps for the rusted burn barrel and attach the shader cutout.
+to build_barrel_mat win tex_sz returns screen.Material3D
+    coat = corr.Coat with base_r = 104, base_g = 100, base_b = 94, paint_rough = 0.62, paint_metal = 0.76, grime = 0.52, bare_metal_amount = 0.44, edge_wear = 1.30, bare_rough = 0.36, rust_amount = 0.62, streak_amount = 0.70, seed = 2.0, patches = 0.70, bleed = 0.78, craters = 1.0
+    baked = corr:bake win "BurnBarrelRust" tex_sz (on_wall coat)
+    -> baked with sided = "double", shader = (shader:compile barrel_cutout_surface)
+end
+
+# Declarative shader graph for flickering vertical flame tongues (0 lines of GLSL).
+to fire_surface speed_y scale_uv intensity returns shader.Surface
+    u = shader:uv
+    ux = shader:x u
+    uy = shader:y u
+    t = shader:time
+
+    dx = shader:abs_val (shader:sub ux (shader:float 0.5))
+    sway = shader:mul (shader:sin (shader:add (shader:mul uy (shader:float 8.0)) (shader:mul t (shader:float 6.0)))) (shader:mul uy (shader:float 0.14))
+    w_dist = shader:abs_val (shader:sub (shader:sub ux (shader:float 0.5)) sway)
+    half_w = shader:mul (shader:sub (shader:float 1.0) (shader:mul uy (shader:float 0.78))) (shader:float 0.44)
+    shape = shader:sub (shader:float 1.0) (shader:smoothstep (shader:mul half_w (shader:float 0.25)) half_w w_dist)
+
+    fx = shader:mul (shader:add ux (shader:mul dx (shader:float 0.1))) (shader:float scale_uv)
+    fy = shader:sub (shader:mul uy (shader:float (scale_uv * 0.6))) (shader:mul t (shader:float speed_y))
+    n1 = shader:noise (shader:vec2_xy fx fy)
+    n2 = shader:noise (shader:vec2_xy (shader:mul fx (shader:float 2.4)) (shader:sub (shader:mul fy (shader:float 2.1)) (shader:mul t (shader:float 2.5))))
+    turb = shader:add (shader:mul n1 (shader:float 0.58)) (shader:mul n2 (shader:float 0.42))
+
+    v_fade = shader:mul (shader:smoothstep (shader:float 0.0) (shader:float 0.18) uy) (shader:sub (shader:float 1.0) (shader:smoothstep (shader:float 0.45) (shader:float 1.0) uy))
+    tongue = shader:smoothstep (shader:float 0.28) (shader:float 0.82) (shader:mul turb (shader:add shape (shader:float 0.2)))
+    heat = shader:clamp (shader:mul (shader:mul tongue shape) v_fade) (shader:float 0.0) (shader:float 1.0)
+
+    c_dark = shader:rgb 0.04 0.01 0.0
+    c_red = shader:rgb 0.78 0.10 0.01
+    c_orange = shader:rgb 0.98 0.36 0.03
+    c_gold = shader:rgb 1.0 0.68 0.18
+    r1 = shader:mix c_dark c_red (shader:smoothstep (shader:float 0.04) (shader:float 0.32) heat)
+    r2 = shader:mix r1 c_orange (shader:smoothstep (shader:float 0.32) (shader:float 0.65) heat)
+    flame_col = shader:mix r2 c_gold (shader:smoothstep (shader:float 0.65) (shader:float 0.95) heat)
+
+    soft_alpha = shader:mul heat (shader:float 0.85)
+    glow_col = shader:mul flame_col (shader:mul (shader:float intensity) soft_alpha)
+
+    -> shader.Surface with color = c_dark, emissive = glow_col, opacity = soft_alpha
+end
+
+to build_world win phase obj_yaw tex_sz returns screen.World3D
+    barrel_mat = build_barrel_mat win tex_sz
+    fire_outer_mat = screen.Material3D with name = "LiveFireOuter", color = "#d95b16", emissive = "#ff6a1a", glow = 1.2, opacity = 0.65, blend = "add", sided = "double", shader = (shader:compile (fire_surface 2.4 5.5 1.25))
+    fire_core_mat = screen.Material3D with name = "LiveFireCore", color = "#ffaa33", emissive = "#ffbb44", glow = 1.5, opacity = 0.75, blend = "add", sided = "double", shader = (shader:compile (fire_surface 3.2 7.5 1.55))
+    -> build_world_with_mats phase obj_yaw -0.45 1.85 barrel_mat fire_outer_mat fire_core_mat
+end
+
+to build_world_with_mats phase obj_yaw cam_pitch cam_dist barrel_mat fire_outer_mat fire_core_mat returns screen.World3D
+    ground_mat = screen.Material3D with name = "DarkAsphalt", color = "#13161d", roughness = 0.88, metalness = 0.08
+    coal_mat = screen.Material3D with name = "EmberBed", color = "#120907", emissive = "#6a1800", glow = 0.35, roughness = 0.95
+
+    ground = screen.Prop3D with name = "ground", mesh = (screen:cylinder 3.5 0.06), position = (p3 0.0 -0.03 0.0), material = ground_mat
+    barrel = screen.Prop3D with name = "burn_barrel", mesh = (screen:lathe barrel_profile Segments), material = barrel_mat
+    coals = screen.Prop3D with name = "ember_bed", mesh = (screen:cylinder 0.24 0.06), position = (p3 0.0 0.14 0.0), material = coal_mat
+
+    f1 = screen.Prop3D with name = "flame_1", mesh = (screen:box 0.38 0.64 0.002), position = (p3 0.0 0.48 0.0), rotation = (p3 0.0 0.0 0.0), material = fire_outer_mat
+    f2 = screen.Prop3D with name = "flame_2", mesh = (screen:box 0.38 0.64 0.002), position = (p3 0.0 0.48 0.0), rotation = (p3 0.0 1.047 0.0), material = fire_outer_mat
+    f3 = screen.Prop3D with name = "flame_3", mesh = (screen:box 0.38 0.64 0.002), position = (p3 0.0 0.48 0.0), rotation = (p3 0.0 2.094 0.0), material = fire_outer_mat
+    f4 = screen.Prop3D with name = "flame_core_1", mesh = (screen:box 0.28 0.56 0.002), position = (p3 0.02 0.45 0.01), rotation = (p3 0.0 0.52 0.0), material = fire_core_mat
+    f5 = screen.Prop3D with name = "flame_core_2", mesh = (screen:box 0.28 0.56 0.002), position = (p3 -0.02 0.45 -0.01), rotation = (p3 0.0 2.62 0.0), material = fire_core_mat
+
+    barrel_grp = screen.Group3D with name = "burn_barrel_assembly", rotation = (p3 0.0 obj_yaw 0.0), props = (sequence barrel, coals, f1, f2, f3, f4, f5)
+
+    flicker = 2.4 + 0.45 * (math:sin (phase * 7.3)) + 0.25 * (math:cos (phase * 13.1))
+    fire_light = screen.Light3D with position = (p3 0.0 0.68 0.0), color = "#ff7b24", intensity = flicker
+    rim_light = screen.Light3D with position = (p3 -1.1 1.6 1.2), color = "#8aa8d6", intensity = 1.6
+    fill_light = screen.Light3D with position = (p3 1.4 1.3 1.8), color = "#9db4d9", intensity = 1.3
+
+    cp = math:cos cam_pitch
+    sp = math:sin cam_pitch
+    cam_y = 0.55 - cam_dist * sp
+    cam_z = cam_dist * cp
+    cam = screen.Camera3D with position = (p3 0.0 cam_y cam_z), yaw = 0.0, pitch = cam_pitch, fov = 45
+    sun = screen.Sun3D with direction = (p3 -0.45 -0.8 -0.35), color = "#9db4d9", intensity = 0.65
+    env = screen.Environment3D with sky = "#1a2436", horizon = "#263040", ambient = 0.36, fog = 0.05, bloom = 0.22, exposure = 1.0
+    -> screen.World3D with camera = cam, sun = sun, environment = env, props = (sequence ground), groups = (sequence barrel_grp), lights = (sequence fire_light, rim_light, fill_light)
+end
+
+to main
+    win = screen.Screen with width = 1024, height = 768, title = "Ease Burn Barrel (A/D/Pfeile/Maus: Fass drehen, W/S: Neigen, Mausrad: Zoom)", fps = 60
+    say "baking corrosion PBR maps (256x256)..."
+    barrel_mat = build_barrel_mat win 256
+    fire_outer_mat = screen.Material3D with name = "LiveFireOuter", color = "#d95b16", emissive = "#ff6a1a", glow = 1.2, opacity = 0.65, blend = "add", sided = "double", shader = (shader:compile (fire_surface 2.4 5.5 1.25))
+    fire_core_mat = screen.Material3D with name = "LiveFireCore", color = "#ffaa33", emissive = "#ffbb44", glow = 1.5, opacity = 0.75, blend = "add", sided = "double", shader = (shader:compile (fire_surface 3.2 7.5 1.55))
+    t = 0.0
+    obj_yaw = 0.35
+    cam_pitch = -0.45
+    cam_dist = 1.85
+    exported = screen:exportGlb (build_world_with_mats t obj_yaw cam_pitch cam_dist barrel_mat fire_outer_mat fire_core_mat) "examples/burn_barrel.glb"
+    say "exported examples/burn_barrel.glb ({exported} bytes) - opening window..."
+    prev_mx = 0.0
+    prev_my = 0.0
+    has_prev_mouse = 0
+    loop
+        frame = screen:show win
+        if (frame.status is not "open") or (frame.key is "escape")
+            -> stop
+        end
+        loop over frame.keys
+            if (it is "left") or (it is "a")
+                obj_yaw = obj_yaw - 0.04
+            end
+            if (it is "right") or (it is "d")
+                obj_yaw = obj_yaw + 0.04
+            end
+            if (it is "up") or (it is "w")
+                cam_pitch = max -1.35 (cam_pitch - 0.03)
+            end
+            if (it is "down") or (it is "s")
+                cam_pitch = min 0.15 (cam_pitch + 0.03)
+            end
+        end
+        if frame.mouse_down is 1
+            if has_prev_mouse is 1
+                obj_yaw = obj_yaw + (frame.mouse_x - prev_mx) * 0.008
+                cam_pitch = max -1.35 (min 0.15 (cam_pitch - (frame.mouse_y - prev_my) * 0.006))
+            end
+            prev_mx = frame.mouse_x
+            prev_my = frame.mouse_y
+            has_prev_mouse = 1
+        else
+            has_prev_mouse = 0
+        end
+        if frame.wheel_y is not 0
+            cam_dist = max 0.85 (min 4.0 (cam_dist - frame.wheel_y * 0.12))
+        end
+        screen:render win (build_world_with_mats t obj_yaw cam_pitch cam_dist barrel_mat fire_outer_mat fire_core_mat)
+        t = t + 0.016
+    end
+end
+
+main
+
+test "burn_barrel shader graphs validate and compile cleanly"
+    bs = barrel_cutout_surface
+    expect (shader:validate bs) is ""
+    expect bs.alpha_cutoff is 0.5
+    b_glsl = shader:compile bs
+    expect contains b_glsl "evalUserShader("
+    expect contains b_glsl "_easeNoise3("
+    expect contains b_glsl "outDiscard = true;"
+
+    fs = fire_surface 2.4 5.5 1.25
+    expect (shader:validate fs) is ""
+    f_glsl = shader:compile fs
+    expect contains f_glsl "evalUserShader("
+    expect contains f_glsl "mix("
+    expect contains f_glsl "_easeNoise2("
+    expect contains f_glsl "time"
+end
+
+test "burn_barrel exports valid GLB with reused corrosion PBR maps"
+    testing:memfs
+    win = screen.Screen with width = 320, height = 240, title = "test", fps = 60
+    w = build_world win 0.0 0.35 64
+    n = screen:exportGlb w "burn_barrel.glb"
+    expect n > 10000
+    raw = system:load "burn_barrel.glb" as bytes
+    expect (get raw 1) is 103
+    expect (get raw 2) is 108
+    expect (get raw 3) is 84
+    expect (get raw 4) is 70
+    txt = text:recover raw "utf-8" "?"
+    expect contains txt "BurnBarrelRust"
+    expect contains txt "normalTexture"
+    expect contains txt "metallicRoughnessTexture"
+end

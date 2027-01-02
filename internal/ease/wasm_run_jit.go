@@ -446,6 +446,11 @@ func jitReadGlbProp(mod api.Module, buf []byte, off *int) (desktop.Prop3D, bool,
 	prop.Material.DetailScale = jitReadF32(buf, *off+176)
 	prop.Material.HeightMap = jitReadU32(buf, *off+180)
 	prop.Material.ParallaxDepth = jitReadF32(buf, *off+184)
+	shLen := jitReadU32(buf, *off+188)
+	shPtr := jitReadU32(buf, *off+192)
+	if shLen > 0 {
+		prop.Material.Shader = jitReadStr(mod, shPtr, shLen)
+	}
 	prop.MeshRadius = jitReadF32(buf, *off+108)
 	prop.MeshSegments = int(jitReadU32(buf, *off+112))
 	profLen := int(jitReadU32(buf, *off+116))

@@ -330,6 +330,9 @@ func readWorldMaterial(mat *RecordValue, dst *desktop.Material3D) {
 	}
 	dst.DetailScale = readWorldFloat(mat, "detail_scale", 1)
 	dst.ParallaxDepth = readWorldFloat(mat, "parallax_depth", 0.0015)
+	if sh, ok := mat.Fields["shader"].(string); ok {
+		dst.Shader = sh
+	}
 	if sd, ok := mat.Fields["sided"].(string); ok && sd == "double" {
 		dst.DoubleSided = 1
 	}
@@ -492,11 +495,27 @@ func (ev *Evaluator) notifyWorldCapture(worldRec *RecordValue) {
 	ev.rt.captureWorld3D(w, texCopy)
 }
 
+func findShaderError(w *desktop.World3D) string {
+	if w == nil {
+		return ""
+	}
+	for _, p := range w.Props {
+		if msg, ok := strings.CutPrefix(p.Material.Shader, "__EASE_SHADER_ERROR__:"); ok {
+			return msg
+		}
+	}
+	return ""
+}
+
 func (ev *Evaluator) execScreenRender(args []Value, line, col int) error {
 	winRec, ok1 := args[0].(*RecordValue)
 	worldRec, ok2 := args[1].(*RecordValue)
 	if !ok1 || !ok2 {
 		return newError("RuntimeError", line, col, ev.source, "screen_render expects (Screen, World3D) records", "")
+	}
+	w := readWorld3D(worldRec)
+	if shErr := findShaderError(w); shErr != "" {
+		return newError("RuntimeError", line, col, ev.source, shErr, "Fix the shader node graph passed to shader:compile.")
 	}
 	ev.notifyWorldCapture(worldRec)
 	if ev.headlessScreen && ev.rt.runDebug == nil {
@@ -508,7 +527,7 @@ func (ev *Evaluator) execScreenRender(args []Value, line, col int) error {
 			ev.rt.pendingScene = screenScene{Background: "#0a0e18"}
 			ev.rt.hasPendingScene = true
 		}
-		ev.rt.pendingScene.World3D = readWorld3D(worldRec)
+		ev.rt.pendingScene.World3D = w
 		if ev.rt.activeScreen == nil {
 			ev.rt.activeScreen = startScreenSession(parseScreenConfig(winRec), ev.rt.screenEvents)
 		}

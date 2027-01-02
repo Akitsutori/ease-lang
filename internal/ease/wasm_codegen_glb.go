@@ -1,7 +1,7 @@
 package ease
 
 // Fixed part of a packed Prop3D; wasm_run_jit.go and ease_host.js read the same layout.
-const glbPropRecordBytes = 188
+const glbPropRecordBytes = 196
 
 func (wc *wasmCompiler) emitGlbExportHelpers() {
 	grpLay := wc.records["screen.Group3D"]
@@ -475,6 +475,18 @@ func emitPackGlbPropExtra(c *wasmCodeBuf, p glbPropPackLocals) {
 	// detail_scale @176, parallax_depth @184 (f32)
 	emitStoreRecF64AsF32(c, posL, 176, matPtrL, matLay.byName["detail_scale"].offset)
 	emitStoreRecF64AsF32(c, posL, 184, matPtrL, matLay.byName["parallax_depth"].offset)
+
+	// shader (i64) @188
+	if shF, ok := matLay.byName["shader"]; ok {
+		c.localGet(posL)
+		c.localGet(matPtrL)
+		c.memOp(opI64Load, 3, shF.offset)
+		c.memOp(opI64Store, 3, 188)
+	} else {
+		c.localGet(posL)
+		c.i64Const(0)
+		c.memOp(opI64Store, 3, 188)
+	}
 
 	emitAdvancePos(c, posL, glbPropRecordBytes)
 

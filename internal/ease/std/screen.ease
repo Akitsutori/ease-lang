@@ -241,6 +241,8 @@ def Material3D
     # Grayscale height for parallax: white is the surface, black lies `parallax_depth` metres below it.
     height_map     = 0
     parallax_depth = 0.0015
+    # Optional compiled shader GLSL body (produced by `shader:compile`).
+    shader         = ""
 end
 
 def Prop3D

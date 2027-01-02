@@ -569,6 +569,7 @@ func (e *glbEncoder) internMaterial(mat desktop.Material3D) int {
 	// Renderer-only fields must neither split materials nor embed images.
 	mat.DetailNormalMap, mat.DetailRoughnessMap, mat.HeightMap = 0, 0, 0
 	mat.DetailScale, mat.ParallaxDepth = 0, 0
+	mat.Shader = ""
 	if idx, ok := e.matIndex[mat]; ok {
 		return idx
 	}

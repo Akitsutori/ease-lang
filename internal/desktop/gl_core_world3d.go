@@ -3,6 +3,8 @@ package desktop
 import (
 	"fmt"
 	"math"
+	"strings"
+	"time"
 	"unsafe"
 )
 
@@ -44,8 +46,13 @@ type world3dUniforms struct {
 	metalness, opacity, pattern, additive, isTorus uintptr
 	sunDir, sunColor, sunIntensity                 uintptr
 	skyColor, horizonColor, ambient, fog           uintptr
-	exposure, tonemap                              uintptr
+	exposure, tonemap, time                        uintptr
 	lightCount, lightPosI, lightCol                uintptr
+}
+
+type world3dProgEntry struct {
+	prog uint32
+	u    world3dUniforms
 }
 
 type world3dPostState struct {
@@ -83,25 +90,19 @@ type world3dPostState struct {
 // world3dCore is the single platform-neutral OpenGL 3.3 Core 3D renderer
 // shared across Windows, Linux, and future headless GL hosts.
 type world3dCore struct {
-	p        *glCoreProcs
-	prog     uint32
-	u        world3dUniforms
-	prims    [10]world3dPrimMesh
-	dynPrims map[string]world3dPrimMesh
-	post     world3dPostState
+	p         *glCoreProcs
+	prog      uint32
+	u         world3dUniforms
+	userProgs map[string]world3dProgEntry
+	startTime time.Time
+	prims     [10]world3dPrimMesh
+	dynPrims  map[string]world3dPrimMesh
+	post      world3dPostState
 }
 
-func (c *world3dCore) init(p *glCoreProcs) {
-	if p == nil {
-		return
-	}
-	c.p = p
-	c.prog = p.linkProgram(GLWorld3DVS, GLWorld3DFS)
-	if c.prog == 0 {
-		return
-	}
-	u := func(name string) uintptr { return p.uniformLoc(c.prog, name) }
-	c.u = world3dUniforms{
+func initWorld3DUniforms(p *glCoreProcs, prog uint32) world3dUniforms {
+	u := func(name string) uintptr { return p.uniformLoc(prog, name) }
+	return world3dUniforms{
 		lightVP:         u("uLightVP"),
 		shadowMap:       u("uShadowMap"),
 		hasShadow:       u("uHasShadow"),
@@ -153,10 +154,25 @@ func (c *world3dCore) init(p *glCoreProcs) {
 		fog:             u("uFog"),
 		exposure:        u("uExposure"),
 		tonemap:         u("uTonemap"),
+		time:            u("uTime"),
 		lightCount:      u("uLightCount"),
 		lightPosI:       u("uLightPosI[0]"),
 		lightCol:        u("uLightCol[0]"),
 	}
+}
+
+func (c *world3dCore) init(p *glCoreProcs) {
+	if p == nil {
+		return
+	}
+	c.p = p
+	c.prog = p.linkProgram(GLWorld3DVS, GLWorld3DFS)
+	if c.prog == 0 {
+		return
+	}
+	c.u = initWorld3DUniforms(p, c.prog)
+	c.userProgs = make(map[string]world3dProgEntry)
+	c.startTime = time.Now()
 	c.prims[WorldPrimBox] = c.uploadPrimVerts(BuildUnitBoxVerts())
 	c.prims[WorldPrimSphere] = c.uploadPrimVerts(BuildUnitSphereVerts(24, 14))
 	c.prims[WorldPrimCylinder] = c.uploadPrimVerts(BuildUnitCylinderVerts(24))
@@ -301,44 +317,119 @@ func (c *world3dCore) bindTextureSlot(userTex map[uint32]uint32, handle uint32, 
 	glCall(p.glUniform1i, hasLoc, 0)
 }
 
-func (c *world3dCore) drawProp(prop Prop3D, userTex map[uint32]uint32) (int, int) {
+func (c *world3dCore) resolveProg(shaderCode string) (uint32, world3dUniforms) {
+	if shaderCode == "" || strings.HasPrefix(shaderCode, "__EASE_SHADER_ERROR__:") {
+		return c.prog, c.u
+	}
+	if c.userProgs == nil {
+		c.userProgs = make(map[string]world3dProgEntry)
+	}
+	if entry, ok := c.userProgs[shaderCode]; ok {
+		return entry.prog, entry.u
+	}
+	fs := BuildWorld3DFragmentShader(shaderCode) + "\x00"
+	prog := c.p.linkProgram(GLWorld3DVS, fs)
+	if prog == 0 {
+		c.userProgs[shaderCode] = world3dProgEntry{prog: c.prog, u: c.u}
+		return c.prog, c.u
+	}
+	entry := world3dProgEntry{prog: prog, u: initWorld3DUniforms(c.p, prog)}
+	c.userProgs[shaderCode] = entry
+	return entry.prog, entry.u
+}
+
+type world3dFrameCtx struct {
+	lightVP        [16]float32
+	hasShadow      bool
+	scaleX, scaleY float32
+	elapsed        float32
+}
+
+func (c *world3dCore) bindFrameUniforms(w *World3D, u world3dUniforms, f world3dFrameCtx) {
+	p := c.p
+	if p.glUniformMatrix4fv != 0 {
+		glCall(p.glUniformMatrix4fv, u.lightVP, 1, 0, uintptr(unsafe.Pointer(&f.lightVP[0])))
+	}
+	var shFlag uintptr
+	if f.hasShadow {
+		shFlag = 1
+		glCall(p.glActiveTexture, glCoreTexture2)
+		glCall(p.glBindTexture, glCoreTexture2D, uintptr(c.post.shadowTex))
+		glCall(p.glUniform1i, u.shadowMap, 2)
+		glCall(p.glActiveTexture, glCoreTexture0)
+	}
+	glCall(p.glUniform1i, u.hasShadow, shFlag)
+	p.uniform3f(u.camPos, float32(w.Cam.Pos.X), float32(w.Cam.Pos.Y), float32(w.Cam.Pos.Z))
+	p.uniform2f(u.yaw, float32(math.Cos(w.Cam.Yaw)), float32(math.Sin(w.Cam.Yaw)))
+	p.uniform2f(u.pitch, float32(math.Cos(w.Cam.Pitch)), float32(math.Sin(w.Cam.Pitch)))
+	p.uniform2f(u.roll, float32(math.Cos(w.Cam.Roll)), float32(math.Sin(w.Cam.Roll)))
+	p.uniform2f(u.scale, f.scaleX, f.scaleY)
+	p.uniform1f(u.near, 0.15)
+	p.uniform1f(u.far, 1000.0)
+	p.uniform3f(u.sunDir, float32(w.Sun.Dir.X), float32(w.Sun.Dir.Y), float32(w.Sun.Dir.Z))
+	p.uniform3f(u.sunColor, float32(w.Sun.Color.R)/255, float32(w.Sun.Color.G)/255, float32(w.Sun.Color.B)/255)
+	p.uniform1f(u.sunIntensity, float32(w.Sun.Intensity))
+	p.uniform3f(u.skyColor, float32(w.Env.Sky.R)/255, float32(w.Env.Sky.G)/255, float32(w.Env.Sky.B)/255)
+	p.uniform3f(u.horizonColor, float32(w.Env.Horizon.R)/255, float32(w.Env.Horizon.G)/255, float32(w.Env.Horizon.B)/255)
+	p.uniform1f(u.ambient, float32(w.Env.Ambient))
+	p.uniform1f(u.fog, float32(w.Env.Fog))
+	p.uniform1f(u.exposure, float32(w.Env.Exposure))
+	glCall(p.glUniform1i, u.tonemap, uintptr(w.Env.Tonemap))
+	p.uniform1f(u.time, f.elapsed)
+
+	lc := min(len(w.Lights), 16)
+	glCall(p.glUniform1i, u.lightCount, uintptr(lc))
+	if lc > 0 && p.glUniform4fv != 0 {
+		var lPos [16 * 4]float32
+		var lCol [16 * 3]float32
+		for i := range lc {
+			l := w.Lights[i]
+			lPos[i*4], lPos[i*4+1], lPos[i*4+2], lPos[i*4+3] = float32(l.Pos.X), float32(l.Pos.Y), float32(l.Pos.Z), float32(l.Intensity)
+			lCol[i*3], lCol[i*3+1], lCol[i*3+2] = float32(l.R), float32(l.G), float32(l.B)
+		}
+		glCall(p.glUniform4fv, u.lightPosI, uintptr(lc), uintptr(unsafe.Pointer(&lPos[0])))
+		glCall(p.glUniform3fv, u.lightCol, uintptr(lc), uintptr(unsafe.Pointer(&lCol[0])))
+	}
+}
+
+func (c *world3dCore) drawProp(prop Prop3D, userTex map[uint32]uint32, u world3dUniforms) (int, int) {
 	pm, objScale := c.resolvePropMesh(prop)
 	if pm.vao == 0 || pm.count <= 0 {
 		return 0, 0
 	}
 	p := c.p
-	p.uniform3f(c.u.objPos, float32(prop.Pos.X), float32(prop.Pos.Y), float32(prop.Pos.Z))
-	p.uniform3f(c.u.objRot, float32(prop.Rot.X), float32(prop.Rot.Y), float32(prop.Rot.Z))
-	p.uniform3f(c.u.objScale, float32(objScale.X), float32(objScale.Y), float32(objScale.Z))
-	p.uniform3f(c.u.baseColor, float32(prop.Material.Color.R)/255, float32(prop.Material.Color.G)/255, float32(prop.Material.Color.B)/255)
-	p.uniform3f(c.u.emissive, float32(prop.Material.Emissive.R)/255, float32(prop.Material.Emissive.G)/255, float32(prop.Material.Emissive.B)/255)
-	p.uniform1f(c.u.glow, float32(prop.Material.Glow))
-	p.uniform1f(c.u.roughness, float32(prop.Material.Roughness))
-	p.uniform1f(c.u.metalness, float32(prop.Material.Metalness))
-	p.uniform1f(c.u.opacity, float32(prop.Material.Opacity))
-	glCall(p.glUniform1i, c.u.pattern, uintptr(prop.Material.Pattern))
-	glCall(p.glUniform1i, c.u.additive, uintptr(prop.Material.Blend))
+	p.uniform3f(u.objPos, float32(prop.Pos.X), float32(prop.Pos.Y), float32(prop.Pos.Z))
+	p.uniform3f(u.objRot, float32(prop.Rot.X), float32(prop.Rot.Y), float32(prop.Rot.Z))
+	p.uniform3f(u.objScale, float32(objScale.X), float32(objScale.Y), float32(objScale.Z))
+	p.uniform3f(u.baseColor, float32(prop.Material.Color.R)/255, float32(prop.Material.Color.G)/255, float32(prop.Material.Color.B)/255)
+	p.uniform3f(u.emissive, float32(prop.Material.Emissive.R)/255, float32(prop.Material.Emissive.G)/255, float32(prop.Material.Emissive.B)/255)
+	p.uniform1f(u.glow, float32(prop.Material.Glow))
+	p.uniform1f(u.roughness, float32(prop.Material.Roughness))
+	p.uniform1f(u.metalness, float32(prop.Material.Metalness))
+	p.uniform1f(u.opacity, float32(prop.Material.Opacity))
+	glCall(p.glUniform1i, u.pattern, uintptr(prop.Material.Pattern))
+	glCall(p.glUniform1i, u.additive, uintptr(prop.Material.Blend))
 	var isT uintptr
 	if prop.MeshKind == WorldPrimTorus {
 		isT = 1
 	}
-	glCall(p.glUniform1i, c.u.isTorus, isT)
+	glCall(p.glUniform1i, u.isTorus, isT)
 	ux, uy := float32(prop.Material.UVScale.X), float32(prop.Material.UVScale.Y)
 	if ux == 0 && uy == 0 {
 		ux, uy = 1, 1
 	}
-	p.uniform2f(c.u.uvScale, ux, uy)
-	c.bindTextureSlot(userTex, prop.Material.Texture, 0, c.u.tex, c.u.hasTex)
-	c.bindTextureSlot(userTex, prop.Material.RoughnessMap, 3, c.u.roughMap, c.u.hasRoughMap)
-	c.bindTextureSlot(userTex, prop.Material.MetalnessMap, 4, c.u.metalMap, c.u.hasMetalMap)
-	c.bindTextureSlot(userTex, prop.Material.NormalMap, 5, c.u.normalMap, c.u.hasNormalMap)
-	c.bindTextureSlot(userTex, prop.Material.EmissiveMap, 6, c.u.emissiveMap, c.u.hasEmissiveMap)
-	c.bindTextureSlot(userTex, prop.Material.DetailNormalMap, 7, c.u.detailNormal, c.u.hasDetailNormal)
-	c.bindTextureSlot(userTex, prop.Material.DetailRoughnessMap, 8, c.u.detailRough, c.u.hasDetailRough)
-	c.bindTextureSlot(userTex, prop.Material.HeightMap, 9, c.u.heightMap, c.u.hasHeight)
-	glCall(p.glUniform1i, c.u.alphaMode, uintptr(prop.Material.AlphaMode))
-	p.uniform1f(c.u.detailScale, float32(prop.Material.DetailScale))
-	p.uniform1f(c.u.parallax, float32(prop.Material.ParallaxDepth))
+	p.uniform2f(u.uvScale, ux, uy)
+	c.bindTextureSlot(userTex, prop.Material.Texture, 0, u.tex, u.hasTex)
+	c.bindTextureSlot(userTex, prop.Material.RoughnessMap, 3, u.roughMap, u.hasRoughMap)
+	c.bindTextureSlot(userTex, prop.Material.MetalnessMap, 4, u.metalMap, u.hasMetalMap)
+	c.bindTextureSlot(userTex, prop.Material.NormalMap, 5, u.normalMap, u.hasNormalMap)
+	c.bindTextureSlot(userTex, prop.Material.EmissiveMap, 6, u.emissiveMap, u.hasEmissiveMap)
+	c.bindTextureSlot(userTex, prop.Material.DetailNormalMap, 7, u.detailNormal, u.hasDetailNormal)
+	c.bindTextureSlot(userTex, prop.Material.DetailRoughnessMap, 8, u.detailRough, u.hasDetailRough)
+	c.bindTextureSlot(userTex, prop.Material.HeightMap, 9, u.heightMap, u.hasHeight)
+	glCall(p.glUniform1i, u.alphaMode, uintptr(prop.Material.AlphaMode))
+	p.uniform1f(u.detailScale, float32(prop.Material.DetailScale))
+	p.uniform1f(u.parallax, float32(prop.Material.ParallaxDepth))
 	glCall(p.glActiveTexture, glCoreTexture0)
 	glCall(p.glBindVertexArray, uintptr(pm.vao))
 	glCall(p.glDrawArrays, glCoreTriangles, 0, uintptr(pm.count))
@@ -349,6 +440,10 @@ func (c *world3dCore) renderWorld(w *World3D, width, height int, userTex map[uin
 	if c == nil || c.p == nil || w == nil || c.prog == 0 || len(w.Props) == 0 {
 		return 0, 0
 	}
+	if c.startTime.IsZero() {
+		c.startTime = time.Now()
+	}
+	elapsed := float32(time.Since(c.startTime).Seconds())
 	p := c.p
 	fovDeg := w.Cam.FOVDeg
 	if fovDeg <= 1 || fovDeg >= 179 {
@@ -376,51 +471,21 @@ func (c *world3dCore) renderWorld(w *World3D, width, height int, userTex map[uin
 	glCall(p.glEnable, glCoreDepthTest)
 	glCall(p.glDepthFunc, glCoreLess)
 	glCall(p.glDisable, glCoreCullFace)
-	glCall(p.glUseProgram, uintptr(c.prog))
 
-	if p.glUniformMatrix4fv != 0 {
-		glCall(p.glUniformMatrix4fv, c.u.lightVP, 1, 0, uintptr(unsafe.Pointer(&lightVP[0])))
-	}
-	var shFlag uintptr
-	if hasShadow {
-		shFlag = 1
-		glCall(p.glActiveTexture, glCoreTexture2)
-		glCall(p.glBindTexture, glCoreTexture2D, uintptr(c.post.shadowTex))
-		glCall(p.glUniform1i, c.u.shadowMap, 2)
-		glCall(p.glActiveTexture, glCoreTexture0)
-	}
-	glCall(p.glUniform1i, c.u.hasShadow, shFlag)
-
-	p.uniform3f(c.u.camPos, float32(w.Cam.Pos.X), float32(w.Cam.Pos.Y), float32(w.Cam.Pos.Z))
-	p.uniform2f(c.u.yaw, float32(math.Cos(w.Cam.Yaw)), float32(math.Sin(w.Cam.Yaw)))
-	p.uniform2f(c.u.pitch, float32(math.Cos(w.Cam.Pitch)), float32(math.Sin(w.Cam.Pitch)))
-	p.uniform2f(c.u.roll, float32(math.Cos(w.Cam.Roll)), float32(math.Sin(w.Cam.Roll)))
-	p.uniform2f(c.u.scale, scaleX, scaleY)
-	p.uniform1f(c.u.near, 0.15)
-	p.uniform1f(c.u.far, 1000.0)
-
-	p.uniform3f(c.u.sunDir, float32(w.Sun.Dir.X), float32(w.Sun.Dir.Y), float32(w.Sun.Dir.Z))
-	p.uniform3f(c.u.sunColor, float32(w.Sun.Color.R)/255, float32(w.Sun.Color.G)/255, float32(w.Sun.Color.B)/255)
-	p.uniform1f(c.u.sunIntensity, float32(w.Sun.Intensity))
-	p.uniform3f(c.u.skyColor, float32(w.Env.Sky.R)/255, float32(w.Env.Sky.G)/255, float32(w.Env.Sky.B)/255)
-	p.uniform3f(c.u.horizonColor, float32(w.Env.Horizon.R)/255, float32(w.Env.Horizon.G)/255, float32(w.Env.Horizon.B)/255)
-	p.uniform1f(c.u.ambient, float32(w.Env.Ambient))
-	p.uniform1f(c.u.fog, float32(w.Env.Fog))
-	p.uniform1f(c.u.exposure, float32(w.Env.Exposure))
-	glCall(p.glUniform1i, c.u.tonemap, uintptr(w.Env.Tonemap))
-
-	lc := min(len(w.Lights), 16)
-	glCall(p.glUniform1i, c.u.lightCount, uintptr(lc))
-	if lc > 0 && p.glUniform4fv != 0 {
-		var lPos [16 * 4]float32
-		var lCol [16 * 3]float32
-		for i := range lc {
-			l := w.Lights[i]
-			lPos[i*4], lPos[i*4+1], lPos[i*4+2], lPos[i*4+3] = float32(l.Pos.X), float32(l.Pos.Y), float32(l.Pos.Z), float32(l.Intensity)
-			lCol[i*3], lCol[i*3+1], lCol[i*3+2] = float32(l.R), float32(l.G), float32(l.B)
+	frameCtx := world3dFrameCtx{lightVP: lightVP, hasShadow: hasShadow, scaleX: scaleX, scaleY: scaleY, elapsed: elapsed}
+	var activeProg uint32
+	boundFrame := make(map[uint32]world3dUniforms)
+	drawWithProg := func(prop Prop3D) (int, int) {
+		prog, u := c.resolveProg(prop.Material.Shader)
+		if prog != activeProg {
+			glCall(p.glUseProgram, uintptr(prog))
+			activeProg = prog
 		}
-		glCall(p.glUniform4fv, c.u.lightPosI, uintptr(lc), uintptr(unsafe.Pointer(&lPos[0])))
-		glCall(p.glUniform3fv, c.u.lightCol, uintptr(lc), uintptr(unsafe.Pointer(&lCol[0])))
+		if _, ok := boundFrame[prog]; !ok {
+			c.bindFrameUniforms(w, u, frameCtx)
+			boundFrame[prog] = u
+		}
+		return c.drawProp(prop, userTex, u)
 	}
 
 	draws, verts := 0, 0
@@ -428,7 +493,7 @@ func (c *world3dCore) renderWorld(w *World3D, width, height int, userTex map[uin
 	glCall(p.glDisable, glCoreBlend)
 	for _, prop := range w.Props {
 		if prop.Material.Blend == 0 && !prop.Material.Blended() {
-			d, v := c.drawProp(prop, userTex)
+			d, v := drawWithProg(prop)
 			draws += d
 			verts += v
 		}
@@ -441,7 +506,7 @@ func (c *world3dCore) renderWorld(w *World3D, width, height int, userTex map[uin
 	}
 	for _, prop := range w.Props {
 		if prop.Material.Blended() && prop.Material.Opacity > 0.001 {
-			d, v := c.drawProp(prop, userTex)
+			d, v := drawWithProg(prop)
 			draws += d
 			verts += v
 		}
@@ -450,7 +515,7 @@ func (c *world3dCore) renderWorld(w *World3D, width, height int, userTex map[uin
 	glCall(p.glBlendFunc, glCoreSrcAlpha, glCoreOne)
 	for _, prop := range w.Props {
 		if prop.Material.Blend != 0 && prop.Material.Opacity > 0.001 {
-			d, v := c.drawProp(prop, userTex)
+			d, v := drawWithProg(prop)
 			draws += d
 			verts += v
 		}

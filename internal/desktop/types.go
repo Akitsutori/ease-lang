@@ -95,6 +95,7 @@ type Material3D struct {
 	DetailScale        float64
 	HeightMap          uint32
 	ParallaxDepth      float64
+	Shader             string
 }
 
 const (
