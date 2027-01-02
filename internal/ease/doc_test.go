@@ -20,8 +20,8 @@ func TestLoadModuleDocScreenInventoryAndDetails(t *testing.T) {
 	if len(mod.Records) != 26 {
 		t.Fatalf("expected 26 records in screen, got %d", len(mod.Records))
 	}
-	if len(mod.Functions) != 35 {
-		t.Fatalf("expected 35 functions in screen, got %d", len(mod.Functions))
+	if len(mod.Functions) != 46 {
+		t.Fatalf("expected 46 functions in screen, got %d", len(mod.Functions))
 	}
 
 	// Shape includes Sprite.

@@ -667,6 +667,123 @@ to decal_patch profile y0 y1 angle span offset returns Mesh3D
     -> Mesh3D with kind = "surface", holes = rows
 end
 
+# --- Pure 3D vector and path helpers (no host builtins; full Go/WASM parity) ---
+
+# Returns the component-wise sum `a + b`.
+to v3_add a b returns Point3D
+    -> Point3D with x = a.x + b.x, y = a.y + b.y, z = a.z + b.z
+end
+
+# Returns the component-wise difference `a - b`.
+to v3_sub a b returns Point3D
+    -> Point3D with x = a.x - b.x, y = a.y - b.y, z = a.z - b.z
+end
+
+# Scales vector `v` by scalar `s`.
+to v3_scale v s returns Point3D
+    -> Point3D with x = v.x * s, y = v.y * s, z = v.z * s
+end
+
+# Returns the dot product `a · b`.
+to v3_dot a b returns number
+    -> a.x * b.x + a.y * b.y + a.z * b.z
+end
+
+# Returns the cross product `a × b` (right-handed).
+to v3_cross a b returns Point3D
+    -> Point3D with x = a.y * b.z - a.z * b.y, y = a.z * b.x - a.x * b.z, z = a.x * b.y - a.y * b.x
+end
+
+# Returns the Euclidean length `|v|`.
+to v3_len v returns number
+    -> math:sqrt (v.x * v.x + v.y * v.y + v.z * v.z)
+end
+
+# Returns unit vector `v / |v|`, or `(0, 0, 0)` when `|v| <= 1e-12`.
+to v3_norm v returns Point3D
+    vl = v3_len v
+    if vl <= 0.000000000001
+        -> Point3D with x = 0, y = 0, z = 0
+    end
+    -> v3_scale v (1.0 / vl)
+end
+
+# Evaluates a cubic 3D Bezier curve from `p0` to `p3` with control points `p1`, `p2` into `max(1, floor(steps)) + 1` points.
+to bezier3d p0 p1 p2 p3 steps returns sequence of Point3D
+    n = max 1 (floor steps)
+    pts = sequence of Point3D
+    loop over range 0 n
+        t = it / n
+        u = 1.0 - t
+        u2 = u * u
+        t2 = t * t
+        w0 = u2 * u
+        w1 = 3.0 * u2 * t
+        w2 = 3.0 * u * t2
+        w3 = t2 * t
+        px = w0 * p0.x + w1 * p1.x + w2 * p2.x + w3 * p3.x
+        py = w0 * p0.y + w1 * p1.y + w2 * p2.y + w3 * p3.y
+        pz = w0 * p0.z + w1 * p1.z + w2 * p2.z + w3 * p3.z
+        pts = append pts (Point3D with x = px, y = py, z = pz)
+    end
+    -> pts
+end
+
+# Rounds a single interior polyline corner `(a, b, c)` into an exact G1 circular arc with constant effective radius.
+to bend_corner a b c radius arc_segs returns sequence of Point3D
+    pts = sequence of Point3D
+    d_in = v3_norm (v3_sub a b)
+    d_out = v3_norm (v3_sub c b)
+    cos_t = math:clamp (v3_dot d_in d_out) -1.0 1.0
+    # Compute acos(cos_t) via atan2 so std/math needs no extra host builtin.
+    theta = math:atan2 (math:sqrt (max 0.0 (1.0 - cos_t * cos_t))) cos_t
+    if (theta >= (math.pi - 0.001)) or (theta <= 0.001)
+        -> append pts b
+    end
+    half_t = theta * 0.5
+    tan_h = math:tan half_t
+    sin_h = math:sin half_t
+    t_cap = 0.49 * (min (v3_len (v3_sub a b)) (v3_len (v3_sub c b)))
+    t_dist = min (radius / tan_h) t_cap
+    if t_dist <= 0.000000000001
+        -> append pts b
+    end
+    r_eff = t_dist * tan_h
+    p_in = v3_add b (v3_scale d_in t_dist)
+    p_out = v3_add b (v3_scale d_out t_dist)
+    bis = v3_norm (v3_add d_in d_out)
+    center = v3_add b (v3_scale bis (r_eff / sin_h))
+    e1 = v3_norm (v3_sub p_in center)
+    raw2 = v3_sub p_out center
+    e2 = v3_norm (v3_sub raw2 (v3_scale e1 (v3_dot raw2 e1)))
+    n = max 2 (floor arc_segs)
+    sweep_ang = math.pi - theta
+    loop over range 0 n
+        ang = (it / n) * sweep_ang
+        dir = v3_add (v3_scale e1 (math:cos ang)) (v3_scale e2 (math:sin ang))
+        pts = append pts (v3_add center (v3_scale dir r_eff))
+    end
+    -> pts
+end
+
+# Rounds every interior corner of a 3D polyline into exact circular arcs (G1-continuous, capped at 0.49 * min adjacent leg).
+to bend_path points radius arc_segs returns sequence of Point3D
+    total = size points
+    if (total <= 2) or (radius <= 0)
+        -> points
+    end
+    out = sequence of Point3D
+    out = append out (first points)
+    loop over range 2 (total - 1)
+        arc = bend_corner (get points (it - 1)) (get points it) (get points (it + 1)) radius arc_segs
+        loop over arc
+            out = append out it
+        end
+    end
+    out = append out (last points)
+    -> out
+end
+
 # Renders a declarative World3D scene using cached GPU primitives and PBR-lite materials.
 to render target world
     screen_render target world

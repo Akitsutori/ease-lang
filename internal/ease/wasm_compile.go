@@ -573,8 +573,8 @@ func (wc *wasmCompiler) collectDecls() {
 	sort.Strings(funcKeys)
 
 	// Multi-pass type inference without prematurely defaulting unknown params to f64,
-	// so transitive callers (e.g. run_pacman -> ghost_step_x -> is_wall(maze)) propagate wkList cleanly.
-	for range 4 {
+	// so transitive callers (e.g. main -> bend_path -> bend_corner -> v3_norm -> v3_len) propagate types cleanly.
+	for range 6 {
 		for _, k := range funcKeys {
 			wc.inferFuncSig(wc.funcs[k], false)
 		}
@@ -899,7 +899,7 @@ func (wc *wasmCompiler) inferFuncSig(fi *wasmFuncInfo, finalize bool) {
 		}
 	}
 	for i, p := range fi.decl.Params {
-		if t := wc.guessParamType(fi.decl, p); t.kind != wkVoid {
+		if t := wc.guessParamType(fi.decl, fi.modAlias, p); t.kind != wkVoid {
 			fi.paramTypes[i] = t
 		} else if fi.paramTypes[i].kind == wkVoid && fi.retType.kind != wkVoid {
 			if retExpr := findFirstReturnExpr(fi.decl.Body); retExpr != nil {
@@ -1345,22 +1345,61 @@ func (wc *wasmCompiler) guessTextModuleParamType(e Expr, param string) bool {
 	return false
 }
 
-func (wc *wasmCompiler) guessParamType(fn *FuncDecl, param string) wasmTypeInfo {
-	// Check call sites across program (including caller local variable types and loop/match scopes) first.
+func (wc *wasmCompiler) callMatchesFunc(ce *CallExpr, fn *FuncDecl, modAlias, callerMod string) bool {
+	if ce.Callee != fn.Name {
+		return false
+	}
+	if modAlias == "" {
+		return ce.Module == ""
+	}
+	return ce.Module == modAlias || (callerMod == modAlias && ce.Module == "")
+}
+
+func (wc *wasmCompiler) findParamTypeInModFuncs(fn *FuncDecl, checkStmts func([]Stmt, map[string]wasmTypeInfo, string), isResolved func() bool) {
+	funcKeys := make([]string, 0, len(wc.funcs))
+	for k, cfi := range wc.funcs {
+		if cfi != nil && cfi.modAlias != "" {
+			funcKeys = append(funcKeys, k)
+		}
+	}
+	sort.Strings(funcKeys)
+	for _, k := range funcKeys {
+		if isResolved() {
+			return
+		}
+		cfi := wc.funcs[k]
+		if cfi == nil || cfi.decl == nil || cfi.decl == fn {
+			continue
+		}
+		cEnv := make(map[string]wasmTypeInfo)
+		for i, cp := range cfi.decl.Params {
+			if i < len(cfi.paramTypes) && cfi.paramTypes[i].kind != wkVoid {
+				cEnv[cp] = cfi.paramTypes[i]
+			}
+		}
+		wc.collectLocalTypes(cfi.decl.Body, cEnv, cfi.modAlias)
+		checkStmts(cfi.decl.Body, cEnv, cfi.modAlias)
+	}
+}
+
+func (wc *wasmCompiler) guessParamType(fn *FuncDecl, modAlias, param string) wasmTypeInfo {
+	// Check call sites across program and imported/std module functions (including local/loop/match scopes).
 	var guessed wasmTypeInfo
-	checkStmts := func(stmts []Stmt, env map[string]wasmTypeInfo) {
+	checkStmts := func(stmts []Stmt, env map[string]wasmTypeInfo, callerMod string) {
 		wc.walkScopedStmts(stmts, env, func(e Expr, curEnv map[string]wasmTypeInfo) bool {
 			if guessed.kind != wkVoid {
 				return false
 			}
-			if ce, ok := e.(*CallExpr); ok && ce.Callee == fn.Name {
-				for i, p := range fn.Params {
-					if p == param && i < len(ce.Args) {
-						t := wc.inferExprTypeWithEnv(ce.Args[i], curEnv, "")
-						if t.kind != wkVoid {
-							guessed = t
-							return false
-						}
+			ce, ok := e.(*CallExpr)
+			if !ok || !wc.callMatchesFunc(ce, fn, modAlias, callerMod) {
+				return true
+			}
+			for i, p := range fn.Params {
+				if p == param && i < len(ce.Args) {
+					t := wc.inferExprTypeWithEnv(ce.Args[i], curEnv, callerMod)
+					if t.kind != wkVoid {
+						guessed = t
+						return false
 					}
 				}
 			}
@@ -1369,7 +1408,7 @@ func (wc *wasmCompiler) guessParamType(fn *FuncDecl, param string) wasmTypeInfo 
 	}
 	topEnv := make(map[string]wasmTypeInfo)
 	wc.collectLocalTypes(wc.prog.Body, topEnv, "")
-	checkStmts(wc.prog.Body, topEnv)
+	checkStmts(wc.prog.Body, topEnv, "")
 	for _, caller := range wc.prog.Functions {
 		if guessed.kind != wkVoid {
 			break
@@ -1383,7 +1422,10 @@ func (wc *wasmCompiler) guessParamType(fn *FuncDecl, param string) wasmTypeInfo 
 			}
 		}
 		wc.collectLocalTypes(caller.Body, cEnv, "")
-		checkStmts(caller.Body, cEnv)
+		checkStmts(caller.Body, cEnv, "")
+	}
+	if modAlias != "" && guessed.kind == wkVoid {
+		wc.findParamTypeInModFuncs(fn, checkStmts, func() bool { return guessed.kind != wkVoid })
 	}
 	if guessed.kind != wkVoid {
 		return guessed
@@ -1554,7 +1596,11 @@ func (wc *wasmCompiler) inferExprTypeWithEnv(e Expr, env map[string]wasmTypeInfo
 		if ex.ContainerKind() == "set" {
 			k = wkSet
 		}
-		return wasmTypeInfo{kind: k, name: ex.ElemType, elemKind: wc.typeKindForName(ex.ElemType)}
+		en := ex.ElemType
+		if modPrefix != "" && !strings.Contains(en, ".") && (wc.records[modPrefix+"."+en] != nil || wc.unions[modPrefix+"."+en] != nil) {
+			en = modPrefix + "." + en
+		}
+		return wasmTypeInfo{kind: k, name: en, elemKind: wc.typeKindForName(en)}
 	case *SequenceExpr:
 		k := wkList
 		if ex.ContainerKind() == "set" {

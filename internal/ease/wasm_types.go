@@ -437,6 +437,11 @@ func (wc *wasmCompiler) inferBuiltinCallTypeWithEnv(ex *CallExpr, env map[string
 	case "contains":
 		return wasmTypeInfo{kind: wkCond}
 	default:
+		if modPrefix != "" {
+			if fi := wc.funcs[modPrefix+":"+ex.Callee]; fi != nil {
+				return fi.retType
+			}
+		}
 		if fi := wc.funcs[ex.Callee]; fi != nil {
 			return fi.retType
 		}

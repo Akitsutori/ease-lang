@@ -36,8 +36,8 @@ func rotateEulerZXY(p Vec3, r Vec3) Vec3 {
 type PreviewOptions struct {
 	TileSize  int
 	Zoom      float64
-	Cull      bool   // enable backface culling for glTF 2.0 parity
-	Single    bool   // render a single view instead of a 2x2 contact sheet
+	Cull      bool // enable backface culling for glTF 2.0 parity
+	Single    bool // render a single view instead of a 2x2 contact sheet
 	HasYaw    bool
 	YawDeg    float64
 	HasPitch  bool

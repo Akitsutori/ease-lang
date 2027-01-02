@@ -16,15 +16,15 @@ import (
 
 // GLBMeshIssue reports normal, winding, or attribute problems found in a glTF mesh primitive.
 type GLBMeshIssue struct {
-	Node              string `json:"node"`
-	Mesh              int    `json:"mesh"`
-	Primitive         int    `json:"primitive"`
-	Triangles         int    `json:"triangles"`
-	BadNormalDots     int    `json:"bad_normal_dots"`
-	ZeroLengthNormals int    `json:"zero_length_normals"`
+	Node              string  `json:"node"`
+	Mesh              int     `json:"mesh"`
+	Primitive         int     `json:"primitive"`
+	Triangles         int     `json:"triangles"`
+	BadNormalDots     int     `json:"bad_normal_dots"`
+	ZeroLengthNormals int     `json:"zero_length_normals"`
 	MinNormalDot      float64 `json:"min_normal_dot"`
-	HasNormals        bool   `json:"has_normals"`
-	HasUVs            bool   `json:"has_uvs"`
+	HasNormals        bool    `json:"has_normals"`
+	HasUVs            bool    `json:"has_uvs"`
 }
 
 // GLBMaterialInfo summarizes a glTF material for inspection reports.
@@ -91,10 +91,10 @@ type glbDoc struct {
 		} `json:"primitives"`
 	} `json:"meshes"`
 	Materials []struct {
-		Name        string `json:"name"`
-		AlphaMode   string `json:"alphaMode"`
+		Name        string   `json:"name"`
+		AlphaMode   string   `json:"alphaMode"`
 		AlphaCutoff *float64 `json:"alphaCutoff"`
-		DoubleSided bool   `json:"doubleSided"`
+		DoubleSided bool     `json:"doubleSided"`
 		PBR         struct {
 			BaseColorFactor []float64 `json:"baseColorFactor"`
 			BaseColorTex    *struct {
